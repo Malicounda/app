@@ -7,6 +7,7 @@ import { useToast } from "@/hooks/use-toast";
 import { usePermitRequests, usePermitRequestsByZone } from "@/lib/hooks/usePermitRequests";
 import { useHunters } from "@/lib/hooks/useHunters";
 import { useAuth } from "@/contexts/AuthContext";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { format, isValid } from "date-fns";
@@ -18,7 +19,6 @@ const safeFormatDate = (dateVal: any) => {
 };
 import { useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
-import { PdfLibraryLoader, generatePdf } from "@/utils/pdfGenerator";
 import { exportArrayToCsv } from "@/utils/export";
 import { useLocation } from "wouter";
 
@@ -48,6 +48,7 @@ interface Hunter {
 export default function SectorRequests() {
   const { toast } = useToast();
   const { user } = useAuth();
+  const { showExportCsv, canExportCsv, guardExportCsv } = useActionPolicy("permit-requests");
   const queryClient = useQueryClient();
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedRequestId, setSelectedRequestId] = useState<number | null>(null);
@@ -140,11 +141,15 @@ export default function SectorRequests() {
     }
   };
 
-  // Exporter la liste des demandes en PDF
+  // Exporter la liste des demandes (CSV)
   const exportRequestsList = () => {
+    if (!canExportCsv) {
+      guardExportCsv(() => {});
+      return;
+    }
     toast({
       title: "Export en cours",
-      description: "La liste des demandes est en cours d'exportation au format PDF.",
+      description: "La liste des demandes est en cours d'exportation.",
     });
     
     const requestsList = filteredRequests.map((request: PermitRequest) => {
@@ -173,11 +178,11 @@ export default function SectorRequests() {
   };
 
   return (
-    <div className="container mx-auto py-6">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6">
-        <div>
-          <h1 className="text-3xl font-bold">Demandes de Permis</h1>
-          <p className="text-muted-foreground">
+    <div className="container mx-auto px-3 sm:px-6 py-4 sm:py-6 max-w-full overflow-x-hidden">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-2">
+        <div className="min-w-0">
+          <h1 className="text-2xl sm:text-3xl font-bold">Demandes de Permis</h1>
+          <p className="text-sm sm:text-base text-muted-foreground">
             {activeTab === "sector" 
               ? "Gérez les demandes de permis pour votre secteur" 
               : "Consultez toutes les demandes de permis"}
@@ -233,7 +238,7 @@ export default function SectorRequests() {
       </div>
 
       <Tabs defaultValue="sector" value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="grid w-full grid-cols-2">
+        <TabsList className="grid w-full grid-cols-1 sm:grid-cols-2 h-auto gap-1">
           <TabsTrigger 
             value="sector" 
             onClick={() => {
@@ -255,24 +260,32 @@ export default function SectorRequests() {
         </TabsList>
 
         <TabsContent value="sector" className="mt-6 space-y-4">
-          <Card>
-            <CardHeader>
-              <div className="flex flex-col md:flex-row justify-between items-start md:items-center">
-                <CardTitle>Demandes pour votre Département ({(user as any)?.departement || user?.zone || "Non défini"})</CardTitle>
-                <div className="flex space-x-2 mt-2 md:mt-0">
-                  <div className="relative w-full md:w-64">
-                    <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Card className="overflow-hidden">
+            <CardHeader className="p-4 sm:p-6">
+              <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3">
+                <CardTitle className="text-lg sm:text-xl leading-snug">Demandes pour votre Département ({(user as any)?.departement || user?.zone || "Non défini"})</CardTitle>
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto">
+                  <div className="relative w-full sm:w-64">
+                    <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
                       placeholder="Rechercher une demande..."
-                      className="pl-8"
+                      className="pl-8 w-full"
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
                     />
                   </div>
-                  <Button variant="outline" onClick={exportRequestsList}>
-                    <Printer className="h-4 w-4 mr-2" />
-                    Exporter
-                  </Button>
+                  {showExportCsv && (
+                    <Button
+                      variant="outline"
+                      disabled={!canExportCsv}
+                      title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                      onClick={exportRequestsList}
+                      className="w-full sm:w-auto justify-center"
+                    >
+                      <Printer className="h-4 w-4 mr-2 shrink-0" />
+                      Exporter
+                    </Button>
+                  )}
                 </div>
               </div>
             </CardHeader>
@@ -374,24 +387,32 @@ export default function SectorRequests() {
         </TabsContent>
 
         <TabsContent value="all" className="mt-6 space-y-4">
-          <Card>
-            <CardHeader>
-              <div className="flex flex-col md:flex-row justify-between items-start md:items-center">
-                <CardTitle>Toutes les Demandes de Permis</CardTitle>
-                <div className="flex space-x-2 mt-2 md:mt-0">
-                  <div className="relative w-full md:w-64">
-                    <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Card className="overflow-hidden">
+            <CardHeader className="p-4 sm:p-6">
+              <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3">
+                <CardTitle className="text-lg sm:text-xl leading-snug">Toutes les Demandes de Permis</CardTitle>
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto">
+                  <div className="relative w-full sm:w-64">
+                    <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
                       placeholder="Rechercher une demande..."
-                      className="pl-8"
+                      className="pl-8 w-full"
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
                     />
                   </div>
-                  <Button variant="outline" onClick={exportRequestsList}>
-                    <Printer className="h-4 w-4 mr-2" />
-                    Exporter
-                  </Button>
+                  {showExportCsv && (
+                    <Button
+                      variant="outline"
+                      disabled={!canExportCsv}
+                      title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                      onClick={exportRequestsList}
+                      className="w-full sm:w-auto justify-center"
+                    >
+                      <Printer className="h-4 w-4 mr-2 shrink-0" />
+                      Exporter
+                    </Button>
+                  )}
                 </div>
               </div>
             </CardHeader>

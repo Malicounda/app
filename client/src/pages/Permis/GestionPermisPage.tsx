@@ -5,10 +5,10 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAuth } from '@/contexts/AuthContext';
+import { useActionPolicy } from '@/hooks/useActionPolicy';
 import { getLoginRoute } from '@/utils/getLoginRoute';
 import { PermitStatus, PermitWithHunterInfo, TypePermis } from '@/types/permis';
 import { exportToCsv } from '@/utils/export';
-import { PdfLibraryLoader, generatePdf } from '@/utils/pdfGenerator';
 import { AlertCircle, AlertTriangle, BookPlus, CalendarX, Check, Clock, Eye, FileDown, FileText, Printer, Search, XCircle, XOctagon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useLocation } from 'wouter';
@@ -44,6 +44,7 @@ const typePermisLabels: Record<TypePermis, string> = {
 
 const GestionPermisPage = () => {
   const { user } = useAuth();
+  const { showExportCsv, canExportCsv, guardExportCsv, canPrint, guardPrint } = useActionPolicy("permits");
   const [, navigate] = useLocation();
   const [permisList, setPermisList] = useState<PermitWithHunterInfo[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -99,6 +100,10 @@ const GestionPermisPage = () => {
   };
 
   const handlePrint = () => {
+    if (!canPrint) {
+      guardPrint(() => {});
+      return;
+    }
     // Appliquer un style temporaire pour n'imprimer que le tableau (comme dans Permits.tsx)
     const style = document.createElement('style');
     style.id = 'print-style-gestion-permis';
@@ -162,26 +167,11 @@ const GestionPermisPage = () => {
     }, 1000);
   };
 
-  const handleExportPdf = () => {
-    if (!filteredPermis) return;
-    const tableColumns = ['N° Permis', 'Titulaire', 'Type', "Date d'émission", "Date d'expiration", 'Statut'];
-    const tableData = filteredPermis.map((p) => [
-      p.permitNumber,
-      `${p.hunterFirstName || ''} ${p.hunterLastName || ''}`.trim(),
-      (typePermisLabels[p.type as TypePermis] || p.type),
-      new Date(p.issueDate).toLocaleDateString('fr-FR'),
-      (() => { const ee = getEffectiveExpiry(p); return ee ? new Date(ee).toLocaleDateString('fr-FR') : ''; })(),
-      getDerivedStatus(p),
-    ]);
-    generatePdf({
-      title: 'Gestion des Permis',
-      filename: `gestion-permis-${new Date().toISOString().slice(0,10)}.pdf`,
-      tableColumns,
-      tableData,
-    });
-  };
-
   const handleExportCsv = () => {
+    if (!canExportCsv) {
+      guardExportCsv(() => {});
+      return;
+    }
     if (!filteredPermis) return;
     const columns = [
       { key: 'permitNumber', label: 'N° Permis' },
@@ -286,10 +276,18 @@ const GestionPermisPage = () => {
               >
                 Rechercher
               </Button>
-              <Button variant="outline" className="flex items-center gap-2 px-3 py-2 text-sm" onClick={handleExportCsv}>
-                <FileDown className="h-4 w-4" />
-                CSV
-              </Button>
+              {showExportCsv && (
+                <Button
+                  variant="outline"
+                  className="flex items-center gap-2 px-3 py-2 text-sm"
+                  disabled={!canExportCsv}
+                  title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                  onClick={handleExportCsv}
+                >
+                  <FileDown className="h-4 w-4" />
+                  CSV
+                </Button>
+              )}
             </div>
           </div>
         </div>

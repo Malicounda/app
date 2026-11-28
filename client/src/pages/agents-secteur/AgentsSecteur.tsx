@@ -64,7 +64,7 @@ type CreateSectorAgentFormValues = z.infer<typeof createSectorAgentSchema>;
 export default function AgentsSecteur() {
   const { user } = useAuth();
   if (user?.role !== "agent") {
-    return <div style={{padding: 40, color: 'red', fontWeight: 'bold'}}>Accès refusé : cette page est réservée aux agents régionaux.</div>;
+    return <div style={{padding: 40, color: 'red', fontWeight: 'bold'}}>Accès refusé.</div>;
   }
   const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -397,24 +397,24 @@ export default function AgentsSecteur() {
       <Card className="border-none shadow-sm">
         <CardContent className="p-0">
           {/* En-tête */}
-          <div className="flex justify-between items-center p-4 border-b border-gray-200">
+          <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 p-4 border-b border-gray-200">
             <h1 className="text-xl font-semibold">Agents Secteur de votre Région</h1>
-            <div className="flex gap-2">
-              <Button variant="outline" className="flex items-center" onClick={() => refetch()}>
-                <RefreshCw className="h-4 w-4 mr-2" />
+            <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+              <Button variant="outline" className="flex items-center justify-center w-full sm:w-auto" onClick={() => refetch()}>
+                <RefreshCw className="h-4 w-4 mr-2 shrink-0" />
                 Actualiser
               </Button>
               <Button
-                className="flex items-center bg-green-600 hover:bg-green-700 text-white"
+                className="flex items-center justify-center bg-green-600 hover:bg-green-700 text-white w-full sm:w-auto"
                 onClick={() => setDialogOpen(true)}
               >
-                <Plus className="h-4 w-4 mr-2" />
+                <Plus className="h-4 w-4 mr-2 shrink-0" />
                 Ajouter un Agent Secteur
               </Button>
 
               {/* Dialogue pour ajouter un agent */}
               <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-                <DialogContent className="sm:max-w-[500px]">
+                <DialogContent className="w-[95vw] sm:max-w-[500px] max-h-[90vh] overflow-y-auto">
                   <DialogHeader>
                     <DialogTitle>Ajouter un Agent Secteur</DialogTitle>
                     <DialogDescription>
@@ -424,7 +424,7 @@ export default function AgentsSecteur() {
 
                   <Form {...form}>
                     <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-                      <div className="grid grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         {/* Prénom */}
                         <FormField
                           control={form.control}

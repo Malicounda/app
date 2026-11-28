@@ -4,12 +4,12 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { useToast } from "@/hooks/use-toast";
 import { useTaxes } from "@/lib/hooks/useTaxes";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { exportToCsv } from "@/utils/export";
 import { isSectorSubRole } from "@/utils/navigation";
-import { PdfLibraryLoader, generatePdf } from "@/utils/pdfGenerator";
 import { format } from "date-fns";
 import { Coins, FileDown, FileText, Pencil, Printer, Search, Trash, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -17,6 +17,7 @@ import { useEffect, useState } from "react";
 export default function Taxes() {
   const { toast } = useToast();
   const { user } = useAuth();
+  const { showExportCsv, canExportCsv, guardExportCsv, canPrint, guardPrint } = useActionPolicy("taxes");
   const [searchTerm, setSearchTerm] = useState("");
   const [showAddForm, setShowAddForm] = useState(false);
   const [editTaxId, setEditTaxId] = useState<number | null>(null);
@@ -93,6 +94,10 @@ export default function Taxes() {
   };
 
   const handlePrint = () => {
+    if (!canPrint) {
+      guardPrint(() => {});
+      return;
+    }
     // Appliquer une feuille de style temporaire pour n'imprimer que la table
     const style = document.createElement('style');
     style.id = 'print-style-taxes';
@@ -156,38 +161,11 @@ export default function Taxes() {
     }, 1000);
   };
 
-  const handleExportPdf = () => {
-    if (!filteredTaxes) return;
-    const tableColumns = [
-      "N° Taxe",
-      "Date",
-      "Animal",
-      "Quantité",
-      "N° Quittance",
-      "Chasseur",
-      "Permis",
-      "Montant",
-    ];
-    const tableData = filteredTaxes.map((t) => [
-      t.taxNumber,
-      format(new Date(t.issueDate), "dd/MM/yyyy"),
-      t.animalType,
-      String(t.quantity),
-      t.receiptNumber,
-      `${t.hunterFirstName ?? ''} ${t.hunterLastName ?? ''}`.trim(),
-      t.permitNumber ? `${t.permitNumber} (${t.permitType ?? ''})` : "",
-      `${Number(t.amount).toLocaleString()} FCFA`,
-    ]);
-    generatePdf({
-      title: "Liste des Taxes d'Abattage",
-      filename: `taxes-${format(new Date(), "yyyy-MM-dd")}.pdf`,
-      tableColumns,
-      tableData,
-    });
-    toast({ title: "PDF", description: "Le PDF a été généré." });
-  };
-
   const handleExportCsv = () => {
+    if (!canExportCsv) {
+      guardExportCsv(() => {});
+      return;
+    }
     if (!filteredTaxes) return;
     const columns = [
       { key: "taxNumber", label: "N° Taxe" },
@@ -270,10 +248,18 @@ export default function Taxes() {
                 >
                   Rechercher
                 </Button>
-                <Button variant="outline" className="flex items-center gap-2 px-3 py-2 text-sm" onClick={handleExportCsv}>
-                  <FileDown className="h-4 w-4" />
-                  CSV
-                </Button>
+                {showExportCsv && (
+                  <Button
+                    variant="outline"
+                    className="flex items-center gap-2 px-3 py-2 text-sm"
+                    disabled={!canExportCsv}
+                    title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                    onClick={handleExportCsv}
+                  >
+                    <FileDown className="h-4 w-4" />
+                    CSV
+                  </Button>
+                )}
               </div>
             </div>
           </CardContent>

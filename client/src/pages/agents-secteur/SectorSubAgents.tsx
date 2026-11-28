@@ -316,7 +316,7 @@ export default function SectorSubAgentsPage() {
           <CardHeader>
             <CardTitle>Accès refusé</CardTitle>
           </CardHeader>
-          <CardContent>Cette page est réservée aux agents secteur.</CardContent>
+          <CardContent>Vous n'êtes pas autorisé à accéder à cette page.</CardContent>
         </Card>
       </ResponsivePage>
     );
@@ -325,14 +325,14 @@ export default function SectorSubAgentsPage() {
   return (
     <ResponsivePage>
       <div className="space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="min-w-0">
             <h1 className="text-2xl font-bold">{titleLabel}</h1>
             <p className="text-sm text-muted-foreground">
               Gestion des agents Brigade / Triage / Poste de contrôle rattachés à votre département.
             </p>
           </div>
-          <Button onClick={() => setOpen(true)}>
+          <Button onClick={() => setOpen(true)} className="w-full sm:w-auto justify-center shrink-0">
             <Plus className="mr-2 h-4 w-4" />
             Ajouter
           </Button>
@@ -411,7 +411,7 @@ export default function SectorSubAgentsPage() {
             </AlertDialogPrimitive.Portal>
           </AlertDialog>
 
-          <DialogContent className="sm:max-w-[560px]"
+          <DialogContent className="w-[95vw] sm:max-w-[560px] max-h-[90vh] overflow-y-auto"
             onInteractOutside={(e) => {
               if (agentNotFoundOpen) e.preventDefault();
             }}

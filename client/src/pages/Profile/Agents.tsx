@@ -45,6 +45,7 @@ import {
     TabsTrigger,
 } from "@/components/ui/tabs";
 import { useAuth } from "@/contexts/AuthContext";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { useToast } from "@/hooks/use-toast";
 import { usePagination } from "@/hooks/usePagination";
 import { departmentsByRegion, regionEnum } from "@/lib/constants";
@@ -77,6 +78,7 @@ interface Agent {
 export default function AgentsPage() {
   const { toast } = useToast();
   const { user } = useAuth();
+  const { showExportCsv, canExportCsv, guardExportCsv } = useActionPolicy("agents");
   const queryClient = useQueryClient();
   const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
   const [showDetails, setShowDetails] = useState(false);
@@ -433,26 +435,32 @@ export default function AgentsPage() {
                   </Select>
                 </div>
                 <div className="w-full sm:w-1/3 flex justify-end space-x-2">
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      const header = ["Nom d'utilisateur", "Nom", "Prénom", "Région", "Matricule", "Téléphone", "Email", "Statut"];
-                      const rows = filteredRegionalAgents.map((a) => [
-                        a.username || "",
-                        a.lastName || "",
-                        a.firstName || "",
-                        a.region || "",
-                        a.matricule || "",
-                        a.phone || "",
-                        a.email || "",
-                        a.isSuspended ? "Suspendu" : "Actif",
-                      ]);
-                      exportArrayToCsv("agents_regionaux.csv", header, rows);
-                    }}
-                  >
-                    <FileDown className="h-4 w-4 mr-2" />
-                    Exporter
-                  </Button>
+                  {showExportCsv && (
+                    <Button
+                      variant="outline"
+                      disabled={!canExportCsv}
+                      title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                      onClick={() =>
+                        guardExportCsv(() => {
+                          const header = ["Nom d'utilisateur", "Nom", "Prénom", "Région", "Matricule", "Téléphone", "Email", "Statut"];
+                          const rows = filteredRegionalAgents.map((a) => [
+                            a.username || "",
+                            a.lastName || "",
+                            a.firstName || "",
+                            a.region || "",
+                            a.matricule || "",
+                            a.phone || "",
+                            a.email || "",
+                            a.isSuspended ? "Suspendu" : "Actif",
+                          ]);
+                          exportArrayToCsv("agents_regionaux.csv", header, rows);
+                        })
+                      }
+                    >
+                      <FileDown className="h-4 w-4 mr-2" />
+                      Exporter
+                    </Button>
+                  )}
                 </div>
               </div>
 
@@ -573,27 +581,33 @@ export default function AgentsPage() {
                   </Select>
                 </div>
                 <div className="w-full sm:w-1/3 flex justify-end space-x-2">
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      const header = ["Nom d'utilisateur", "Nom", "Prénom", "Région", "Secteur", "Matricule", "Téléphone", "Email", "Statut"];
-                      const rows = filteredSectorAgents.map((a) => [
-                        a.username || "",
-                        a.lastName || "",
-                        a.firstName || "",
-                        a.region || "",
-                        a.departement || a.zone || "",
-                        a.matricule || "",
-                        a.phone || "",
-                        a.email || "",
-                        a.isSuspended ? "Suspendu" : "Actif",
-                      ]);
-                      exportArrayToCsv("agents_secteur.csv", header, rows);
-                    }}
-                  >
-                    <FileDown className="h-4 w-4 mr-2" />
-                    Exporter
-                  </Button>
+                  {showExportCsv && (
+                    <Button
+                      variant="outline"
+                      disabled={!canExportCsv}
+                      title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                      onClick={() =>
+                        guardExportCsv(() => {
+                          const header = ["Nom d'utilisateur", "Nom", "Prénom", "Région", "Secteur", "Matricule", "Téléphone", "Email", "Statut"];
+                          const rows = filteredSectorAgents.map((a) => [
+                            a.username || "",
+                            a.lastName || "",
+                            a.firstName || "",
+                            a.region || "",
+                            a.departement || a.zone || "",
+                            a.matricule || "",
+                            a.phone || "",
+                            a.email || "",
+                            a.isSuspended ? "Suspendu" : "Actif",
+                          ]);
+                          exportArrayToCsv("agents_secteur.csv", header, rows);
+                        })
+                      }
+                    >
+                      <FileDown className="h-4 w-4 mr-2" />
+                      Exporter
+                    </Button>
+                  )}
                 </div>
               </div>
 

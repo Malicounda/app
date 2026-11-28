@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/contexts/AuthContext";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { departmentsByRegion } from "@/lib/constants";
 import { apiRequest } from "@/lib/queryClient";
 import { exportMultiSheetXlsx, type ExcelSheetData } from "@/utils/export";
@@ -13,6 +14,7 @@ import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveCo
 
 export default function RegionalStatsPage() {
   const { user } = useAuth();
+  const { showExportCsv, canExportCsv, guardExportCsv } = useActionPolicy("statistics");
   const selectedPeriod = "all";
   const [isExporting, setIsExporting] = useState(false);
 
@@ -209,6 +211,10 @@ export default function RegionalStatsPage() {
     : [];
 
   const handleExportRegionalWorkbook = async () => {
+    if (!canExportCsv) {
+      guardExportCsv(() => {});
+      return;
+    }
     if (!agentRegion || isExporting) return;
     setIsExporting(true);
     try {
@@ -1204,11 +1210,11 @@ export default function RegionalStatsPage() {
           <CardHeader>
             <CardTitle>Accès refusé</CardTitle>
             <CardDescription>
-              Vous devez être connecté en tant qu'agent pour accéder aux statistiques régionales.
+              Vous n'êtes pas autorisé à accéder à cette page.
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <p>Cette page est réservée aux agents des Eaux et Forêts.</p>
+            <p>Cette fonctionnalité n'est pas disponible pour votre compte.</p>
           </CardContent>
         </Card>
       </div>
@@ -1226,28 +1232,31 @@ export default function RegionalStatsPage() {
               {agent?.region ? `Région de ${agent.region}` : "Chargement..."}
             </p>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleExportRegionalWorkbook}
-            disabled={!agentRegion || isExporting}
-            className="gap-2 bg-white hover:bg-emerald-50 border-emerald-200 text-emerald-800 shadow-sm"
-          >
-            {isExporting ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Download className="h-4 w-4" />
-            )}
-            {isExporting ? "Export en cours..." : "Exporter Excel"}
-          </Button>
+          {showExportCsv && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleExportRegionalWorkbook}
+              disabled={!agentRegion || isExporting || !canExportCsv}
+              title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+              className="gap-2 bg-white hover:bg-emerald-50 border-emerald-200 text-emerald-800 shadow-sm"
+            >
+              {isExporting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              {isExporting ? "Export en cours..." : "Exporter Excel"}
+            </Button>
+          )}
         </div>
 
         {/* Graphiques */}
         <Tabs defaultValue="revenue" className="space-y-4">
-          <TabsList>
-            <TabsTrigger value="revenue">Répartition des recettes</TabsTrigger>
-            <TabsTrigger value="taxes">Taxes d'abattage</TabsTrigger>
-            <TabsTrigger value="permits">Suivi</TabsTrigger>
+          <TabsList className="w-full sm:w-auto flex-wrap h-auto">
+            <TabsTrigger value="revenue" className="flex-1 sm:flex-initial">Répartition des recettes</TabsTrigger>
+            <TabsTrigger value="taxes" className="flex-1 sm:flex-initial">Taxes d&apos;abattage</TabsTrigger>
+            <TabsTrigger value="permits" className="flex-1 sm:flex-initial">Suivi</TabsTrigger>
           </TabsList>
 
           <TabsContent value="permits" className="space-y-4">

@@ -1,4 +1,5 @@
 import { useAuth } from "@/contexts/AuthContext";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { apiRequest } from "@/lib/api";
 import { exportArrayToCsv, exportMultiSheetXlsx } from "@/utils/export";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -162,7 +163,13 @@ export default function NationalStatistics({
   hideEmbeddedTabs = false,
   onRegisterExport,
 }: NationalStatisticsProps = {}) {
+  const { showExportCsv, canExportCsv, guardExportCsv, canPrint, guardPrint } = useActionPolicy("statistics");
+
   const handlePrint = () => {
+    if (!canPrint) {
+      guardPrint(() => {});
+      return;
+    }
     const style = document.createElement('style');
     style.id = 'print-style-national';
     style.innerHTML = `
@@ -2260,6 +2267,10 @@ export default function NationalStatistics({
 
   // Export unifié pour l'onglet actif (dans les exports, DEFCCS est comptabilisé dans Dakar)
   const handleExportActiveTab = async () => {
+    if (!embedded && !canExportCsv) {
+      guardExportCsv(() => {});
+      return;
+    }
     switch (activeTab) {
       case 'overview': {
         const curYear = new Date().getFullYear();
@@ -3776,10 +3787,18 @@ export default function NationalStatistics({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 justify-end print:hidden">
-                <Button variant="outline" className="flex items-center gap-2 px-3 py-2 text-sm" onClick={handleExportActiveTab}>
-                  <FileDown className="w-4 h-4" />
-                  Exporter
-                </Button>
+                {showExportCsv && (
+                  <Button
+                    variant="outline"
+                    className="flex items-center gap-2 px-3 py-2 text-sm"
+                    disabled={!canExportCsv}
+                    title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                    onClick={handleExportActiveTab}
+                  >
+                    <FileDown className="w-4 h-4" />
+                    Exporter
+                  </Button>
+                )}
               </div>
             </div>
           )}

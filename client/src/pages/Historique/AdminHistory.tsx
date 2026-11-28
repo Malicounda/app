@@ -17,6 +17,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiRequest, getQueryFn } from "@/lib/queryClient";
 import { exportMultiSheetExcel } from "@/lib/excelWorkbook";
 import { Hunter } from "@/types/hunters";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
@@ -34,6 +35,12 @@ interface HistoryEvent {
   actorName?: string | null;
   actorUsername?: string | null;
   actorRole?: string | null;
+  actorServiceLocation?: string | null;
+  actorRoleLabel?: string | null;
+  actorRegion?: string | null;
+  actorDepartement?: string | null;
+  actorArrondissement?: string | null;
+  targetName?: string | null;
   actorMatricule?: string | null;
 }
 
@@ -42,6 +49,14 @@ interface UserShort {
   username?: string | null;
   firstName?: string | null;
   lastName?: string | null;
+}
+
+function normalizeSearchText(value: unknown): string {
+  return String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
 }
 
 /* ── Infractions Journal ─────────────────────────────────────────────── */
@@ -56,15 +71,15 @@ function InfractionsJournal({ page, setPage, perPage }: { page: number; setPage:
   const filtered = useMemo(() => {
     if (!infractions) return [];
     if (!searchInfraction) return infractions;
-    const q = searchInfraction.toLowerCase();
+    const q = normalizeSearchText(searchInfraction);
     return infractions.filter((inf: any) => {
       const contrevenants = (inf.contrevenants || []) as any[];
-      const contStr = contrevenants.map((c: any) => `${c.nom || ""} ${c.prenom || ""} ${c.numero_piece || ""}`).join(" ").toLowerCase();
-      const nature = (inf.item_nature || inf.code || "").toLowerCase();
-      const agent = `${inf.agent_nom || ""} ${inf.agent_prenom || ""}`.toLowerCase();
-      const lieu = `${inf.region || ""} ${inf.departement || ""} ${inf.commune || ""}`.toLowerCase();
-      const quittance = (inf.numero_quittance || "").toLowerCase();
-      return contStr.includes(q) || nature.includes(q) || agent.includes(q) || lieu.includes(q) || quittance.includes(q);
+      const contStr = contrevenants.map((c: any) => `${c.nom || ""} ${c.prenom || ""} ${c.numero_piece || ""}`).join(" ");
+      const nature = inf.item_nature || inf.code || "";
+      const agent = `${inf.agent_nom || ""} ${inf.agent_prenom || ""}`;
+      const lieu = `${inf.region || ""} ${inf.departement || ""} ${inf.commune || ""}`;
+      const quittance = inf.numero_quittance || "";
+      return normalizeSearchText(`${contStr} ${nature} ${agent} ${lieu} ${quittance}`).includes(q);
     });
   }, [infractions, searchInfraction]);
 
@@ -165,6 +180,7 @@ function InfractionsJournal({ page, setPage, perPage }: { page: number; setPage:
 }
 
 export default function AdminHistory() {
+  const { showExportCsv, canExportCsv, guardExportCsv } = useActionPolicy("history");
   const ALL_OPERATIONS_VALUE = "__ALL_OPERATIONS__";
   const ALL_ENTITY_TYPES_VALUE = "__ALL_ENTITY_TYPES__";
 
@@ -251,17 +267,19 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
       }
     }
 
-    // Filtrer par texte de recherche
-    // Filtrer par texte de recherche
+    // Filtrer par texte de recherche (insensible à la casse et aux accents)
     if (searchQuery) {
-      const query = searchQuery.toLowerCase();
-      const matches =
-        (event.details || '').toLowerCase().includes(query) ||
-        (event.actorName || '').toLowerCase().includes(query) ||
-        (event.actorUsername || '').toLowerCase().includes(query) ||
-        (event.operation || '').toLowerCase().includes(query) ||
-        (event.entityType || '').toLowerCase().includes(query);
-      if (!matches) return false;
+      const query = normalizeSearchText(searchQuery);
+      const searchable = normalizeSearchText([
+        event.details,
+        event.actorName,
+        event.actorUsername,
+        event.actorRegion,
+        event.actorDepartement,
+        event.operation,
+        event.entityType,
+      ].filter(Boolean).join(" "));
+      if (!searchable.includes(query)) return false;
     }
 
     // Onglet global "Tout" : afficher l'ensemble des événements du système
@@ -399,11 +417,15 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
     refetchOnWindowFocus: false,
   });
 
-  // Map rapide id -> display name
+  // Map rapide id -> display name (sans exposer d'ID de table)
   const usersMap = new Map<number, string>();
   (usersData || []).forEach((u) => {
     const name = [u.firstName, u.lastName].filter(Boolean).join(' ').trim();
-    usersMap.set(u.id, name || (u.username ? String(u.username) : `ID: ${u.id}`));
+    if (name) {
+      usersMap.set(u.id, name);
+    } else if (u.username) {
+      usersMap.set(u.id, String(u.username));
+    }
   });
 
   const huntersMap = new Map<number, string>();
@@ -416,41 +438,47 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
     const raw = String(ev.details || '');
     if (!raw) return raw;
 
-    // Remplacer "utilisateur ID 123" ou "utilisateur ID: 123" par "utilisateur Nom Prénom" si possible
+    const targetFallback = ev.targetName?.trim();
+
+    // Remplacer "utilisateur ID 123" ou "utilisateur ID: 123" par "utilisateur Nom Prénom" sans exposer l'ID
     const withUsers = raw.replace(/(utilisateur\s+)(?:ID\s*:?\s*)(\d+)/gi, (_m, p1: string, idStr: string) => {
       const id = Number(idStr);
-      const name = usersMap.get(id);
-      return name ? `${p1}${name} (ID: ${idStr})` : `${p1}ID ${idStr}`;
+      const name = usersMap.get(id) || targetFallback;
+      return name ? `${p1}${name}` : p1.trim();
     });
 
-    // Remplacer "chasseur ... ID 123" par "chasseur ... Nom Prénom" si possible
+    // Remplacer "chasseur ... ID 123" par "chasseur ... Nom Prénom" sans exposer l'ID
     const withHunters = withUsers.replace(/(chasseur[^\d]{0,30})(?:ID\s*:?\s*)(\d+)/gi, (_m, p1: string, idStr: string) => {
       const id = Number(idStr);
-      const name = huntersMap.get(id);
-      return name ? `${p1}${name} (ID: ${idStr})` : `${p1}ID ${idStr}`;
+      const name = huntersMap.get(id) || targetFallback;
+      return name ? `${p1}${name}` : p1.trim();
     });
 
     // Cas "Chasseur supprimé: ID 97" / "Utilisateur supprimé: ID 172"
     const withDeletedLabel = withHunters
       .replace(/(Utilisateur\s+supprim[ée]\s*:\s*)(?:ID\s*:?\s*)(\d+)/gi, (_m, p1: string, idStr: string) => {
         const id = Number(idStr);
-        const name = usersMap.get(id);
-        return name ? `${p1}${name} (ID: ${idStr})` : `${p1}ID ${idStr}`;
+        const name = usersMap.get(id) || targetFallback;
+        return name ? `${p1}${name}` : `${p1}compte supprimé`;
       })
       .replace(/(Chasseur\s+supprim[ée]\s*:\s*)(?:ID\s*:?\s*)(\d+)/gi, (_m, p1: string, idStr: string) => {
         const id = Number(idStr);
-        const name = huntersMap.get(id);
-        return name ? `${p1}${name} (ID: ${idStr})` : `${p1}ID ${idStr}`;
+        const name = huntersMap.get(id) || targetFallback;
+        return name ? `${p1}${name}` : `${p1}dossier supprimé`;
       });
 
-    return withDeletedLabel;
+    // Nettoyer tout résidu "(ID: 123)" ou "ID: 123"
+    return withDeletedLabel
+      .replace(/\s*\(?\s*\bID\s*:\s*\d+\s*\)?/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
   };
 
   const extractActor = (ev: HistoryEvent) => {
-    if (ev.actorName) {
-      return ev.actorUsername ? `${ev.actorName} (@${ev.actorUsername})` : ev.actorName;
+    if (ev.actorName && ev.actorName.trim()) {
+      return ev.actorName.trim();
     }
-    if (ev.actorUsername) return `@${ev.actorUsername}`;
+    if (ev.actorUsername) return ev.actorUsername;
     if (ev.userId && usersMap.has(ev.userId)) return usersMap.get(ev.userId);
     // tenter d'extraire depuis details JSON ou texte "Utilisateur: xxx"
     try {
@@ -458,9 +486,22 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
       if (parsed && parsed.actorName) return parsed.actorName;
     } catch {
       const match = String(ev.details || '').match(/Utilisateur\s*:\s*([^\s—-]+)/i);
-      if (match?.[1] && match[1].toLowerCase() !== 'inconnu') return `@${match[1]}`;
+      if (match?.[1] && match[1].toLowerCase() !== 'inconnu') return match[1];
     }
     return 'Système';
+  };
+
+  const extractActorMeta = (ev: HistoryEvent) => {
+    const roleMap: Record<string, string> = {
+      admin: 'Administrateur',
+      agent: ev.actorServiceLocation || 'Agent Régional (IREF)',
+      'sub-agent': ev.actorServiceLocation || 'Agent Secteur',
+      'hunting-guide': 'Guide de chasse',
+      hunter: 'Chasseur',
+    };
+    const roleLabel = ev.actorRoleLabel?.trim() || (ev.actorRole ? roleMap[ev.actorRole.toLowerCase()] : '') || '';
+    const zone = Array.from(new Set([ev.actorRegion, ev.actorDepartement, ev.actorArrondissement].filter(Boolean))).join(' • ');
+    return [roleLabel, zone].filter(Boolean).join(' • ');
   };
 
   // Safe JSON parse for details
@@ -645,6 +686,10 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
   };
 
   const handleExportSystemWorkbook = () => {
+    if (!canExportCsv) {
+      guardExportCsv(() => {});
+      return;
+    }
     const toRows = (list: HistoryEvent[]) =>
       list.map((ev) => [
         ev.createdAt ? format(new Date(ev.createdAt), "dd/MM/yyyy HH:mm", { locale: fr }) : "—",
@@ -685,15 +730,19 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
             <h1 className="text-3xl font-bold">Historique du système</h1>
             <p className="text-sm opacity-75">Journal d&apos;audit global : qui fait quoi, connexions, déconnexions et actions sur tous les modules</p>
           </div>
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleExportSystemWorkbook}
-            className="gap-2 bg-emerald-700 hover:bg-emerald-800 text-white self-start sm:self-auto"
-          >
-            <Download className="h-4 w-4" />
-            Exporter tout (Classeur)
-          </Button>
+          {showExportCsv && (
+            <Button
+              type="button"
+              size="sm"
+              disabled={!canExportCsv}
+              title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+              onClick={handleExportSystemWorkbook}
+              className="gap-2 bg-emerald-700 hover:bg-emerald-800 text-white self-start sm:self-auto"
+            >
+              <Download className="h-4 w-4" />
+              Exporter tout (Classeur)
+            </Button>
+          )}
         </div>
 
       <Card className="overflow-hidden border-0 shadow-md min-w-0">
@@ -902,9 +951,14 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
                             </Badge>
                           </td>
                           <td className="py-4 px-6">
-                            <div className="flex items-center gap-1.5">
-                              <UserIcon className="h-4 w-4 text-gray-500" />
-                              <span className="text-sm text-gray-800">{extractActor(event)}</span>
+                            <div className="flex flex-col gap-0.5">
+                              <div className="flex items-center gap-1.5">
+                                <UserIcon className="h-4 w-4 text-gray-500 shrink-0" />
+                                <span className="text-sm font-medium text-gray-800">{extractActor(event)}</span>
+                              </div>
+                              {extractActorMeta(event) && (
+                                <span className="text-xs text-gray-500 ml-5">{extractActorMeta(event)}</span>
+                              )}
                             </div>
                           </td>
                           <td className="py-4 px-6">

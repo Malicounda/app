@@ -1,6 +1,23 @@
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -12,8 +29,23 @@ import { departmentsByRegion, regionEnum } from "@/lib/constants";
 import { apiRequest } from "@/lib/queryClient";
 import { exportArrayToCsv } from "@/utils/export";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { User, TrendingUp, MapPin, UserCheck, AlertTriangle, MoreVertical, Filter, Download, PlusCircle, Edit, Shield, CheckCircle, XCircle } from "lucide-react";
+import {
+  Building2,
+  CheckCircle2,
+  Download,
+  Edit3,
+  Globe2,
+  Layers,
+  MapPin,
+  RotateCcw,
+  Search,
+  Trash2,
+  UserCheck,
+  X,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+
+type NiveauHierarchique = "NATIONAL" | "REGIONAL" | "SECTEUR";
 
 type AgentInfo = {
   idAgent: number;
@@ -30,7 +62,6 @@ type AgentInfo = {
   commune: string | null;
   arrondissement: string | null;
   userRole: string | null;
-  geoRestrictionEnabled?: boolean;
 };
 
 type Affectation = {
@@ -43,7 +74,7 @@ type Affectation = {
   agentRegion?: string | null;
   agentDepartement?: string | null;
   domaineNom?: string | null;
-  niveauHierarchique: "NATIONAL" | "REGIONAL" | "SECTEUR";
+  niveauHierarchique: NiveauHierarchique;
   roleMetierId?: number | null;
   codeZone: string;
   active: boolean;
@@ -59,6 +90,195 @@ type Domaine = {
   isActive: boolean;
   createdAt: string;
 };
+
+const NIVEAU_META: Record<NiveauHierarchique, { label: string; badgeClass: string; help: string }> = {
+  NATIONAL: {
+    label: "National",
+    badgeClass: "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800",
+    help: "Accès étendu à l'ensemble du territoire national.",
+  },
+  REGIONAL: {
+    label: "Régional",
+    badgeClass: "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800",
+    help: "Accès limité à la région administrative sélectionnée.",
+  },
+  SECTEUR: {
+    label: "Secteur",
+    badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800",
+    help: "Accès limité au département / secteur opérationnel sélectionné.",
+  },
+};
+
+function normalizeStr(s: string | null | undefined): string {
+  return String(s || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[-_\s]+/g, " ")
+    .trim();
+}
+
+function normalizeCompact(s: string | null | undefined): string {
+  return normalizeStr(s).replace(/\s+/g, "");
+}
+
+function resolveRegionLabel(rawRegion?: string | null, rawDepartement?: string | null): string {
+  const cleanReg = String(rawRegion || "").trim();
+  if (cleanReg) {
+    const normReg = normalizeCompact(cleanReg);
+    if (normReg === "national") return "NATIONAL";
+    const found = regionEnum.find(
+      (r) => normalizeCompact(r.value) === normReg || normalizeCompact(r.label) === normReg
+    );
+    return found ? found.label : cleanReg.toUpperCase();
+  }
+
+  const cleanDep = String(rawDepartement || "").trim();
+  if (cleanDep) {
+    const normDep = normalizeCompact(cleanDep.replace(/^secteur\s+/i, ""));
+    const entries = Object.entries(departmentsByRegion) as [string, { value: string; label: string }[]][];
+    for (const [regKey, depts] of entries) {
+      const foundDep = depts.find(
+        (d) =>
+          normalizeCompact(d.value) === normDep ||
+          normalizeCompact(d.label.replace(/^secteur\s+/i, "")) === normDep ||
+          normalizeCompact(d.label) === normDep
+      );
+      if (foundDep) {
+        const foundReg = regionEnum.find((r) => r.value === regKey);
+        return foundReg ? foundReg.label : regKey.toUpperCase();
+      }
+    }
+  }
+
+  return "";
+}
+
+function resolveSectorCode(rawDepartement?: string | null, rawRegion?: string | null): string {
+  const cleanDep = String(rawDepartement || "").trim();
+  if (cleanDep) {
+    const stripped = cleanDep.replace(/^secteur\s+/i, "").trim();
+    const normDep = normalizeCompact(stripped);
+    const entries = Object.entries(departmentsByRegion) as [string, { value: string; label: string }[]][];
+    for (const [, depts] of entries) {
+      const foundDep = depts.find(
+        (d) =>
+          normalizeCompact(d.value) === normDep ||
+          normalizeCompact(d.label.replace(/^secteur\s+/i, "")) === normDep ||
+          normalizeCompact(d.label) === normDep
+      );
+      if (foundDep) {
+        return foundDep.label.replace(/^secteur\s+/i, "").toUpperCase();
+      }
+    }
+    return stripped.toUpperCase();
+  }
+  return resolveRegionLabel(rawRegion, null);
+}
+
+const ALL_SECTOR_OPTIONS = (() => {
+  const items: Array<{ code: string; label: string; regionLabel: string }> = [];
+  const entries = Object.entries(departmentsByRegion) as [string, { value: string; label: string }[]][];
+  for (const [regKey, depts] of entries) {
+    const regionLabel = regionEnum.find((r) => r.value === regKey)?.label || regKey.toUpperCase();
+    for (const d of depts) {
+      const cleanName = d.label.replace(/^secteur\s+/i, "").toUpperCase();
+      items.push({
+        code: cleanName,
+        label: `${cleanName} (${regionLabel})`,
+        regionLabel,
+      });
+    }
+  }
+  return items.sort((a, b) => a.code.localeCompare(b.code, "fr"));
+})();
+
+function inferDefaultNiveau(agent: AgentInfo | null): NiveauHierarchique {
+  if (!agent) return "REGIONAL";
+  const r = String(agent.userRole || "").toLowerCase();
+  if (r === "admin" || normalizeCompact(agent.region) === "national") return "NATIONAL";
+  if (r === "sub-agent" || Boolean(agent.departement)) return "SECTEUR";
+  return "REGIONAL";
+}
+
+function inferZoneForNiveau(agent: AgentInfo | null, niveau: NiveauHierarchique | ""): string {
+  if (!niveau) return "";
+  if (niveau === "NATIONAL") return "NATIONAL";
+  if (!agent) return "";
+  if (niveau === "REGIONAL") {
+    return resolveRegionLabel(agent.region, agent.departement) || "";
+  }
+  return resolveSectorCode(agent.departement, agent.region) || "";
+}
+
+interface ZoneFieldProps {
+  niveau: NiveauHierarchique | "";
+  zone: string;
+  onChange: (value: string) => void;
+}
+
+/** Sélecteur de zone territorial aligné sur le niveau hiérarchique choisi. */
+function ZoneSelector({ niveau, zone, onChange }: ZoneFieldProps) {
+  if (!niveau) {
+    return (
+      <Input
+        disabled
+        value=""
+        placeholder="Choisissez d'abord un niveau"
+        className="h-10 bg-muted/40"
+      />
+    );
+  }
+
+  if (niveau === "NATIONAL") {
+    return (
+      <div className="h-10 px-3 rounded-md border bg-purple-50/60 dark:bg-purple-950/30 border-purple-200 dark:border-purple-800 flex items-center gap-2 text-sm font-medium text-purple-800 dark:text-purple-200">
+        <Globe2 className="w-4 h-4 shrink-0" />
+        <span>NATIONAL (Tout le territoire)</span>
+      </div>
+    );
+  }
+
+  if (niveau === "REGIONAL") {
+    const hasExactRegion = regionEnum.some((r) => r.label === zone);
+    return (
+      <Select value={zone} onValueChange={onChange}>
+        <SelectTrigger className="h-10">
+          <SelectValue placeholder="Sélectionner une région" />
+        </SelectTrigger>
+        <SelectContent>
+          {zone && !hasExactRegion && (
+            <SelectItem value={zone}>{zone}</SelectItem>
+          )}
+          {regionEnum.map((r) => (
+            <SelectItem key={r.value} value={r.label}>
+              {r.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    );
+  }
+
+  const hasExactSector = ALL_SECTOR_OPTIONS.some((s) => s.code === zone);
+  return (
+    <Select value={zone} onValueChange={onChange}>
+      <SelectTrigger className="h-10">
+        <SelectValue placeholder="Sélectionner un secteur / département" />
+      </SelectTrigger>
+      <SelectContent>
+        {zone && !hasExactSector && (
+          <SelectItem value={zone}>{zone}</SelectItem>
+        )}
+        {ALL_SECTOR_OPTIONS.map((s) => (
+          <SelectItem key={s.code} value={s.code}>
+            {s.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
 
 export default function AffectationsPage() {
   const qc = useQueryClient();
@@ -80,266 +300,1110 @@ export default function AffectationsPage() {
     queryFn: () => apiRequest<Domaine[]>({ url: "/api/domaines", method: "GET" }),
   });
 
-  const isLoading = isLoadingAffectations || isLoadingAgents || isLoadingDomaines;
-
-  // ===== FORM STATE =====
-  const [selectedAgentId, setSelectedAgentId] = useState("");
-  const [selectedDomaineId, setSelectedDomaineId] = useState("");
-  const [selectedNiveau, setSelectedNiveau] = useState("");
-  const [selectedZone, setSelectedZone] = useState("");
-  
-  // GPS Restriction State (Legacy/Optional)
-  const [geoRestrictionEnabled, setGeoRestrictionEnabled] = useState(false);
-  const [restrictionType, setRestrictionType] = useState<string>("");
-
-  // Normalize a string for comparison (remove accents, lowercase)
-  const normalizeStr = (s: string) =>
-    String(s || "")
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[-_\s]+/g, "");
-
-  // Déduit le nom de la région d'un agent (même si seul le département est renseigné)
-  const resolveRegionName = (rawRegion?: string | null, rawDepartement?: string | null): string => {
-    const cleanReg = String(rawRegion || "").trim();
-    if (cleanReg) {
-      const normReg = normalizeStr(cleanReg);
-      if (normReg === "national") return "NATIONAL";
-      const found = regionEnum.find(
-        (r) => normalizeStr(r.value) === normReg || normalizeStr(r.label) === normReg
-      );
-      return found ? found.label : cleanReg.toUpperCase();
-    }
-
-    const cleanDep = String(rawDepartement || "").trim();
-    if (cleanDep) {
-      const normDep = normalizeStr(cleanDep.replace(/^secteur\s+/i, ""));
-      const entries = Object.entries(departmentsByRegion) as [string, { value: string; label: string }[]][];
-      for (const [regKey, depts] of entries) {
-        const foundDep = depts.find(
-          (d) =>
-            normalizeStr(d.value) === normDep ||
-            normalizeStr(d.label.replace(/^secteur\s+/i, "")) === normDep ||
-            normalizeStr(d.label) === normDep
-        );
-        if (foundDep) {
-          const foundReg = regionEnum.find((r) => r.value === regKey);
-          return foundReg ? foundReg.label : regKey.toUpperCase();
-        }
-      }
-    }
-
-    return "";
-  };
-
-  // Auto-filled fields from selected agent
-  const selectedAgent = useMemo(() => {
-    if (!selectedAgentId) return null;
-    return agentsList.find((a: AgentInfo) => String(a.idAgent) === selectedAgentId) || null;
-  }, [selectedAgentId, agentsList]);
-
-  const selectedAgentRegion = useMemo(() => {
-    if (!selectedAgent) return "";
-    return resolveRegionName(selectedAgent.region, selectedAgent.departement);
-  }, [selectedAgent]);
-
-  // Auto-fill when agent changes
-  useEffect(() => {
-    if (selectedAgent) {
-      setGeoRestrictionEnabled(false);
-      setRestrictionType("");
-    }
-  }, [selectedAgent]);
-
-  // ===== TABLE SEARCH/FILTER =====
-  const [searchMatricule, setSearchMatricule] = useState("");
-
-  const filtered = useMemo(() => {
-    const q = searchMatricule.trim().toLowerCase();
-    if (!q) return affectations;
-    return affectations.filter((a) => String(a.agentMatricule || "").toLowerCase().includes(q));
-  }, [affectations, searchMatricule]);
-
-  const pagination = usePagination(filtered, { pageSize: 10 });
-
-  const applyGeoRestrictionMutation = useMutation({
-    mutationFn: async () => {
-      if (!selectedAgent) throw new Error("Aucun agent sélectionné");
-      return apiRequest({
-        url: `/api/users/${selectedAgent.userId}/geo-restriction`,
-        method: "PATCH",
-        data: {
-          geoRestrictionEnabled,
-          restrictionType: restrictionType || null,
-        },
-      });
-    },
-    onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ["/api/agents"] });
-      toast({ title: "Restriction géographique appliquée" });
-    },
-    onError: (e: any) => {
-      toast({ title: "Erreur", description: e?.message || "Mise à jour impossible", variant: "destructive" });
-    },
+  const { data: gradesList = [] } = useQuery<Array<{ id: number; code: string; label: string; isActive: boolean }>>({
+    queryKey: ["/api/agent-grades"],
+    queryFn: () => apiRequest<Array<{ id: number; code: string; label: string; isActive: boolean }>>({ url: "/api/agent-grades", method: "GET" }),
   });
 
+  const officialGradeLabels = useMemo(
+    () => (Array.isArray(gradesList) ? gradesList.filter((g) => g.isActive) : []),
+    [gradesList]
+  );
+
+  const resolveOfficialGrade = (raw?: string | null): string | null => {
+    const k = normalizeCompact(raw);
+    if (!k) return null;
+    const match = officialGradeLabels.find(
+      (g) => normalizeCompact(g.label) === k || normalizeCompact(g.code) === k
+    );
+    return match ? match.label : null;
+  };
+
+  const isLoading = isLoadingAffectations || isLoadingAgents || isLoadingDomaines;
+
+  // ===== FORM STATE (Création ou Mise à jour intelligente) =====
+  const [agentSearchQuery, setAgentSearchQuery] = useState("");
+  const [selectedAgentId, setSelectedAgentId] = useState("");
+  const [selectedDomaineId, setSelectedDomaineId] = useState("");
+  const [selectedNiveau, setSelectedNiveau] = useState<NiveauHierarchique | "">("");
+  const [selectedZone, setSelectedZone] = useState("");
+
+  // ===== JOURNAL SEARCH & FILTERS =====
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterDomaineId, setFilterDomaineId] = useState("ALL");
+  const [filterNiveau, setFilterNiveau] = useState("ALL");
+  const [filterStatut, setFilterStatut] = useState("ALL");
+
+  // ===== EDIT / DELETE DIALOGS =====
+  const [editingAffectation, setEditingAffectation] = useState<Affectation | null>(null);
+  const [editNiveau, setEditNiveau] = useState<NiveauHierarchique>("REGIONAL");
+  const [editZone, setEditZone] = useState("");
+  const [editActive, setEditActive] = useState(true);
+  const [deleteTarget, setDeleteTarget] = useState<Affectation | null>(null);
+
+  const agentsById = useMemo(() => {
+    const map = new Map<number, AgentInfo>();
+    for (const ag of agentsList) map.set(ag.idAgent, ag);
+    return map;
+  }, [agentsList]);
+
+  const sortedAgents = useMemo(() => {
+    return [...agentsList].sort((a, b) => {
+      const nameA = `${a.nom || ""} ${a.prenom || ""} ${a.matriculeSol || ""}`.trim();
+      const nameB = `${b.nom || ""} ${b.prenom || ""} ${b.matriculeSol || ""}`.trim();
+      return nameA.localeCompare(nameB, "fr");
+    });
+  }, [agentsList]);
+
+  const filteredFormAgents = useMemo(() => {
+    const q = normalizeStr(agentSearchQuery);
+    if (!q) return sortedAgents;
+    const compactQ = normalizeCompact(agentSearchQuery);
+    return sortedAgents.filter((ag) => {
+      const hay = normalizeStr([ag.matriculeSol, ag.nom, ag.prenom, ag.region, ag.departement].filter(Boolean).join(" "));
+      const compactMat = normalizeCompact(ag.matriculeSol);
+      return hay.includes(q) || compactMat.includes(compactQ);
+    });
+  }, [sortedAgents, agentSearchQuery]);
+
+  const handleAgentSearchChange = (value: string) => {
+    setAgentSearchQuery(value);
+    const compactQ = normalizeCompact(value);
+    if (!compactQ) return;
+    const exactMatch = sortedAgents.find((ag) => normalizeCompact(ag.matriculeSol) === compactQ);
+    if (exactMatch) {
+      handleSelectAgent(String(exactMatch.idAgent));
+    }
+  };
+
+  const selectedAgent = useMemo(
+    () => (selectedAgentId ? agentsById.get(Number(selectedAgentId)) || null : null),
+    [selectedAgentId, agentsById]
+  );
+
+  // Affectations déjà existantes pour l'agent sélectionné
+  const agentExistingAffectations = useMemo(() => {
+    if (!selectedAgent) return [];
+    return affectations.filter((a) => a.agentId === selectedAgent.idAgent);
+  }, [affectations, selectedAgent]);
+
+  // Détecte si l'agent a déjà une affectation sur le domaine sélectionné (évite tout conflit 409)
+  const existingForPair = useMemo(() => {
+    if (!selectedAgent || !selectedDomaineId) return null;
+    return (
+      affectations.find(
+        (a) => a.agentId === selectedAgent.idAgent && String(a.domaineId) === selectedDomaineId
+      ) || null
+    );
+  }, [affectations, selectedAgent, selectedDomaineId]);
+
+  const selectedDomaine = useMemo(
+    () => domainesList.find((d) => String(d.id) === selectedDomaineId) || null,
+    [domainesList, selectedDomaineId]
+  );
+
+  // Lorsqu'on change d'agent, pré-remplir niveau et zone par défaut selon sa fiche
+  const handleSelectAgent = (agentIdStr: string) => {
+    setSelectedAgentId(agentIdStr);
+    const ag = agentsById.get(Number(agentIdStr)) || null;
+    if (!ag) {
+      setSelectedNiveau("");
+      setSelectedZone("");
+      return;
+    }
+    const existing = selectedDomaineId
+      ? affectations.find(
+          (a) => a.agentId === ag.idAgent && String(a.domaineId) === selectedDomaineId
+        )
+      : null;
+    if (existing) {
+      setSelectedNiveau(existing.niveauHierarchique);
+      setSelectedZone(existing.codeZone);
+    } else {
+      const defNiveau = inferDefaultNiveau(ag);
+      setSelectedNiveau(defNiveau);
+      setSelectedZone(inferZoneForNiveau(ag, defNiveau));
+    }
+  };
+
+  // Lorsqu'on change de domaine, synchroniser si une affectation existe déjà pour la paire (agent, domaine)
+  const handleSelectDomaine = (domIdStr: string) => {
+    setSelectedDomaineId(domIdStr);
+    if (!selectedAgent) return;
+    const existing = affectations.find(
+      (a) => a.agentId === selectedAgent.idAgent && String(a.domaineId) === domIdStr
+    );
+    if (existing) {
+      setSelectedNiveau(existing.niveauHierarchique);
+      setSelectedZone(existing.codeZone);
+    } else {
+      const defNiveau = inferDefaultNiveau(selectedAgent);
+      setSelectedNiveau(defNiveau);
+      setSelectedZone(inferZoneForNiveau(selectedAgent, defNiveau));
+    }
+  };
+
+  // Lorsqu'on change de niveau hiérarchique, ajuster automatiquement la zone cohérente
+  const handleSelectNiveau = (next: string) => {
+    const niveau = next as NiveauHierarchique;
+    setSelectedNiveau(niveau);
+    setSelectedZone(inferZoneForNiveau(selectedAgent, niveau));
+  };
+
+  const resetForm = () => {
+    setAgentSearchQuery("");
+    setSelectedAgentId("");
+    setSelectedDomaineId("");
+    setSelectedNiveau("");
+    setSelectedZone("");
+  };
+
+  // ===== MUTATIONS =====
   const saveAffectationMutation = useMutation({
     mutationFn: async () => {
-      if (!selectedAgent || !selectedDomaineId || !selectedNiveau) {
-        throw new Error("Veuillez remplir tous les champs obligatoires (Agent, Domaine, Niveau)");
+      if (!selectedAgent || !selectedDomaineId || !selectedNiveau || !selectedZone.trim()) {
+        throw new Error("Veuillez sélectionner l'agent, le domaine, le niveau et la zone.");
       }
-      const autoZone =
-        selectedAgentRegion ||
-        selectedAgent.region ||
-        selectedAgent.departement ||
-        (selectedNiveau === "NATIONAL" ? "NATIONAL" : "NON DÉFINI");
-      return apiRequest({
+      const cleanZone = selectedZone.trim().toUpperCase();
+      if (existingForPair) {
+        return apiRequest<Affectation>({
+          url: `/api/affectations/${existingForPair.id}`,
+          method: "PUT",
+          data: {
+            niveauHierarchique: selectedNiveau,
+            codeZone: cleanZone,
+            active: true,
+          },
+        });
+      }
+      return apiRequest<Affectation>({
         url: "/api/affectations",
         method: "POST",
         data: {
           agentId: selectedAgent.idAgent,
           domaineId: Number(selectedDomaineId),
           niveauHierarchique: selectedNiveau,
-          codeZone: String(autoZone).toUpperCase(),
+          codeZone: cleanZone,
           active: true,
         },
       });
     },
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ["/api/affectations"] });
-      toast({ title: "Affectation enregistrée avec succès" });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["/api/affectations"] }),
+        qc.invalidateQueries({ queryKey: ["/api/agents"] }),
+        qc.invalidateQueries({ queryKey: ["/api/users"] }),
+      ]);
+      toast({
+        title: existingForPair ? "Affectation mise à jour" : "Affectation enregistrée",
+        description: selectedAgent
+          ? `${selectedAgent.prenom || ""} ${selectedAgent.nom || ""} (${selectedAgent.matriculeSol}) — ${selectedDomaine?.nomDomaine || ""}`
+          : undefined,
+      });
       setSelectedDomaineId("");
-      setSelectedNiveau("");
-      setSelectedZone("");
+      setSelectedNiveau(selectedAgent ? inferDefaultNiveau(selectedAgent) : "");
+      setSelectedZone(
+        selectedAgent ? inferZoneForNiveau(selectedAgent, inferDefaultNiveau(selectedAgent)) : ""
+      );
     },
     onError: (e: any) => {
-      toast({ title: "Erreur", description: e?.message || "Enregistrement impossible", variant: "destructive" });
+      toast({
+        title: "Enregistrement impossible",
+        description: e?.body?.message || e?.message || "Une erreur est survenue",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const updateAffectationMutation = useMutation({
+    mutationFn: async (vars: { id: number; niveauHierarchique: NiveauHierarchique; codeZone: string; active: boolean }) => {
+      return apiRequest<Affectation>({
+        url: `/api/affectations/${vars.id}`,
+        method: "PUT",
+        data: {
+          niveauHierarchique: vars.niveauHierarchique,
+          codeZone: vars.codeZone.trim().toUpperCase(),
+          active: vars.active,
+        },
+      });
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["/api/affectations"] }),
+        qc.invalidateQueries({ queryKey: ["/api/agents"] }),
+        qc.invalidateQueries({ queryKey: ["/api/users"] }),
+      ]);
+      setEditingAffectation(null);
+      toast({ title: "Affectation modifiée avec succès" });
+    },
+    onError: (e: any) => {
+      toast({
+        title: "Modification impossible",
+        description: e?.body?.message || e?.message || "Erreur lors de la mise à jour",
+        variant: "destructive",
+      });
     },
   });
 
   const toggleMutation = useMutation({
     mutationFn: async (vars: { id: number; active: boolean }) => {
-      return apiRequest<Affectation>({ url: `/api/affectations/${vars.id}/active/${vars.active ? "true" : "false"}`, method: "PATCH" });
+      return apiRequest<Affectation>({
+        url: `/api/affectations/${vars.id}/active/${vars.active ? "true" : "false"}`,
+        method: "PATCH",
+      });
     },
-    onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ["/api/affectations"] });
+    onSuccess: async (_data, vars) => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["/api/affectations"] }),
+        qc.invalidateQueries({ queryKey: ["/api/agents"] }),
+        qc.invalidateQueries({ queryKey: ["/api/users"] }),
+      ]);
+      toast({
+        title: vars.active ? "Affectation activée" : "Affectation suspendue",
+      });
     },
     onError: (e: any) => {
-      toast({ title: "Erreur", description: e?.message || "Mise à jour impossible", variant: "destructive" });
+      toast({
+        title: "Mise à jour impossible",
+        description: e?.message || "Erreur serveur",
+        variant: "destructive",
+      });
     },
   });
 
-  // Helper: get restriction zone label for an agent in the table
-  function getAgentRestrictionLabel(agentId: number): string {
-    const agent = agentsList.find((a: AgentInfo) => a.idAgent === agentId);
-    if (!agent) return "-";
-    // Check from user data
-    if (agent.departement) return `Département: ${agent.departement}`;
-    if (agent.commune) return `Commune: ${agent.commune}`;
-    if (agent.arrondissement) return `Arr.: ${agent.arrondissement}`;
-    if (agent.region) return `Région: ${agent.region}`;
-    return "Non défini";
-  }
+  const deleteMutation = useMutation({
+    mutationFn: async (id: number) => {
+      return apiRequest({ url: `/api/affectations/${id}`, method: "DELETE" });
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["/api/affectations"] }),
+        qc.invalidateQueries({ queryKey: ["/api/agents"] }),
+        qc.invalidateQueries({ queryKey: ["/api/users"] }),
+      ]);
+      setDeleteTarget(null);
+      toast({ title: "Affectation supprimée" });
+    },
+    onError: (e: any) => {
+      toast({
+        title: "Suppression impossible",
+        description: e?.message || "Erreur serveur",
+        variant: "destructive",
+      });
+    },
+  });
 
-  // ===== STATS =====
-  const activeCount = affectations.filter(a => a.active).length;
-  const zonesCount = new Set(affectations.map(a => a.codeZone)).size;
-  const agentsCount = new Set(affectations.map(a => a.agentId)).size;
+  // ===== FILTERING =====
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 ||
+    filterDomaineId !== "ALL" ||
+    filterNiveau !== "ALL" ||
+    filterStatut !== "ALL";
+
+  const resetFilters = () => {
+    setSearchQuery("");
+    setFilterDomaineId("ALL");
+    setFilterNiveau("ALL");
+    setFilterStatut("ALL");
+    pagination.setPage(1);
+  };
+
+  const filtered = useMemo(() => {
+    const q = normalizeStr(searchQuery);
+    return affectations.filter((a) => {
+      if (filterDomaineId !== "ALL" && String(a.domaineId) !== filterDomaineId) return false;
+      if (filterNiveau !== "ALL" && a.niveauHierarchique !== filterNiveau) return false;
+      if (filterStatut === "ACTIVE" && !a.active) return false;
+      if (filterStatut === "INACTIVE" && a.active) return false;
+      if (!q) return true;
+
+      const ag = agentsById.get(a.agentId);
+      const haystack = normalizeStr(
+        [
+          a.agentMatricule,
+          a.agentNom ?? ag?.nom,
+          a.agentPrenom ?? ag?.prenom,
+          a.domaineNom,
+          a.niveauHierarchique,
+          a.codeZone,
+          a.agentRegion ?? ag?.region,
+          a.agentDepartement ?? ag?.departement,
+        ]
+          .filter(Boolean)
+          .join(" ")
+      );
+      return haystack.includes(q);
+    });
+  }, [affectations, searchQuery, filterDomaineId, filterNiveau, filterStatut, agentsById]);
+
+  const pagination = usePagination(filtered, { pageSize: 10 });
+
+  // Reset pagination if filters shrink result count below current page
+  useEffect(() => {
+    if (pagination.page > pagination.pageCount && pagination.pageCount >= 1) {
+      pagination.setPage(1);
+    }
+  }, [pagination.page, pagination.pageCount]);
+
+  // ===== STATS RÉELLES =====
+  const activeCount = affectations.filter((a) => a.active).length;
+  const activePct = affectations.length > 0 ? Math.round((activeCount / affectations.length) * 100) : 0;
+  const zonesCount = new Set(affectations.filter((a) => a.active).map((a) => a.codeZone)).size;
+  const deployedAgentsCount = new Set(affectations.filter((a) => a.active).map((a) => a.agentId)).size;
+  const coveredDomainsCount = new Set(affectations.filter((a) => a.active).map((a) => a.domaineId)).size;
+
+  const niveauBreakdown = useMemo(() => {
+    const act = affectations.filter((a) => a.active);
+    const nat = act.filter((a) => a.niveauHierarchique === "NATIONAL").length;
+    const reg = act.filter((a) => a.niveauHierarchique === "REGIONAL").length;
+    const sec = act.filter((a) => a.niveauHierarchique === "SECTEUR").length;
+    if (act.length === 0) return "Aucune active";
+    return [nat ? `${nat} Nat.` : "", reg ? `${reg} Rég.` : "", sec ? `${sec} Sect.` : ""]
+      .filter(Boolean)
+      .join(" • ");
+  }, [affectations]);
+
+  const openEditDialog = (aff: Affectation) => {
+    setEditingAffectation(aff);
+    setEditNiveau(aff.niveauHierarchique);
+    setEditZone(aff.codeZone);
+    setEditActive(!!aff.active);
+  };
+
+  const getDisplayName = (a: Affectation) => {
+    const ag = agentsById.get(a.agentId);
+    return [a.agentNom ?? ag?.nom, a.agentPrenom ?? ag?.prenom].filter(Boolean).join(" ") || "-";
+  };
+
+  const getZoneDisplay = (a: Affectation) => {
+    if (a.niveauHierarchique === "NATIONAL") return "NATIONAL";
+    if (a.codeZone && a.codeZone !== "NON DÉFINI") return a.codeZone;
+    const ag = agentsById.get(a.agentId);
+    return (
+      resolveRegionLabel(a.agentRegion ?? ag?.region, a.agentDepartement ?? ag?.departement) ||
+      a.codeZone ||
+      "-"
+    );
+  };
+
+  const handleExportCsv = () => {
+    const header = ["Matricule", "Nom et Prénom", "Domaine", "Niveau", "Zone d'affectation", "Date", "Statut"];
+    const rows = filtered.map((a) => [
+      a.agentMatricule || "",
+      getDisplayName(a),
+      a.domaineNom || "",
+      NIVEAU_META[a.niveauHierarchique]?.label || a.niveauHierarchique,
+      getZoneDisplay(a),
+      a.dateAffectation ? new Date(a.dateAffectation).toLocaleDateString("fr-FR") : "",
+      a.active ? "Actif" : "Inactif",
+    ]);
+    exportArrayToCsv("affectations_agents.csv", header, rows);
+    toast({ title: "Export CSV généré", description: `${rows.length} affectation(s) exportée(s).` });
+  };
+
+  const isFormValid = Boolean(selectedAgent && selectedDomaineId && selectedNiveau && selectedZone.trim());
 
   return (
-    <div className="max-w-[1440px] w-full min-w-0 mx-auto px-1 sm:px-6 py-4 sm:py-6 space-y-6">
-        {/* Dashboard Stats Header (Bento Style) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6">
-          <div className="bg-card border border-border p-4 sm:p-6 rounded-xl flex flex-col gap-2 shadow-sm min-w-0">
-            <span className="text-muted-foreground text-xs font-semibold tracking-wider uppercase">Affectations Actives</span>
-            <div className="flex items-end justify-between gap-2">
-              <span className="text-2xl sm:text-4xl font-bold tracking-tight text-foreground">{activeCount}</span>
-              <span className="text-teal-500 flex items-center text-xs sm:text-sm font-bold shrink-0">
-                <TrendingUp className="w-4 h-4 mr-1" /> {affectations.length ? Math.round((activeCount/affectations.length)*100) : 0}%
-              </span>
-            </div>
+    <div className="max-w-[1440px] w-full min-w-0 mx-auto px-2 sm:px-6 py-4 sm:py-6 space-y-6">
+      {/* KPI Réels (4 cartes synthétiques centrées) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
+        <div className="bg-card border border-border p-4 sm:p-5 rounded-xl flex flex-col items-center text-center justify-center gap-1.5 shadow-sm min-w-0">
+          <div className="flex items-center justify-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span className="text-muted-foreground text-[11px] sm:text-xs font-semibold tracking-wider uppercase truncate">
+              Affectations actives
+            </span>
           </div>
-          <div className="bg-card border border-border p-4 sm:p-6 rounded-xl flex flex-col gap-2 shadow-sm min-w-0">
-            <span className="text-muted-foreground text-xs font-semibold tracking-wider uppercase">Zones Couvertes</span>
-            <div className="flex items-end justify-between gap-2">
-              <span className="text-2xl sm:text-4xl font-bold tracking-tight text-foreground">{zonesCount}</span>
-              <span className="text-muted-foreground text-xs sm:text-sm font-medium shrink-0">National</span>
-            </div>
+          <span className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">{activeCount}</span>
+          <span className="text-xs font-semibold text-emerald-600">
+            {activePct}% sur {affectations.length}
+          </span>
+        </div>
+
+        <div className="bg-card border border-border p-4 sm:p-5 rounded-xl flex flex-col items-center text-center justify-center gap-1.5 shadow-sm min-w-0">
+          <div className="flex items-center justify-center gap-1.5">
+            <UserCheck className="w-4 h-4 text-teal-600 shrink-0" />
+            <span className="text-muted-foreground text-[11px] sm:text-xs font-semibold tracking-wider uppercase truncate">
+              Agents affectés
+            </span>
           </div>
-          <div className="bg-card border border-border p-4 sm:p-6 rounded-xl flex flex-col gap-2 shadow-sm min-w-0">
-            <span className="text-muted-foreground text-xs font-semibold tracking-wider uppercase">Agents Déployés</span>
-            <div className="flex items-end justify-between gap-2">
-              <span className="text-2xl sm:text-4xl font-bold tracking-tight text-foreground">{agentsCount}</span>
-              <span className="text-teal-500 flex items-center text-xs sm:text-sm font-bold shrink-0">
-                <UserCheck className="w-4 h-4 mr-1" /> OK
-              </span>
-            </div>
+          <span className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+            {deployedAgentsCount}
+          </span>
+          <span className="text-xs text-muted-foreground font-medium">
+            sur {agentsList.length} agent(s)
+          </span>
+        </div>
+
+        <div className="bg-card border border-border p-4 sm:p-5 rounded-xl flex flex-col items-center text-center justify-center gap-1.5 shadow-sm min-w-0">
+          <div className="flex items-center justify-center gap-1.5">
+            <Layers className="w-4 h-4 text-blue-600 shrink-0" />
+            <span className="text-muted-foreground text-[11px] sm:text-xs font-semibold tracking-wider uppercase truncate">
+              Domaines couverts
+            </span>
           </div>
-          <div className="bg-card border border-border p-4 sm:p-6 rounded-xl flex flex-col gap-2 shadow-sm min-w-0">
-            <span className="text-muted-foreground text-xs font-semibold tracking-wider uppercase">Alertes Réseau</span>
-            <div className="flex items-end justify-between gap-2">
-              <span className="text-2xl sm:text-4xl font-bold tracking-tight text-foreground">0</span>
-              <span className="text-amber-500 flex items-center text-xs sm:text-sm font-bold shrink-0">
-                <AlertTriangle className="w-4 h-4 mr-1" /> Normal
-              </span>
+          <span className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+            {coveredDomainsCount}
+          </span>
+          <span className="text-xs text-muted-foreground font-medium">
+            sur {domainesList.length} domaine(s)
+          </span>
+        </div>
+
+        <div className="bg-card border border-border p-4 sm:p-5 rounded-xl flex flex-col items-center text-center justify-center gap-1.5 shadow-sm min-w-0">
+          <div className="flex items-center justify-center gap-1.5">
+            <MapPin className="w-4 h-4 text-amber-600 shrink-0" />
+            <span className="text-muted-foreground text-[11px] sm:text-xs font-semibold tracking-wider uppercase truncate">
+              Zones couvertes
+            </span>
+          </div>
+          <span className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">{zonesCount}</span>
+          <span className="text-xs text-muted-foreground font-medium truncate max-w-full">{niveauBreakdown}</span>
+        </div>
+      </div>
+
+      {/* Section 1 : Attribution fluide en 3 étapes */}
+      <section className="bg-card border border-border rounded-xl overflow-hidden shadow-sm min-w-0">
+        <div className="px-4 sm:px-6 py-4 border-b border-border bg-muted/20 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold text-foreground">Contrôle des Affectations</h2>
+            <p className="text-muted-foreground text-xs sm:text-sm mt-0.5">
+              Attribuez à chaque agent un domaine d&apos;intervention, un niveau hiérarchique et sa zone territoriale exacte.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+            <div className="relative w-full sm:w-64">
+              <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                value={agentSearchQuery}
+                onChange={(e) => handleAgentSearchChange(e.target.value)}
+                placeholder="Rechercher agent par matricule..."
+                className="h-9 pl-9 pr-8 bg-background"
+              />
+              {agentSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setAgentSearchQuery("")}
+                  title="Effacer la recherche"
+                  aria-label="Effacer la recherche"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
+            {(selectedAgentId || selectedDomaineId || agentSearchQuery) && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={resetForm}
+                className="self-start sm:self-auto text-muted-foreground hover:text-foreground gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Réinitialiser
+              </Button>
+            )}
           </div>
         </div>
 
-        {/* Section 1: Contrôle des Affectations Form */}
-        <section className="bg-card border border-border rounded-xl overflow-hidden shadow-md min-w-0">
-          <div className="px-4 sm:px-6 py-3.5 border-b border-border bg-muted/20">
-            <h2 className="text-lg font-semibold text-foreground">
-              Contrôle des Affectations
-            </h2>
-            <p className="text-muted-foreground text-xs sm:text-sm mt-0.5">
-              Administration centrale - Configuration des affectations territoriales et restrictions GPS
-            </p>
-          </div>
-          <div className="p-4 sm:p-5 space-y-4">
-            {/* Row 1: Agent, Domaine, Niveau Hiérarchique sur une seule ligne fluide */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {/* Agent (Liste déroulante) */}
-              <div className="flex flex-col gap-1.5 min-w-0">
-                <Label className="text-sm font-semibold text-foreground">Agent <span className="text-red-500">*</span></Label>
-                <Select value={selectedAgentId} onValueChange={(v) => setSelectedAgentId(v)} disabled={isLoadingAgents}>
-                  <SelectTrigger className="h-10">
-                    <SelectValue placeholder={isLoadingAgents ? "Chargement..." : "Sélectionner un agent"} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {agentsList.map((agent: AgentInfo) => (
+        <div className="p-4 sm:p-6 space-y-5">
+          {/* Ligne principale : 4 colonnes claires (Agent -> Domaine -> Niveau -> Zone) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            {/* Étape 1 : Agent */}
+            <div className="flex flex-col gap-1.5 min-w-0">
+              <Label className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-100 text-teal-800 text-[11px] font-bold">
+                  1
+                </span>
+                Agent <span className="text-red-500">*</span>
+              </Label>
+              <Select value={selectedAgentId} onValueChange={handleSelectAgent} disabled={isLoadingAgents}>
+                <SelectTrigger className="h-10">
+                  <SelectValue
+                    placeholder={
+                      isLoadingAgents
+                        ? "Chargement..."
+                        : agentSearchQuery
+                          ? `${filteredFormAgents.length} agent(s) trouvé(s)`
+                          : "Choisir un agent"
+                    }
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  {filteredFormAgents.length === 0 ? (
+                    <div className="px-3 py-2 text-xs text-muted-foreground">Aucun agent correspondant</div>
+                  ) : (
+                    filteredFormAgents.map((agent) => (
                       <SelectItem key={agent.idAgent} value={String(agent.idAgent)}>
-                        {agent.matriculeSol} — {agent.nom || ''} {agent.prenom || ''}
+                        {agent.matriculeSol} — {[agent.nom, agent.prenom].filter(Boolean).join(" ") || "Sans nom"}
                       </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+                    ))
+                  )}
+                </SelectContent>
+              </Select>
+            </div>
 
-              {/* Domaine */}
-              <div className="flex flex-col gap-1.5 min-w-0">
-                <Label className="text-sm font-semibold text-foreground">Domaine <span className="text-red-500">*</span></Label>
-                <Select value={selectedDomaineId} onValueChange={setSelectedDomaineId} disabled={isLoadingDomaines}>
-                  <SelectTrigger className="h-10">
-                    <SelectValue placeholder={isLoadingDomaines ? "Chargement..." : "Sélectionner un domaine"} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {domainesList.map((dom: Domaine) => (
+            {/* Étape 2 : Domaine */}
+            <div className="flex flex-col gap-1.5 min-w-0">
+              <Label className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-100 text-teal-800 text-[11px] font-bold">
+                  2
+                </span>
+                Domaine <span className="text-red-500">*</span>
+              </Label>
+              <Select value={selectedDomaineId} onValueChange={handleSelectDomaine} disabled={isLoadingDomaines}>
+                <SelectTrigger className="h-10">
+                  <SelectValue placeholder={isLoadingDomaines ? "Chargement..." : "Choisir un domaine"} />
+                </SelectTrigger>
+                <SelectContent>
+                  {domainesList.map((dom) => {
+                    const already =
+                      selectedAgent &&
+                      affectations.some(
+                        (a) => a.agentId === selectedAgent.idAgent && a.domaineId === dom.id
+                      );
+                    return (
                       <SelectItem key={dom.id} value={String(dom.id)}>
                         {dom.nomDomaine}
+                        {!dom.isActive ? " (Inactif)" : ""}
+                        {already ? " — Déjà affecté" : ""}
                       </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Étape 3 : Niveau Hiérarchique */}
+            <div className="flex flex-col gap-1.5 min-w-0">
+              <Label className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-100 text-teal-800 text-[11px] font-bold">
+                  3
+                </span>
+                Niveau hiérarchique <span className="text-red-500">*</span>
+              </Label>
+              <Select value={selectedNiveau} onValueChange={handleSelectNiveau}>
+                <SelectTrigger className="h-10">
+                  <SelectValue placeholder="Choisir le niveau" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="NATIONAL">National</SelectItem>
+                  <SelectItem value="REGIONAL">Régional</SelectItem>
+                  <SelectItem value="SECTEUR">Secteur</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Étape 4 : Zone d'affectation */}
+            <div className="flex flex-col gap-1.5 min-w-0">
+              <Label className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-100 text-teal-800 text-[11px] font-bold">
+                  4
+                </span>
+                Zone d&apos;affectation <span className="text-red-500">*</span>
+              </Label>
+              <ZoneSelector
+                niveau={selectedNiveau}
+                zone={selectedZone}
+                onChange={setSelectedZone}
+              />
+            </div>
+          </div>
+
+          {/* Fiche contextuelle de l'agent sélectionné + ses affectations actuelles */}
+          {selectedAgent && (
+            <div className="rounded-xl border border-border/80 bg-muted/20 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="font-semibold text-foreground">
+                    {[resolveOfficialGrade(selectedAgent.grade), selectedAgent.prenom, selectedAgent.nom]
+                      .filter(Boolean)
+                      .join(" ") || selectedAgent.matriculeSol}
+                  </span>
+                  <Badge variant="outline" className="font-mono text-xs">
+                    {selectedAgent.matriculeSol}
+                  </Badge>
+                  {selectedAgent.roleMetierLabel && (
+                    <Badge variant="secondary" className="text-xs">
+                      {selectedAgent.roleMetierLabel}
+                    </Badge>
+                  )}
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  {agentExistingAffectations.length} affectation(s) existante(s)
+                </span>
               </div>
 
-              {/* Niveau Hiérarchique */}
-              <div className="flex flex-col gap-1.5 min-w-0">
-                <Label className="text-sm font-semibold text-foreground">Niveau Hiérarchique <span className="text-red-500">*</span></Label>
-                <Select value={selectedNiveau} onValueChange={setSelectedNiveau}>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">Région d&apos;origine</p>
+                  <p className="font-medium truncate">
+                    {resolveRegionLabel(selectedAgent.region, selectedAgent.departement) ||
+                      selectedAgent.region ||
+                      "Non renseignée"}
+                  </p>
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">Département</p>
+                  <p className="font-medium truncate">{selectedAgent.departement || "Non renseigné"}</p>
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">Commune</p>
+                  <p className="font-medium truncate">{selectedAgent.commune || "Non renseignée"}</p>
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">Arrondissement</p>
+                  <p className="font-medium truncate">{selectedAgent.arrondissement || "Non renseigné"}</p>
+                </div>
+              </div>
+
+              {agentExistingAffectations.length > 0 && (
+                <div className="pt-2 border-t border-border/60 flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground mr-1">Affectations actuelles :</span>
+                  {agentExistingAffectations.map((aff) => (
+                    <button
+                      key={aff.id}
+                      type="button"
+                      onClick={() => openEditDialog(aff)}
+                      className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border bg-background hover:bg-muted transition-colors"
+                      title="Cliquer pour modifier cette affectation"
+                    >
+                      <span className="font-semibold">{aff.domaineNom || `Domaine #${aff.domaineId}`}</span>
+                      <span className="text-muted-foreground">•</span>
+                      <span>{NIVEAU_META[aff.niveauHierarchique]?.label || aff.niveauHierarchique}</span>
+                      <span className="text-muted-foreground">•</span>
+                      <span>{getZoneDisplay(aff)}</span>
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          aff.active ? "bg-emerald-500" : "bg-slate-400"
+                        }`}
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Aperçu en clair + bouton d'action */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pt-3 border-t border-border">
+            <div className="text-xs sm:text-sm text-muted-foreground min-w-0">
+              {isFormValid && selectedAgent && selectedDomaine && selectedNiveau ? (
+                <div className="flex items-start sm:items-center gap-2 text-foreground">
+                  <Building2 className="w-4 h-4 text-teal-600 shrink-0 mt-0.5 sm:mt-0" />
+                  <span>
+                    {existingForPair ? (
+                      <>
+                        Mise à jour de l&apos;affectation existante :{" "}
+                        <strong>
+                          {[selectedAgent.prenom, selectedAgent.nom].filter(Boolean).join(" ") ||
+                            selectedAgent.matriculeSol}
+                        </strong>{" "}
+                        sur <strong>{selectedDomaine.nomDomaine}</strong> passe au niveau{" "}
+                        <strong>{NIVEAU_META[selectedNiveau].label}</strong> (zone{" "}
+                        <strong>{selectedZone.toUpperCase()}</strong>).
+                      </>
+                    ) : (
+                      <>
+                        <strong>
+                          {[selectedAgent.prenom, selectedAgent.nom].filter(Boolean).join(" ") ||
+                            selectedAgent.matriculeSol}
+                        </strong>{" "}
+                        aura accès au domaine <strong>{selectedDomaine.nomDomaine}</strong> au niveau{" "}
+                        <strong>{NIVEAU_META[selectedNiveau].label}</strong> sur la zone{" "}
+                        <strong>{selectedZone.toUpperCase()}</strong>.
+                      </>
+                    )}
+                  </span>
+                </div>
+              ) : (
+                <span>
+                  {selectedNiveau
+                    ? NIVEAU_META[selectedNiveau].help
+                    : "Sélectionnez un agent, un domaine, un niveau hiérarchique et une zone pour enregistrer l'affectation."}
+                </span>
+              )}
+            </div>
+
+            <Button
+              type="button"
+              onClick={() => saveAffectationMutation.mutate()}
+              disabled={saveAffectationMutation.isPending || !isFormValid}
+              className="w-full md:w-auto h-10 px-5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg font-semibold flex items-center justify-center gap-2 shrink-0 shadow-sm"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              {saveAffectationMutation.isPending
+                ? "Enregistrement..."
+                : existingForPair
+                  ? "Mettre à jour l'affectation"
+                  : "Enregistrer l'affectation"}
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      {/* Section 2 : Journal des Affectations */}
+      <section className="bg-card border border-border rounded-xl overflow-hidden shadow-sm min-w-0">
+        <div className="p-4 sm:p-6 border-b border-border bg-muted/20 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-lg font-semibold text-foreground">Journal des Affectations</h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {filtered.length} résultat(s) sur {affectations.length} affectation(s) enregistrée(s)
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {hasActiveFilters && (
+                <Button variant="ghost" size="sm" onClick={resetFilters} className="gap-1.5 text-xs">
+                  <X className="w-3.5 h-3.5" />
+                  Effacer les filtres
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleExportCsv}
+                disabled={filtered.length === 0}
+                className="gap-2"
+              >
+                <Download className="w-4 h-4" />
+                Exporter CSV
+              </Button>
+            </div>
+          </div>
+
+          {/* Barre de recherche & filtres fonctionnels */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="relative">
+              <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                placeholder="Rechercher (matricule, nom, domaine, zone)..."
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  pagination.setPage(1);
+                }}
+                className="h-9 pl-9 pr-8"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    pagination.setPage(1);
+                  }}
+                  title="Effacer la recherche"
+                  aria-label="Effacer la recherche"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <Select
+              value={filterDomaineId}
+              onValueChange={(v) => {
+                setFilterDomaineId(v);
+                pagination.setPage(1);
+              }}
+            >
+              <SelectTrigger className="h-9">
+                <SelectValue placeholder="Domaine" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">Tous les domaines</SelectItem>
+                {domainesList.map((d) => (
+                  <SelectItem key={d.id} value={String(d.id)}>
+                    {d.nomDomaine}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={filterNiveau}
+              onValueChange={(v) => {
+                setFilterNiveau(v);
+                pagination.setPage(1);
+              }}
+            >
+              <SelectTrigger className="h-9">
+                <SelectValue placeholder="Niveau" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">Tous les niveaux</SelectItem>
+                <SelectItem value="NATIONAL">National</SelectItem>
+                <SelectItem value="REGIONAL">Régional</SelectItem>
+                <SelectItem value="SECTEUR">Secteur</SelectItem>
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={filterStatut}
+              onValueChange={(v) => {
+                setFilterStatut(v);
+                pagination.setPage(1);
+              }}
+            >
+              <SelectTrigger className="h-9">
+                <SelectValue placeholder="Statut" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">Tous les statuts</SelectItem>
+                <SelectItem value="ACTIVE">Actives uniquement</SelectItem>
+                <SelectItem value="INACTIVE">Inactives uniquement</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        {isLoading ? (
+          <div className="p-12 text-center text-muted-foreground animate-pulse">
+            Chargement des affectations...
+          </div>
+        ) : pagination.currentItems.length === 0 ? (
+          <div className="p-12 text-center text-muted-foreground space-y-2">
+            <p className="font-medium text-foreground">Aucune affectation ne correspond aux critères.</p>
+            {hasActiveFilters && (
+              <Button variant="outline" size="sm" onClick={resetFilters}>
+                Réinitialiser les filtres
+              </Button>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* Vue Mobile (< md) : cartes empilées sans débordement */}
+            <div className="md:hidden divide-y divide-border">
+              {pagination.currentItems.map((a) => {
+                const niveauMeta = NIVEAU_META[a.niveauHierarchique];
+                return (
+                  <div key={a.id} className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-full bg-teal-500/10 border border-teal-500/20 flex items-center justify-center text-teal-700 font-bold text-xs shrink-0">
+                          {a.agentMatricule ? a.agentMatricule.substring(0, 2).toUpperCase() : "AG"}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-semibold text-sm text-foreground truncate">{getDisplayName(a)}</div>
+                          <div className="text-xs text-muted-foreground font-mono">
+                            {a.agentMatricule || "Sans matricule"}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Switch
+                          checked={!!a.active}
+                          onCheckedChange={(next) => toggleMutation.mutate({ id: a.id, active: next })}
+                          className="data-[state=checked]:bg-teal-600"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <Badge variant="secondary">{a.domaineNom || "Domaine non défini"}</Badge>
+                      <Badge variant="outline" className={niveauMeta?.badgeClass || ""}>
+                        {niveauMeta?.label || a.niveauHierarchique}
+                      </Badge>
+                      <span className="inline-flex items-center gap-1 text-muted-foreground font-medium">
+                        <MapPin className="w-3.5 h-3.5" />
+                        {getZoneDisplay(a)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-xs text-muted-foreground">
+                        {a.dateAffectation ? new Date(a.dateAffectation).toLocaleDateString("fr-FR") : "-"}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Button variant="outline" size="sm" onClick={() => openEditDialog(a)} className="h-8 gap-1">
+                          <Edit3 className="w-3.5 h-3.5" />
+                          Modifier
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setDeleteTarget(a)}
+                          className="h-8 text-red-600 hover:text-red-700 hover:bg-red-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Vue Desktop / Tablette (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
+              <Table>
+                <TableHeader className="bg-muted/30">
+                  <TableRow className="hover:bg-transparent border-border">
+                    <TableHead className="py-3.5 px-5 text-xs font-bold tracking-wider uppercase text-muted-foreground">
+                      Agent
+                    </TableHead>
+                    <TableHead className="py-3.5 px-5 text-xs font-bold tracking-wider uppercase text-muted-foreground">
+                      Domaine
+                    </TableHead>
+                    <TableHead className="py-3.5 px-5 text-xs font-bold tracking-wider uppercase text-muted-foreground">
+                      Niveau
+                    </TableHead>
+                    <TableHead className="py-3.5 px-5 text-xs font-bold tracking-wider uppercase text-muted-foreground">
+                      Zone
+                    </TableHead>
+                    <TableHead className="py-3.5 px-5 text-xs font-bold tracking-wider uppercase text-muted-foreground">
+                      Date
+                    </TableHead>
+                    <TableHead className="py-3.5 px-5 text-xs font-bold tracking-wider uppercase text-muted-foreground">
+                      Statut
+                    </TableHead>
+                    <TableHead className="py-3.5 px-5 text-xs font-bold tracking-wider uppercase text-muted-foreground text-right">
+                      Actions
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody className="divide-y divide-border/50">
+                  {pagination.currentItems.map((a) => {
+                    const niveauMeta = NIVEAU_META[a.niveauHierarchique];
+                    return (
+                      <TableRow key={a.id} className="hover:bg-muted/30 transition-colors border-border/50">
+                        <TableCell className="py-3.5 px-5">
+                          <div className="flex items-center gap-3">
+                            <div className="w-9 h-9 rounded-full bg-teal-500/10 border border-teal-500/20 flex items-center justify-center text-teal-700 font-bold text-xs shrink-0">
+                              {a.agentMatricule ? a.agentMatricule.substring(0, 2).toUpperCase() : "AG"}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-medium text-foreground">{a.agentMatricule || "Inconnu"}</div>
+                              <div className="text-xs text-muted-foreground mt-0.5 truncate">{getDisplayName(a)}</div>
+                            </div>
+                          </div>
+                        </TableCell>
+                        <TableCell className="py-3.5 px-5 font-medium text-sm">
+                          {a.domaineNom || <span className="text-muted-foreground italic">Non défini</span>}
+                        </TableCell>
+                        <TableCell className="py-3.5 px-5">
+                          <Badge variant="outline" className={`text-xs ${niveauMeta?.badgeClass || ""}`}>
+                            {niveauMeta?.label || a.niveauHierarchique}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="py-3.5 px-5">
+                          <div className="flex items-center text-sm font-medium">
+                            <MapPin className="w-3.5 h-3.5 mr-1.5 text-muted-foreground shrink-0" />
+                            <span>{getZoneDisplay(a)}</span>
+                          </div>
+                        </TableCell>
+                        <TableCell className="py-3.5 px-5 text-sm text-muted-foreground whitespace-nowrap">
+                          {a.dateAffectation ? new Date(a.dateAffectation).toLocaleDateString("fr-FR") : "-"}
+                        </TableCell>
+                        <TableCell className="py-3.5 px-5">
+                          <div className="flex items-center gap-2">
+                            <Switch
+                              checked={!!a.active}
+                              onCheckedChange={(next) => toggleMutation.mutate({ id: a.id, active: next })}
+                              className="data-[state=checked]:bg-teal-600"
+                            />
+                            <span
+                              className={`text-xs font-medium ${
+                                a.active ? "text-emerald-700" : "text-muted-foreground"
+                              }`}
+                            >
+                              {a.active ? "Actif" : "Inactif"}
+                            </span>
+                          </div>
+                        </TableCell>
+                        <TableCell className="py-3.5 px-5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openEditDialog(a)}
+                              className="h-8 gap-1.5"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              Modifier
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setDeleteTarget(a)}
+                              className="h-8 text-red-600 hover:text-red-700 hover:bg-red-50"
+                              title="Supprimer l'affectation"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          </>
+        )}
+
+        {!isLoading && filtered.length > 0 && (
+          <div className="px-4 sm:px-6 py-4 border-t border-border bg-muted/10 flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
+            <span className="text-xs sm:text-sm text-muted-foreground font-medium">
+              Affichage {(pagination.page - 1) * 10 + 1}-{Math.min(pagination.page * 10, filtered.length)} sur{" "}
+              {filtered.length} affectation(s)
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => pagination.prevPage()}
+                disabled={pagination.page <= 1}
+              >
+                Précédent
+              </Button>
+              <Button variant="default" size="sm" className="bg-teal-600 text-white hover:bg-teal-600 min-w-[32px]">
+                {pagination.page}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => pagination.nextPage()}
+                disabled={pagination.page >= pagination.pageCount}
+              >
+                Suivant
+              </Button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Dialog Modifier une affectation */}
+      <Dialog open={!!editingAffectation} onOpenChange={(open) => !open && setEditingAffectation(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Modifier l&apos;affectation</DialogTitle>
+            <DialogDescription>
+              {editingAffectation
+                ? `${getDisplayName(editingAffectation)} (${editingAffectation.agentMatricule || ""}) — ${
+                    editingAffectation.domaineNom || ""
+                  }`
+                : ""}
+            </DialogDescription>
+          </DialogHeader>
+
+          {editingAffectation && (
+            <div className="space-y-4 py-2">
+              <div className="space-y-1.5">
+                <Label>Niveau hiérarchique</Label>
+                <Select
+                  value={editNiveau}
+                  onValueChange={(val) => {
+                    const next = val as NiveauHierarchique;
+                    setEditNiveau(next);
+                    const ag = agentsById.get(editingAffectation.agentId) || null;
+                    setEditZone(inferZoneForNiveau(ag, next));
+                  }}
+                >
                   <SelectTrigger className="h-10">
-                    <SelectValue placeholder="Choisir le niveau" />
+                    <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="NATIONAL">National</SelectItem>
@@ -348,254 +1412,78 @@ export default function AffectationsPage() {
                   </SelectContent>
                 </Select>
               </div>
-            </div>
 
-            {/* Row 2: Infos Agent auto-remplies (Région, Département, Commune, Arrondissement) */}
-            {selectedAgent && (
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 px-3.5 py-2.5 bg-muted/20 rounded-lg border border-border/60">
-                <div className="flex flex-col gap-0.5 min-w-0">
-                  <Label className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">Région</Label>
-                  <span className="text-sm font-medium text-foreground truncate">{selectedAgentRegion || selectedAgent.region || <span className="text-muted-foreground italic">Non renseigné</span>}</span>
-                </div>
-                <div className="flex flex-col gap-0.5 min-w-0">
-                  <Label className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">Département</Label>
-                  <span className="text-sm font-medium text-foreground truncate">{selectedAgent.departement || <span className="text-muted-foreground italic">Non renseigné</span>}</span>
-                </div>
-                <div className="flex flex-col gap-0.5 min-w-0">
-                  <Label className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">Commune</Label>
-                  <span className="text-sm font-medium text-foreground truncate">{selectedAgent.commune || <span className="text-muted-foreground italic">Non renseigné</span>}</span>
-                </div>
-                <div className="flex flex-col gap-0.5 min-w-0">
-                  <Label className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">Arrondissement</Label>
-                  <span className="text-sm font-medium text-foreground truncate">{selectedAgent.arrondissement || <span className="text-muted-foreground italic">Non renseigné</span>}</span>
-                </div>
-              </div>
-            )}
-
-            {/* Row 3: Restriction GPS + Actions sur une barre fluide */}
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-3 border-t border-border">
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3 min-w-0">
-                <div className="flex items-center gap-2.5">
-                  <Shield className="w-4 h-4 text-orange-500 shrink-0" />
-                  <Label className="text-sm font-semibold text-foreground whitespace-nowrap">
-                    Restriction GPS
-                  </Label>
-                  <Switch
-                    checked={geoRestrictionEnabled}
-                    onCheckedChange={setGeoRestrictionEnabled}
-                    className="data-[state=checked]:bg-orange-500"
-                  />
-                  <span className={`text-xs font-medium whitespace-nowrap ${geoRestrictionEnabled ? 'text-orange-600' : 'text-muted-foreground'}`}>
-                    {geoRestrictionEnabled ? "Activée" : "Désactivée"}
-                  </span>
-                </div>
-
-                {geoRestrictionEnabled && (
-                  <div className="w-full sm:w-56">
-                    <Select value={restrictionType} onValueChange={setRestrictionType}>
-                      <SelectTrigger className="h-9 border-orange-300 focus:ring-orange-500">
-                        <SelectValue placeholder="Zone de restriction" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="region">Région {selectedAgent?.region ? `(${selectedAgent.region})` : ''}</SelectItem>
-                        <SelectItem value="departement">Département {selectedAgent?.departement ? `(${selectedAgent.departement})` : ''}</SelectItem>
-                        <SelectItem value="commune">Commune {selectedAgent?.commune ? `(${selectedAgent.commune})` : ''}</SelectItem>
-                        <SelectItem value="arrondissement">Arrondissement {selectedAgent?.arrondissement ? `(${selectedAgent.arrondissement})` : ''}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                )}
+              <div className="space-y-1.5">
+                <Label>Zone d&apos;affectation</Label>
+                <ZoneSelector niveau={editNiveau} zone={editZone} onChange={setEditZone} />
               </div>
 
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
-                <Button
-                  onClick={() => applyGeoRestrictionMutation.mutate()}
-                  disabled={applyGeoRestrictionMutation.isPending || !selectedAgent || (geoRestrictionEnabled && !restrictionType)}
-                  variant="outline"
-                  className="w-full sm:w-auto h-10 px-4 rounded-lg font-semibold flex items-center justify-center gap-2 border-orange-500 text-orange-600 hover:bg-orange-50"
-                >
-                  <Shield className="w-4 h-4 shrink-0" />
-                  Mettre à jour Restriction GPS
-                </Button>
-
-                <Button
-                  onClick={() => saveAffectationMutation.mutate()}
-                  disabled={saveAffectationMutation.isPending || !selectedAgent || !selectedDomaineId || !selectedNiveau}
-                  className="w-full sm:w-auto h-10 px-5 bg-teal-600 text-white hover:bg-teal-700 rounded-lg font-semibold flex items-center justify-center gap-2 transition-all shadow-sm"
-                >
-                  <CheckCircle className="w-4 h-4 shrink-0" />
-                  {saveAffectationMutation.isPending ? "Enregistrement..." : "Enregistrer l'Affectation"}
-                </Button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Section 2: Journal des Affectations */}
-        <section className="bg-card border border-border rounded-xl overflow-hidden shadow-md">
-          <div className="p-6 border-b border-border flex flex-col sm:flex-row gap-4 justify-between items-start sm:items-center bg-muted/20">
-            <h3 className="text-lg font-semibold text-foreground">Journal des Affectations Récentes</h3>
-            <div className="flex gap-2 w-full sm:w-auto">
-              <div className="relative flex-1 sm:w-64">
-                <Input
-                  placeholder="Rechercher par matricule..."
-                  value={searchMatricule}
-                  onChange={(e) => {
-                    setSearchMatricule(e.target.value);
-                    pagination.setPage(1);
-                  }}
-                  className="h-10 pl-3 pr-4"
+              <div className="flex items-center justify-between rounded-lg border p-3">
+                <div>
+                  <p className="text-sm font-medium">Statut de l&apos;affectation</p>
+                  <p className="text-xs text-muted-foreground">
+                    Désactiver suspend l&apos;accès sans supprimer l&apos;historique.
+                  </p>
+                </div>
+                <Switch
+                  checked={editActive}
+                  onCheckedChange={setEditActive}
+                  className="data-[state=checked]:bg-teal-600"
                 />
-              </div>
-              <Button variant="outline" size="icon" className="h-10 w-10 shrink-0">
-                <Filter className="w-4 h-4 text-muted-foreground" />
-              </Button>
-              <Button
-                variant="outline"
-                size="icon"
-                className="h-10 w-10 shrink-0"
-                title="Exporter en CSV"
-                onClick={() => {
-                  const header = ["Matricule", "Nom et Prénom", "Domaine", "Niveau", "Zone (Région)", "Date", "Statut"];
-                  const rows = filtered.map((a) => {
-                    const matchedAgent = agentsList.find((ag: AgentInfo) => ag.idAgent === a.agentId);
-                    const fullName = [
-                      a.agentNom ?? matchedAgent?.nom,
-                      a.agentPrenom ?? matchedAgent?.prenom,
-                    ]
-                      .filter(Boolean)
-                      .join(" ");
-                    const regionDisplay =
-                      resolveRegionName(
-                        a.agentRegion ?? matchedAgent?.region,
-                        a.agentDepartement ?? matchedAgent?.departement
-                      ) ||
-                      a.agentRegion ||
-                      matchedAgent?.region ||
-                      a.codeZone ||
-                      "-";
-                    return [
-                      a.agentMatricule || "",
-                      fullName,
-                      a.domaineNom || "",
-                      a.niveauHierarchique || "",
-                      regionDisplay,
-                      a.dateAffectation ? new Date(a.dateAffectation).toLocaleDateString("fr-FR") : "",
-                      a.active ? "Actif" : "Inactif",
-                    ];
-                  });
-                  exportArrayToCsv("affectations_agents.csv", header, rows);
-                }}
-              >
-                <Download className="w-4 h-4 text-muted-foreground" />
-              </Button>
-            </div>
-          </div>
-          
-          <div className="overflow-x-auto">
-            {isLoading ? (
-              <div className="p-12 text-center text-muted-foreground animate-pulse">Chargement des données...</div>
-            ) : (
-              <Table>
-                <TableHeader className="bg-muted/30">
-                  <TableRow className="hover:bg-transparent border-border">
-                    <TableHead className="py-5 px-6 text-xs font-bold tracking-wider uppercase text-muted-foreground">Agent</TableHead>
-                    <TableHead className="py-5 px-6 text-xs font-bold tracking-wider uppercase text-muted-foreground">Domaine</TableHead>
-                    <TableHead className="py-5 px-6 text-xs font-bold tracking-wider uppercase text-muted-foreground">Niveau</TableHead>
-                    <TableHead className="py-5 px-6 text-xs font-bold tracking-wider uppercase text-muted-foreground">Zone</TableHead>
-                    <TableHead className="py-5 px-6 text-xs font-bold tracking-wider uppercase text-muted-foreground">Date</TableHead>
-                    <TableHead className="py-5 px-6 text-xs font-bold tracking-wider uppercase text-muted-foreground text-center">Statut</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody className="divide-y divide-border/50">
-                  {pagination.currentItems.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={7} className="text-center py-12 text-muted-foreground">Aucune affectation trouvée.</TableCell>
-                    </TableRow>
-                  ) : pagination.currentItems.map((a) => {
-                    const matchedAgent = agentsList.find((ag: AgentInfo) => ag.idAgent === a.agentId);
-                    const fullName = [
-                      a.agentNom ?? matchedAgent?.nom,
-                      a.agentPrenom ?? matchedAgent?.prenom,
-                    ]
-                      .filter(Boolean)
-                      .join(" ");
-                    const regionDisplay =
-                      resolveRegionName(
-                        a.agentRegion ?? matchedAgent?.region,
-                        a.agentDepartement ?? matchedAgent?.departement
-                      ) ||
-                      a.agentRegion ||
-                      matchedAgent?.region ||
-                      a.codeZone ||
-                      "-";
-
-                    return (
-                    <TableRow key={a.id} className="hover:bg-muted/40 transition-colors border-border/50">
-                      <TableCell className="py-4 px-6">
-                        <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-full bg-teal-500/10 border border-teal-500/20 flex items-center justify-center text-teal-400 font-bold text-xs">
-                            {a.agentMatricule ? a.agentMatricule.substring(0, 2).toUpperCase() : 'AG'}
-                          </div>
-                          <div>
-                            <div className="font-medium text-foreground">{a.agentMatricule || "Inconnu"}</div>
-                            <div className="text-xs text-muted-foreground mt-0.5">{fullName || "-"}</div>
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell className="py-4 px-6 font-medium text-sm">
-                        {a.domaineNom || <span className="text-muted-foreground italic">Non défini</span>}
-                      </TableCell>
-                      <TableCell className="py-4 px-6">
-                        <Badge variant="outline" className="text-xs">
-                          {a.niveauHierarchique}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="py-4 px-6">
-                        <div className="flex items-center text-sm font-medium">
-                          <MapPin className="w-3.5 h-3.5 mr-1 text-muted-foreground" />
-                          {regionDisplay}
-                        </div>
-                      </TableCell>
-                      <TableCell className="py-4 px-6 text-sm text-muted-foreground">
-                        {a.dateAffectation ? new Date(a.dateAffectation).toLocaleDateString() : "-"}
-                      </TableCell>
-                      <TableCell className="py-4 px-6 text-center">
-                        <div className="flex justify-center">
-                          <Switch
-                            checked={!!a.active}
-                            onCheckedChange={(next) => toggleMutation.mutate({ id: a.id, active: next })}
-                            className="data-[state=checked]:bg-teal-500"
-                          />
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            )}
-          </div>
-          
-          {!isLoading && (
-            <div className="px-4 sm:px-6 py-4 border-t border-border bg-muted/10 flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
-              <span className="text-sm text-muted-foreground font-medium">
-                Affichage {(pagination.page - 1) * 10 + (filtered.length > 0 ? 1 : 0)}-{Math.min(pagination.page * 10, filtered.length)} sur {filtered.length} affectations
-              </span>
-              <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={() => pagination.prevPage()} disabled={pagination.page <= 1} className="text-muted-foreground hover:text-foreground">
-                  Précédent
-                </Button>
-                <Button variant="default" size="sm" className="bg-teal-500 text-teal-950 hover:bg-teal-400 font-bold min-w-[32px]">
-                  {pagination.page}
-                </Button>
-                <Button variant="outline" size="sm" onClick={() => pagination.nextPage()} disabled={pagination.page >= pagination.pageCount} className="text-muted-foreground hover:text-foreground">
-                  Suivant
-                </Button>
               </div>
             </div>
           )}
-        </section>
+
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setEditingAffectation(null)}>
+              Annuler
+            </Button>
+            <Button
+              disabled={updateAffectationMutation.isPending || !editZone.trim()}
+              onClick={() => {
+                if (!editingAffectation) return;
+                updateAffectationMutation.mutate({
+                  id: editingAffectation.id,
+                  niveauHierarchique: editNiveau,
+                  codeZone: editZone,
+                  active: editActive,
+                });
+              }}
+              className="bg-teal-600 hover:bg-teal-700 text-white"
+            >
+              {updateAffectationMutation.isPending ? "Enregistrement..." : "Enregistrer"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* AlertDialog Supprimer une affectation */}
+      <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Supprimer cette affectation ?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteTarget ? (
+                <>
+                  L&apos;affectation de <strong>{getDisplayName(deleteTarget)}</strong> ({deleteTarget.agentMatricule})
+                  sur le domaine <strong>{deleteTarget.domaineNom || ""}</strong> ({getZoneDisplay(deleteTarget)}) sera
+                  définitivement supprimée.
+                </>
+              ) : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
+              disabled={deleteMutation.isPending}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              {deleteMutation.isPending ? "Suppression..." : "Supprimer"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

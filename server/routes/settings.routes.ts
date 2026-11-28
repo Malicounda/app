@@ -439,7 +439,7 @@ router.post('/campaign', isAuthenticated, async (req, res) => {
   try {
     const role = (req as any)?.user?.role;
     if (role !== 'admin') {
-      return res.status(403).json({ message: "Accès refusé: réservé aux administrateurs" });
+      return res.status(403).json({ message: "Accès refusé." });
     }
 
     const { startDate, endDate, year, isActive, notes, inactiveNotes, periods, categoryPeriods } = req.body || {} as {
@@ -925,7 +925,7 @@ router.post('/regional-filter-protected-zones', isAuthenticated, async (req, res
   try {
     const role = (req as any)?.user?.role;
     if (role !== 'admin') {
-      return res.status(403).json({ message: 'Accès refusé: réservé aux administrateurs' });
+      return res.status(403).json({ message: 'Accès refusé.' });
     }
     const enabled = !!(req.body?.enabled);
     await db.execute(sql`
@@ -944,7 +944,7 @@ router.put('/national-override', isAuthenticated, async (req, res) => {
   try {
     const role = (req as any)?.user?.role;
     if (role !== 'admin') {
-      return res.status(403).json({ message: "Accès refusé: réservé aux administrateurs" });
+      return res.status(403).json({ message: "Accès refusé." });
     }
     const { enabled } = (req.body || {}) as { enabled?: boolean };
     if (typeof enabled !== 'boolean') {
@@ -998,7 +998,7 @@ router.put('/agent-permit-access', isAuthenticated, async (req, res) => {
   try {
     const role = (req as any)?.user?.role;
     if (role !== 'admin') {
-      return res.status(403).json({ message: "Accès refusé: réservé aux administrateurs" });
+      return res.status(403).json({ message: "Accès refusé." });
     }
     const { enabled } = (req.body || {}) as { enabled?: boolean };
     if (typeof enabled !== 'boolean') {
@@ -1056,7 +1056,7 @@ router.post('/protected-zone-types', isAuthenticated, async (req, res) => {
   try {
     const role = (req as any)?.user?.role;
     if (role !== 'admin') {
-      return res.status(403).json({ ok: false, error: "Accès refusé: réservé aux administrateurs" });
+      return res.status(403).json({ ok: false, error: "Accès refusé." });
     }
 
     const { key, label, isActive } = req.body;
@@ -1092,7 +1092,7 @@ router.put('/protected-zone-types/:id', isAuthenticated, async (req, res) => {
   try {
     const role = (req as any)?.user?.role;
     if (role !== 'admin') {
-      return res.status(403).json({ ok: false, error: "Accès refusé: réservé aux administrateurs" });
+      return res.status(403).json({ ok: false, error: "Accès refusé." });
     }
 
     const { id } = req.params;
@@ -1145,7 +1145,7 @@ router.delete('/protected-zone-types/:id', isAuthenticated, async (req, res) => 
   try {
     const role = (req as any)?.user?.role;
     if (role !== 'admin') {
-      return res.status(403).json({ ok: false, error: "Accès refusé: réservé aux administrateurs" });
+      return res.status(403).json({ ok: false, error: "Accès refusé." });
     }
 
     const { id } = req.params;
@@ -1208,7 +1208,7 @@ router.post('/regional-filter-protected-zones', isAuthenticated, async (req, res
   try {
     const role = (req as any)?.user?.role;
     if (role !== 'admin') {
-      return res.status(403).json({ message: "Accès refusé: réservé aux administrateurs" });
+      return res.status(403).json({ message: "Accès refusé." });
     }
 
     const { enabled } = (req.body || {}) as { enabled?: boolean };

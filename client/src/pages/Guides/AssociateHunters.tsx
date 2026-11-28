@@ -140,11 +140,11 @@ export default function AssociateHuntersPage() {
           <CardHeader>
             <CardTitle>Accès non autorisé</CardTitle>
             <CardDescription>
-              Cette page est réservée aux guides de chasse.
+              Vous n'avez pas les droits nécessaires pour accéder à cette page.
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <p>Vous devez être connecté en tant que guide de chasse pour accéder à cette fonctionnalité.</p>
+            <p>Cette fonctionnalité n'est pas disponible pour votre compte.</p>
           </CardContent>
         </Card>
       </div>

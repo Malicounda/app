@@ -1,10 +1,14 @@
-import { and, eq, ilike } from 'drizzle-orm';
+import { and, desc, eq, ilike } from 'drizzle-orm';
 import { Request, Response } from 'express';
 import { z } from 'zod';
-import { affectations, agents, domaines, users } from '../../shared/schema.js';
+import { affectations, agents, domaines, rolesMetier, userDomains, users } from '../../shared/schema.js';
 import { db } from '../db.js';
+import {
+  inferLevelAndZoneFromAgent,
+  inferUserLocationFromAffectation,
+  syncAffectationToAgentUser,
+} from '../lib/agentSyncUtils.js';
 
-// Schéma de validation pour la création
 const createAffectationSchema = z.object({
   agentId: z.number().int().positive(),
   domaineId: z.number().int().positive(),
@@ -12,10 +16,9 @@ const createAffectationSchema = z.object({
   roleMetierId: z.number().int().positive().optional().nullable(),
   codeZone: z.string().optional().nullable(),
   active: z.boolean().optional().default(true),
-  dateAffectation: z.string().optional(), // ISO date string
+  dateAffectation: z.string().optional(),
 });
 
-// Schéma de validation pour la mise à jour
 const updateAffectationSchema = z.object({
   niveauHierarchique: z.enum(['NATIONAL', 'REGIONAL', 'SECTEUR']).optional(),
   roleMetierId: z.number().int().positive().optional().nullable(),
@@ -24,7 +27,6 @@ const updateAffectationSchema = z.object({
   dateAffectation: z.string().optional().nullable(),
 });
 
-// Lister toutes les affectations ou filtrer par agent/domaine
 export async function listAffectations(req: Request, res: Response) {
   try {
     const agentId = req.query.agentId ? Number(req.query.agentId) : undefined;
@@ -51,19 +53,20 @@ export async function listAffectations(req: Request, res: Response) {
         agentMatricule: agents.matriculeSol,
         agentNom: agents.nom,
         agentPrenom: agents.prenom,
+        agentGrade: agents.grade,
         agentRegion: users.region,
         agentDepartement: users.departement,
+        roleMetierLabel: rolesMetier.labelFr,
         domaineNom: domaines.nomDomaine,
       })
       .from(affectations)
       .leftJoin(agents, eq(affectations.agentId, agents.idAgent))
       .leftJoin(users, eq(agents.userId as any, users.id as any))
-      .leftJoin(domaines, eq(affectations.domaineId, domaines.id));
+      .leftJoin(rolesMetier, eq(agents.roleMetierId as any, rolesMetier.id as any))
+      .leftJoin(domaines, eq(affectations.domaineId, domaines.id))
+      .orderBy(desc(affectations.dateAffectation), desc(affectations.id));
 
-    const list = conditions.length > 0
-      ? await query.where(and(...conditions))
-      : await query;
-
+    const list = conditions.length > 0 ? await query.where(and(...conditions)) : await query;
     return res.json(list);
   } catch (e: any) {
     console.error('Erreur listAffectations:', e);
@@ -71,14 +74,10 @@ export async function listAffectations(req: Request, res: Response) {
   }
 }
 
-// Récupérer une affectation par ID
 export async function getAffectationById(req: Request, res: Response) {
   try {
     const id = Number(req.params.id);
-    if (!id || !Number.isFinite(id)) {
-      return res.status(400).json({ message: 'ID invalide' });
-    }
-
+    if (!id || !Number.isFinite(id)) return res.status(400).json({ message: 'ID invalide' });
     const [item] = await db.select().from(affectations).where(eq(affectations.id, id));
     if (!item) return res.status(404).json({ message: 'Affectation non trouvée' });
     return res.json(item);
@@ -88,14 +87,10 @@ export async function getAffectationById(req: Request, res: Response) {
   }
 }
 
-// Récupérer toutes les affectations d'un agent
 export async function getAffectationsByAgent(req: Request, res: Response) {
   try {
     const agentId = Number(req.params.agentId);
-    if (!agentId || !Number.isFinite(agentId)) {
-      return res.status(400).json({ message: 'agentId invalide' });
-    }
-
+    if (!agentId || !Number.isFinite(agentId)) return res.status(400).json({ message: 'agentId invalide' });
     const list = await db.select().from(affectations).where(eq(affectations.agentId, agentId));
     return res.json(list);
   } catch (e: any) {
@@ -104,138 +99,199 @@ export async function getAffectationsByAgent(req: Request, res: Response) {
   }
 }
 
-// Créer une nouvelle affectation
 export async function createAffectation(req: Request, res: Response) {
   try {
     const parsed = createAffectationSchema.parse(req.body);
 
-    // Vérifier si une affectation existe déjà pour cet agent + domaine
-    const [existing] = await db.select().from(affectations)
-      .where(and(
-        eq(affectations.agentId, parsed.agentId),
-        eq(affectations.domaineId, parsed.domaineId)
-      ));
+    const created = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(affectations)
+        .where(and(eq(affectations.agentId, parsed.agentId), eq(affectations.domaineId, parsed.domaineId)));
 
-    if (existing) {
-      return res.status(409).json({
-        message: 'Une affectation existe déjà pour cet agent sur ce domaine',
-        existingId: existing.id
-      });
-    }
+      if (existing) {
+        throw Object.assign(new Error('Une affectation existe déjà pour cet agent sur ce domaine'), {
+          statusCode: 409,
+          existingId: existing.id,
+        });
+      }
 
-    let resolvedCodeZone = (parsed.codeZone || '').trim();
-    if (!resolvedCodeZone) {
-      const [agentWithUser] = await db
-        .select({ region: users.region, departement: users.departement })
+      const [agentWithUser] = await tx
+        .select({
+          userId: agents.userId,
+          roleMetierId: agents.roleMetierId,
+          region: users.region,
+          departement: users.departement,
+          userRole: users.role,
+        })
         .from(agents)
         .leftJoin(users, eq(agents.userId as any, users.id as any))
         .where(eq(agents.idAgent, parsed.agentId))
         .limit(1);
-      resolvedCodeZone =
-        (agentWithUser?.region || agentWithUser?.departement || (parsed.niveauHierarchique === 'NATIONAL' ? 'NATIONAL' : 'NON DÉFINI'))
-          .toString()
-          .trim()
-          .toUpperCase();
-    }
 
-    const [created] = await db.insert(affectations).values({
-      agentId: parsed.agentId,
-      domaineId: parsed.domaineId,
-      niveauHierarchique: parsed.niveauHierarchique as any,
-      roleMetierId: parsed.roleMetierId ?? null,
-      codeZone: resolvedCodeZone,
-      active: parsed.active ?? true,
-      dateAffectation: parsed.dateAffectation ? new Date(parsed.dateAffectation) : new Date(),
-    } as any).returning();
+      if (!agentWithUser?.userId) {
+        throw Object.assign(new Error('Agent introuvable'), { statusCode: 404 });
+      }
+
+      let rawZone = (parsed.codeZone || '').trim();
+      if (!rawZone) {
+        const inferred = inferLevelAndZoneFromAgent({
+          region: agentWithUser.region,
+          departement: agentWithUser.departement,
+          userRole: agentWithUser.userRole,
+        });
+        rawZone = inferred?.codeZone || (parsed.niveauHierarchique === 'NATIONAL' ? 'NATIONAL' : 'NON DÉFINI');
+      }
+
+      const normalizedLoc = inferUserLocationFromAffectation({
+        niveauHierarchique: parsed.niveauHierarchique,
+        codeZone: rawZone,
+      });
+
+      const [inserted] = await tx
+        .insert(affectations)
+        .values({
+          agentId: parsed.agentId,
+          domaineId: parsed.domaineId,
+          niveauHierarchique: parsed.niveauHierarchique as any,
+          roleMetierId: parsed.roleMetierId ?? agentWithUser.roleMetierId ?? null,
+          codeZone: normalizedLoc.codeZone,
+          active: parsed.active ?? true,
+          dateAffectation: parsed.dateAffectation ? new Date(parsed.dateAffectation) : new Date(),
+        } as any)
+        .returning();
+
+      await syncAffectationToAgentUser(tx, {
+        userId: Number(agentWithUser.userId),
+        domaineId: parsed.domaineId,
+        niveauHierarchique: parsed.niveauHierarchique,
+        codeZone: normalizedLoc.codeZone,
+        active: parsed.active ?? true,
+      });
+
+      return inserted;
+    });
 
     return res.status(201).json(created);
   } catch (e: any) {
     console.error('Erreur createAffectation:', e);
-
-    // Erreur de validation Zod
-    if (e?.name === 'ZodError') {
-      return res.status(400).json({ message: 'Données invalides', errors: e.errors });
+    if (e?.name === 'ZodError') return res.status(400).json({ message: 'Données invalides', errors: e.errors });
+    if (typeof e?.statusCode === 'number') {
+      return res.status(e.statusCode).json({ message: e.message, existingId: e.existingId });
     }
-
-    // Erreur de contrainte "Rang Unique" (trigger PostgreSQL)
     if (e?.message?.includes('Règle de Rang Unique')) {
-      return res.status(409).json({ message: e.message });
+      return res.status(409).json({
+        message: "Cet agent possède déjà une affectation à un autre niveau hiérarchique. Modifiez son niveau existant pour conserver la cohérence.",
+      });
     }
-
-    // Autre erreur de contrainte
     if (e?.code === '23505' || e?.message?.includes('unique')) {
       return res.status(409).json({ message: 'Conflit: affectation déjà existante' });
     }
-
     return res.status(500).json({ message: e?.message || 'Erreur lors de la création' });
   }
 }
 
-// Mettre à jour une affectation
 export async function updateAffectation(req: Request, res: Response) {
   try {
     const id = Number(req.params.id);
-    if (!id || !Number.isFinite(id)) {
-      return res.status(400).json({ message: 'ID invalide' });
-    }
+    if (!id || !Number.isFinite(id)) return res.status(400).json({ message: 'ID invalide' });
 
     const parsed = updateAffectationSchema.parse(req.body);
 
-    const updateData: any = {};
-    if (parsed.niveauHierarchique) updateData.niveauHierarchique = parsed.niveauHierarchique;
-    if (parsed.roleMetierId !== undefined) updateData.roleMetierId = parsed.roleMetierId;
-    if (parsed.codeZone) updateData.codeZone = parsed.codeZone;
-    if (parsed.active !== undefined) updateData.active = parsed.active;
-    if (parsed.dateAffectation !== undefined) {
-      updateData.dateAffectation = parsed.dateAffectation ? new Date(parsed.dateAffectation) : null;
-    }
+    const updated = await db.transaction(async (tx) => {
+      const [current] = await tx.select().from(affectations).where(eq(affectations.id, id)).limit(1);
+      if (!current) return null;
 
-    if (Object.keys(updateData).length === 0) {
-      return res.status(400).json({ message: 'Aucune donnée à mettre à jour' });
-    }
+      const targetNiveau = (parsed.niveauHierarchique || current.niveauHierarchique) as 'NATIONAL' | 'REGIONAL' | 'SECTEUR';
+      const rawZone = parsed.codeZone ?? current.codeZone;
+      const normalizedLoc = inferUserLocationFromAffectation({
+        niveauHierarchique: targetNiveau,
+        codeZone: rawZone,
+      });
 
-    const [updated] = await db.update(affectations)
-      .set(updateData)
-      .where(eq(affectations.id, id))
-      .returning();
+      const updateData: any = {};
+      if (parsed.niveauHierarchique) updateData.niveauHierarchique = parsed.niveauHierarchique;
+      if (parsed.roleMetierId !== undefined) updateData.roleMetierId = parsed.roleMetierId;
+      if (parsed.codeZone !== undefined || parsed.niveauHierarchique !== undefined) {
+        updateData.codeZone = normalizedLoc.codeZone;
+      }
+      if (parsed.active !== undefined) updateData.active = parsed.active;
+      if (parsed.dateAffectation !== undefined) {
+        updateData.dateAffectation = parsed.dateAffectation ? new Date(parsed.dateAffectation) : null;
+      }
 
-    if (!updated) {
-      return res.status(404).json({ message: 'Affectation non trouvée' });
-    }
+      if (Object.keys(updateData).length === 0) {
+        throw Object.assign(new Error('Aucune donnée à mettre à jour'), { statusCode: 400 });
+      }
 
+      const [row] = await tx.update(affectations).set(updateData).where(eq(affectations.id, id)).returning();
+      if (!row) return null;
+
+      const [agentRow] = await tx
+        .select({ userId: agents.userId })
+        .from(agents)
+        .where(eq(agents.idAgent, row.agentId))
+        .limit(1);
+
+      if (agentRow?.userId) {
+        await syncAffectationToAgentUser(tx, {
+          userId: Number(agentRow.userId),
+          domaineId: Number(row.domaineId),
+          niveauHierarchique: row.niveauHierarchique as any,
+          codeZone: row.codeZone,
+          active: !!row.active,
+        });
+      }
+
+      return row;
+    });
+
+    if (!updated) return res.status(404).json({ message: 'Affectation non trouvée' });
     return res.json(updated);
   } catch (e: any) {
     console.error('Erreur updateAffectation:', e);
-
-    if (e?.name === 'ZodError') {
-      return res.status(400).json({ message: 'Données invalides', errors: e.errors });
-    }
-
-    // Erreur de contrainte "Rang Unique"
+    if (e?.name === 'ZodError') return res.status(400).json({ message: 'Données invalides', errors: e.errors });
+    if (typeof e?.statusCode === 'number') return res.status(e.statusCode).json({ message: e.message });
     if (e?.message?.includes('Règle de Rang Unique')) {
-      return res.status(409).json({ message: e.message });
+      return res.status(409).json({
+        message: "Impossible de changer uniquement cette ligne : l'agent possède d'autres affectations sur un autre niveau.",
+      });
     }
-
     return res.status(500).json({ message: e?.message || 'Erreur lors de la mise à jour' });
   }
 }
 
-// Supprimer une affectation
 export async function deleteAffectation(req: Request, res: Response) {
   try {
     const id = Number(req.params.id);
-    if (!id || !Number.isFinite(id)) {
-      return res.status(400).json({ message: 'ID invalide' });
-    }
+    if (!id || !Number.isFinite(id)) return res.status(400).json({ message: 'ID invalide' });
 
-    const [deleted] = await db.delete(affectations)
-      .where(eq(affectations.id, id))
-      .returning();
+    const deleted = await db.transaction(async (tx) => {
+      const [row] = await tx.delete(affectations).where(eq(affectations.id, id)).returning();
+      if (!row) return null;
 
-    if (!deleted) {
-      return res.status(404).json({ message: 'Affectation non trouvée' });
-    }
+      const [agentRow] = await tx
+        .select({ userId: agents.userId })
+        .from(agents)
+        .where(eq(agents.idAgent, row.agentId))
+        .limit(1);
 
+      if (agentRow?.userId) {
+        await tx
+          .update(userDomains)
+          .set({ active: false as any } as any)
+          .where(
+            and(
+              eq(userDomains.userId as any, Number(agentRow.userId) as any),
+              eq(userDomains.domaineId as any, Number(row.domaineId) as any)
+            )
+          );
+      }
+
+      return row;
+    });
+
+    if (!deleted) return res.status(404).json({ message: 'Affectation non trouvée' });
     return res.json({ success: true, deleted });
   } catch (e: any) {
     console.error('Erreur deleteAffectation:', e);
@@ -243,25 +299,41 @@ export async function deleteAffectation(req: Request, res: Response) {
   }
 }
 
-// Activer/Désactiver une affectation
 export async function setAffectationActive(req: Request, res: Response) {
   try {
     const id = Number(req.params.id);
     const active = req.params.active === 'true';
+    if (!id || !Number.isFinite(id)) return res.status(400).json({ message: 'ID invalide' });
 
-    if (!id || !Number.isFinite(id)) {
-      return res.status(400).json({ message: 'ID invalide' });
-    }
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(affectations)
+        .set({ active } as any)
+        .where(eq(affectations.id, id))
+        .returning();
 
-    const [updated] = await db.update(affectations)
-      .set({ active } as any)
-      .where(eq(affectations.id, id))
-      .returning();
+      if (!row) return null;
 
-    if (!updated) {
-      return res.status(404).json({ message: 'Affectation non trouvée' });
-    }
+      const [agentRow] = await tx
+        .select({ userId: agents.userId })
+        .from(agents)
+        .where(eq(agents.idAgent, row.agentId))
+        .limit(1);
 
+      if (agentRow?.userId) {
+        await syncAffectationToAgentUser(tx, {
+          userId: Number(agentRow.userId),
+          domaineId: Number(row.domaineId),
+          niveauHierarchique: row.niveauHierarchique as any,
+          codeZone: row.codeZone,
+          active,
+        });
+      }
+
+      return row;
+    });
+
+    if (!updated) return res.status(404).json({ message: 'Affectation non trouvée' });
     return res.json(updated);
   } catch (e: any) {
     console.error('Erreur setAffectationActive:', e);
@@ -269,26 +341,20 @@ export async function setAffectationActive(req: Request, res: Response) {
   }
 }
 
-// Récupérer le niveau hiérarchique d'un agent (pour vérifier la cohérence)
 export async function getAgentNiveauHierarchique(req: Request, res: Response) {
   try {
     const agentId = Number(req.params.agentId);
-    if (!agentId || !Number.isFinite(agentId)) {
-      return res.status(400).json({ message: 'agentId invalide' });
-    }
-
-    const [affectation] = await db.select({ niveau: affectations.niveauHierarchique })
+    if (!agentId || !Number.isFinite(agentId)) return res.status(400).json({ message: 'agentId invalide' });
+    const [affectation] = await db
+      .select({ niveau: affectations.niveauHierarchique })
       .from(affectations)
       .where(eq(affectations.agentId, agentId))
       .limit(1);
 
-    if (!affectation) {
-      return res.json({ niveau: null, message: 'Aucune affectation trouvée pour cet agent' });
-    }
-
+    if (!affectation) return res.json({ niveau: null, message: 'Aucune affectation trouvée pour cet agent' });
     return res.json({ niveau: affectation.niveau });
   } catch (e: any) {
     console.error('Erreur getAgentNiveauHierarchique:', e);
-    return res.status(500).json({ message: e?.message || 'Erreur lors de la récupération' });
+    return res.status(500).json({ message: e?.message || 'Erreur lors de la vérification' });
   }
 }

@@ -472,18 +472,16 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
 
 
             {/* Placer Historique avant Paramètres pour qu'il soit visible en bas de viewport */}
-            {isUserSuperAdmin(user) && (
-              <Link
-                href="/admin/history"
-                onClick={handleLinkClick}
-                className={location === '/admin/history' ? activeLinkStyle : linkStyle}
-              >
-                <span className={iconWrapCls}>
-                  <HistoryIcon className={cn('text-amber-500', iconSize)} />
-                </span>
-                <span className={labelCls}>Historique</span>
-              </Link>
-            )}
+            <Link
+              href="/history"
+              onClick={handleLinkClick}
+              className={location === '/history' ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                <HistoryIcon className={cn('text-amber-500', iconSize)} />
+              </span>
+              <span className={labelCls}>Historique</span>
+            </Link>
           </>
         )}
 
@@ -1002,6 +1000,17 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
               </span>
               <span className={labelCls}>Infractions</span>
             </Link>
+
+            <Link
+              href="/history"
+              onClick={handleLinkClick}
+              className={location === '/history' ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                <HistoryIcon className={cn('text-amber-500', iconSize)} />
+              </span>
+              <span className={labelCls}>Historique</span>
+            </Link>
           </>
         )}
 
@@ -1096,6 +1105,17 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                 <StatsIcon className={cn('text-teal-600', iconSize)} />
               </span>
               <span className={labelCls}>Statistiques</span>
+            </Link>
+
+            <Link
+              href="/history"
+              onClick={handleLinkClick}
+              className={location === '/history' ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                <HistoryIcon className={cn('text-amber-500', iconSize)} />
+              </span>
+              <span className={labelCls}>Historique</span>
             </Link>
           </>
         )}

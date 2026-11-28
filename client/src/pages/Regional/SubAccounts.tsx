@@ -297,19 +297,19 @@ export default function SubAccounts() {
             <CardTitle className="text-2xl font-bold">Chef de division</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="flex items-center justify-between mb-2">
-              <div>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+              <div className="min-w-0">
                 <div className="text-lg font-semibold">Agents Secteur de votre région</div>
                 <div className="text-sm text-muted-foreground">Gérez les Agents Secteur rattachés à votre région</div>
               </div>
-              <div className="flex gap-2">
+              <div className="flex gap-2 w-full sm:w-auto">
                 <Button
                   ref={addButtonRef}
                   size="sm"
-                  className="bg-green-700 hover:bg-green-800 text-white"
+                  className="bg-green-700 hover:bg-green-800 text-white w-full sm:w-auto justify-center"
                   onClick={() => setIsAddSubAccountDialogOpen(true)}
                 >
-                  <UserPlus className="mr-2 h-4 w-4" /> Ajouter un Agent Secteur
+                  <UserPlus className="mr-2 h-4 w-4 shrink-0" /> Ajouter un Agent Secteur
                 </Button>
               </div>
             </div>

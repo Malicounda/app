@@ -1,5 +1,6 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { apiRequest } from "@/lib/queryClient";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Bell, ChevronDown, ChevronRight, Users } from "lucide-react";
@@ -116,6 +117,7 @@ function CategoryDrawer({ section }: CategoryDrawerProps) {
 
 const AdminDashboard = () => {
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
+  const { showExportCsv, canExportCsv, guardExportCsv } = useActionPolicy("statistics");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRegion, setSelectedRegion] = useState<string>("");
 
@@ -392,6 +394,10 @@ const AdminDashboard = () => {
 
   // Export helpers for "Répartition par catégories"
   const handleExportExcel = () => {
+    if (!canExportCsv) {
+      guardExportCsv(() => {});
+      return;
+    }
     // Build CSV with headers, sections and children
     const lines: string[] = [];
     const sep = ';';
@@ -429,57 +435,6 @@ const AdminDashboard = () => {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   };
-
-  const handleExportPDF = () => {
-    // Render a simple HTML table and trigger print, user can save as PDF
-    const win = window.open('', '_blank');
-    if (!win) return;
-    const regionSuffix = selectedRegion ? `Région: ${selectedRegion}` : 'National (toutes)';
-    const style = `
-      <style>
-        body { font-family: Arial, sans-serif; padding: 16px; }
-        h2 { margin: 0 0 8px; }
-        .meta { color: #444; margin-bottom: 12px; }
-        table { width: 100%; border-collapse: collapse; }
-        th, td { border: 1px solid #ddd; padding: 6px 8px; font-size: 12px; }
-        th { background: #f3f4f6; text-align: left; }
-        .section { font-weight: 600; background: #fafafa; }
-        .right { text-align: right; }
-        .total { font-weight: 700; }
-      </style>
-    `;
-    const rowsHtml: string[] = [];
-    // Header row
-    rowsHtml.push('<tr><th>Catégorie</th><th class="right">Chasseurs</th><th class="right">Permis</th><th class="right">Montant cumulé</th></tr>');
-    grouped.forEach(section => {
-      rowsHtml.push(`<tr class="section"><td>${section.header.toUpperCase()}</td><td class="right">${section.totals.hunters.toLocaleString('fr-FR')}</td><td class="right">${section.totals.permits.toLocaleString('fr-FR')}</td><td class="right">${section.totals.amount.toLocaleString('fr-FR')}</td></tr>`);
-      section.items.forEach(it => {
-        const sub = it.sousCategorie ? `<div style="color:#666;font-size:10px;">Sous-catégorie: ${it.sousCategorie}</div>` : '';
-        rowsHtml.push(`<tr><td><div><div style="font-weight:500;">${it.labelFr}</div>${sub}</div></td><td class="right">${Number(it.huntersCount||0).toLocaleString('fr-FR')}</td><td class="right">${Number(it.permitsCount||0).toLocaleString('fr-FR')}</td><td class="right">${Number(it.totalAmount||0).toLocaleString('fr-FR')}</td></tr>`);
-      });
-    });
-    rowsHtml.push(`<tr class="total"><td>TOTAL</td><td class="right">${grandTotals.hunters.toLocaleString('fr-FR')}</td><td class="right">${grandTotals.permits.toLocaleString('fr-FR')}</td><td class="right">${grandTotals.amount.toLocaleString('fr-FR')}</td></tr>`);
-
-    win.document.write(`
-      <html>
-        <head>
-          <title>Répartition par catégories</title>
-          ${style}
-        </head>
-        <body>
-          <h2>Répartition par catégories</h2>
-          <div class="meta">${regionSuffix}</div>
-          <table>
-            ${rowsHtml.join('')}
-          </table>
-          <script>window.onload = () => { window.print(); setTimeout(() => window.close(), 300); };</script>
-        </body>
-      </html>
-    `);
-    win.document.close();
-  };
-
-
 
   // (Statut supprimé pour éviter les données simulées)
 
@@ -606,14 +561,17 @@ const AdminDashboard = () => {
                 <option key={r} value={r}>{r}</option>
               ))}
             </select>
-            <button
-              type="button"
-              onClick={handleExportExcel}
-              className="inline-flex items-center justify-center rounded-md border px-3 py-1.5 text-xs font-medium bg-white hover:bg-gray-50 whitespace-nowrap shrink-0"
-              title="Télécharger en Excel (CSV)"
-            >
-              Export Excel
-            </button>
+            {showExportCsv && (
+              <button
+                type="button"
+                disabled={!canExportCsv}
+                onClick={handleExportExcel}
+                className="inline-flex items-center justify-center rounded-md border px-3 py-1.5 text-xs font-medium bg-white hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                title={!canExportCsv ? "Export désactivé par l'administrateur" : "Télécharger en Excel (CSV)"}
+              >
+                Export Excel
+              </button>
+            )}
           </div>
         </CardHeader>
         <CardContent>

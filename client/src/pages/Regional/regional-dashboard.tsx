@@ -127,18 +127,18 @@ export default function RegionalDashboard() {
             <BookOpen className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="grid grid-cols-3 gap-4">
-              <div className="text-center">
-                <p className="text-xs text-muted-foreground">Actifs</p>
-                <div className="text-2xl font-bold">{Number(rs?.activePermitCount || 0)}</div>
+            <div className="grid grid-cols-3 gap-2 sm:gap-4">
+              <div className="text-center min-w-0">
+                <p className="text-[11px] sm:text-xs text-muted-foreground truncate">Actifs</p>
+                <div className="text-xl sm:text-2xl font-bold">{Number(rs?.activePermitCount || 0)}</div>
               </div>
-              <div className="text-center">
-                <p className="text-xs text-muted-foreground">Suspendus</p>
-                <div className="text-2xl font-bold">{Number(rs?.suspendedPermitCount || 0)}</div>
+              <div className="text-center min-w-0">
+                <p className="text-[11px] sm:text-xs text-muted-foreground truncate">Suspendus</p>
+                <div className="text-xl sm:text-2xl font-bold">{Number(rs?.suspendedPermitCount || 0)}</div>
               </div>
-              <div className="text-center">
-                <p className="text-xs text-muted-foreground">Expirés</p>
-                <div className="text-2xl font-bold">{Number(rs?.expiredPermitCount || 0)}</div>
+              <div className="text-center min-w-0">
+                <p className="text-[11px] sm:text-xs text-muted-foreground truncate">Expirés</p>
+                <div className="text-xl sm:text-2xl font-bold">{Number(rs?.expiredPermitCount || 0)}</div>
               </div>
             </div>
           </CardContent>

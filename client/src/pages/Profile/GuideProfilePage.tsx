@@ -731,8 +731,13 @@ export default function GuideProfilePage() {
                     </CardContent>
                 </Card>
             </div>
-            <div className="mt-8 pt-6 border-t border-gray-100 pb-10 flex flex-col items-center">
-                <p className="mt-4 text-[10px] text-gray-400">Version 1.0.0</p>
+            <div className="mt-8 pt-6 border-t border-gray-100 pb-10 flex flex-col items-center gap-0.5 select-none pointer-events-none">
+                <img
+                    src="/logo-scodi.png"
+                    alt="SCoDi"
+                    className="h-14 w-auto object-contain opacity-45 grayscale contrast-125 mix-blend-multiply"
+                />
+                <p className="text-[11px] font-semibold text-gray-400/90 tracking-widest">v1.0</p>
             </div>
         </div>
     );

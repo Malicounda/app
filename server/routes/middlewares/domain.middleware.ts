@@ -52,17 +52,17 @@ export function checkDomain(arg?: string | CheckDomainOptions) {
       const match = Array.isArray(domains) ? domains.find(d => String((d as any).domain || '').toUpperCase() === normalized) : undefined;
 
       if (!match) {
-        return res.status(403).json({ message: `Accès refusé. Domaine ${normalized} non attribué à l'utilisateur.` });
+        return res.status(403).json({ message: 'Accès refusé.' });
       }
       if ((match as any).active === false) {
-        return res.status(403).json({ message: `Accès refusé. Domaine ${normalized} inactif pour l'utilisateur.` });
+        return res.status(403).json({ message: 'Accès refusé.' });
       }
 
       if (opts.roles && opts.roles.length > 0) {
         const role = String((match as any).role || '').toLowerCase();
         const allowed = opts.roles.map(r => r.toLowerCase());
         if (!allowed.includes(role)) {
-          return res.status(403).json({ message: `Accès refusé. Rôle de domaine requis: ${opts.roles.join(', ')}` });
+          return res.status(403).json({ message: 'Accès refusé.' });
         }
       }
 

@@ -2,6 +2,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { NextFunction, Request, Response } from 'express';
 import { agents, alerts, notifications, rolesMetier, users } from '../../shared/schema.js';
 import { db } from '../db.js';
+import { storage } from '../storage.js';
 import { persistMessageAttachment, readMessageAttachment } from '../lib/messageAttachmentStorage.js';
 import { alertMatchesSupervisorZone, supervisorReceivesAlert } from '../lib/alertZoneScope.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
@@ -912,6 +913,18 @@ export const createAlert = async (req: Request, res: Response, next: NextFunctio
             createdAt: new Date(),
             updatedAt: new Date()
         }).returning();
+
+        try {
+            await storage.createHistory({
+                userId: authenticatedUser.id,
+                operation: 'alert',
+                entityType: 'alert',
+                entityId: newAlert.id,
+                details: `${titleToPersist} (${natureToPersist})${regionName || alertRegion ? ` — ${regionName || alertRegion}` : ''}${alertDepartement ? ` / ${alertDepartement}` : ''}`,
+            });
+        } catch (histErr) {
+            console.warn('Avertissement: impossible de journaliser l\'alerte dans history:', histErr);
+        }
 
         // Récupérer les informations de l'utilisateur créateur
         const senderUserColumns = {

@@ -1,10 +1,39 @@
 import { and, asc, count, eq, ne, or, sql } from 'drizzle-orm';
 import { Request, Response } from 'express';
 import { z } from 'zod';
-import { affectations, domaines, userDomains } from '../../shared/schema.js';
-import { db } from '../db.js';
+import { affectations, domaines, exportActionRules, userDomains } from '../../shared/schema.js';
+import { db, pg } from '../db.js';
 
 let visibilityColumnPromise: Promise<void> | null = null;
+let exportRulesTablePromise: Promise<void> | null = null;
+
+/** Assure de façon idempotente la présence de la table `export_action_rules`. */
+export async function ensureExportActionRulesTable(): Promise<void> {
+  if (!exportRulesTablePromise) {
+    exportRulesTablePromise = (async () => {
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS export_action_rules (
+          id SERIAL PRIMARY KEY,
+          domain_code TEXT NOT NULL DEFAULT 'ALL',
+          page_key TEXT NOT NULL DEFAULT 'ALL',
+          target_type TEXT NOT NULL DEFAULT 'ALL',
+          target_role TEXT,
+          target_user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+          export_csv_mode TEXT NOT NULL DEFAULT 'enabled',
+          print_mode TEXT NOT NULL DEFAULT 'enabled',
+          is_active BOOLEAN NOT NULL DEFAULT true,
+          updated_by_user_id INTEGER,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )
+      `);
+    })().catch((err) => {
+      exportRulesTablePromise = null;
+      throw err;
+    });
+  }
+  return exportRulesTablePromise;
+}
 
 /** Assure de façon idempotente la présence des colonnes `is_visible` et `allow_self_registration` sur `domaines`. */
 export async function ensureDomaineVisibilityColumn(): Promise<void> {
@@ -473,5 +502,318 @@ export const resetDomaineStats = async (req: Request, res: Response) => {
   } catch (err) {
     console.error('[domaines.resetStats] failed', err);
     return res.status(500).json({ message: 'Erreur lors de la réinitialisation des statistiques' });
+  }
+};
+
+const ACTION_MODES = ['enabled', 'disabled', 'hidden'] as const;
+const TARGET_TYPES = ['ALL', 'ROLE', 'USER'] as const;
+
+const exportRulePayloadSchema = z.object({
+  domainCode: z.string().trim().min(1).default('ALL'),
+  pageKey: z.string().trim().min(1).default('ALL'),
+  targetType: z.enum(TARGET_TYPES).default('ALL'),
+  targetRole: z.string().trim().nullable().optional(),
+  targetUserId: z.coerce.number().int().positive().nullable().optional(),
+  exportCsvMode: z.enum(ACTION_MODES).default('enabled'),
+  printMode: z.enum(ACTION_MODES).default('enabled'),
+  isActive: z.boolean().optional().default(true),
+});
+
+/** GET /api/domaines/action-policies/me - Règles actives applicables à l'utilisateur connecté */
+export const getMyActionPolicies = async (req: Request, res: Response) => {
+  try {
+    await ensureExportActionRulesTable();
+    const currentUser = (req as any).user || {};
+    const userId = Number(currentUser.id || 0);
+    const isSuperAdmin = Boolean(currentUser.isSuperAdmin);
+
+    if (isSuperAdmin || !userId) {
+      return res.json({
+        isSuperAdmin,
+        userId,
+        roles: [],
+        rules: [],
+      });
+    }
+
+    // Résoudre tous les rôles métiers / profils effectifs (admin, agent, sub-agent, cadre, hunting-guide, amodiataire, hunter)
+    const rolesSet = new Set<string>();
+    const baseRole = String(currentUser.role || '').toLowerCase().trim();
+    if (baseRole) rolesSet.add(baseRole);
+    if (['brigade', 'triage', 'poste-control', 'sous-secteur'].includes(baseRole)) {
+      rolesSet.add('sub-agent');
+    }
+
+    const userMetaRes = await pg.query(
+      `SELECT
+         u.role::text AS role,
+         u.hunter_id AS hunter_id,
+         hu.category AS hunter_category,
+         rm.territorial_scope AS role_metier_scope,
+         rm.pilotage_domains AS role_metier_pilotage,
+         EXISTS (
+           SELECT 1
+           FROM agents ag2
+           JOIN affectations af ON af.agent_id = ag2.id_agent AND af.active = true
+           JOIN roles_metier rm2 ON rm2.id = af.role_metier_id
+           WHERE ag2.user_id = u.id
+             AND (rm2.territorial_scope IS NOT NULL OR jsonb_array_length(COALESCE(rm2.pilotage_domains, '[]'::jsonb)) > 0)
+         ) AS has_affectation_pilotage
+       FROM users u
+       LEFT JOIN hunters hu ON hu.id = u.hunter_id
+       LEFT JOIN agents ag ON ag.user_id = u.id
+       LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
+       WHERE u.id = $1
+       LIMIT 1`,
+      [userId]
+    );
+    const meta = userMetaRes.rows?.[0];
+    if (meta?.role) rolesSet.add(String(meta.role).toLowerCase().trim());
+
+    const isCadre =
+      Boolean(currentUser.territorialScope) ||
+      (Array.isArray(currentUser.pilotageDomains) && currentUser.pilotageDomains.length > 0) ||
+      Boolean(meta?.role_metier_scope) ||
+      (Array.isArray(meta?.role_metier_pilotage) && meta.role_metier_pilotage.length > 0) ||
+      Boolean(meta?.has_affectation_pilotage);
+    if (isCadre) rolesSet.add('cadre');
+
+    const hunterCat = String(meta?.hunter_category || '').toLowerCase();
+    if (hunterCat.includes('amodiataire')) {
+      rolesSet.add('amodiataire');
+    }
+
+    const effectiveRoles = Array.from(rolesSet);
+    const { rows } = await pg.query(
+      `SELECT
+         r.id,
+         r.domain_code AS "domainCode",
+         r.page_key AS "pageKey",
+         r.target_type AS "targetType",
+         r.target_role AS "targetRole",
+         r.target_user_id AS "targetUserId",
+         r.export_csv_mode AS "exportCsvMode",
+         r.print_mode AS "printMode",
+         r.is_active AS "isActive",
+         r.updated_at AS "updatedAt"
+       FROM export_action_rules r
+       WHERE r.is_active = true
+         AND (
+           r.target_type = 'ALL'
+           OR (r.target_type = 'USER' AND r.target_user_id = $1)
+           OR (r.target_type = 'ROLE' AND LOWER(COALESCE(r.target_role, '')) = ANY($2::text[]))
+         )
+       ORDER BY r.updated_at DESC, r.id DESC`,
+      [userId, effectiveRoles]
+    );
+
+    return res.json({
+      isSuperAdmin: false,
+      userId,
+      roles: effectiveRoles,
+      rules: rows || [],
+    });
+  } catch (err) {
+    console.error('[domaines.getMyActionPolicies] failed', err);
+    return res.status(500).json({ message: 'Erreur lors du chargement des politiques actions' });
+  }
+};
+
+/** GET /api/domaines/action-policies - Liste complète pour le Super-Administrateur */
+export const listExportActionRules = async (_req: Request, res: Response) => {
+  try {
+    await ensureExportActionRulesTable();
+    const { rows } = await pg.query(`
+      SELECT
+        r.id,
+        r.domain_code AS "domainCode",
+        r.page_key AS "pageKey",
+        r.target_type AS "targetType",
+        r.target_role AS "targetRole",
+        r.target_user_id AS "targetUserId",
+        r.export_csv_mode AS "exportCsvMode",
+        r.print_mode AS "printMode",
+        r.is_active AS "isActive",
+        r.created_at AS "createdAt",
+        r.updated_at AS "updatedAt",
+        NULLIF(TRIM(CONCAT(COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, ''))), '') AS "targetUserName",
+        u.username AS "targetUsername",
+        u.role::text AS "targetUserBaseRole"
+      FROM export_action_rules r
+      LEFT JOIN users u ON u.id = r.target_user_id
+      ORDER BY r.updated_at DESC, r.id DESC
+    `);
+    return res.json(rows || []);
+  } catch (err) {
+    console.error('[domaines.listExportActionRules] failed', err);
+    return res.status(500).json({ message: 'Erreur lors du chargement des règles' });
+  }
+};
+
+/** GET /api/domaines/action-policies/users - Utilisateurs ciblables par le SuperAdmin */
+export const listActionPolicyUsers = async (_req: Request, res: Response) => {
+  try {
+    const { rows } = await pg.query(`
+      SELECT
+        u.id,
+        u.username,
+        NULLIF(TRIM(CONCAT(COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, ''))), '') AS "fullName",
+        u.role::text AS "role",
+        u.service_location AS "serviceLocation",
+        u.region,
+        u.departement,
+        hu.category AS "hunterCategory",
+        rm.label_fr AS "roleMetierLabel",
+        (rm.territorial_scope IS NOT NULL OR jsonb_array_length(COALESCE(rm.pilotage_domains, '[]'::jsonb)) > 0) AS "isCadre"
+      FROM users u
+      LEFT JOIN hunters hu ON hu.id = u.hunter_id
+      LEFT JOIN agents ag ON ag.user_id = u.id
+      LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
+      LEFT JOIN super_admins sa ON sa.user_id = u.id
+      WHERE COALESCE(u.is_super_admin, false) = false
+        AND sa.user_id IS NULL
+      ORDER BY u.first_name ASC NULLS LAST, u.last_name ASC NULLS LAST, u.username ASC
+      LIMIT 1000
+    `);
+    return res.json(rows || []);
+  } catch (err) {
+    console.error('[domaines.listActionPolicyUsers] failed', err);
+    return res.status(500).json({ message: 'Erreur lors du chargement des utilisateurs' });
+  }
+};
+
+/** POST /api/domaines/action-policies - Créer ou mettre à jour une règle */
+export const upsertExportActionRule = async (req: Request, res: Response) => {
+  try {
+    await ensureExportActionRulesTable();
+    const parsed = exportRulePayloadSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Paramètres de règle invalides', details: parsed.error.flatten() });
+    }
+
+    const v = parsed.data;
+    const domainCode = v.domainCode.toUpperCase() === 'ALL' ? 'ALL' : v.domainCode.toUpperCase().trim();
+    const pageKey = v.pageKey.toUpperCase() === 'ALL' ? 'ALL' : v.pageKey.trim();
+    const targetType = v.targetType;
+    const targetRole = targetType === 'ROLE' ? (v.targetRole || '').toLowerCase().trim() || null : null;
+    const targetUserId = targetType === 'USER' ? (v.targetUserId || null) : null;
+
+    if (targetType === 'ROLE' && !targetRole) {
+      return res.status(400).json({ message: 'Veuillez sélectionner un profil / rôle cible.' });
+    }
+    if (targetType === 'USER' && !targetUserId) {
+      return res.status(400).json({ message: 'Veuillez sélectionner un utilisateur cible.' });
+    }
+
+    const adminUserId = Number((req as any).user?.id || 0) || null;
+
+    // Vérifier s'il existe déjà une règle identique sur le même périmètre + cible
+    const existingRes = await pg.query(
+      `SELECT id FROM export_action_rules
+       WHERE UPPER(domain_code) = $1
+         AND page_key = $2
+         AND target_type = $3
+         AND COALESCE(LOWER(target_role), '') = COALESCE($4, '')
+         AND COALESCE(target_user_id, 0) = COALESCE($5, 0)
+       LIMIT 1`,
+      [domainCode, pageKey, targetType, targetRole || '', targetUserId || 0]
+    );
+
+    if (existingRes.rows.length > 0) {
+      const existingId = existingRes.rows[0].id;
+      const updated = await db
+        .update(exportActionRules)
+        .set({
+          exportCsvMode: v.exportCsvMode,
+          printMode: v.printMode,
+          isActive: v.isActive,
+          updatedByUserId: adminUserId,
+          updatedAt: new Date(),
+        })
+        .where(eq(exportActionRules.id, existingId))
+        .returning();
+      return res.json(updated[0]);
+    }
+
+    const inserted = await db
+      .insert(exportActionRules)
+      .values({
+        domainCode,
+        pageKey,
+        targetType,
+        targetRole,
+        targetUserId,
+        exportCsvMode: v.exportCsvMode,
+        printMode: v.printMode,
+        isActive: v.isActive,
+        updatedByUserId: adminUserId,
+      })
+      .returning();
+
+    return res.status(201).json(inserted[0]);
+  } catch (err) {
+    console.error('[domaines.upsertExportActionRule] failed', err);
+    return res.status(500).json({ message: 'Erreur lors de la sauvegarde de la règle' });
+  }
+};
+
+/** PATCH /api/domaines/action-policies/:ruleId */
+export const updateExportActionRule = async (req: Request, res: Response) => {
+  try {
+    await ensureExportActionRulesTable();
+    const ruleId = Number(req.params.ruleId);
+    if (!Number.isInteger(ruleId) || ruleId <= 0) {
+      return res.status(400).json({ message: 'ID de règle invalide' });
+    }
+
+    const patchSchema = z.object({
+      exportCsvMode: z.enum(ACTION_MODES).optional(),
+      printMode: z.enum(ACTION_MODES).optional(),
+      isActive: z.boolean().optional(),
+    });
+    const parsed = patchSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Paramètres invalides' });
+    }
+
+    const updateSet: Record<string, any> = {
+      updatedAt: new Date(),
+      updatedByUserId: Number((req as any).user?.id || 0) || null,
+    };
+    if (parsed.data.exportCsvMode !== undefined) updateSet.exportCsvMode = parsed.data.exportCsvMode;
+    if (parsed.data.printMode !== undefined) updateSet.printMode = parsed.data.printMode;
+    if (parsed.data.isActive !== undefined) updateSet.isActive = parsed.data.isActive;
+
+    const updated = await db
+      .update(exportActionRules)
+      .set(updateSet)
+      .where(eq(exportActionRules.id, ruleId))
+      .returning();
+
+    if (!updated[0]) return res.status(404).json({ message: 'Règle introuvable' });
+    return res.json(updated[0]);
+  } catch (err) {
+    console.error('[domaines.updateExportActionRule] failed', err);
+    return res.status(500).json({ message: 'Erreur lors de la mise à jour de la règle' });
+  }
+};
+
+/** DELETE /api/domaines/action-policies/:ruleId */
+export const deleteExportActionRule = async (req: Request, res: Response) => {
+  try {
+    await ensureExportActionRulesTable();
+    const ruleId = Number(req.params.ruleId);
+    if (!Number.isInteger(ruleId) || ruleId <= 0) {
+      return res.status(400).json({ message: 'ID de règle invalide' });
+    }
+    const deleted = await db
+      .delete(exportActionRules)
+      .where(eq(exportActionRules.id, ruleId))
+      .returning();
+    if (!deleted[0]) return res.status(404).json({ message: 'Règle introuvable' });
+    return res.json({ ok: true, id: ruleId });
+  } catch (err) {
+    console.error('[domaines.deleteExportActionRule] failed', err);
+    return res.status(500).json({ message: 'Erreur lors de la suppression de la règle' });
   }
 };

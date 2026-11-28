@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { X, Printer, Coins, FileText, BanknoteIcon } from "lucide-react";
 
 interface RevenueDetailsModalProps {
@@ -18,6 +19,7 @@ interface RevenueDetailsModalProps {
 }
 
 export default function RevenueDetailsModal({ open, onClose, revenue }: RevenueDetailsModalProps) {
+  const { showPrint, canPrint, guardPrint } = useActionPolicy("taxes");
   const [permitRevenue, setPermitRevenue] = useState(0);
   const [taxRevenue, setTaxRevenue] = useState(0);
   const [monthlyData, setMonthlyData] = useState<any[]>([]);
@@ -112,6 +114,10 @@ export default function RevenueDetailsModal({ open, onClose, revenue }: RevenueD
   };
 
   const handlePrint = () => {
+    if (!canPrint) {
+      guardPrint(() => {});
+      return;
+    }
     window.print();
   };
 
@@ -180,14 +186,18 @@ export default function RevenueDetailsModal({ open, onClose, revenue }: RevenueD
         </Card>
         
         <DialogFooter className="mt-6 no-print">
-          <Button 
-            variant="outline" 
-            onClick={handlePrint}
-            className="flex items-center gap-2"
-          >
-            <Printer className="h-4 w-4" />
-            Imprimer
-          </Button>
+          {showPrint && (
+            <Button
+              variant="outline"
+              disabled={!canPrint}
+              title={!canPrint ? "Impression désactivée par l'administrateur" : undefined}
+              onClick={handlePrint}
+              className="flex items-center gap-2"
+            >
+              <Printer className="h-4 w-4" />
+              Imprimer
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

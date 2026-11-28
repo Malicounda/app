@@ -23,6 +23,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/contexts/AuthContext";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { useToast } from "@/hooks/use-toast";
 import { useHunters, useNationalHunters } from "@/lib/hooks/useHunters";
 import { apiRequest } from "@/lib/queryClient";
@@ -44,6 +45,7 @@ export default function Hunters() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { user } = useAuth();
+  const { showExportCsv, canExportCsv, guardExportCsv, canPrint, guardPrint } = useActionPolicy("hunters");
   const [searchTerm, setSearchTerm] = useState("");
   const [serverResults, setServerResults] = useState<any[] | null>(null);
   const [serverSearching, setServerSearching] = useState(false);
@@ -299,6 +301,10 @@ export default function Hunters() {
   };
 
   const handlePrint = () => {
+    if (!canPrint) {
+      guardPrint(() => {});
+      return;
+    }
     // Ajouter une feuille de style temporaire pour l'impression qui cache tout sauf le tableau
     const style = document.createElement('style');
     style.id = 'print-style-hunters';
@@ -378,6 +384,10 @@ export default function Hunters() {
   };
 
   const handleExportCsv = () => {
+    if (!canExportCsv) {
+      guardExportCsv(() => {});
+      return;
+    }
     const header = ["Nom", "Prénom", "N° Pièce", "Téléphone", "Catégorie", "Région", "Département"];
     const rows = (filteredHunters || []).map((h: any) => [
       h.lastName || "",
@@ -484,28 +494,32 @@ export default function Hunters() {
               <Search className="h-3.5 w-3.5" />
               Filtres
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="flex items-center gap-1 text-xs"
-              onClick={handleExportCsv}
-            >
-              Exporter
-            </Button>
+            {showExportCsv && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="flex items-center gap-1 text-xs"
+                disabled={!canExportCsv}
+                title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                onClick={handleExportCsv}
+              >
+                Exporter
+              </Button>
+            )}
           </div>
         </div>
 
         {/* Tabs based on user role (now below the search/tools line) */}
         {user?.role === "agent" ? (
           <Tabs value={activeTab} className="w-full mt-3" onValueChange={setActiveTab}>
-            <TabsList className="grid w-full grid-cols-2">
+            <TabsList className="grid w-full grid-cols-1 sm:grid-cols-2 h-auto gap-1">
               <TabsTrigger value="region">Chasseurs de la Région</TabsTrigger>
               <TabsTrigger value="all">Liste Nationale des Chasseurs</TabsTrigger>
             </TabsList>
           </Tabs>
         ) : user?.role === "sub-agent" ? (
           <Tabs value={activeTab} className="w-full mt-3" onValueChange={setActiveTab}>
-            <TabsList className="grid w-full grid-cols-2">
+            <TabsList className="grid w-full grid-cols-1 sm:grid-cols-2 h-auto gap-1">
               <TabsTrigger value="all">Liste Nationale des Chasseurs</TabsTrigger>
               <TabsTrigger value="zone">Suivi Chasseur (Département)</TabsTrigger>
             </TabsList>

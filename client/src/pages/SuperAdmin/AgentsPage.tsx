@@ -156,19 +156,13 @@ function GradeSelectField({
           (g.code && g.code.toLowerCase() === current.toLowerCase())
       )
     : undefined;
-  const selectValue = matchedOption
-    ? matchedOption.label
-    : current
-      ? `__custom:${current}`
-      : "none";
-  const hasCustom = Boolean(current && !matchedOption);
+  const selectValue = matchedOption ? matchedOption.label : "none";
 
   return (
     <Select
       value={selectValue}
       onValueChange={(v) => {
         if (v === "none") onChange("");
-        else if (v.startsWith("__custom:")) onChange(v.slice("__custom:".length));
         else onChange(v);
       }}
       disabled={disabled}
@@ -183,7 +177,6 @@ function GradeSelectField({
             {g.label}
           </SelectItem>
         ))}
-        {hasCustom && <SelectItem value={`__custom:${current}`}>{current}</SelectItem>}
       </SelectContent>
     </Select>
   );
@@ -206,6 +199,25 @@ export default function SuperAdminAgentsPage() {
     queryFn: () => apiRequest<AgentRow[]>({ url: "/api/agents", method: "GET" }),
   });
 
+  const { data: affectationsData = [] } = useQuery<any[]>({
+    queryKey: ["/api/affectations"],
+    queryFn: () => apiRequest<any[]>({ url: "/api/affectations", method: "GET" }),
+    enabled: !!user?.isSuperAdmin,
+  });
+
+  const affectationsByAgentId = useMemo(() => {
+    const map = new Map<number, any[]>();
+    if (!Array.isArray(affectationsData)) return map;
+    for (const aff of affectationsData) {
+      const aid = Number(aff?.agentId);
+      if (!Number.isFinite(aid)) continue;
+      const list = map.get(aid) || [];
+      list.push(aff);
+      map.set(aid, list);
+    }
+    return map;
+  }, [affectationsData]);
+
   const deleteMutation = useMutation({
     mutationFn: async (idAgent: number) => {
       return apiRequest<any>({
@@ -214,7 +226,10 @@ export default function SuperAdminAgentsPage() {
       });
     },
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ["/api/agents"] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["/api/agents"] }),
+        qc.invalidateQueries({ queryKey: ["/api/affectations"] }),
+      ]);
       toast({ title: "Agent supprimé" });
     },
     onError: (e: any) => {
@@ -236,6 +251,16 @@ export default function SuperAdminAgentsPage() {
     () => (Array.isArray(gradesData) ? gradesData.filter((g) => g.isActive) : []),
     [gradesData]
   );
+
+  const getOfficialGradeLabel = (rawGrade?: string | null): string => {
+    const cur = String(rawGrade || "").trim();
+    if (!cur) return "";
+    const curLow = cur.toLowerCase();
+    const matched = gradeOptions.find(
+      (g) => g.label.toLowerCase() === curLow || (g.code && g.code.toLowerCase() === curLow)
+    );
+    return matched ? matched.label : "";
+  };
 
   const { data: departementsFeature } = useQuery({
     queryKey: ["/api/departements"],
@@ -569,7 +594,10 @@ export default function SuperAdminAgentsPage() {
       });
     },
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ["/api/agents"] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["/api/agents"] }),
+        qc.invalidateQueries({ queryKey: ["/api/affectations"] }),
+      ]);
       toast({ title: "Agent ajouté" });
       setAddOpen(false);
       setUserMatricule("");
@@ -633,7 +661,7 @@ export default function SuperAdminAgentsPage() {
     setMatriculeSol(row.matriculeSol || "");
     setNom(row.nom || "");
     setPrenom(row.prenom || "");
-    setGrade(row.grade || "");
+    setGrade(getOfficialGradeLabel(row.grade));
     setGenre(normalizeGenreValue(row.genre));
 
     const matchedRoleId = row.roleMetierId
@@ -728,7 +756,10 @@ export default function SuperAdminAgentsPage() {
       });
     },
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ["/api/agents"] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["/api/agents"] }),
+        qc.invalidateQueries({ queryKey: ["/api/affectations"] }),
+      ]);
       toast({ title: "Agent mis à jour" });
       setEditing(null);
     },
@@ -821,7 +852,7 @@ export default function SuperAdminAgentsPage() {
       Matricule: r.matriculeSol || "",
       Prenom: r.prenom || "",
       Nom: r.nom || "",
-      Grade: r.grade || "",
+      Grade: getOfficialGradeLabel(r.grade),
       Genre: r.genre || "",
       "Rôle Métier": r.roleMetierLabel || "",
       Telephone: (r.contact && (r.contact.telephone || r.contact.phone)) || "",
@@ -970,6 +1001,7 @@ export default function SuperAdminAgentsPage() {
         setIsImporting(false);
         setImportErrors(errors);
         qc.invalidateQueries({ queryKey: ["/api/agents"] });
+        qc.invalidateQueries({ queryKey: ["/api/affectations"] });
         if (fileInputRef.current) fileInputRef.current.value = "";
       },
       error: (error) => {
@@ -997,6 +1029,7 @@ export default function SuperAdminAgentsPage() {
       }
       setSelectedRows(new Set());
       qc.invalidateQueries({ queryKey: ["/api/agents"] });
+      qc.invalidateQueries({ queryKey: ["/api/affectations"] });
       toast({ title: "Agents supprimés" });
       setShowDeletePasswordDialog(false);
       setDeletePassword("");
@@ -1194,6 +1227,7 @@ export default function SuperAdminAgentsPage() {
                       <TableHead>Département</TableHead>
                       <TableHead>Commune</TableHead>
                       <TableHead>Arrondissement</TableHead>
+                      <TableHead>Affectations</TableHead>
                       <TableHead></TableHead>
                     </TableRow>
                   </TableHeader>
@@ -1220,7 +1254,7 @@ export default function SuperAdminAgentsPage() {
                         <TableCell>{r.matriculeSol}</TableCell>
                         <TableCell>{r.prenom || "-"}</TableCell>
                         <TableCell>{r.nom || "-"}</TableCell>
-                        <TableCell className="text-center">{r.grade || "-"}</TableCell>
+                        <TableCell className="text-center">{getOfficialGradeLabel(r.grade) || "-"}</TableCell>
                         <TableCell>{r.roleMetierLabel || (r.roleMetierId ? String(r.roleMetierId) : "-")}</TableCell>
                         <TableCell className="text-center">{r.genre || "-"}</TableCell>
                         <TableCell>{r.phone || (r.contact && (r.contact.telephone || r.contact.phone)) || "-"}</TableCell>
@@ -1228,6 +1262,31 @@ export default function SuperAdminAgentsPage() {
                         <TableCell>{r.departement || "-"}</TableCell>
                         <TableCell>{r.commune || "-"}</TableCell>
                         <TableCell>{r.arrondissement || "-"}</TableCell>
+                        <TableCell>
+                          {(() => {
+                            const agentAffs = r.idAgent ? affectationsByAgentId.get(Number(r.idAgent)) || [] : [];
+                            if (agentAffs.length === 0) {
+                              return <span className="text-xs text-muted-foreground">-</span>;
+                            }
+                            return (
+                              <div className="flex flex-wrap gap-1 max-w-[200px]">
+                                {agentAffs.map((aff: any) => (
+                                  <span
+                                    key={aff.id}
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                                      aff.active
+                                        ? "bg-teal-50 text-teal-700 border-teal-200"
+                                        : "bg-slate-100 text-slate-500 border-slate-200 line-through"
+                                    }`}
+                                    title={`${aff.domaineNom || ""} • ${aff.niveauHierarchique} • ${aff.codeZone}`}
+                                  >
+                                    {aff.domaineNom || `D#${aff.domaineId}`}
+                                  </span>
+                                ))}
+                              </div>
+                            );
+                          })()}
+                        </TableCell>
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-2">
                             <Button size="sm" variant="outline" onClick={() => openEdit(r)}>

@@ -80,6 +80,21 @@ export const insertUserSchema = createInsertSchema(users).omit({
    createdAt: timestamp("created_at").defaultNow().notNull(),
  });
 
+export const exportActionRules = pgTable("export_action_rules", {
+  id: serial("id").primaryKey(),
+  domainCode: text("domain_code").notNull().default("ALL"), // 'ALL' | 'CHASSE' | 'REBOISEMENT' | 'PRODUITS FORESTIERS' | 'ALERTE'
+  pageKey: text("page_key").notNull().default("ALL"), // 'ALL' | 'hunters' | 'permits' | 'permit-requests' | 'taxes' | 'statistics' | 'pilotage' | 'accounts' | 'agents' | 'history' | 'reboisement'
+  targetType: text("target_type").notNull().default("ALL"), // 'ALL' | 'ROLE' | 'USER'
+  targetRole: text("target_role"), // 'admin' | 'agent' | 'sub-agent' | 'cadre' | 'hunting-guide' | 'amodiataire' | 'hunter'
+  targetUserId: integer("target_user_id").references(() => users.id, { onDelete: "cascade" }),
+  exportCsvMode: text("export_csv_mode").notNull().default("enabled"), // 'enabled' | 'disabled' | 'hidden'
+  printMode: text("print_mode").notNull().default("enabled"), // 'enabled' | 'disabled' | 'hidden'
+  isActive: boolean("is_active").notNull().default(true),
+  updatedByUserId: integer("updated_by_user_id"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
 export const userDomains = pgTable("user_domains", {
   id: serial("id").primaryKey(),
   userId: integer("user_id").notNull().references(() => users.id),

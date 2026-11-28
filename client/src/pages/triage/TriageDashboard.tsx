@@ -38,12 +38,12 @@ export default function TriageDashboard() {
   const { user } = useAuth();
 
   return (
-    <div className="flex-1 space-y-6 p-6 md:p-8">
-      <div className="flex items-center gap-3 mb-2">
-        <div className="h-10 w-10 rounded-full bg-indigo-100 flex items-center justify-center">
+    <div className="flex-1 space-y-6 p-3 sm:p-6 md:p-8 max-w-full overflow-x-hidden">
+      <div className="flex items-center gap-3 mb-2 min-w-0">
+        <div className="h-10 w-10 rounded-full bg-indigo-100 flex items-center justify-center shrink-0">
           <User className="h-5 w-5 text-indigo-700" />
         </div>
-        <div>
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-gray-900">
             Espace Triage
           </h1>

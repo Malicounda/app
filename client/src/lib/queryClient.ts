@@ -120,7 +120,7 @@ function isHtmlPayload(text: string): boolean {
   return /<(!doctype|html|head|body|title|h1|div|p)\b/i.test(text);
 }
 
-async function throwIfResNotOk(res: Response, ctx?: { url?: string; method?: string }) {
+async function throwIfResNotOk(res: Response, ctx?: { url?: string; method?: string; silent?: boolean }) {
   if (!res.ok) {
     const text = (await res.text()) || res.statusText;
     let body: any = undefined;
@@ -183,7 +183,7 @@ async function throwIfResNotOk(res: Response, ctx?: { url?: string; method?: str
       const isAlertsDeleteTimeout = res.status === 403 && isAlertsEndpoint && ctx?.method === 'DELETE';
       const isVerifyPasswordEndpoint = typeof detail.url === 'string' && detail.url.includes('/api/auth/verify-password');
 
-      if (!isDuplicateAlert && !isStaleMessaging404 && !isIgnoredOfflineEndpoint && !isAlertsDeleteTimeout && !isVerifyPasswordEndpoint) {
+      if (!ctx?.silent && !isDuplicateAlert && !isStaleMessaging404 && !isIgnoredOfflineEndpoint && !isAlertsDeleteTimeout && !isVerifyPasswordEndpoint) {
         window.dispatchEvent(new CustomEvent('apiRefusal', { detail }));
       }
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
@@ -228,10 +228,12 @@ export async function apiRequest<T>({
   url,
   method,
   data,
+  silent,
 }: {
   url: string;
   method: string;
   data?: unknown;
+  silent?: boolean;
 }): Promise<T> {
   const fullUrl = resolveApiUrl(url);
 
@@ -311,7 +313,7 @@ export async function apiRequest<T>({
 
     console.log(`[API Response] ${res.status} ${res.statusText}`);
 
-    await throwIfResNotOk(res, { url: fullUrl, method });
+    await throwIfResNotOk(res, { url: fullUrl, method, silent });
     const parsed = await safeParseResponse<T>(res);
     return parsed as T;
   } catch (error: any) {

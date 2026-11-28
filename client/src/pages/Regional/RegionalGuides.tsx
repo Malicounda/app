@@ -198,18 +198,18 @@ export default function RegionalGuidesPage() {
           </div>
 
           <Tabs defaultValue="all" className="space-y-4">
-        <div className="flex justify-between">
-          <TabsList>
-            <TabsTrigger value="all">Tous</TabsTrigger>
-            <TabsTrigger value="active">Actifs</TabsTrigger>
-            <TabsTrigger value="inactive">Inactifs</TabsTrigger>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <TabsList className="w-full sm:w-auto">
+            <TabsTrigger value="all" className="flex-1 sm:flex-initial">Tous</TabsTrigger>
+            <TabsTrigger value="active" className="flex-1 sm:flex-initial">Actifs</TabsTrigger>
+            <TabsTrigger value="inactive" className="flex-1 sm:flex-initial">Inactifs</TabsTrigger>
           </TabsList>
 
-          <div className="relative w-64">
-            <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+          <div className="relative w-full sm:w-64">
+            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
               placeholder="Rechercher un guide..."
-              className="pl-8"
+              className="pl-8 w-full"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
