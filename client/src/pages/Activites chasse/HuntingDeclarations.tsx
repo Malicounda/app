@@ -215,11 +215,11 @@ export default function HuntingDeclarationsPage() {
           <CardHeader>
             <CardTitle>Accès refusé</CardTitle>
             <CardDescription>
-              Vous devez être enregistré comme chasseur pour accéder à cette page.
+              Vous n'êtes pas autorisé à accéder à cette page.
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <p>Veuillez contacter un agent des Eaux et Forêts pour créer votre profil de chasseur.</p>
+            <p>Cette fonctionnalité n'est pas disponible pour votre compte.</p>
           </CardContent>
           <CardFooter>
             <Button variant="outline" onClick={() => setLocation("/dashboard")}>

@@ -54,6 +54,7 @@ export default function AppErrorDialog() {
       const isAgentProfileByMatricule = url.includes(
         "/api/users/agent-profile-by-matricule"
       );
+      const isActionPolicyCheck = url.includes("/api/domaines/action-policies/me");
       const isDuplicateAlert =
         Number(d.status) === 409 && url.includes("/api/alerts");
       const isStaleMessaging404 =
@@ -78,6 +79,7 @@ export default function AppErrorDialog() {
         isBackgroundPoll ||
         isDuplicateAlert ||
         isAgentProfileByMatricule ||
+        isActionPolicyCheck ||
         isStaleMessaging404 ||
         isIgnoredOffline
       ) {
@@ -116,20 +118,19 @@ export default function AppErrorDialog() {
   })();
 
   const bodyText = (() => {
-    // Par sécurité : aucune précision sur les identifiants, le mot de passe, le compte ou le domaine lors d'un échec de connexion
-    if (loginRefusal) {
+    // Par sécurité : aucune précision sur les identifiants, rôles, fonctions ou comptes lors d'un refus d'accès ou de connexion
+    if (loginRefusal || accessDenied) {
       return null;
-    }
-    if (accessDenied) {
-      const msg = String(detail?.message || "").trim();
-      if (msg && !/session|expir/i.test(msg) && !/<(!doctype|html|head|body)\b/i.test(msg)) return msg;
-      return ACCESS_DENIED_MESSAGE;
     }
     if (sessionExpired) {
       return "Reconnectez-vous depuis la page de connexion, puis réessayez.";
     }
     const rawMsg = typeof detail?.message === "string" ? detail.message.trim() : "";
-    if (rawMsg && !/<(!doctype|html|head|body|title|h1|p)\b/i.test(rawMsg)) {
+    const hasRoleOrPrivilegeLeak =
+      /\b(super[\s_-]*admin(?:istrateur)?|administrateur|admin|r[oô]le|fonction|privil[eè]ge|réserv[eé]e?\s+au(?:x)?|agent|chasseur|guide|observateur|cadre|secteur)\b/i.test(
+        rawMsg
+      );
+    if (rawMsg && !hasRoleOrPrivilegeLeak && !/<(!doctype|html|head|body|title|h1|p)\b/i.test(rawMsg)) {
       return rawMsg;
     }
     if (detail?.status === 404) {

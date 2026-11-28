@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { Printer, Search, FileBox, FileDown, Calendar, Eye, Download, Info, AlertCircle, CheckCircle, XCircle, Clock } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { format, isAfter, isBefore, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
@@ -76,6 +77,7 @@ interface Hunter {
 export default function HunterPermits() {
   const { toast } = useToast();
   const { user } = useAuth();
+  const { showPrint, canPrint, guardPrint } = useActionPolicy("permits");
   const queryClient = useQueryClient();
   
   // États locaux
@@ -572,10 +574,17 @@ export default function HunterPermits() {
                   <RefreshCw className="h-4 w-4 mr-2" />
                   Renouveler
                 </Button>
-                <Button variant="default">
-                  <Printer className="h-4 w-4 mr-2" />
-                  Imprimer
-                </Button>
+                {showPrint && (
+                  <Button
+                    variant="default"
+                    disabled={!canPrint}
+                    title={!canPrint ? "Impression désactivée par l'administrateur" : undefined}
+                    onClick={() => guardPrint(() => window.print())}
+                  >
+                    <Printer className="h-4 w-4 mr-2" />
+                    Imprimer
+                  </Button>
+                )}
               </div>
             </DialogFooter>
           </DialogContent>

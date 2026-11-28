@@ -4,12 +4,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { useToast } from "@/hooks/use-toast";
 import { useHunters } from "@/lib/hooks/useHunters";
 import { usePermits } from "@/lib/hooks/usePermits";
 import { isPermitExpired, isPermitSuspended } from "@/lib/utils/permits";
 import { isSectorSubRole } from "@/utils/navigation";
-import { generatePdf } from "@/utils/pdfGenerator";
 import { exportArrayToCsv } from "@/utils/export";
 import { format } from "date-fns";
 import { BookPlus, BookText, FileDown, Printer, Search } from "lucide-react";
@@ -43,6 +43,7 @@ interface Hunter {
 export default function SectorPermits() {
   const { toast } = useToast();
   const { user } = useAuth();
+  const { showExportCsv, canExportCsv, guardExportCsv } = useActionPolicy("permits");
   const [searchTerm, setSearchTerm] = useState("");
   const [showAddForm, setShowAddForm] = useState(false);
   const [selectedPermitId, setSelectedPermitId] = useState<number | null>(null);
@@ -129,11 +130,15 @@ export default function SectorPermits() {
     return { active, expired, suspended, total: permitsToCount.length };
   }, [allPermits]);
 
-  // Générer un PDF des permis
+  // Exporter la liste des permis (CSV)
   const exportPermitsList = () => {
+    if (!canExportCsv) {
+      guardExportCsv(() => {});
+      return;
+    }
     toast({
       title: "Export en cours",
-      description: "La liste des permis est en cours d'exportation au format PDF.",
+      description: "La liste des permis est en cours d'exportation.",
     });
 
     const permitsList = filteredPermits.map((permit: Permit) => {
@@ -162,11 +167,11 @@ export default function SectorPermits() {
   };
 
   return (
-    <div className="container mx-auto py-6">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6">
-        <div>
-          <h1 className="text-3xl font-bold">Gestion des Permis</h1>
-          <p className="text-muted-foreground">Consultez et gérez les permis de chasse dans votre secteur.</p>
+    <div className="container mx-auto px-3 sm:px-6 py-4 sm:py-6 max-w-full overflow-x-hidden">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-2">
+        <div className="min-w-0">
+          <h1 className="text-2xl sm:text-3xl font-bold">Gestion des Permis</h1>
+          <p className="text-sm sm:text-base text-muted-foreground">Consultez et gérez les permis de chasse dans votre secteur.</p>
         </div>
       </div>
 
@@ -216,30 +221,38 @@ export default function SectorPermits() {
       </div>
 
       <div className="mt-6 space-y-4">
-        <Card>
-          <CardHeader>
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center">
-              <CardTitle>Permis que vous avez délivrés</CardTitle>
-              <div className="flex space-x-2 mt-2 md:mt-0">
-                <div className="relative w-full md:w-64">
-                  <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+        <Card className="overflow-hidden">
+          <CardHeader className="p-4 sm:p-6">
+            <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-4">
+              <CardTitle className="text-lg sm:text-xl leading-snug">Permis que vous avez délivrés</CardTitle>
+              <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto">
+                <div className="relative w-full sm:w-64">
+                  <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                   <Input
                     placeholder="Rechercher un permis..."
-                    className="pl-8"
+                    className="pl-8 w-full"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                   />
                 </div>
                 {(user && ["admin","agent","sub-agent","brigade","triage","poste-control","sous-secteur"].includes(user.role)) && (
-                  <Button onClick={() => setShowAddForm(true)}>
-                    <BookPlus className="h-4 w-4 mr-2" />
+                  <Button onClick={() => setShowAddForm(true)} className="w-full sm:w-auto justify-center">
+                    <BookPlus className="h-4 w-4 mr-2 shrink-0" />
                     Ajouter un Permis
                   </Button>
                 )}
-                <Button variant="outline" onClick={exportPermitsList}>
-                  <Printer className="h-4 w-4 mr-2" />
-                  Exporter
-                </Button>
+                {showExportCsv && (
+                  <Button
+                    variant="outline"
+                    disabled={!canExportCsv}
+                    title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                    onClick={exportPermitsList}
+                    className="w-full sm:w-auto justify-center"
+                  >
+                    <Printer className="h-4 w-4 mr-2 shrink-0" />
+                    Exporter
+                  </Button>
+                )}
               </div>
             </div>
           </CardHeader>
@@ -313,19 +326,6 @@ export default function SectorPermits() {
                               >
                                 <Search className="h-4 w-4 mr-1" />
                                 Détails
-                              </Button>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  toast({
-                                    title: "Téléchargement du permis",
-                                    description: "Le permis est en cours de téléchargement.",
-                                  });
-                                }}
-                              >
-                                <FileDown className="h-4 w-4 mr-1" />
-                                PDF
                               </Button>
                             </div>
                           </td>

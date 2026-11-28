@@ -7,11 +7,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/contexts/AuthContext";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { useToast } from "@/hooks/use-toast";
 import { useNationalHunters, useSectorHuntersCreatedByMe } from "@/lib/hooks/useHunters";
 import { exportToCsv } from "@/utils/export";
 import { isSectorSubRole } from "@/utils/navigation";
-import { PdfLibraryLoader, generatePdf } from "@/utils/pdfGenerator";
 import { useQueryClient } from "@tanstack/react-query";
 import {
     Eye,
@@ -43,6 +43,7 @@ export default function SectorHunters() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { user } = useAuth();
+  const { showExportCsv, canExportCsv, guardExportCsv, canPrint, guardPrint } = useActionPolicy("hunters");
   const [activeTab, setActiveTab] = useState("zone");
   const [searchSectorTerm, setSearchSectorTerm] = useState("");
   const [searchNationalTerm, setSearchNationalTerm] = useState("");
@@ -106,6 +107,10 @@ export default function SectorHunters() {
 
   // Impression (scopée) d'un conteneur
   const printTable = (containerSelector: string) => {
+    if (!canPrint) {
+      guardPrint(() => {});
+      return;
+    }
     const style = document.createElement('style');
     style.id = 'print-style-hunters';
     style.innerHTML = `
@@ -122,28 +127,12 @@ export default function SectorHunters() {
     setTimeout(() => document.getElementById('print-style-hunters')?.remove(), 800);
   };
 
-  // Exports PDF/CSV pour l'onglet secteur
-  const exportSectorPdf = () => {
-    if (!filteredHunters) return;
-    const cols = ["ID", "Nom", "Prénom", "N° ID", "Téléphone", "Catégorie"];
-    const data = filteredHunters.map(h => [
-      String(h.id),
-      h.lastName,
-      h.firstName,
-      h.idNumber,
-      h.phone,
-      h.category,
-    ]);
-    generatePdf({
-      title: "Chasseurs enregistrés (Secteur)",
-      filename: `chasseurs-secteur-${new Date().toISOString().slice(0,10)}.pdf`,
-      tableColumns: cols,
-      tableData: data,
-    });
-    toast({ title: "PDF", description: "Le PDF a été généré." });
-  };
-
+  // Export CSV pour l'onglet secteur
   const exportSectorCsv = () => {
+    if (!canExportCsv) {
+      guardExportCsv(() => {});
+      return;
+    }
     if (!filteredHunters) return;
     const columns = [
       { key: 'lastName', label: 'Nom' },
@@ -163,35 +152,12 @@ export default function SectorHunters() {
     toast({ title: "Export CSV", description: "Le fichier a été téléchargé." });
   };
 
-  // Exports PDF/CSV pour l'onglet national
-  const exportNationalPdf = () => {
-    if (!filteredNationalHunters) return;
-    // Remove internal DB ID from exported columns (not needed for external lists)
-    const cols = showDepartementCol
-      ? ["Nom", "Prénom", "N° ID", "Téléphone", "Région", "Département", "Catégorie"]
-      : ["Nom", "Prénom", "N° ID", "Téléphone", "Région", "Catégorie"];
-    const data = filteredNationalHunters.map(h => {
-      const base = [
-        h.lastName,
-        h.firstName,
-        h.idNumber,
-        h.phone,
-        (h as any)?.region || '',
-      ];
-      return showDepartementCol
-        ? [...base, (h as any)?.departement || '', h.category]
-        : [...base, h.category];
-    });
-    generatePdf({
-      title: "Liste Nationale des Chasseurs",
-      filename: `chasseurs-nationaux-${new Date().toISOString().slice(0,10)}.pdf`,
-      tableColumns: cols,
-      tableData: data,
-    });
-    toast({ title: "PDF", description: "Le PDF a été généré." });
-  };
-
+  // Export CSV pour l'onglet national
   const exportNationalCsv = () => {
+    if (!canExportCsv) {
+      guardExportCsv(() => {});
+      return;
+    }
     if (!filteredNationalHunters) return;
     // Omit internal ID from CSV export to match UI
     const columns = showDepartementCol
@@ -231,11 +197,11 @@ export default function SectorHunters() {
   };
 
   return (
-    <div className="container mx-auto py-6">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6">
-        <div>
-          <h1 className="text-3xl font-bold">Gestion des Chasseurs</h1>
-          <p className="text-muted-foreground">
+    <div className="container mx-auto px-3 sm:px-6 py-4 sm:py-6 max-w-full overflow-x-hidden">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-2">
+        <div className="min-w-0">
+          <h1 className="text-2xl sm:text-3xl font-bold">Gestion des Chasseurs</h1>
+          <p className="text-sm sm:text-base text-muted-foreground">
             {activeTab === "zone"
               ? "Consultez les chasseurs enregistrés par votre secteur (portée selon vos autorisations)"
               : "Consultez la liste nationale des chasseurs"}
@@ -244,7 +210,7 @@ export default function SectorHunters() {
       </div>
 
       <Tabs defaultValue="zone" value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="grid w-full grid-cols-2">
+        <TabsList className="grid w-full grid-cols-1 sm:grid-cols-2 h-auto gap-1">
           <TabsTrigger
             value="zone"
             onClick={() => {
@@ -268,33 +234,41 @@ export default function SectorHunters() {
         </TabsList>
 
         <TabsContent value="zone" className="mt-6 space-y-4">
-          <Card>
-            <CardHeader>
-              <div className="flex flex-col md:flex-row justify-between items-start md:items-center">
-                <div className="flex items-center space-x-3">
-                  <CardTitle>Chasseurs Enregistrés (Par le secteur)</CardTitle>
-                  <span className="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">Portée: Secteur (créés par vous)</span>
-                  <span className="text-xs text-muted-foreground">{filteredHunters.length} résultat(s)</span>
+          <Card className="overflow-hidden">
+            <CardHeader className="p-4 sm:p-6">
+              <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-4">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <CardTitle className="text-lg sm:text-xl leading-snug">Chasseurs Enregistrés (Par le secteur)</CardTitle>
+                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 whitespace-nowrap">Portée: Secteur (créés par vous)</span>
+                  <span className="text-xs text-muted-foreground whitespace-nowrap">{filteredHunters.length} résultat(s)</span>
                 </div>
-                <div className="flex space-x-2 mt-2 md:mt-0">
-                  <div className="relative w-full md:w-64">
-                    <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto">
+                  <div className="relative w-full sm:w-64">
+                    <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
                       placeholder="Rechercher (liste du secteur)..."
-                      className="pl-8"
+                      className="pl-8 w-full"
                       value={searchSectorTerm}
                       onChange={(e) => setSearchSectorTerm(e.target.value)}
                     />
                   </div>
                   {(user && ["admin","agent","sub-agent","brigade","triage","poste-control","sous-secteur"].includes(user.role)) && (
-                    <Button onClick={() => setShowAddHunterForm(true)}>
-                      <Plus className="h-4 w-4 mr-2" />
+                    <Button onClick={() => setShowAddHunterForm(true)} className="w-full sm:w-auto justify-center">
+                      <Plus className="h-4 w-4 mr-2 shrink-0" />
                       Ajouter un Chasseur
                     </Button>
                   )}
-                  <Button variant="outline" onClick={exportSectorCsv}>
-                    <FileDown className="h-4 w-4 mr-2" /> CSV
-                  </Button>
+                  {showExportCsv && (
+                    <Button
+                      variant="outline"
+                      disabled={!canExportCsv}
+                      title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                      onClick={exportSectorCsv}
+                      className="w-full sm:w-auto justify-center"
+                    >
+                      <FileDown className="h-4 w-4 mr-2 shrink-0" /> CSV
+                    </Button>
+                  )}
                 </div>
               </div>
             </CardHeader>
@@ -369,33 +343,41 @@ export default function SectorHunters() {
         </TabsContent>
 
         <TabsContent value="all" className="mt-6 space-y-4">
-          <Card>
-            <CardHeader>
-              <div className="flex flex-col md:flex-row justify-between items-start md:items-center">
-                <div className="flex items-center space-x-3">
-                  <CardTitle>Liste Nationale des Chasseurs</CardTitle>
-                  <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Portée: Nationale</span>
-                  <span className="text-xs text-muted-foreground">{filteredNationalHunters.length} résultat(s)</span>
+          <Card className="overflow-hidden">
+            <CardHeader className="p-4 sm:p-6">
+              <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-4">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <CardTitle className="text-lg sm:text-xl leading-snug">Liste Nationale des Chasseurs</CardTitle>
+                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 whitespace-nowrap">Portée: Nationale</span>
+                  <span className="text-xs text-muted-foreground whitespace-nowrap">{filteredNationalHunters.length} résultat(s)</span>
                 </div>
-                <div className="flex space-x-2 mt-2 md:mt-0">
-                  <div className="relative w-full md:w-64">
-                    <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto">
+                  <div className="relative w-full sm:w-64">
+                    <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
                       placeholder="Rechercher (liste nationale)..."
-                      className="pl-8"
+                      className="pl-8 w-full"
                       value={searchNationalTerm}
                       onChange={(e) => setSearchNationalTerm(e.target.value)}
                     />
                   </div>
                   {(user && ["admin","agent","sub-agent","brigade","triage","poste-control","sous-secteur"].includes(user.role)) && (
-                    <Button onClick={() => setShowAddHunterForm(true)}>
-                      <Plus className="h-4 w-4 mr-2" />
+                    <Button onClick={() => setShowAddHunterForm(true)} className="w-full sm:w-auto justify-center">
+                      <Plus className="h-4 w-4 mr-2 shrink-0" />
                       Ajouter un Chasseur
                     </Button>
                   )}
-                  <Button variant="outline" onClick={exportNationalCsv}>
-                    <FileDown className="h-4 w-4 mr-2" /> CSV
-                  </Button>
+                  {showExportCsv && (
+                    <Button
+                      variant="outline"
+                      disabled={!canExportCsv}
+                      title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                      onClick={exportNationalCsv}
+                      className="w-full sm:w-auto justify-center"
+                    >
+                      <FileDown className="h-4 w-4 mr-2 shrink-0" /> CSV
+                    </Button>
+                  )}
                 </div>
               </div>
             </CardHeader>

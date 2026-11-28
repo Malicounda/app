@@ -60,11 +60,13 @@ html, body {
 .page-frame-inner .page-title {
   /* Style de titre global demandé (taille, graisse, espacement) */
   margin: 0 0 0.3rem 0; /* très proche du header */
-  font-size: clamp(1.3rem, 3vw, 2.15rem); /* responsive : lisible sur mobile 375px et desktop */
+  font-size: clamp(1.2rem, 3vw, 2.15rem); /* responsive : lisible sur mobile 320px et desktop */
   line-height: 1.15;
   font-weight: 800; /* plus lourd pour correspondre à la capture */
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
   color: #0f172a; /* texte plus sombre pour contraste */
+  overflow-wrap: break-word;
+  word-break: break-word;
 }
 
 .main-content {

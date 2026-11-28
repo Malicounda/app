@@ -57,6 +57,7 @@ import {
     TabsTrigger,
 } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { apiRequest } from "@/lib/queryClient";
 import { exportArrayToCsv } from "@/utils/export";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -97,6 +98,7 @@ interface Guide {
 
 export default function Accounts() {
   const { toast } = useToast();
+  const { showExportCsv, canExportCsv, guardExportCsv, canPrint, guardPrint } = useActionPolicy("accounts");
   const queryClient = useQueryClient();
   const [agentPermitAccessUnavailable, setAgentPermitAccessUnavailable] = useState(false);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
@@ -542,10 +544,18 @@ export default function Accounts() {
   };
 
   const handlePrint = () => {
+    if (!canPrint) {
+      guardPrint(() => {});
+      return;
+    }
     window.print();
   };
 
   const handleExport = () => {
+    if (!canExportCsv) {
+      guardExportCsv(() => {});
+      return;
+    }
     const header = ["Nom d'utilisateur", "Rôle", "Nom", "Prénom", "Email", "Téléphone", "Région", "Statut"];
     type ExportableAccount = {
       username?: string | null;
@@ -940,10 +950,17 @@ export default function Accounts() {
               </div>
             </div>
             <div className="flex space-x-2 w-full sm:w-auto">
-              <Button variant="outline" onClick={handleExport}>
-                <Download className="mr-2 h-4 w-4" />
-                Exporter (Classeur)
-              </Button>
+              {showExportCsv && (
+                <Button
+                  variant="outline"
+                  disabled={!canExportCsv}
+                  title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                  onClick={handleExport}
+                >
+                  <Download className="mr-2 h-4 w-4" />
+                  Exporter (Classeur)
+                </Button>
+              )}
             </div>
           </div>
         </CardHeader>

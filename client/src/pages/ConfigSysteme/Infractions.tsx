@@ -4655,7 +4655,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                                         : 'text-red-600 hover:text-red-900';
                                     const actionTitle = shouldDissociate
                                       ? dissociationBlocked
-                                        ? 'Dissociation impossible tant que des infractions ou PV sont liés (réservé aux administrateurs)'
+                                        ? 'Dissociation impossible tant que des infractions ou PV sont liés'
                                         : 'Retirer uniquement l\'association'
                                       : deletionBlocked
                                         ? 'Suppression impossible tant que le contrevenant est lié à des infractions'
@@ -4667,7 +4667,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                                           if (dissociationBlocked) {
                                             toast({
                                               title: 'Dissociation refusée',
-                                              description: 'Seul un administrateur peut retirer l\'association tant que des infractions ou PV existent.',
+                                              description: 'Impossible de retirer l\'association tant que des infractions ou PV existent.',
                                               variant: 'destructive'
                                             });
                                             setPendingDeletion(null);

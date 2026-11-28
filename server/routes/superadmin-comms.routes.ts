@@ -23,7 +23,7 @@ async function requireSuperAdmin(req: Request, res: Response): Promise<boolean> 
     .where(eq(superAdmins.userId, user.id))
     .limit(1);
   if (!rows.length) {
-    res.status(403).json({ message: 'Accès réservé au Super Admin' });
+    res.status(403).json({ message: 'Accès refusé' });
     return false;
   }
   return true;

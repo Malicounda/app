@@ -891,7 +891,7 @@ function Router() {
         </Route>
         <Route path="/history">
           <ChasseRoute>
-            <ProtectedRoute adminOrAgentOnly>
+            <ProtectedRoute adminOrAgentOrSubAgentOnly>
               <History />
             </ProtectedRoute>
           </ChasseRoute>

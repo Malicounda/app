@@ -4,6 +4,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { useAuth } from "@/contexts/AuthContext";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, apiRequestBlob } from "@/lib/api";
 import { departmentsByRegion, regionEnum } from "@/lib/constants";
@@ -45,6 +46,7 @@ export default function PermitDetails({ permitId, open, onClose }: PermitDetails
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { user } = useAuth();
+  const { showPrint, canPrint, guardPrint } = useActionPolicy("permits");
 
   // Read admin feature flag (local fallback) to allow agents to view any permit
   const AGENT_PERMIT_ACCESS_LOCAL_KEY = 'agentPermitAccess';
@@ -1126,10 +1128,18 @@ export default function PermitDetails({ permitId, open, onClose }: PermitDetails
   };
 
   const handlePrint = () => {
+    if (!canPrint) {
+      guardPrint(() => {});
+      return;
+    }
     window.print();
   };
 
   const handlePrintReceipt = () => {
+    if (!canPrint) {
+      guardPrint(() => {});
+      return;
+    }
     if (!permit || !hunter) return;
     // Recompute issuer info to use in the receipt
     const renewals = Array.isArray((permit as any)?.metadata?.renewals) ? ((permit as any).metadata.renewals as any[]) : [];
@@ -1572,26 +1582,34 @@ export default function PermitDetails({ permitId, open, onClose }: PermitDetails
           {permit && hunter && (
             <DialogFooter className="no-print flex flex-col gap-2 w-full pl-0 mt-2 border-t pt-2 items-start justify-start sm:justify-start">
               <div className="flex flex-wrap gap-1.5 items-center w-full justify-start">
-              {/* Bouton d'impression - accessible à tous */}
-              <Button
-                variant="outline"
-                onClick={handlePrint}
-                className="gap-1"
-                size="sm"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                Imprimer
-              </Button>
-              {/* Bouton d'impression du Quitus (slip QR minimal) */}
-              <Button
-                variant="default"
-                onClick={handlePrintReceipt}
-                className="gap-1"
-                size="sm"
-              >
-                <ScrollText className="h-3.5 w-3.5" />
-                Imprimer le Quitus
-              </Button>
+              {showPrint && (
+                <>
+                  {/* Bouton d'impression */}
+                  <Button
+                    variant="outline"
+                    disabled={!canPrint}
+                    title={!canPrint ? "Impression désactivée par l'administrateur" : undefined}
+                    onClick={handlePrint}
+                    className="gap-1"
+                    size="sm"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    Imprimer
+                  </Button>
+                  {/* Bouton d'impression du Quitus (slip QR minimal) */}
+                  <Button
+                    variant="default"
+                    disabled={!canPrint}
+                    title={!canPrint ? "Impression désactivée par l'administrateur" : undefined}
+                    onClick={handlePrintReceipt}
+                    className="gap-1"
+                    size="sm"
+                  >
+                    <ScrollText className="h-3.5 w-3.5" />
+                    Imprimer le Quitus
+                  </Button>
+                </>
+              )}
 
               </div>
               <div className="flex flex-wrap gap-1.5 items-center w-full justify-start">

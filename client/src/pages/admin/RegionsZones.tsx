@@ -418,47 +418,6 @@ export default function RegionsZones() {
     }
   };
 
-  // Export PDF via fenêtre d'impression (imprimer en PDF)
-  const exportZonesToPDF = () => {
-    try {
-      const rows = filteredZones;
-      const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"/><title>Zones</title>
-      <style>
-      body{font-family: Arial, sans-serif; padding:16px;}
-      h1{font-size:18px; margin:0 0 12px 0}
-      table{width:100%; border-collapse:collapse; font-size:12px}
-      th,td{border:1px solid #ddd; padding:6px; text-align:left}
-      th{background:#f3f4f6}
-      </style></head><body>
-      <h1>Liste des zones (${rows.length})</h1>
-      <table><thead><tr>
-      <th>Nom</th><th>Type</th><th>Région</th><th>Département</th><th>Superficie (km²)</th><th>Statut</th><th>Centre</th>
-      </tr></thead><tbody>
-      ${rows.map(z => `<tr>
-        <td>${(z.name||'').toString().replace(/</g,'&lt;')}</td>
-        <td>${getZoneTypeLabel(z.type||'')}</td>
-        <td>${(z.region||'')}</td>
-        <td>${(z.departement||'')}</td>
-        <td>${z.area_sq_km ? Number(z.area_sq_km).toFixed(2) : ''}</td>
-        <td>${getZoneStatusLabel(z.status||'active')}</td>
-        <td>${(z.centroid_lat&&z.centroid_lon)?`${Number(z.centroid_lat).toFixed(4)}, ${Number(z.centroid_lon).toFixed(4)}`:''}</td>
-      </tr>`).join('')}
-      </tbody></table>
-      </body></html>`;
-      const w = window.open('', '_blank');
-      if (!w) return;
-      w.document.open();
-      w.document.write(html);
-      w.document.close();
-      w.focus();
-      // Laisser l'utilisateur choisir "Enregistrer en PDF"
-      w.print();
-    } catch (e) {
-      console.error('Export PDF error:', e);
-      toast({ title: 'Erreur export', description: 'Impossible de générer le PDF', variant: 'destructive' });
-    }
-  };
-
   // Import CSV pour remplir les coordonnées du formulaire d'ajout (sans dépendance externe)
   const onExcelFileChange = async (file?: File | null) => {
     try {

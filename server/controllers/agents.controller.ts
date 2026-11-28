@@ -9,6 +9,10 @@ import {
   findUserByEmail,
   findUserByMatriculeKey,
 } from '../lib/matriculeUtils.js';
+import {
+  resolveOfficialAgentGrade,
+  syncAgentChangesToAffectations,
+} from '../lib/agentSyncUtils.js';
 import { storage } from '../storage.js';
 
 const createAgentSchema = z.object({
@@ -273,6 +277,7 @@ export async function upsertAgentByUser(req: Request, res: Response) {
     if (!userId || !Number.isFinite(userId)) return res.status(400).json({ message: 'ID user invalide' });
 
     const parsed = updateAgentSchema.parse(req.body);
+    const officialGrade = await resolveOfficialAgentGrade(db, parsed.grade);
     const updateData: any = {};
 
     if (parsed.matriculeSol !== undefined && parsed.matriculeSol !== null) {
@@ -280,7 +285,7 @@ export async function upsertAgentByUser(req: Request, res: Response) {
     }
     if (parsed.nom !== undefined) updateData.nom = parsed.nom;
     if (parsed.prenom !== undefined) updateData.prenom = parsed.prenom;
-    if (parsed.grade !== undefined) updateData.grade = parsed.grade;
+    if (officialGrade !== undefined) updateData.grade = officialGrade;
     if (parsed.genre !== undefined) updateData.genre = parsed.genre;
     if (parsed.roleMetierId !== undefined) updateData.roleMetierId = parsed.roleMetierId;
     if (parsed.contact !== undefined) updateData.contact = parsed.contact;
@@ -365,40 +370,59 @@ export async function upsertAgentByUser(req: Request, res: Response) {
         .where(eq(agents.userId as any, userId as any))
         .limit(1);
 
+      let resolvedAgentId: number | null = null;
       if (existing?.[0]?.idAgent) {
         if (Object.keys(updateData).length > 0) {
           await tx.update(agents).set(updateData).where(eq(agents.idAgent, Number(existing[0].idAgent)));
         }
-        return { idAgent: Number(existing[0].idAgent) };
+        resolvedAgentId = Number(existing[0].idAgent);
+      } else {
+        const uRows = await tx
+          .select({ username: users.username, matricule: users.matricule, firstName: users.firstName, lastName: users.lastName, email: users.email, phone: users.phone })
+          .from(users)
+          .where(eq(users.id as any, userId as any))
+          .limit(1);
+        const u = uRows?.[0];
+        if (!u) return null;
+
+        const matriculeSol = String(updateData.matriculeSol || u.matricule || u.username || `U${userId}`).trim();
+        const contact = updateData.contact !== undefined ? updateData.contact : { telephone: u.phone ?? null, email: u.email ?? null };
+
+        const [created] = await tx
+          .insert(agents)
+          .values({
+            userId,
+            matriculeSol,
+            nom: updateData.nom ?? (u.lastName ?? null),
+            prenom: updateData.prenom ?? (u.firstName ?? null),
+            grade: updateData.grade ?? null,
+            genre: updateData.genre ?? null,
+            roleMetierId: updateData.roleMetierId ?? null,
+            contact: contact as any,
+          } as any)
+          .returning({ idAgent: agents.idAgent });
+
+        if (!created?.idAgent) return null;
+        resolvedAgentId = Number(created.idAgent);
       }
 
-      const uRows = await tx
-        .select({ username: users.username, matricule: users.matricule, firstName: users.firstName, lastName: users.lastName, email: users.email, phone: users.phone })
+      const [latestUser] = await tx
+        .select({ region: users.region, departement: users.departement, role: users.role })
         .from(users)
         .where(eq(users.id as any, userId as any))
         .limit(1);
-      const u = uRows?.[0];
-      if (!u) return null;
 
-      const matriculeSol = String(updateData.matriculeSol || u.matricule || u.username || `U${userId}`).trim();
-      const contact = updateData.contact !== undefined ? updateData.contact : { telephone: u.phone ?? null, email: u.email ?? null };
+      await syncAgentChangesToAffectations(tx, {
+        agentId: resolvedAgentId,
+        userId,
+        region: latestUser?.region,
+        departement: latestUser?.departement,
+        userRole: latestUser?.role,
+        roleMetierId: parsed.roleMetierId !== undefined ? parsed.roleMetierId : undefined,
+        adminDomainId: parsed.adminDomainId ?? undefined,
+      });
 
-      const [created] = await tx
-        .insert(agents)
-        .values({
-          userId,
-          matriculeSol,
-          nom: updateData.nom ?? (u.lastName ?? null),
-          prenom: updateData.prenom ?? (u.firstName ?? null),
-          grade: updateData.grade ?? null,
-          genre: updateData.genre ?? null,
-          roleMetierId: updateData.roleMetierId ?? null,
-          contact: contact as any,
-        } as any)
-        .returning({ idAgent: agents.idAgent });
-
-      if (!created?.idAgent) return null;
-      return { idAgent: Number(created.idAgent) };
+      return { idAgent: resolvedAgentId };
     });
 
     if (!agentRow?.idAgent) return res.status(404).json({ message: 'Non trouvé' });
@@ -407,6 +431,7 @@ export async function upsertAgentByUser(req: Request, res: Response) {
   } catch (e: any) {
     console.error('Erreur upsertAgentByUser:', e);
     if (e?.name === 'ZodError') return res.status(400).json({ message: 'Validation invalide', errors: e.errors });
+    if (typeof e?.statusCode === 'number') return res.status(e.statusCode).json({ message: e?.message || 'Erreur' });
     if (String(e?.message || '').toLowerCase().includes('unique') || e?.code === '23505') {
       return res.status(409).json({ message: 'Conflit: valeur unique déjà existante.' });
     }
@@ -417,6 +442,7 @@ export async function upsertAgentByUser(req: Request, res: Response) {
 export async function createAgent(req: Request, res: Response) {
   try {
     const parsed = createAgentSchema.parse(req.body);
+    const officialGrade = await resolveOfficialAgentGrade(db, parsed.grade);
 
     const userMatricule = parsed.userMatricule.trim();
     // Éviter de confondre matricule et numéro de téléphone (9 chiffres)
@@ -551,7 +577,7 @@ export async function createAgent(req: Request, res: Response) {
           matriculeSol: normalizedMatriculeSol,
           nom: parsed.nom ?? null,
           prenom: parsed.prenom ?? null,
-          grade: parsed.grade ?? null,
+          grade: officialGrade ?? null,
           genre: parsed.genre ?? null,
           roleMetierId: parsed.roleMetierId ?? null,
           contact: parsed.contact ?? null,
@@ -562,7 +588,7 @@ export async function createAgent(req: Request, res: Response) {
             matriculeSol: normalizedMatriculeSol,
             nom: parsed.nom ?? null,
             prenom: parsed.prenom ?? null,
-            grade: parsed.grade ?? null,
+            grade: officialGrade ?? null,
             genre: parsed.genre ?? null,
             roleMetierId: parsed.roleMetierId ?? null,
             contact: parsed.contact ?? null,
@@ -573,6 +599,16 @@ export async function createAgent(req: Request, res: Response) {
       if (!createdAgent?.idAgent) {
         throw Object.assign(new Error("Erreur lors de la création de l'agent"), { statusCode: 500 });
       }
+
+      await syncAgentChangesToAffectations(tx, {
+        agentId: Number(createdAgent.idAgent),
+        userId,
+        region: parsed.region ?? null,
+        departement: parsed.departement ?? null,
+        userRole: parsed.userRole ?? 'agent',
+        roleMetierId: parsed.roleMetierId ?? null,
+        adminDomainId: parsed.adminDomainId ?? null,
+      });
 
       return createdAgent;
     });
@@ -603,6 +639,7 @@ export async function updateAgent(req: Request, res: Response) {
     if (!idAgent || !Number.isFinite(idAgent)) return res.status(400).json({ message: 'ID agent invalide' });
 
     const parsed = updateAgentSchema.parse(req.body);
+    const officialGrade = await resolveOfficialAgentGrade(db, parsed.grade);
     const updateData: any = {};
 
     if (parsed.matriculeSol !== undefined && parsed.matriculeSol !== null) {
@@ -610,7 +647,7 @@ export async function updateAgent(req: Request, res: Response) {
     }
     if (parsed.nom !== undefined) updateData.nom = parsed.nom;
     if (parsed.prenom !== undefined) updateData.prenom = parsed.prenom;
-    if (parsed.grade !== undefined) updateData.grade = parsed.grade;
+    if (officialGrade !== undefined) updateData.grade = officialGrade;
     if (parsed.genre !== undefined) updateData.genre = parsed.genre;
     if (parsed.roleMetierId !== undefined) updateData.roleMetierId = parsed.roleMetierId;
     if (parsed.contact !== undefined) updateData.contact = parsed.contact;
@@ -696,6 +733,22 @@ export async function updateAgent(req: Request, res: Response) {
          }
       }
 
+      const [latestUser] = await tx
+        .select({ region: users.region, departement: users.departement, role: users.role })
+        .from(users)
+        .where(eq(users.id as any, agentRow.userId as any))
+        .limit(1);
+
+      await syncAgentChangesToAffectations(tx, {
+        agentId: Number(agentRow.idAgent),
+        userId: Number(agentRow.userId),
+        region: latestUser?.region,
+        departement: latestUser?.departement,
+        userRole: latestUser?.role,
+        roleMetierId: parsed.roleMetierId !== undefined ? parsed.roleMetierId : undefined,
+        adminDomainId: parsed.adminDomainId ?? undefined,
+      });
+
       return agentRow;
     });
 
@@ -706,6 +759,7 @@ export async function updateAgent(req: Request, res: Response) {
   } catch (e: any) {
     console.error('Erreur updateAgent:', e);
     if (e?.name === 'ZodError') return res.status(400).json({ message: 'Validation invalide', errors: e.errors });
+    if (typeof e?.statusCode === 'number') return res.status(e.statusCode).json({ message: e?.message || 'Erreur' });
     if (String(e?.message || '').toLowerCase().includes('unique') || e?.code === '23505') {
       return res.status(409).json({ message: 'Conflit: valeur unique déjà existante.' });
     }

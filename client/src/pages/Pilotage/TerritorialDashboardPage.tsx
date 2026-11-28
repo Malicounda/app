@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAuth } from "@/contexts/AuthContext";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { useToast } from "@/hooks/use-toast";
 import { exportMultiSheetExcel } from "@/lib/excelWorkbook";
 import { apiRequest } from "@/lib/queryClient";
@@ -122,6 +123,8 @@ export default function TerritorialDashboardPage() {
   const [showMapOverlay, setShowMapOverlay] = useState(false);
   const [smsReplyTarget, setSmsReplyTarget] = useState<{ identifier: string; label: string } | null>(null);
   const [liveUnreadSmsCount, setLiveUnreadSmsCount] = useState<number | null>(null);
+  const { showExportCsv: showPilotageExport, canExportCsv: canPilotageExport, guardExportCsv: guardPilotageExport } = useActionPolicy("pilotage");
+
   const embeddedExportFnRef = useRef<(() => Promise<void> | void) | null>(null);
   const registerEmbeddedExport = useCallback((fn: (() => Promise<void> | void) | null) => {
     embeddedExportFnRef.current = fn;
@@ -290,7 +293,8 @@ export default function TerritorialDashboardPage() {
   };
 
   // Export CSV dédié aux Zones Amodiées / Établissements (Guides & Pisteurs par établissement)
-  const handleExportZonesCsv = () => {
+  const handleExportZonesCsv = () =>
+    guardPilotageExport(() => {
     if (!chasse || !scope) return;
     const escapeCsv = (val: string | number | null | undefined) => {
       const s = String(val ?? "");
@@ -336,11 +340,12 @@ export default function TerritorialDashboardPage() {
       title: "Export CSV Zones amodiées généré",
       description: `${rows.length} zone(s) amodiée(s) avec guides et pisteurs exportée(s).`,
     });
-  };
+  });
 
   // Bouton unique "Exporter Excel" : déclenche l'export analytique dédié sur les volets analytiques Chasse / Alertes,
   // ou le classeur KPI multi-onglets consolidé sur Synthèse KPI / autres domaines
-  const handleExportExcel = () => {
+  const handleExportExcel = () =>
+    guardPilotageExport(() => {
     if (
       ((activeTab === "chasse" && chasseSubTab !== "synthese") || activeTab === "alerte") &&
       embeddedExportFnRef.current
@@ -534,7 +539,7 @@ export default function TerritorialDashboardPage() {
       title: "Export Excel généré",
       description: "Le classeur KPI dynamique a été téléchargé.",
     });
-  };
+  });
 
   if (isLoading || isLoadingDomains) {
     return (
@@ -652,15 +657,19 @@ export default function TerritorialDashboardPage() {
                 )}
               </Button>
 
-              <Button
-                type="button"
-                size="default"
-                onClick={handleExportExcel}
-                className="h-10 gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-xs px-5"
-              >
-                <Download className="h-4 w-4" />
-                <span>Exporter Excel</span>
-              </Button>
+              {showPilotageExport && (
+                <Button
+                  type="button"
+                  size="default"
+                  disabled={!canPilotageExport}
+                  title={!canPilotageExport ? "Export désactivé par l'administrateur" : undefined}
+                  onClick={handleExportExcel}
+                  className="h-10 gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-xs px-5"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>Exporter Excel</span>
+                </Button>
+              )}
             </div>
           </div>
 

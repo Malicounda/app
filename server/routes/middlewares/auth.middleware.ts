@@ -65,7 +65,7 @@ export const isAdmin = (req: Request, res: Response, next: NextFunction) => {
   const isSuper = !!(req.user as any)?.isSuperAdmin;
   const allowed = role === 'admin' || role === 'superadmin' || role === 'super_admin' || isSuper;
   if (!req.user || !allowed) {
-    return res.status(403).json({ message: 'Accès refusé. Rôle administrateur requis.' });
+    return res.status(403).json({ message: 'Accès refusé.' });
   }
   next();
 };
@@ -75,14 +75,14 @@ export const isSuperAdmin = (req: Request, res: Response, next: NextFunction) =>
     return res.status(401).json({ message: "Non authentifié" });
   }
   if (!(req.user as any).isSuperAdmin) {
-    return res.status(403).json({ message: "Accès réservé au super administrateur" });
+    return res.status(403).json({ message: "Accès refusé" });
   }
   next();
 };
 
 export const isAgentOrAdmin = (req: Request, res: Response, next: NextFunction) => {
   if (req.user?.role !== 'admin' && req.user?.role !== 'agent') {
-    return res.status(403).json({ message: "Accès refusé. Droits administrateur ou agent requis." });
+    return res.status(403).json({ message: "Accès refusé." });
   }
   next();
 };
@@ -90,7 +90,7 @@ export const isAgentOrAdmin = (req: Request, res: Response, next: NextFunction) 
 // Middleware pour vérifier si l'utilisateur est un agent régional
 export const isRegionalAgent = (req: Request, res: Response, next: NextFunction) => {
   if (!req.user || req.user.role !== 'agent') { // 'agent' est le rôle pour les agents régionaux
-    return res.status(403).json({ message: 'Accès refusé. Rôle agent régional requis.' });
+    return res.status(403).json({ message: 'Accès refusé.' });
   }
   next();
 };
@@ -99,7 +99,7 @@ export const isRegionalAgent = (req: Request, res: Response, next: NextFunction)
 export const isAdminAgentOrSubAgent = (req: Request, res: Response, next: NextFunction) => {
   const role = (req.user as any)?.role as string | undefined;
   if (!role || !['admin', 'agent', 'sub-agent'].includes(role)) {
-    return res.status(403).json({ message: "Accès refusé. Rôle admin, agent ou agent de secteur requis." });
+    return res.status(403).json({ message: "Accès refusé." });
   }
   next();
 };

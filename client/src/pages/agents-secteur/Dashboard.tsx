@@ -352,7 +352,7 @@ const SectorAgentDashboard = () => {
               Aucune donnée de recettes départementales disponible pour votre département.
             </div>
           ) : (
-            <div className="grid gap-4 md:grid-cols-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
               <div>
                 <p className="text-xs text-muted-foreground">Total (Permis + Taxes + Infractions)</p>
                 <div className="text-lg font-bold">{departmentStats.total.toLocaleString('fr-FR')} FCFA</div>
@@ -376,11 +376,12 @@ const SectorAgentDashboard = () => {
 
       {/* Recettes mensuelles secteur */}
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+        <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between space-y-2 sm:space-y-0 pb-2 gap-2">
           <CardTitle className="text-sm font-medium">Recettes mensuelles (Permis + Taxes / Infractions)</CardTitle>
           <Button
             variant="outline"
             size="sm"
+            className="w-full sm:w-auto"
             onClick={() => setShowRevenueChart((prev) => !prev)}
           >
             {showRevenueChart ? "Masquer les recettes" : "Voir les recettes"}

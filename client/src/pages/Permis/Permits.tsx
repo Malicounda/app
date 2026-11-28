@@ -5,12 +5,12 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/contexts/AuthContext";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { useToast } from "@/hooks/use-toast";
 import { useHunters } from "@/lib/hooks/useHunters";
 import { usePermits } from "@/lib/hooks/usePermits";
 import { isPermitExpired, isPermitSuspended } from "@/lib/utils/permits";
 import { exportToCsv } from "@/utils/export";
-import { PdfLibraryLoader, generatePdf } from "@/utils/pdfGenerator";
 import { format } from "date-fns";
 import { BookPlus, Eye, FileDown, Printer, Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -19,6 +19,7 @@ export default function Permits() {
   console.log('[Permits] Composant Permits chargé');
   const { toast } = useToast();
   const { user } = useAuth();
+  const { showExportCsv, canExportCsv, guardExportCsv, canPrint, guardPrint } = useActionPolicy("permits");
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended'>("all");
   const [showAddForm, setShowAddForm] = useState(false);
@@ -169,6 +170,10 @@ export default function Permits() {
   };
 
   const handlePrint = () => {
+    if (!canPrint) {
+      guardPrint(() => {});
+      return;
+    }
     // Ajouter une feuille de style temporaire pour l'impression qui cache tout sauf le tableau
     const style = document.createElement('style');
     style.id = 'print-style-permits';
@@ -209,49 +214,11 @@ export default function Permits() {
     }, 1000);
   };
 
-  const handleExportPdf = () => {
-    if (!filteredPermits || !allHunters) {
-      toast({
-        title: "Erreur",
-        description: "Impossible de générer le PDF. Données manquantes.",
-        variant: "destructive",
-      });
+  const handleExportCsv = () => {
+    if (!canExportCsv) {
+      guardExportCsv(() => {});
       return;
     }
-
-    // Préparer les données pour le PDF
-    const tableColumns = ['N° Permis', 'Chasseur', 'Type', 'Date Expiration', 'Prix', 'N° Quittance', 'Statut'];
-    const tableData = filteredPermits.map(permit => [
-      permit.permitNumber,
-      getHunterName(permit.hunterId),
-      permit.categoryId || permit.type || '-',
-      (() => { const ee = getEffectiveExpiry(permit); return ee ? format(new Date(ee), "dd/MM/yyyy") : ''; })(),
-      `${Number(permit.price).toLocaleString()} FCFA`,
-      permit.receiptNumber || '',
-      getStatusText(permit)
-    ]);
-
-    // Générer le PDF
-    generatePdf({
-      title: 'Liste des Permis de Chasse',
-      filename: `permis-chasse-${format(new Date(), "yyyy-MM-dd")}.pdf`,
-      tableColumns,
-      tableData,
-      additionalContent: (doc) => {
-        // Ajouter du contenu personnalisé
-        doc.setFontSize(10);
-        doc.text('Direction des Eaux et Forêts - République du Sénégal', 14, doc.autoTable.previous.finalY + 10);
-        doc.text(`Généré par: ${localStorage.getItem('username') || 'Utilisateur'} - ${format(new Date(), "dd/MM/yyyy HH:mm")}`, 14, doc.autoTable.previous.finalY + 16);
-      },
-    });
-
-    toast({
-      title: "Succès",
-      description: "Le PDF a été généré avec succès.",
-    });
-  };
-
-  const handleExportCsv = () => {
     if (!filteredPermits) {
       toast({
         title: "Erreur",
@@ -408,14 +375,18 @@ export default function Permits() {
                 >
                   Rechercher
                 </Button>
-                <Button
-                  variant="outline"
-                  className="flex items-center gap-2 px-3 py-2 text-sm"
-                  onClick={handleExportCsv}
-                >
-                  <FileDown className="h-4 w-4" />
-                  CSV
-                </Button>
+                {showExportCsv && (
+                  <Button
+                    variant="outline"
+                    className="flex items-center gap-2 px-3 py-2 text-sm"
+                    disabled={!canExportCsv}
+                    title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                    onClick={handleExportCsv}
+                  >
+                    <FileDown className="h-4 w-4" />
+                    CSV
+                  </Button>
+                )}
               </div>
             </div>
           </CardContent>
