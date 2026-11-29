@@ -1,6 +1,10 @@
+import 'dotenv/config';
 import postgres from 'postgres';
 
-const databaseUrl = 'postgresql://postgres.botmsymjatdnizqtneoi:jesuisN0ir%4014@aws-0-eu-west-1.pooler.supabase.com:6543/postgres?pgbouncer=true';
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) {
+  throw new Error('DATABASE_URL est requis dans les variables d’environnement');
+}
 
 async function main() {
   console.log('Connecting to Supabase...');

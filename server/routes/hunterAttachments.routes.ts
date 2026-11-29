@@ -25,8 +25,22 @@ router.post('/attachments/chunk', upload.single('chunk'), async (req, res) => {
       return res.status(400).json({ message: 'Paramètres de chunk invalides' });
     }
 
-    const chunkIndex = parseInt(chunkIndexRaw, 10);
-    const totalChunks = parseInt(totalChunksRaw, 10);
+    if (typeof uploadId !== 'string' || !/^[a-zA-Z0-9_-]{8,128}$/.test(uploadId)) {
+      return res.status(400).json({ message: 'Identifiant uploadId invalide' });
+    }
+
+    const chunkIndex = Number(chunkIndexRaw);
+    const totalChunks = Number(totalChunksRaw);
+    if (
+      !Number.isInteger(chunkIndex) ||
+      !Number.isInteger(totalChunks) ||
+      totalChunks < 1 ||
+      totalChunks > 500 ||
+      chunkIndex < 0 ||
+      chunkIndex >= totalChunks
+    ) {
+      return res.status(400).json({ message: 'Index ou nombre total de chunks invalide' });
+    }
 
     // 1. Recalculer le SHA-256 du chunk reçu
     const sha256 = crypto.createHash('sha256').update(file.buffer).digest('hex');
@@ -35,9 +49,13 @@ router.post('/attachments/chunk', upload.single('chunk'), async (req, res) => {
       return res.status(422).json({ message: 'Hash du chunk incorrect (422 Unprocessable Entity)' });
     }
 
-    // 2. Dossier de stockage temporaire des chunks pour cet uploadId
+    // 2. Dossier de stockage temporaire des chunks pour cet uploadId (confinement strict)
     const uploadsDir = getUploadsDir();
-    const tempDir = path.join(uploadsDir, 'temp-chunks', uploadId);
+    const baseChunksDir = path.resolve(uploadsDir, 'temp-chunks');
+    const tempDir = path.resolve(baseChunksDir, uploadId);
+    if (!tempDir.startsWith(baseChunksDir + path.sep)) {
+      return res.status(400).json({ message: 'Chemin de stockage invalide' });
+    }
     fs.mkdirSync(tempDir, { recursive: true });
 
     // Écrire le chunk

@@ -1,10 +1,12 @@
 import { Router } from 'express';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { checkDomain } from './middlewares/domain.middleware.js';
 import { db } from '../db.js';
 import { eq, and } from 'drizzle-orm';
 import { guideHunterAssociations, huntingGuides, hunters, users } from '../../shared/schema.js';
 
 const router = Router();
+router.use(isAuthenticated, checkDomain('CHASSE'));
 
 // Récupérer l'association active d'un chasseur avec un guide
 router.get('/hunter/:hunterId', isAuthenticated, async (req, res) => {

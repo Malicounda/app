@@ -47,6 +47,10 @@ uploads/
 
 # Android builds
 *.apk
+*.keystore
+*.jks
+android/keystore.properties
+android-keystore/
 android/app/src/main/assets/public/
 
 # Temporary extracted APKs

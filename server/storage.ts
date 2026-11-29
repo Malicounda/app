@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { and, count, desc, eq, getTableColumns, gte, inArray, lt, or, sql, isNull } from "drizzle-orm";
 import { sql as sqlRaw } from 'drizzle-orm/sql';
 import jwt from "jsonwebtoken";
+import { getJwtSecret } from "./lib/securitySecrets.js";
 import {
     affectations,
     agents,
@@ -364,7 +365,7 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
   export class DatabaseStorage implements IStorage {
     // Auth token generation
     generateAuthToken(payload: { id: number; role: string; region?: string; isSuperAdmin?: boolean; hunterId?: number }): string {
-      const secret = process.env.JWT_SECRET || process.env.JWT_TOKEN || "changeme_secret";
+      const secret = getJwtSecret();
       return jwt.sign(payload, secret, { expiresIn: getJwtExpiresInSeconds() });
     }
 

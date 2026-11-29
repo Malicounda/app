@@ -35,8 +35,10 @@ type RequestParams = {
 };
 
 import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { checkDomain } from './middlewares/domain.middleware.js';
 
 const router = Router();
+router.use(isAuthenticated, checkDomain('CHASSE'));
 
 // Récupérer toutes les demandes de permis (avec infos chasseur et utilisateur)
 router.get('/', isAuthenticated, async (req, res) => {

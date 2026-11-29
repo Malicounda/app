@@ -6,8 +6,10 @@ import { hunters, huntingCampaigns, insertPermitSchema, permits, settings, taxes
 import { db } from '../db.js';
 import { storage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { checkDomain } from './middlewares/domain.middleware.js';
 
 const router = Router();
+router.use(isAuthenticated, checkDomain('CHASSE'));
 
 // --- Helpers: calcul automatique de validité ---
 type Campaign = {

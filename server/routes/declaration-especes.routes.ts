@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { db } from '../db.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { checkDomain } from './middlewares/domain.middleware.js';
 
 // Fonction pour générer un numéro d'activité unique
 async function generateActivityNumber(hunterId: number): Promise<string> {
@@ -24,6 +25,7 @@ async function generateActivityNumber(hunterId: number): Promise<string> {
 }
 
 const router = Router();
+router.use(isAuthenticated, checkDomain('CHASSE'));
 
 // Récupérer les déclarations d'espèces faites par des guides pour un chasseur spécifique
 router.get('/guide-declarations/:hunterId', isAuthenticated, async (req, res) => {

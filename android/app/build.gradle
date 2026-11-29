@@ -1,5 +1,11 @@
 apply plugin: 'com.android.application'
 
+def keystoreProps = new Properties()
+def keystorePropsFile = rootProject.file("keystore.properties")
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
 android {
     namespace "com.eforets.chasse"
     compileSdk rootProject.ext.compileSdkVersion
@@ -17,16 +23,16 @@ android {
     }
     signingConfigs {
         alerte {
-            storeFile file("../../android-keystore/alerte-release.keystore")
-            storePassword "AlerteEF2026!"
-            keyAlias "alerte"
-            keyPassword "AlerteEF2026!"
+            storeFile file(keystoreProps.getProperty("alerte.storeFile", System.getenv("ALERTE_KEYSTORE_FILE") ?: "../../android-keystore/alerte-release.keystore"))
+            storePassword keystoreProps.getProperty("alerte.storePassword", System.getenv("ALERTE_KEYSTORE_PASSWORD") ?: "")
+            keyAlias keystoreProps.getProperty("alerte.keyAlias", System.getenv("ALERTE_KEY_ALIAS") ?: "alerte")
+            keyPassword keystoreProps.getProperty("alerte.keyPassword", System.getenv("ALERTE_KEY_PASSWORD") ?: "")
         }
         chasse {
-            storeFile file("../../android-keystore/chasse-release.keystore")
-            storePassword "ChasseEF2026!"
-            keyAlias "chasse"
-            keyPassword "ChasseEF2026!"
+            storeFile file(keystoreProps.getProperty("chasse.storeFile", System.getenv("CHASSE_KEYSTORE_FILE") ?: "../../android-keystore/chasse-release.keystore"))
+            storePassword keystoreProps.getProperty("chasse.storePassword", System.getenv("CHASSE_KEYSTORE_PASSWORD") ?: "")
+            keyAlias keystoreProps.getProperty("chasse.keyAlias", System.getenv("CHASSE_KEY_ALIAS") ?: "chasse")
+            keyPassword keystoreProps.getProperty("chasse.keyPassword", System.getenv("CHASSE_KEY_PASSWORD") ?: "")
         }
     }
     buildTypes {
