@@ -196,6 +196,53 @@ async function applyHuntingReportCreate(reqUser: any, payload: any) {
 
 const router = Router();
 
+const SYNC_ENTITY_ALLOWED_DOMAINS: Record<SyncItem['entity'], string[]> = {
+  hunting_report: ['CHASSE'],
+  declaration_especes: ['CHASSE'],
+  alert: ['ALERTE', 'CHASSE', 'REBOISEMENT', 'PRODUITS FORESTIERS', 'PILOTAGE'],
+  message: ['CHASSE', 'REBOISEMENT', 'PRODUITS FORESTIERS', 'ALERTE', 'PILOTAGE', 'SYSTEM'],
+};
+
+async function resolveUserSyncAccess(req: any) {
+  const user = req?.user;
+  const userId = user?.id ? Number(user.id) : null;
+  if (!userId) return { userId: null, isSuper: false, activeDomains: new Set<string>() };
+
+  const roleLower = String(user?.role || '').toLowerCase();
+  let isSuper =
+    user?.isSuperAdmin === true ||
+    user?.is_super_admin === true ||
+    roleLower === 'superadmin' ||
+    roleLower === 'super_admin';
+
+  if (!isSuper) {
+    isSuper = await storage.isSuperAdmin(userId);
+  }
+
+  const domains = isSuper ? [] : await storage.getUserDomainsByUserId(userId);
+  const activeDomains = new Set<string>(
+    (Array.isArray(domains) ? domains : [])
+      .filter((d: any) => d?.active !== false)
+      .map((d: any) => String(d?.domain || '').trim().toUpperCase())
+      .filter(Boolean)
+  );
+
+  return { userId, isSuper, activeDomains };
+}
+
+function isSyncItemAuthorizedForDomain(
+  entity: SyncItem['entity'],
+  access: { isSuper: boolean; activeDomains: Set<string> },
+  requestedDomain: string
+): boolean {
+  if (access.isSuper) return true;
+  const allowedForEntity = SYNC_ENTITY_ALLOWED_DOMAINS[entity] || [];
+  if (requestedDomain) {
+    return allowedForEntity.includes(requestedDomain) && access.activeDomains.has(requestedDomain);
+  }
+  return allowedForEntity.some((d) => access.activeDomains.has(d));
+}
+
 router.post('/batch', isAuthenticated, async (req, res) => {
   const deviceId = asNonEmptyString(req.body?.deviceId);
   const items = req.body?.items as SyncItem[];
@@ -204,7 +251,14 @@ router.post('/batch', isAuthenticated, async (req, res) => {
   if (!Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'items manquant' });
 
   const user = (req as any)?.user;
-  const userId = user?.id ? Number(user.id) : null;
+  const access = await resolveUserSyncAccess(req);
+  const userId = access.userId;
+  const rawHeaderDomain = req.headers['x-domain'];
+  const requestedDomain = String(
+    Array.isArray(rawHeaderDomain) ? rawHeaderDomain[0] : rawHeaderDomain || ''
+  )
+    .trim()
+    .toUpperCase();
 
   const results: any[] = [];
 
@@ -229,6 +283,21 @@ router.post('/batch', isAuthenticated, async (req, res) => {
         mutationId,
         ok: false,
         error: 'infraction sync disabled',
+      });
+      continue;
+    }
+
+    if (!SYNC_ENTITY_ALLOWED_DOMAINS[entity]) {
+      results.push({ mutationId, ok: false, error: `entity non supportée: ${entity}` });
+      continue;
+    }
+
+    if (!isSyncItemAuthorizedForDomain(entity, access, requestedDomain)) {
+      results.push({
+        mutationId,
+        ok: false,
+        statusCode: 403,
+        error: 'Accès refusé pour le domaine de cette donnée.',
       });
       continue;
     }

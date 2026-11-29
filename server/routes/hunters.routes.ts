@@ -5,6 +5,7 @@ function normalizeRole(role?: string): string | undefined {
 }
 import { Request, Response, Router } from 'express';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { checkDomain } from './middlewares/domain.middleware.js';
 // import { isAdmin } from '../src/middleware/roles.js';
 import { sql } from 'drizzle-orm/sql';
 import { eq, desc } from 'drizzle-orm';
@@ -15,6 +16,14 @@ import { storage } from '../storage.js';
 
 
 const router = Router();
+const chasseDomainGuard = checkDomain('CHASSE');
+router.use((req, res, next) => {
+  // Exception publique pour la vérification d'identifiant lors de l'inscription chasseur
+  if (req.method === 'GET' && req.path.startsWith('/check-id/')) {
+    return next();
+  }
+  return isAuthenticated(req, res, () => chasseDomainGuard(req, res, next));
+});
 
 // Schémas Zod minimaux (remplacent les schémas Drizzle retirés)
 const baseHunterSchema = z.object({

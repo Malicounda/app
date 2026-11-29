@@ -4,6 +4,9 @@ import { validateHunterForPermitRequest, validatePermitCreation } from '../utils
 const router = Router();
 
 import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { checkDomain } from './middlewares/domain.middleware.js';
+
+router.use(isAuthenticated, checkDomain('CHASSE'));
 
 // Route pour valider si un chasseur peut créer une demande de permis
 router.get('/hunter/:hunterId/validation', isAuthenticated, async (req, res) => {
