@@ -1,12 +1,12 @@
+/// <reference types="@capawesome/capacitor-live-update" />
 import { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.eforets.alerte',
-  appName: 'EF Alerte',
+  appId: 'com.eforets.chasse',
+  appName: 'SN Chasse',
   webDir: 'client/dist',
   server: {
-    // Comme la sauvegarde Alerte.apk : WebView → login Alerte uniquement (pas le bundle local complet)
-    // url: 'https://eforets.pages.dev/alerte-login?isApk=true',
+    // Bundle local embarqué pour démarrage hors-ligne + mises à jour OTA auto-hébergées
     androidScheme: 'https',
     cleartext: false,
     allowNavigation: ['eforets.pages.dev', 'malicounda-api.onrender.com'],
@@ -15,17 +15,24 @@ const config: CapacitorConfig = {
     allowMixedContent: false,
     captureInput: true,
     webContentsDebuggingEnabled: false,
-    backgroundColor: '#114b26',
-    appendUserAgent: 'AlerteAPK',
+    backgroundColor: '#ffffff',
+    appendUserAgent: 'ChasseAPK',
+  },
+  ios: {
+    contentInset: 'automatic',
+    backgroundColor: '#ffffff',
+    scrollEnabled: true,
+    limitsNavigationsToAppBoundDomains: false,
+    appendUserAgent: 'ChasseAPK',
   },
   plugins: {
     App: {
       // Intercepté manuellement dans le code pour bloquer le retour système
     },
     SplashScreen: {
-      launchShowDuration: 2000,
+      launchShowDuration: 0,
       launchAutoHide: true,
-      backgroundColor: '#114b26',
+      backgroundColor: '#ffffff',
       androidSplashResourceName: 'splash',
       showSpinner: false,
     },
@@ -36,6 +43,12 @@ const config: CapacitorConfig = {
     LocalNotifications: {
       smallIcon: "ic_launcher_foreground",
       iconColor: "#114B26",
+    },
+    LiveUpdate: {
+      autoDeleteBundles: true,
+      autoBlockRolledBackBundles: true,
+      readyTimeout: 10000,
+      httpTimeout: 60000,
     },
   },
 };

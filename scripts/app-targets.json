@@ -1,0 +1,22 @@
+{
+  "chasse": {
+    "key": "chasse",
+    "appName": "SN Chasse",
+    "appId": "com.eforets.chasse",
+    "appendUserAgent": "ChasseAPK",
+    "archiveBaseName": "SN-Chasse",
+    "signingConfig": "chasse",
+    "assetScript": "prepare-chasse-apk-assets.py",
+    "domainCode": "CHASSE"
+  },
+  "alerte": {
+    "key": "alerte",
+    "appName": "EF Alerte",
+    "appId": "com.eforets.alerte",
+    "appendUserAgent": "AlerteAPK",
+    "archiveBaseName": "EF-Alerte",
+    "signingConfig": "alerte",
+    "assetScript": "prepare-alerte-apk-assets.py",
+    "domainCode": "ALERTE"
+  }
+}

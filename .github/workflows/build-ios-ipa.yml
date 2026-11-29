@@ -1,0 +1,117 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Application à compiler"
+        required: true
+        default: "chasse"
+        type: choice
+        options:
+          - chasse
+          - alerte
+          - all
+      export_mode:
+        description: "Mode d'export IPA (unsigned si pas encore de certificat Apple)"
+        required: true
+        default: "unsigned"
+        type: choice
+        options:
+          - unsigned
+          - app-store
+          - ad-hoc
+          - development
+      upload_testflight:
+        description: "Envoyer automatiquement sur TestFlight (requiert export_mode=app-store et clés App Store Connect)"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  build-ios:
+    name: Build iOS IPA (${{ inputs.target }})
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Setup Python + Pillow (assets & vérifications)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Pillow
+        run: python3 -m pip install --upgrade pip pillow
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Configure Apple Signing (if secrets provided)
+        if: ${{ inputs.export_mode != 'unsigned' }}
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_PROVISION_PROFILE_BASE64: ${{ secrets.APPLE_PROVISION_PROFILE_BASE64 }}
+        run: |
+          if [ -z "$APPLE_CERTIFICATE_BASE64" ]; then
+            echo "::error::APPLE_CERTIFICATE_BASE64 secret manquant pour le mode ${{ inputs.export_mode }}. Utilisez 'unsigned' ou configurez vos secrets Apple."
+            exit 1
+          fi
+          KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
+          KEYCHAIN_PASSWORD=$(openssl rand -base64 32)
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          echo "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          if [ -n "$APPLE_PROVISION_PROFILE_BASE64" ]; then
+            mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+            PROFILE_PATH="$HOME/Library/MobileDevice/Provisioning Profiles/build_profile.mobileprovision"
+            echo "$APPLE_PROVISION_PROFILE_BASE64" | base64 --decode > "$PROFILE_PATH"
+            PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin <<< "$(security cms -D -i "$PROFILE_PATH")")
+            mv "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+          fi
+
+      - name: Build client & generate iOS IPA
+        env:
+          IOS_EXPORT_MODE: ${{ inputs.export_mode }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_PROVISION_PROFILE_NAME: ${{ secrets.APPLE_PROVISION_PROFILE_NAME }}
+        run: npx tsx scripts/build-ipas.ts "${{ inputs.target }}" --export-mode="${{ inputs.export_mode }}"
+
+      - name: Upload to TestFlight (optional)
+        if: ${{ inputs.upload_testflight && inputs.export_mode == 'app-store' }}
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+        run: |
+          if [ -z "$APP_STORE_CONNECT_API_KEY_ID" ] || [ -z "$APP_STORE_CONNECT_ISSUER_ID" ] || [ -z "$APP_STORE_CONNECT_API_KEY_BASE64" ]; then
+            echo "::error::Secrets APP_STORE_CONNECT_API_KEY_* manquants pour l'envoi TestFlight."
+            exit 1
+          fi
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          echo "$APP_STORE_CONNECT_API_KEY_BASE64" | base64 --decode > "$HOME/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+          for ipa in dist-ipa/*.ipa; do
+            xcrun altool --upload-app --type ios -f "$ipa" --apiKey "$APP_STORE_CONNECT_API_KEY_ID" --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
+          done
+
+      - name: Upload IPA Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: scodi-ios-ipa-${{ inputs.target }}-${{ inputs.export_mode }}
+          path: dist-ipa/*.ipa
+          retention-days: 30
