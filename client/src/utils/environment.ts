@@ -48,51 +48,17 @@ export const getAppLogo = (): string => {
   return '/logo_forets.png';
 };
 
-// Helper to check if running in Tauri WebView
-export const isTauriEnv = (): boolean => {
-  return typeof window !== 'undefined' && (
-    '__TAURI_INTERNALS__' in window ||
-    '__TAURI__' in window ||
-    (window as any).__TAURI_METADATA__ !== undefined
-  );
-};
+// Helper retained for compatibility; Tauri runtime has been removed
+export const isTauriEnv = (): boolean => false;
 
-export const isAndroid = async (): Promise<boolean> => {
-  if (!isTauriEnv()) return false;
-  try {
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    const appWindow = getCurrentWindow();
-    const label = appWindow.label || '';
-    return label.toLowerCase().includes('android');
-  } catch (error) {
-    console.warn('[Environment] Failed to get Tauri window:', error);
-    return false;
-  }
-};
+export const isAndroid = async (): Promise<boolean> => false;
 
 export const isMobile = async (): Promise<boolean> => {
-  try {
-    const android = await isAndroid();
-    if (android) return true;
-  } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
   return typeof navigator !== 'undefined' &&
     /Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
 };
 
-export const getEnvironment = async (): Promise<'android' | 'desktop' | 'web'> => {
-  if (!isTauriEnv()) return 'web';
-  try {
-    const android = await isAndroid();
-    if (android) return 'android';
-
-    // Import core tauri APIs dynamically to prevent startup hangs in regular browsers
-    const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('plugin:sql|execute', { db: 'test', query: 'SELECT 1' });
-    return 'desktop';
-  } catch (error) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', error);
-    return 'web';
-   }
-};
+export const getEnvironment = async (): Promise<'android' | 'desktop' | 'web'> => 'web';
 
 // Centralized robust dynamic API Base URL resolver
 export const getApiBaseUrl = (): string => {
@@ -150,12 +116,12 @@ export const logEnvironmentInfo = () => {
     const isProd = mode === 'production';
     const api = getApiBaseUrl();
     const network = typeof navigator !== 'undefined' && navigator.onLine ? 'ONLINE' : 'OFFLINE';
-    const tauri = isTauriEnv() ? 'TAURI' : 'WEB BROWSER';
+    const platform = 'WEB / CAPACITOR';
 
     console.log(
       `%c[SYSTEM CONFIG]%c\n` +
       `  • Mode: ${isProd ? '🔴 PRODUCTION' : '🟢 DEVELOPMENT'} (${mode})\n` +
-      `  • Platform: ${tauri}\n` +
+      `  • Platform: ${platform}\n` +
       `  • Host Origin: ${hostname}\n` +
       `  • API Target: ${api}\n` +
       `  • Network Status: ${network}`,

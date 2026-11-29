@@ -293,6 +293,7 @@ export const hunters = pgTable("hunters", {
   weaponOtherDetails: text("weapon_other_details"),
   isMinor: boolean("is_minor").notNull().default(false), // Indique si le chasseur est mineur
   isActive: boolean("is_active").notNull().default(true),
+  version: integer("version").notNull().default(1),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -346,6 +347,7 @@ export const permits = pgTable("permits", {
   // processedAt: timestamp("processed_at"),
   // Champ pour stocker les documents et métadonnées au format JSON
   metadata: json("metadata").default({}),
+  version: integer("version").notNull().default(1),
 });
 
 // Table pour les demandes de permis supprimée (duplication avec ligne 206)
@@ -443,6 +445,7 @@ export const permitRequests = pgTable("permit_requests", {
   notes: text("notes"), // Notes administratives (visible uniquement par les admins)
   domaineId: integer("domain_id").references(() => domaines.id),
   referenceNumber: varchar("reference_number", { length: 50 }),
+  version: integer("version").notNull().default(1),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -466,6 +469,7 @@ export const huntingReports = pgTable("hunting_reports", {
   location: text("location").notNull(),
   latitude: numeric("latitude"),
   longitude: numeric("longitude"),
+  version: integer("version").notNull().default(1),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -615,6 +619,7 @@ export const messages = pgTable("messages", {
   attachmentName: text("attachment_name"), // Nom original du fichier
   attachmentMime: text("attachment_mime"), // Type MIME du fichier
   attachmentSize: integer("attachment_size"), // Taille en octets
+  version: integer("version").notNull().default(1),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -704,6 +709,7 @@ export const alerts = pgTable("alerts", {
   imageName: text("image_name"),
   imageMime: text("image_mime"),
   imageSize: integer("image_size"),
+  version: integer("version").notNull().default(1),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -949,6 +955,7 @@ export const reforestationReports = pgTable("reforestation_reports", {
   commune: text("commune"),
   level: text("level").notNull(), // commune, arrondissement, departement, region
   notes: text("notes"),
+  version: integer("version").notNull().default(1),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -1302,6 +1309,7 @@ export const infractions = pgTable("infractions", {
 	articleCode: text("article_code"),
 	createdBy: integer("created_by"),
 	domainId: integer("domain_id"),
+	version: integer("version").notNull().default(1),
 },
 (table) => {
 	return {
@@ -1368,6 +1376,7 @@ export const declarationEspeces = pgTable("declaration_especes", {
 	reviewedAt: timestamp("reviewed_at", { mode: 'string' }),
 	reviewNotes: text("review_notes"),
 	domainId: integer("domain_id"),
+	version: integer("version").notNull().default(1),
 },
 (table) => {
 	return {
@@ -2348,5 +2357,28 @@ export const activeSessions = pgTable("active_sessions", {
 			name: "active_sessions_user_id_fkey"
 		}).onDelete("cascade"),
 		activeSessionsSessionTokenKey: unique("active_sessions_session_token_key").on(table.sessionToken),
+	}
+});
+
+export const idempotencyKeys = pgTable("idempotency_keys", {
+	id: serial("id").primaryKey().notNull(),
+	userId: integer("user_id").notNull(),
+	idempotencyKey: varchar("idempotency_key", { length: 255 }).notNull(),
+	method: varchar("method", { length: 10 }).notNull(),
+	path: text("path").notNull(),
+	requestHash: varchar("request_hash", { length: 64 }).notNull(),
+	status: varchar("status", { length: 20 }).default('processing').notNull(),
+	lockToken: varchar("lock_token", { length: 64 }),
+	leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true, mode: 'string' }).default(sql`(now() + '00:00:15'::interval)`).notNull(),
+	statusCode: integer("status_code"),
+	responseBody: jsonb("response_body"),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	expiresAt: timestamp("expires_at", { withTimezone: true, mode: 'string' }).default(sql`(now() + '72:00:00'::interval)`).notNull(),
+},
+(table) => {
+	return {
+		idempotencyKeysScopeUidx: uniqueIndex("idempotency_keys_scope_uidx").using("btree", table.userId.asc().nullsLast(), table.method.asc().nullsLast(), table.path.asc().nullsLast(), table.idempotencyKey.asc().nullsLast()),
+		idxIdempotencyKeysExpiresAt: index("idx_idempotency_keys_expires_at").using("btree", table.expiresAt.asc().nullsLast()),
 	}
 });

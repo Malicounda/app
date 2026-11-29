@@ -1,4 +1,4 @@
-import { getEnvironment, resolveApiUrl } from "@/utils/environment";
+import { resolveApiUrl } from "@/utils/environment";
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
 
 function getFriendlyErrorMessage(error: any): string {
@@ -12,81 +12,6 @@ function getFriendlyErrorMessage(error: any): string {
     }
   }
   return error?.message || "Une erreur s'est produite lors de la requête.";
-}
-
-let __envPromise: Promise<'android' | 'desktop' | 'web'> | null = null;
-async function getEnvCached() {
-  if (!__envPromise) __envPromise = getEnvironment();
-  return __envPromise;
-}
-
-function createOutboxId() {
-  try {
-    // Supported in modern runtimes + Tauri
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const uuid = (globalThis as any)?.crypto?.randomUUID?.();
-    if (uuid) return uuid;
-  } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
-  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-
-async function enqueueOutbox(args: { entity: string; action: string; payload: any }) {
-  const env = await getEnvCached();
-  if (env !== 'android') return null;
-
-  const { invoke } = await import('@tauri-apps/api/core');
-  const payloadText = JSON.stringify(args.payload);
-
-  // Vérifier s'il existe déjà une entrée pending identique (éviter les doublons)
-  try {
-    const existing = await invoke('plugin:sql|select', {
-      db: 'scodipp.db',
-      query: `
-        SELECT id, created_at FROM outbox
-        WHERE entity = ? AND action = ? AND payload = ? AND status = 'pending'
-        LIMIT 1
-      `,
-      args: [args.entity, args.action, payloadText],
-    });
-
-    if (Array.isArray(existing) && existing.length > 0) {
-      const row: any = existing[0];
-      return { id: row.id, createdAt: Number(row.created_at) };
-    }
-  } catch (e) {
-    // Si la vérification échoue, on continue et on tente l'insertion
-    console.warn('[enqueueOutbox] duplicate check failed, continuing insert', e);
-  }
-
-  const id = createOutboxId();
-  const createdAt = Date.now();
-
-  await invoke('plugin:sql|execute', {
-    db: 'scodipp.db',
-    query: `
-      INSERT INTO outbox (id, created_at, entity, action, payload, status)
-      VALUES (?, ?, ?, ?, ?, 'pending')
-    `,
-    args: [id, createdAt, args.entity, args.action, payloadText],
-  });
-
-  return { id, createdAt };
-}
-
-function mapOfflineEntity(method: string, url: string) {
-  if (method.toUpperCase() !== 'POST') return null;
-  // PRODUCTION: Seules les ALERTES et MESSAGES doivent être synchronisées
-  // url can be '/api/alerts' or '/alerts' depending on caller; normalize by includes
-  if (url.includes('/alerts')) return { entity: 'alert', action: 'create' };
-  if (url.includes('/messages')) return { entity: 'message', action: 'create' };
-
-  // ❌ NE PAS synchroniser:
-  // - hunting-reports (trop volumineux, créé en ligne)
-  // - declaration-especes (non supporté pour offline sync)
-  // if (url.includes('/hunting-reports')) return null; // DISABLED
-  // if (url.includes('/declaration')) return null; // DISABLED
-
-  return null;
 }
 
 function getHumanHttpErrorMessage(status: number): string {
@@ -238,33 +163,6 @@ export async function apiRequest<T>({
   const fullUrl = resolveApiUrl(url);
 
   console.log(`[API Request] ${method} ${fullUrl}`, data);
-
-  // Offline-first (Android only): queue mutations in SQLite outbox when offline
-  try {
-    const env = await getEnvCached();
-    const isOffline = typeof navigator !== 'undefined' && navigator?.onLine === false;
-    const offlineMap = mapOfflineEntity(method, fullUrl);
-    if (env === 'android' && isOffline && offlineMap && data) {
-      const queued = await enqueueOutbox({
-        entity: offlineMap.entity,
-        action: offlineMap.action,
-        payload: data,
-      });
-
-      if (queued) {
-        // Synthetic response: callers can treat as success; sync will send later
-        return ({
-          ok: true,
-          queued: true,
-          mutationId: queued.id,
-          createdAt: queued.createdAt,
-        } as any) as T;
-      }
-    }
-  } catch (e) {
-    // If offline queueing fails, fall back to normal request
-    console.warn('[apiRequest] offline queueing failed, falling back to fetch:', e);
-  }
 
   try {
     const headers = new Headers();

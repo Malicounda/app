@@ -1070,18 +1070,119 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
 
     async updateHunter(id: number, hunterData: Partial<InsertHunter>): Promise<Hunter | undefined> {
       const result = await db.update(hunters)
-        .set(hunterData)
+        .set({ ...hunterData, version: sql`${hunters.version} + 1` } as any)
         .where(eq(hunters.id, id))
         .returning();
       return result[0];
     }
 
+    async updateHunterWithVersion(
+      id: number,
+      hunterData: Partial<InsertHunter>,
+      expectedVersion: number | null
+    ): Promise<
+      | { status: 'updated'; hunter: Hunter }
+      | { status: 'not_found' }
+      | { status: 'conflict'; currentHunter: Hunter }
+    > {
+      const whereClause =
+        expectedVersion !== null
+          ? and(eq(hunters.id, id), eq(hunters.version, expectedVersion))
+          : eq(hunters.id, id);
+
+      const result = await db
+        .update(hunters)
+        .set({ ...hunterData, version: sql`${hunters.version} + 1` } as any)
+        .where(whereClause)
+        .returning();
+
+      if (result[0]) {
+        return { status: 'updated', hunter: result[0] };
+      }
+
+      const current = await this.getHunter(id);
+      if (!current) {
+        return { status: 'not_found' };
+      }
+      return { status: 'conflict', currentHunter: current };
+    }
+
     async activateHunterProfile(id: number): Promise<Hunter | undefined> {
       const result = await db.update(hunters)
-        .set({ isActive: true })
+        .set({ isActive: true, version: sql`${hunters.version} + 1` } as any)
         .where(eq(hunters.id, id))
         .returning();
       return result[0];
+    }
+
+    async activateHunterProfileWithVersion(
+      id: number,
+      expectedVersion: number | null
+    ): Promise<
+      | { status: 'updated'; hunter: Hunter }
+      | { status: 'not_found' }
+      | { status: 'conflict'; currentHunter: Hunter }
+    > {
+      const whereClause =
+        expectedVersion !== null
+          ? and(eq(hunters.id, id), eq(hunters.version, expectedVersion))
+          : eq(hunters.id, id);
+
+      const result = await db
+        .update(hunters)
+        .set({ isActive: true, version: sql`${hunters.version} + 1` } as any)
+        .where(whereClause)
+        .returning();
+
+      if (result[0]) {
+        return { status: 'updated', hunter: result[0] };
+      }
+
+      const current = await this.getHunter(id);
+      if (!current) return { status: 'not_found' };
+      return { status: 'conflict', currentHunter: current };
+    }
+
+    async suspendHunterWithVersion(
+      id: number,
+      expectedVersion: number | null
+    ): Promise<
+      | { status: 'updated'; hunter: Hunter }
+      | { status: 'not_found' }
+      | { status: 'conflict'; currentHunter: Hunter }
+    > {
+      const whereClause =
+        expectedVersion !== null
+          ? and(eq(hunters.id, id), eq(hunters.version, expectedVersion))
+          : eq(hunters.id, id);
+
+      // Mise à jour atomique du chasseur avant la suspension des permis associés
+      const result = await db
+        .update(hunters)
+        .set({ isActive: false, version: sql`${hunters.version} + 1` } as any)
+        .where(whereClause)
+        .returning();
+
+      if (!result[0]) {
+        const current = await this.getHunter(id);
+        if (!current) return { status: 'not_found' };
+        return { status: 'conflict', currentHunter: current };
+      }
+
+      try {
+        const hunterPermits = await this.getPermitsByHunterId(id);
+        for (const permit of hunterPermits) {
+          if (permit.status === 'active') {
+            await db.update(permits)
+              .set({ status: 'suspended', version: sql`${permits.version} + 1` } as any)
+              .where(eq(permits.id, permit.id));
+          }
+        }
+      } catch (e) {
+        console.warn(`[suspendHunterWithVersion] Erreur suspension permis chasseur ${id}:`, e);
+      }
+
+      return { status: 'updated', hunter: result[0] };
     }
 
     async suspendHunter(id: number): Promise<Hunter | undefined> {
@@ -3405,7 +3506,7 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
     async updateReforestationReportStatus(id: number, status: string): Promise<ReforestationReport | undefined> {
       try {
         const result = await db.update(reforestationReports)
-          .set({ status, updatedAt: new Date() } as any)
+          .set({ status, updatedAt: new Date(), version: sql`${reforestationReports.version} + 1` } as any)
           .where(eq(reforestationReports.id, id))
           .returning();
         return result[0];
@@ -3413,6 +3514,37 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
         console.error("Erreur updateReforestationReportStatus:", error);
         return undefined;
       }
+    }
+
+    async updateReforestationReportStatusWithVersion(
+      id: number,
+      status: string,
+      expectedVersion: number | null
+    ): Promise<
+      | { status: 'updated'; report: ReforestationReport }
+      | { status: 'not_found' }
+      | { status: 'conflict'; currentReport: ReforestationReport }
+    > {
+      const whereClause =
+        expectedVersion !== null
+          ? and(eq(reforestationReports.id, id), eq(reforestationReports.version, expectedVersion))
+          : eq(reforestationReports.id, id);
+
+      const result = await db
+        .update(reforestationReports)
+        .set({ status, updatedAt: new Date(), version: sql`${reforestationReports.version} + 1` } as any)
+        .where(whereClause)
+        .returning();
+
+      if (result[0]) {
+        return { status: 'updated', report: result[0] };
+      }
+
+      const current = await this.getReforestationReportById(id);
+      if (!current) {
+        return { status: 'not_found' };
+      }
+      return { status: 'conflict', currentReport: current };
     }
 
     async deleteReforestationReport(id: number): Promise<boolean> {
