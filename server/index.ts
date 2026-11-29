@@ -31,6 +31,7 @@ import localitesRoutes from './routes/localites.routes.js'; // Routes pour les l
 import zonesRoutes from './routes/zones.routes.js'; // Nouvelles routes pour la table zones
 import { storage } from './storage.js';
 import { ensureAttachmentBlobsTable, logAttachmentStorageStatus } from './lib/messageAttachmentStorage.js';
+import { getJwtSecret, getSessionSecret } from './lib/securitySecrets.js';
 import { getUploadsDir, migrateLegacyUploadsToCanonical } from './lib/uploadsPath.js';
 import { log } from './utils/logger.js';
 import { ensurePortAvailable } from './utils/portGuard.js';
@@ -198,7 +199,7 @@ if (isProd) {
 
 const sessionConfig: session.SessionOptions = {
   name: 'connect.sid',
-  secret: process.env.SESSION_SECRET || 'sigpe-secret-key',
+  secret: getSessionSecret(),
   resave: false,
   saveUninitialized: false,
   rolling: true, // Rafraîchir le cookie de session à chaque requête
@@ -318,7 +319,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     const authHeader = req.headers['authorization'];
     if (authHeader && authHeader.startsWith('Bearer ')) {
       const token = authHeader.slice(7);
-      const JWT_SECRET = process.env.JWT_SECRET || process.env.JWT_TOKEN || 'changeme_secret';
+      const JWT_SECRET = getJwtSecret();
       try {
         const decoded: any = jwt.verify(token, JWT_SECRET);
         (req as any).user = decoded;

@@ -2,8 +2,10 @@ import { Router } from 'express';
 import { db } from '../db.js';
 import { sql } from 'drizzle-orm';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { checkDomain } from './middlewares/domain.middleware.js';
 
 const router = Router();
+router.use(isAuthenticated, checkDomain('CHASSE'));
 
 // Récupérer toutes les activités de chasse selon les permissions
 router.get('/', isAuthenticated, async (req, res) => {

@@ -1,8 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { storage } from '../../storage.js';
-// Evaluate secret dynamically to ensure dotenv has loaded
-const getJwtSecret = () => process.env.JWT_SECRET || process.env.JWT_TOKEN || 'changeme_secret';
+import { getJwtSecret } from '../../lib/securitySecrets.js';
 
 export const isAuthenticated = async (req: Request, res: Response, next: NextFunction) => {
   const sessionUser = (req.session as any)?.user;
