@@ -25,6 +25,8 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Route, Switch, useLocation, Router as WouterRouter } from "wouter";
 import { PwaUpdatePrompt } from "@/components/ui/PwaUpdatePrompt";
+import { OtaUpdatePrompt } from "@/components/ui/OtaUpdatePrompt";
+import { initOtaUpdater } from "@/lib/otaUpdater";
 import { SplashScreen } from "@/components/ui/SplashScreen";
 import PageLoader from "@/components/ui/PageLoader";
 import NetworkStatusBanner from "@/components/ui/NetworkStatusBanner";
@@ -1252,6 +1254,10 @@ function GlobalThemeLoader() {
 function AppContent() {
   const { user } = useAuth();
 
+  useEffect(() => {
+    return initOtaUpdater();
+  }, []);
+
   // Bloquer le menu contextuel et les raccourcis développeur
   // Sauf pour les administrateurs qui ont un accès complet
   // On attend que l'utilisateur soit chargé avant d'appliquer les restrictions
@@ -1344,6 +1350,7 @@ function AppContent() {
         <Router />
       </Suspense>
       <Toaster />
+      <OtaUpdatePrompt />
       <AppErrorDialog />
       <DebugInfo />
     </>

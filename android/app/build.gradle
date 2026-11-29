@@ -1,33 +1,39 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace "com.eforets.alerte"
+    namespace "com.eforets.chasse"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.eforets.alerte"
-        setProperty("archivesBaseName", "Alerte")
+        applicationId "com.eforets.chasse"
+        setProperty("archivesBaseName", "SN-Chasse")
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
     signingConfigs {
-        release {
+        alerte {
             storeFile file("../../android-keystore/alerte-release.keystore")
             storePassword "AlerteEF2026!"
             keyAlias "alerte"
             keyPassword "AlerteEF2026!"
+        }
+        chasse {
+            storeFile file("../../android-keystore/chasse-release.keystore")
+            storePassword "ChasseEF2026!"
+            keyAlias "chasse"
+            keyPassword "ChasseEF2026!"
         }
     }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
-            signingConfig signingConfigs.release
+            signingConfig signingConfigs.chasse
         }
     }
 }
