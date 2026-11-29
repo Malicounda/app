@@ -1,6 +1,6 @@
 import fetch from 'node-fetch';
 
-const BASE_URL = 'https://malicounda-api.onrender.com';
+const BASE_URL = process.env.SCODI_API_URL || 'http://localhost:3000';
 
 async function main() {
   console.log('Attempting to log in to production...');

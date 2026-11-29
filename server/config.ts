@@ -81,24 +81,25 @@ export const saveDatabaseConfig = (config: DatabaseConfig): void => {
 };
 
 // Obtenir l'URL de connexion PostgreSQL
-// PRIORITÉ : DATABASE_URL (variable d'environnement) > db-config.json (fichier local)
+// PRIORITÉ : DATABASE_URL (obligatoire en production) > db-config.json (développement local uniquement)
 export const getDatabaseUrl = (): string => {
-  // 1. Priorité absolue : variable d'environnement DATABASE_URL (Render, Supabase, etc.)
-  if (process.env.DATABASE_URL) {
-    console.log(`✅ Connexion PostgreSQL via DATABASE_URL (variable d'environnement)`);
-    return process.env.DATABASE_URL;
+  const envUrl = process.env.DATABASE_URL?.trim();
+  if (envUrl) {
+    console.log('✅ Connexion PostgreSQL via DATABASE_URL (variable d’environnement)');
+    return envUrl;
   }
 
-  // 2. Fallback : fichier de configuration local (développement / app bureau)
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'DATABASE_URL est obligatoire en mode production (fallback db-config.json désactivé).'
+    );
+  }
+
+  // Fallback développement local uniquement
   const config = loadDatabaseConfig();
-
-  // Encoder le mot de passe pour gérer les caractères spéciaux
   const encodedPassword = encodeURIComponent(config.password);
-
   const url = `postgresql://${config.user}:${encodedPassword}@${config.host}:${config.port}/${config.database}`;
-
-  // Afficher l'info de connexion (sans le mot de passe)
-  console.log(`📍 Connexion PostgreSQL : ${config.user}@${config.host}:${config.port}/${config.database}`);
+  console.log(`📍 Connexion PostgreSQL (dev) : ${config.user}@${config.host}:${config.port}/${config.database}`);
 
   return url;
 };

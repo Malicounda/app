@@ -2382,3 +2382,26 @@ export const idempotencyKeys = pgTable("idempotency_keys", {
 		idxIdempotencyKeysExpiresAt: index("idx_idempotency_keys_expires_at").using("btree", table.expiresAt.asc().nullsLast()),
 	}
 });
+
+export const apiTelemetryEvents = pgTable("api_telemetry_events", {
+	id: bigserial("id", { mode: "number" }).primaryKey().notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	apiVersion: varchar("api_version", { length: 16 }).notNull(),
+	method: varchar("method", { length: 10 }).notNull(),
+	pathPattern: text("path_pattern").notNull(),
+	statusCode: integer("status_code").notNull(),
+	errorCode: varchar("error_code", { length: 80 }),
+	durationMs: integer("duration_ms").notNull(),
+	controlledDomain: varchar("controlled_domain", { length: 64 }),
+	xDomainHeader: varchar("x_domain_header", { length: 64 }),
+	authMode: varchar("auth_mode", { length: 16 }).default('none').notNull(),
+	idempotencyStatus: varchar("idempotency_status", { length: 32 }).default('none').notNull(),
+	userId: integer("user_id"),
+},
+(table) => {
+	return {
+		idxApiTelemetryEventsCreatedAt: index("idx_api_telemetry_events_created_at").using("btree", table.createdAt.asc().nullsLast()),
+		idxApiTelemetryEventsStatusCreated: index("idx_api_telemetry_events_status_created").using("btree", table.statusCode.asc().nullsLast(), table.createdAt.asc().nullsLast()),
+		idxApiTelemetryEventsPathCreated: index("idx_api_telemetry_events_path_created").using("btree", table.pathPattern.asc().nullsLast(), table.createdAt.asc().nullsLast()),
+	}
+});
