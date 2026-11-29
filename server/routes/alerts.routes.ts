@@ -1,5 +1,6 @@
 import express, { Router, Request, Response, NextFunction } from 'express';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { checkDomain } from './middlewares/domain.middleware.js';
 import multer from 'multer';
 import { normalizeOriginalFilename } from '../lib/filenameEncoding.js';
 import { readMessageAttachment, guessMimeFromFilename } from '../lib/messageAttachmentStorage.js';
@@ -19,6 +20,10 @@ import {
 } from '../controllers/alerts.controller.js';
 
 const router: Router = express.Router();
+router.use(
+  isAuthenticated,
+  checkDomain({ allowedDomains: ['ALERTE', 'CHASSE', 'REBOISEMENT', 'PRODUITS FORESTIERS', 'PILOTAGE'] })
+);
 
 const upload = multer({
   storage: multer.memoryStorage(),

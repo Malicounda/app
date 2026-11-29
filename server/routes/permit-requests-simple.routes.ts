@@ -5,6 +5,9 @@ import { eq, sql } from 'drizzle-orm';
 const router = Router();
 
 import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { checkDomain } from './middlewares/domain.middleware.js';
+
+router.use(isAuthenticated, checkDomain('CHASSE'));
 
 // Récupérer toutes les demandes de permis avec les chasseurs
 router.get('/', isAuthenticated, async (req, res) => {

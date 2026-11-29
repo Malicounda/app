@@ -3,6 +3,7 @@ import { storage } from '../../storage.js';
 
 interface CheckDomainOptions {
   domain?: string;
+  allowedDomains?: string[];
   roles?: string[];
   headerName?: string; // default 'x-domain'
 }
@@ -35,38 +36,91 @@ export function checkDomain(arg?: string | CheckDomainOptions) {
         return next();
       }
 
-      // Determine domain to enforce
-      let domain = (opts.domain || '').trim();
-      if (!domain) {
-        const headers = req.headers || {};
-        const fromHeader = (headers[headerName] || headers[headerName.toUpperCase()]) as string | string[] | undefined;
-        domain = Array.isArray(fromHeader) ? fromHeader[0] : (fromHeader || '');
+      const domains = await storage.getUserDomainsByUserId(Number(currentUser.id));
+      const activeUserDomains = Array.isArray(domains)
+        ? domains.filter((d) => (d as any).active !== false)
+        : [];
+
+      const headers = req.headers || {};
+      const fromHeader = (headers[headerName] || headers[headerName.toUpperCase()]) as string | string[] | undefined;
+      const requestedDomainRaw = Array.isArray(fromHeader) ? fromHeader[0] : (fromHeader || '');
+      const requestedDomain = String(requestedDomainRaw).trim().toUpperCase();
+
+      // Cas 1 : Domaine fixe exigé par la route (ex: checkDomain('CHASSE'))
+      if (opts.domain && opts.domain.trim()) {
+        const required = opts.domain.trim().toUpperCase();
+        // Si X-Domain est fourni et ne correspond pas au domaine de la route, on refuse sauf s'il est vide
+        if (requestedDomain && requestedDomain !== required) {
+          return res.status(403).json({ message: 'Accès refusé.' });
+        }
+        const match = activeUserDomains.find(
+          (d) => String((d as any).domain || '').trim().toUpperCase() === required
+        );
+        if (!match) {
+          return res.status(403).json({ message: 'Accès refusé.' });
+        }
+        if (opts.roles && opts.roles.length > 0) {
+          const role = String((match as any).role || '').toLowerCase();
+          const allowed = opts.roles.map((r) => r.toLowerCase());
+          if (!allowed.includes(role)) {
+            return res.status(403).json({ message: 'Accès refusé.' });
+          }
+        }
+        (req as any).domain = required;
+        (req as any).userDomain = match;
+        return next();
       }
 
-      if (!domain) {
+      // Cas 2 : Liste de domaines autorisés pour une route multi-domaines (ex: alertes, infractions)
+      if (Array.isArray(opts.allowedDomains) && opts.allowedDomains.length > 0) {
+        const allowedSet = new Set(opts.allowedDomains.map((d) => d.trim().toUpperCase()));
+        if (requestedDomain) {
+          if (!allowedSet.has(requestedDomain)) {
+            return res.status(403).json({ message: 'Accès refusé.' });
+          }
+          const match = activeUserDomains.find(
+            (d) => String((d as any).domain || '').trim().toUpperCase() === requestedDomain
+          );
+          if (!match) {
+            return res.status(403).json({ message: 'Accès refusé.' });
+          }
+          (req as any).domain = requestedDomain;
+          (req as any).userDomain = match;
+          return next();
+        }
+        const firstAllowedMatch = activeUserDomains.find((d) =>
+          allowedSet.has(String((d as any).domain || '').trim().toUpperCase())
+        );
+        if (!firstAllowedMatch) {
+          return res.status(403).json({ message: 'Accès refusé.' });
+        }
+        (req as any).domain = String((firstAllowedMatch as any).domain || '').trim().toUpperCase();
+        (req as any).userDomain = firstAllowedMatch;
+        return next();
+      }
+
+      // Cas 3 : Domaine dynamique via X-Domain uniquement
+      if (!requestedDomain) {
         return res.status(400).json({ message: 'En-tête X-Domain requis' });
       }
 
-      const normalized = String(domain).trim().toUpperCase();
-      const domains = await storage.getUserDomainsByUserId(Number(currentUser.id));
-      const match = Array.isArray(domains) ? domains.find(d => String((d as any).domain || '').toUpperCase() === normalized) : undefined;
+      const match = activeUserDomains.find(
+        (d) => String((d as any).domain || '').trim().toUpperCase() === requestedDomain
+      );
 
       if (!match) {
-        return res.status(403).json({ message: 'Accès refusé.' });
-      }
-      if ((match as any).active === false) {
         return res.status(403).json({ message: 'Accès refusé.' });
       }
 
       if (opts.roles && opts.roles.length > 0) {
         const role = String((match as any).role || '').toLowerCase();
-        const allowed = opts.roles.map(r => r.toLowerCase());
+        const allowed = opts.roles.map((r) => r.toLowerCase());
         if (!allowed.includes(role)) {
           return res.status(403).json({ message: 'Accès refusé.' });
         }
       }
 
-      (req as any).domain = normalized;
+      (req as any).domain = requestedDomain;
       (req as any).userDomain = match;
       return next();
     } catch (err) {

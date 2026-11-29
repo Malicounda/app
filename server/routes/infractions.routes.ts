@@ -2,21 +2,24 @@ import express from 'express';
 import * as infractionsController from '../controllers/infractions.controller.js';
 import { isAdmin, isAdminOrAgent } from '../src/middleware/roles.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { checkDomain } from './middlewares/domain.middleware.js';
 
 const router = express.Router();
 
-// Route publique pour la résolution des zones administratives
+// Authentification et contrôle de domaine obligatoires sur toutes les routes infractions
+router.use(
+  isAuthenticated,
+  checkDomain({
+    allowedDomains: ['CHASSE', 'REBOISEMENT', 'PRODUITS FORESTIERS', 'ALERTE', 'INFRACTIONS'],
+  })
+);
+
+// Résolution des zones administratives et service des documents du code
 router.get('/resolve-areas', infractionsController.resolveAreas);
 router.get('/test-resolve', (req, res) => {
   res.json({ message: 'Endpoint resolve-areas accessible', timestamp: new Date().toISOString() });
 });
-
-// Route publique pour servir les fichiers documents (PDFs, images)
-// Les navigateurs ne peuvent pas envoyer de JWT dans les iframes/embeds
 router.get('/codes/documents/:docId/file', infractionsController.serveCodeDocument);
-
-// Middleware d'authentification pour toutes les autres routes
-router.use(isAuthenticated);
 
 // =====================================================
 // 📋 ROUTES CODES D'INFRACTIONS
