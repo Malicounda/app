@@ -75,6 +75,9 @@ export async function markOtaReady(): Promise<void> {
 }
 
 async function fetchOtaManifest(channel: OtaChannel): Promise<OtaManifest | null> {
+  if (!OTA_BASE_URL) {
+    return null;
+  }
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), MANIFEST_TIMEOUT_MS);
 

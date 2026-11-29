@@ -33,7 +33,7 @@ import { useUnreadNotificationsCount } from '@/lib/hooks/useUnreadNotifications'
 import { cn } from '@/lib/utils';
 import { getUserSubType, isUserSuperAdmin } from '@/utils/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, Activity } from 'lucide-react';
+import { FileText, Activity, Server } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
@@ -607,6 +607,17 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                 <ThemeIcon className={cn('text-slate-400', iconSize)} />
               </span>
               <span className={labelCls}>Thème</span>
+            </Link>
+
+            <Link
+              href="/superadmin/api-center"
+              onClick={handleLinkClick}
+              className={location === '/superadmin/api-center' ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                <Server className={cn('text-emerald-400', iconSize)} />
+              </span>
+              <span className={labelCls}>Centre API</span>
             </Link>
 
             {!collapsed && (

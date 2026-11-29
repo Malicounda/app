@@ -23,6 +23,11 @@ import registerRoutes from './routes/index.js';
 import { storage } from './storage.js';
 import { ensureAttachmentBlobsTable, logAttachmentStorageStatus } from './lib/messageAttachmentStorage.js';
 import { getJwtSecret, getSessionSecret } from './lib/securitySecrets.js';
+import {
+  isOriginAllowedInProduction,
+  resolveAllowedCorsOrigins,
+  resolveSessionCookieSameSite,
+} from './lib/productionConfig.js';
 import { getUploadsDir, migrateLegacyUploadsToCanonical } from './lib/uploadsPath.js';
 import { log } from './utils/logger.js';
 import { ensurePortAvailable } from './utils/portGuard.js';
@@ -87,42 +92,14 @@ const corsOptions: cors.CorsOptions = {
       return callback(null, true);
     }
 
-    // En production, on restreint aux origines autorisées
-    const allowedOrigins = [
-      // ── Production frontends ──────────────────────────────────────────
-      'https://eforets.pages.dev',             // Cloudflare Pages (production)
-      // ── Capacitor Android/iOS WebView ─────────────────────────────────
-      'http://localhost',                      // Capacitor Android (HTTP)
-      'https://localhost',                     // Capacitor Android (HTTPS)
-      'capacitor://localhost',                 // Capacitor iOS
-      // ── Développement local ───────────────────────────────────────────
-      'http://localhost:5173',
-      'http://127.0.0.1:5173',
-      'http://192.168.252.85:5173',
-      'http://192.168.166.85:5173',
-      'http://192.168.1.11:5173',              // IP réseau LAN
-      'http://localhost:5174',
-      'http://127.0.0.1:5174',
-      'http://localhost:3000',
-      'http://127.0.0.1:3000'
-    ];
+    // En production, on restreint strictement aux origines explicites (CORS_ORIGIN / FRONTEND_URL) + Capacitor
+    const allowedOrigins = resolveAllowedCorsOrigins({
+      nodeEnv: process.env.NODE_ENV,
+      corsOrigin: process.env.CORS_ORIGIN,
+      frontendUrl: process.env.FRONTEND_URL,
+    });
 
-    if (process.env.CORS_ORIGIN) {
-      allowedOrigins.push(...process.env.CORS_ORIGIN.split(',').map(s => s.trim()));
-    }
-    if (process.env.FRONTEND_URL) {
-      allowedOrigins.push(process.env.FRONTEND_URL.trim());
-    }
-
-    // Nettoyer l'origine (retirer le slash final éventuel)
-    const normalizedOrigin = origin ? origin.replace(/\/$/, '') : origin;
-
-    // En production, autoriser uniquement les origines explicites + les previews officiels *.eforets.pages.dev
-    const isOfficialPagesPreview =
-      typeof normalizedOrigin === 'string' &&
-      /^https:\/\/[a-z0-9-]+\.eforets\.pages\.dev$/i.test(normalizedOrigin);
-
-    if (!normalizedOrigin || allowedOrigins.includes(normalizedOrigin) || isOfficialPagesPreview) {
+    if (isOriginAllowedInProduction(origin, allowedOrigins)) {
       callback(null, true);
     } else {
       callback(new Error('Not allowed by CORS'));
@@ -198,8 +175,8 @@ const sessionConfig: session.SessionOptions = {
     httpOnly: isProd, // httpOnly activé en prod
     // En prod, secure=true; si ALLOW_INSECURE_COOKIES=true (tests LAN HTTP), alors secure=false
     secure: isProd && !allowInsecure,
-    // En prod, pour autoriser les requêtes cross-domain (Cloudflare Pages -> Backend API), SameSite doit être 'none'
-    sameSite: isProd && !allowInsecure ? 'none' : 'lax',
+    // Politique SameSite configurable via SESSION_COOKIE_SAMESITE (défaut 'lax' pour même origine OVH)
+    sameSite: resolveSessionCookieSameSite(process.env.SESSION_COOKIE_SAMESITE, allowInsecure),
     maxAge: getSessionMaxAgeMs(),
     // Ne pas spécifier de domaine pour permettre l'utilisation avec localhost et IP
     domain: undefined

@@ -177,11 +177,15 @@ function main() {
   const zipPath = path.join(bundlesDir, zipName);
   fs.writeFileSync(zipPath, zipBuffer);
 
+  const otaBaseUrl = (process.env.OTA_BASE_URL || process.env.VITE_OTA_BASE_URL || '/ota')
+    .trim()
+    .replace(/\/+$/, '');
+
   const manifest = {
     bundleId,
     version,
     minVersionCode,
-    url: `https://eforets.pages.dev/ota/bundles/${zipName}`,
+    url: `${otaBaseUrl}/bundles/${zipName}`,
     checksum,
     mandatory,
     notes,

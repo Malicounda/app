@@ -72,20 +72,19 @@ export const getApiBaseUrl = (): string => {
     }
   }
 
-  // 2. APK Capacitor : fallback to production API
+  // 2. APK / IPA Capacitor : doit être configuré via VITE_API_BASE_URL (URL HTTPS du serveur cible)
   if (isCapacitorNative()) {
-    return 'https://malicounda-api.onrender.com/api'; // TODO: Replace with Koyeb URL
+    console.error('[Environment] VITE_API_BASE_URL non défini pour l’application native Capacitor.');
+    return '/api';
   }
 
-  // 3. Web environments
+  // 3. Web / PWA : architecture cible même origine (/api)
   const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
-  const isProdHost = hostname === 'eforets.pages.dev' || hostname.endsWith('.pages.dev');
   const isDevHost = hostname === 'localhost' || hostname === '127.0.0.1' || hostname.startsWith('192.168.') || hostname.startsWith('10.');
   const isViteProd = import.meta.env.MODE === 'production';
 
-  // Production or preview cloudflare environments
-  if (isProdHost || (isViteProd && !isDevHost && hostname)) {
-    return 'https://malicounda-api.onrender.com/api'; // TODO: Replace with Koyeb URL
+  if (isViteProd && hostname) {
+    return '/api';
   }
 
   // Development in a standard web browser (must use relative proxy to avoid cookie/CORS issues)

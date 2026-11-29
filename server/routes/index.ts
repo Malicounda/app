@@ -34,6 +34,7 @@ import localitesRoutes from './localites.routes.js';
 import messageRoutes from './messages.routes.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { idempotencyMiddleware } from './middlewares/idempotency.middleware.js';
+import { apiTelemetryMiddleware } from './middlewares/apiTelemetry.middleware.js';
 import permitRequestsRoutes from './permit-requests.routes.js';
 import permitValidationRoutes from './permit-validation.routes.js';
 import permitCategoriesRoutes from './permitCategories.routes.js';
@@ -55,6 +56,7 @@ import userRoutes from './users.routes.js';
 import weaponsRoutes from './weapons.routes.js';
 import zonesRoutes from './zones.routes.js';
 import superadminCommsRoutes from './superadmin-comms.routes.js';
+import superadminApiCenterRoutes from './superadmin-api-center.routes.js';
 import territorialKpiRoutes from './territorialKpi.routes.js';
 import themesRoutes from './themes.routes.js';
 
@@ -63,6 +65,9 @@ import themesRoutes from './themes.routes.js';
  */
 export function createApiRouter(): Router {
   const api = Router();
+
+  // Télémétrie API non bloquante (buffer mémoire + insertion batch PostgreSQL)
+  api.use(apiTelemetryMiddleware);
 
   // Health-check public
   api.get('/health', (_req: Request, res: Response) => {
@@ -182,6 +187,9 @@ export function createApiRouter(): Router {
 
   // Routes pour les communications SuperAdmin
   api.use('/superadmin/comms', superadminCommsRoutes);
+
+  // Routes pour le Centre de gestion et de supervision des API (SuperAdmin uniquement)
+  api.use('/superadmin/api-center', superadminApiCenterRoutes);
 
   // Routes pour le système de thèmes
   api.use('/themes', themesRoutes);

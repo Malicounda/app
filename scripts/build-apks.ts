@@ -66,7 +66,9 @@ function updateOtaBuildInfo(versionName: string): string {
  */
 export const OTA_BUILTIN_BUNDLE_ID = '${bundleId}';
 export const OTA_BUILTIN_VERSION = '${versionName}';
-export const OTA_BASE_URL = 'https://eforets.pages.dev/ota';
+export const OTA_BASE_URL =
+  ((import.meta as any).env?.VITE_OTA_BASE_URL as string | undefined)?.trim().replace(/\/+$/, '') ||
+  '';
 `,
     'utf8'
   );
