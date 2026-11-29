@@ -51,7 +51,6 @@ const CreateAgentForm = lazy(() => import("@/pages/admin/CreateAgentForm"));
 const GestiondesAgents = lazy(() => import("@/pages/admin/GestiondesAgents"));
 const RegionsZones = lazy(() => import("@/pages/admin/RegionsZones"));
 const SectorSubAgentsPage = lazy(() => import("@/pages/agents-secteur/SectorSubAgents"));
-const AndroidSettings = lazy(() => import("@/pages/AndroidSettings"));
 const ChangeprofilPage = lazy(() => import("@/pages/Changeprofil"));
 const Accounts = lazy(() => import("@/pages/ConfigSysteme/Accounts"));
 const EspecesFauniques = lazy(() => import("@/pages/ConfigSysteme/EspecesFauniques"));
@@ -982,13 +981,6 @@ function Router() {
           <ChasseRoute>
             <ProtectedRoute adminOrAgentOrSubAgentOnly>
               <Infractions />
-            </ProtectedRoute>
-          </ChasseRoute>
-        </Route>
-        <Route path="/android-settings">
-          <ChasseRoute>
-            <ProtectedRoute allowAlerteRoles>
-              <AndroidSettings />
             </ProtectedRoute>
           </ChasseRoute>
         </Route>

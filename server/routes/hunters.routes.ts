@@ -13,6 +13,7 @@ import { permitRequests } from '../../shared/schema.js';
 import { z } from 'zod';
 import { db } from '../db.js';
 import { storage } from '../storage.js';
+import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 
 
 const router = Router();
@@ -926,10 +927,34 @@ router.put('/:id', isAuthenticated, async (req: Request, res: Response) => {
       if (v === "") delete (storageUpdate as any)[k];
     }
 
-    const updatedHunter = await storage.updateHunter(hunterId, storageUpdate as any);
+    // Vérification optimiste de la version (si fournie par le client)
+    const versionCheck = extractExpectedVersion(req);
+    if (!versionCheck.ok) {
+      return res.status(400).json({ code: 'INVALID_EXPECTED_VERSION', message: versionCheck.message });
+    }
 
-    if (!updatedHunter) {
+    const updateResult = await (storage as any).updateHunterWithVersion(
+      hunterId,
+      storageUpdate as any,
+      versionCheck.expectedVersion
+    );
+
+    if (updateResult.status === 'not_found') {
       return res.status(404).json({ message: "Chasseur non trouvé" });
+    }
+    if (updateResult.status === 'conflict') {
+      return sendVersionConflict(res, {
+        entity: 'hunter',
+        id: hunterId,
+        expectedVersion: versionCheck.expectedVersion!,
+        currentVersion: Number((updateResult.currentHunter as any)?.version ?? 1),
+        serverRecord: mapHunterToApi(updateResult.currentHunter),
+      });
+    }
+
+    const updatedHunter = updateResult.hunter;
+    if ((updatedHunter as any)?.version !== undefined) {
+      res.setHeader('ETag', `"${(updatedHunter as any).version}"`);
     }
 
     // Ajouter une entrée d'historique
@@ -1011,10 +1036,32 @@ router.put('/:id/activate', isAuthenticated, async (req: Request, res: Response)
       }
     }
 
-    const activatedHunter = await storage.activateHunterProfile(hunterId);
+    const versionCheck = extractExpectedVersion(req);
+    if (!versionCheck.ok) {
+      return res.status(400).json({ code: 'INVALID_EXPECTED_VERSION', message: versionCheck.message });
+    }
 
-    if (!activatedHunter) {
+    const activateResult = await (storage as any).activateHunterProfileWithVersion(
+      hunterId,
+      versionCheck.expectedVersion
+    );
+
+    if (activateResult.status === 'not_found') {
       return res.status(404).json({ message: "Chasseur non trouvé ou échec de l'activation" });
+    }
+    if (activateResult.status === 'conflict') {
+      return sendVersionConflict(res, {
+        entity: 'hunter',
+        id: hunterId,
+        expectedVersion: versionCheck.expectedVersion!,
+        currentVersion: Number((activateResult.currentHunter as any)?.version ?? 1),
+        serverRecord: mapHunterToApi(activateResult.currentHunter),
+      });
+    }
+
+    const activatedHunter = activateResult.hunter;
+    if ((activatedHunter as any)?.version !== undefined) {
+      res.setHeader('ETag', `"${(activatedHunter as any).version}"`);
     }
 
     // Mettre à jour tous les permis du chasseur => Actif
@@ -1076,10 +1123,32 @@ router.put('/:id/suspend', isAuthenticated, async (req: Request, res: Response) 
       }
     }
 
-    const suspendedHunter = await storage.suspendHunter(hunterId);
+    const versionCheck = extractExpectedVersion(req);
+    if (!versionCheck.ok) {
+      return res.status(400).json({ code: 'INVALID_EXPECTED_VERSION', message: versionCheck.message });
+    }
 
-    if (!suspendedHunter) {
+    const suspendResult = await (storage as any).suspendHunterWithVersion(
+      hunterId,
+      versionCheck.expectedVersion
+    );
+
+    if (suspendResult.status === 'not_found') {
       return res.status(404).json({ message: "Chasseur non trouvé ou échec de la suspension" });
+    }
+    if (suspendResult.status === 'conflict') {
+      return sendVersionConflict(res, {
+        entity: 'hunter',
+        id: hunterId,
+        expectedVersion: versionCheck.expectedVersion!,
+        currentVersion: Number((suspendResult.currentHunter as any)?.version ?? 1),
+        serverRecord: mapHunterToApi(suspendResult.currentHunter),
+      });
+    }
+
+    const suspendedHunter = suspendResult.hunter;
+    if ((suspendedHunter as any)?.version !== undefined) {
+      res.setHeader('ETag', `"${(suspendedHunter as any).version}"`);
     }
 
     // Mettre à jour tous les permis du chasseur => Suspendu

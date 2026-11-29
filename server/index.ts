@@ -19,16 +19,7 @@ import { db } from './db.js';
 import { getSessionMaxAgeMs } from './sessionConfig.js';
 import { eq, and, isNull, or } from 'drizzle-orm';
 import { users as usersTable, agents as agentsTable } from '../shared/schema.js';
-import alertsRoutes from './routes/alerts.routes.js';
-import ecoZonesRoutes from './routes/ecoZones.routes.js'; // Ajout des routes pour les zones écogéographiques
-import registerRoutes from './routes/index.js'; // Assuming 'routes' is a directory with an index file
-import infractionsRoutes from './routes/infractions.routes.js'; // Routes pour les infractions
-import permitValidationRoutes from './routes/permit-validation.routes.js'; // Routes pour la validation de permis
-import protectedZonesRoutes from './routes/protectedZones.routes.js';
-import settingsRoutes from './routes/settings.routes.js'; // Ajout de l'import
-import shapefileRoutes from './routes/shapefile.routes.js'; // Routes pour l'upload de shapefile
-import localitesRoutes from './routes/localites.routes.js'; // Routes pour les localités de référence
-import zonesRoutes from './routes/zones.routes.js'; // Nouvelles routes pour la table zones
+import registerRoutes from './routes/index.js';
 import { storage } from './storage.js';
 import { ensureAttachmentBlobsTable, logAttachmentStorageStatus } from './lib/messageAttachmentStorage.js';
 import { getJwtSecret, getSessionSecret } from './lib/securitySecrets.js';
@@ -140,7 +131,7 @@ const corsOptions: cors.CorsOptions = {
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'Cache-Control', 'Pragma', 'X-Domain', 'X-Idempotency-Key', 'x-idempotency-key'],
-  exposedHeaders: ['set-cookie', 'Authorization'],
+  exposedHeaders: ['set-cookie', 'Authorization', 'X-Idempotency-Replayed', 'X-API-Version'],
   optionsSuccessStatus: 200, // Pour les navigateurs plus anciens
   maxAge: 600 // Durée de mise en cache des pré-vérifications CORS (en secondes)
 };
@@ -223,9 +214,9 @@ const sessionConfig: session.SessionOptions = {
 // Initialiser le middleware de session AVANT les routes
 app.use(session(sessionConfig));
 
-// ── Route publique de health-check (pour cron-job.org / UptimeRobot) ──
+// ── Route publique de health-check (pour cron-job.org / UptimeRobot / OVH) ──
 // Placée AVANT tout middleware d'authentification pour éviter le 401
-app.get('/api/health', (_req: Request, res: Response) => {
+app.get(['/api/health', '/api/v1/health'], (_req: Request, res: Response) => {
   res.status(200).json({ status: 'ok', uptime: process.uptime() });
 });
 
@@ -246,9 +237,9 @@ const apiLimiter = rateLimit({
   message: { message: 'Trop de requêtes. Veuillez patienter un instant.' },
 });
 
-app.use('/api/auth/login', authLimiter);
-app.use('/api/auth/register', authLimiter);
-app.use('/api/users/register', authLimiter);
+app.use(['/api/auth/login', '/api/v1/auth/login'], authLimiter);
+app.use(['/api/auth/register', '/api/v1/auth/register'], authLimiter);
+app.use(['/api/users/register', '/api/v1/users/register'], authLimiter);
 app.use('/api', apiLimiter);
 
 // Middleware pour vérifier et gérer la session
@@ -262,7 +253,13 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 
   // Définir les routes API qui doivent passer par leur propre middleware d'authentification
   const isPublicOrHasOwnAuth = (r: Request): boolean => {
-    const p = r.path;
+    const rawPath = r.path;
+    const p = rawPath.startsWith('/api/v1/')
+      ? `/api/${rawPath.slice(8)}`
+      : rawPath === '/api/v1'
+        ? '/api'
+        : rawPath;
+    if (p === '/api/health') return true;
     // Auth publiques
     if (p === '/api/auth/login' || p === '/api/auth/register' || p === '/api/auth/verify-password') return true;
     // Public username/email availability checks
@@ -373,27 +370,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Enregistrer les routes pour les zones écogéographiques
-app.use('/api/eco-zones', ecoZonesRoutes);
-
-// Enregistrer les routes pour les zones (ZIC/Amodiées)
-app.use('/api/zones', zonesRoutes);
-
-// Enregistrer les routes pour les zones protégées
-app.use('/api/protected-zones', protectedZonesRoutes);
-
-// Enregistrer les routes pour l'upload de shapefile
-app.use('/api/shapefile', shapefileRoutes);
-console.log('✅ Route shapefile enregistrée : POST /api/shapefile/upload');
-
-// Enregistrer les routes pour les localités de référence (administration)
-app.use('/api/admin/localites', localitesRoutes);
-console.log('✅ Route localites enregistrée : /api/admin/localites');
-
-// Enregistrer les routes pour la validation de permis
-app.use('/api/permit-validation', permitValidationRoutes);
-
-// Enregistrer les routes principales
+// Les routeurs API (/api et /api/v1) sont désormais tous montés de façon unifiée dans registerRoutes(app)
 interface ErrorWithStatus extends Error {
   status?: number;
   statusCode?: number;
@@ -417,15 +394,6 @@ app.use((err: ErrorWithStatus, req: Request, res: Response, next: NextFunction) 
     ...(process.env.NODE_ENV === 'development' && { stack: err.stack })
   });
 });
-
-// Enregistrer les routes d'alertes et de configuration
-app.use('/api/alerts', alertsRoutes);
-app.use('/api/push', (await import('./routes/push.routes.js')).default);
-app.use('/api/settings', settingsRoutes);
-
-// Enregistrer les routes pour les infractions
-app.use('/api/infractions', infractionsRoutes);
-console.log('✅ Routes infractions enregistrées : /api/infractions/*');
 
 // Fonction pour démarrer le serveur
 const startServer = async (): Promise<HttpServer> => {
@@ -718,6 +686,15 @@ const startServer = async (): Promise<HttpServer> => {
         } catch (error) {
           log('❌ Erreur lors de l\'auto-validation:', 'cron');
           console.error(error);
+        }
+        try {
+          const { PgIdempotencyStore } = await import('./routes/middlewares/idempotency.middleware.js');
+          const purged = await new PgIdempotencyStore().purgeAllExpired();
+          if (purged > 0) {
+            log(`🧹 [idempotency] ${purged} clé(s) expirée(s) (>72h) purgée(s)`, 'cron');
+          }
+        } catch (purgeErr) {
+          log('⚠️ [idempotency] Échec purge des clés expirées', 'cron');
         }
       });
 

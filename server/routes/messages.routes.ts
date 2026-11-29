@@ -5,6 +5,7 @@ import multer from 'multer';
 import { agents, rolesMetier, superAdmins, userDomains, users, messages } from '../../shared/schema.js';
 import { db } from '../db.js';
 import { normalizeOriginalFilename } from '../lib/filenameEncoding.js';
+import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 import {
   guessMimeFromFilename,
   persistMessageAttachment,
@@ -695,14 +696,44 @@ router.patch('/:id/content', isAuthenticated, async (req: Request, res: Response
       return res.status(400).json({ message: 'Seul le dernier message envoyé dans la conversation peut être modifié' });
     }
 
-    // Update content
-    const [updatedMessage] = await db.update(messages)
+    const versionCheck = extractExpectedVersion(req);
+    if (!versionCheck.ok) {
+      return res.status(400).json({ code: 'INVALID_EXPECTED_VERSION', message: versionCheck.message });
+    }
+
+    const msgWhereClause =
+      versionCheck.expectedVersion !== null
+        ? and(eq(messages.id, messageId), eq(messages.version, versionCheck.expectedVersion))
+        : eq(messages.id, messageId);
+
+    // Update content atomically with optimistic locking
+    const updatedRows = await db.update(messages)
       .set({
         content: content.trim(),
-        updatedAt: new Date()
-      })
-      .where(eq(messages.id, messageId))
+        updatedAt: new Date(),
+        version: sql`${messages.version} + 1`,
+      } as any)
+      .where(msgWhereClause)
       .returning();
+
+    const updatedMessage = updatedRows[0];
+    if (!updatedMessage) {
+      const [latestMessage] = await db.select().from(messages).where(eq(messages.id, messageId)).limit(1);
+      if (!latestMessage) {
+        return res.status(404).json({ message: 'Message introuvable' });
+      }
+      return sendVersionConflict(res, {
+        entity: 'message',
+        id: messageId,
+        expectedVersion: versionCheck.expectedVersion!,
+        currentVersion: Number((latestMessage as any)?.version ?? 1),
+        serverRecord: latestMessage,
+      });
+    }
+
+    if ((updatedMessage as any)?.version !== undefined) {
+      res.setHeader('ETag', `"${(updatedMessage as any).version}"`);
+    }
 
     return res.json(updatedMessage);
   } catch (error) {

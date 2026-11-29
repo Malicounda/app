@@ -1,4 +1,4 @@
-import { Express, Router } from 'express';
+import { Express, NextFunction, Request, Response, Router } from 'express';
 import { getMySectorAgents } from '../controllers/regional.controller.js';
 import {
     getArrondissementStatuses,
@@ -20,6 +20,7 @@ import alertRoutes from './alerts.routes.js';
 import authRoutes from './auth.routes.js';
 import declarationEspecesRoutes from './declaration-especes.routes.js';
 import domainesRoutes from './domaines.routes.js';
+import ecoZonesRoutes from './ecoZones.routes.js';
 import guideHunterAssociationsRoutes from './guide-hunter-associations.routes.js';
 import guideRoutes from './guides.routes.js';
 import historyRoutes from './history.routes.js';
@@ -29,17 +30,22 @@ import hunterRoutes from './hunters.routes.js';
 import huntingActivitiesRoutes from './hunting-activities.routes.js';
 import huntingReportsRoutes from './huntingReports.routes.js';
 import infractionsRoutes from './infractions.routes.js';
+import localitesRoutes from './localites.routes.js';
 import messageRoutes from './messages.routes.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { idempotencyMiddleware } from './middlewares/idempotency.middleware.js';
 import permitRequestsRoutes from './permit-requests.routes.js';
+import permitValidationRoutes from './permit-validation.routes.js';
 import permitCategoriesRoutes from './permitCategories.routes.js';
 import permitRoutes from './permits.routes.js';
 import protectedZonesRoutes from './protectedZones.routes.js';
+import pushRoutes from './push.routes.js';
 import reboisementRoutes from './reboisement.routes.js';
 import regionsRoutes from './regions.routes.js';
 import rolesMetierRoutes from './rolesMetier.routes.js';
 import agentGradesRoutes from './agentGrades.routes.js';
 import settingRoutes from './settings.routes.js';
+import shapefileRoutes from './shapefile.routes.js';
 import speciesRoutes from './species.routes.js';
 import statsRoutes from './stats.routes.js';
 import syncRoutes from './sync.routes.js';
@@ -52,165 +58,165 @@ import superadminCommsRoutes from './superadmin-comms.routes.js';
 import territorialKpiRoutes from './territorialKpi.routes.js';
 import themesRoutes from './themes.routes.js';
 
-export default function registerRoutes(app: Express): void {
+/**
+ * Construit le routeur API unifié (monté à la fois sur /api/v1 et /api pour rétrocompatibilité).
+ */
+export function createApiRouter(): Router {
+  const api = Router();
+
+  // Health-check public
+  api.get('/health', (_req: Request, res: Response) => {
+    res.status(200).json({ status: 'ok', uptime: process.uptime() });
+  });
+
+  // Middleware global d'idempotence (TTL 72h, X-Idempotency-Key optionnel, multipart/chunks exclus)
+  api.use(idempotencyMiddleware);
+
   // Routes d'authentification
-  app.use('/api/auth', authRoutes);
+  api.use('/auth', authRoutes);
 
   // Routes pour les chasseurs
-  app.use('/api/hunters', hunterRoutes);
-  // Routes alias pour le proxy Vite (développement uniquement)
-  if (process.env.NODE_ENV === 'development') {
-    app.use('/hunters', hunterRoutes);
-  }
+  api.use('/hunters', hunterRoutes);
 
   // Routes pour les permis de chasse
-  app.use('/api/permits', permitRoutes);
-  // Routes alias pour le proxy Vite (développement uniquement)
-  if (process.env.NODE_ENV === 'development') {
-    app.use('/permits', permitRoutes);
-  }
+  api.use('/permits', permitRoutes);
 
   // Routes pour la messagerie
-  app.use('/api/messages', messageRoutes);
+  api.use('/messages', messageRoutes);
 
   // Routes pour la synchronisation offline (batch)
-  app.use('/api/sync', syncRoutes);
+  api.use('/sync', syncRoutes);
 
-  // Routes pour les alertes
-  app.use('/api/alerts', alertRoutes);
+  // Routes pour les alertes et notifications push
+  api.use('/alerts', alertRoutes);
+  api.use('/push', pushRoutes);
 
   // Routes pour les taxes
-  app.use('/api/taxes', taxesRoutes);
+  api.use('/taxes', taxesRoutes);
 
   // Routes pour les espèces
-  app.use('/api/species', speciesRoutes);
+  api.use('/species', speciesRoutes);
 
   // Routes pour les domaines utilisateurs (multi-domain auth)
-  app.use('/api/user-domains', userDomainsRoutes);
-
-  app.use('/api/domaines', domainesRoutes);
+  api.use('/user-domains', userDomainsRoutes);
+  api.use('/domaines', domainesRoutes);
 
   // Routes pour les affectations (moteur de droits des agents)
-  app.use('/api/affectations', affectationsRoutes);
+  api.use('/affectations', affectationsRoutes);
 
   // Routes pour les agents (registre)
-  app.use('/api/agents', agentsRoutes);
+  api.use('/agents', agentsRoutes);
 
-  // Routes pour les rôles métier (référentiel)
-  app.use('/api/roles-metier', rolesMetierRoutes);
-  app.use('/api/agent-grades', agentGradesRoutes);
-  app.use('/api/territorial-kpi', territorialKpiRoutes);
+  // Routes pour les rôles métier, grades et pilotage KPI
+  api.use('/roles-metier', rolesMetierRoutes);
+  api.use('/agent-grades', agentGradesRoutes);
+  api.use('/territorial-kpi', territorialKpiRoutes);
 
   // Routes pour les catégories de permis et leurs tarifs
-  app.use('/api/permit-categories', permitCategoriesRoutes);
+  api.use('/permit-categories', permitCategoriesRoutes);
 
-  // Routes pour les rapports d'abattage (déclarations d'espèces)
-  app.use('/api/hunting-reports', huntingReportsRoutes);
+  // Routes pour les rapports d'abattage, guides et activités de chasse
+  api.use('/hunting-reports', huntingReportsRoutes);
+  api.use('/guides', guideRoutes);
+  api.use('/guide-hunter-associations', guideHunterAssociationsRoutes);
+  api.use('/declaration-especes', declarationEspecesRoutes);
+  api.use('/hunting-activities', huntingActivitiesRoutes);
 
-  // Routes pour les guides de chasse
-  app.use('/api/guides', guideRoutes);
+  // Routes pour la gestion des utilisateurs et paramètres
+  api.use('/users', userRoutes);
+  api.use('/settings', settingRoutes);
 
-  // Routes pour les associations guide-chasseur
-  app.use('/api/guide-hunter-associations', guideHunterAssociationsRoutes);
+  // Routes pour l'historique et les statistiques
+  api.use('/history', historyRoutes);
+  api.use('/stats', statsRoutes);
 
-  // Routes pour les déclarations d'espèces
-  app.use('/api/declaration-especes', declarationEspecesRoutes);
+  // Routes pour les demandes et validation de permis
+  api.use('/permit-requests', permitRequestsRoutes);
+  api.use('/hunting-permits', permitRequestsRoutes);
+  api.use('/permit-validation', permitValidationRoutes);
 
-  // Routes pour les activités de chasse (unifiées)
-  app.use('/api/hunting-activities', huntingActivitiesRoutes);
+  // Routes pour les pièces jointes et documents chasseurs
+  api.use('/', hunterAttachmentsRoutes);
+  api.use('/', hunterDocumentsRoutes);
 
-  // Routes pour la gestion des utilisateurs
-  app.use('/api/users', userRoutes);
+  // Routes pour les régions et départements
+  api.use('/', regionsRoutes);
 
-  // Routes pour les paramètres de l'application
-  app.use('/api/settings', settingRoutes);
-
-  // Routes pour l'historique des actions
-  app.use('/api/history', historyRoutes);
-
-  // Routes pour les statistiques
-  app.use('/api/stats', statsRoutes);
-  // Routes alias pour le proxy Vite (développement uniquement)
-  if (process.env.NODE_ENV === 'development') {
-    app.use('/stats', statsRoutes);
-  }
-
-  // Routes pour les demandes de permis
-  app.use('/api/permit-requests', permitRequestsRoutes);
-  app.use('/api/hunting-permits', permitRequestsRoutes);
-  if (process.env.NODE_ENV === 'development') {
-    app.use('/permit-requests', permitRequestsRoutes);
-    app.use('/hunting-permits', permitRequestsRoutes);
-  }
-
-  // Routes pour les pièces jointes par chasseur (1 ligne par chasseur)
-  app.use('/api', hunterAttachmentsRoutes);
-
-  // Routes pour les documents génériques (Autres permis)
-  app.use('/api', hunterDocumentsRoutes);
-
-  // Routes pour les régions et départements (maintenues sous /api)
-  app.use('/api', regionsRoutes);
-
-  // Routes d'administration (gestion profils chasseurs)
-  app.use('/api/admin', adminRoutes);
+  // Routes d'administration et localités de référence
+  api.use('/admin/localites', localitesRoutes);
+  api.use('/admin', adminRoutes);
 
   // Routes pour les armes (types, marques, calibres)
-  app.use('/api/weapons', weaponsRoutes);
+  api.use('/weapons', weaponsRoutes);
 
   // Routes spécifiques pour les agents régionaux
   const regionalRouter = Router();
   regionalRouter.get('/my-sector-agents', isAuthenticated, isAgent, getMySectorAgents);
-  app.use('/api/regional', regionalRouter);
+  api.use('/regional', regionalRouter);
 
-  // Routes pour les statuts (ex: statuts des régions)
-  // On crée un mini-routeur ici pour la propreté, mais on pourrait aussi l'externaliser
+  // Routes pour les statuts territoriaux
   const statusRouter = Router();
-  // READ
   statusRouter.get('/statuses/regions', isAuthenticated, getRegionStatuses);
   statusRouter.get('/statuses/regions-geojson', isAuthenticated, getRegionsGeoJSONFromDB);
   statusRouter.get('/statuses/departements', isAuthenticated, getDepartementStatuses);
   statusRouter.get('/statuses/communes', isAuthenticated, getCommuneStatuses);
   statusRouter.get('/statuses/arrondissements', isAuthenticated, getArrondissementStatuses);
-  // UPDATE
   statusRouter.put('/regions/statuses', isAuthenticated, putRegionStatus);
   statusRouter.put('/statuses/regions/:idOrName', isAuthenticated, putRegionStatusByParam);
   statusRouter.put('/statuses/departements/:id', isAuthenticated, putDepartementStatus);
   statusRouter.put('/statuses/communes/:id', isAuthenticated, putCommuneStatus);
   statusRouter.put('/statuses/arrondissements/:id', isAuthenticated, putArrondissementStatus);
-  app.use('/api', statusRouter);
+  api.use('/', statusRouter);
 
-  // Routes pour les zones protégées
-  app.use('/api/protected-zones', protectedZonesRoutes);
-
-  // Routes pour les zones (ZICs, amodiées, parc_visite, regulation)
-  app.use('/api/zones', zonesRoutes);
+  // Routes cartographiques / SIG et shapefile
+  api.use('/eco-zones', ecoZonesRoutes);
+  api.use('/protected-zones', protectedZonesRoutes);
+  api.use('/zones', zonesRoutes);
+  api.use('/shapefile', shapefileRoutes);
 
   // Routes pour les infractions, contrevenants, PV et fichiers associés
-  app.use('/api/infractions', infractionsRoutes);
+  api.use('/infractions', infractionsRoutes);
 
   // Routes pour le module Reboisement (Division REBOISEMENT)
-  app.use('/api/reboisement', reboisementRoutes);
+  api.use('/reboisement', reboisementRoutes);
 
-  // Routes pour les communications SuperAdmin (alertes + messages globaux)
-  app.use('/api/superadmin/comms', superadminCommsRoutes);
+  // Routes pour les communications SuperAdmin
+  api.use('/superadmin/comms', superadminCommsRoutes);
 
-  // Routes pour le système de thèmes (personnalisation UI)
-  app.use('/api/themes', themesRoutes);
+  // Routes pour le système de thèmes
+  api.use('/themes', themesRoutes);
 
-  // Gestion des erreurs 404 pour les routes non trouvées
-  app.use((req, res) => {
-    res.status(404).json({ message: "Route non trouvée" });
+  // 404 JSON pour toute route inconnue sous /api ou /api/v1
+  api.use((_req: Request, res: Response) => {
+    res.status(404).json({ message: 'Route non trouvée' });
   });
 
-  // Gestion des erreurs globales
-  app.use((err: any, req: any, res: any, next: any) => {
-    console.error("Erreur non gérée:", err);
-    res.status(500).json({
-      message: "Une erreur interne est survenue",
-      error: process.env.NODE_ENV === 'development' ? err.message : {}
-    });
-  });
+  return api;
+}
+
+export default function registerRoutes(app: Express): void {
+  const apiRouter = createApiRouter();
+
+  // Montage principal versionné (/api/v1)
+  app.use('/api/v1', (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-API-Version', 'v1');
+    next();
+  }, apiRouter);
+
+  // Montage rétrocompatible (/api) pour Web, Android (EF Alerte / SN Chasse) et iOS
+  app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-API-Version', 'legacy');
+    next();
+  }, apiRouter);
+
+  // Routes alias pour le proxy Vite (développement uniquement)
+  if (process.env.NODE_ENV === 'development') {
+    app.use('/hunters', hunterRoutes);
+    app.use('/permits', permitRoutes);
+    app.use('/stats', statsRoutes);
+    app.use('/permit-requests', permitRequestsRoutes);
+    app.use('/hunting-permits', permitRequestsRoutes);
+  }
 }
 
 

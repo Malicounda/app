@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { storage } from '../storage.js';
+import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 
 // NOTE: le middleware checkDomain('REBOISEMENT') sera appliqué au niveau des routes
 
@@ -221,7 +222,34 @@ export async function validateCNRReport(req: Request, res: Response) {
       return res.status(403).json({ message: 'Vous n\'avez pas la permission de valider ou invalider ce rapport' });
     }
 
-    const updated = await storage.updateReforestationReportStatus(id, status);
+    const versionCheck = extractExpectedVersion(req);
+    if (!versionCheck.ok) {
+      return res.status(400).json({ code: 'INVALID_EXPECTED_VERSION', message: versionCheck.message });
+    }
+
+    const updateResult = await (storage as any).updateReforestationReportStatusWithVersion(
+      id,
+      status,
+      versionCheck.expectedVersion
+    );
+
+    if (updateResult.status === 'not_found') {
+      return res.status(404).json({ message: 'Rapport non trouvé' });
+    }
+    if (updateResult.status === 'conflict') {
+      return sendVersionConflict(res, {
+        entity: 'reforestation_report',
+        id,
+        expectedVersion: versionCheck.expectedVersion!,
+        currentVersion: Number((updateResult.currentReport as any)?.version ?? 1),
+        serverRecord: updateResult.currentReport,
+      });
+    }
+
+    const updated = updateResult.report;
+    if ((updated as any)?.version !== undefined) {
+      res.setHeader('ETag', `"${(updated as any).version}"`);
+    }
 
     // Historique Reboisement
     try {

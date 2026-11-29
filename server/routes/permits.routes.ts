@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { hunters, huntingCampaigns, insertPermitSchema, permits, settings, taxes, users } from '../../shared/schema.js';
 import { db } from '../db.js';
 import { storage } from '../storage.js';
+import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
 
@@ -1539,18 +1540,38 @@ router.put('/:id', isAuthenticated, async (req, res) => {
       // Ne bloque pas en cas d'erreur de parsing
     }
 
-    // Exécuter la mise à jour
+    const versionCheck = extractExpectedVersion(req);
+    if (!versionCheck.ok) {
+      return res.status(400).json({ code: 'INVALID_EXPECTED_VERSION', message: versionCheck.message });
+    }
+
+    // Exécuter la mise à jour atomique avec verrouillage optimiste
+    const whereClause =
+      versionCheck.expectedVersion !== null
+        ? and(eq(permits.id, permitId), eq(permits.version, versionCheck.expectedVersion))
+        : eq(permits.id, permitId);
+
     const updatedPermit = await db.update(permits)
-      .set(updateData)
-      .where(eq(permits.id, permitId))
+      .set({ ...updateData, version: sql`${permits.version} + 1` } as any)
+      .where(whereClause)
       .returning();
 
     if (updatedPermit.length === 0) {
-      return res.status(404).json({ message: "Échec de la mise à jour du permis" });
+      const currentRows = await db.select().from(permits).where(eq(permits.id, permitId)).limit(1);
+      if (!currentRows || currentRows.length === 0) {
+        return res.status(404).json({ message: "Permis non trouvé" });
+      }
+      return sendVersionConflict(res, {
+        entity: 'permit',
+        id: permitId,
+        expectedVersion: versionCheck.expectedVersion!,
+        currentVersion: Number((currentRows[0] as any)?.version ?? 1),
+        serverRecord: currentRows[0],
+      });
     }
 
-    if (!updatedPermit) {
-      return res.status(404).json({ message: "Permis non trouvé" });
+    if ((updatedPermit[0] as any)?.version !== undefined) {
+      res.setHeader('ETag', `"${(updatedPermit[0] as any).version}"`);
     }
 
     // Ajouter une entrée d'historique
@@ -1644,11 +1665,39 @@ router.patch('/:id/suspend', isAuthenticated, async (req, res) => {
       }
     }
 
-    const newStatus = isReactivation ? 'active' : 'suspended';
+    const versionCheck = extractExpectedVersion(req);
+    if (!versionCheck.ok) {
+      return res.status(400).json({ code: 'INVALID_EXPECTED_VERSION', message: versionCheck.message });
+    }
 
-    await db.update(permits)
-      .set({ status: newStatus })
-      .where(eq(permits.id, permitId));
+    const newStatus = isReactivation ? 'active' : 'suspended';
+    const suspendWhereClause =
+      versionCheck.expectedVersion !== null
+        ? and(eq(permits.id, permitId), eq(permits.version, versionCheck.expectedVersion))
+        : eq(permits.id, permitId);
+
+    const updatedSuspendRows = await db.update(permits)
+      .set({ status: newStatus, version: sql`${permits.version} + 1` } as any)
+      .where(suspendWhereClause)
+      .returning();
+
+    if (updatedSuspendRows.length === 0) {
+      const latestRows = await db.select().from(permits).where(eq(permits.id, permitId)).limit(1);
+      if (!latestRows || latestRows.length === 0) {
+        return res.status(404).json({ message: "Permis non trouvé" });
+      }
+      return sendVersionConflict(res, {
+        entity: 'permit',
+        id: permitId,
+        expectedVersion: versionCheck.expectedVersion!,
+        currentVersion: Number((latestRows[0] as any)?.version ?? 1),
+        serverRecord: latestRows[0],
+      });
+    }
+
+    if ((updatedSuspendRows[0] as any)?.version !== undefined) {
+      res.setHeader('ETag', `"${(updatedSuspendRows[0] as any).version}"`);
+    }
 
     // Si suspension: dissocier automatiquement toute association guide-chasseur active pour ce chasseur
     if (newStatus === 'suspended') {

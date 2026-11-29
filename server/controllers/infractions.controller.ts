@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { pg as pgdb } from '../db.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
+import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 
 const storage = multer.memoryStorage();
 export const upload = multer({ storage });
@@ -2080,10 +2081,16 @@ export const updateInfraction = async (req: Request, res: Response) => {
       }
     }
 
+    const versionCheck = extractExpectedVersion(req);
+    if (!versionCheck.ok) {
+      return res.status(400).json({ code: 'INVALID_EXPECTED_VERSION', message: versionCheck.message });
+    }
+
     let query = `UPDATE infractions
                  SET code_infraction_id = $1, code_item_id = $2, date_infraction = $3, agent_id = $4,
                     montant_chiffre = $5, numero_quittance = $6, observations = $7,
                     nature = $8, article_code = $9,
+                    version = version + 1,
                     updated_at = CURRENT_TIMESTAMP`;
     const params: any[] = [safeCodeInfractionId, safeCodeItemId, date_infraction, safeAgentId,
                            safeMontantChiffre, safeNumeroQuittance, safeObservations,
@@ -2101,13 +2108,32 @@ export const updateInfraction = async (req: Request, res: Response) => {
       paramIndex++;
     }
 
-    query += ` WHERE id = $${paramIndex} RETURNING *`;
-    params.push(id);
+    if (versionCheck.expectedVersion !== null) {
+      query += ` WHERE id = $${paramIndex} AND version = $${paramIndex + 1} RETURNING *`;
+      params.push(id, versionCheck.expectedVersion);
+    } else {
+      query += ` WHERE id = $${paramIndex} RETURNING *`;
+      params.push(id);
+    }
 
     const result = await db.query(query, params);
 
     if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Infraction non trouvée' });
+      const currentRes = await db.query('SELECT * FROM infractions WHERE id = $1 LIMIT 1', [id]);
+      if (currentRes.rows.length === 0) {
+        return res.status(404).json({ error: 'Infraction non trouvée' });
+      }
+      return sendVersionConflict(res, {
+        entity: 'infraction',
+        id,
+        expectedVersion: versionCheck.expectedVersion!,
+        currentVersion: Number(currentRes.rows[0]?.version ?? 1),
+        serverRecord: currentRes.rows[0],
+      });
+    }
+
+    if (result.rows[0]?.version !== undefined) {
+      res.setHeader('ETag', `"${result.rows[0].version}"`);
     }
 
     res.json(result.rows[0]);
