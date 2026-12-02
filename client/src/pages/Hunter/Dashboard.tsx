@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
-import { apiRequest } from '@/lib/api';
+import { apiRequest, apiRequestBlob } from '@/lib/api';
 import { getApiBaseUrl, getAppLogo } from '@/utils/environment';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
@@ -360,10 +360,16 @@ const formatDate = (dateString: string): string => {
 
 const getDocumentViewUrl = (doc: HunterDocument): string => {
   const baseUrl = getApiBaseUrl();
-  if (doc.id.startsWith('other_')) {
-    return `${baseUrl}/hunter-documents/${doc.hunterId}/${doc.documentType}?inline=1`;
+  const path = doc.id.startsWith('other_')
+    ? `${baseUrl}/hunter-documents/${doc.hunterId}/${doc.documentType}?inline=1`
+    : `${baseUrl}/attachments/${doc.hunterId}/${doc.documentType}?inline=1`;
+  let token: string | null = null;
+  try {
+    token = localStorage.getItem('token') || sessionStorage.getItem('token');
+  } catch {
+    token = null;
   }
-  return `${baseUrl}/attachments/${doc.hunterId}/${doc.documentType}?inline=1`;
+  return token ? `${path}&token=${encodeURIComponent(token)}` : path;
 };
 
 export default function HunterDashboard() {
@@ -380,20 +386,33 @@ export default function HunterDashboard() {
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
 
   const handleFileUpload = async (file: File, meta?: { expiryDate?: string; type?: string }) => {
-    if (!user?.hunterId || !meta?.type) return;
-    
+    const docType = meta?.type || selectedDocument?.documentType;
+    if (!user?.hunterId || !docType) {
+      throw new Error('Veuillez sélectionner le type de document.');
+    }
+
     try {
       const formData = new FormData();
       formData.append('file', file);
-      formData.append('documentType', meta.type);
-      if (meta.expiryDate) formData.append('expiryDate', meta.expiryDate);
-      
+      formData.append('documentType', docType);
+      if (meta?.expiryDate) formData.append('expiryDate', meta.expiryDate);
+
       const res = await apiRequest<any>('POST', `/api/attachments/${user.hunterId}`, formData);
-      // We don't check res.ok if the API wrapper throws on error or returns data directly.
-      // Usually apiRequest from '@/lib/api' throws on non-ok status if used correctly, or we check if there's an error.
+      if (!res.ok) {
+        const msg =
+          res.error ||
+          (res.data as any)?.error ||
+          (res.data as any)?.message ||
+          'Impossible de téléverser le document';
+        throw new Error(msg);
+      }
+
       await queryClient.invalidateQueries({ queryKey: ['hunter-documents'] });
       await queryClient.invalidateQueries({ queryKey: ['hunter-dossier-status'] });
-      
+      if (docType === 'hunterPhoto') {
+        window.dispatchEvent(new CustomEvent('hunter:photo-updated'));
+      }
+
       toast({ title: 'Succès', description: 'Le document a été téléversé avec succès' });
       setIsUploadDialogOpen(false);
     } catch (error: any) {
@@ -403,6 +422,7 @@ export default function HunterDashboard() {
         description: error?.message || 'Impossible de téléverser le document',
         variant: 'destructive',
       });
+      throw error;
     }
   };
 
@@ -668,18 +688,9 @@ export default function HunterDashboard() {
 
         // Charger la photo du chasseur
         try {
-          const baseUrl = getApiBaseUrl();
-          const photoUrl = `${baseUrl}/attachments/${permit.hunterId}/hunterPhoto?inline=1`;
-
-          const photoResponse = await fetch(photoUrl, {
-            headers: {
-              'Authorization': `Bearer ${localStorage.getItem('token')}`
-            }
-          });
-          if (photoResponse.ok) {
-            const blob = await photoResponse.blob();
-            const photoUrl = URL.createObjectURL(blob);
-            setHunterPhotoUrl(photoUrl);
+          const photoRes = await apiRequestBlob(`/attachments/${permit.hunterId}/hunterPhoto?inline=1`, 'GET');
+          if (photoRes.ok && photoRes.blob) {
+            setHunterPhotoUrl(URL.createObjectURL(photoRes.blob));
           } else {
             // Photo non disponible, utiliser l'icône par défaut
             setHunterPhotoUrl(null);
@@ -818,83 +829,28 @@ export default function HunterDashboard() {
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50">
       <AgentTopHeader />
       
-      <div className="flex-1 space-y-4 overflow-y-auto overflow-x-hidden no-scrollbar overscroll-contain px-4 pb-36 pt-4">
+      <div className={activeTab === 'home'
+        ? "flex-1 overflow-hidden flex flex-col justify-between px-4 pb-20 pt-2"
+        : "flex-1 space-y-4 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain px-4 pb-28 pt-4"
+      }>
         
         {activeTab === 'home' && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex flex-col justify-center gap-2.5 my-auto">
             {/* Logo and Title */}
-            <div className="flex flex-col items-center gap-3 pb-2 pt-2">
+            <div className="flex flex-col items-center gap-1 pb-0.5 pt-0.5">
               <img
                 src="/assets/logoprojets/Sans fond_Scodi/android-chrome-512x512.png"
                 alt="ScoDi"
-                className="h-16 object-contain"
+                className="h-12 sm:h-14 object-contain"
               />
               <p className="max-w-xs text-center text-[11px] font-bold leading-tight text-gray-700">
                 Système de Contrôle et de Digitalisation
               </p>
             </div>
 
-            {/* Bandeau statut de validation du dossier */}
-            {isProfileComplete && (
-              <div className="mx-auto w-full max-w-md">
-                {dossierStatus?.campaignOpen === false ? (
-                  <div className="rounded-xl border border-slate-200 bg-slate-100 px-3 py-2.5 text-xs text-slate-700 flex items-start gap-2">
-                    <Lock className="h-4 w-4 text-slate-500 shrink-0 mt-0.5" />
-                    <span>
-                      Campagne de chasse clôturée — Les demandes de permis reprendront à l&apos;ouverture de la prochaine campagne (une nouvelle validation de votre dossier sera requise).
-                    </span>
-                  </div>
-                ) : dossierStatus?.status === 'rejected' ? (
-                  <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-900 space-y-1">
-                    <div className="font-bold flex items-center gap-1.5">
-                      <AlertTriangle className="h-4 w-4 text-red-600 shrink-0" />
-                      Pièce(s) invalidée(s) — Correction requise
-                    </div>
-                    {dossierStatus.invalidatedDocs?.length > 0 && (
-                      <p className="text-[11px]">
-                        <strong>Pièces concernées :</strong>{' '}
-                        {dossierStatus.invalidatedDocs.map((c) => getDocumentLabel(c)).join(', ')}
-                      </p>
-                    )}
-                    {dossierStatus.reason && (
-                      <p className="text-[11px]">
-                        <strong>Motif :</strong> {dossierStatus.reason}
-                      </p>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('documents');
-                        setLocation('/hunter/documents');
-                      }}
-                      className="mt-1 inline-flex items-center text-[11px] font-semibold text-red-700 underline"
-                    >
-                      Corriger mes documents
-                    </button>
-                  </div>
-                ) : dossierStatus?.status === 'validated' ? (
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 flex items-center gap-2">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                    <span>Dossier validé — Vous pouvez effectuer votre demande de permis.</span>
-                  </div>
-                ) : (
-                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 flex items-start gap-2">
-                    <Clock className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-                    <span>
-                      {dossierStatus?.expiredForNewCampaign
-                        ? "Nouvelle campagne de chasse — Une nouvelle validation de votre dossier est requise avant toute demande de permis."
-                        : documentsArr.length === 0
-                        ? "Déposez vos pièces dans « Documents » pour qu'elles soient vérifiées par l'administration avant toute demande de permis."
-                        : "Vos documents sont en attente de vérification. La demande de permis sera débloquée dès validation de votre dossier."}
-                    </span>
-                  </div>
-                )}
-              </div>
-            )}
-
             {/* Action Cards Grid */}
-            <div className="relative z-10 mx-auto w-full max-w-md pt-2">
-              <div className="grid grid-cols-2 gap-3 sm:gap-4">
+            <div className="relative z-10 mx-auto w-full max-w-md pt-0.5">
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5">
                 {(() => {
                   const isCampaignOpen = dossierStatus?.campaignOpen !== false;
                   const isDossierValidated = dossierStatus?.status === 'validated';
@@ -930,17 +886,17 @@ export default function HunterDashboard() {
                             });
                           }
                         }}
-                        className={`group relative flex flex-col items-center gap-2.5 rounded-2xl border p-4 text-center transition-all duration-200 
+                        className={`group relative flex flex-col items-center gap-2 rounded-2xl border p-3 sm:p-4 text-center transition-all duration-200 
                           ${canAccessDemande 
                             ? 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-green-50 hover:shadow-md hover:shadow-emerald-500/10 hover:border-emerald-200 active:bg-emerald-100 cursor-pointer' 
-                            : 'border-slate-200 bg-slate-100 opacity-65 cursor-not-allowed grayscale'}`}
+                            : 'border-slate-200 bg-slate-100 opacity-80 cursor-not-allowed'}`}
                       >
                         {!canAccessDemande && (
-                          <span className="absolute top-2.5 right-2.5 h-5 w-5 rounded-full bg-slate-200/90 text-slate-600 flex items-center justify-center" title="Verrouillé">
+                          <span className="absolute top-2 right-2 h-5 w-5 rounded-full bg-slate-200/90 text-slate-600 flex items-center justify-center" title="Verrouillé">
                             <Lock className="h-3 w-3" />
                           </span>
                         )}
-                        <div className={`h-12 w-12 rounded-2xl flex items-center justify-center shadow-lg transition-shadow
+                        <div className={`h-11 w-11 sm:h-12 sm:w-12 rounded-2xl flex items-center justify-center shadow-lg transition-shadow
                           ${canAccessDemande
                             ? 'bg-gradient-to-br from-emerald-400 to-green-600 shadow-emerald-500/25 group-hover:shadow-emerald-500/40'
                             : 'bg-slate-400 shadow-slate-500/20'}`}
@@ -950,6 +906,27 @@ export default function HunterDashboard() {
                         <div>
                           <span className="block text-xs font-bold text-slate-800 leading-tight">Demande</span>
                           <span className="block text-[10px] font-medium text-slate-500 mt-0.5">de permis</span>
+                          {!canAccessDemande && (
+                            <span className={`mt-1 inline-block rounded-full px-1.5 py-0.5 text-[9px] font-semibold leading-tight ${
+                              dossierStatus?.status === 'rejected'
+                                ? 'bg-red-100 text-red-700'
+                                : !isCampaignOpen || !isProfileComplete
+                                  ? 'bg-slate-200 text-slate-700'
+                                  : 'bg-amber-100 text-amber-800'
+                            }`}>
+                              {!isProfileComplete
+                                ? 'Profil à compléter'
+                                : !isCampaignOpen
+                                  ? 'Campagne clôturée'
+                                  : dossierStatus?.status === 'rejected'
+                                    ? 'Pièces à corriger'
+                                    : dossierStatus?.expiredForNewCampaign
+                                      ? 'Validation requise'
+                                      : documentsArr.length === 0
+                                        ? 'Déposez vos pièces'
+                                        : 'En attente de validation'}
+                            </span>
+                          )}
                         </div>
                       </motion.button>
 
@@ -1649,12 +1626,12 @@ export default function HunterDashboard() {
       
       {/* Footer Blasons only visible on home */}
       {activeTab === 'home' && (
-        <div className="mt-6 flex items-center justify-center gap-6 pb-6 pt-4 border-t border-slate-200">
-          <img src="/icon-blason.svg" alt="Blason" className="h-16 object-contain opacity-70" />
+        <div className="mt-2 flex items-center justify-center gap-6 pb-1 pt-2 border-t border-slate-200 shrink-0">
+          <img src="/icon-blason.svg" alt="Blason" className="h-12 sm:h-14 object-contain opacity-70" />
           <img
             src={getAppLogo()}
             alt="Eaux et Forets"
-            className="h-16 object-contain mix-blend-multiply opacity-70"
+            className="h-12 sm:h-14 object-contain mix-blend-multiply opacity-70"
           />
         </div>
       )}

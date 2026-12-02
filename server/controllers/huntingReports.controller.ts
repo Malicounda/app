@@ -3,6 +3,8 @@ import { db } from '../db.js';
 import { sql } from 'drizzle-orm';
 import crypto from 'crypto';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
+import { decodeStoredBinary } from '../lib/binaryData.js';
+import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
 
 // Fonction pour vérifier si la quantité demandée ne dépasse pas les taxes restantes
 async function verifyTaxAvailability(
@@ -162,13 +164,13 @@ export const createHuntingReport = async (req: Request, res: Response) => {
 
     // Optional photo from Multer (upload.single('photo'))
     const file = (req as any).file as Express.Multer.File | undefined;
-    let photo_data: Buffer | null = null;
+    let photo_data: string | null = null;
     let photo_mime: string | null = null;
     let photo_name: string | null = null;
     let photo_checksum: string | null = null;
 
     if (file && file.buffer) {
-      photo_data = file.buffer;
+      photo_data = file.buffer.toString('base64');
       photo_mime = file.mimetype || null;
       photo_name = file.originalname || null;
       try {
@@ -186,9 +188,20 @@ export const createHuntingReport = async (req: Request, res: Response) => {
     console.log('🔍 Vérification guideId:', { guideId, truthyCheck: !!guideId, condition: guideId ? 'GUIDE' : 'CHASSEUR' });
     
     if (guideId) {
+      // Résoudre l'ID canonique dans hunting_guides (accepte hunting_guides.id ou users.id)
+      let resolvedGuideId = guideId;
+      try {
+        const gRows: any[] = await db.execute(sql`
+          SELECT id FROM hunting_guides WHERE id = ${guideId} OR user_id = ${guideId} LIMIT 1
+        ` as any);
+        if (gRows?.[0]?.id) {
+          resolvedGuideId = Number(gRows[0].id);
+        }
+      } catch {}
+
       // Cas GUIDE: guideId est fourni (cas d'un guide qui déclare pour un chasseur)
       finalHunterId = hunterId || null;
-      finalGuideId = guideId;
+      finalGuideId = resolvedGuideId;
       
       // Vérifier l'association active guide ↔ chasseur
       const associationRows: any[] = await db.execute(sql`
@@ -378,9 +391,22 @@ export const getHuntingReports = async (req: Request, res: Response) => {
     // Build WHERE conditions based on permissions (robuste)
     let whereSql: any = null;
     try {
-      if (isAdmin && scope === 'all') {
-        // National: pas de filtre user
+      const pilotage =
+        (req as any).territorialPilotage ||
+        (await resolveUserTerritorialPilotage(Number(authUser?.id)));
+      const pilotageLevel = pilotage?.level || null;
+
+      if ((isAdmin && scope === 'all') || pilotageLevel === 'national') {
+        // National (admin scope=all ou cadre Pilotage national): pas de filtre géographique
         whereSql = sql`TRUE`;
+      } else if (pilotageLevel === 'regional' && pilotage?.region) {
+        whereSql = sql`(COALESCE(de.region, '') ILIKE '%' || ${pilotage.region.toLowerCase()} || '%')` as any;
+      } else if (pilotageLevel === 'departemental' && pilotage?.departement) {
+        whereSql = sql`(COALESCE(de.departement, '') ILIKE '%' || ${pilotage.departement.toLowerCase()} || '%')` as any;
+      } else if (pilotageLevel === 'arrondissement' && (pilotage?.arrondissement || pilotage?.departement)) {
+        whereSql = pilotage.arrondissement
+          ? (sql`(COALESCE(de.arrondissement, '') ILIKE '%' || ${pilotage.arrondissement.toLowerCase()} || '%')` as any)
+          : (sql`(COALESCE(de.departement, '') ILIKE '%' || ${String(pilotage.departement).toLowerCase()} || '%')` as any);
       } else if (isRegional || isSector || isAgentGeneric) {
         // Récupérer la zone de l'agent
         const agentRows: any[] = await db.execute(sql`
@@ -508,10 +534,14 @@ export const getHuntingReportPhoto = async (req: Request, res: Response) => {
     const row = Array.isArray(rows) ? rows[0] : (rows as any)[0];
     if (!row || !row.photo_data) return res.status(404).json({ error: 'Photo non trouvée' });
 
+    const binary = decodeStoredBinary(row.photo_data);
+    if (!binary) return res.status(404).json({ error: 'Photo non trouvée' });
+
     const mime = row.photo_mime || 'application/octet-stream';
     res.setHeader('Content-Type', mime);
+    res.setHeader('Content-Length', String(binary.length));
     if (row.photo_name) res.setHeader('Content-Disposition', `inline; filename="${row.photo_name}"`);
-    return res.end(row.photo_data);
+    return res.end(binary);
   } catch (error) {
     console.error('Error fetching hunting report photo:', error);
     return res.status(500).json({ error: 'Failed to fetch photo' });

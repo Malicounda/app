@@ -15,6 +15,12 @@ import {
 import { resolveApiUrl } from "@/utils/environment";
 import { getLoginRoute, resolveLogoutRedirectRoute } from "@/utils/getLoginRoute";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
+import {
+  clearOpaqueRouteMap,
+  hydrateOpaqueRouteMapFromPreferences,
+  setOpaqueRouteMap,
+} from "@/lib/opaqueRouter";
+import type { SessionRouteMap } from "@shared/opaqueRoutes";
 
 /* =========================
    USER TYPE (FIX BUILD ERROR)
@@ -158,6 +164,9 @@ async function saveSession(u: User) {
 
 async function clearSession() {
   try {
+    localStorage.removeItem("scodi_session_lock_state");
+    localStorage.removeItem("scodi_last_activity_at");
+    await clearOpaqueRouteMap();
     await clearAllPreferences([
       SESSION_KEY,
       "token",
@@ -191,12 +200,15 @@ export function AuthProvider({
   /* ========================= */
   const refreshUser = async () => {
     try {
-      const response = await apiRequest<User>({
+      const response = await apiRequest<User & { routeMap?: SessionRouteMap }>({
         url: "/api/auth/me",
         method: "GET",
       });
 
       if (response && response.id && response.role) {
+        if (response.routeMap) {
+          await setOpaqueRouteMap(response.id, response.routeMap);
+        }
         // Ne jamais écraser un SuperAdmin en admin classique sur une réponse partielle/transitoire
         setUser((prev) => {
           const merged: User =
@@ -228,7 +240,7 @@ export function AuthProvider({
 
     try {
       if (import.meta.env.DEV) console.log(`[AuthContext] Envoi POST /api/auth/login, identifier=${identifier}, domain=${localStorage.getItem("domain")}`);
-      const response = await apiRequest<{ user: User; token: string }>({
+      const response = await apiRequest<{ user: User; token: string; routeMap?: SessionRouteMap }>({
         url: "/api/auth/login",
         method: "POST",
         data: {
@@ -248,15 +260,33 @@ export function AuthProvider({
       const isChasseApk = typeof navigator !== 'undefined' && navigator.userAgent.includes('ChasseAPK');
       const isAlerteApk = typeof navigator !== 'undefined' && navigator.userAgent.includes('AlerteAPK');
 
+      const normalizedClientRole = String(response.user.role || '').toLowerCase().replace(/_/g, '-');
+
       if (isChasseApk) {
-        if (response.user.role !== 'hunter' && response.user.role !== 'hunting-guide') {
+        if (normalizedClientRole !== 'hunter' && normalizedClientRole !== 'hunting-guide') {
+          fetch(resolveApiUrl("/api/auth/logout"), {
+            method: "POST",
+            credentials: "include",
+            headers: response.token ? { Authorization: `Bearer ${response.token}` } : undefined,
+          }).catch(() => {});
+          window.dispatchEvent(new CustomEvent('apiRefusal', {
+            detail: { status: 403, message: 'Connexion impossible', url: '/api/auth/login', method: 'POST' },
+          }));
           throw new Error("Connexion impossible");
         }
       }
 
       if (isAlerteApk) {
         const allowedRoles = ['agent', 'sub-agent', 'brigade', 'triage', 'poste-control', 'sous-secteur'];
-        if (!allowedRoles.includes(response.user.role) || response.user.isSuperAdmin) {
+        if (!allowedRoles.includes(normalizedClientRole) || response.user.isSuperAdmin) {
+          fetch(resolveApiUrl("/api/auth/logout"), {
+            method: "POST",
+            credentials: "include",
+            headers: response.token ? { Authorization: `Bearer ${response.token}` } : undefined,
+          }).catch(() => {});
+          window.dispatchEvent(new CustomEvent('apiRefusal', {
+            detail: { status: 403, message: 'Connexion impossible', url: '/api/auth/login', method: 'POST' },
+          }));
           throw new Error("Connexion impossible");
         }
       }
@@ -265,6 +295,15 @@ export function AuthProvider({
         localStorage.setItem("token", response.token);
         await setPreference("token", response.token);
       }
+
+      if (response.routeMap && response.user?.id) {
+        await setOpaqueRouteMap(response.user.id, response.routeMap);
+      }
+
+      try {
+        localStorage.removeItem("scodi_session_lock_state");
+        localStorage.setItem("scodi_last_activity_at", String(Date.now()));
+      } catch {}
 
       setUser(response.user);
       setIsAuthenticated(true);
@@ -366,6 +405,7 @@ export function AuthProvider({
         const token = await getPreference("token");
         
         if (token) {
+          await hydrateOpaqueRouteMapFromPreferences();
           // Optimistic initialization from local session
           try {
             const savedSessionStr = await getPreference(SESSION_KEY);
@@ -397,12 +437,28 @@ export function AuthProvider({
   React.useEffect(() => {
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const handleSessionExpired = () => {
+    const handleSessionExpired = (event?: Event) => {
       // Ne pas traiter si déjà en cours de déconnexion
       if (isLoggingOutRef.current) return;
 
       // Ne pas traiter si l'utilisateur n'est pas connecté (ex: login en cours)
       if (!user) return;
+
+      const detail = (event as CustomEvent<{ code?: string; message?: string }> | undefined)?.detail;
+      const reasonCode = detail?.code;
+      const expiredTitle =
+        reasonCode === 'SESSION_REPLACED'
+          ? 'Connexion sur un autre appareil'
+          : reasonCode === 'SESSION_REVOKED'
+          ? 'Session révoquée'
+          : 'Session expirée';
+      const expiredMessage =
+        detail?.message ||
+        (reasonCode === 'SESSION_REPLACED'
+          ? "Vous avez été déconnecté car votre compte vient d'être ouvert sur un autre appareil ou navigateur."
+          : reasonCode === 'SESSION_REVOKED'
+          ? 'Votre session a été fermée ou révoquée. Veuillez vous reconnecter.'
+          : 'Votre session a expiré. Veuillez vous reconnecter.');
 
       // Ignorer les routes publiques (login, register, etc.)
       try {
@@ -421,16 +477,17 @@ export function AuthProvider({
 
           const targetRoute = await resolveLogoutRedirectRoute().catch(() => getLoginRoute());
 
-          // Nettoyer le token et la session
+          // Nettoyer le token et la session (sans toucher à la file d'attente hors-ligne pendingSync)
           try {
             localStorage.removeItem("token");
           } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
           await clearSession();
           await afterLogoutClearAll();
 
-          // Stocker un message pour l'afficher sur la page de login
+          // Stocker un titre et un message explicites pour les afficher sur la page de login
           try {
-            localStorage.setItem("sessionExpiredMessage", "Votre session a expiré. Veuillez vous reconnecter.");
+            localStorage.setItem("sessionExpiredTitle", expiredTitle);
+            localStorage.setItem("sessionExpiredMessage", expiredMessage);
           } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
 
           // Rediriger vers la page de login appropriée avant de réinitialiser l'état React

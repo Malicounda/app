@@ -1,5 +1,5 @@
 import { and, eq } from 'drizzle-orm';
-import { affectations, agentGrades, domaines, userDomains, users } from '../../shared/schema.js';
+import { affectations, agentGrades, agents, domaines, userDomains, users } from '../../shared/schema.js';
 
 export type NiveauHierarchique = 'NATIONAL' | 'REGIONAL' | 'SECTEUR';
 
@@ -456,4 +456,141 @@ export async function syncAgentChangesToAffectations(
       dateAffectation: new Date(),
     } as any);
   }
+}
+
+/**
+ * Résout les domaines actifs d'un utilisateur depuis `user_domains` ET `affectations`.
+ */
+export async function resolveUserActiveDomains(
+  txOrDb: any,
+  userId: number
+): Promise<Array<{ domaineId: number | null; domain: string }>> {
+  const byDomain = new Map<string, { domaineId: number | null; domain: string }>();
+
+  const udRows = await txOrDb
+    .select({
+      domaineId: userDomains.domaineId,
+      domain: userDomains.domain,
+      role: userDomains.role,
+    })
+    .from(userDomains)
+    .where(and(eq(userDomains.userId as any, userId as any), eq(userDomains.active as any, true as any)));
+
+  for (const row of udRows as any[]) {
+    const rLow = String(row?.role || '').toLowerCase();
+    if (['hunter', 'hunting-guide'].includes(rLow)) continue;
+    const domName = String(row?.domain || '').trim().toUpperCase();
+    if (!domName) continue;
+    byDomain.set(domName, {
+      domaineId: row?.domaineId ? Number(row.domaineId) : null,
+      domain: domName,
+    });
+  }
+
+  const affRows = await txOrDb
+    .select({
+      domaineId: affectations.domaineId,
+      domain: domaines.nomDomaine,
+    })
+    .from(affectations)
+    .innerJoin(agents, eq(affectations.agentId as any, agents.idAgent as any))
+    .innerJoin(domaines, eq(affectations.domaineId as any, domaines.id as any))
+    .where(and(eq(agents.userId as any, userId as any), eq(affectations.active as any, true as any)));
+
+  for (const row of affRows as any[]) {
+    const domName = String(row?.domain || '').trim().toUpperCase();
+    if (!domName) continue;
+    if (!byDomain.has(domName)) {
+      byDomain.set(domName, {
+        domaineId: row?.domaineId ? Number(row.domaineId) : null,
+        domain: domName,
+      });
+    }
+  }
+
+  return Array.from(byDomain.values());
+}
+
+/**
+ * Synchronise un accès `user_domains` vers `affectations` lorsqu'un profil agent existe.
+ */
+export async function syncUserDomainToAffectation(
+  txOrDb: any,
+  opts: {
+    userId: number;
+    domaineId?: number | null;
+    domainName?: string | null;
+    active: boolean;
+    roleMetierId?: number | null;
+  }
+): Promise<void> {
+  const [agentRow] = await txOrDb
+    .select({ idAgent: agents.idAgent, roleMetierId: agents.roleMetierId })
+    .from(agents)
+    .where(eq(agents.userId as any, opts.userId as any))
+    .limit(1);
+
+  if (!agentRow?.idAgent) return;
+
+  let domaineId = opts.domaineId ? Number(opts.domaineId) : null;
+  if (!domaineId && opts.domainName) {
+    const normalized = String(opts.domainName).trim().toUpperCase();
+    if (normalized) {
+      const [dom] = await txOrDb
+        .select({ id: domaines.id })
+        .from(domaines)
+        .where(eq(domaines.nomDomaine as any, normalized as any))
+        .limit(1);
+      if (dom?.id) domaineId = Number(dom.id);
+    }
+  }
+  if (!domaineId) return;
+
+  const [userRow] = await txOrDb
+    .select({ region: users.region, departement: users.departement, role: users.role })
+    .from(users)
+    .where(eq(users.id as any, opts.userId as any))
+    .limit(1);
+
+  const inferred = inferLevelAndZoneFromAgent({
+    region: userRow?.region,
+    departement: userRow?.departement,
+    userRole: userRow?.role,
+  }) || { niveauHierarchique: 'NATIONAL' as NiveauHierarchique, codeZone: 'NATIONAL' };
+
+  const existingAll = await txOrDb
+    .select()
+    .from(affectations)
+    .where(eq(affectations.agentId as any, Number(agentRow.idAgent) as any));
+
+  const existingPair = (existingAll as any[]).find((a) => Number(a.domaineId) === domaineId);
+  if (existingPair) {
+    await txOrDb
+      .update(affectations)
+      .set({
+        active: Boolean(opts.active) as any,
+        ...(opts.active ? { codeZone: inferred.codeZone } : {}),
+        ...(opts.roleMetierId !== undefined ? { roleMetierId: opts.roleMetierId } : {}),
+      } as any)
+      .where(eq(affectations.id as any, Number(existingPair.id) as any));
+    return;
+  }
+
+  if (!opts.active) return;
+
+  // Respecter le trigger trg_check_rang_unique si d'autres affectations existent déjà sur cet agent
+  const targetNiveau: NiveauHierarchique =
+    existingAll.length > 0 && existingAll[0]?.niveauHierarchique
+      ? (existingAll[0].niveauHierarchique as NiveauHierarchique)
+      : inferred.niveauHierarchique;
+
+  await txOrDb.insert(affectations).values({
+    agentId: Number(agentRow.idAgent),
+    domaineId,
+    niveauHierarchique: targetNiveau as any,
+    roleMetierId: opts.roleMetierId ?? agentRow.roleMetierId ?? null,
+    codeZone: inferred.codeZone,
+    active: true,
+    dateAffectation: new Date(),
+  } as any);
 }

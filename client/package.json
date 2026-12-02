@@ -8,8 +8,8 @@
   "main": "index.html",
   "scripts": {
     "dev": "vite",
-    "build": "cross-env NODE_OPTIONS=--max-old-space-size=4096 tsc && vite build --config vite.simple.config.ts && node ../scripts/generate-ota-dist.mjs",
-    "build:pages": "vite build --config vite.simple.config.ts && node ../scripts/generate-ota-dist.mjs",
+    "build": "cross-env NODE_OPTIONS=--max-old-space-size=4096 tsc && vite build --config vite.simple.config.ts && node ../scripts/prerender-seo.mjs && node ../scripts/generate-ota-dist.mjs",
+    "build:pages": "vite build --config vite.simple.config.ts && node ../scripts/prerender-seo.mjs && node ../scripts/generate-ota-dist.mjs",
     "preview": "vite preview",
     "type-check": "cross-env NODE_OPTIONS=--max-old-space-size=4096 tsc --noEmit",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",

@@ -59,6 +59,8 @@ export default function HuntingDeclarationsPage() {
   const [expandedImage, setExpandedImage] = useState<string | null>(null);
   const [rejectingDeclarationId, setRejectingDeclarationId] = useState<number | null>(null);
   const [rejectReason, setRejectReason] = useState("");
+  const [pendingActionById, setPendingActionById] = useState<Record<number, 'approve' | 'reject'>>({});
+  const [resolvedIds, setResolvedIds] = useState<Record<number, true>>({});
   // Pagination (5 éléments/page) pour les déclarations du guide
   const [page, setPage] = useState(1);
   const pageSize = 5;
@@ -98,7 +100,7 @@ export default function HuntingDeclarationsPage() {
       const isGuide = gid != null && !isNaN(Number(gid)) && Number(gid) > 0;
       // Exclure toute déclaration créée par l'utilisateur connecté (le chasseur lui-même)
       const isCreatedByCurrentUser = typeof d?.user_id === 'number' && typeof (user as any)?.id === 'number' && d.user_id === (user as any).id;
-      return d?.status === 'pending' && isGuide && !isCreatedByCurrentUser;
+      return d?.status === 'pending' && isGuide && !isCreatedByCurrentUser && !resolvedIds[Number(d?.id)];
     }
   );
 
@@ -129,7 +131,27 @@ export default function HuntingDeclarationsPage() {
           notes: data.notes,
         },
       }),
+    onMutate: (variables) => {
+      setPendingActionById((prev) => ({ ...prev, [variables.declarationId]: variables.action }));
+    },
     onSuccess: (_, variables) => {
+      setResolvedIds((prev) => ({ ...prev, [variables.declarationId]: true }));
+      setPendingActionById((prev) => {
+        const next = { ...prev };
+        delete next[variables.declarationId];
+        return next;
+      });
+      queryClient.setQueryData<GuideDeclaration[]>(
+        ["/api/declaration-especes/guide-declarations", hunter?.id],
+        (old) =>
+          Array.isArray(old)
+            ? old.map((d) =>
+                d.id === variables.declarationId
+                  ? { ...d, status: variables.action === 'approve' ? 'approved' : 'rejected' }
+                  : d
+              )
+            : old
+      );
       toast({
         title: variables.action === 'approve' ? "Déclaration approuvée" : "Déclaration rejetée",
         description: variables.action === 'approve'
@@ -143,7 +165,12 @@ export default function HuntingDeclarationsPage() {
       // Invalidation ciblée sur la clé exacte utilisée par HuntingActivities.tsx
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities", user?.hunterId] });
     },
-    onError: (error) => {
+    onError: (error, variables) => {
+      setPendingActionById((prev) => {
+        const next = { ...prev };
+        delete next[variables.declarationId];
+        return next;
+      });
       toast({
         title: "Erreur",
         description: "Une erreur est survenue lors du traitement de la déclaration.",
@@ -232,10 +259,11 @@ export default function HuntingDeclarationsPage() {
   }
 
   return (
-    <div className="fixed inset-0 flex flex-col overflow-hidden bg-gradient-to-b from-gray-50 to-gray-100">
+    <div className="fixed inset-0 flex flex-col overflow-hidden bg-gradient-to-b from-gray-50 to-gray-100 pb-16">
       <AgentTopHeader />
-      <div className="flex-1 overflow-y-auto overflow-x-hidden no-scrollbar overscroll-contain">
-        <div className="container mx-auto px-4 py-4 lg:py-8 space-y-6 max-w-6xl pb-24">
+      <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+        {/* En-tête fixe, bannière guide & pagination */}
+        <div className="shrink-0 container mx-auto px-4 pt-3 sm:pt-5 pb-3 space-y-4 max-w-6xl">
         {/* En-tête de page unifié */}
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 mb-2">
           <div>
@@ -347,6 +375,11 @@ export default function HuntingDeclarationsPage() {
               </div>
             )}
           </div>
+        </div>
+
+        {/* Liste scrollable des déclarations uniquement */}
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain">
+          <div className="container mx-auto px-4 pb-6 max-w-6xl">
             {pendingGuideDeclarations.length === 0 ? (
               <div className="text-center py-12">
                 <div className="inline-flex items-center justify-center w-16 h-16 bg-green-100 rounded-full mb-4">
@@ -425,6 +458,7 @@ export default function HuntingDeclarationsPage() {
                           <div className="flex gap-2">
                             <Button
                               onClick={() => {
+                                if (pendingActionById[declaration.id] || resolvedIds[declaration.id]) return;
                                 reviewDeclarationMutation.mutate({
                                   declarationId: declaration.id,
                                   action: 'approve',
@@ -433,22 +467,23 @@ export default function HuntingDeclarationsPage() {
                               }}
                               className="bg-green-600 hover:bg-green-700"
                               size="sm"
-                              disabled={reviewDeclarationMutation.isPending}
+                              disabled={Boolean(pendingActionById[declaration.id]) || Boolean(resolvedIds[declaration.id])}
                             >
                               <Check className="h-4 w-4 mr-1" />
-                              {reviewDeclarationMutation.isPending ? 'Validation...' : 'Approuver'}
+                              {pendingActionById[declaration.id] === 'approve' ? 'Validation...' : 'Approuver'}
                             </Button>
                             <Button
                               onClick={() => {
+                                if (pendingActionById[declaration.id] || resolvedIds[declaration.id]) return;
                                 setRejectingDeclarationId(declaration.id);
                                 setRejectReason("");
                               }}
                               variant="destructive"
                               size="sm"
-                              disabled={reviewDeclarationMutation.isPending}
+                              disabled={Boolean(pendingActionById[declaration.id]) || Boolean(resolvedIds[declaration.id])}
                             >
                               <X className="h-4 w-4 mr-1" />
-                              {reviewDeclarationMutation.isPending ? 'Rejet...' : 'Rejeter'}
+                              {pendingActionById[declaration.id] === 'reject' ? 'Rejet...' : 'Rejeter'}
                             </Button>
                           </div>
                         </div>
@@ -573,6 +608,7 @@ export default function HuntingDeclarationsPage() {
             </div>
           </div>
         )}
+          </div>
         </div>
       </div>
     </div>

@@ -309,7 +309,8 @@ router.post('/hunter-profiles/:hunterId/validate', async (req, res) => {
       reviewerId,
       hunterIdNum,
       'Dossier validé — Demande de permis disponible',
-      messageBody
+      messageBody,
+      (req.app as any).notificationService
     );
 
     try {
@@ -379,7 +380,8 @@ router.post('/hunter-profiles/:hunterId/invalidate', async (req, res) => {
       reviewerId,
       hunterIdNum,
       isPlural ? 'Pièces à corriger dans votre dossier chasseur' : 'Pièce à corriger dans votre dossier chasseur',
-      messageBody
+      messageBody,
+      (req.app as any).notificationService
     );
 
     try {
@@ -535,10 +537,31 @@ router.get('/autovalidation-rules', async (req, res) => {
       return res.status(403).json({ ok: false, error: 'Réservé exclusivement au SuperAdmin' });
     }
     const config = await getAutoValidationConfig();
-    const allUsers = await storage.getAllUsers();
+    const [allUsers, superRowsRes, chasseDomainRes] = await Promise.all([
+      storage.getAllUsers(),
+      db.execute(sql`SELECT user_id FROM super_admins`),
+      db.execute(sql`SELECT user_id FROM user_domains WHERE active = TRUE AND UPPER(TRIM(domain)) = 'CHASSE'`),
+    ]);
+
+    const extractIds = (res: any): Set<number> => {
+      const list = Array.isArray(res) ? res : (res?.rows ?? []);
+      return new Set(list.map((r: any) => Number(r.user_id)).filter((n: number) => Number.isInteger(n) && n > 0));
+    };
+
+    const superAdminIds = extractIds(superRowsRes);
+    const chasseDomainUserIds = extractIds(chasseDomainRes);
+
     const eligibleRoles = new Set(['admin', 'agent', 'sub-agent', 'agent-regional', 'agent-departemental']);
     const agents = (allUsers || [])
-      .filter((u: any) => eligibleRoles.has(String(u.role || '').toLowerCase()) && u.isActive !== false && !u.isSuspended)
+      .filter((u: any) => {
+        const uid = Number(u.id);
+        const roleLower = String(u.role || '').toLowerCase();
+        const isSuper = Boolean(u.isSuperAdmin === true || u.is_super_admin === true || superAdminIds.has(uid) || roleLower === 'superadmin' || roleLower === 'super_admin');
+        if (isSuper) return false;
+        if (!eligibleRoles.has(roleLower)) return false;
+        if (u.isActive === false || u.isSuspended) return false;
+        return chasseDomainUserIds.has(uid);
+      })
       .map((u: any) => ({
         id: u.id,
         username: u.username,
@@ -610,6 +633,12 @@ router.post('/autovalidation-rules/agent', async (req, res) => {
     const enabled = Boolean(req.body?.enabled);
     if (!Number.isInteger(userId) || userId <= 0) {
       return res.status(400).json({ ok: false, error: 'Agent invalide' });
+    }
+    if (await storage.isSuperAdmin(userId)) {
+      return res.status(400).json({
+        ok: false,
+        error: "Un SuperAdmin gère le système global et ne relève pas d'une délégation d'agent Chasse.",
+      });
     }
     const rule = await setAgentAutoValidationRule(userId, enabled, Number((req.user as any)?.id || 0));
     return res.json({ ok: true, data: rule });

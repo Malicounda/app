@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { WifiOff, Hourglass } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { syncPendingRequests, DatabaseManager } from "@/lib/pwaUtils";
@@ -13,6 +13,7 @@ export function OfflineIndicator({ className }: OfflineIndicatorProps) {
   const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
   const [pendingSyncs, setPendingSyncs] = useState<number>(0);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const syncingRef = useRef<boolean>(false);
 
   // Vérifier le nombre de requêtes en attente
   const checkPendingSyncs = async () => {
@@ -36,7 +37,8 @@ export function OfflineIndicator({ className }: OfflineIndicatorProps) {
 
   // Lancer la synchronisation
   const handleSync = async () => {
-    if (navigator.onLine && !isSyncing) {
+    if (navigator.onLine && !syncingRef.current) {
+      syncingRef.current = true;
       setIsSyncing(true);
       try {
         await syncPendingRequests();
@@ -44,6 +46,7 @@ export function OfflineIndicator({ className }: OfflineIndicatorProps) {
       } catch (error) {
         console.error('Erreur lors de la synchronisation:', error);
       } finally {
+        syncingRef.current = false;
         setIsSyncing(false);
       }
     }
@@ -63,7 +66,7 @@ export function OfflineIndicator({ className }: OfflineIndicatorProps) {
     
     checkPendingSyncs();
     
-    const checkInterval = setInterval(checkPendingSyncs, 3000);
+    const checkInterval = setInterval(checkPendingSyncs, 10_000);
 
     return () => {
       window.removeEventListener('online', handleOnlineStatus);

@@ -1,13 +1,25 @@
-import bcrypt from 'bcryptjs';
+import crypto from 'node:crypto';
+import jwt from 'jsonwebtoken';
+import { comparePassword, hashPassword } from '../lib/passwordHash.js';
 import { eq, sql } from 'drizzle-orm';
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { agents, rolesMetier, users } from '../../shared/schema.js';
-import { db } from '../db.js';
+import { db, pg } from '../db.js';
 import { storage } from '../storage.js';
 import { ensureRolesMetierPilotageColumns } from './rolesMetier.controller.js';
 import { countVisibleActiveDomaines, isDomainSelfRegistrationAllowed } from './domaines.controller.js';
 import { getSessionMaxAgeMs } from '../sessionConfig.js';
+import { getJwtSecret } from '../lib/securitySecrets.js';
+import { disconnectReplacedUserSockets, disconnectSessionSockets } from '../lib/socketAuth.js';
+import {
+    activateSingleUserSession,
+    backfillSessionRouteMap,
+    deleteCachedSessionRouteMap,
+    generateSessionRouteMap,
+    getSessionRouteMap,
+    revokeUserActiveSession,
+} from '../lib/singleSession.js';
 
 // Schéma de validation pour l'inscription
 const registerSchema = z.object({
@@ -21,16 +33,22 @@ const registerSchema = z.object({
 
 export const login = async (req: Request, res: Response) => {
     try {
-        const { identifier, password: rawPassword } = req.body;
+        const { identifier, password: rawPassword } = req.body || {};
+        if (typeof identifier !== 'string' || (rawPassword !== undefined && rawPassword !== null && typeof rawPassword !== 'string')) {
+            return res.status(400).json({ message: "Format d'identifiants invalide" });
+        }
         // Nettoyer le mot de passe : supprimer les espaces et les guillemets entourants
         const password = typeof rawPassword === 'string'
             ? rawPassword.trim().replace(/^["']+|["']+$/g, '')
             : rawPassword;
         console.log('[LOGIN] Tentative de connexion pour:', identifier);
 
-        const idValue = String(identifier || '').trim();
+        const idValue = identifier.trim();
         if (!idValue) {
             return res.status(400).json({ message: "Identifiant requis" });
+        }
+        if (idValue.length > 254 || (typeof password === 'string' && password.length > 256)) {
+            return res.status(400).json({ message: "Identifiant ou mot de passe trop long" });
         }
 
         let currentDomain = '';
@@ -46,6 +64,11 @@ export const login = async (req: Request, res: Response) => {
         const isSystemLogin = normalizedLoginDomain === 'SYSTEM';
 
         console.log(`[LOGIN] Recherche par identifiant: ${idValue}, Domaine: ${currentDomain}`);
+        const isBcryptHash = (value: string | null | undefined): boolean => {
+            if (!value) return false;
+            return (/^\$2[aby]\$/.test(value) && value.length >= 59 && value.length <= 64);
+        };
+
         let user;
         if (isAlerteLogin) {
             // Pour ALERTE, chercher par username puis par matricule (users.matricule / agents.matricule_sol, avec ou sans espaces)
@@ -54,7 +77,26 @@ export const login = async (req: Request, res: Response) => {
                 user = await storage.getUserByMatricule(idValue);
             }
         } else {
-            user = await storage.findUserByIdentifier(idValue);
+            const candidates = await storage.findUserCandidatesByIdentifier(idValue);
+            if (candidates.length <= 1 || !password || String(password).trim() === '') {
+                user = candidates[0];
+            } else {
+                // Si plusieurs comptes partagent le même numéro de téléphone, sélectionner celui dont le mot de passe correspond
+                for (const candidate of candidates) {
+                    const pwd = candidate.password;
+                    if (!pwd) continue;
+                    const matchesPwd = isBcryptHash(pwd)
+                        ? await comparePassword(password, pwd)
+                        : password === pwd;
+                    if (matchesPwd) {
+                        user = candidate;
+                        break;
+                    }
+                }
+                if (!user) {
+                    user = candidates[0];
+                }
+            }
         }
 
         if (!user) {
@@ -120,12 +162,6 @@ export const login = async (req: Request, res: Response) => {
             console.warn('[LOGIN] Erreur vérification rôle métier:', err);
         }
 
-        // Détection si le mot de passe stocké est un hash bcrypt
-        const isBcryptHash = (value: string | null | undefined): boolean => {
-            if (!value) return false;
-            return (/^\$2[aby]\$/.test(value) && value.length >= 59 && value.length <= 64);
-        };
-
         // --- Diagnostic détaillé pour le mot de passe ---
         const storedPwd = user.password;
         const storedPwdType = !storedPwd ? 'NULL/EMPTY' : isBcryptHash(storedPwd) ? 'BCRYPT' : 'PLAIN';
@@ -143,8 +179,7 @@ export const login = async (req: Request, res: Response) => {
                 }
                 console.log(`[LOGIN] ALERTE première connexion: initialisation du mot de passe pour ${user.username}`);
                 try {
-                    const salt = await bcrypt.genSalt(10);
-                    const newHash = await bcrypt.hash(password, salt);
+                    const newHash = await hashPassword(password, 10);
                     await storage.updateUser(user.id, { password: newHash } as any);
                     console.log(`[LOGIN] Mot de passe ALERTE initialisé avec '0000' avec succès pour ${user.username}`);
                     // Le mot de passe vient d'être défini, on continue la connexion
@@ -156,8 +191,8 @@ export const login = async (req: Request, res: Response) => {
                 // --- Vérification normale du mot de passe ---
                 let passwordOk = false;
                 if (isBcryptHash(storedPwd)) {
-                    // Comparaison sécurisée via bcrypt
-                    passwordOk = await bcrypt.compare(password, storedPwd as string);
+                    // Comparaison sécurisée via bcrypt (threadpool libuv non bloquant)
+                    passwordOk = await comparePassword(password, storedPwd as string);
                     console.log(`[LOGIN] Comparaison bcrypt pour ${user.username}: résultat=${passwordOk}`);
                     if (!passwordOk) {
                         console.log('[LOGIN] Mot de passe (bcrypt) incorrect pour:', user.username);
@@ -178,8 +213,7 @@ export const login = async (req: Request, res: Response) => {
                     }
                     // Migration vers bcrypt
                     try {
-                        const salt = await bcrypt.genSalt(10);
-                        const newHash = await bcrypt.hash(password, salt);
+                        const newHash = await hashPassword(password, 10);
                         await storage.updateUser(user.id, { password: newHash } as any);
                         console.log('[LOGIN] Mot de passe migré vers bcrypt pour:', user.username);
                     } catch (mErr) {
@@ -192,7 +226,8 @@ export const login = async (req: Request, res: Response) => {
         if ((user as any).active === false || (user as any).isActive === false) {
             // Les agents avec rôle par défaut ou superviseur peuvent se connecter même si le compte est inactif
             if (!isDefaultRole && !isSupervisorRole) {
-                return res.status(401).json({ message: "Connexion impossible" });
+                console.warn(`[LOGIN] Compte inactif pour ${user.username} (role=${user.role})`);
+                return res.status(401).json({ message: "Ce compte est actuellement désactivé. Veuillez contacter un administrateur pour le réactiver." });
             }
         }
 
@@ -276,8 +311,31 @@ export const login = async (req: Request, res: Response) => {
             .toLowerCase()
             .replace(/_/g, '-');
 
+        // Résoudre guideId depuis hunting_guides pour les comptes guides
+        let resolvedGuideId: number | null = (user as any).guideId ? Number((user as any).guideId) : null;
+        if (normalizedRole === 'hunting-guide' && !resolvedGuideId) {
+            try {
+                const gRows: any[] = await db.execute(
+                    sql`SELECT id FROM hunting_guides WHERE user_id = ${user.id} LIMIT 1` as any
+                ) as any[];
+                if (gRows?.[0]?.id) {
+                    resolvedGuideId = Number(gRows[0].id);
+                }
+            } catch {}
+        }
+
+        // Générer un identifiant unique + carte d'URLs opaques pour cette connexion
+        const sessionToken = crypto.randomUUID();
+        const sessionRouteMap = generateSessionRouteMap();
+        if (req.session && (req.session as any).user && typeof req.session.regenerate === 'function') {
+            await new Promise<void>((resolve) => {
+                req.session.regenerate(() => resolve());
+            });
+        }
+
         // Assurer que req.session.user est typé correctement et peuplé avec les champs de SessionUser
         // Note: SessionUser est défini globalement via module augmentation dans server/index.ts
+        (req.session as any).routeMap = sessionRouteMap;
         req.session.user = {
             id: user.id,
             publicId: (user as any).publicId ?? null,
@@ -294,6 +352,8 @@ export const login = async (req: Request, res: Response) => {
             departement: (user as any).departement ?? null,
             // Inclure hunterId pour les utilisateurs avec le rôle hunter
             hunterId: (user as any).hunterId ?? null,
+            guideId: resolvedGuideId,
+            sid: sessionToken,
             isSuperAdmin,
             isDefaultRole,
             isSupervisorRole,
@@ -303,11 +363,33 @@ export const login = async (req: Request, res: Response) => {
         } as any;
         console.log('[LOGIN] Session créée pour:', user.username, req.session.user);
 
+        // Activer exclusivement cette session et expulser toute ancienne session (HTTP, JWT, Socket.IO)
+        try {
+            await activateSingleUserSession({
+                userId: user.id,
+                newSid: sessionToken,
+                routeMap: sessionRouteMap,
+            });
+            disconnectReplacedUserSockets(
+                (req.app as any)?.io,
+                (req.app as any)?.userSockets,
+                user.id,
+                sessionToken,
+                {
+                    code: 'SESSION_REPLACED',
+                    reason: 'replaced_by_new_login',
+                    message:
+                        "Vous avez été déconnecté car votre compte vient d'être ouvert sur un autre appareil ou navigateur.",
+                }
+            );
+        } catch (singleErr) {
+            console.error('[LOGIN] Erreur activation session unique:', singleErr);
+        }
+
         // Historique : connexion réussie
         try {
             const loginIp = req.headers['x-forwarded-for']?.toString().split(',')[0] || req.socket?.remoteAddress || '-';
             const userAgent = req.headers['user-agent'] || 'Unknown';
-            const sessionToken = req.sessionID || crypto.randomUUID();
             
             await storage.createHistory({
                 userId: user.id,
@@ -323,15 +405,28 @@ export const login = async (req: Request, res: Response) => {
             const domain = currentDomain || 'SYSTEM';
 
             try {
+                const routeMapJson = JSON.stringify(sessionRouteMap);
                 await db.execute(sql`
                     INSERT INTO active_sessions (
                         user_id, session_token, ip_address, user_agent,
-                        device_info, lat, lon, domain, is_active, created_at, last_activity
+                        device_info, lat, lon, domain, is_active, route_map, created_at, last_activity
                     ) VALUES (
                         ${user.id}, ${sessionToken}, ${loginIp}, ${userAgent},
                         ${userAgent}, ${lat !== null && !isNaN(lat) ? lat : null}, ${lon !== null && !isNaN(lon) ? lon : null},
-                        ${domain}, true, NOW(), NOW()
+                        ${domain}, true, ${routeMapJson}::jsonb, NOW(), NOW()
                     )
+                    ON CONFLICT (session_token) DO UPDATE SET
+                        user_id = EXCLUDED.user_id,
+                        ip_address = EXCLUDED.ip_address,
+                        user_agent = EXCLUDED.user_agent,
+                        device_info = EXCLUDED.device_info,
+                        lat = EXCLUDED.lat,
+                        lon = EXCLUDED.lon,
+                        domain = EXCLUDED.domain,
+                        is_active = true,
+                        blocked_reason = NULL,
+                        route_map = EXCLUDED.route_map,
+                        last_activity = NOW()
                 `);
             } catch (insertErr) {
                 console.error("[LOGIN] Erreur lors de l'insertion dans active_sessions:", insertErr);
@@ -340,6 +435,9 @@ export const login = async (req: Request, res: Response) => {
             console.error("[LOGIN] Erreur lors de l'enregistrement dans active_sessions:", e);
         }
 
+        if (req.session?.cookie) {
+            req.session.cookie.maxAge = getSessionMaxAgeMs();
+        }
         req.session.save(async (err) => {
             if (err) {
                 console.error('[LOGIN] Erreur lors de la sauvegarde de la session:', err);
@@ -348,19 +446,23 @@ export const login = async (req: Request, res: Response) => {
             console.log('[LOGIN] Session sauvegardée avec succès pour:', user.username);
             // Générer un token JWT pour les appels API côté client
             try {
-                // Inclure hunterId dans le token pour les chasseurs
+                // Inclure hunterId et sid dans le token pour la session unique
                 const tokenPayload: any = {
                     id: user.id,
                     publicId: (user as any).publicId ?? null,
                     role: String((user as any).role || ''),
                     region: (user as any).region,
                     isSuperAdmin,
+                    sid: sessionToken,
                 };
 
                 // Ajouter hunterId si l'utilisateur est un chasseur
                 if ((user as any).hunterId) {
                     tokenPayload.hunterId = (user as any).hunterId;
                     console.log('[LOGIN] Token JWT avec hunterId:', (user as any).hunterId);
+                }
+                if (resolvedGuideId) {
+                    tokenPayload.guideId = resolvedGuideId;
                 }
 
                 const token = storage.generateAuthToken(tokenPayload);
@@ -382,11 +484,12 @@ export const login = async (req: Request, res: Response) => {
                     genre = rows?.[0]?.genre ?? null;
                     const roleMetierCode = rows?.[0]?.roleMetierCode ?? null;
                     const roleMetierLabel = rows?.[0]?.roleMetierLabel ?? null;
-                    const { password, ...safeUser } = user as any;
+                    const { password, activeSessionId: _activeSessionId, ...safeUser } = user as any;
                     res.json({
                         message: "Connexion réussie",
                         user: {
                             ...safeUser,
+                            guideId: resolvedGuideId ?? safeUser.guideId ?? null,
                             isSuperAdmin,
                             isDefaultRole,
                             isSupervisorRole,
@@ -397,16 +500,18 @@ export const login = async (req: Request, res: Response) => {
                             territorialScope,
                             pilotageDomains,
                         },
-                        token
+                        token,
+                        routeMap: sessionRouteMap,
                     });
                     return;
                 } catch { }
                 // Renvoyer l'objet utilisateur + flag superadmin et le token
-                const { password, ...safeUser } = user as any;
+                const { password, activeSessionId: _asi2, ...safeUser } = user as any;
                 res.json({
                     message: "Connexion réussie",
                     user: {
                         ...safeUser,
+                        guideId: resolvedGuideId ?? safeUser.guideId ?? null,
                         isSuperAdmin,
                         isDefaultRole,
                         isSupervisorRole,
@@ -415,14 +520,16 @@ export const login = async (req: Request, res: Response) => {
                         territorialScope,
                         pilotageDomains,
                     },
-                    token
+                    token,
+                    routeMap: sessionRouteMap,
                 });
             } catch (tokErr) {
                 console.warn('[LOGIN] Impossible de générer le token JWT, on renvoie sans token:', tokErr);
-                const { password, ...safeUser } = user as any;
+                const { password, activeSessionId: _asi3, ...safeUser } = user as any;
                 res.json({
                     message: "Connexion réussie",
-                    user: { ...safeUser, isSuperAdmin, isDefaultRole, isSupervisorRole }
+                    user: { ...safeUser, isSuperAdmin, isDefaultRole, isSupervisorRole },
+                    routeMap: sessionRouteMap,
                 });
             }
             console.log('[LOGIN] Réponse envoyée pour:', user.username);
@@ -493,9 +600,8 @@ export const register = async (req: Request, res: Response) => {
             });
         }
 
-        // Hachage du mot de passe avec bcrypt
-        const salt = await bcrypt.genSalt(10);
-        const hashedPassword = await bcrypt.hash(password, salt);
+        // Hachage du mot de passe avec bcrypt (threadpool libuv non bloquant)
+        const hashedPassword = await hashPassword(password, 10);
         console.log('[REGISTER] Mot de passe haché avec bcrypt');
 
         // Créer l'utilisateur
@@ -550,8 +656,23 @@ export const register = async (req: Request, res: Response) => {
 
 export const logout = async (req: Request, res: Response) => {
     try {
-        const userId = (req.session as any)?.user?.id || null;
-        const username = (req.session as any)?.user?.username || 'Inconnu';
+        let jwtDecoded: any = null;
+        try {
+            const authHeader = req.headers?.['authorization'];
+            if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+                jwtDecoded = jwt.verify(authHeader.slice(7).trim(), getJwtSecret());
+            }
+        } catch {}
+
+        const sessionUser = (req.session as any)?.user || (req.user as any) || jwtDecoded;
+        const userId = sessionUser?.id ? Number(sessionUser.id) : null;
+        const username = sessionUser?.username || 'Inconnu';
+        const callerSid: string | null =
+            (typeof sessionUser?.sid === 'string' && sessionUser.sid.trim().length > 0
+                ? sessionUser.sid.trim()
+                : null) ||
+            req.sessionID ||
+            null;
         const ip = req.headers['x-forwarded-for']?.toString().split(',')[0] || req.socket?.remoteAddress || '-';
         const reason = req.body?.reason || 'manual'; // 'manual' | 'inactivity' | 'session_expired'
 
@@ -565,25 +686,59 @@ export const logout = async (req: Request, res: Response) => {
                 details: `Déconnexion (${reason === 'inactivity' ? 'inactivité' : reason === 'session_expired' ? 'expiration session' : 'manuelle'}) - Utilisateur: ${username} - IP: ${ip}`,
             });
 
-            const sessionToken = req.sessionID;
-            if (sessionToken) {
+            if (userId) {
+                await revokeUserActiveSession(userId, callerSid);
+            }
+            if (callerSid) {
+                deleteCachedSessionRouteMap(callerSid);
+            }
+
+            if (callerSid) {
                 await db.execute(sql`
                     UPDATE active_sessions
                     SET is_active = false, last_activity = NOW()
-                    WHERE session_token = ${sessionToken}
+                    WHERE session_token = ${callerSid}
+                `);
+            }
+            if (req.sessionID && req.sessionID !== callerSid) {
+                await db.execute(sql`
+                    UPDATE active_sessions
+                    SET is_active = false, last_activity = NOW()
+                    WHERE session_token = ${req.sessionID}
                 `);
             }
         } catch (e) {
             console.error('[LOGOUT] Erreur lors de la maj active_sessions:', e);
         }
 
-        req.session.destroy((err) => {
-            if (err) {
-                return res.status(500).json({ message: "Erreur lors de la déconnexion" });
+        const sessionTokenForSocket = callerSid || req.sessionID;
+        const finalizeLogout = () => {
+            disconnectSessionSockets(
+                (req.app as any)?.io,
+                (req.app as any)?.userSockets,
+                sessionTokenForSocket || undefined
+            );
+            if (req.sessionID && req.sessionID !== sessionTokenForSocket) {
+                disconnectSessionSockets(
+                    (req.app as any)?.io,
+                    (req.app as any)?.userSockets,
+                    req.sessionID
+                );
             }
             res.clearCookie('connect.sid');
             res.json({ message: "Déconnexion réussie" });
-        });
+        };
+
+        if (req.session && typeof req.session.destroy === 'function') {
+            req.session.destroy((err) => {
+                if (err) {
+                    return res.status(500).json({ message: "Erreur lors de la déconnexion" });
+                }
+                finalizeLogout();
+            });
+        } else {
+            finalizeLogout();
+        }
     } catch (error) {
         console.error("Erreur lors de la déconnexion:", error);
         res.status(500).json({ message: "Erreur lors de la déconnexion" });
@@ -598,11 +753,82 @@ export const heartbeat = async (req: Request, res: Response) => {
         if (!sessionUser) {
             return res.status(401).json({ active: false, message: "Session expirée" });
         }
-        // Le simple fait de toucher req.session rafraîchit la session (grâce à rolling:true)
-        // On renvoie l'heure d'expiration pour que le client puisse afficher un countdown
-        const expiresAt = Date.now() + getSessionMaxAgeMs();
 
-        const sessionToken = req.sessionID;
+        const maxAgeMs = getSessionMaxAgeMs();
+        const now = Date.now();
+        const sessionToken =
+            (typeof (sessionUser as any)?.sid === 'string' && (sessionUser as any).sid.trim().length > 0
+                ? (sessionUser as any).sid.trim()
+                : null) || req.sessionID;
+
+        // Vérifier que la session applicative n'est pas déjà expirée/révoquée avant tout renouvellement
+        if (sessionToken) {
+            try {
+                const existingRes: any = await db.execute(sql`
+                    SELECT is_active, blocked_reason, last_activity
+                    FROM active_sessions
+                    WHERE session_token = ${sessionToken}
+                    LIMIT 1
+                `);
+                const existing = Array.isArray(existingRes) ? existingRes[0] : existingRes?.rows?.[0];
+                if (existing) {
+                    const lastActivityMs = existing.last_activity
+                        ? new Date(existing.last_activity).getTime()
+                        : NaN;
+                    const expiredByInactivity =
+                        Number.isFinite(lastActivityMs) && now - lastActivityMs > maxAgeMs;
+
+                    if (existing.is_active === false || expiredByInactivity) {
+                        if (existing.is_active !== false && expiredByInactivity) {
+                            await db.execute(sql`
+                                UPDATE active_sessions
+                                SET is_active = false,
+                                    blocked_reason = 'expired_inactivity'
+                                WHERE session_token = ${sessionToken}
+                                  AND is_active = true
+                            `);
+                            const uid = Number((sessionUser as any)?.id);
+                            if (Number.isInteger(uid) && uid > 0) {
+                                await revokeUserActiveSession(uid, sessionToken, { strictSidMatch: true });
+                            }
+                        }
+                        try {
+                            req.session?.destroy?.(() => {});
+                            res.clearCookie('connect.sid');
+                        } catch {}
+                        return res.status(401).json({
+                            active: false,
+                            code:
+                                existing.blocked_reason === 'replaced_by_new_login'
+                                    ? 'SESSION_REPLACED'
+                                    : 'SESSION_EXPIRED',
+                            message: "Session expirée ou révoquée. Veuillez vous reconnecter.",
+                        });
+                    }
+                }
+            } catch (checkErr) {
+                console.error('[HEARTBEAT] Erreur vérification active_sessions:', checkErr);
+            }
+        }
+
+        // Renouvellement garanti côté cookie navigateur ET côté PostgreSQL pour les sessions actives,
+        // avec fenêtre adaptative (<= min(5 min, maxAge/4)) : évite toute expiration prématurée tout en
+        // évitant de réécrire la session à chaque requête ordinaire.
+        const expiresAt = now + maxAgeMs;
+        const refreshIntervalMs = Math.min(5 * 60 * 1000, Math.max(1_000, Math.floor(maxAgeMs / 4)));
+        if (req.session && (req.session as any).user) {
+            const lastRefreshAt = Number((req.session as any).lastHeartbeatAt || 0);
+            if (!lastRefreshAt || now - lastRefreshAt >= refreshIntervalMs) {
+                (req.session as any).lastHeartbeatAt = now;
+                if (req.session.cookie) {
+                    req.session.cookie.maxAge = maxAgeMs;
+                }
+                if (typeof req.session.touch === 'function') {
+                    req.session.touch();
+                }
+            }
+        }
+
         if (sessionToken) {
             const lat = (req.body as any)?.lat ? parseFloat((req.body as any).lat) : null;
             const lon = (req.body as any)?.lon ? parseFloat((req.body as any).lon) : null;
@@ -613,12 +839,14 @@ export const heartbeat = async (req: Request, res: Response) => {
                         UPDATE active_sessions
                         SET last_activity = NOW(), lat = ${lat}, lon = ${lon}
                         WHERE session_token = ${sessionToken}
+                          AND is_active = true
                     `);
                 } else {
                     await db.execute(sql`
                         UPDATE active_sessions
                         SET last_activity = NOW()
                         WHERE session_token = ${sessionToken}
+                          AND is_active = true
                     `);
                 }
             } catch (e) {
@@ -687,7 +915,21 @@ export const getMe = async (req: Request, res: Response) => {
             (await storage.isSuperAdmin(userId)) || sessionUser?.isSuperAdmin === true
         );
 
-        // Mettre à jour la session avec les dernières valeurs de la DB (en préservant isSuperAdmin)
+        let resolvedGuideId: number | null = sessionUser?.guideId ? Number(sessionUser.guideId) : null;
+        if (String(u.role || '').toLowerCase() === 'hunting-guide' && !resolvedGuideId) {
+            try {
+                const gRows: any[] = await db.execute(
+                    sql`SELECT id FROM hunting_guides WHERE user_id = ${userId} LIMIT 1` as any
+                ) as any[];
+                if (gRows?.[0]?.id) resolvedGuideId = Number(gRows[0].id);
+            } catch {}
+        }
+
+        const preservedSid =
+            (req.session?.user as any)?.sid ??
+            (typeof sessionUser?.sid === 'string' ? sessionUser.sid : null);
+
+        // Mettre à jour la session avec les dernières valeurs de la DB (en préservant isSuperAdmin et sid)
         req.session.user = {
             ...(req.session.user as any),
             id: u.id,
@@ -704,7 +946,21 @@ export const getMe = async (req: Request, res: Response) => {
             region: u.region,
             departement: u.departement,
             hunterId: u.hunterId,
+            guideId: resolvedGuideId,
+            ...(preservedSid ? { sid: preservedSid } : {}),
         } as any;
+
+        const rawRouteMap =
+            (req.session as any)?.routeMap ||
+            (preservedSid ? await getSessionRouteMap(preservedSid) : null);
+        let sessionRouteMap = rawRouteMap;
+        if (rawRouteMap) {
+            const { routeMap: filled, changed } = backfillSessionRouteMap(rawRouteMap);
+            sessionRouteMap = filled;
+            if (changed && req.session) {
+                (req.session as any).routeMap = filled;
+            }
+        }
 
         return res.json({
             id: u.id,
@@ -723,6 +979,7 @@ export const getMe = async (req: Request, res: Response) => {
             commune: u.commune ?? null,
             arrondissement: u.arrondissement ?? null,
             hunterId: u.hunterId ?? null,
+            guideId: resolvedGuideId,
             grade: u.grade ?? null,
             genre: u.genre ?? null,
             roleMetierCode: u.roleMetierCode ?? null,
@@ -731,6 +988,7 @@ export const getMe = async (req: Request, res: Response) => {
             isSupervisorRole: !!u.roleMetierIsSupervisor,
             territorialScope: u.territorialScope ?? null,
             pilotageDomains: Array.isArray(u.pilotageDomains) ? u.pilotageDomains : [],
+            ...(sessionRouteMap ? { routeMap: sessionRouteMap } : {}),
         });
     } catch (e: any) {
         return res.status(500).json({ message: e?.message || 'Erreur serveur' });
@@ -799,7 +1057,7 @@ export const verifyPassword = async (req: Request, res: Response) => {
 
         let passwordOk = false;
         if (isBcryptHash(user.password)) {
-            passwordOk = await bcrypt.compare(password, user.password as string);
+            passwordOk = await comparePassword(password, user.password as string);
         } else {
             passwordOk = (password === user.password);
         }
@@ -864,7 +1122,20 @@ export const deleteActiveSession = async (req: Request, res: Response) => {
         if (!Number.isInteger(idNum) || idNum <= 0) {
             return res.status(400).json({ message: 'Session invalide' });
         }
+        const existingRes = await pg.query(
+            'SELECT user_id, session_token, is_active FROM active_sessions WHERE id = $1 LIMIT 1',
+            [idNum]
+        );
+        const existingRow = existingRes?.rows?.[0];
         await db.execute(sql`DELETE FROM active_sessions WHERE id = ${idNum}` as any);
+        if (existingRow?.user_id && existingRow?.session_token && existingRow?.is_active) {
+            await revokeUserActiveSession(Number(existingRow.user_id), String(existingRow.session_token));
+            disconnectSessionSockets(
+                (req.app as any)?.io,
+                (req.app as any)?.userSockets,
+                String(existingRow.session_token)
+            );
+        }
         return res.status(200).json({ ok: true, deletedId: idNum });
     } catch (error) {
         console.error('[AUTH] Erreur dans deleteActiveSession:', error);
@@ -884,8 +1155,22 @@ export const bulkDeleteActiveSessions = async (req: Request, res: Response) => {
         if (ids.length === 0) {
             return res.status(400).json({ message: 'Aucune session sélectionnée' });
         }
+        const existingRes = await pg.query(
+            'SELECT user_id, session_token, is_active FROM active_sessions WHERE id = ANY($1::int[])',
+            [ids]
+        );
         const idList = sql.join(ids.map((id: number) => sql`${id}`), sql`, `);
         await db.execute(sql`DELETE FROM active_sessions WHERE id IN (${idList})` as any);
+        for (const row of existingRes?.rows || []) {
+            if (row?.user_id && row?.session_token && row?.is_active) {
+                await revokeUserActiveSession(Number(row.user_id), String(row.session_token));
+                disconnectSessionSockets(
+                    (req.app as any)?.io,
+                    (req.app as any)?.userSockets,
+                    String(row.session_token)
+                );
+            }
+        }
         return res.status(200).json({ ok: true, deletedCount: ids.length });
     } catch (error) {
         console.error('[AUTH] Erreur dans bulkDeleteActiveSessions:', error);

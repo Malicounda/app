@@ -1,0 +1,116 @@
+# ==============================================================================
+# SCODI Lot 6D4 — Modèle Nginx mono-origine HTTPS (avec placeholders)
+# Remplacer <DOMAINE_SCODI> par le nom de domaine réel après achat DNS/VPS.
+# Activer le bloc HTTPS + HSTS après obtention des certificats Certbot.
+# ==============================================================================
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name <DOMAINE_SCODI>;
+
+    server_tokens off;
+
+    # Challenge ACME Let's Encrypt
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    # Redirection permanente HTTP -> HTTPS
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name <DOMAINE_SCODI>;
+
+    server_tokens off;
+
+    # Certificats Let's Encrypt (générés par Certbot)
+    ssl_certificate     /etc/letsencrypt/live/<DOMAINE_SCODI>/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/<DOMAINE_SCODI>/privkey.pem;
+
+    # Durcissement TLS (TLS 1.2 et TLS 1.3 uniquement)
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers on;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+
+    # À activer uniquement après validation complète de HTTPS :
+    # add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    # Taille max des requêtes (uploads/chunks/shapefiles)
+    client_max_body_size 50M;
+
+    # Compression gzip
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_types text/plain text/css application/json application/javascript text/xml application/xml image/svg+xml;
+
+    # Journaux dédiés (avec rotation logrotate configurée)
+    access_log /var/log/nginx/scodi_access.log;
+    error_log  /var/log/nginx/scodi_error.log warn;
+
+    # 1. Distribution OTA (/ota/) — manifestes sans cache, archives immuables en cache long
+    location ~ ^/ota/(alerte|chasse)/manifest\.json$ {
+        alias /opt/scodi/current/client/dist/ota/$1/manifest.json;
+        add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
+        expires -1;
+    }
+
+    location /ota/bundles/ {
+        alias /opt/scodi/current/client/dist/ota/bundles/;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+    }
+
+    location /ota/ {
+        alias /opt/scodi/current/client/dist/ota/;
+        add_header Cache-Control "no-cache" always;
+    }
+
+    # 2. Proxy Backend API (/api et /api/v1) vers 127.0.0.1:3000
+    location /api/ {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+    }
+
+    # 3. Proxy Socket.IO WebSocket (/socket.io/) vers 127.0.0.1:3000
+    location /socket.io/ {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 86400s;
+    }
+
+    # 4. Frontend React / PWA (client/dist) avec fallback SPA
+    root /opt/scodi/current/client/dist;
+    index index.html;
+
+    location /assets/ {
+        expires 30d;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

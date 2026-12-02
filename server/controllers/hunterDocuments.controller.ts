@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { db } from '../db.js';
 import { sql } from 'drizzle-orm';
 import { hunterDocuments } from '../../shared/schema.js';
+import { decodeStoredBinary } from '../lib/binaryData.js';
 
 export const uploadHunterDocument = async (req: Request, res: Response) => {
   try {
@@ -37,12 +38,13 @@ export const uploadHunterDocument = async (req: Request, res: Response) => {
 
     let result;
     const originalName = file.originalname || '';
+    const fileDataEncoded = file.buffer.toString('base64');
 
     if (existing && existing.id) {
       // Update
       const query = sql`
         UPDATE hunter_documents
-        SET file_data = ${file.buffer},
+        SET file_data = ${fileDataEncoded},
             file_mime = ${file.mimetype},
             file_name = ${originalName},
             updated_at = NOW()
@@ -55,7 +57,7 @@ export const uploadHunterDocument = async (req: Request, res: Response) => {
       // Insert
       const query = sql`
         INSERT INTO hunter_documents (hunter_id, document_type, file_data, file_mime, file_name, created_at, updated_at)
-        VALUES (${hunterIdNum}, ${documentType}, ${file.buffer}, ${file.mimetype}, ${originalName}, NOW(), NOW())
+        VALUES (${hunterIdNum}, ${documentType}, ${fileDataEncoded}, ${file.mimetype}, ${originalName}, NOW(), NOW())
         RETURNING *
       `;
       const insertResult = await db.execute(query as any);
@@ -99,14 +101,20 @@ export const downloadHunterDocument = async (req: Request, res: Response) => {
       return res.status(404).json({ message: 'Document introuvable' });
     }
 
+    const binary = decodeStoredBinary(record.file_data);
+    if (!binary) {
+      return res.status(404).json({ message: 'Document introuvable' });
+    }
+
     const inline = String(req.query.inline ?? '').toLowerCase();
     if (record.file_mime) {
       res.setHeader('Content-Type', String(record.file_mime));
     }
+    res.setHeader('Content-Length', String(binary.length));
     const safeName = String(record.file_name ?? 'document');
     const disposition = (inline === '1' || inline === 'true') ? 'inline' : 'attachment';
     res.setHeader('Content-Disposition', `${disposition}; filename="${safeName}"`);
-    return res.end(record.file_data as Buffer);
+    return res.end(binary);
   } catch (error) {
     console.error('Error downloading hunter document:', error);
     return res.status(500).json({ message: 'Erreur lors du téléchargement du document' });

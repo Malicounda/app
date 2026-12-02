@@ -203,6 +203,8 @@ const SYNC_ENTITY_ALLOWED_DOMAINS: Record<SyncItem['entity'], string[]> = {
   message: ['CHASSE', 'REBOISEMENT', 'PRODUITS FORESTIERS', 'ALERTE', 'PILOTAGE', 'SYSTEM'],
 };
 
+const MAX_SYNC_BATCH_ITEMS = 100;
+
 async function resolveUserSyncAccess(req: any) {
   const user = req?.user;
   const userId = user?.id ? Number(user.id) : null;
@@ -216,10 +218,19 @@ async function resolveUserSyncAccess(req: any) {
     roleLower === 'super_admin';
 
   if (!isSuper) {
-    isSuper = await storage.isSuperAdmin(userId);
+    const cachedSuper = (req as any).__superAdminChecked as { userId: number; value: boolean } | undefined;
+    isSuper =
+      cachedSuper && cachedSuper.userId === userId
+        ? cachedSuper.value
+        : await storage.isSuperAdmin(userId);
+    if (!cachedSuper || cachedSuper.userId !== userId) {
+      (req as any).__superAdminChecked = { userId, value: isSuper };
+    }
   }
 
-  const domains = isSuper ? [] : await storage.getUserDomainsByUserId(userId);
+  const domains = isSuper
+    ? []
+    : await (storage as any).getUserDomainsByUserId(userId, { skipSuperAdminCheck: true });
   const activeDomains = new Set<string>(
     (Array.isArray(domains) ? domains : [])
       .filter((d: any) => d?.active !== false)
@@ -249,6 +260,11 @@ router.post('/batch', isAuthenticated, async (req, res) => {
 
   if (!deviceId) return res.status(400).json({ error: 'deviceId manquant' });
   if (!Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'items manquant' });
+  if (items.length > MAX_SYNC_BATCH_ITEMS) {
+    return res.status(400).json({
+      error: `Trop d'éléments dans le lot de synchronisation (maximum ${MAX_SYNC_BATCH_ITEMS}).`,
+    });
+  }
 
   const user = (req as any)?.user;
   const access = await resolveUserSyncAccess(req);

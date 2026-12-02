@@ -12,6 +12,8 @@ import CameraCaptureModal from "@/components/messaging/CameraCaptureModal";
 import { guessAttachmentMime, repairAttachmentFileName } from "@/lib/attachmentMime";
 import { buildMessageAttachmentUrl } from "@/lib/messageAttachments";
 import {
+  formatMessagingParticipantLabel,
+  isExternalMessagingViewer,
   isGroupConversationKey,
   resolveConversationDeleteIdentifier,
 } from "@/lib/messagingUtils";
@@ -317,14 +319,8 @@ export default function SimpleSMSPage() {
             .filter(u => !isSelf(u))
             .map((u: any) => {
               const value = String(u?.id || '').trim();
-              if (u?.isSuperAdmin || u?.role === 'support') {
-                return { value, label: 'Support Technique (Équipe Support)', roleTag: 'Support Technique' };
-              }
-              const full = [u?.firstName, u?.lastName].filter(Boolean).join(' ').trim();
-              const grade = String(u?.grade || '').trim();
-              const name = grade ? `${grade} ${full || u?.username}` : (full || u?.username || value);
-              const roleTag = u?.role === 'admin' ? 'Administrateur' : 'Agent de Chasse';
-              return { value, label: `${name} (${roleTag})`, roleTag };
+              const label = formatMessagingParticipantLabel(u, role, value);
+              return { value, label, roleTag: '' };
             }).filter(o => Boolean(o.value));
           const unique = Array.from(new Map(opts.map(o => [o.value, o])).values());
           if (!cancelled) setAutoRecipients(unique);
@@ -498,28 +494,22 @@ export default function SimpleSMSPage() {
           return false;
         };
 
-        const toName = (u: any) => {
-          const full = [u?.firstName, u?.lastName].filter(Boolean).join(' ').trim();
-          const grade = String((u as any)?.grade || '').trim();
-          if (grade && full) return `${grade} ${full}`;
-          return full;
-        };
         const toLabel = (u: any, roleLabel: string) => {
-          if (u?.isSuperAdmin || u?.role === 'support') {
-            return 'Support Technique — Équipe Support';
+          const base = formatMessagingParticipantLabel(
+            {
+              ...u,
+              roleMetierLabel: u?.roleMetierLabel || u?.role_metier_label || roleLabel,
+            },
+            role,
+            roleLabel,
+          );
+          if (isExternalMessagingViewer(role) || u?.isSuperAdmin || u?.role === 'support') {
+            return base;
           }
-          const fullName = toName(u);
-          const username = String(u?.username || '').trim();
-          const name = fullName || username || roleLabel;
-          const usernameSuffix = ''; // Retrait du matricule
-          const dept = u?.departement ? ` — ${u.departement}` : '';
-          const region = u?.region ? ` — ${u.region}` : '';
-
-          if (roleLabel === 'Secteur') {
-            return `${name}${usernameSuffix} — ${roleLabel}${dept}`;
-          }
-
-          return `${name}${usernameSuffix} — ${roleLabel}${region}`;
+          const suffix = roleLabel === 'Secteur'
+            ? (u?.departement ? ` — ${u.departement}` : '')
+            : (u?.region ? ` — ${u.region}` : '');
+          return `${base}${suffix}`;
         };
 
         const optsRaw = [
@@ -591,21 +581,37 @@ export default function SimpleSMSPage() {
       const mAny = msg as any;
       const sId = String(mAny?.sender?.id || mAny?.senderId || '');
       const isSuperSender = Boolean(mAny?.sender?.isSuperAdmin);
-      const sName = isSuperSender
-        ? 'Équipe Support'
-        : ([mAny?.sender?.firstName, mAny?.sender?.lastName].filter(Boolean).join(' ') || mAny?.senderDisplayName || mAny?.senderName || 'Équipe Support');
-      const sGrade = isSuperSender ? '' : String(mAny?.sender?.grade || '').trim();
-      const sRoleMetier = isSuperSender
-        ? 'Support Système'
-        : String(mAny?.sender?.roleMetierLabel || mAny?.sender?.role_metier_label || '').trim();
-      const sIdent = String(mAny?.sender?.id || mAny?.sender?.username || mAny?.sender?.email || mAny?.sender?.matricule || sName);
+      const formattedSender = formatMessagingParticipantLabel(
+        mAny?.sender || {
+          firstName: mAny?.senderFirstName,
+          lastName: mAny?.senderLastName,
+          role: mAny?.senderRole,
+          label: mAny?.senderDisplayName || mAny?.senderName,
+        },
+        role,
+        mAny?.senderDisplayName || mAny?.senderName || 'Inconnu',
+      );
+      const sGrade = isSuperSender || isExternalMessagingViewer(role) ? '' : String(mAny?.sender?.grade || '').trim();
+      const sIdent = String(mAny?.sender?.id || mAny?.sender?.username || mAny?.sender?.email || mAny?.sender?.matricule || formattedSender);
       const key = sId || sIdent;
       const time = new Date(mAny?.createdAt || 0);
-      const conv = convMap.get(key) || { contactKey: key, contactName: sGrade ? `${sGrade} ${sName}` : sName, contactInitial: sName.charAt(0).toUpperCase(), contactIdentifier: sIdent, contactGrade: sGrade, contactRoleMetier: sRoleMetier, lastMessage: mAny?.content || '', lastTime: time, lastIsSent: false, unreadCount: 0, messages: [] as any[] };
+      const conv = convMap.get(key) || {
+        contactKey: key,
+        contactName: formattedSender,
+        contactInitial: formattedSender.charAt(0).toUpperCase(),
+        contactIdentifier: sIdent,
+        contactGrade: sGrade,
+        contactRoleMetier: '',
+        lastMessage: mAny?.content || '',
+        lastTime: time,
+        lastIsSent: false,
+        unreadCount: 0,
+        messages: [] as any[],
+      };
       if (!convMap.has(key)) {
         convMap.set(key, conv);
       }
-      conv.messages.push({ id: Number(mAny.id), content: mAny?.content || '', time, isSent: false, senderName: sName, rawMsgObj: mAny });
+      conv.messages.push({ id: Number(mAny.id), content: mAny?.content || '', time, isSent: false, senderName: formattedSender, rawMsgObj: mAny });
       if (!mAny?.isRead && !mAny?.is_read) conv.unreadCount++;
       if (time > conv.lastTime) { conv.lastMessage = mAny?.content || ''; conv.lastTime = time; conv.lastIsSent = false; }
     }
@@ -615,7 +621,7 @@ export default function SimpleSMSPage() {
       let rName = '';
       let rIdent = '';
       let rGrade = '';
-      let rRoleMetier = '';
+      const rRoleMetier = '';
       let baseName = '';
 
       if (mAny?.isGroupMessage) {
@@ -628,15 +634,23 @@ export default function SimpleSMSPage() {
       } else {
         rId = String(mAny?.recipient?.id || mAny?.recipientId || '');
         const reader = mAny?.readers?.[0];
-
         const isSuperRecipient = Boolean(mAny?.recipient?.isSuperAdmin);
-        rGrade = isSuperRecipient ? '' : String(mAny?.recipient?.grade || reader?.grade || '').trim();
-        rRoleMetier = isSuperRecipient ? 'Support Système' : String(mAny?.recipient?.role_metier_label || '').trim();
-
-        baseName = isSuperRecipient
-          ? 'Équipe Support'
-          : ([mAny?.recipient?.firstName, mAny?.recipient?.lastName].filter(Boolean).join(' ') || reader?.name || mAny?.recipientIdentifier || (rId ? 'Utilisateur' : 'Destinataire'));
-        rName = rGrade ? `${rGrade} ${baseName}` : baseName;
+        rGrade = isSuperRecipient || isExternalMessagingViewer(role) ? '' : String(mAny?.recipient?.grade || reader?.grade || '').trim();
+        rName = formatMessagingParticipantLabel(
+          mAny?.recipient || {
+            role: reader?.role,
+            firstName: reader?.firstName,
+            lastName: reader?.lastName,
+            nationality: reader?.nationality,
+            zoneAmodieeName: reader?.zoneAmodieeName,
+            roleMetierLabel: reader?.roleMetierLabel,
+            name: reader?.name,
+            label: mAny?.recipientIdentifier,
+          },
+          role,
+          mAny?.recipientIdentifier || (rId ? 'Utilisateur' : 'Destinataire'),
+        );
+        baseName = rName;
         rIdent = String(rId || mAny?.recipientIdentifier || mAny?.recipient?.username || mAny?.recipient?.email || reader?.matricule || 'deleted');
       }
 
@@ -883,7 +897,7 @@ export default function SimpleSMSPage() {
                     </div>
                   </div>
                 )}
-                <div className="flex-1 overflow-y-auto pb-20">
+                <div className="flex-1 overflow-y-auto overflow-x-hidden subtle-scrollbar pb-20">
                   {/* Skeleton loader while fetching */}
                   {initialLoadRef.current && (loadingInbox || loadingSent) && conversations.length === 0 && (
                     <div className="flex flex-col gap-0 animate-pulse">
@@ -1309,7 +1323,7 @@ export default function SimpleSMSPage() {
                     )}
                   </div>
                 </div>
-                <div className="flex-1 overflow-y-auto pb-20">
+                <div className="flex-1 overflow-y-auto overflow-x-hidden subtle-scrollbar pb-20">
                   {recipientOptions.filter(r => !newRecipientSearch || r.label.toLowerCase().includes(newRecipientSearch.toLowerCase())).map((r, i) => (
                     <button key={i} onClick={() => {
                       const existingConv = conversations.find(c => String(c.contactKey) === String(r.value) || c.contactIdentifier === r.value);
@@ -1637,7 +1651,7 @@ export default function SimpleSMSPage() {
     return (
       <div className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50">
         <AgentTopHeader />
-        <div className="flex-1 overflow-y-auto overflow-x-hidden no-scrollbar overscroll-contain pb-24">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain pb-24">
           <div className="w-full max-w-3xl mx-auto px-2 sm:px-4 py-4">
             <div className="bg-gray-50 border-2 border-gray-300 rounded-lg overflow-hidden flex flex-col min-h-0 shadow-sm">
               <div className="bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between gap-3">
@@ -1712,7 +1726,7 @@ export default function SimpleSMSPage() {
   }
 
   return (
-    <div className={`flex flex-col bg-transparent ${usePhoneMessagingUi ? 'h-full' : 'min-h-screen'}`}>
+    <div className={`flex flex-col bg-transparent ${usePhoneMessagingUi ? 'h-full' : 'min-h-[calc(100dvh-140px)]'}`}>
       {inboxOnly && <AgentTopHeader />}
       <ResponsivePage className={`bg-transparent w-full ${usePhoneMessagingUi ? 'flex-1 h-full flex flex-col' : 'flex-1'}`}>
         <div className={`${usePhoneMessagingUi ? 'w-full' : inboxOnly ? 'mx-auto max-w-3xl' : 'mx-auto max-w-6xl'} ${usePhoneMessagingUi ? 'h-full flex flex-col flex-1' : ''}`}>
@@ -1774,7 +1788,7 @@ export default function SimpleSMSPage() {
                         <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Rechercher" className="bg-transparent outline-none text-sm w-full" />
                       </div>
                     </div>
-                    <div className="flex-1 overflow-y-auto">
+                    <div className="flex-1 overflow-y-auto overflow-x-hidden subtle-scrollbar">
                       {conversations.length === 0 && (
                         <div className="flex flex-col items-center justify-center h-full gap-2 py-12">
                           <p className="text-sm text-gray-400">Aucune conversation</p>
@@ -1785,7 +1799,7 @@ export default function SimpleSMSPage() {
                           <ContactAvatar size="lg" unread={conv.unreadCount > 0} isGroup={conv.contactInitial === 'G'} />
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center justify-between gap-2">
-                              <span className={`text-[13px] truncate ${conv.unreadCount > 0 ? 'font-bold text-gray-900' : 'font-medium text-gray-400'}`}>{conv.contactName}</span>
+                              <span className={`text-[13px] truncate ${conv.unreadCount > 0 ? 'font-bold text-gray-900' : 'font-semibold text-gray-800'}`}>{conv.contactName}</span>
                               <span className="text-[10px] text-gray-400 shrink-0">{formatRelTime(conv.lastTime)}</span>
                             </div>
                             {conv.contactRoleMetier && <p className="text-[10px] text-green-700 font-medium truncate">{conv.contactRoleMetier}</p>}
@@ -1835,7 +1849,7 @@ export default function SimpleSMSPage() {
                         )}
                       </div>
                     </div>
-                    <div className="flex-1 overflow-y-auto px-3 py-3 space-y-2 bg-slate-50">
+                    <div className="flex-1 overflow-y-auto overflow-x-hidden subtle-scrollbar px-3 py-3 space-y-2 bg-slate-50">
                       {selectedConversation.messages.length === 0 && (
                         <div className="flex items-center justify-center h-full"><p className="text-xs text-gray-400">Aucun message</p></div>
                       )}
@@ -2007,7 +2021,7 @@ export default function SimpleSMSPage() {
                           className="flex-1 bg-transparent outline-none text-sm" />
                       </div>
                     </div>
-                    <div className="flex-1 overflow-y-auto">
+                    <div className="flex-1 overflow-y-auto overflow-x-hidden subtle-scrollbar">
 
                       {/* Superviseurs / destinataires automatiques */}
                       {autoRecipients.filter(r => !newRecipientSearch || r.label.toLowerCase().includes(newRecipientSearch.toLowerCase())).map((r, i) => (
@@ -2015,7 +2029,7 @@ export default function SimpleSMSPage() {
                           <ContactAvatar size="md" variant="search" />
                           <div className="min-w-0 flex-1">
                             <div className="text-sm font-medium text-gray-800 truncate">{r.label}</div>
-                            <div className="text-[10px] text-gray-500">{r.roleTag}</div>
+                            {r.roleTag && <div className="text-[10px] text-gray-500">{r.roleTag}</div>}
                           </div>
                         </button>
                       ))}

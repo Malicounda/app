@@ -205,6 +205,7 @@ export default function GuidesPage() {
                     <Button
                       variant={guide.isActive ? "destructive" : "outline"}
                       size="sm"
+                      title={guide.isActive ? "Désactiver ce guide" : "Activer ce guide"}
                       onClick={() => toggleGuideStatus(guide.id, guide.isActive)}
                       disabled={processing[guide.id]}
                     >

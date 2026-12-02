@@ -36,8 +36,10 @@ interface Hunter {
     lastName: string;
     email?: string;
     phone?: string;
-    idNumber: string;
-    permitNumber?: string;
+    idNumber?: string;
+    permitNumber?: string | null;
+    permitStatus?: string | null;
+    hasActivePermit?: boolean;
     permitCategory?: string;
     nationality?: string;
     departement?: string;
@@ -79,7 +81,7 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
             method: 'POST',
             data: { hunterId }
         }),
-        onSuccess: () => {
+        onSuccess: async () => {
             toast({
                 title: "Chasseur associé avec succès",
                 description: "Le chasseur a été associé avec succès à votre profil de guide.",
@@ -88,20 +90,25 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
             setSelectedHunter(null);
             setSearchQuery('');
             setSearchResults([]);
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: ["/api/guides"] }),
+                queryClient.invalidateQueries({ queryKey: ["/guides"] }),
+                queryClient.invalidateQueries({ queryKey: ["/permits/by-hunters"] }),
+                queryClient.invalidateQueries({ queryKey: ["/api/permits", "by-associated-hunters"] }),
+                queryClient.invalidateQueries({ queryKey: ["/api/taxes", "by-associated-hunters"] }),
+                queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities"] }),
+                queryClient.refetchQueries({ queryKey: ["/api/guides", Number(guideId), "hunters"] }),
+            ]);
             onAssociationComplete?.();
-            queryClient.invalidateQueries({ queryKey: ["/api/guides", guideId, "hunters"] });
         },
         onError: (error: any) => {
             let errorMessage = "Une erreur est survenue lors de l'association du chasseur.";
             let errorTitle = "Erreur d'association";
             
-            // Vérifier si c'est une erreur de chasseur déjà associé
-            if (error.message) {
+            if (error?.message) {
                 if (error.message.includes("déjà associé par vous")) {
                     errorTitle = "Chasseur déjà associé";
-                    errorMessage = "Ce chasseur est déjà associé par vous.";
-                    
-                    // Afficher une boîte de dialogue claire au lieu d'un simple toast
+                    errorMessage = "Ce chasseur est déjà associé à votre compte.";
                     setErrorTitle(errorTitle);
                     setErrorMessage(errorMessage);
                     setShowErrorDialog(true);
@@ -110,19 +117,25 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
                 
                 if (error.message.includes("déjà associé par le guide")) {
                     errorTitle = "Chasseur déjà associé";
-                    errorMessage = error.message; // Utiliser directement le message du backend qui contient le nom du guide
-                    
-                    // Afficher une boîte de dialogue claire au lieu d'un simple toast
+                    errorMessage = error.message;
                     setErrorTitle(errorTitle);
                     setErrorMessage(errorMessage);
                     setShowErrorDialog(true);
                     return;
-                } else {
-                    errorMessage = error.message;
                 }
+
+                if (error.status === 409 || error.message.includes("Association refusée")) {
+                    errorTitle = "Permis actif requis";
+                    errorMessage = error.message;
+                    setErrorTitle(errorTitle);
+                    setErrorMessage(errorMessage);
+                    setShowErrorDialog(true);
+                    return;
+                }
+
+                errorMessage = error.message;
             }
             
-            // Pour les autres erreurs, utiliser le toast normal
             toast({
                 title: errorTitle,
                 description: errorMessage,
@@ -144,22 +157,31 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
 
         setIsSearching(true);
         try {
-            // D'abord essayer la recherche par numéro d'identité
+            // D'abord essayer la recherche unifiée (CNI, nom, téléphone ou n° de permis)
             let response = await apiRequest<Hunter[]>({
-                url: `/api/hunters/search?idNumber=${encodeURIComponent(searchQuery.trim())}`,
+                url: `/api/hunters/search?q=${encodeURIComponent(searchQuery.trim())}`,
                 method: 'GET'
             });
 
-            // Si aucun résultat par numéro d'identité, essayer par numéro de permis
+            // Repli par numéro de permis si la recherche directe n'a rien renvoyé
             if (!response || response.length === 0) {
                 try {
-                    const permitResponse = await apiRequest<any>({
-                        url: `/api/permits/search?permitNumber=${encodeURIComponent(searchQuery.trim())}`,
+                    const permitList = await apiRequest<any[]>({
+                        url: `/api/permits/search?query=${encodeURIComponent(searchQuery.trim())}`,
                         method: 'GET'
                     });
-                    
-                    if (permitResponse && permitResponse.hunter) {
-                        response = [permitResponse.hunter];
+                    const firstPermit = Array.isArray(permitList) ? permitList[0] : (permitList as any)?.hunter ? { hunterId: (permitList as any).hunter?.id } : null;
+                    if (firstPermit?.hunterId) {
+                        const hunterRes = await apiRequest<Hunter>({
+                            url: `/api/hunters/${firstPermit.hunterId}`,
+                            method: 'GET'
+                        });
+                        if (hunterRes?.id) {
+                            response = [{
+                                ...hunterRes,
+                                permitNumber: hunterRes.permitNumber || (firstPermit as any)?.permitNumber,
+                            }];
+                        }
                     }
                 } catch (permitError) {
                     // Ignorer l'erreur de recherche par permis si la recherche par ID a déjà échoué
@@ -271,40 +293,40 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
     const handleQRScanResult = (qrData: any) => {
         stopCamera();
         
-        console.log('QR Code scanné:', qrData); // Debug
-        
-        let hunterId = '';
+        let hunterLookup = '';
+        let isInternalId = false;
         
         try {
-            // Essayer de parser comme JSON si c'est un objet
             const parsed = typeof qrData === 'string' ? JSON.parse(qrData) : qrData;
             if (parsed && typeof parsed === 'object') {
-                if (parsed.hunterId) {
-                    hunterId = String(parsed.hunterId);
+                if (parsed.permitNumber) {
+                    hunterLookup = String(parsed.permitNumber);
+                } else if (parsed.idNumber) {
+                    hunterLookup = String(parsed.idNumber);
+                } else if (parsed.hunterId) {
+                    hunterLookup = String(parsed.hunterId);
+                    isInternalId = /^\d+$/.test(hunterLookup.trim());
                 } else if (parsed.id) {
-                    hunterId = String(parsed.id);
-                } else if (parsed.userId) {
-                    hunterId = String(parsed.userId);
+                    hunterLookup = String(parsed.id);
+                    isInternalId = /^\d+$/.test(hunterLookup.trim());
                 } else {
-                    hunterId = extractHunterIdFromText(typeof qrData === 'string' ? qrData : String(qrData || ''));
+                    hunterLookup = extractHunterIdFromText(typeof qrData === 'string' ? qrData : String(qrData || ''));
                 }
             } else {
-                hunterId = extractHunterIdFromText(String(qrData || ''));
+                hunterLookup = extractHunterIdFromText(String(qrData || ''));
             }
         } catch (e) {
             if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-            // Si ce n'est pas du JSON, extraire le numéro de pièce d'identité du texte
-            hunterId = extractHunterIdFromText(typeof qrData === 'string' ? qrData : String(qrData || ''));
+            hunterLookup = extractHunterIdFromText(typeof qrData === 'string' ? qrData : String(qrData || ''));
         }
         
-        console.log('Hunter ID extrait:', hunterId);
-        
-        if (hunterId && hunterId.trim() && hunterId !== '[object Object]') {
+        const trimmed = hunterLookup.trim();
+        if (trimmed && trimmed !== '[object Object]') {
             toast({
                 title: "QR Code détecté",
-                description: `Recherche du chasseur: ${hunterId}`,
+                description: isInternalId ? "Recherche du profil chasseur..." : `Recherche : ${trimmed}`,
             });
-            searchHunterById(hunterId.trim());
+            searchHunterById(trimmed, isInternalId);
         } else {
             toast({
                 title: "QR Code invalide",
@@ -352,36 +374,74 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
     };
 
 
-    // Rechercher un chasseur par ID (depuis QR code)
-    const searchHunterById = async (hunterId: string) => {
+    // Rechercher un chasseur par ID interne ou identifiant QR (permis / pièce)
+    const searchHunterById = async (lookupValue: string, isInternalId = false) => {
         setIsSearching(true);
         try {
-            console.log('Recherche du chasseur avec ID:', hunterId);
-            
-            // Utiliser l'endpoint de recherche par numéro d'identité
-            const response = await apiRequest<Hunter[]>({
-                url: `/api/hunters/search?idNumber=${encodeURIComponent(hunterId)}`,
-                method: 'GET'
-            });
-            
-            console.log('Résultats de recherche:', response);
-            
-            if (response && response.length > 0) {
-                // Prendre le premier résultat
-                const hunter = response[0];
-                setSelectedHunter(hunter);
+            let foundHunter: Hunter | null = null;
+
+            if (isInternalId && /^\d+$/.test(lookupValue)) {
+                try {
+                    const direct = await apiRequest<Hunter>({
+                        url: `/api/hunters/${encodeURIComponent(lookupValue)}`,
+                        method: 'GET'
+                    });
+                    if (direct?.id) {
+                        foundHunter = direct;
+                    }
+                } catch {
+                    // Continuer vers la recherche unifiée si introuvable par ID direct
+                }
+            }
+
+            if (!foundHunter) {
+                const response = await apiRequest<Hunter[]>({
+                    url: `/api/hunters/search?q=${encodeURIComponent(lookupValue)}`,
+                    method: 'GET'
+                });
+                if (Array.isArray(response) && response.length > 0) {
+                    foundHunter = response[0];
+                }
+            }
+
+            if (!foundHunter) {
+                try {
+                    const permitList = await apiRequest<any[]>({
+                        url: `/api/permits/search?query=${encodeURIComponent(lookupValue)}`,
+                        method: 'GET'
+                    });
+                    const firstPermit = Array.isArray(permitList) ? permitList[0] : null;
+                    if (firstPermit?.hunterId) {
+                        const direct = await apiRequest<Hunter>({
+                            url: `/api/hunters/${firstPermit.hunterId}`,
+                            method: 'GET'
+                        });
+                        if (direct?.id) {
+                            foundHunter = {
+                                ...direct,
+                                permitNumber: direct.permitNumber || firstPermit.permitNumber,
+                            };
+                        }
+                    }
+                } catch {
+                    // Ignorer repli
+                }
+            }
+
+            if (foundHunter) {
+                setSelectedHunter(foundHunter);
                 toast({
                     title: "Chasseur trouvé",
-                    description: `${hunter.firstName} ${hunter.lastName} a été trouvé avec succès.`
+                    description: `${foundHunter.firstName} ${foundHunter.lastName} prêt pour confirmation.`
                 });
             } else {
-                throw new Error('Aucun chasseur trouvé avec ce numéro d\'identité');
+                throw new Error("Aucun chasseur trouvé avec cet identifiant ou numéro de permis.");
             }
         } catch (error: any) {
             console.error('Erreur lors de la recherche du chasseur:', error);
             toast({
                 title: "Chasseur non trouvé",
-                description: error.message || "Aucun chasseur trouvé avec cet ID.",
+                description: error.message || "Aucun chasseur trouvé avec cet identifiant.",
                 variant: "destructive",
             });
         } finally {
@@ -429,20 +489,75 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
                         </Button>
                     </DialogTrigger>
                 ) : null}
-                <DialogContent className="max-w-md w-[95vw] rounded-2xl p-0 overflow-hidden bg-white shadow-2xl border-2 border-emerald-500/80 ring-4 ring-emerald-500/20">
-                    <div className="bg-emerald-50/50 px-6 py-5 border-b border-emerald-100/50">
-                        <DialogHeader>
-                            <DialogTitle className="flex items-center gap-2 text-lg font-bold text-slate-800">
-                                <UserPlus className="h-5 w-5 text-emerald-600" />
+                <DialogContent className="w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:max-w-md max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl p-0 gap-0 bg-white shadow-2xl border-2 border-emerald-500/80 ring-4 ring-emerald-500/20">
+                    <div className="bg-emerald-50/70 px-4 py-4 sm:px-6 sm:py-5 border-b border-emerald-100/80 shrink-0 pr-10">
+                        <DialogHeader className="text-left">
+                            <DialogTitle className="flex items-center gap-2 text-base sm:text-lg font-bold text-slate-800">
+                                <UserPlus className="h-5 w-5 text-emerald-600 shrink-0" />
                                 Associer des Chasseurs
                             </DialogTitle>
-                            <DialogDescription className="text-slate-500 text-sm mt-1.5">
-                                Recherchez un chasseur par numéro de pièce, numéro de permis ou scannez son QR code pour l'associer.
+                            <DialogDescription className="text-slate-500 text-xs sm:text-sm mt-1">
+                                Recherchez un chasseur par nom, numéro de permis, pièce d'identité ou QR code.
                             </DialogDescription>
                         </DialogHeader>
                     </div>
 
-                    <div className="p-6 pt-4">
+                    <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
+                        {selectedHunter ? (
+                            <div className="w-full bg-white rounded-2xl border border-emerald-200 shadow-sm overflow-hidden animate-in fade-in duration-200">
+                                <div className="bg-emerald-50 px-4 py-3 border-b border-emerald-100 flex items-center gap-2">
+                                    <CheckCircle className="h-5 w-5 text-emerald-600 shrink-0" />
+                                    <h3 className="font-bold text-emerald-800 text-sm sm:text-base">Confirmer l'association</h3>
+                                </div>
+                                <div className="p-4 sm:p-5 space-y-5">
+                                    <div className="flex items-center gap-3.5 bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+                                        <Avatar className="h-12 w-12 sm:h-14 sm:w-14 ring-2 ring-white shadow-sm shrink-0">
+                                            <AvatarImage src={selectedHunter.photo} />
+                                            <AvatarFallback className="bg-emerald-100 text-emerald-700 text-base sm:text-lg font-bold">
+                                                {(selectedHunter.firstName || '').charAt(0)}{(selectedHunter.lastName || '').charAt(0)}
+                                            </AvatarFallback>
+                                        </Avatar>
+                                        <div className="flex-1 min-w-0">
+                                            <h4 className="font-semibold text-slate-800 text-base sm:text-lg truncate">
+                                                {selectedHunter.firstName} {selectedHunter.lastName}
+                                            </h4>
+                                            <p className="text-xs sm:text-sm text-slate-600 truncate flex items-center gap-1.5 mt-0.5">
+                                                <CreditCard className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                                                {selectedHunter.permitNumber ? `Permis : ${selectedHunter.permitNumber}` : 'Aucun permis enregistré'}
+                                            </p>
+                                            {selectedHunter.hasActivePermit === false && (
+                                                <p className="text-[11px] text-amber-700 font-medium mt-1">
+                                                    Attention : aucun permis actif valide détecté.
+                                                </p>
+                                            )}
+                                        </div>
+                                    </div>
+                                    <div className="flex flex-col-reverse sm:flex-row gap-2.5">
+                                        <Button 
+                                            type="button"
+                                            variant="outline" 
+                                            onClick={() => setSelectedHunter(null)}
+                                            disabled={associateMutation.isPending}
+                                            className="w-full sm:flex-1 rounded-xl h-10 sm:h-11 border-slate-200 text-slate-600 hover:bg-slate-50"
+                                        >
+                                            Retour
+                                        </Button>
+                                        <Button 
+                                            type="button"
+                                            onClick={confirmAssociation}
+                                            disabled={associateMutation.isPending}
+                                            className="w-full sm:flex-1 rounded-xl h-10 sm:h-11 bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/20"
+                                        >
+                                            {associateMutation.isPending ? (
+                                                <Loader2 className="h-4 w-4 animate-spin" />
+                                            ) : (
+                                                "Confirmer l'association"
+                                            )}
+                                        </Button>
+                                    </div>
+                                </div>
+                            </div>
+                        ) : (
                         <Tabs
                             value={activeTab}
                             onValueChange={(val) => {
@@ -453,46 +568,46 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
                             }}
                             className="w-full"
                         >
-                            <TabsList className="grid w-full grid-cols-2 mb-6 bg-slate-100/80 p-1 rounded-xl">
-                                <TabsTrigger value="qr" className="flex items-center justify-center gap-2 rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm data-[state=active]:text-emerald-700 transition-all">
-                                    <QrCode className="h-4 w-4" />
-                                    Scan QR Code
+                            <TabsList className="grid w-full grid-cols-2 mb-5 bg-slate-100/80 p-1 rounded-xl">
+                                <TabsTrigger value="qr" className="flex items-center justify-center gap-1.5 text-xs sm:text-sm rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm data-[state=active]:text-emerald-700 transition-all">
+                                    <QrCode className="h-4 w-4 shrink-0" />
+                                    <span className="truncate">Scan QR Code</span>
                                 </TabsTrigger>
-                                <TabsTrigger value="manual" className="flex items-center justify-center gap-2 rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm data-[state=active]:text-emerald-700 transition-all">
-                                    <Search className="h-4 w-4" />
-                                    Recherche manuelle
+                                <TabsTrigger value="manual" className="flex items-center justify-center gap-1.5 text-xs sm:text-sm rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm data-[state=active]:text-emerald-700 transition-all">
+                                    <Search className="h-4 w-4 shrink-0" />
+                                    <span className="truncate">Recherche manuelle</span>
                                 </TabsTrigger>
                             </TabsList>
 
                             <TabsContent value="manual" className="space-y-4 focus-visible:outline-none focus-visible:ring-0">
-                                <div className="space-y-1.5">
-                                    <h3 className="font-semibold text-slate-800">Rechercher par numéro de pièce ou permis</h3>
-                                    <p className="text-sm text-slate-500">
-                                        Saisissez le numéro de pièce d'identité ou le numéro de permis du chasseur que vous souhaitez associer
+                                <div className="space-y-1">
+                                    <h3 className="font-semibold text-slate-800 text-sm sm:text-base">Rechercher un chasseur</h3>
+                                    <p className="text-xs sm:text-sm text-slate-500">
+                                        Saisissez le numéro de permis, le nom complet ou la référence du chasseur
                                     </p>
                                 </div>
                                 
-                                <div className="space-y-4 pt-2">
+                                <div className="space-y-4 pt-1">
                                     <div className="space-y-2">
-                                        <Label htmlFor="search" className="text-xs font-medium text-slate-600 uppercase tracking-wider">Numéro de pièce ou permis</Label>
+                                        <Label htmlFor="search" className="text-xs font-medium text-slate-600 uppercase tracking-wider">Permis, nom ou pièce</Label>
                                         <div className="flex gap-2">
-                                            <div className="relative flex-1">
+                                            <div className="relative flex-1 min-w-0">
                                                 <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none">
                                                     <CreditCard className="h-4 w-4 text-slate-400" />
                                                 </div>
                                                 <Input
                                                     id="search"
-                                                    placeholder="Ex: 1234567890123 ou PER-2024-001234"
+                                                    placeholder="Ex: P-SN-2026-7E142 ou nom"
                                                     value={searchQuery}
                                                     onChange={(e) => setSearchQuery(e.target.value)}
-                                                    onKeyPress={(e) => e.key === 'Enter' && searchHunters()}
+                                                    onKeyDown={(e) => e.key === 'Enter' && searchHunters()}
                                                     className="pl-9 bg-slate-50 border-slate-200 focus-visible:ring-emerald-500"
                                                 />
                                             </div>
                                             <Button 
                                                 onClick={searchHunters}
                                                 disabled={isSearching}
-                                                className="bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-colors px-4"
+                                                className="bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-colors px-3.5 sm:px-4 shrink-0"
                                             >
                                                 {isSearching ? (
                                                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -512,21 +627,21 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
                                             </h4>
                                             <div className="max-h-[40vh] overflow-y-auto pr-1 space-y-2 custom-scrollbar">
                                                 {searchResults.map((hunter) => (
-                                                    <div key={hunter.id} className="p-3.5 bg-white border border-slate-200 rounded-xl hover:border-emerald-200 hover:shadow-md transition-all group flex flex-col gap-3">
+                                                    <div key={hunter.id} className="p-3 bg-white border border-slate-200 rounded-xl hover:border-emerald-200 hover:shadow-md transition-all group flex flex-col gap-2.5">
                                                         <div className="flex items-center gap-3">
-                                                            <Avatar className="h-10 w-10 ring-2 ring-emerald-50">
+                                                            <Avatar className="h-10 w-10 ring-2 ring-emerald-50 shrink-0">
                                                                 <AvatarImage src={hunter.photo} />
                                                                 <AvatarFallback className="bg-emerald-100 text-emerald-700 font-bold">
-                                                                    {hunter.firstName.charAt(0)}{hunter.lastName.charAt(0)}
+                                                                    {(hunter.firstName || '').charAt(0)}{(hunter.lastName || '').charAt(0)}
                                                                 </AvatarFallback>
                                                             </Avatar>
                                                             <div className="flex-1 min-w-0">
-                                                                <h5 className="font-semibold text-slate-800 truncate">
+                                                                <h5 className="font-semibold text-slate-800 truncate text-sm sm:text-base">
                                                                     {hunter.firstName} {hunter.lastName}
                                                                 </h5>
-                                                                <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
-                                                                    <Badge variant="secondary" className="bg-slate-100 text-slate-600 font-medium px-1.5 py-0">
-                                                                        {hunter.idNumber}
+                                                                <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 mt-0.5">
+                                                                    <Badge variant="secondary" className={`font-medium px-1.5 py-0 text-[11px] ${hunter.hasActivePermit ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-600'}`}>
+                                                                        {hunter.permitNumber ? `Permis : ${hunter.permitNumber}` : 'Aucun permis'}
                                                                     </Badge>
                                                                     {hunter.nationality && (
                                                                         <span className="truncate">{hunter.nationality}</span>
@@ -534,21 +649,17 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
                                                                 </div>
                                                             </div>
                                                         </div>
-                                                        <div className="flex items-center justify-between pt-2 border-t border-slate-50">
-                                                            <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                                                                {hunter.permitNumber ? (
-                                                                    <>
-                                                                        <CreditCard className="h-3.5 w-3.5 text-emerald-500" />
-                                                                        <span className="font-medium">{hunter.permitNumber}</span>
-                                                                    </>
-                                                                ) : (
-                                                                    <span className="italic">Aucun permis</span>
-                                                                )}
+                                                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-50">
+                                                            <div className="flex items-center gap-1.5 text-xs text-slate-500 min-w-0">
+                                                                <CreditCard className={`h-3.5 w-3.5 shrink-0 ${hunter.hasActivePermit ? 'text-emerald-600' : 'text-slate-400'}`} />
+                                                                <span className="font-medium truncate">
+                                                                    {hunter.hasActivePermit ? 'Permis actif' : (hunter.permitNumber ? 'Permis inactif/expiré' : 'Permis actif requis')}
+                                                                </span>
                                                             </div>
                                                             <Button 
                                                                 size="sm"
                                                                 onClick={() => handleAssociate(hunter)}
-                                                                className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 shadow-sm h-8 rounded-lg"
+                                                                className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 shadow-sm h-8 rounded-lg shrink-0"
                                                             >
                                                                 <UserPlus className="h-3.5 w-3.5 mr-1.5" />
                                                                 Sélectionner
@@ -564,21 +675,21 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
 
 
                             <TabsContent value="qr" className="space-y-4 focus-visible:outline-none focus-visible:ring-0">
-                                <div className="space-y-1.5">
-                                    <h3 className="font-semibold text-slate-800">Scanner un QR Code</h3>
-                                    <p className="text-sm text-slate-500">
+                                <div className="space-y-1">
+                                    <h3 className="font-semibold text-slate-800 text-sm sm:text-base">Scanner un QR Code</h3>
+                                    <p className="text-xs sm:text-sm text-slate-500">
                                         Utilisez la caméra de votre appareil pour scanner rapidement le QR code du chasseur
                                     </p>
                                 </div>
-                                <div className="space-y-4 pt-2">
+                                <div className="space-y-4 pt-1">
                                     <div className="relative w-full mx-auto overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
                                         <video
                                             ref={videoRef}
                                             className="w-full h-auto bg-black"
                                             style={{ 
                                                 display: isScanning ? 'block' : 'none',
-                                                minHeight: '250px',
-                                                maxHeight: '400px',
+                                                minHeight: '220px',
+                                                maxHeight: '340px',
                                                 objectFit: 'cover'
                                             }}
                                             playsInline
@@ -595,18 +706,18 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
                                             </div>
                                         )}
                                         {!isScanning && (
-                                            <div className="w-full aspect-video flex flex-col items-center justify-center gap-4 p-8">
-                                                <div className="h-16 w-16 rounded-full bg-slate-200/50 flex items-center justify-center">
-                                                    <QrCode className="h-8 w-8 text-slate-400" />
+                                            <div className="w-full aspect-video flex flex-col items-center justify-center gap-3 p-6">
+                                                <div className="h-14 w-14 rounded-full bg-slate-200/50 flex items-center justify-center">
+                                                    <QrCode className="h-7 w-7 text-slate-400" />
                                                 </div>
-                                                <p className="text-sm text-slate-500 text-center max-w-[200px]">
+                                                <p className="text-xs sm:text-sm text-slate-500 text-center max-w-[220px]">
                                                     Positionnez le QR code dans le cadre une fois la caméra activée
                                                 </p>
                                             </div>
                                         )}
                                     </div>
                                     
-                                    <div className="flex justify-center pt-2">
+                                    <div className="flex justify-center pt-1">
                                         {!isScanning ? (
                                             <Button onClick={startCamera} className="bg-slate-800 hover:bg-slate-900 text-white rounded-full px-6 shadow-md transition-transform active:scale-95">
                                                 <Camera className="h-4 w-4 mr-2" />
@@ -621,64 +732,14 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
                                 </div>
                             </TabsContent>
                         </Tabs>
-
-                    {/* Confirmation d'association */}
-                    {selectedHunter && (
-                        <div className="absolute inset-0 z-10 bg-white/60 backdrop-blur-sm flex flex-col items-center justify-center p-6 animate-in fade-in duration-200">
-                            <div className="w-full max-w-sm bg-white rounded-2xl shadow-xl border border-emerald-100 overflow-hidden animate-in slide-in-from-bottom-8 duration-300">
-                                <div className="bg-emerald-50 px-5 py-4 border-b border-emerald-100 flex items-center gap-2">
-                                    <CheckCircle className="h-5 w-5 text-emerald-600" />
-                                    <h3 className="font-bold text-emerald-800">Confirmer l'association</h3>
-                                </div>
-                                <div className="p-5">
-                                    <div className="flex items-center gap-4 mb-6 bg-slate-50 p-3 rounded-xl border border-slate-100">
-                                        <Avatar className="h-14 w-14 ring-2 ring-white shadow-sm">
-                                            <AvatarImage src={selectedHunter.photo} />
-                                            <AvatarFallback className="bg-emerald-100 text-emerald-700 text-lg font-bold">
-                                                {selectedHunter.firstName.charAt(0)}{selectedHunter.lastName.charAt(0)}
-                                            </AvatarFallback>
-                                        </Avatar>
-                                        <div className="flex-1 min-w-0">
-                                            <h4 className="font-semibold text-slate-800 text-lg truncate">
-                                                {selectedHunter.firstName} {selectedHunter.lastName}
-                                            </h4>
-                                            <p className="text-sm text-slate-500 truncate flex items-center gap-1.5 mt-0.5">
-                                                <CreditCard className="h-3.5 w-3.5" />
-                                                {selectedHunter.idNumber}
-                                            </p>
-                                        </div>
-                                    </div>
-                                    <div className="flex gap-3">
-                                        <Button 
-                                            variant="outline" 
-                                            onClick={() => setSelectedHunter(null)}
-                                            className="flex-1 rounded-xl h-11 border-slate-200 text-slate-600 hover:bg-slate-50"
-                                        >
-                                            Annuler
-                                        </Button>
-                                        <Button 
-                                            onClick={confirmAssociation}
-                                            disabled={associateMutation.isPending}
-                                            className="flex-1 rounded-xl h-11 bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/20"
-                                        >
-                                            {associateMutation.isPending ? (
-                                                <Loader2 className="h-4 w-4 animate-spin" />
-                                            ) : (
-                                                "Confirmer"
-                                            )}
-                                        </Button>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    )}
+                        )}
                     </div>
                 </DialogContent>
             </Dialog>
 
             {/* Boîte de dialogue d'erreur pour les associations existantes */}
             <Dialog open={showErrorDialog} onOpenChange={setShowErrorDialog}>
-                <DialogContent className="sm:max-w-md">
+                <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md max-h-[88dvh] overflow-y-auto rounded-2xl p-5 sm:p-6">
                     <DialogHeader>
                         <DialogTitle className="flex items-center gap-2 text-red-600">
                             <XCircle className="h-5 w-5" />

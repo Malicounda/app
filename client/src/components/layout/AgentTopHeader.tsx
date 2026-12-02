@@ -141,7 +141,9 @@ export default function AgentTopHeader() {
       } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  return { total: 0  }; }
     },
     enabled: !!user,
-    refetchInterval: 5_000,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    staleTime: 15_000,
   });
   const unreadMsg = unreadMsgCount?.total ?? 0;
 

@@ -9,6 +9,16 @@ import { db } from '../db.js';
 import { storage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { defaultTelemetryCollector } from './middlewares/apiTelemetry.middleware.js';
+import superadminPartnerApiRoutes from './superadmin-partner-api.routes.js';
+import {
+  captureCampaignHealthSnapshot,
+  collectDbSessionsHealth,
+  executeSessionsCleanup,
+  listCampaignHealthSnapshots,
+  previewSessionsCleanup,
+  savePersistedSessionPolicy,
+  type SnapshotPhase,
+} from '../lib/sessionHealth.js';
 
 const require = createRequire(import.meta.url);
 const yaml = require('js-yaml') as { load: (input: string) => unknown };
@@ -729,5 +739,97 @@ router.get('/performance', async (req: Request, res: Response) => {
     handleSqlError(res, 'performance', error);
   }
 });
+
+// 10. Santé Base de données, Pool & Sessions (Avant / Après campagne)
+router.get('/db-sessions-health', async (req: Request, res: Response) => {
+  try {
+    const limit = clampInt(req.query.limit, 25, 1, 100);
+    const [health, snapshots] = await Promise.all([
+      collectDbSessionsHealth(),
+      listCampaignHealthSnapshots(limit),
+    ]);
+    res.json({ health, snapshots });
+  } catch (error) {
+    handleSqlError(res, 'db-sessions-health', error);
+  }
+});
+
+// 11. Capture d'un instantané Avant / Pendant / Après campagne
+router.post('/db-sessions-health/snapshots', async (req: Request, res: Response) => {
+  try {
+    const rawPhase = typeof req.body?.phase === 'string' ? req.body.phase.trim().toLowerCase() : '';
+    const allowedPhases = new Set<SnapshotPhase>(['before', 'during', 'after', 'manual']);
+    const phase: SnapshotPhase | undefined = allowedPhases.has(rawPhase as SnapshotPhase)
+      ? (rawPhase as SnapshotPhase)
+      : undefined;
+    const label = typeof req.body?.label === 'string' ? req.body.label : undefined;
+    const userId = Number((req as any).user?.id);
+
+    const snapshot = await captureCampaignHealthSnapshot({
+      label,
+      phase,
+      source: 'manual',
+      userId: Number.isInteger(userId) && userId > 0 ? userId : null,
+    });
+    const snapshots = await listCampaignHealthSnapshots(25);
+    res.status(201).json({ snapshot, snapshots });
+  } catch (error) {
+    handleSqlError(res, 'db-sessions-health-snapshot', error);
+  }
+});
+
+// 12. Simulation (Dry Run) de purge des sessions expirées / inactives > 30j
+router.post('/db-sessions-health/dry-run', async (_req: Request, res: Response) => {
+  try {
+    const preview = await previewSessionsCleanup();
+    res.json({ preview });
+  } catch (error) {
+    handleSqlError(res, 'db-sessions-health-dry-run', error);
+  }
+});
+
+// 13. Purge transactionnelle encadrée (sessions HTTP expirées + active_sessions inactives > 30j)
+router.post('/db-sessions-health/cleanup', async (req: Request, res: Response) => {
+  try {
+    if (req.body?.confirm !== true) {
+      res.status(400).json({
+        code: 'CLEANUP_CONFIRMATION_REQUIRED',
+        message: 'Confirmation explicite requise (confirm: true) pour exécuter le nettoyage.',
+      });
+      return;
+    }
+    const userId = Number((req as any).user?.id);
+    const result = await executeSessionsCleanup();
+    console.info(
+      `[SuperAdmin API Center] Nettoyage sessions exécuté par userId=${Number.isInteger(userId) ? userId : 'unknown'}: ` +
+        `session=${result.deleted.httpSessions}, active_sessions=${result.deleted.activeSessions}`
+    );
+    const health = await collectDbSessionsHealth();
+    res.json({ result, health });
+  } catch (error) {
+    handleSqlError(res, 'db-sessions-health-cleanup', error);
+  }
+});
+
+// 14. Configuration dynamique de la politique cookie / purge HTTP (sans redémarrage)
+router.put('/db-sessions-health/policy', async (req: Request, res: Response) => {
+  try {
+    const policy = await savePersistedSessionPolicy(req.body ?? {});
+    const health = await collectDbSessionsHealth();
+    res.json({ policy, health });
+  } catch (error: any) {
+    if (error?.message === 'INVALID_SESSION_POLICY') {
+      res.status(400).json({
+        code: 'INVALID_SESSION_POLICY',
+        message: 'Paramètres de politique session/purge invalides.',
+      });
+      return;
+    }
+    handleSqlError(res, 'db-sessions-health-policy', error);
+  }
+});
+
+// Contrôleur Partenaires, Clés API & Permissions à 3 niveaux (SuperAdmin)
+router.use('/partners', superadminPartnerApiRoutes);
 
 export default router;

@@ -86,15 +86,20 @@ router.get('/eco-zones', isAuthenticated, async (_req, res) => {
 
     const geomCol = has('geom') ? 'geom' : (has('geometry') ? 'geometry' : null);
     const nomCol = has('nom') ? 'nom' : (has('name') ? 'name' : null);
-    const idCol = has('id') ? 'id' : null;
+    const idCol = has('id') ? 'id' : (has('ogc_fid') ? 'ogc_fid' : null);
 
-    if (!idCol) {
+    if (!idCol || !geomCol) {
       return res.json({ type: 'FeatureCollection', features: [] });
     }
 
-    const selects: string[] = [`"id"`];
+    const selects: string[] = [`"${idCol}" as id`];
     if (nomCol) selects.push(`"${nomCol}" as nom`);
-    if (geomCol) selects.push(`ST_AsGeoJSON(ST_Transform(ST_Force2D(${geomCol}), 4326)) as geometry`);
+    if (has('area')) selects.push(`area`);
+    if (has('perimeter')) selects.push(`perimeter`);
+    if (has('zone')) selects.push(`zone`);
+    selects.push(
+      `ST_AsGeoJSON(ST_Transform(CASE WHEN ST_SRID(${geomCol}) = 0 THEN ST_SetSRID(ST_Force2D(${geomCol}), 32628) ELSE ST_Force2D(${geomCol}) END, 4326)) as geometry`
+    );
 
     const query = `SELECT ${selects.join(', ')} FROM eco_geographie_zones`;
     const rows = await db.execute(sql.raw(query)) as any[];
@@ -120,7 +125,13 @@ router.delete('/eco-zones/:id', isAuthenticated, isAdmin, async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) return res.status(400).json({ ok: false, error: 'ID invalide' });
-    await db.execute(sql`DELETE FROM eco_geographie_zones WHERE id = ${id}`);
+    const cols = await db.execute(sql`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'eco_geographie_zones'
+    `) as unknown as { column_name: string }[];
+    const idCol = cols.some(c => c.column_name === 'id') ? 'id' : (cols.some(c => c.column_name === 'ogc_fid') ? 'ogc_fid' : null);
+    if (!idCol) return res.status(404).json({ ok: false, error: 'Colonne identifiant introuvable' });
+    await db.execute(sql.raw(`DELETE FROM eco_geographie_zones WHERE "${idCol}" = ${id}`));
     res.json({ ok: true, message: 'Zone éco-géographique supprimée' });
   } catch (error) {
     console.error('[DELETE /eco-zones/:id]', error);

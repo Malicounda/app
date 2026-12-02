@@ -29,7 +29,7 @@ interface ProtectedRouteProps {
 
 function resolveUserHomePath(user: any): string {
   const isSA = isUserSuperAdmin(user);
-  let homePath = getHomePage(
+  return getHomePage(
     user.role,
     user.type,
     isSA,
@@ -37,13 +37,6 @@ function resolveUserHomePath(user: any): string {
     !!user?.isSupervisorRole,
     user
   );
-  if (user?.publicId) {
-    const isUUIDInUrl = window.location.pathname.split('/')[1]?.length === 36;
-    if (!isUUIDInUrl) {
-      homePath = `/${user.publicId}${homePath}`;
-    }
-  }
-  return homePath;
 }
 
 export function ProtectedRoute({
@@ -142,19 +135,6 @@ export function ProtectedRoute({
   const hasPermission = !isLoading && isAuthenticated && user ? checkUserPermission() : false;
 
   useEffect(() => {
-    // Security Check: Vérifier public_id dans l'URL pour les routes protégées
-    if (user && (user as any).publicId) {
-      const parts = window.location.pathname.split('/');
-      if (parts.length > 1) {
-        const urlPublicId = parts[1];
-        if (urlPublicId.length === 36 && urlPublicId !== (user as any).publicId) {
-          console.warn('Accès refusé: public_id ne correspond pas', { urlPublicId, userPublicId: (user as any).publicId });
-          window.location.href = getLoginRoute();
-          return;
-        }
-      }
-    }
-
     if (!isLoading && isAuthenticated && user && !hasPermission) {
       const homePath = resolveUserHomePath(user);
       if (location !== homePath) {

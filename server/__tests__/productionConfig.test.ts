@@ -59,20 +59,35 @@ describe('SCODI Lot 6D3 — Configuration production, CORS, DB & continuité URL
     expect(resolveSessionCookieSameSite('none', true)).toBe('lax');
   });
 
-  test('4. Aucune URL Render ou Cloudflare Pages codée en dur dans environment.ts, capacitor.config.ts, otaBuildInfo.ts et generate-ota-dist.mjs', () => {
+  test('4. Aucune URL Render ou Cloudflare Pages codée en dur dans les fichiers client, serveur, scripts et .env de production', () => {
     const filesToCheck = [
       path.join(ROOT_DIR, 'client', 'src', 'utils', 'environment.ts'),
       path.join(ROOT_DIR, 'capacitor.config.ts'),
       path.join(ROOT_DIR, 'client', 'src', 'lib', 'otaBuildInfo.ts'),
+      path.join(ROOT_DIR, 'client', 'src', 'components', 'AlerteApkNotifications.tsx'),
+      path.join(ROOT_DIR, 'client', 'src', 'components', 'guides', 'HuntingGuideForm.tsx'),
       path.join(ROOT_DIR, 'scripts', 'generate-ota-dist.mjs'),
       path.join(ROOT_DIR, 'scripts', 'build-apks.ts'),
       path.join(ROOT_DIR, 'scripts', 'build-ipas.ts'),
+      path.join(ROOT_DIR, 'scripts', 'download_tiles.ts'),
     ];
 
-    for (const filePath of filesToCheck) {
+    const optionalEnvFiles = [
+      path.join(ROOT_DIR, '.env'),
+      path.join(ROOT_DIR, '.env.example'),
+      path.join(ROOT_DIR, 'client', '.env'),
+      path.join(ROOT_DIR, 'client', '.env.production'),
+      path.join(ROOT_DIR, 'server', '.env'),
+      path.join(ROOT_DIR, 'server', '.env.production'),
+    ];
+
+    for (const filePath of [...filesToCheck, ...optionalEnvFiles.filter((f) => fs.existsSync(f))]) {
       const content = fs.readFileSync(filePath, 'utf8');
       expect(content).not.toContain('malicounda-api.onrender.com');
       expect(content).not.toContain('eforets.pages.dev');
     }
+
+    expect(fs.existsSync(path.join(ROOT_DIR, 'render.yaml'))).toBe(false);
+    expect(fs.existsSync(path.join(ROOT_DIR, 'wrangler.toml'))).toBe(false);
   });
 });

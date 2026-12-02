@@ -112,10 +112,12 @@ export default function AlerteLogin() {
   useEffect(() => {
     try {
       const expiredMsg = localStorage.getItem("sessionExpiredMessage");
+      const expiredTitle = localStorage.getItem("sessionExpiredTitle") || "Session expirée";
       if (expiredMsg) {
         localStorage.removeItem("sessionExpiredMessage");
+        localStorage.removeItem("sessionExpiredTitle");
         toast({
-          title: "Session expirée",
+          title: expiredTitle,
           description: expiredMsg,
           variant: "destructive",
         });
@@ -189,14 +191,16 @@ export default function AlerteLogin() {
 
       <div className="w-full max-w-md bg-white/70 backdrop-blur rounded-2xl shadow-xl p-6">
 
-        {!isApk && canShowBackToModules && (
+        {!isApk && (
           <button
             type="button"
-            onClick={() => setLocation("/?showModules=1")}
-            className="mb-3 inline-flex items-center gap-2 text-amber-700" style={loginTheme.primary ? { color: loginTheme.primary } : {}}
+            onClick={() => setLocation("/")}
+            aria-label="Accueil"
+            title="Retour à l'accueil"
+            className="mb-3 inline-flex items-center justify-center rounded-xl border border-amber-700/30 bg-white/85 hover:bg-white p-2 text-amber-700 shadow-sm transition-colors"
+            style={loginTheme.primary ? { color: loginTheme.primary, borderColor: `${loginTheme.primary}40` } : {}}
           >
             <ArrowLeft className="w-4 h-4" />
-            Retour
           </button>
         )}
 

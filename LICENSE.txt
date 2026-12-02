@@ -1,5 +1,5 @@
-Système de Contrôle et de Digitalisation (SCoDi)
-SCoDi est une application de gestion forestière destinée à la digitalisation et au contrôle des activités des Eaux et Forêts au Sénégal.
+Système de Contrôle et de Digitalisation (SYSCoDi)
+SYSCoDi est une application de gestion forestière destinée à la digitalisation et au contrôle des activités des Eaux et Forêts au Sénégal.
 Elle permet la traçabilité des opérations, le suivi des activités forestières et l'amélioration de la réponse face aux menaces (braconnage, trafic de bois, feux de brousse).
 
 CONDITIONS D'UTILISATION
@@ -18,8 +18,7 @@ Lt-Col Elhadji Malick JOHN
 Lt-Col Daniel MANGA
 
 VALIDATION
-En installant ou utilisant SCoDi, vous acceptez automatiquement cette licence.
+En installant ou utilisant SYSCoDi, vous acceptez automatiquement cette licence.
 VERSION
 v1.0.0 — 2025-00-491
 © Abdoulaye SENE — Tous droits réservés
-Contact : bisnetprofit@gmail.com

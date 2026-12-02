@@ -152,7 +152,17 @@ export default function HuntingActivities() {
   }, []);
 
   const isGuide = user?.role === 'hunting-guide';
-  const queryId = isGuide ? user?.guideId : user?.hunterId;
+  const { data: guideProfile } = useQuery<{ id: number } | null>({
+    queryKey: ['/api/guides', user?.id],
+    queryFn: async () => {
+      if (!user?.id) return null;
+      const res: any = await apiRequest('GET', `/api/guides/${user.id}`);
+      return (res && res.id) ? res : (res?.data ?? null);
+    },
+    enabled: isGuide && !!user?.id && !user?.guideId,
+    staleTime: 60_000,
+  });
+  const queryId = isGuide ? (user?.guideId || guideProfile?.id || user?.id) : user?.hunterId;
   const endpointPath = isGuide ? 'guide' : 'hunter';
 
   // Récupérer les activités de chasse unifiées (déclarations + activités validées)
@@ -190,12 +200,35 @@ export default function HuntingActivities() {
     }
     console.log(`[HuntingActivities] Mapping activity id=${activity.id}, source_type=${activity.source_type}, status=${activity.status}, calculatedType=${calculatedType}`);
 
+    // Nettoyer les éventuels libellés génériques issus de couches SIG
+    const cleanTerritoryLabel = (val?: string | null) => {
+      const s = String(val || '').trim();
+      if (!s) return '';
+      const norm = s.toLowerCase();
+      if (
+        norm === 'régions du sénégal' ||
+        norm === 'regions du senegal' ||
+        norm === 'départements' ||
+        norm === 'departements' ||
+        norm === 'arrondissements' ||
+        norm === 'communes'
+      ) {
+        return '';
+      }
+      return s;
+    };
+
+    const cleanRegion = cleanTerritoryLabel((activity as any).region_name || (activity as any).region);
+    const cleanDepartement = cleanTerritoryLabel((activity as any).departement_name || (activity as any).departement);
+    const cleanArrondissement = cleanTerritoryLabel((activity as any).arrondissement_name || (activity as any).arrondissement);
+    const cleanCommune = cleanTerritoryLabel((activity as any).commune_name || (activity as any).commune);
+
     // Construire la zone avec Région/Département si disponibles
-    let zoneDisplay = activity.location || '';
-    if ((activity as any).region_name || (activity as any).departement_name) {
+    let zoneDisplay = cleanTerritoryLabel(activity.location);
+    if (cleanRegion || cleanDepartement) {
       const parts = [];
-      if ((activity as any).region_name) parts.push(`Région: ${(activity as any).region_name}`);
-      if ((activity as any).departement_name) parts.push(`Département: ${(activity as any).departement_name}`);
+      if (cleanRegion) parts.push(`Région: ${cleanRegion}`);
+      if (cleanDepartement) parts.push(`Département: ${cleanDepartement}`);
       zoneDisplay = parts.join(' / ');
     } else if (activity.lat && activity.lon) {
       zoneDisplay = `GPS: ${activity.lat}, ${activity.lon}`;
@@ -205,28 +238,30 @@ export default function HuntingActivities() {
       id: `${activity.source_type}-${activity.id}`,
       date: activity.hunting_date || activity.created_at,
       zone: zoneDisplay,
-      region: (activity as any).region_name || (activity as any).region || '',
-      departement: (activity as any).departement_name || (activity as any).departement || '',
-      arrondissement: (activity as any).arrondissement_name || (activity as any).arrondissement || '',
-      commune: (activity as any).commune_name || (activity as any).commune || '',
+      region: cleanRegion,
+      departement: cleanDepartement,
+      arrondissement: cleanArrondissement,
+      commune: cleanCommune,
       permitNumber: activity.permit_number || '',
       species: [{
-        id: activity.species_id.toString(),
-        name: activity.species_name,
+        id: String(activity.species_id ?? activity.id ?? 'species'),
+        name: activity.species_name && activity.species_name !== 'null' ? activity.species_name : 'Espèce déclarée',
         category: '', // Catégorie à déterminer
-        count: activity.quantity,
+        count: activity.quantity || 1,
         scientificName: activity.scientific_name,
         sex: activity.sex
       }],
       guideId: activity.guide_id?.toString(),
       guideName: activity.is_guide_declaration ? 'Guide de chasse' : undefined,
+      hunterName: (activity as any).hunter_name || undefined,
       status: activity.status,
       coordinates: activity.lat && activity.lon ? `${activity.lat}, ${activity.lon}` : undefined,
       type: calculatedType,
       photoAvailable: !!activity.photo_data,
       reportId: activity.is_validated_activity ? (activity as any).id : activity.source_id,
       activityNumber: activity.activity_number,
-      source_type: activity.source_type
+      source_type: activity.source_type,
+      review_notes: (activity as any).review_notes,
     };
   });
 
@@ -389,9 +424,9 @@ export default function HuntingActivities() {
   };
 
   return (
-    <div className="h-[calc(100dvh-75px)] sm:h-screen bg-stone-100 flex flex-col overflow-hidden pb-safe">
-      <div className="flex-1 flex flex-col min-h-0">
-        <div className="container mx-auto max-w-4xl px-2 sm:px-4 py-2 sm:py-4 flex-1 flex flex-col min-h-0">
+    <div className="h-full w-full bg-stone-100 flex flex-col overflow-hidden">
+      <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+        <div className="container mx-auto max-w-4xl px-2 sm:px-4 pt-1.5 pb-2 sm:py-3 flex-1 flex flex-col min-h-0 overflow-hidden">
           <div className="mb-2 shrink-0">
             <Tabs value="activites" onValueChange={(v) => { if (v === 'carnet') setLocation('/hunting-reports'); }} className="w-full">
               <TabsList className="grid grid-cols-2 bg-[#0b3d2e] border border-emerald-700/50 rounded-lg w-full p-1 shadow-md">
@@ -464,14 +499,14 @@ export default function HuntingActivities() {
 
                         {filteredActivities.length === 0 ? (
                           (hasActivePermits || user?.role !== 'hunter') && (
-                            <div className="text-center py-12 flex-1">
+                            <div className="text-center py-12 flex-1 min-h-0 overflow-y-auto subtle-scrollbar">
                               <div className="text-6xl mb-4">📖</div>
                               <p className="text-amber-700 font-serif text-lg">Votre carnet est vide</p>
                               <p className="text-amber-600 font-serif">Commencez par déclarer votre premier prélèvement</p>
                             </div>
                           )
                         ) : (
-                          <div className="space-y-4 flex-1 overflow-y-auto pr-2 pb-2 -mr-2 no-scrollbar">
+                          <div className="space-y-4 flex-1 min-h-0 overflow-y-auto overflow-x-hidden subtle-scrollbar pt-2 pl-2 pr-1.5 pb-2">
                             {paginatedActivities.map((activity, index) => (
                               <div key={activity.id} className="bg-gradient-to-r from-amber-100 to-amber-50 rounded-lg p-3 sm:p-6 shadow-md border-l-4 border-amber-600 relative" style={{
                                 backgroundImage: 'repeating-linear-gradient(0deg, transparent, transparent 24px, rgba(139, 69, 19, 0.05) 24px, rgba(139, 69, 19, 0.05) 25px)'
@@ -598,7 +633,8 @@ export default function HuntingActivities() {
 
                         {/* Message informatif pour chasseurs sans permis - Ne pas afficher si le chasseur a déjà des activités */}
                         {user?.role === 'hunter' && !hasActivePermits && filteredActivities.length === 0 && (
-                          <div className="mt-8 bg-gradient-to-br from-emerald-50 to-green-50 border-2 border-emerald-200 rounded-xl p-6 shadow-lg relative overflow-hidden">
+                          <div className="flex-1 min-h-0 overflow-y-auto subtle-scrollbar pr-1">
+                          <div className="mt-2 bg-gradient-to-br from-emerald-50 to-green-50 border-2 border-emerald-200 rounded-xl p-6 shadow-lg relative overflow-hidden">
                             {/* Décoration avec plumes */}
                             <div className="absolute top-2 right-2 opacity-20">
                               <Feather className="h-16 w-16 text-emerald-600 transform rotate-12" />
@@ -650,6 +686,7 @@ export default function HuntingActivities() {
                               </div>
                             </div>
                           </div>
+                          </div>
                         )}
                       </div>
                     </TabsContent>
@@ -658,8 +695,8 @@ export default function HuntingActivities() {
               </div>
             </div>
           ) : (
-            <div className="container mx-auto px-4 py-8">
-              <div className="bg-gradient-to-br from-amber-50 to-amber-100 rounded-lg shadow-xl p-8 relative" style={{
+            <div className="flex-1 min-h-0 overflow-y-auto subtle-scrollbar pr-1">
+              <div className="bg-gradient-to-br from-amber-50 to-amber-100 rounded-lg shadow-xl p-4 sm:p-8 relative" style={{
                 backgroundImage: 'repeating-linear-gradient(0deg, transparent, transparent 24px, rgba(139, 69, 19, 0.1) 24px, rgba(139, 69, 19, 0.1) 25px)',
                 boxShadow: 'inset 0 0 20px rgba(0,0,0,0.1), 0 5px 20px rgba(0,0,0,0.2)'
               }}>
@@ -744,72 +781,89 @@ export default function HuntingActivities() {
           (() => {
             const activity = sortedActivities[selectedActivityIndex];
             return (
-              <DialogContent className="top-auto bottom-0 left-0 right-0 translate-x-0 translate-y-0 w-full max-w-full rounded-t-xl rounded-b-none max-h-[95vh] sm:top-[50%] sm:bottom-auto sm:left-[50%] sm:right-auto sm:translate-x-[-50%] sm:translate-y-[-50%] sm:max-w-2xl sm:rounded-xl sm:max-h-[90vh] overflow-y-auto p-0 border-0 bg-stone-100">
-                <div className="bg-amber-100 py-2 px-3 sm:py-3 sm:px-4 border-b border-amber-200 sticky top-0 z-10">
-                  <DialogHeader>
-                    <DialogTitle className="font-serif text-xl sm:text-2xl text-amber-900 text-center">Détails du prélèvement</DialogTitle>
-                    <DialogDescription className="text-center text-amber-700 font-medium pt-0.5 text-xs sm:text-sm">
-                      📅 {safeFormatDate(activity.date)}
+              <DialogContent className="top-auto bottom-0 left-0 right-0 translate-x-0 translate-y-0 w-full max-w-full rounded-t-2xl rounded-b-none max-h-[92dvh] sm:top-[50%] sm:bottom-auto sm:left-[50%] sm:right-auto sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:rounded-2xl sm:max-h-[88dvh] flex flex-col overflow-hidden p-0 gap-0 border-0 bg-stone-100 shadow-2xl">
+                <div className="bg-amber-100 py-2.5 px-3 sm:py-3 sm:px-5 border-b border-amber-200 shrink-0">
+                  <DialogHeader className="space-y-0.5">
+                    <DialogTitle className="font-serif text-lg sm:text-2xl text-amber-900 text-center">Détails du prélèvement</DialogTitle>
+                    <DialogDescription className="text-center text-amber-700 font-medium text-xs sm:text-sm flex items-center justify-center gap-2 flex-wrap">
+                      <span>📅 {safeFormatDate(activity.date)}</span>
+                      {sortedActivities.length > 1 && (
+                        <span className="inline-flex items-center rounded-full bg-amber-200/70 px-2 py-0.5 text-[10px] sm:text-xs font-semibold text-amber-900">
+                          {selectedActivityIndex + 1} / {sortedActivities.length}
+                        </span>
+                      )}
                     </DialogDescription>
                   </DialogHeader>
                 </div>
                 
-                <div className="pt-2 px-3 pb-24 sm:pt-3 sm:px-4 flex flex-col gap-1.5 sm:gap-3">
+                <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden subtle-scrollbar p-2.5 sm:p-4 flex flex-col gap-2.5 sm:gap-3">
                   
                   {/* Section Localisation & Chasseur */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
                     {/* Carte Localisation */}
-                    <div className="bg-white p-3 rounded-xl shadow-sm border border-stone-200">
-                      <h4 className="font-semibold text-amber-800 mb-2 flex items-center gap-1.5 text-sm sm:text-base">
+                    <div className="bg-white p-3 rounded-xl shadow-sm border border-stone-200 flex flex-col justify-between">
+                      <h4 className="font-semibold text-amber-800 mb-2 flex items-center gap-1.5 text-sm">
                         <span className="bg-amber-100 p-1 rounded text-xs">📍</span> Localisation
                       </h4>
-                      <div className="space-y-1 text-xs sm:text-sm text-stone-700">
-                        {activity.zone && !(typeof activity.zone === 'string' && activity.zone.toUpperCase().includes('GPS')) && (
-                          <p className="flex justify-between border-b border-stone-50 pb-0.5">
-                            <span className="font-medium text-stone-500">Zone</span>
-                            <span className="text-right">{activity.zone}</span>
+                      <div className="space-y-1.5 text-xs sm:text-sm text-stone-700">
+                        {activity.region && (
+                          <p className="flex justify-between gap-2 border-b border-stone-100 pb-1">
+                            <span className="font-medium text-stone-500 shrink-0">Région</span>
+                            <span className="text-right font-medium text-stone-800 break-words">{activity.region}</span>
+                          </p>
+                        )}
+                        {activity.departement && (
+                          <p className="flex justify-between gap-2 border-b border-stone-100 pb-1">
+                            <span className="font-medium text-stone-500 shrink-0">Départ.</span>
+                            <span className="text-right font-medium text-stone-800 break-words">{activity.departement}</span>
+                          </p>
+                        )}
+                        {!activity.region && !activity.departement && activity.zone && !(typeof activity.zone === 'string' && activity.zone.toUpperCase().includes('GPS')) && (
+                          <p className="flex justify-between gap-2 border-b border-stone-100 pb-1">
+                            <span className="font-medium text-stone-500 shrink-0">Zone</span>
+                            <span className="text-right break-words">{activity.zone}</span>
                           </p>
                         )}
                         {activity.arrondissement && (
-                          <p className="flex justify-between border-b border-stone-50 pb-0.5">
-                            <span className="font-medium text-stone-500">Arrond.</span>
-                            <span className="text-right">{activity.arrondissement}</span>
+                          <p className="flex justify-between gap-2 border-b border-stone-100 pb-1">
+                            <span className="font-medium text-stone-500 shrink-0">Arrond.</span>
+                            <span className="text-right break-words">{activity.arrondissement}</span>
                           </p>
                         )}
                         {activity.commune && (
-                          <p className="flex justify-between border-b border-stone-50 pb-0.5">
-                            <span className="font-medium text-stone-500">Commune</span>
-                            <span className="text-right">{activity.commune}</span>
+                          <p className="flex justify-between gap-2 border-b border-stone-100 pb-1">
+                            <span className="font-medium text-stone-500 shrink-0">Commune</span>
+                            <span className="text-right break-words">{activity.commune}</span>
                           </p>
                         )}
                         {activity.coordinates && (
-                          <p className="flex flex-col mt-1.5">
-                            <span className="font-medium text-stone-500 mb-1">Coordonnées GPS</span>
-                            <span className="font-mono text-blue-600 bg-blue-50 p-1.5 rounded text-center text-[10px] sm:text-xs border border-blue-100">
+                          <div className="flex flex-col pt-1">
+                            <span className="font-medium text-stone-500 text-[11px] mb-1">Coordonnées GPS</span>
+                            <span className="font-mono text-blue-700 bg-blue-50 px-2 py-1 rounded-md text-center text-[11px] border border-blue-100 break-all">
                               {activity.coordinates}
                             </span>
-                          </p>
+                          </div>
                         )}
                       </div>
                     </div>
 
                     {/* Carte Chasseur & Permis */}
                     {(((activity as any).hunterName) || activity.permitNumber) && (
-                      <div className="bg-white p-3 rounded-xl shadow-sm border border-stone-200">
-                        <h4 className="font-semibold text-amber-800 mb-2 flex items-center gap-1.5 text-sm sm:text-base">
+                      <div className="bg-white p-3 rounded-xl shadow-sm border border-stone-200 flex flex-col">
+                        <h4 className="font-semibold text-amber-800 mb-2 flex items-center gap-1.5 text-sm">
                           <span className="bg-amber-100 p-1 rounded text-xs">👤</span> Acteur
                         </h4>
-                        <div className="space-y-1 text-xs sm:text-sm text-stone-700">
+                        <div className="space-y-1.5 text-xs sm:text-sm text-stone-700">
                           {((activity as any).hunterName) && (
-                            <p className="flex justify-between border-b border-stone-50 pb-0.5">
-                              <span className="font-medium text-stone-500">Chasseur</span>
-                              <span className="font-semibold text-stone-800 text-right">{(activity as any).hunterName}</span>
+                            <p className="flex justify-between gap-2 border-b border-stone-100 pb-1">
+                              <span className="font-medium text-stone-500 shrink-0">Chasseur</span>
+                              <span className="font-semibold text-stone-800 text-right break-words">{(activity as any).hunterName}</span>
                             </p>
                           )}
                           {activity.permitNumber && (
-                            <p className="flex justify-between pb-0.5">
-                              <span className="font-medium text-stone-500">Permis N°</span>
-                              <span className="font-mono text-amber-700 font-bold bg-amber-50 px-1 rounded text-right">{activity.permitNumber}</span>
+                            <p className="flex justify-between items-center gap-2 pb-0.5">
+                              <span className="font-medium text-stone-500 shrink-0">Permis N°</span>
+                              <span className="font-mono text-amber-800 font-bold bg-amber-50 border border-amber-200/70 px-1.5 py-0.5 rounded text-right text-[11px] sm:text-xs">{activity.permitNumber}</span>
                             </p>
                           )}
                         </div>
@@ -819,23 +873,23 @@ export default function HuntingActivities() {
 
                   {/* Carte Espèce & Photo */}
                   <div className="bg-white rounded-xl shadow-sm border border-stone-200 overflow-hidden">
-                    <div className="p-3 border-b border-stone-100 bg-stone-50/50">
+                    <div className="px-3 py-2.5 border-b border-stone-100 bg-stone-50/70">
                       <h4 className="font-semibold text-amber-800 flex justify-between items-center text-sm sm:text-base">
                         <span className="flex items-center gap-1.5">
                           <span className="bg-amber-100 p-1 rounded text-xs">🎯</span>
                           Détails Espèce
                         </span>
-                        <span className="bg-emerald-100 text-emerald-800 text-xs px-2 py-0.5 rounded-full font-bold">
+                        <span className="bg-emerald-100 text-emerald-800 text-xs px-2.5 py-0.5 rounded-full font-bold">
                           Qté: {Array.isArray(activity.species) && activity.species.length > 0 && typeof activity.species[0].count === 'number' ? activity.species[0].count : 1}
                         </span>
                       </h4>
                     </div>
                     
-                    <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-                      <div className="text-center sm:text-left space-y-2">
+                    <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 items-center">
+                      <div className="text-center sm:text-left space-y-1.5">
                         {Array.isArray(activity.species) && activity.species.length > 0 && activity.species[0].name && activity.species[0].name !== 'null' ? (
                           <div className="flex flex-col">
-                            <span className="text-xl sm:text-2xl font-serif text-stone-800 font-bold">{activity.species[0].name}</span>
+                            <span className="text-lg sm:text-2xl font-serif text-stone-800 font-bold leading-snug">{activity.species[0].name}</span>
                             {activity.species[0].scientificName && (
                               <span className="text-stone-500 italic mt-0.5 text-xs sm:text-sm">
                                 {activity.species[0].scientificName.split(' ').map((part: string, idx: number) => (
@@ -845,7 +899,7 @@ export default function HuntingActivities() {
                             )}
                             {activity.species[0].sex && activity.species[0].sex !== 'null' && (
                               <div className="mt-2 inline-block">
-                                <span className={`px-2 py-0.5 rounded text-xs font-semibold ${
+                                <span className={`px-2.5 py-0.5 rounded-md text-xs font-semibold ${
                                   activity.species[0].sex === 'Mâle' ? 'bg-blue-100 text-blue-800' :
                                   activity.species[0].sex === 'Femelle' ? 'bg-pink-100 text-pink-800' :
                                   'bg-stone-200 text-stone-700'
@@ -856,41 +910,41 @@ export default function HuntingActivities() {
                             )}
                           </div>
                         ) : (
-                          <span className="text-xl sm:text-2xl font-serif text-stone-800 font-bold">Espèce inconnue</span>
+                          <span className="text-lg sm:text-2xl font-serif text-stone-800 font-bold">Espèce inconnue</span>
                         )}
                       </div>
 
                       <div className="flex justify-center sm:justify-end">
                         {(activity.photoAvailable && activity.reportId) ? (
-                          <div className="relative group rounded-xl overflow-hidden shadow-md border border-stone-900 w-full sm:w-auto max-w-[12rem]">
+                          <div className="relative group rounded-xl overflow-hidden shadow-md border border-stone-800/80 w-full max-w-[13rem] sm:w-48 bg-stone-900">
                             <Dialog>
                               <DialogTrigger asChild>
                                 <div className="relative cursor-zoom-in">
                                   <img
                                     src={resolveApiUrl(`/api/hunting-activities/${activity.reportId}/photo${token ? `?token=${token}` : ''}`)}
                                     alt={activity.species[0]?.name && activity.species[0].name !== 'null' ? `Photo: ${activity.species[0].name}` : "Photo de l'espèce déclarée"}
-                                    className="w-full h-36 sm:h-44 object-cover transition-transform duration-300 group-hover:scale-105"
+                                    className="w-full aspect-[4/3] object-cover transition-transform duration-300 group-hover:scale-105"
                                   />
-                                  <div className="absolute bottom-0 left-0 right-0 bg-white/85 p-1 border-t border-stone-200">
-                                    <p className="text-stone-900 text-[10px] sm:text-xs font-bold text-center">
+                                  <div className="bg-white/90 py-1 px-2 border-t border-stone-200">
+                                    <p className="text-stone-900 text-[11px] font-bold text-center">
                                       Heure: {safeFormatDate(activity.date, 'HH:mm')}
                                     </p>
                                   </div>
                                 </div>
                               </DialogTrigger>
-                              <DialogContent className="max-w-4xl p-1 bg-transparent border-none shadow-none transition-all duration-300 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-95 data-[state=closed]:zoom-out-95">
+                              <DialogContent className="w-[calc(100vw-1rem)] max-w-4xl p-1 bg-transparent border-none shadow-none transition-all duration-300 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-95 data-[state=closed]:zoom-out-95">
                                 <DialogTitle className="sr-only">Photo du prélèvement</DialogTitle>
                                 <DialogDescription className="sr-only">Vue agrandie de la photo du prélèvement</DialogDescription>
                                 <img
                                   src={resolveApiUrl(`/api/hunting-activities/${activity.reportId}/photo${token ? `?token=${token}` : ''}`)}
                                   alt={activity.species[0]?.name && activity.species[0].name !== 'null' ? `Photo: ${activity.species[0].name}` : "Photo de l'espèce déclarée"}
-                                  className="w-full h-auto max-h-[85vh] object-contain rounded-xl bg-black/50 backdrop-blur-sm"
+                                  className="w-full h-auto max-h-[85dvh] object-contain rounded-xl bg-black/50 backdrop-blur-sm"
                                 />
                               </DialogContent>
                             </Dialog>
                           </div>
                         ) : (
-                          <div className="w-full h-24 sm:w-36 sm:h-36 bg-stone-100 rounded-xl flex items-center justify-center border border-dashed border-stone-300 text-stone-400 text-xs">
+                          <div className="w-full h-24 sm:w-40 sm:h-32 bg-stone-100 rounded-xl flex items-center justify-center border border-dashed border-stone-300 text-stone-400 text-xs">
                             Aucune photo
                           </div>
                         )}
@@ -910,10 +964,10 @@ export default function HuntingActivities() {
                   
                 </div>
 
-                <div className="bg-stone-200/50 p-3 pb-safe sm:pb-3 border-t border-stone-200 flex flex-col sm:flex-row gap-2 justify-between items-center sticky bottom-0 z-10">
+                <div className="bg-stone-200/80 backdrop-blur-sm px-3 py-2.5 sm:px-4 sm:py-3 pb-safe border-t border-stone-300/70 grid grid-cols-3 sm:flex sm:flex-row sm:justify-between items-center gap-2 shrink-0">
                   <Button
                     variant="outline"
-                    className="w-full sm:w-auto border-amber-300 text-amber-800 bg-white text-xs sm:text-sm h-9"
+                    className="w-full sm:w-auto border-amber-300 text-amber-800 bg-white hover:bg-amber-50 text-xs sm:text-sm h-9 px-2 sm:px-4"
                     onClick={() => setSelectedActivityIndex(Math.max(0, selectedActivityIndex - 1))}
                     disabled={selectedActivityIndex === 0}
                   >
@@ -922,7 +976,7 @@ export default function HuntingActivities() {
                   
                   <Button
                     variant="outline"
-                    className="w-full sm:w-auto border-amber-300 text-amber-800 bg-white text-xs sm:text-sm h-9"
+                    className="w-full sm:w-auto border-amber-300 text-amber-800 bg-white hover:bg-amber-50 text-xs sm:text-sm h-9 px-2 sm:px-4"
                     onClick={() => setSelectedActivityIndex(Math.min(sortedActivities.length - 1, selectedActivityIndex + 1))}
                     disabled={selectedActivityIndex === sortedActivities.length - 1}
                   >
@@ -931,7 +985,7 @@ export default function HuntingActivities() {
                   
                   <Button
                     variant="default"
-                    className="w-full sm:w-auto bg-stone-700 hover:bg-stone-800 text-white text-xs sm:text-sm h-9"
+                    className="w-full sm:w-auto bg-stone-700 hover:bg-stone-800 text-white text-xs sm:text-sm h-9 px-2 sm:px-5"
                     onClick={() => setSelectedActivityIndex(null)}
                   >
                     Fermer

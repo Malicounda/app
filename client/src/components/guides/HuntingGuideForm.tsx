@@ -245,7 +245,7 @@ export function HuntingGuideForm({ mode = "create", initialValues, onSuccess, on
     if (mode === "edit" && initialValues && initialValues.photo != null) {
       // Derive server origin from the centralized API base URL resolver
       // In dev: getApiBaseUrl() returns '/api' → serverOrigin = '' → relative URL
-      // In prod: returns 'https://malicounda-api.onrender.com/api' → strips '/api'
+      // In prod APK: returns 'https://syscodi.org/api' → strips '/api'; on web: '/api' → ''
       const apiBase = getApiBaseUrl();
       const serverOrigin = apiBase.replace(/\/api$/, '');
       const raw: any = (initialValues as any).photo;

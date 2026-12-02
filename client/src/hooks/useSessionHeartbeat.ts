@@ -2,6 +2,7 @@ import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { afterLogoutClearAll, apiRequest } from "@/lib/queryClient";
 import { resolveApiUrl } from "@/utils/environment";
 import { getLoginRoute, resolveLogoutRedirectRoute } from "@/utils/getLoginRoute";
+import { clearOpaqueRouteMap } from "@/lib/opaqueRouter";
 import { removePreference } from "@/utils/preferences";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -13,6 +14,51 @@ const WARNING_BEFORE_MS     = INACTIVITY_TIMEOUT_MS - COUNTDOWN_MS; // Moment o�
 
 // ── États du verrouillage ─────────────────────────────────────────
 export type LockState = "active" | "countdown" | "locked" | "expired";
+
+const LOCK_STORAGE_KEY = "scodi_session_lock_state";
+const LAST_ACTIVITY_STORAGE_KEY = "scodi_last_activity_at";
+
+function readPersistedLockState(disableLock: boolean): LockState {
+  if (typeof window === "undefined") return "active";
+  try {
+    const persisted = localStorage.getItem(LOCK_STORAGE_KEY);
+    if (persisted === "expired") return "expired";
+    if (!disableLock && persisted === "locked") return "locked";
+    const lastRaw = localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY);
+    if (!disableLock && lastRaw) {
+      const lastTs = Number(lastRaw);
+      if (Number.isFinite(lastTs) && lastTs > 0 && Date.now() - lastTs >= INACTIVITY_TIMEOUT_MS) {
+        localStorage.setItem(LOCK_STORAGE_KEY, "locked");
+        return "locked";
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return "active";
+}
+
+function writePersistedLockState(state: LockState): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (state === "locked" || state === "expired") {
+      localStorage.setItem(LOCK_STORAGE_KEY, state);
+    } else if (state === "active") {
+      localStorage.removeItem(LOCK_STORAGE_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function writeLastActivity(ts: number): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(ts));
+  } catch {
+    // ignore
+  }
+}
 
 export interface SessionHeartbeatState {
   lockState: LockState;
@@ -34,33 +80,70 @@ export interface SessionHeartbeatState {
  *   et l'utilisateur est redirigé vers /login.
  */
 export function useSessionHeartbeat(isAuthenticated: boolean, disableLock: boolean = false): SessionHeartbeatState {
-  const [lockState, setLockState] = useState<LockState>("active");
+  const [lockState, setLockState] = useState<LockState>(() =>
+    isAuthenticated ? readPersistedLockState(disableLock) : "active"
+  );
   const [countdownSeconds, setCountdownSeconds] = useState(0);
 
-  const lastActivityRef   = useRef(Date.now());
+  const lastActivityRef = useRef((() => {
+    if (typeof window !== "undefined") {
+      const saved = Number(localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY) || 0);
+      if (Number.isFinite(saved) && saved > 0) return saved;
+    }
+    return Date.now();
+  })());
   const heartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const isActiveRef         = useRef(isAuthenticated);
-  const lockStateRef        = useRef<LockState>("active");
+  const lockStateRef        = useRef<LockState>(lockState);
   const disableLockRef      = useRef(disableLock);
   const isForceLoggingOutRef = useRef(false);
 
   useEffect(() => {
     lockStateRef.current = lockState;
+    if (lockState === "locked" || lockState === "expired") {
+      writePersistedLockState(lockState);
+    }
   }, [lockState]);
 
   useEffect(() => {
     disableLockRef.current = disableLock;
   }, [disableLock]);
 
-  // Garder le ref synchronisé et réinitialiser l'inactivité à la connexion
-  useEffect(() => { 
-    isActiveRef.current = isAuthenticated; 
+  // Garder le ref synchronisé et préserver un verrouillage déjà persistant lors d'un rechargement (F5)
+  useEffect(() => {
+    isActiveRef.current = isAuthenticated;
     if (isAuthenticated) {
-      lastActivityRef.current = Date.now();
-      setLockState("active");
-      setCountdownSeconds(0);
+      const persisted = readPersistedLockState(disableLock);
+      if (persisted === "locked" || persisted === "expired") {
+        setLockState(persisted);
+        setCountdownSeconds(0);
+      } else {
+        const now = Date.now();
+        lastActivityRef.current = now;
+        writeLastActivity(now);
+        setLockState("active");
+        setCountdownSeconds(0);
+      }
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, disableLock]);
+
+  // Synchroniser le verrouillage entre onglets
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== LOCK_STORAGE_KEY) return;
+      if (e.newValue === "expired") setLockState("expired");
+      else if (e.newValue === "locked" && !disableLockRef.current) setLockState("locked");
+      else if (!e.newValue) {
+        const now = Date.now();
+        lastActivityRef.current = now;
+        setLockState("active");
+        setCountdownSeconds(0);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   // ── Re-authentification (déverrouillage avec timeout sécurisé) ──
   const reauthenticate = useCallback(async (password: string): Promise<{ ok: boolean; error?: string }> => {
@@ -82,13 +165,25 @@ export function useSessionHeartbeat(isAuthenticated: boolean, disableLock: boole
       }
 
       if (res.ok) {
+        const now = Date.now();
+        lastActivityRef.current = now;
+        writeLastActivity(now);
+        writePersistedLockState("active");
         setLockState("active");
-        lastActivityRef.current = Date.now();
         return { ok: true };
       }
 
       const msg = String(body?.message || body?.error || "");
       if (res.status === 401) {
+        if (body?.code === "SESSION_REPLACED" || body?.code === "SESSION_REVOKED") {
+          setLockState("expired");
+          return {
+            ok: false,
+            error:
+              msg ||
+              "Votre compte vient d'être connecté sur un autre appareil. Veuillez vous reconnecter.",
+          };
+        }
         if (msg.toLowerCase().includes("incorrect")) {
           return { ok: false, error: "Mot de passe incorrect. Veuillez réessayer." };
         }
@@ -162,12 +257,15 @@ export function useSessionHeartbeat(isAuthenticated: boolean, disableLock: boole
       localStorage.removeItem("scodi_session");
       localStorage.removeItem("userRole");
       localStorage.removeItem("userRegion");
+      localStorage.removeItem(LOCK_STORAGE_KEY);
+      localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
       sessionStorage.removeItem("token");
     } catch (e) {
       if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
     }
     try {
       await Promise.all([
+        clearOpaqueRouteMap(),
         removePreference("token"),
         removePreference("scodi_session"),
         removePreference("userRole"),
@@ -209,7 +307,10 @@ export function useSessionHeartbeat(isAuthenticated: boolean, disableLock: boole
 
   // ── Détection d'activité utilisateur ────────────────────────────
   const onActivity = useCallback(() => {
-    lastActivityRef.current = Date.now();
+    if (lockStateRef.current === "locked" || lockStateRef.current === "expired") return;
+    const now = Date.now();
+    lastActivityRef.current = now;
+    writeLastActivity(now);
     // Si on était en countdown, annuler immédiatement
     if (lockStateRef.current === "countdown") {
       setLockState("active");

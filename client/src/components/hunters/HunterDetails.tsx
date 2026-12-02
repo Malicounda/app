@@ -665,9 +665,9 @@ const handleDocumentSubmit = () => {
     <>
       {/* Dialogue de mise à jour de document */}
       <Dialog open={!!updatingDoc} onOpenChange={(open) => !open && setUpdatingDoc(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Mettre à jour {updatingDoc && getDocumentLabel(updatingDoc)}</DialogTitle>
+        <DialogContent className="sm:max-w-[460px] w-[calc(100vw-2rem)] overflow-hidden">
+          <DialogHeader className="min-w-0">
+            <DialogTitle className="break-words">Mettre à jour {updatingDoc && getDocumentLabel(updatingDoc)}</DialogTitle>
             <DialogDescription>
               {documentsByType[updatingDoc || ''] 
                 ? "Mettez à jour la date d'expiration ou sélectionnez un nouveau fichier pour le remplacer."
@@ -675,17 +675,18 @@ const handleDocumentSubmit = () => {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4">
-            <div className="grid w-full max-w-sm items-center gap-1.5">
+          <div className="space-y-4 min-w-0">
+            <div className="flex flex-col w-full min-w-0 gap-1.5">
               <Label htmlFor="document-file">Fichier du document</Label>
               <Input
                 id="document-file"
                 type="file"
                 accept=".pdf,.jpg,.jpeg,.png"
+                className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
                 onChange={(e) => e.target.files?.[0] && setFileToUpload(e.target.files[0])}
               />
               {fileToUpload && (
-                <p className="text-sm text-gray-500">
+                <p className="text-sm text-gray-500 break-all [overflow-wrap:anywhere]">
                   Fichier sélectionné: {fileToUpload.name} ({(fileToUpload.size / 1024).toFixed(2)} KB)
                 </p>
               )}

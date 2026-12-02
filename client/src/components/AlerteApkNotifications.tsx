@@ -1,39 +1,13 @@
 import { useAuth } from '@/contexts/AuthContext';
 import { useLauncherBadge } from '@/hooks/useLauncherBadge';
 import { useNotifications } from '@/hooks/use-notifications';
+import { isCapacitorNative } from '@/utils/environment';
 
 /**
- * Détecte de manière fiable si l'app tourne dans l'APK Alerte Capacitor.
- *
- * L'APK charge une URL distante (eforets.pages.dev) dans une WebView Android.
- * Le bridge Capacitor n'est pas toujours disponible immédiatement, mais le
- * user-agent « AlerteAPK » est TOUJOURS injecté par la config native
- * (capacitor.config.ts → android.appendUserAgent).
- *
- * Ordre de détection :
- *  1. User-Agent « AlerteAPK » — le plus fiable, toujours présent
- *  2. Param URL ?isApk=true — présent uniquement sur la page initiale de login
- *  3. Capacitor bridge — peut ne pas être dispo si URL distante
+ * Détecte de manière fiable si l'app tourne dans un APK Capacitor (EF Alerte ou SN Chasse).
  */
 export function isAlerteApk(): boolean {
-  try {
-    // 1. User-Agent (plus fiable — toujours injecté par le natif Android)
-    if (typeof navigator !== 'undefined' && navigator.userAgent.includes('AlerteAPK')) {
-      return true;
-    }
-    // 2. Query param (page de login initiale uniquement)
-    if (typeof window !== 'undefined' && window.location.search.includes('isApk=true')) {
-      return true;
-    }
-    // 3. Bridge Capacitor (fallback)
-    const cap = (window as Window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
-    if (cap?.isNativePlatform?.()) {
-      return true;
-    }
-  } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-    /* ignore */
-   }
-  return false;
+  return isCapacitorNative();
 }
 
 /**

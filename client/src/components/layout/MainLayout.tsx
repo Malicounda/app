@@ -79,6 +79,16 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
 
   // Utilisation de la fonction getHomePage centralisée depuis utils/navigation
 
+  const isChromelessViewportLocked =
+    chromeless &&
+    Boolean(location) &&
+    (location.includes('sms') ||
+      location === '/alerts' ||
+      location === '/hunting-activities' ||
+      location === '/hunting-reports');
+  const isCarnetViewportLocked =
+    chromeless && (location === '/hunting-activities' || location === '/hunting-reports');
+
   // Gestion de la redirection unifiée
   useEffect(() => {
     // Si l'utilisateur n'est pas authentifié et n'est pas sur la page login cible, redirection immédiate
@@ -127,9 +137,19 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
   const [smsChatOpen, setSmsChatOpen] = useState(false);
   useEffect(() => {
     const handler = (e: Event) => setSmsChatOpen((e as CustomEvent).detail ?? false);
+    const navHandler = (e: Event) => {
+      const target = (e as CustomEvent).detail;
+      if (typeof target === 'string' && target.startsWith('/')) {
+        setLocation(target);
+      }
+    };
     window.addEventListener('sms:chat-state', handler);
-    return () => window.removeEventListener('sms:chat-state', handler);
-  }, []);
+    window.addEventListener('scodi:navigate', navHandler);
+    return () => {
+      window.removeEventListener('sms:chat-state', handler);
+      window.removeEventListener('scodi:navigate', navHandler);
+    };
+  }, [setLocation]);
   // État pour sidebar rétractée (rail à icônes) sur desktop
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -411,7 +431,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
             ref={mainScrollRef}
             className={[
               "main-content flex-1 min-h-0 overflow-x-hidden transition-colors duration-200",
-              chromeless && location && (location.includes('sms') || location === '/alerts')
+              isChromelessViewportLocked
                 ? "overflow-hidden flex flex-col"
                 : "overflow-y-auto",
               location && location.startsWith('/map')
@@ -419,7 +439,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                 : chromeless ? "bg-[#f8fafc]" : isSuperAdmin ? "bg-[#0b1326]" : "bg-[#e9edf3]",
             ].join(' ')}
             style={{
-              scrollbarGutter: 'stable',
+              scrollbarGutter: isChromelessViewportLocked ? undefined : 'stable',
               WebkitOverflowScrolling: 'touch',
               overscrollBehaviorY: 'contain',
               touchAction: 'pan-x pan-y',
@@ -434,8 +454,20 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
               </div>
             ) : chromeless ? (
               <div 
-                className={`w-full ${location && (location.includes('sms') || location === '/alerts') ? 'h-full overflow-hidden' : 'min-h-full'} ${location !== '/sms' && location !== '/alerts' ? 'pb-20' : ''}`}
-                style={chromeless && location !== '/sms' && location !== '/alerts' && location !== '/profile' ? { paddingTop: '1.5rem' } : undefined}
+                className={`w-full ${
+                  isChromelessViewportLocked
+                    ? `h-full overflow-hidden flex flex-col ${isCarnetViewportLocked && !smsChatOpen ? 'pb-16' : ''}`
+                    : `min-h-full ${location !== '/sms' && location !== '/alerts' ? 'pb-20' : ''}`
+                }`}
+                style={
+                  chromeless &&
+                  location !== '/sms' &&
+                  location !== '/alerts' &&
+                  location !== '/profile' &&
+                  !isCarnetViewportLocked
+                    ? { paddingTop: '1.5rem' }
+                    : undefined
+                }
               >
                 <Suspense fallback={<PageLoader />}>
                   {showRestrictedAccess ? restrictedContent : children}
@@ -471,7 +503,9 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                 <div className="relative">
                   <MessageSquare className={`h-5 w-5 ${location === '/sms' ? 'text-green-700' : 'text-gray-500'}`} />
                   {unreadMsg > 0 && (
-                    <span className="absolute -top-1 -right-2 bg-blue-100/80 text-blue-700 border border-blue-200/50 text-[7px] font-bold rounded-full min-w-[14px] h-3.5 px-0.5 flex items-center justify-center">{unreadMsg}</span>
+                    <span className="absolute -top-1.5 -right-2.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
+                      {unreadMsg > 99 ? '99+' : unreadMsg}
+                    </span>
                   )}
                 </div>
                 <span className={`text-[10px] font-medium ${location === '/sms' ? 'text-green-700 font-bold' : 'text-gray-500'}`}>Messages</span>
@@ -511,7 +545,14 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                 onClick={() => setLocation('/alerts')} 
                 className={`flex flex-col items-center justify-center w-full h-full ${location === '/alerts' ? 'text-green-600' : 'text-slate-400'}`}
               >
-                <Bell className="w-5 h-5 mb-1" />
+                <div className="relative">
+                  <Bell className="w-5 h-5 mb-1" />
+                  {unread > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
+                      {unread > 99 ? '99+' : unread}
+                    </span>
+                  )}
+                </div>
                 <span className="text-[10px] font-bold">Alertes</span>
               </button>
               <button 
@@ -521,7 +562,9 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                 <div className="relative">
                   <MessageSquare className="w-5 h-5 mb-1" />
                   {unreadMsg > 0 && (
-                    <span className="absolute -top-1 -right-2 bg-blue-100/80 text-blue-700 border border-blue-200/50 text-[7px] font-bold rounded-full min-w-[14px] h-3.5 px-0.5 flex items-center justify-center">{unreadMsg}</span>
+                    <span className="absolute -top-1.5 -right-2.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
+                      {unreadMsg > 99 ? '99+' : unreadMsg}
+                    </span>
                   )}
                 </div>
                 <span className="text-[10px] font-bold">Messagerie</span>
@@ -553,7 +596,9 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                 <div className="relative">
                   <MessageSquare className="w-5 h-5 mb-1" />
                   {unreadMsg > 0 && (
-                    <span className="absolute -top-1 -right-2 bg-blue-100/80 text-blue-700 border border-blue-200/50 text-[7px] font-bold rounded-full min-w-[14px] h-3.5 px-0.5 flex items-center justify-center">{unreadMsg}</span>
+                    <span className="absolute -top-1.5 -right-2.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
+                      {unreadMsg > 99 ? '99+' : unreadMsg}
+                    </span>
                   )}
                 </div>
                 <span className="text-[10px] font-bold">Messagerie</span>
@@ -562,7 +607,14 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                 onClick={() => setLocation('/alerts')} 
                 className={`flex flex-col items-center justify-center w-full h-full ${location === '/alerts' ? 'text-green-600' : 'text-slate-400'}`}
               >
-                <Bell className="w-5 h-5 mb-1" />
+                <div className="relative">
+                  <Bell className="w-5 h-5 mb-1" />
+                  {unread > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
+                      {unread > 99 ? '99+' : unread}
+                    </span>
+                  )}
+                </div>
                 <span className="text-[10px] font-bold">Alertes</span>
               </button>
               <button 

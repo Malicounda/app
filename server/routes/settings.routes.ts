@@ -6,29 +6,103 @@ import { isAuthenticated } from './middlewares/auth.middleware.js';
 
 const router = Router();
 
+/** Normalise les retours Drizzle / postgres-js (tableau direct ou `{ rows }`). */
+function extractRows<T = any>(result: unknown): T[] {
+  if (Array.isArray(result)) return result as T[];
+  if (result && Array.isArray((result as any).rows)) return (result as any).rows as T[];
+  return [];
+}
+
+/** Synchronise une espèce vers `taxe_especes` sans duplication entre POST et PUT. */
+async function syncSpeciesTaxRow(especeId: number, isTaxable: boolean): Promise<void> {
+  if (!Number.isFinite(especeId) || especeId <= 0) return;
+  if (isTaxable) {
+    const existingRows = extractRows(
+      await db.execute(sql`SELECT id FROM taxe_especes WHERE espece_id = ${especeId} LIMIT 1`)
+    );
+    if (existingRows.length > 0) {
+      await db.execute(sql`
+        UPDATE taxe_especes SET taxable = true, updated_at = CURRENT_TIMESTAMP WHERE espece_id = ${especeId}
+      `);
+    } else {
+      await db.execute(sql`
+        INSERT INTO taxe_especes (espece_id, prix_xof, taxable) VALUES (${especeId}, 0, true)
+      `);
+    }
+  } else {
+    await db.execute(sql`
+      UPDATE taxe_especes SET taxable = false, updated_at = CURRENT_TIMESTAMP WHERE espece_id = ${especeId}
+    `);
+  }
+}
+
 // ============ ESPÈCES ET TAXES D'ABATTAGE ============
 
 // Route pour récupérer toutes les espèces
 router.get('/species', isAuthenticated, async (req, res) => {
   try {
-    const species = await db.execute(sql`
-      SELECT
-        id, nom, nom_scientifique,
-        groupe, statut_protection, chassable,
-        COALESCE(taxable, chassable) AS taxable,
-        quota, cites_annexe,
-        photo_url, photo_data, photo_mime, photo_name,
-        (chassable OR taxable) AS is_active,
-        created_at, updated_at
-      FROM especes
-      ORDER BY nom ASC
-    `);
+    const includePhotos = String(req.query?.includePhotos ?? 'true').toLowerCase() !== 'false';
+    const species = includePhotos
+      ? await db.execute(sql`
+          SELECT
+            id, nom, nom_scientifique,
+            groupe, statut_protection, chassable,
+            COALESCE(taxable, chassable) AS taxable,
+            quota, cites_annexe,
+            photo_url, photo_data, photo_mime, photo_name,
+            (photo_data IS NOT NULL OR photo_url IS NOT NULL) AS has_photo,
+            (chassable OR taxable) AS is_active,
+            created_at, updated_at
+          FROM especes
+          ORDER BY nom ASC
+        `)
+      : await db.execute(sql`
+          SELECT
+            id, nom, nom_scientifique,
+            groupe, statut_protection, chassable,
+            COALESCE(taxable, chassable) AS taxable,
+            quota, cites_annexe,
+            photo_url, photo_mime, photo_name,
+            (photo_data IS NOT NULL OR photo_url IS NOT NULL) AS has_photo,
+            (chassable OR taxable) AS is_active,
+            created_at, updated_at
+          FROM especes
+          ORDER BY nom ASC
+        `);
 
-    const rows = Array.isArray(species) ? species : (species && Array.isArray((species as any).rows) ? (species as any).rows : []);
+    const rows = extractRows(species);
     res.json({ ok: true, data: rows });
   } catch (error) {
     console.error('Error fetching species:', error);
     res.status(500).json({ ok: false, error: 'Erreur lors du chargement des espèces' });
+  }
+});
+
+// Route légère pour récupérer uniquement la photo d'une espèce à la demande
+router.get('/species/:id/photo', isAuthenticated, async (req, res) => {
+  try {
+    const idNum = Number(req.params.id);
+    if (!Number.isFinite(idNum) || idNum <= 0) {
+      return res.status(400).json({ ok: false, error: 'ID espèce invalide' });
+    }
+
+    const result = await db.execute(sql`
+      SELECT id, photo_url, photo_data, photo_mime, photo_name
+      FROM especes
+      WHERE id = ${idNum}
+      LIMIT 1
+    `);
+
+    const rows = extractRows(result);
+    if (!rows.length) {
+      return res.status(404).json({ ok: false, error: 'Espèce introuvable' });
+    }
+
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.json({ ok: true, data: rows[0] });
+  } catch (error) {
+    console.error('Error fetching species photo:', error);
+    res.status(500).json({ ok: false, error: 'Erreur lors du chargement de la photo' });
   }
 });
 
@@ -50,36 +124,19 @@ router.post('/species', isAuthenticated, async (req, res) => {
       return res.status(400).json({ ok: false, error: "Le champ 'nom' est requis" });
     }
 
-    const result = await db.execute(sql`
+    const resultRows = extractRows(await db.execute(sql`
       INSERT INTO especes (nom, nom_scientifique, groupe, statut_protection, chassable, taxable, quota, cites_annexe, photo_url, photo_data, photo_mime, photo_name)
       VALUES (${nom}, ${nom_scientifique || null}, ${groupe},
               ${statut_protection || 'Aucun'}, ${chassable !== false}, ${taxable !== false}, ${quota ?? null}, ${cites_annexe || null}, ${photo_url || null},
               ${photo_data || null}, ${photo_mime || null}, ${photo_name || null})
       RETURNING id
-    `);
+    `));
 
-    const newId = result[0]?.id;
+    const newId = Number(resultRows[0]?.id || 0);
 
     // Auto-sync taxe_especes selon 'taxable'
     try {
-      const isTaxable = taxable !== false;
-      if (isTaxable && newId) {
-        // upsert: garder prix_xof existant si déjà présent
-        const existingTax = await db.execute(sql`SELECT id FROM taxe_especes WHERE espece_id = ${newId} LIMIT 1`);
-        if (Array.isArray(existingTax) && existingTax.length > 0) {
-          await db.execute(sql`
-            UPDATE taxe_especes SET taxable = true, updated_at = CURRENT_TIMESTAMP WHERE espece_id = ${newId}
-          `);
-        } else {
-          await db.execute(sql`
-            INSERT INTO taxe_especes (espece_id, prix_xof, taxable) VALUES (${newId}, NULL, true)
-          `);
-        }
-      } else if (!isTaxable && newId) {
-        await db.execute(sql`
-          UPDATE taxe_especes SET taxable = false, updated_at = CURRENT_TIMESTAMP WHERE espece_id = ${newId}
-        `);
-      }
+      await syncSpeciesTaxRow(newId, taxable !== false);
     } catch (syncErr) {
       console.warn('[species->taxes sync] create failed', syncErr);
     }
@@ -94,7 +151,10 @@ router.post('/species', isAuthenticated, async (req, res) => {
 // Route pour mettre à jour une espèce
 router.put('/species/:id', isAuthenticated, async (req, res) => {
   try {
-    const { id } = req.params;
+    const idNum = Number(req.params.id);
+    if (!Number.isFinite(idNum) || idNum <= 0) {
+      return res.status(400).json({ ok: false, error: 'ID espèce invalide' });
+    }
     const { nom, nom_scientifique, groupe, statut_protection, chassable, taxable, quota, cites_annexe, photo_url, photo_data, photo_mime, photo_name } = req.body;
 
     await db.execute(sql`
@@ -104,22 +164,12 @@ router.put('/species/:id', isAuthenticated, async (req, res) => {
           chassable = ${chassable !== false}, taxable = ${taxable !== false}, quota = ${quota ?? null}, cites_annexe = ${cites_annexe || null},
           photo_url = ${photo_url || null}, photo_data = ${photo_data || null}, photo_mime = ${photo_mime || null}, photo_name = ${photo_name || null},
           updated_at = CURRENT_TIMESTAMP
-      WHERE id = ${id}
+      WHERE id = ${idNum}
     `);
 
     // Auto-sync taxe_especes
     try {
-      const isTaxable = taxable !== false;
-      if (isTaxable) {
-        const existingTax = await db.execute(sql`SELECT id FROM taxe_especes WHERE espece_id = ${id} LIMIT 1`);
-        if (Array.isArray(existingTax) && existingTax.length > 0) {
-          await db.execute(sql`UPDATE taxe_especes SET taxable = true, updated_at = CURRENT_TIMESTAMP WHERE espece_id = ${id}`);
-        } else {
-          await db.execute(sql`INSERT INTO taxe_especes (espece_id, prix_xof, taxable) VALUES (${id}, NULL, true)`);
-        }
-      } else {
-        await db.execute(sql`UPDATE taxe_especes SET taxable = false, updated_at = CURRENT_TIMESTAMP WHERE espece_id = ${id}`);
-      }
+      await syncSpeciesTaxRow(idNum, taxable !== false);
     } catch (syncErr) {
       console.warn('[species->taxes sync] update failed', syncErr);
     }
@@ -223,7 +273,7 @@ router.get('/hunting-taxes', isAuthenticated, async (req, res) => {
       WHERE e.taxable = true
       ORDER BY e.nom ASC
     `);
-    const data = Array.isArray(rows) ? rows : (rows && Array.isArray((rows as any).rows) ? (rows as any).rows : []);
+    const data = extractRows(rows);
     res.json({ ok: true, data });
   } catch (error) {
     console.error('Error fetching hunting taxes:', error);
@@ -234,29 +284,28 @@ router.get('/hunting-taxes', isAuthenticated, async (req, res) => {
 // Route pour créer/mettre à jour une taxe d'abattage
 router.post('/hunting-taxes', isAuthenticated, async (req, res) => {
   try {
-    const { espece_id, prix_xof } = req.body;
+    const especeIdNum = Number(req.body?.espece_id);
+    const prixXofNum = Number(req.body?.prix_xof);
 
-    if (!espece_id || prix_xof === undefined) {
-      return res.status(400).json({ ok: false, error: 'ID espèce et prix sont requis' });
+    if (!Number.isFinite(especeIdNum) || especeIdNum <= 0 || !Number.isFinite(prixXofNum) || prixXofNum < 0) {
+      return res.status(400).json({ ok: false, error: 'ID espèce et prix valides requis' });
     }
 
     // Vérifier si la taxe existe déjà
-    const existing = await db.execute(sql`
-      SELECT id FROM taxe_especes WHERE espece_id = ${espece_id}
-    `);
+    const existingRows = extractRows(await db.execute(sql`
+      SELECT id FROM taxe_especes WHERE espece_id = ${especeIdNum} LIMIT 1
+    `));
 
-    if (existing.length > 0) {
-      // Mettre à jour
+    if (existingRows.length > 0) {
       await db.execute(sql`
         UPDATE taxe_especes
-        SET prix_xof = ${prix_xof}, taxable = true, updated_at = CURRENT_TIMESTAMP
-        WHERE espece_id = ${espece_id}
+        SET prix_xof = ${Math.round(prixXofNum)}, taxable = true, updated_at = CURRENT_TIMESTAMP
+        WHERE espece_id = ${especeIdNum}
       `);
     } else {
-      // Créer
       await db.execute(sql`
         INSERT INTO taxe_especes (espece_id, prix_xof, taxable)
-        VALUES (${espece_id}, ${prix_xof}, true)
+        VALUES (${especeIdNum}, ${Math.round(prixXofNum)}, true)
       `);
     }
 
@@ -270,19 +319,21 @@ router.post('/hunting-taxes', isAuthenticated, async (req, res) => {
 // Route pour supprimer (désactiver) une taxe d'abattage
 router.delete('/hunting-taxes/:id', isAuthenticated, async (req, res) => {
   try {
-    const { id } = req.params;
+    const idNum = Number(req.params.id);
+    if (!Number.isFinite(idNum) || idNum <= 0) {
+      return res.status(400).json({ ok: false, error: 'ID taxe invalide' });
+    }
     // Récupérer l'espece_id pour synchroniser la table especes
-    const rows: any[] = await db.execute(sql`SELECT espece_id FROM taxe_especes WHERE id = ${id} LIMIT 1`);
-    const especeId = rows?.[0]?.espece_id;
+    const rows = extractRows(await db.execute(sql`SELECT espece_id FROM taxe_especes WHERE id = ${idNum} LIMIT 1`));
+    const especeId = rows[0]?.espece_id != null ? Number(rows[0].espece_id) : null;
 
     await db.execute(sql`
       UPDATE taxe_especes
       SET taxable = false, updated_at = CURRENT_TIMESTAMP
-      WHERE id = ${id}
+      WHERE id = ${idNum}
     `);
 
-    if (especeId != null) {
-      // Mettre aussi l'espèce en non taxable pour cohérence
+    if (especeId != null && Number.isFinite(especeId)) {
       await db.execute(sql`
         UPDATE especes SET taxable = false, updated_at = CURRENT_TIMESTAMP WHERE id = ${especeId}
       `);
@@ -317,6 +368,7 @@ router.get('/species/huntable', isAuthenticated, async (req, res) => {
       ORDER BY e.groupe, e.nom ASC
     `);
     const huntable = Array.isArray(species) ? species : (species && Array.isArray((species as any).rows) ? (species as any).rows : []);
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, data: huntable });
   } catch (error) {
     console.error('Error fetching huntable species:', error);
@@ -735,23 +787,57 @@ router.put('/zone-types/:id', isAuthenticated, async (req, res) => {
 // Route pour supprimer un type de zone
 router.delete('/zone-types/:id', isAuthenticated, async (req, res) => {
   try {
-    const { id } = req.params;
+    const idNum = Number(req.params.id);
+    if (!Number.isFinite(idNum) || idNum <= 0) {
+      return res.status(400).json({ ok: false, error: 'ID invalide' });
+    }
 
-    // Vérifier si le type est utilisé dans des zones existantes
-    const usageCount = await db.execute(sql`
-      SELECT COUNT(*)::int AS count FROM zones WHERE type = (SELECT key FROM zone_types WHERE id = ${id})
-    `);
+    const typeRows = extractRows(await db.execute(sql`
+      SELECT id, key FROM zone_types WHERE id = ${idNum} LIMIT 1
+    `));
+    if (!typeRows.length) {
+      return res.status(404).json({ ok: false, error: 'Type de zone introuvable' });
+    }
+    const typeKey = String(typeRows[0].key || '');
 
-    if (Number(usageCount[0]?.count || 0) > 0) {
-      return res.status(400).json({
-        ok: false,
-        error: "Impossible de supprimer ce type car il est utilisé par des zones existantes"
-      });
+    const usageRows = extractRows(await db.execute(sql`
+      SELECT COUNT(*)::int AS count FROM zones WHERE LOWER(type) = LOWER(${typeKey})
+    `));
+    const count = Number(usageRows[0]?.count || 0);
+
+    const mode = typeof req.body?.mode === 'string' ? req.body.mode : '';
+    const targetTypeId = req.body?.targetTypeId ? Number(req.body.targetTypeId) : null;
+
+    if (count > 0) {
+      if (mode === 'reassign' && targetTypeId && targetTypeId !== idNum) {
+        const targetRows = extractRows(await db.execute(sql`
+          SELECT id, key, color FROM zone_types WHERE id = ${targetTypeId} LIMIT 1
+        `));
+        if (!targetRows.length) {
+          return res.status(400).json({ ok: false, error: 'Type cible introuvable' });
+        }
+        await db.execute(sql`
+          UPDATE zones
+          SET type = ${String(targetRows[0].key)},
+              color = ${String(targetRows[0].color || '#0ea5e9')},
+              updated_at = CURRENT_TIMESTAMP
+          WHERE LOWER(type) = LOWER(${typeKey})
+        `);
+      } else if (mode === 'cascade') {
+        await db.execute(sql`
+          DELETE FROM zones WHERE LOWER(type) = LOWER(${typeKey})
+        `);
+      } else {
+        return res.status(400).json({
+          ok: false,
+          error: "Impossible de supprimer ce type car il est utilisé par des zones existantes"
+        });
+      }
     }
 
     // Suppression logique (désactivation)
     await db.execute(sql`
-      UPDATE zone_types SET is_active = false, updated_at = CURRENT_TIMESTAMP WHERE id = ${id}
+      UPDATE zone_types SET is_active = false, updated_at = CURRENT_TIMESTAMP WHERE id = ${idNum}
     `);
 
     res.json({ ok: true });
@@ -829,11 +915,22 @@ router.put('/zone-statuses/:id', isAuthenticated, async (req, res) => {
       return res.status(400).json({ ok: false, error: "Cette clé existe déjà" });
     }
 
+    const oldRows = extractRows(await db.execute(sql`
+      SELECT key FROM zone_statuses WHERE id = ${Number(id)} LIMIT 1
+    `));
+    const oldKey = oldRows[0]?.key ? String(oldRows[0].key) : null;
+
     await db.execute(sql`
       UPDATE zone_statuses
       SET key = ${key}, label = ${label}, is_active = ${isActive !== false}, updated_at = CURRENT_TIMESTAMP
       WHERE id = ${id}
     `);
+
+    if (oldKey && oldKey !== key) {
+      await db.execute(sql`
+        UPDATE zones SET status = ${key}, updated_at = CURRENT_TIMESTAMP WHERE status = ${oldKey}
+      `);
+    }
 
     res.json({ ok: true });
   } catch (error) {

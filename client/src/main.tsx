@@ -7,7 +7,17 @@ import "./index.css";
 import "./styles/responsive.css";
 import { initPWA } from "./lib/pwaUtils";
 import { logEnvironmentInfo } from "./utils/environment";
+import { tryReloadOnceForStaleChunk } from "./utils/lazyWithRetry";
 import { Preferences } from "@capacitor/preferences";
+
+// Gérer proprement les erreurs de préchargement Vite après mise en ligne d'une nouvelle version
+if (typeof window !== "undefined") {
+  window.addEventListener("vite:preloadError", (event) => {
+    if (tryReloadOnceForStaleChunk()) {
+      event.preventDefault();
+    }
+  });
+}
 
 // Initialiser les fonctionnalités PWA (Service Worker + offline fetch)
 initPWA();
@@ -54,6 +64,10 @@ async function bootstrap() {
       const { value: domain } = await Preferences.get({ key: "domain" });
       if (domain !== null && domain !== "null" && domain !== "undefined") {
         localStorage.setItem("domain", domain);
+      }
+      const { value: introDone } = await Preferences.get({ key: "syscodi_apk_intro_done" });
+      if (introDone === "1") {
+        localStorage.setItem("syscodi_apk_intro_done", "1");
       }
     }
   } catch (e) {

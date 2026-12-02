@@ -1,43 +1,60 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useLocation } from 'wouter';
 import { useAuth } from '@/contexts/AuthContext';
 import { getHomePage } from '@/utils/navigation';
+import { setPreference } from '@/utils/preferences';
+import ApkFirstRunIntro from '@/components/mobile/ApkFirstRunIntro';
 import HomePage from '@/pages/HomePage';
 
+const APK_INTRO_STORAGE_KEY = 'syscodi_apk_intro_done';
+
+function detectApkMode(): { isChasseApk: boolean; isAlerteApk: boolean } {
+  if (typeof window === 'undefined') {
+    return { isChasseApk: false, isAlerteApk: false };
+  }
+  const isChasseApk = navigator.userAgent.includes('ChasseAPK');
+  const isAlerteApk =
+    !isChasseApk &&
+    (window.location.search.includes('isApk=true') ||
+      navigator.userAgent.includes('AlerteAPK') ||
+      (typeof (window as any).Capacitor !== 'undefined' &&
+        Boolean((window as any).Capacitor.isNativePlatform?.())));
+  return { isChasseApk, isAlerteApk };
+}
+
 /**
- * Composant wrapper pour la page d'accueil qui redirige automatiquement
- * les utilisateurs connectés vers leur tableau de bord approprié
+ * Composant wrapper pour la page d'accueil :
+ * - Dans les APK : affiche la présentation SYSCoDi scrollable avec bouton "Suivant" au premier démarrage uniquement,
+ *   puis redirige sans écran vert transitoire vers la page de connexion ou le tableau de bord.
+ * - Sur le Web : affiche la vitrine SYSCoDi (ou redirige les utilisateurs déjà connectés).
  */
 export default function HomePageWrapper() {
   const { user, isAuthenticated, isLoading } = useAuth();
   const [, setLocation] = useLocation();
+  const { isChasseApk, isAlerteApk } = detectApkMode();
+  const isApk = isChasseApk || isAlerteApk;
+
+  const [introDone, setIntroDone] = useState<boolean>(() => {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem(APK_INTRO_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleIntroContinue = useCallback(() => {
+    try {
+      localStorage.setItem(APK_INTRO_STORAGE_KEY, '1');
+    } catch {}
+    void setPreference(APK_INTRO_STORAGE_KEY, '1').catch(() => {});
+    setIntroDone(true);
+    setLocation(isChasseApk ? '/login' : '/alerte-login', { replace: true });
+  }, [isChasseApk, setLocation]);
 
   useEffect(() => {
-    const isChasseApk =
-      typeof window !== 'undefined' &&
-      navigator.userAgent.includes('ChasseAPK');
+    if (isLoading) return;
 
-    const isAlerteApk =
-      typeof window !== 'undefined' &&
-      !isChasseApk &&
-      (window.location.search.includes('isApk=true') ||
-        navigator.userAgent.includes('AlerteAPK') ||
-        (typeof (window as any).Capacitor !== 'undefined' && (window as any).Capacitor.isNativePlatform?.()));
-
-    if (isChasseApk && !isAuthenticated && !isLoading) {
-      setLocation('/login');
-      return;
-    }
-
-    if (isAlerteApk && !isAuthenticated && !isLoading) {
-      setLocation('/alerte-login');
-      return;
-    }
-
-    // Si l'utilisateur est connecté, le rediriger vers son tableau de bord
-    if (isAuthenticated && user && !isLoading) {
-      // Nouveau flux: ne plus rediriger vers la route d'inscription forcée.
-      // Le tableau de bord chasseur gère lui-même l'affichage de la complétion de profil si nécessaire (mode embarqué/modal).
+    if (isAuthenticated && user) {
       const homePage = getHomePage(
         user.role,
         user.type,
@@ -47,72 +64,41 @@ export default function HomePageWrapper() {
         user
       );
       setLocation(homePage);
+      return;
     }
-  }, [isAuthenticated, user, isLoading, setLocation]);
 
-  // Renforcer de manière persistante le blocage retour/avant sur la Home quand non authentifié
-  useEffect(() => {
-    if (isLoading) return;
-    if (isAuthenticated) return;
-    if (typeof window === 'undefined' || typeof history === 'undefined') return;
-    try {
-      // Écraser l'entrée précédente (ex: /register), puis pousser une sentinelle
-      window.history.replaceState({ noBack: true }, '', window.location.pathname + window.location.search);
-      window.history.pushState({ noBack: true }, '', window.location.pathname + window.location.search);
-    } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-    const onPop = (e: PopStateEvent) => {
-      e.preventDefault?.();
-      try { window.history.forward(); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-      try { window.history.replaceState({ noBack: true }, '', window.location.pathname + window.location.search); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-    };
-    window.addEventListener('popstate', onPop);
-    return () => {
-      window.removeEventListener('popstate', onPop);
-    };
-  }, [isAuthenticated, isLoading]);
+    if (isApk && introDone) {
+      setLocation(isChasseApk ? '/login' : '/alerte-login', { replace: true });
+    }
+  }, [isAuthenticated, user, isLoading, isApk, isChasseApk, introDone, setLocation]);
 
-  // Si l'utilisateur est en cours de chargement, afficher un indicateur
+  // Fond blanc neutre (aucune transition verte Capacitor)
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-green-600 to-green-800 flex items-center justify-center">
-        <div className="text-white text-xl">Chargement...</div>
+      <div className="min-h-screen bg-white flex items-center justify-center">
+        <div className="animate-spin rounded-full h-10 w-10 border-4 border-slate-200 border-t-emerald-700" />
       </div>
     );
   }
 
-  // Si l'utilisateur n'est pas connecté, afficher la page d'accueil
   if (!isAuthenticated) {
-    const isChasseApk =
-      typeof window !== 'undefined' &&
-      navigator.userAgent.includes('ChasseAPK');
-
-    const isAlerteApk =
-      typeof window !== 'undefined' &&
-      !isChasseApk &&
-      (window.location.search.includes('isApk=true') ||
-        navigator.userAgent.includes('AlerteAPK') ||
-        (typeof (window as any).Capacitor !== 'undefined' && (window as any).Capacitor.isNativePlatform?.()));
-    
-    // Éviter de flasher la page d'accueil si on va être redirigé
-    if (isAlerteApk || isChasseApk) {
-      return (
-        <div className="min-h-screen bg-emerald-900 flex items-center justify-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-4 border-white border-t-transparent" />
-        </div>
-      );
+    if (isApk) {
+      if (!introDone) {
+        return <ApkFirstRunIntro onContinue={handleIntroContinue} />;
+      }
+      return <div className="min-h-screen bg-white" />;
     }
 
     return (
-      <div className="fixed inset-0 z-[100] bg-white overflow-auto">
+      <div className="min-h-screen bg-white">
         <HomePage />
       </div>
     );
   }
 
-  // Si l'utilisateur est connecté, afficher un écran de chargement plein écran pendant la redirection
   return (
     <div className="min-h-screen bg-white flex items-center justify-center">
-      <div className="animate-spin rounded-full h-12 w-12 border-4 border-emerald-500 border-t-transparent" />
+      <div className="animate-spin rounded-full h-10 w-10 border-4 border-slate-200 border-t-emerald-700" />
     </div>
   );
 }

@@ -1,5 +1,9 @@
 import { NextFunction, Request, Response } from 'express';
 import { storage } from '../../storage.js';
+import {
+  pilotageCoversDomains,
+  resolveUserTerritorialPilotage,
+} from '../../lib/territorialPilotage.js';
 
 interface CheckDomainOptions {
   domain?: string;
@@ -29,14 +33,30 @@ export function checkDomain(arg?: string | CheckDomainOptions) {
         return next();
       }
 
-      // Vérification de sécurité en base (users.is_super_admin + table super_admins)
-      const isSuper = await storage.isSuperAdmin(Number(currentUser.id));
+      // Vérification de sécurité en base (dédupliquée par requête si déjà vérifiée par isAuthenticated)
+      const uid = Number(currentUser.id);
+      const cachedSuper = (req as any).__superAdminChecked as { userId: number; value: boolean } | undefined;
+      const isSuper =
+        cachedSuper && cachedSuper.userId === uid
+          ? cachedSuper.value
+          : await storage.isSuperAdmin(uid);
+      if (!cachedSuper || cachedSuper.userId !== uid) {
+        (req as any).__superAdminChecked = { userId: uid, value: isSuper };
+      }
       if (isSuper) {
         (req as any).user = { ...currentUser, isSuperAdmin: true };
         return next();
       }
 
-      const domains = await storage.getUserDomainsByUserId(Number(currentUser.id));
+      // Déduplication par requête des domaines utilisateur (évite une 3e requête isSuperAdmin dans storage)
+      const cachedDomains = (req as any).__userDomainsChecked as { userId: number; domains: any[] } | undefined;
+      const domains =
+        cachedDomains && cachedDomains.userId === uid
+          ? cachedDomains.domains
+          : await (storage as any).getUserDomainsByUserId(uid, { skipSuperAdminCheck: true });
+      if (!cachedDomains || cachedDomains.userId !== uid) {
+        (req as any).__userDomainsChecked = { userId: uid, domains };
+      }
       const activeUserDomains = Array.isArray(domains)
         ? domains.filter((d) => (d as any).active !== false)
         : [];
@@ -46,17 +66,31 @@ export function checkDomain(arg?: string | CheckDomainOptions) {
       const requestedDomainRaw = Array.isArray(fromHeader) ? fromHeader[0] : (fromHeader || '');
       const requestedDomain = String(requestedDomainRaw).trim().toUpperCase();
 
+      const isReadMethod = req.method === 'GET' || req.method === 'HEAD';
+      const tryAttachPilotageAccess = async (requiredTargets: string[]): Promise<boolean> => {
+        if (!isReadMethod) return false;
+        const pilotage = await resolveUserTerritorialPilotage(Number(currentUser.id));
+        if (!pilotage?.level) return false;
+        if (!pilotageCoversDomains(pilotage.domains, requiredTargets)) return false;
+        (req as any).territorialPilotage = pilotage;
+        return true;
+      };
+
       // Cas 1 : Domaine fixe exigé par la route (ex: checkDomain('CHASSE'))
       if (opts.domain && opts.domain.trim()) {
         const required = opts.domain.trim().toUpperCase();
-        // Si X-Domain est fourni et ne correspond pas au domaine de la route, on refuse sauf s'il est vide
-        if (requestedDomain && requestedDomain !== required) {
+        // Si X-Domain est fourni et ne correspond pas au domaine de la route (ni PILOTAGE), on refuse
+        if (requestedDomain && requestedDomain !== required && requestedDomain !== 'PILOTAGE') {
           return res.status(403).json({ message: 'Accès refusé.' });
         }
         const match = activeUserDomains.find(
           (d) => String((d as any).domain || '').trim().toUpperCase() === required
         );
         if (!match) {
+          if (await tryAttachPilotageAccess([required])) {
+            (req as any).domain = required;
+            return next();
+          }
           return res.status(403).json({ message: 'Accès refusé.' });
         }
         if (opts.roles && opts.roles.length > 0) {
@@ -73,15 +107,24 @@ export function checkDomain(arg?: string | CheckDomainOptions) {
 
       // Cas 2 : Liste de domaines autorisés pour une route multi-domaines (ex: alertes, infractions)
       if (Array.isArray(opts.allowedDomains) && opts.allowedDomains.length > 0) {
-        const allowedSet = new Set(opts.allowedDomains.map((d) => d.trim().toUpperCase()));
+        const allowedList = opts.allowedDomains.map((d) => d.trim().toUpperCase());
+        const allowedSet = new Set(allowedList);
         if (requestedDomain) {
           if (!allowedSet.has(requestedDomain)) {
+            if (requestedDomain === 'PILOTAGE' && (await tryAttachPilotageAccess(allowedList))) {
+              (req as any).domain = 'PILOTAGE';
+              return next();
+            }
             return res.status(403).json({ message: 'Accès refusé.' });
           }
           const match = activeUserDomains.find(
             (d) => String((d as any).domain || '').trim().toUpperCase() === requestedDomain
           );
           if (!match) {
+            if (await tryAttachPilotageAccess([requestedDomain])) {
+              (req as any).domain = requestedDomain;
+              return next();
+            }
             return res.status(403).json({ message: 'Accès refusé.' });
           }
           (req as any).domain = requestedDomain;
@@ -92,6 +135,10 @@ export function checkDomain(arg?: string | CheckDomainOptions) {
           allowedSet.has(String((d as any).domain || '').trim().toUpperCase())
         );
         if (!firstAllowedMatch) {
+          if (await tryAttachPilotageAccess(allowedList)) {
+            (req as any).domain = allowedList[0];
+            return next();
+          }
           return res.status(403).json({ message: 'Accès refusé.' });
         }
         (req as any).domain = String((firstAllowedMatch as any).domain || '').trim().toUpperCase();

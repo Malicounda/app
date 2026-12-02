@@ -123,6 +123,7 @@ function collectDistFiles(distDir) {
       const full = path.join(dir, entry.name);
       const rel = path.relative(distDir, full).replace(/\\/g, '/');
       if (rel === 'ota' || rel.startsWith('ota/')) continue;
+      if (rel.endsWith('.gz') || rel === 'spa-app.html') continue;
       if (entry.isDirectory()) {
         walk(full);
       } else if (entry.isFile()) {

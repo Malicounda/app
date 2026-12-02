@@ -21,6 +21,7 @@ import { Mail as MailIcon, MailOpen as MailOpenIcon, MessageSquareIcon, Papercli
 import { useEffect, useMemo, useRef, useState } from "react";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { repairAttachmentFileName } from "@/lib/attachmentMime";
+import { formatMessagingParticipantLabel } from "@/lib/messagingUtils";
 import MessageAttachmentViewer from "@/components/messaging/MessageAttachmentViewer";
 
 interface InternalMessageListProps {
@@ -390,6 +391,9 @@ export default function InternalMessageList({
       if (isGroupMsg && senderObj && typeof senderObj.role === 'string' && senderObj.role.trim()) {
         return (senderObj.role as string).trim();
       }
+      if (senderObj && typeof senderObj.role === 'string' && senderObj.role.trim()) {
+        return (senderObj.role as string).trim();
+      }
       for (const key of SENDER_ROLE_KEYS) {
         const value = message[key];
         if (typeof value === 'string' && value.trim()) return value.trim();
@@ -397,19 +401,26 @@ export default function InternalMessageList({
       return null;
     })();
 
-    const senderRoleLabel = senderRoleRaw ? SENDER_ROLE_LABELS[senderRoleRaw] : undefined;
     const senderFirstName = typeof senderObj?.firstName === 'string' ? senderObj.firstName.trim() :
       (typeof message.senderFirstName === 'string' ? message.senderFirstName.trim() : undefined);
     const senderLastName = typeof senderObj?.lastName === 'string' ? senderObj.lastName.trim() :
       (typeof message.senderLastName === 'string' ? message.senderLastName.trim() : undefined);
     const senderBase = !isGroupMsg ? extractFirstString(message, SENDER_KEYS) : null;
-    const senderName = [senderFirstName, senderLastName].filter(isNonEmptyString).join(' ');
     const isSuperSender = Boolean((senderObj as any)?.isSuperAdmin);
-    const sender = isSuperSender
-      ? 'Équipe Support'
-      : senderRoleLabel
-        ? `${senderRoleLabel}${senderName ? ` • ${senderName}` : ''}`
-        : (senderName || senderBase);
+    const viewerRole = user?.role;
+    const senderParticipant = {
+      ...(senderObj || {}),
+      role: senderRoleRaw ?? (senderObj as any)?.role,
+      firstName: senderFirstName,
+      lastName: senderLastName,
+      isSuperAdmin: isSuperSender,
+      label: senderBase,
+    };
+    const sender = formatMessagingParticipantLabel(
+      senderParticipant,
+      viewerRole,
+      senderBase || 'Inconnu',
+    );
 
     const attachmentName = extractFirstString(message, ['attachmentName', 'attachment_name']) ?? (message.attachmentPath as string | undefined) ?? null;
     const attachmentSizeRaw = typeof message.attachmentSize === 'number' ? message.attachmentSize : Number(message.attachmentSize ?? 0);
@@ -417,30 +428,38 @@ export default function InternalMessageList({
     const hasAttachment = isNonEmptyString(attachmentName);
 
     const metaParts = [] as string[];
+    let recipientDisplay = '';
     if (context !== 'sent') {
       if (sender) metaParts.push(`Expéditeur : ${sender}`);
     } else {
-      let roleLabel: string | undefined;
-      if (recipientRoleRaw === 'sub-agent') roleLabel = 'Agent secteur';
-      else if (recipientRoleRaw === 'agent') roleLabel = 'Agent IREF';
-      const isSuperRecipient = Boolean((recipientObj as any)?.isSuperAdmin);
       const targetRole = (message as any)?.targetRole as string | undefined;
-      const looksLikeAdmin = (recipientRoleRaw === 'admin') || (typeof targetRole === 'string' && targetRole.toLowerCase() === 'admin') || (typeof (recipient || recipientName) === 'string' && /admin/i.test(String(recipient || recipientName)));
-      if (isSuperRecipient) {
-        metaParts.push('Destinataire : Équipe Support');
-      } else if (looksLikeAdmin) {
-        metaParts.push('Destinataire : Admin');
+      if (isGroupMsg && targetRole) {
+        const groupTargetLabel = targetRole === 'hunter'
+          ? 'Chasseurs'
+          : targetRole === 'hunting-guide'
+            ? 'Guides de chasse'
+            : targetRole;
+        const targetSuffix = recipientRegion ? ` (${recipientRegion})` : '';
+        recipientDisplay = `Groupe : ${groupTargetLabel}${targetSuffix}`;
+        metaParts.push(`Destinataire : ${recipientDisplay}`);
       } else {
-        const assignmentParts: string[] = [];
-        if (recipientDept) assignmentParts.push(`Département ${recipientDept}`);
-        if (recipientRegion) assignmentParts.push(`Région ${recipientRegion}`);
-        const assignment = assignmentParts.join(' / ');
-        const baseName = recipientName || recipient || undefined;
-        const composed = [baseName, roleLabel, assignment ? `— ${assignment}` : ''].filter(isNonEmptyString).join(' ');
-        if (composed) metaParts.push(`Destinataire : ${composed}`);
-        else {
+        const recipientParticipant = {
+          ...(recipientObj || {}),
+          role: recipientRoleRaw ?? (recipientObj as any)?.role,
+          firstName: recipientFirstName,
+          lastName: recipientLastName,
+          label: recipientName || recipient || undefined,
+        };
+        recipientDisplay = formatMessagingParticipantLabel(
+          recipientParticipant,
+          viewerRole,
+          recipientName || recipient || 'Destinataire',
+        );
+        if (recipientDisplay) {
+          metaParts.push(`Destinataire : ${recipientDisplay}`);
+        } else {
           const isRegionalAgent = normalizedRole === 'agent' && (user as any)?.type !== 'secteur';
-          if (isRegionalAgent) metaParts.push('Destinataire : Admin');
+          if (isRegionalAgent) metaParts.push('Destinataire : Administrateur');
         }
       }
     }
@@ -448,7 +467,7 @@ export default function InternalMessageList({
     const numericId = typeof message.id === 'number' ? message.id : NaN;
     const isUnread = context === 'inbox' && (message as any)?.isRead === false && !(Number.isFinite(numericId) && openedRef.current.has(numericId as number));
 
-    return { subject, content, timestamp, sender, attachmentName, attachmentSize, hasAttachment, meta, isGroupKey, isUnread };
+    return { subject, content, timestamp, sender, recipientDisplay, attachmentName, attachmentSize, hasAttachment, meta, isGroupKey, isUnread };
   };
 
   const renderDetailView = () => {
@@ -456,7 +475,7 @@ export default function InternalMessageList({
     const { subject, content, timestamp, sender, attachmentName, attachmentSize, hasAttachment, meta } = getMessageDetails(selectedMessage);
     
     return (
-      <div className="flex-1 overflow-auto rounded-xl bg-white w-full flex flex-col border border-gray-200 shadow-sm relative z-10">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden subtle-scrollbar rounded-xl bg-white w-full flex flex-col border border-gray-200 shadow-sm relative z-10">
         <div className="flex items-center justify-between px-3 py-2.5 sm:px-4 border-b border-gray-100 sticky top-0 bg-white/95 backdrop-blur-xs">
           <Button variant="ghost" size="sm" onClick={() => setSelectedMessage(null)} className="hover:bg-gray-100 text-gray-700 gap-1.5 px-2.5" title="Retour à la liste">
             <ArrowLeft className="h-4 w-4" />
@@ -476,7 +495,7 @@ export default function InternalMessageList({
           </div>
         </div>
         
-        <div className="p-4 sm:p-6 flex-1 overflow-y-auto">
+        <div className="p-4 sm:p-6 flex-1 overflow-y-auto overflow-x-hidden subtle-scrollbar">
           <h2 className="text-lg sm:text-xl font-semibold text-gray-900 mb-4">{subject || "Message interne"}</h2>
           
           <div className="flex flex-wrap items-start justify-between gap-3 mb-6 pb-4 border-b border-gray-100">
@@ -530,7 +549,7 @@ export default function InternalMessageList({
           )}
           
           {/* Actions bas de page */}
-          {context === 'inbox' && (
+          {context === 'inbox' && Number((selectedMessage as any)?.senderId) !== 0 && (
             <div className="mt-8 pt-4 border-t border-gray-100 flex flex-wrap gap-2.5">
               <Button variant="outline" className="gap-2 rounded-full border-gray-300" onClick={() => {
                 setReplyFor(selectedMessage);
@@ -633,7 +652,7 @@ export default function InternalMessageList({
           </div>
         );
       })()}
-      <div className="flex-1 overflow-auto rounded-xl bg-gray-50/70 border border-gray-100 w-full p-2 sm:p-3 relative">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden subtle-scrollbar rounded-xl bg-gray-50/70 border border-gray-100 w-full p-2 sm:p-3 relative">
         {loading && !hasLoadedOnce && filteredMessages.length === 0 ? (
           <div className="flex items-center justify-center py-12">
             <p className="text-sm text-gray-500 flex items-center gap-2">
@@ -644,11 +663,11 @@ export default function InternalMessageList({
         ) : filteredMessages.length ? (
           <div className="w-full space-y-2">
             {paginatedMessages.map((message, index) => {
-              const { subject, content, timestamp, sender, hasAttachment, meta, isUnread } = getMessageDetails(message);
+              const { subject, content, timestamp, sender, recipientDisplay, hasAttachment, meta, isUnread } = getMessageDetails(message);
               const key = typeof message.id === "number" ? `msg-${message.id}` : `${page}-${index}`;
               const displayName = context === 'inbox'
                 ? (sender || 'Inconnu')
-                : (meta.replace('Destinataire : ', '') || 'Inconnu');
+                : (recipientDisplay || meta.replace('Destinataire : ', '') || 'Inconnu');
               const isSelected = typeof message.id === 'number' && selectedMessageIds.has(message.id);
               const hasCustomSubject = Boolean(subject && subject.toLowerCase() !== 'message interne');
 
@@ -784,13 +803,19 @@ export default function InternalMessageList({
         <DialogContent className="w-[calc(100vw-1.5rem)] max-w-lg max-h-[90dvh] p-0 flex flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-xl">
           {(() => {
             const sObj = typeof replyFor?.sender === 'object' && replyFor.sender ? (replyFor.sender as any) : null;
-            const isSuper = Boolean(sObj?.isSuperAdmin);
             const fn = sObj?.firstName || (replyFor as any)?.senderFirstName || (replyFor as any)?.firstName || "";
             const ln = sObj?.lastName || (replyFor as any)?.senderLastName || (replyFor as any)?.lastName || "";
             const displayName = (replyFor as any)?.senderDisplayName || (replyFor as any)?.senderName || "";
-            const recipientDisplay = isSuper
-              ? "Équipe Support"
-              : ([fn, ln].filter(Boolean).join(" ").trim() || displayName || replyRecipient || "l'expéditeur");
+            const recipientDisplay = formatMessagingParticipantLabel(
+              {
+                ...(sObj || {}),
+                firstName: fn,
+                lastName: ln,
+                label: displayName,
+              },
+              user?.role,
+              replyRecipient || "l'expéditeur",
+            );
             const originalPreview = replyFor ? extractContent(replyFor) : "";
             const hasOriginalPreview =
               Boolean(originalPreview) && !/^\[?pi[èe]ce jointe\]?$/i.test(originalPreview.trim());
@@ -816,7 +841,7 @@ export default function InternalMessageList({
                 </DialogHeader>
 
                 {/* Corps scrollable — zéro débordement sur téléphone */}
-                <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
+                <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden subtle-scrollbar px-5 py-4 space-y-4">
                   {/* Rappel discret du message d'origine */}
                   {hasOriginalPreview && (
                     <div className="rounded-xl border border-green-100 border-l-4 border-l-green-600 bg-green-50/50 px-3.5 py-2.5">

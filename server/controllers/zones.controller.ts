@@ -74,7 +74,7 @@ export const getZones = async (req: Request, res: Response) => {
           attachments = null;
         }
         const outType = normalizeTypeLite(r.type);
-        const color = TYPE_COLORS[outType] || typeColorMap[outType] || r.color || '#10b981';
+        const color = typeColorMap[outType] || r.color || TYPE_COLORS[outType] || '#10b981';
         return {
           type: 'Feature',
           geometry: null,
@@ -177,8 +177,8 @@ export const getZones = async (req: Request, res: Response) => {
         attachments = null;
       }
       const outType = normalizeType(r.type);
-      // Priorité aux couleurs de légende par type normalisé, puis éventuellement celles en base
-      const color = TYPE_COLORS[outType] || typeColorMap[outType] || r.color || '#10b981';
+      // Priorité à la couleur configurée dans zone_types, puis en base, puis légende par défaut
+      const color = typeColorMap[outType] || r.color || TYPE_COLORS[outType] || '#10b981';
       return geometry ? {
         type: 'Feature',
         geometry,

@@ -105,6 +105,11 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
           hover: 'hover:bg-orange-50 hover:text-orange-700',
           active: 'bg-orange-100 text-orange-700',
         };
+      case 'amodiataire':
+        return {
+          hover: 'hover:bg-emerald-50 hover:text-emerald-700',
+          active: 'bg-emerald-100 text-emerald-700',
+        };
       default:
         return {
           hover: 'hover:bg-gray-50 hover:text-gray-700',
@@ -179,8 +184,9 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
       }
     },
     enabled: !!user,
-    refetchInterval: 5_000, // 5 secondes pour un ressenti instantané
-    staleTime: 2_000,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    staleTime: 15_000,
   });
   const unreadMsg = unreadMsgCount?.total ?? 0;
   const unreadMsgDisplay = unreadMsg > 99 ? '99+' : unreadMsg;
@@ -322,6 +328,17 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                 <GuidesIcon className={cn('text-blue-600', iconSize)} />
               </span>
               <span className={labelCls}>Guides de Chasse</span>
+            </Link>
+
+            <Link
+              href="/amodiataires"
+              onClick={handleLinkClick}
+              className={location.startsWith('/amodiataire') ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                <UserProfileIcon className={cn('text-purple-600', iconSize)} />
+              </span>
+              <span className={labelCls}>Amodiataires</span>
             </Link>
 
             <Link
@@ -1614,6 +1631,56 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                 <AlertsIcon className={cn('text-gray-600', iconSize)} />
               </span>
               <span className={labelCls}>Alertes</span>
+            </Link>
+          </>
+        )}
+
+        {/* Sections spécifiques aux amodiataires */}
+        {user?.role === 'amodiataire' && (
+          <>
+            <Link
+              href="/amodiataire"
+              onClick={handleLinkClick}
+              className={location.startsWith('/amodiataire') ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                <HomeIcon className={cn('text-emerald-600', iconSize)} />
+              </span>
+              <span className={labelCls}>Mon Espace Amodiataire</span>
+            </Link>
+
+            <Link
+              href="/sms"
+              onClick={handleLinkClick}
+              className={location === '/sms' ? activeLinkStyle : linkStyle}
+            >
+              <span className={cn(iconWrapCls, collapsed && 'relative')}>
+                <MessagingIcon className={cn('text-blue-600', iconSize)} />
+                {collapsed && unreadMsg > 0 && (
+                  <span className="absolute -top-2 left-1/2 -translate-x-1/2 inline-flex items-center justify-center min-w-[18px] h-5 px-1 rounded-full bg-blue-100/80 text-blue-700 border border-blue-200/50 text-xs font-semibold">
+                    {unreadMsgDisplay}
+                  </span>
+                )}
+              </span>
+              <span className={cn(labelCls, 'flex items-center gap-2')}>
+                Messagerie
+                {!collapsed && unreadMsg > 0 && (
+                  <span className="ml-1 inline-flex items-center justify-center min-w-[18px] h-5 px-1 rounded-full bg-blue-100/80 text-blue-700 border border-blue-200/50 text-xs font-semibold">
+                    {unreadMsgDisplay}
+                  </span>
+                )}
+              </span>
+            </Link>
+
+            <Link
+              href="/profile"
+              onClick={handleLinkClick}
+              className={location === '/profile' ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                <UserProfileIcon className={cn('text-blue-600', iconSize)} />
+              </span>
+              <span className={labelCls}>Mon Profil</span>
             </Link>
           </>
         )}

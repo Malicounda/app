@@ -57,7 +57,9 @@ import {
     TabsTrigger,
 } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/contexts/AuthContext";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
+import { isUserSuperAdmin } from "@/utils/navigation";
 import { apiRequest } from "@/lib/queryClient";
 import { exportArrayToCsv } from "@/utils/export";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -65,7 +67,7 @@ import { AlertTriangle, Check, ChevronDownIcon, Download, Edit, Eye, EyeOff, Pri
 import { useState } from "react";
 
 // Types
-type TabKey = 'allUsers' | 'admins' | 'agents' | 'subagents' | 'guides' | 'hunters';
+type TabKey = 'allUsers' | 'admins' | 'agents' | 'subagents' | 'guides' | 'hunters' | 'amodiataires' | 'kpiObservers';
 
 interface User {
   id: number;
@@ -73,7 +75,7 @@ interface User {
   email: string;
   firstName: string | null;
   lastName: string | null;
-  role: 'admin' | 'agent' | 'sub-agent' | 'hunter' | 'guide' | 'hunting-guide';
+  role: 'admin' | 'agent' | 'sub-agent' | 'hunter' | 'guide' | 'hunting-guide' | 'amodiataire';
   phone: string | null;
   region?: string | null;
   isSuspended?: boolean;
@@ -81,6 +83,8 @@ interface User {
   serviceLocation?: string | null;
   assignmentPost?: string | null;
   guideId?: number;  // ID référençant un guide de chasse
+  isKpiObserver?: boolean;
+  roleMetierLabel?: string | null;
 }
 
 interface Guide {
@@ -97,6 +101,8 @@ interface Guide {
 }
 
 export default function Accounts() {
+  const { user: authUser } = useAuth();
+  const isViewerSuperAdmin = isUserSuperAdmin(authUser);
   const { toast } = useToast();
   const { showExportCsv, canExportCsv, guardExportCsv, canPrint, guardPrint } = useActionPolicy("accounts");
   const queryClient = useQueryClient();
@@ -115,7 +121,7 @@ export default function Accounts() {
   const [suspensionAction, setSuspensionAction] = useState<'suspend' | 'reactivate'>('suspend');
   const [isAddAgentDialogOpen, setIsAddAgentDialogOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
-  const [currentPage, setCurrentPage] = useState<Record<TabKey, number>>({ allUsers: 1, admins: 1, agents: 1, subagents: 1, guides: 1, hunters: 1 });
+  const [currentPage, setCurrentPage] = useState<Record<TabKey, number>>({ allUsers: 1, admins: 1, agents: 1, subagents: 1, guides: 1, hunters: 1, amodiataires: 1, kpiObservers: 1 });
   const itemsPerPage = 5;
 
   // --- Feature flag: override national pour agents ---
@@ -275,6 +281,8 @@ export default function Accounts() {
   const agents = users.filter((user: User) => user.role === "agent");
   const subAgents = users.filter((user: User) => user.role === "sub-agent");
   const hunters = users.filter((user: User) => user.role === "hunter");
+  const amodiataires = users.filter((user: User) => user.role === "amodiataire");
+  const kpiObservers = users.filter((user: User) => Boolean(user.isKpiObserver));
   const guideUsers = users.filter((user: User) => user.role === "guide");
 
   console.log('[Accounts.tsx] Agents Régionaux filtrés:', agents);
@@ -587,12 +595,14 @@ export default function Accounts() {
         { name: "Agents Secteur", headers: header, rows: toRows(subAgents) },
         { name: "Guides de Chasse", headers: header, rows: toRows(guides, "hunting-guide") },
         { name: "Chasseurs", headers: header, rows: toRows(hunters) },
+        { name: "Amodiataires", headers: header, rows: toRows(amodiataires, "amodiataire") },
+        { name: "Observateurs KPI", headers: header, rows: toRows(kpiObservers) },
       ],
       `utilisateurs_scodi_${new Date().toISOString().split("T")[0]}.xls`
     );
     toast({
       title: "Export réussi",
-      description: "Classeur généré avec 6 onglets (Tous, Administrateurs, Agents Régionaux, Agents Secteur, Guides, Chasseurs).",
+      description: "Classeur généré avec 8 onglets (incluant Amodiataires et Observateurs KPI).",
     });
   };
 
@@ -603,7 +613,7 @@ export default function Accounts() {
     const totalPages = getTotalPages(filteredList);
     const startIndex = (currentPage[tab] - 1) * itemsPerPage;
     const endIndex = Math.min(startIndex + itemsPerPage, filteredList.length);
-    const hideId = tab === 'agents' || tab === 'subagents' || tab === 'hunters' || tab === 'admins' || tab === 'allUsers';
+    const hideId = tab === 'agents' || tab === 'subagents' || tab === 'hunters' || tab === 'admins' || tab === 'allUsers' || tab === 'amodiataires' || tab === 'kpiObservers';
     const emptyColSpan = hideId ? 7 : 8; // (optional ID) + username + nom + prenom + email + phone + region + actions
 
     return (
@@ -636,16 +646,18 @@ export default function Accounts() {
                   {!hideId && (<TableCell className="hidden md:table-cell">{user.id}</TableCell>)}
                   <TableCell className="font-medium">
                     <div className="flex items-center gap-2">
-                      {(tab === 'agents' || tab === 'subagents' || tab === 'hunters' || tab === 'admins' || tab === 'allUsers') && (
+                      {(tab === 'agents' || tab === 'subagents' || tab === 'hunters' || tab === 'admins' || tab === 'allUsers' || tab === 'amodiataires' || tab === 'kpiObservers') && (
                         <Avatar className="h-8 w-8">
                           <AvatarFallback className={`${
                               user.role === 'hunter'
                                 ? 'bg-amber-100 text-amber-600'
-                                : user.role === 'admin'
-                                  ? 'bg-emerald-700 text-white'
-                                  : user.role === 'sub-agent'
-                                    ? 'bg-blue-600 text-white'
-                                    : 'bg-green-600 text-white'
+                                : user.role === 'amodiataire'
+                                  ? 'bg-purple-100 text-purple-700'
+                                  : user.role === 'admin'
+                                    ? 'bg-emerald-700 text-white'
+                                    : user.role === 'sub-agent'
+                                      ? 'bg-blue-600 text-white'
+                                      : 'bg-green-600 text-white'
                             }`}>
                             <User className="h-4 w-4" />
                           </AvatarFallback>
@@ -663,16 +675,22 @@ export default function Accounts() {
                         user.role === 'admin' ? 'Admin' :
                           user.role === 'agent' ? 'Agent Régional' :
                             user.role === 'hunting-guide' ? 'Guide de chasse' :
-                              user.role === 'hunter' ? 'Chasseur' :
-                                user.role === 'sub-agent' ? (
-                                  user.serviceLocation === 'Brigade' ? 'Brigade' :
-                                  user.serviceLocation === 'Triage' ? 'Triage' :
-                                  user.serviceLocation === 'Poste de contrôle' ? 'Poste Contrôle' :
-                                  user.serviceLocation === 'Sous-Secteur' ? 'Sous-secteur' :
-                                  'Agent Secteur'
-                                ) : user.role
+                              user.role === 'amodiataire' ? 'Amodiataire' :
+                                user.role === 'hunter' ? 'Chasseur' :
+                                  user.role === 'sub-agent' ? (
+                                    user.serviceLocation === 'Brigade' ? 'Brigade' :
+                                    user.serviceLocation === 'Triage' ? 'Triage' :
+                                    user.serviceLocation === 'Poste de contrôle' ? 'Poste Contrôle' :
+                                    user.serviceLocation === 'Sous-Secteur' ? 'Sous-secteur' :
+                                    'Agent Secteur'
+                                  ) : user.role
                       }
                     </Badge>
+                    {user.isKpiObserver && (
+                      <Badge className="ml-1 bg-indigo-100 text-indigo-800 border-indigo-200">
+                        {user.roleMetierLabel ? `KPI : ${user.roleMetierLabel}` : 'Observateur KPI'}
+                      </Badge>
+                    )}
                   </TableCell>
                   <TableCell>{user.lastName || "-"}</TableCell>
                   <TableCell className="hidden sm:table-cell">{user.firstName || "-"}</TableCell>
@@ -695,12 +713,14 @@ export default function Accounts() {
                             Modifier
                           </DropdownMenuItem>
                         )}
+                        {(user.role !== 'admin' || (isViewerSuperAdmin && !(user as any).isSuperAdmin && Number(user.id) !== Number(authUser?.id))) && (
+                          <DropdownMenuItem onClick={() => handleResetPassword(user)}>
+                            <RefreshCw className="mr-2 h-4 w-4" />
+                            Réinitialiser le mot de passe
+                          </DropdownMenuItem>
+                        )}
                         {user.role !== 'admin' && (
                           <>
-                            <DropdownMenuItem onClick={() => handleResetPassword(user)}>
-                              <RefreshCw className="mr-2 h-4 w-4" />
-                              Réinitialiser le mot de passe
-                            </DropdownMenuItem>
                             <DropdownMenuItem onClick={() => handleToggleSuspension(user)}>
                               {user.isSuspended ? (
                                 <>
@@ -975,6 +995,8 @@ export default function Accounts() {
                 <TabsTrigger value="subagents">Agents Secteur ({subAgents.length})</TabsTrigger>
                 <TabsTrigger value="guides">Guides de Chasse ({guides.length})</TabsTrigger>
                 <TabsTrigger value="hunters">Chasseurs ({hunters.length})</TabsTrigger>
+                <TabsTrigger value="amodiataires">Amodiataires ({amodiataires.length})</TabsTrigger>
+                <TabsTrigger value="kpiObservers">Observateurs KPI ({kpiObservers.length})</TabsTrigger>
               </TabsList>
               {/* Paramètre déplacé vers Options administratives */}
             </div>
@@ -1056,6 +1078,24 @@ export default function Accounts() {
                 )}
               </div>
               {renderUsersTable(hunters, 'hunters')}
+            </TabsContent>
+
+            <TabsContent value="amodiataires" className="p-4">
+              <div className="pb-3">
+                <p className="text-sm text-muted-foreground">
+                  Comptes dédiés aux amodiataires de zones de chasse
+                </p>
+              </div>
+              {renderUsersTable(amodiataires, 'amodiataires')}
+            </TabsContent>
+
+            <TabsContent value="kpiObservers" className="p-4">
+              <div className="pb-3">
+                <p className="text-sm text-muted-foreground">
+                  Comptes disposant d&apos;un périmètre de pilotage / observation des KPI territoriaux
+                </p>
+              </div>
+              {renderUsersTable(kpiObservers, 'kpiObservers')}
             </TabsContent>
 
       {/* Formulaire d'ajout d'agent */}

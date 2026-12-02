@@ -650,11 +650,16 @@ export async function savePendingRequest(url: string, method: string, body: any)
     return;
   }
 
+  const serializedBody = typeof body === 'string' ? body : JSON.stringify(body);
+  if (url.includes('/api/settings/') || (serializedBody && serializedBody.length > 512_000)) {
+    throw new Error('Modification volumineuse ou de paramétrage non éligible au mode hors-ligne');
+  }
+
   const pendingRequest = {
-    id: Date.now().toString(),
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     url,
     method,
-    body: typeof body === 'string' ? body : JSON.stringify(body),
+    body: serializedBody,
     timestamp: Date.now(),
     attempts: 0,
     lastAttempt: undefined,
@@ -905,6 +910,12 @@ async function recoverStaleTasks(): Promise<number> {
   } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  return 0;  }
 }
 
+let rawFetchRef: typeof window.fetch | null = null;
+function getRawFetch(): typeof window.fetch {
+  if (rawFetchRef) return rawFetchRef;
+  return typeof window !== 'undefined' ? window.fetch.bind(window) : fetch;
+}
+
 // Fonction pour synchroniser les requêtes en attente (Event-Driven Scheduler)
 export async function syncPendingRequests(maxAttempts = 3): Promise<{ success: number; failed: number }> {
   if (!navigator.onLine) {
@@ -999,8 +1010,17 @@ export async function syncPendingRequests(maxAttempts = 3): Promise<{ success: n
       });
 
       const tasksToFail: { req: SyncTask; reason: string }[] = [];
+      const oversizedOrObsoleteIds: string[] = [];
 
       const requestsToProcess = pendingRequests.filter(req => {
+        const isLegacy = !req.action || String(req.action) === 'LEGACY_FETCH';
+        const reqUrl = String(req.url || '');
+        const reqBodyLen = typeof (req as any).body === 'string' ? (req as any).body.length : 0;
+        if (isLegacy && (reqUrl.includes('/api/settings/') || reqBodyLen > 512_000)) {
+          if (req.id) oversizedOrObsoleteIds.push(req.id);
+          return false;
+        }
+
         const attempts = req.attempts || 0;
         if (attempts >= maxAttempts) return false;
 
@@ -1021,6 +1041,19 @@ export async function syncPendingRequests(maxAttempts = 3): Promise<{ success: n
         }
         return true;
       });
+
+      for (const obsoleteId of oversizedOrObsoleteIds) {
+        await new Promise<void>((resolve) => {
+          try {
+            const tx = db.transaction('pendingSync', 'readwrite');
+            tx.objectStore('pendingSync').delete(obsoleteId);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+          } catch {
+            resolve();
+          }
+        });
+      }
 
       for (const failItem of tasksToFail) {
         await moveToDeadLetters(db, failItem.req, failItem.reason);
@@ -1073,6 +1106,7 @@ export async function syncPendingRequests(maxAttempts = 3): Promise<{ success: n
           let response: Response;
           console.log(`[${requestId}] Action: ${request.action || 'LEGACY_FETCH'} → ${request.entityId || requestPath}`);
 
+          const networkFetch = getRawFetch();
           const { resolveApiUrl } = await import('../utils/environment');
           if (request.action === 'UPLOAD_ATTACHMENT') {
             const { uploadAttachmentChunked } = await import('./chunkedUpload');
@@ -1095,13 +1129,13 @@ export async function syncPendingRequests(maxAttempts = 3): Promise<{ success: n
             }
             response = new Response(null, { status: 200, statusText: 'OK' });
           } else if (request.action === 'CREATE_ALERT') {
-            response = await fetch(resolveApiUrl('/api/alerts'), { method: 'POST', headers, body: JSON.stringify(request.payload), credentials: 'include' });
+            response = await networkFetch(resolveApiUrl('/api/alerts'), { method: 'POST', headers, body: JSON.stringify(request.payload), credentials: 'include' });
           } else if (request.action === 'UPDATE_ALERT') {
-            response = await fetch(resolveApiUrl(`/api/alerts/${request.entityId}`), { method: 'PUT', headers, body: JSON.stringify(request.payload), credentials: 'include' });
+            response = await networkFetch(resolveApiUrl(`/api/alerts/${request.entityId}`), { method: 'PUT', headers, body: JSON.stringify(request.payload), credentials: 'include' });
           } else if (request.action === 'DELETE_ALERT') {
-            response = await fetch(resolveApiUrl(`/api/alerts/${request.payload.alertId}`), { method: 'DELETE', headers, credentials: 'include' });
+            response = await networkFetch(resolveApiUrl(`/api/alerts/${request.payload.alertId}`), { method: 'DELETE', headers, credentials: 'include' });
           } else if (request.action === 'MARK_ALERT_READ') {
-            response = await fetch(resolveApiUrl(`/api/alerts/${request.payload.alertId}/read`), { method: 'PATCH', headers, body: JSON.stringify({ isRead: true }), credentials: 'include' });
+            response = await networkFetch(resolveApiUrl(`/api/alerts/${request.payload.alertId}/read`), { method: 'PATCH', headers, body: JSON.stringify({ isRead: true }), credentials: 'include' });
           } else if (request.action === 'CREATE_MESSAGE') {
             const endpoint = resolveApiUrl(request.payload.isGroupMessage ? '/api/messages/group' : '/api/messages');
             
@@ -1134,30 +1168,30 @@ export async function syncPendingRequests(maxAttempts = 3): Promise<{ success: n
                 const multipartHeaders = new Headers(headers);
                 multipartHeaders.delete('Content-Type');
 
-                response = await fetch(endpoint, { method: 'POST', headers: multipartHeaders, body: formData, credentials: 'include' });
+                response = await networkFetch(endpoint, { method: 'POST', headers: multipartHeaders, body: formData, credentials: 'include' });
               } else {
                 // Le blob n'est plus là, ce qui veut dire que UPLOAD_ATTACHMENT a déjà envoyé et nettoyé le fichier.
                 // On envoie en JSON classique pour que le serveur récupère la pièce jointe déjà présente grâce à l'attachId.
-                response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(request.payload), credentials: 'include' });
+                response = await networkFetch(endpoint, { method: 'POST', headers, body: JSON.stringify(request.payload), credentials: 'include' });
               }
             } else {
               // Mode JSON classique
-              response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(request.payload), credentials: 'include' });
+              response = await networkFetch(endpoint, { method: 'POST', headers, body: JSON.stringify(request.payload), credentials: 'include' });
             }
           } else if (request.action === 'DELETE_MESSAGE') {
             const isGroup = request.payload.isGroupMessage;
             const msgId = request.payload.messageId;
             const endpoint = isGroup ? `/api/messages/group/${msgId}/delete` : `/api/messages/${msgId}`;
             const method = isGroup ? 'PATCH' : 'DELETE';
-            response = await fetch(resolveApiUrl(endpoint), { method, headers, credentials: 'include' });
+            response = await networkFetch(resolveApiUrl(endpoint), { method, headers, credentials: 'include' });
           } else if (request.action === 'MARK_MESSAGE_READ') {
             const isGroup = request.payload.isGroupMessage;
             const msgId = request.payload.messageId;
             const endpoint = isGroup ? `/api/messages/group/${msgId}/read` : `/api/messages/${msgId}/read`;
-            response = await fetch(resolveApiUrl(endpoint), { method: 'PATCH', headers, credentials: 'include' });
+            response = await networkFetch(resolveApiUrl(endpoint), { method: 'PATCH', headers, credentials: 'include' });
           } else {
-            // Fallback legacy
-            response = await fetch(resolveApiUrl(request.url || ''), { method: requestMethod, headers, body: request.body, credentials: 'include' });
+            // Fallback legacy (sans passer par createOfflineFetch pour éviter la ré-injection en boucle)
+            response = await networkFetch(resolveApiUrl(request.url || ''), { method: requestMethod, headers, body: request.body, credentials: 'include' });
           }
 
           if (response.ok) {
@@ -1697,14 +1731,15 @@ export async function resetDatabase(): Promise<boolean> {
   });
 }
 
-// Timeout pour les requêtes API (90 secondes) - adapté pour Render qui peut être en sleep
-const API_TIMEOUT_MS = 90_000;
+// Timeout pour les requêtes API (30 secondes)
+const API_TIMEOUT_MS = 30_000;
 
 // Fonction pour créer un wrapper fetch pour le mode hors ligne
 export function createOfflineFetch() {
   if (typeof window === 'undefined') return;
 
   const originalFetch = window.fetch;
+  rawFetchRef = originalFetch;
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = typeof input === 'string'

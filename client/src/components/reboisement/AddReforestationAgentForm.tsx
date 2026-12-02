@@ -39,6 +39,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
+import { AgentGradeSelect } from "@/components/agents/AgentGradeSelect";
 import { regionEnum } from "@/lib/constants";
 
 // ─── Helpers de normalisation ──────────────────────────────────────────────────
@@ -591,16 +592,7 @@ export default function AddReforestationAgentForm({ open, onClose }: AddReforest
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Grade</FormLabel>
-                    <FormControl>
-                      <Input
-                        placeholder="Grade (ex: Inspecteur, Chef de Brigade…)"
-                        {...field}
-                        onChange={(e) => {
-                          const cleaned = e.target.value.replace(/[\p{N}\p{P}\p{S}_]+/gu, "");
-                          field.onChange(cleaned);
-                        }}
-                      />
-                    </FormControl>
+                    <AgentGradeSelect value={field.value} onChange={field.onChange} />
                     <FormMessage />
                   </FormItem>
                 )}

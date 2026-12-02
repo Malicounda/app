@@ -1,5 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { MdError } from 'react-icons/md';
+import { isChunkLoadError, tryReloadOnceForStaleChunk } from '@/utils/lazyWithRetry';
 
 interface Props {
   children: ReactNode;
@@ -23,6 +24,9 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('ErrorBoundary caught an error:', error, errorInfo);
+    if (isChunkLoadError(error) && tryReloadOnceForStaleChunk()) {
+      return;
+    }
     this.setState({
       error,
       errorInfo
@@ -35,22 +39,26 @@ export class ErrorBoundary extends Component<Props, State> {
         return this.props.fallback;
       }
 
+      const isChunkError = isChunkLoadError(this.state.error);
+
       return (
-        <div className="min-h-screen flex items-center justify-center bg-gray-100">
+        <div className="min-h-screen flex items-center justify-center bg-gray-100 px-4">
           <div className="max-w-md w-full bg-white rounded-lg shadow-lg p-6">
             <div className="flex items-center mb-4">
               <MdError className="text-red-500 text-2xl mr-2" />
               <h2 className="text-xl font-semibold text-gray-900">
-                Une erreur s'est produite
+                {isChunkError ? "Mise à jour de l'application" : "Une erreur s'est produite"}
               </h2>
             </div>
-            
+
             <div className="mb-4">
               <p className="text-gray-600 mb-2">
-                L'application a rencontré une erreur inattendue. Veuillez recharger la page.
+                {isChunkError
+                  ? "Une nouvelle version de SYSCoDi a été mise en ligne. Actualisez la page pour charger les derniers écrans."
+                  : "L'application a rencontré une erreur inattendue. Veuillez recharger la page."}
               </p>
-              
-              {this.state.error && (
+
+              {!isChunkError && this.state.error && (
                 <details className="mt-4">
                   <summary className="cursor-pointer text-sm font-medium text-gray-700 mb-2">
                     Détails de l'erreur

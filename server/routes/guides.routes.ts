@@ -1,7 +1,9 @@
 // @ts-nocheck
+import bcrypt from 'bcryptjs';
 import { sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { db } from '../db.js';
+import { decodeStoredBinary } from '../lib/binaryData.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
 
@@ -263,11 +265,12 @@ router.post('/', isAuthenticated, async (req, res) => {
     if (!_username) return res.status(400).json({ message: "Le nom d'utilisateur est requis." });
     if (!_password || _password.length < 6) return res.status(400).json({ message: "Le mot de passe est requis et doit contenir au moins 6 caractères." });
 
-    // 1. D'abord, créer un utilisateur avec le rôle "hunting-guide"
+    // 1. D'abord, créer un utilisateur avec le rôle "hunting-guide" (mot de passe haché bcrypt)
     // IMPORTANT: la table users n'a pas de colonne 'zone'. On ne doit pas l'insérer.
+    const hashedPassword = await bcrypt.hash(_password, 10);
     const newUsers: any[] = await db.execute(sql`
       INSERT INTO users (username, password, email, first_name, last_name, phone, region, departement, role, is_active)
-      VALUES (${_username}, ${_password}, ${_username + '@guide.scodippc.com'}, ${_firstName}, ${_lastName}, ${_phone}, ${_region}, ${_departement}, 'hunting-guide', TRUE)
+      VALUES (${_username}, ${hashedPassword}, ${_username + '@guide.scodippc.com'}, ${_firstName}, ${_lastName}, ${_phone}, ${_region}, ${_departement}, 'hunting-guide', TRUE)
       RETURNING id, username
     ` as any) as any[];
     const newUser = newUsers[0];
@@ -331,35 +334,47 @@ router.post('/', isAuthenticated, async (req, res) => {
 // Mettre à jour un guide
 router.put('/:id', isAuthenticated, async (req, res) => {
   try {
-    const guideId = Number(req.params.id);
+    const rawId = Number(req.params.id);
+    if (!req.params.id || Number.isNaN(rawId) || !Number.isFinite(rawId)) {
+      return res.status(400).json({ message: 'ID de guide invalide' });
+    }
     const { firstName, lastName, phone, zone, region, idNumber, photo, isActive, username, password, zoneId } = req.body;
     const departement = req.body.departement ?? zone;
-    const _zoneId = zoneId != null ? Number(zoneId) : null;
+    const _zoneId = zoneId != null && !Number.isNaN(Number(zoneId)) ? Number(zoneId) : null;
     const requester: any = (req as any).user || (req as any).session?.user;
     const isRegionalAgent = requester?.role === 'agent' && requester?.region;
     const forcedRegion = isRegionalAgent ? String(requester.region) : undefined;
 
+    const existingRows: any[] = await db.execute(sql`
+      SELECT id, region, user_id FROM hunting_guides WHERE id = ${rawId} OR user_id = ${rawId} LIMIT 1
+    ` as any) as any[];
+    if (!existingRows || existingRows.length === 0) {
+      return res.status(404).json({ message: 'Guide non trouvé' });
+    }
+    const guideId = Number(existingRows[0].id);
+
     // Si agent régional: vérifier que le guide appartient à sa région
     if (isRegionalAgent) {
-      const existing: any[] = await db.execute(sql`SELECT region FROM hunting_guides WHERE id = ${guideId} LIMIT 1` as any) as any[];
-      const currentRegion = existing[0]?.region;
+      const currentRegion = existingRows[0]?.region;
       if (currentRegion && currentRegion !== forcedRegion) {
         return res.status(403).json({ message: "Interdit: vous ne pouvez modifier que les guides de votre région." });
       }
     }
 
+    const photoValue = typeof photo === 'string' ? photo : null;
+
     // 1. D'abord, mettre à jour les informations du guide
     const updatedRows: any[] = await db.execute(sql`
       UPDATE hunting_guides SET
-        first_name = COALESCE(${firstName ?? null}, first_name),
-        last_name = COALESCE(${lastName ?? null}, last_name),
-        phone = COALESCE(${phone ?? null}, phone),
-        departement = COALESCE(${departement ?? null}, departement),
-        region = COALESCE(${forcedRegion ?? null}::text, COALESCE(${region ?? null}, region)),
-        id_number = COALESCE(${idNumber ?? null}, id_number),
-        photo = ${photo === "" ? sql`NULL` : sql`COALESCE(${photo ?? null}::bytea, photo)`},
-        is_active = COALESCE(${typeof isActive !== 'undefined' ? isActive : null}::boolean, is_active),
-        zone_id = ${_zoneId},
+        first_name = COALESCE(${firstName ?? null}::text, first_name),
+        last_name = COALESCE(${lastName ?? null}::text, last_name),
+        phone = COALESCE(${phone ?? null}::text, phone),
+        departement = COALESCE(${departement ?? null}::text, departement),
+        region = COALESCE(${forcedRegion ?? null}::text, COALESCE(${region ?? null}::text, region)),
+        id_number = COALESCE(${idNumber ?? null}::text, id_number),
+        photo = ${photo === "" ? sql`NULL` : sql`COALESCE(${photoValue}::text, photo)`},
+        is_active = COALESCE(${typeof isActive === 'boolean' ? isActive : null}::boolean, is_active),
+        zone_id = COALESCE(${_zoneId}::integer, zone_id),
         domain_id = 1
       WHERE id = ${guideId}
       RETURNING id, first_name AS "firstName", last_name AS "lastName", phone, departement AS "zone", region, id_number AS "idNumber", photo, user_id AS "userId", is_active AS "isActive", created_at AS "createdAt", zone_id AS "zoneId", domain_id AS "domainId"
@@ -372,14 +387,17 @@ router.put('/:id', isAuthenticated, async (req, res) => {
 
     // 2. Si le guide a un userId, mettre à jour les informations de l'utilisateur correspondant
     if (updatedGuide.userId) {
+      const hashedPassword = typeof password === 'string' && password.trim().length > 0
+        ? await bcrypt.hash(password, 10)
+        : null;
       await db.execute(sql`
         UPDATE users SET
-          first_name = COALESCE(${firstName ?? null}, first_name),
-          last_name = COALESCE(${lastName ?? null}, last_name),
-          phone = COALESCE(${phone ?? null}, phone),
-          region = COALESCE(${region ?? null}, region),
-          username = COALESCE(${username ?? null}, username),
-          password = COALESCE(${password ?? null}, password)
+          first_name = COALESCE(${firstName ?? null}::text, first_name),
+          last_name = COALESCE(${lastName ?? null}::text, last_name),
+          phone = COALESCE(${phone ?? null}::text, phone),
+          region = COALESCE(${region ?? null}::text, region),
+          username = COALESCE(${username ?? null}::text, username),
+          password = COALESCE(${hashedPassword}::text, password)
         WHERE id = ${updatedGuide.userId}
       ` as any);
     }
@@ -416,22 +434,25 @@ router.put('/:id', isAuthenticated, async (req, res) => {
 // Associer un chasseur à un guide
 router.post('/:id/associate-hunter', isAuthenticated, async (req, res) => {
   try {
-    const guideId = Number(req.params.id);
-    const { hunterId } = req.body;
+    const rawGuideId = Number(req.params.id);
+    const hunterId = Number(req.body?.hunterId);
 
-    if (Number.isNaN(guideId)) {
+    if (Number.isNaN(rawGuideId) || !Number.isFinite(rawGuideId)) {
       return res.status(400).json({ message: 'ID de guide invalide' });
     }
 
-    if (!hunterId) {
+    if (!hunterId || Number.isNaN(hunterId)) {
       return res.status(400).json({ message: 'ID de chasseur requis' });
     }
 
-    // Vérifier que le guide existe
-    const guide = await db.execute(sql`SELECT 1 FROM hunting_guides WHERE id = ${guideId} LIMIT 1` as any) as any[];
+    // Vérifier que le guide existe (par hunting_guides.id ou users.id)
+    const guide: any[] = await db.execute(
+      sql`SELECT id FROM hunting_guides WHERE id = ${rawGuideId} OR user_id = ${rawGuideId} LIMIT 1` as any
+    ) as any[];
     if (guide.length === 0) {
       return res.status(404).json({ message: 'Guide non trouvé' });
     }
+    const guideId = Number(guide[0].id);
 
     // Vérifier que le chasseur existe
     const hunter = await db.execute(sql`SELECT 1 FROM hunters WHERE id = ${hunterId} LIMIT 1` as any) as any[];
@@ -439,14 +460,22 @@ router.post('/:id/associate-hunter', isAuthenticated, async (req, res) => {
       return res.status(404).json({ message: 'Chasseur non trouvé' });
     }
 
-    // Vérifier que le chasseur a au moins un permis actif, non expiré et non épuisé (condition pour association par un guide)
+    // Vérifier que le chasseur a au moins un permis actif, non expiré et non épuisé (permits.metadata est de type json)
     try {
       const activePermits: any[] = await db.execute(sql`
         SELECT 1 FROM permits
         WHERE hunter_id = ${hunterId}
           AND status = 'active'
           AND expiry_date >= CURRENT_DATE
-          AND COALESCE( (metadata->>'renewalCount')::int, COALESCE(jsonb_array_length(metadata->'renewals'), 0), 0) < 2
+          AND COALESCE(
+            NULLIF((metadata::jsonb)->>'renewalCount', '')::int,
+            CASE
+              WHEN jsonb_typeof(COALESCE(metadata::jsonb, '{}'::jsonb)->'renewals') = 'array'
+                THEN jsonb_array_length((COALESCE(metadata::jsonb, '{}'::jsonb))->'renewals')
+              ELSE 0
+            END,
+            0
+          ) < 2
         LIMIT 1
       ` as any);
       if (!Array.isArray(activePermits) || activePermits.length === 0) {
@@ -455,7 +484,7 @@ router.post('/:id/associate-hunter', isAuthenticated, async (req, res) => {
         });
       }
     } catch (e) {
-      // En cas d'erreur DB, sécuriser en refusant l'association pour ne pas créer d'incohérences
+      console.error('Erreur vérification permis pour association:', e);
       return res.status(500).json({ message: "Vérification des permis du chasseur impossible. Réessayez plus tard." });
     }
 
@@ -472,31 +501,33 @@ router.post('/:id/associate-hunter', isAuthenticated, async (req, res) => {
     ` as any) as any[];
 
     if (anyActiveAssociation.length > 0) {
-      const associatedGuide = anyActiveAssociation[0].guide;
+      const row = anyActiveAssociation[0];
+      const existingGuideId = Number(row.guide_id);
+      const guideName = `${row.first_name || ''} ${row.last_name || ''}`.trim();
 
       // Si le chasseur est déjà associé au guide actuel
-      if (associatedGuide.id === guideId) {
+      if (existingGuideId === guideId) {
         return res.status(400).json({
           message: 'Ce chasseur est déjà associé par vous',
           isSameGuide: true,
-          guideName: `${associatedGuide.firstName} ${associatedGuide.lastName}`
+          guideName
         });
       }
 
       // Si le chasseur est associé à un autre guide
       return res.status(400).json({
-        message: `Ce chasseur est déjà associé par le guide ${associatedGuide.firstName} ${associatedGuide.lastName}`,
+        message: `Ce chasseur est déjà associé par le guide ${guideName}`,
         isSameGuide: false,
-        guideName: `${associatedGuide.firstName} ${associatedGuide.lastName}`
+        guideName
       });
     }
 
     // Vérifier si l'association existe déjà avec ce guide spécifique mais est inactive
     const existingAssociation = await db.execute(sql`
-      SELECT * FROM guide_hunter_associations WHERE guide_id = ${guideId} AND hunter_id = ${hunterId} LIMIT 1
+      SELECT id, is_active FROM guide_hunter_associations WHERE guide_id = ${guideId} AND hunter_id = ${hunterId} LIMIT 1
     ` as any) as any[];
 
-    if (existingAssociation.length > 0 && !existingAssociation[0].isActive) {
+    if (existingAssociation.length > 0 && !existingAssociation[0].is_active) {
       // Réactiver l'association
       const reactivated = await db.execute(sql`
         UPDATE guide_hunter_associations
@@ -531,12 +562,19 @@ router.post('/:id/associate-hunter', isAuthenticated, async (req, res) => {
 // Récupérer les chasseurs associés à un guide
 router.get('/:id/hunters', isAuthenticated, async (req, res) => {
   try {
-    const guideId = Number(req.params.id);
-    if (Number.isNaN(guideId)) {
+    const rawGuideId = Number(req.params.id);
+    if (Number.isNaN(rawGuideId)) {
       return res.status(400).json({ message: 'ID de guide invalide' });
     }
+    const gRows: any[] = await db.execute(
+      sql`SELECT id FROM hunting_guides WHERE id = ${rawGuideId} OR user_id = ${rawGuideId} LIMIT 1` as any
+    ) as any[];
+    const guideId = gRows[0]?.id ? Number(gRows[0].id) : rawGuideId;
 
-    // Récupérer les associations actives avec les informations des chasseurs
+    const requesterRole = String(((req as any).user || (req as any).session?.user)?.role || '').toLowerCase();
+    const isGuideCaller = requesterRole === 'hunting-guide' || requesterRole === 'guide';
+
+    // Récupérer les associations actives avec les informations des chasseurs et leur numéro de permis
     const rows: any[] = await db.execute(sql`
       SELECT
         gha.id,
@@ -547,14 +585,24 @@ router.get('/:id/hunters', isAuthenticated, async (req, res) => {
         h.first_name AS "hunter.firstName",
         h.last_name AS "hunter.lastName",
         h.phone AS "hunter.phone",
-        h.id_number AS "hunter.idNumber"
+        h.id_number AS "hunter.idNumber",
+        h.region AS "hunter.region",
+        h.departement AS "hunter.departement",
+        h.nationality AS "hunter.nationality",
+        (
+          SELECT p.permit_number
+          FROM permits p
+          WHERE p.hunter_id = h.id
+          ORDER BY (CASE WHEN p.status = 'active' THEN 0 ELSE 1 END), p.expiry_date DESC NULLS LAST, p.id DESC
+          LIMIT 1
+        ) AS "hunter.permitNumber"
       FROM guide_hunter_associations gha
       INNER JOIN hunters h ON gha.hunter_id = h.id
       WHERE gha.guide_id = ${guideId} AND gha.is_active = TRUE
       ORDER BY gha.associated_at DESC
     ` as any) as any[];
 
-    // Restructurer les données pour avoir un objet hunter imbriqué
+    // Restructurer les données pour avoir un objet hunter imbriqué (sans exposer le CNI au guide)
     const associations = rows.map((row: any) => ({
       id: row.id,
       guideId: row.guideId,
@@ -562,10 +610,15 @@ router.get('/:id/hunters', isAuthenticated, async (req, res) => {
       associatedAt: row.associatedAt,
       isActive: row.isActive,
       hunter: {
+        id: row.hunterId,
         firstName: row['hunter.firstName'],
         lastName: row['hunter.lastName'],
         phone: row['hunter.phone'],
-        idNumber: row['hunter.idNumber']
+        region: row['hunter.region'] ?? null,
+        departement: row['hunter.departement'] ?? null,
+        nationality: row['hunter.nationality'] ?? null,
+        permitNumber: row['hunter.permitNumber'] ?? null,
+        ...(isGuideCaller ? {} : { idNumber: row['hunter.idNumber'] }),
       }
     }));
 
@@ -579,18 +632,26 @@ router.get('/:id/hunters', isAuthenticated, async (req, res) => {
 // Dissocier un chasseur d'un guide
 router.delete('/:id/hunters/:hunterId', isAuthenticated, async (req, res) => {
   try {
-    const guideId = Number(req.params.id);
-    const hunterId = req.params.hunterId;
+    const rawGuideId = Number(req.params.id);
+    const hunterId = Number(req.params.hunterId);
 
-    if (Number.isNaN(guideId)) {
+    if (Number.isNaN(rawGuideId)) {
       return res.status(400).json({ message: 'ID de guide invalide' });
     }
+    if (Number.isNaN(hunterId)) {
+      return res.status(400).json({ message: 'ID de chasseur invalide' });
+    }
+
+    const gRows: any[] = await db.execute(
+      sql`SELECT id FROM hunting_guides WHERE id = ${rawGuideId} OR user_id = ${rawGuideId} LIMIT 1` as any
+    ) as any[];
+    const guideId = gRows[0]?.id ? Number(gRows[0].id) : rawGuideId;
 
     // Marquer l'association comme inactive au lieu de la supprimer
     const updated = await db.execute(sql`
       UPDATE guide_hunter_associations
       SET is_active = FALSE, dissociated_at = NOW()
-      WHERE guide_id = ${guideId} AND hunter_id = ${Number(hunterId)}
+      WHERE guide_id = ${guideId} AND hunter_id = ${hunterId}
       RETURNING *
     ` as any) as any[];
 
@@ -720,7 +781,7 @@ router.get('/:id/photo', isAuthenticated, async (req, res) => {
 
     // Récupérer les données binaires de la photo depuis la base de données
     const rows: any[] = await db.execute(sql`
-      SELECT photo FROM hunting_guides WHERE id = ${id} LIMIT 1
+      SELECT photo FROM hunting_guides WHERE id = ${id} OR user_id = ${id} LIMIT 1
     ` as any) as any[];
 
     console.log(`📊 [GUIDES PHOTO] Résultat DB: ${rows.length} lignes trouvées`);
@@ -735,11 +796,11 @@ router.get('/:id/photo', isAuthenticated, async (req, res) => {
       return res.status(404).json({ message: 'Photo non trouvée' });
     }
 
-    console.log(`✅ [GUIDES PHOTO] Photo trouvée pour guide ${id}, taille: ${rows[0].photo.length} bytes`);
-
-    // Les données sont déjà en Buffer depuis Drizzle
-    const photoBuffer = rows[0].photo;
-    console.log(`🔍 [GUIDES PHOTO] Premiers bytes: ${photoBuffer.slice(0, 10).toString('hex')}`);
+    // Décoder proprement (bytea, texte hex '\x...', base64 ou data URL)
+    const photoBuffer = decodeStoredBinary(rows[0].photo);
+    if (!photoBuffer || photoBuffer.length === 0) {
+      return res.status(404).json({ message: 'Photo invalide' });
+    }
 
     // Détecter le type MIME basé sur les premiers bytes
     const detectMimeType = (buffer: Buffer): string => {

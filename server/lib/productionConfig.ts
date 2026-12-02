@@ -77,3 +77,32 @@ export function resolveSessionCookieSameSite(
   }
   return 'lax';
 }
+
+/**
+ * Détermine si Express doit compresser la réponse HTTP en GZIP.
+ * Évite la double compression CPU côté Node.js lorsque Nginx assure déjà la compression en amont.
+ * - DISABLE_APP_COMPRESSION=true  => toujours désactivé côté Node.js
+ * - ENABLE_APP_COMPRESSION=true   => toujours activé côté Node.js
+ * - En production derrière un reverse proxy (X-Forwarded-For / X-Forwarded-Proto présent) => délégué à Nginx
+ */
+export function shouldCompressInNode(
+  headers: Record<string, unknown> | undefined,
+  env: {
+    nodeEnv?: string;
+    disableAppCompression?: string;
+    enableAppCompression?: string;
+  } = {
+    nodeEnv: process.env.NODE_ENV,
+    disableAppCompression: process.env.DISABLE_APP_COMPRESSION,
+    enableAppCompression: process.env.ENABLE_APP_COMPRESSION,
+  }
+): boolean {
+  if (String(env.disableAppCompression || '').toLowerCase() === 'true') return false;
+  if (String(env.enableAppCompression || '').toLowerCase() === 'true') return true;
+  if (env.nodeEnv === 'production') {
+    const h = headers || {};
+    const behindProxy = Boolean(h['x-forwarded-for'] || h['x-forwarded-proto'] || h['x-real-ip']);
+    if (behindProxy) return false;
+  }
+  return true;
+}

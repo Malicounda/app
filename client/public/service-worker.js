@@ -1,5 +1,5 @@
 // Service Worker pour la PWA de Gestion des Permis de Chasse
-const CACHE_NAME = 'permis-chasse-cache-v6';
+const CACHE_NAME = 'permis-chasse-cache-v7';
 const OFFLINE_URL = '/offline.html';
 
 const PRECACHE_ASSETS = [

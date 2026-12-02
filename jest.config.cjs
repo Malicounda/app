@@ -10,10 +10,21 @@ module.exports = {
   extensionsToTreatAsEsm: ['.ts', '.tsx'],
   transform: {
     '^.+\\.tsx?$': ['ts-jest', {
-      tsconfig: 'server/tsconfig.json', // Spécifie le tsconfig pour le serveur
+      tsconfig: {
+        // Hérite de server/tsconfig.json tout en activant isolatedModules pour éviter la surcharge mémoire/CPU
+        // des workers ts-jest (la vérification complète des types reste exécutée par `npm run build:server`).
+        module: 'NodeNext',
+        moduleResolution: 'NodeNext',
+        target: 'ES2022',
+        esModuleInterop: true,
+        skipLibCheck: true,
+        isolatedModules: true,
+      },
       useESM: true, // Support ESM pour NodeNext
     }]
   },
+  // Évite la saturation CPU/RAM multi-workers (timeout 500ms de fermeture gracieuse jest-worker sous ts-jest)
+  maxWorkers: 2,
   moduleNameMapper: {
     // Mapper pour retirer les suffixes .js injectés par TypeScript NodeNext lors des imports relatifs
     '^(\\.{1,2}/.*)\\.js$': '$1'

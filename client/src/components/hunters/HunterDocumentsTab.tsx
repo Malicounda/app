@@ -175,13 +175,14 @@ export function HunterDocumentsTab() {
       toast({ title: 'Succès', description: 'Le document a été téléversé avec succès' });
       setIsUploadDialogOpen(false);
       setSelectedDocument(null);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error uploading file:', error);
       toast({
         title: 'Erreur',
-        description: 'Impossible de téléverser le document',
+        description: error?.message || 'Impossible de téléverser le document',
         variant: 'destructive',
       });
+      throw error;
     }
   };
 

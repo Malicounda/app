@@ -21,8 +21,9 @@ import {
   Map as MapIcon,
   MessageSquare,
 } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
+import { lazyWithRetry as lazy } from "@/utils/lazyWithRetry";
 import ChasseExecutiveSection, { type ChasseKpiData } from "./ChasseExecutiveSection";
 import PilotageAlertsPanel from "./PilotageAlertsPanel";
 import PilotageSmsPanel from "./PilotageSmsPanel";

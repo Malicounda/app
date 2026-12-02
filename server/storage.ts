@@ -127,6 +127,7 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
     getUserByEmail(email: string): Promise<User | undefined>;
     getUserByMatricule(matricule: string): Promise<User | undefined>;
     findUserByIdentifier(identifier: string): Promise<User | undefined>;
+    findUserCandidatesByIdentifier(identifier: string): Promise<User[]>;
     getAllUsers(): Promise<User[]>;
     createUser(user: InsertUser): Promise<User>;
     updateUser(id: number, userData: Partial<InsertUser>): Promise<User | undefined>;
@@ -278,9 +279,10 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
     // Méthodes pour les messages
     getMessage(id: number): Promise<Message | undefined>;
     getMessageWithSender(id: number): Promise<MessageWithSender | undefined>;
-    getMessagesBySender(senderId: number, domaineId?: number | null): Promise<Message[]>;
-    getMessagesByRecipient(recipientId: number, domaineId?: number | null): Promise<Message[]>;
+    getMessagesBySender(senderId: number, domaineId?: number | null, pagination?: { limit?: number | null; offset?: number }): Promise<Message[]>;
+    getMessagesByRecipient(recipientId: number, domaineId?: number | null, pagination?: { limit?: number | null; offset?: number }): Promise<Message[]>;
     getMessagesByParent(parentMessageId: number): Promise<Message[]>;
+    getMessagesByParentIds(parentMessageIds: number[]): Promise<Message[]>;
     getMessageThreads(userId: number): Promise<MessageWithSender[]>;
     getMessageThread(parentMessageId: number): Promise<MessageWithSender[]>;
     createMessage(data: InsertMessage): Promise<Message>;
@@ -299,6 +301,7 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
     getGroupMessagesByUser(userId: number, domaineId?: number | null): Promise<GroupMessageWithSender[]>;
     getGroupMessagesBySender(senderId: number, domaineId?: number | null): Promise<GroupMessage[]>;
     getGroupReadsWithUsers(messageId: number): Promise<any[]>;
+    getGroupReadsWithUsersByMessageIds(messageIds: number[]): Promise<any[]>;
     createGroupMessage(message: InsertGroupMessage): Promise<GroupMessage>;
     markGroupMessageAsRead(messageId: number, userId: number): Promise<GroupMessageRead>;
     markGroupMessageAsDeleted(messageId: number, userId: number): Promise<GroupMessageRead>;
@@ -308,7 +311,7 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
 
     // Méthodes pour les domaines
     getUserDomains(userId: number): Promise<number[]>;
-    getUserDomainsByUserId(userId: number): Promise<UserDomain[]>;
+    getUserDomainsByUserId(userId: number, opts?: { skipSuperAdminCheck?: boolean }): Promise<UserDomain[]>;
     getUserDomainById(id: number): Promise<UserDomain | undefined>;
     createUserDomain(data: InsertUserDomain): Promise<UserDomain>;
     updateUserDomain(id: number, data: Partial<InsertUserDomain>): Promise<UserDomain | undefined>;
@@ -364,7 +367,7 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
   // Implementation using database
   export class DatabaseStorage implements IStorage {
     // Auth token generation
-    generateAuthToken(payload: { id: number; role: string; region?: string; isSuperAdmin?: boolean; hunterId?: number }): string {
+    generateAuthToken(payload: { id: number; role: string; region?: string; isSuperAdmin?: boolean; hunterId?: number; guideId?: number; publicId?: string | null; sid?: string }): string {
       const secret = getJwtSecret();
       return jwt.sign(payload, secret, { expiresIn: getJwtExpiresInSeconds() });
     }
@@ -681,80 +684,100 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
       }
     }
 
-    async findUserByIdentifier(identifier: string): Promise<User | undefined> {
+    async findUserCandidatesByIdentifier(identifier: string): Promise<User[]> {
       const value = String(identifier || '').trim();
-      if (!value) return undefined;
+      if (!value) return [];
 
-      // 1. Numeric -> try direct user ID
-      if (/^\d+$/.test(value)) {
-        const id = Number(value);
-        if (Number.isFinite(id) && id > 0) {
-          const byId = await this.getUser(id);
-          if (byId) return byId;
+      const candidates: User[] = [];
+      const seenIds = new Set<number>();
+      const pushCandidate = (u: User | undefined | null) => {
+        if (!u || !Number.isFinite(Number((u as any).id))) return;
+        const uid = Number((u as any).id);
+        if (seenIds.has(uid)) return;
+        seenIds.add(uid);
+        candidates.push(u);
+      };
+
+      // 1. Exact username first (avoids phone/id collisions when username is digits/phone)
+      pushCandidate(await this.getUserByUsername(value));
+
+      // 1b. Normalized digits username (ex: "77 247 65 95" -> username "772476595")
+      if (/^[+]?\d[\d\s\-\.]{4,}$/.test(value)) {
+        const phoneNorm = value.replace(/[\s\-\.]/g, '');
+        if (phoneNorm && phoneNorm !== value) {
+          pushCandidate(await this.getUserByUsername(phoneNorm));
         }
       }
 
       // 2. Email address
       if (value.includes('@')) {
-        const byEmail = await this.getUserByEmail(value);
-        if (byEmail) return byEmail;
-      }
-
-      // 2b. Phone number — essai exact + version normalisée (sans espaces ni tirets)
-      if (/^[+]?\d[\d\s\-\.]{4,}$/.test(value)) {
-        const phoneNorm = value.replace(/[\s\-\.]/g, ''); // ex: "77 123 45 67" -> "771234567"
-        try {
-          // Exact match d'abord
-          const exact = await db.select().from(users).where(eq(users.phone, value)).limit(1);
-          if (Array.isArray(exact) && exact[0]) return exact[0] as unknown as User;
-          // Match normalisé (compare en supprimant les espaces/tirets des deux côtés)
-          const normRes = await db.execute(sqlRaw`
-            SELECT * FROM users
-            WHERE replace(replace(replace(coalesce(phone,''), ' ', ''), '-', ''), '.', '') = ${phoneNorm}
-            LIMIT 1
-          `);
-          const normRow = Array.isArray(normRes) ? (normRes as any[])[0] : undefined;
-          if (normRow) return normRow as unknown as User;
-        } catch (err) {
-          console.warn('[storage.findUserByIdentifier] phone lookup failed, continuing', err);
-        }
-        const hunter = await this.getHunterByPhone(value);
-        if ((hunter as any)?.id) {
-          const hunterUser = await this.getUserByHunterId((hunter as any).id);
-          if (hunterUser) return hunterUser;
-        }
+        pushCandidate(await this.getUserByEmail(value));
       }
 
       // 3. Matricule (users.matricule or agents.matricule_sol)
-      const byMatricule = await this.getUserByMatricule(value);
-      if (byMatricule) return byMatricule;
+      pushCandidate(await this.getUserByMatricule(value));
 
-      // 4. Username fallback
-      const byUsername = await this.getUserByUsername(value);
-      if (byUsername) return byUsername;
-
-      // 5. Hunter ID number
-      const hunter = await this.getHunterByIdNumber(value);
-      if ((hunter as any)?.id) {
-        const hunterUser = await this.getUserByHunterId((hunter as any).id);
-        if (hunterUser) return hunterUser;
+      // 4. Hunter ID number (CNI/Passeport)
+      const hunterByIdNum = await this.getHunterByIdNumber(value);
+      if ((hunterByIdNum as any)?.id) {
+        pushCandidate(await this.getUserByHunterId((hunterByIdNum as any).id));
       }
 
-      // 5b. Hunting Guide ID number
+      // 5. Hunting Guide ID number
       try {
         const guideRes = await db.execute(sqlRaw`
-          SELECT u.* FROM hunting_guides hg
+          SELECT u.id FROM hunting_guides hg
           INNER JOIN users u ON hg.user_id = u.id
           WHERE hg.id_number = ${value}
-          LIMIT 1
+          LIMIT 5
         `);
-        const guideUser = Array.isArray(guideRes) ? (guideRes as any[])[0] : undefined;
-        if (guideUser) return guideUser as unknown as User;
+        if (Array.isArray(guideRes)) {
+          for (const row of guideRes as any[]) {
+            if (row?.id) pushCandidate(await this.getUser(Number(row.id)));
+          }
+        }
       } catch (err) {
-        console.warn('[storage.findUserByIdentifier] guide lookup failed, continuing', err);
+        console.warn('[storage.findUserCandidatesByIdentifier] guide lookup failed, continuing', err);
       }
 
-      return undefined;
+      // 6. Phone lookup (hunter phone + normalized users.phone, collecting all candidates if shared)
+      if (/^[+]?\d[\d\s\-\.]{4,}$/.test(value)) {
+        const phoneNorm = value.replace(/[\s\-\.]/g, '');
+        const hunter = await this.getHunterByPhone(value);
+        if ((hunter as any)?.id) {
+          pushCandidate(await this.getUserByHunterId((hunter as any).id));
+        }
+        try {
+          const normRes = await db.execute(sqlRaw`
+            SELECT id FROM users
+            WHERE replace(replace(replace(coalesce(phone,''), ' ', ''), '-', ''), '.', '') = ${phoneNorm}
+            ORDER BY CASE WHEN role = 'hunter' THEN 0 ELSE 1 END, id ASC
+            LIMIT 10
+          `);
+          if (Array.isArray(normRes)) {
+            for (const row of normRes as any[]) {
+              if (row?.id) pushCandidate(await this.getUser(Number(row.id)));
+            }
+          }
+        } catch (err) {
+          console.warn('[storage.findUserCandidatesByIdentifier] phone lookup failed, continuing', err);
+        }
+      }
+
+      // 7. Numeric user ID fallback (int4 range only)
+      if (/^\d+$/.test(value)) {
+        const id = Number(value);
+        if (Number.isSafeInteger(id) && id > 0 && id <= 2147483647) {
+          pushCandidate(await this.getUser(id));
+        }
+      }
+
+      return candidates;
+    }
+
+    async findUserByIdentifier(identifier: string): Promise<User | undefined> {
+      const candidates = await this.findUserCandidatesByIdentifier(identifier);
+      return candidates[0];
     }
 
     async deleteUser(id: number): Promise<boolean> {
@@ -1589,57 +1612,63 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
 
     // Permit request operations
     async isHunterDocumentLocked(hunterId: number, documentType: string): Promise<{ locked: boolean, reason?: string }> {
+      const toBaseNameLocal = (type: string) => {
+        if (!type) return null;
+        const map: Record<string, string> = {
+          idcarddocument: 'id_card',
+          weaponpermit: 'weapon_permit',
+          hunterphoto: 'hunter_photo',
+          treasurystamp: 'treasury_stamp',
+          weaponreceipt: 'weapon_receipt',
+          insurance: 'insurance',
+          moralcertificate: 'moral_certificate'
+        };
+        return map[type.toLowerCase().replace(/[^a-z]/g, '')] || null;
+      };
+
+      const base = toBaseNameLocal(documentType);
+      // Photo de profil chasseur et pièces optionnelles (Club de Tir / justificatif) restent modifiables
+      if (base === 'hunter_photo' || base === 'moral_certificate') {
+        return { locked: false };
+      }
+
       const hunter = await db.select().from(hunters).where(eq(hunters.id, hunterId)).limit(1).then(res => res[0]);
       const hunterName = hunter ? `${hunter.firstName} ${hunter.lastName}` : 'ce chasseur';
 
-      // 1. Check if the hunter has any pending/approved permit requests
-      const requests = await db.select().from(permitRequests)
+      // 1. Bloquer les pièces obligatoires si une demande de permis est actuellement en attente
+      const pendingRequests = await db.select().from(permitRequests)
         .where(and(
-           eq(permitRequests.hunterId, hunterId),
-           or(eq(permitRequests.status, 'pending'), eq(permitRequests.status, 'approved'))
+          eq(permitRequests.hunterId, hunterId),
+          eq(permitRequests.status, 'pending')
         )).limit(1);
-      
-      if (requests.length > 0) {
-        return { locked: true, reason: `Modification refusée : ${hunterName} possède une demande de permis en cours (N° ${requests[0].id}).` };
+
+      if (pendingRequests.length > 0) {
+        return { locked: true, reason: `Modification refusée : ${hunterName} possède une demande de permis en attente (N° ${pendingRequests[0].id}).` };
       }
 
-      // 2. Check if the hunter has any valid permits
+      // 2. Si le chasseur possède un permis actif, verrouiller uniquement les pièces déjà fournies et non expirées
       const validPermits = await db.select().from(permits)
         .where(and(
           eq(permits.hunterId, hunterId),
           eq(permits.status, 'active')
         )).limit(1);
-      
-      if (validPermits.length > 0) {
-        let isExpired = false;
-        
-        // Let's check expiry date in hunter_attachments if it's a known attachment type
-        const toBaseNameLocal = (type: string) => {
-          if (!type) return null;
-          const map: Record<string, string> = {
-            idcarddocument: 'id_card',
-            weaponpermit: 'weapon_permit',
-            hunterphoto: 'hunter_photo',
-            treasurystamp: 'treasury_stamp',
-            weaponreceipt: 'weapon_receipt',
-            insurance: 'insurance',
-            moralcertificate: 'moral_certificate'
-          };
-          return map[type.toLowerCase().replace(/[^a-z]/g, '')] || null;
-        };
 
-        const base = toBaseNameLocal(documentType);
-        
-        if (base) {
-           const att = await db.select().from(hunterAttachments).where(eq(hunterAttachments.hunterId, hunterId)).limit(1);
-           if (att.length > 0 && (att[0] as any)[`${base}_expiry_date`]) {
-              const expDate = new Date((att[0] as any)[`${base}_expiry_date`]);
-              if (!isNaN(expDate.getTime()) && expDate < new Date()) {
-                isExpired = true;
-              }
-           }
+      if (validPermits.length > 0 && base) {
+        const att = await db.select().from(hunterAttachments).where(eq(hunterAttachments.hunterId, hunterId)).limit(1);
+        const existingRow: any = att[0];
+        const hasFile = Boolean(existingRow && existingRow[`${base}_name`]);
+        if (!hasFile) {
+          return { locked: false };
         }
-        
+
+        let isExpired = false;
+        if (existingRow[`${base}_expiry_date`]) {
+          const expDate = new Date(existingRow[`${base}_expiry_date`]);
+          if (!isNaN(expDate.getTime()) && expDate < new Date()) {
+            isExpired = true;
+          }
+        }
+
         if (!isExpired) {
           return { locked: true, reason: 'Ce document est lié à un permis actif et n\'est pas expiré.' };
         }
@@ -1986,14 +2015,14 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
           .orderBy(desc(huntingCampaigns.id))
           .limit(1);
 
-        // Si aucune campagne n'est configurée, retourner des paramètres par défaut
+        // Si aucune campagne n'est configurée, retourner des paramètres par défaut cohérents
         if (campaigns.length === 0) {
           const currentYear = new Date().getFullYear();
 
           return {
             startDate: `${currentYear}-11-15`,
             endDate: `${currentYear + 1}-04-30`,
-            year: currentYear.toString(),
+            year: `${currentYear}-${currentYear + 1}`,
             isActive: this.isCampaignActive(`${currentYear}-11-15`, `${currentYear + 1}-04-30`)
           };
         }
@@ -2468,7 +2497,11 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
       };
     }
 
-    async getMessagesBySender(senderId: number, domaineId?: number | null): Promise<Message[]> {
+    async getMessagesBySender(
+      senderId: number,
+      domaineId?: number | null,
+      pagination?: { limit?: number | null; offset?: number }
+    ): Promise<Message[]> {
       const conditions = [
         eq(messages.senderId, senderId),
         isNull(messages.deletedAtSender) // Aligné avec le schéma (deletedAtSender)
@@ -2477,15 +2510,27 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
       // afin que les utilisateurs reçoivent leurs messages quel que soit l'APK ou le domaine de connexion.
 
       // Filtrer les messages dont le destinataire n'existe plus (utilisateur supprimé)
-      return await db.select({ message: messages })
+      let query: any = db.select({ message: messages })
         .from(messages)
         .innerJoin(users, eq(users.id, messages.recipientId))
         .where(and(...conditions))
-        .orderBy(desc(messages.createdAt))
-        .then(rows => rows.map(r => r.message));
+        .orderBy(desc(messages.createdAt));
+
+      if (pagination?.limit && pagination.limit > 0) {
+        query = query.limit(pagination.limit);
+        if (pagination.offset && pagination.offset > 0) {
+          query = query.offset(pagination.offset);
+        }
+      }
+
+      return await query.then((rows: any[]) => rows.map(r => r.message));
     }
 
-    async getMessagesByRecipient(recipientId: number, domaineId?: number | null): Promise<Message[]> {
+    async getMessagesByRecipient(
+      recipientId: number,
+      domaineId?: number | null,
+      pagination?: { limit?: number | null; offset?: number }
+    ): Promise<Message[]> {
       const conditions = [
         eq(messages.recipientId, recipientId),
         isNull(messages.deletedAt) // Aligné avec le schéma (deletedAt)
@@ -2494,17 +2539,33 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
       // afin que les utilisateurs reçoivent leurs messages quel que soit l'APK ou le domaine de connexion.
 
       // Filtrer les messages dont l'expéditeur n'existe plus (utilisateur supprimé)
-      return await db.select({ message: messages })
+      let query: any = db.select({ message: messages })
         .from(messages)
         .innerJoin(users, eq(users.id, messages.senderId))
         .where(and(...conditions))
-        .orderBy(desc(messages.createdAt))
-        .then(rows => rows.map(r => r.message));
+        .orderBy(desc(messages.createdAt));
+
+      if (pagination?.limit && pagination.limit > 0) {
+        query = query.limit(pagination.limit);
+        if (pagination.offset && pagination.offset > 0) {
+          query = query.offset(pagination.offset);
+        }
+      }
+
+      return await query.then((rows: any[]) => rows.map(r => r.message));
     }
 
     async getMessagesByParent(parentMessageId: number): Promise<Message[]> {
       return await db.select().from(messages)
         .where(eq(messages.parentMessageId, parentMessageId))
+        .orderBy(desc(messages.createdAt));
+    }
+
+    async getMessagesByParentIds(parentMessageIds: number[]): Promise<Message[]> {
+      const uniqueIds = Array.from(new Set(parentMessageIds.filter((id) => Number.isFinite(id) && id > 0)));
+      if (uniqueIds.length === 0) return [];
+      return await db.select().from(messages)
+        .where(inArray(messages.parentMessageId, uniqueIds))
         .orderBy(desc(messages.createdAt));
     }
 
@@ -2846,6 +2907,29 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
       .where(eq(groupMessageReads.messageId, messageId));
     }
 
+    async getGroupReadsWithUsersByMessageIds(messageIds: number[]): Promise<any[]> {
+      const uniqueIds = Array.from(new Set(messageIds.filter((id) => Number.isFinite(id) && id > 0)));
+      if (uniqueIds.length === 0) return [];
+      return await db.select({
+        id: groupMessageReads.id,
+        messageId: groupMessageReads.messageId,
+        userId: groupMessageReads.userId,
+        isRead: groupMessageReads.isRead,
+        isDeleted: groupMessageReads.isDeleted,
+        readAt: groupMessageReads.readAt,
+        firstName: users.firstName,
+        lastName: users.lastName,
+        username: users.username,
+        role: users.role,
+        region: users.region,
+        departement: users.departement,
+        matricule: users.matricule
+      })
+      .from(groupMessageReads)
+      .innerJoin(users, eq(groupMessageReads.userId, users.id))
+      .where(inArray(groupMessageReads.messageId, uniqueIds));
+    }
+
     async createGroupMessage(message: any): Promise<any> {
       const values = {
         senderId: message.senderId,
@@ -2991,13 +3075,19 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
     // Vérifie si un utilisateur est super-administrateur
     async isSuperAdmin(userId: number): Promise<boolean> {
       try {
-        // On vérifie d'abord la colonne isSuperAdmin dans la table users
-        const [user] = await db.select({ isSuperAdmin: users.isSuperAdmin }).from(users).where(eq(users.id, userId)).limit(1);
-        if (user && user.isSuperAdmin) return true;
+        // Requête SQL unique combinant users.is_super_admin et la table super_admins (1 aller-retour DB au lieu de 2)
+        const [row] = await db
+          .select({
+            isSuperAdmin: users.isSuperAdmin,
+            superAdminUserId: superAdmins.userId,
+          })
+          .from(users)
+          .leftJoin(superAdmins, eq(superAdmins.userId, users.id))
+          .where(eq(users.id, userId))
+          .limit(1);
 
-        // Fallback: vérifier la présence dans la table super_admins pour la compatibilité
-        const superAdminCheck = await db.select().from(superAdmins).where(eq(superAdmins.userId, userId));
-        return superAdminCheck.length > 0;
+        if (!row) return false;
+        return Boolean(row.isSuperAdmin || row.superAdminUserId);
       } catch (err) {
         console.error('[storage.isSuperAdmin] erreur:', err);
         return false;
@@ -3045,9 +3135,12 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
     }
 
     // Récupère les objets domaines associés à un utilisateur
-    async getUserDomainsByUserId(userId: number): Promise<UserDomain[]> {
+    async getUserDomainsByUserId(
+      userId: number,
+      opts?: { skipSuperAdminCheck?: boolean }
+    ): Promise<UserDomain[]> {
       try {
-        const isSuper = await this.isSuperAdmin(userId);
+        const isSuper = opts?.skipSuperAdminCheck ? false : await this.isSuperAdmin(userId);
         if (isSuper) {
           const all = await this.getAllDomains();
           return all.map(d => ({

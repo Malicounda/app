@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { Request, Response } from 'express';
 import { db } from '../db.js';
+const DEBUG_STATUSES = process.env.DEBUG_STATUSES === 'true';
 // Define types locally to avoid module resolution issues
 type RegionStatus = 'open' | 'partial' | 'closed' | 'unknown';
 
@@ -103,65 +104,43 @@ export const getDepartementStatuses = async (req: Request, res: Response) => {
     const regionIdParam = (req.query.regionId as string | undefined) || undefined;
     const regionNameParam = (req.query.regionName as string | undefined) || undefined;
 
-    console.log(`[DEBUG] getDepartementStatuses - regionId: ${regionIdParam}, regionName: ${regionNameParam}`);
-    console.log(`[DEBUG] Query parameters:`, req.query);
+    if (DEBUG_STATUSES) console.log(`[DEBUG] getDepartementStatuses - regionId: ${regionIdParam}, regionName: ${regionNameParam}`);
 
     let rows: any[];
 
     if (regionIdParam) {
-      console.log(`[DEBUG] Filtering by regionId: ${regionIdParam}`);
       const query = sql`SELECT id, nom, statut_chasse, color FROM departements WHERE region_id = ${Number(regionIdParam)}`;
-      console.log(`[DEBUG] Executing query for regionId ${regionIdParam}`);
       rows = await db.execute(query) as any[];
-      console.log(`[DEBUG] Query result length: ${rows.length}`);
     } else if (regionNameParam) {
-      console.log(`[DEBUG] Filtering by regionName: ${regionNameParam}`);
       const regQuery = sql`SELECT id, nom FROM regions WHERE LOWER(nom) = LOWER(${regionNameParam})`;
       const regRows = await db.execute(regQuery);
       const regions = Array.isArray(regRows) ? regRows : [regRows];
-      console.log(`[DEBUG] Found ${regions.length} regions matching '${regionNameParam}'`);
 
       if (regions.length > 0) {
         const regionId = (regions[0] as any).id;
-        console.log(`[DEBUG] Using regionId ${regionId} for filtering`);
         const query = sql`SELECT id, nom, statut_chasse, color FROM departements WHERE region_id = ${regionId}`;
-        console.log(`[DEBUG] Executing query for regionName ${regionNameParam} (found regionId ${regionId})`);
         rows = await db.execute(query) as any[];
-        console.log(`[DEBUG] Query result length: ${rows.length}`);
       } else {
-        console.log(`[DEBUG] No regions found for '${regionNameParam}', returning all departements`);
         const query = sql`SELECT id, nom, statut_chasse, color FROM departements`;
-        console.log(`[DEBUG] Executing query without filter (region not found)`);
         rows = await db.execute(query) as any[];
-        console.log(`[DEBUG] Query result length: ${rows.length}`);
       }
     } else {
-      console.log(`[DEBUG] No filters provided, returning all departements`);
       const query = sql`SELECT id, nom, statut_chasse, color FROM departements`;
-      console.log(`[DEBUG] Executing query without filter`);
       rows = await db.execute(query) as any[];
-      console.log(`[DEBUG] Query result length: ${rows.length}`);
     }
 
     const items = Array.isArray(rows) ? rows : [rows];
-    console.log(`[DEBUG] Departements raw result (${items.length} items):`, JSON.stringify(items.slice(0, 5), null, 2));
+    const result = items.map((r: any) => ({
+      id: r.id,
+      name: r.nom,
+      statut: r.statut_chasse ?? 'unknown',
+      color: r.color || STATUS_COLOR[r.statut_chasse] || STATUS_COLOR.unknown
+    }));
 
-    const result = items.map((r: any) => {
-      const mapped = {
-        id: r.id,
-        name: r.nom,
-        statut: r.statut_chasse ?? 'unknown',
-        color: r.color || STATUS_COLOR[r.statut_chasse] || STATUS_COLOR.unknown
-      };
-      console.log(`[DEBUG] Mapping departement: ${r.id} -> '${r.nom}' (${r.statut_chasse})`);
-      return mapped;
-    });
-
-    console.log(`[DEBUG] Final departements result (${result.length} items):`, JSON.stringify(result.slice(0, 5), null, 2));
+    if (DEBUG_STATUSES) console.log(`[DEBUG] Final departements result (${result.length} items)`);
     return res.status(200).json(result);
   } catch (e: any) {
     console.error('getDepartementStatuses error:', e);
-    console.error('Stack trace:', e.stack);
     return res.status(500).json({ message: 'Failed to fetch departements statuses', error: e.message });
   }
 };
@@ -170,49 +149,37 @@ export const getCommuneStatuses = async (req: Request, res: Response) => {
   try {
     const departementIdParam = (req.query.departementId as string | undefined) || undefined;
 
-    console.log(`[DEBUG] getCommuneStatuses - departementId: ${departementIdParam}`);
-    console.log(`[DEBUG] Query parameters:`, req.query);
+    if (DEBUG_STATUSES) console.log(`[DEBUG] getCommuneStatuses - departementId: ${departementIdParam}`);
 
     let rows: any[];
 
     if (departementIdParam) {
-      console.log(`[DEBUG] Filtering by departementId: ${departementIdParam}`);
       const query = sql`SELECT id, nom, statut_chasse, color FROM communes WHERE departement_id = ${Number(departementIdParam)}`;
-      console.log(`[DEBUG] Executing query for departementId ${departementIdParam}`);
       rows = await db.execute(query) as any[];
-      console.log(`[DEBUG] Query result length: ${rows.length}`);
     } else {
-      console.log(`[DEBUG] No departementId provided, returning first 10 communes`);
       const query = sql`SELECT id, nom, statut_chasse, color FROM communes LIMIT 10`;
-      console.log(`[DEBUG] Executing query without filter (LIMIT 10)`);
       rows = await db.execute(query) as any[];
-      console.log(`[DEBUG] Query result length: ${rows.length}`);
     }
 
     const items = Array.isArray(rows) ? rows : [rows];
-    console.log(`[DEBUG] Communes raw result (${items.length} items):`, JSON.stringify(items.slice(0, 5), null, 2));
-
     const result = items.map((r: any) => {
       // statut_chasse est boolean dans communes: true=open, false=closed
       let statutStr = 'unknown';
       if (r.statut_chasse === true) statutStr = 'open';
       else if (r.statut_chasse === false) statutStr = 'closed';
 
-      const mapped = {
+      return {
         id: r.id,
         name: r.nom,
         statut: statutStr,
         color: r.color || STATUS_COLOR[statutStr] || STATUS_COLOR.unknown
       };
-      console.log(`[DEBUG] Mapping commune: ${r.id} -> '${r.nom}' (${r.statut_chasse})`);
-      return mapped;
     });
 
-    console.log(`[DEBUG] Final communes result (${result.length} items):`, JSON.stringify(result.slice(0, 5), null, 2));
+    if (DEBUG_STATUSES) console.log(`[DEBUG] Final communes result (${result.length} items)`);
     return res.status(200).json(result);
   } catch (e: any) {
     console.error('getCommuneStatuses error:', e);
-    console.error('Stack trace:', e.stack);
     return res.status(500).json({ message: 'Failed to fetch communes statuses', error: e.message });
   }
 };
@@ -221,44 +188,30 @@ export const getArrondissementStatuses = async (req: Request, res: Response) => 
   try {
     const departementIdParam = (req.query.departementId as string | undefined) || undefined;
 
-    console.log(`[DEBUG] getArrondissementStatuses - departementId: ${departementIdParam}`);
-    console.log(`[DEBUG] Query parameters:`, req.query);
+    if (DEBUG_STATUSES) console.log(`[DEBUG] getArrondissementStatuses - departementId: ${departementIdParam}`);
 
     let rows: any[];
 
     if (departementIdParam) {
-      console.log(`[DEBUG] Filtering by departementId: ${departementIdParam}`);
       const query = sql`SELECT id, nom, statut_chasse, color FROM arrondissements WHERE departement_id = ${Number(departementIdParam)}`;
-      console.log(`[DEBUG] Executing query for departementId ${departementIdParam}`);
       rows = await db.execute(query) as any[];
-      console.log(`[DEBUG] Query result length: ${rows.length}`);
     } else {
-      console.log(`[DEBUG] No departementId provided, returning first 10 arrondissements`);
       const query = sql`SELECT id, nom, statut_chasse, color FROM arrondissements LIMIT 10`;
-      console.log(`[DEBUG] Executing query without filter (LIMIT 10)`);
       rows = await db.execute(query) as any[];
-      console.log(`[DEBUG] Query result length: ${rows.length}`);
     }
 
     const items = Array.isArray(rows) ? rows : [rows];
-    console.log(`[DEBUG] Arrondissements raw result (${items.length} items):`, JSON.stringify(items.slice(0, 5), null, 2));
+    const result = items.map((r: any) => ({
+      id: r.id,
+      name: r.nom,
+      statut: r.statut_chasse ?? 'unknown',
+      color: r.color || STATUS_COLOR[r.statut_chasse] || STATUS_COLOR.unknown
+    }));
 
-    const result = items.map((r: any) => {
-      const mapped = {
-        id: r.id,
-        name: r.nom,
-        statut: r.statut_chasse ?? 'unknown',
-        color: r.color || STATUS_COLOR[r.statut_chasse] || STATUS_COLOR.unknown
-      };
-      console.log(`[DEBUG] Mapping arrondissement: ${r.id} -> '${r.nom}' (${r.statut_chasse})`);
-      return mapped;
-    });
-
-    console.log(`[DEBUG] Final arrondissements result (${result.length} items):`, JSON.stringify(result.slice(0, 5), null, 2));
+    if (DEBUG_STATUSES) console.log(`[DEBUG] Final arrondissements result (${result.length} items)`);
     return res.status(200).json(result);
   } catch (e: any) {
     console.error('getArrondissementStatuses error:', e);
-    console.error('Stack trace:', e.stack);
     return res.status(500).json({ message: 'Failed to fetch arrondissements statuses', error: e.message });
   }
 };

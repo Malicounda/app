@@ -16,6 +16,7 @@ import { isAgent } from '../src/middleware/roles.js';
 import adminRoutes from './admin.routes.js';
 import affectationsRoutes from './affectations.routes.js';
 import agentsRoutes from './agents.routes.js';
+import amodiatairesRoutes from './amodiataires.routes.js';
 import alertRoutes from './alerts.routes.js';
 import authRoutes from './auth.routes.js';
 import declarationEspecesRoutes from './declaration-especes.routes.js';
@@ -46,6 +47,7 @@ import regionsRoutes from './regions.routes.js';
 import rolesMetierRoutes from './rolesMetier.routes.js';
 import agentGradesRoutes from './agentGrades.routes.js';
 import settingRoutes from './settings.routes.js';
+import layerTablesRoutes from './layerTables.routes.js';
 import shapefileRoutes from './shapefile.routes.js';
 import speciesRoutes from './species.routes.js';
 import statsRoutes from './stats.routes.js';
@@ -57,8 +59,10 @@ import weaponsRoutes from './weapons.routes.js';
 import zonesRoutes from './zones.routes.js';
 import superadminCommsRoutes from './superadmin-comms.routes.js';
 import superadminApiCenterRoutes from './superadmin-api-center.routes.js';
+import partnerGatewayRoutes from './partner-gateway.routes.js';
 import territorialKpiRoutes from './territorialKpi.routes.js';
 import themesRoutes from './themes.routes.js';
+import publicRoutes from './public.routes.js';
 
 /**
  * Construit le routeur API unifié (monté à la fois sur /api/v1 et /api pour rétrocompatibilité).
@@ -73,6 +77,12 @@ export function createApiRouter(): Router {
   api.get('/health', (_req: Request, res: Response) => {
     res.status(200).json({ status: 'ok', uptime: process.uptime() });
   });
+
+  // Endpoints publics (ex: contact support direct)
+  api.use('/public', publicRoutes);
+
+  // Passerelle API Partenaires contrôlée à 3 niveaux (avant les routeurs '/' protégés par session utilisateur)
+  api.use('/partner/v1', partnerGatewayRoutes);
 
   // Middleware global d'idempotence (TTL 72h, X-Idempotency-Key optionnel, multipart/chunks exclus)
   api.use(idempotencyMiddleware);
@@ -129,6 +139,7 @@ export function createApiRouter(): Router {
 
   // Routes pour la gestion des utilisateurs et paramètres
   api.use('/users', userRoutes);
+  api.use('/settings/layer-tables', layerTablesRoutes);
   api.use('/settings', settingRoutes);
 
   // Routes pour l'historique et les statistiques
@@ -177,6 +188,7 @@ export function createApiRouter(): Router {
   api.use('/eco-zones', ecoZonesRoutes);
   api.use('/protected-zones', protectedZonesRoutes);
   api.use('/zones', zonesRoutes);
+  api.use('/amodiataires', amodiatairesRoutes);
   api.use('/shapefile', shapefileRoutes);
 
   // Routes pour les infractions, contrevenants, PV et fichiers associés

@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/hooks/use-toast';
 import { apiRequest } from '@/lib/api';
-import { Edit, Eye, Image, Loader2, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, Edit, Eye, Image, Loader2, Plus, Trash2 } from 'lucide-react';
 import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 
 interface Species {
@@ -24,6 +24,7 @@ interface Species {
   photo_data?: string;
   photo_mime?: string;
   photo_name?: string;
+  has_photo?: boolean;
 }
 
 const EspecesFauniques: React.FC = () => {
@@ -62,7 +63,14 @@ const EspecesFauniques: React.FC = () => {
   };
   const writeCache = (key: string, data: any) => {
     try {
-      localStorage.setItem(key, JSON.stringify({ ts: Date.now(), data }));
+      const sanitized = Array.isArray(data)
+        ? data.map((item: any) => (
+            item && typeof item.photo_data === 'string' && item.photo_data.length > 150_000
+              ? { ...item, photo_data: undefined }
+              : item
+          ))
+        : data;
+      localStorage.setItem(key, JSON.stringify({ ts: Date.now(), data: sanitized }));
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
   };
   const getCachedWithTTL = (key: string, ttl: number): { expired: boolean; data: any } | null => {
@@ -79,8 +87,13 @@ const EspecesFauniques: React.FC = () => {
   const [newSpeciesOpen, setNewSpeciesOpen] = useState(false);
   const [editSpeciesOpen, setEditSpeciesOpen] = useState(false);
   const [selectedSpecies, setSelectedSpecies] = useState<Species | null>(null);
+  const [editPhotoLoading, setEditPhotoLoading] = useState(false);
   const [photoPreviewOpen, setPhotoPreviewOpen] = useState(false);
   const [previewPhoto, setPreviewPhoto] = useState<string>('');
+  const [previewSpecies, setPreviewSpecies] = useState<Species | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const photoCacheRef = useRef<Record<number, { photo_url?: string; photo_data?: string; photo_mime?: string; photo_name?: string }>>({});
+  const photoInFlightRef = useRef<Map<number, Promise<{ photo_url?: string; photo_data?: string; photo_mime?: string; photo_name?: string } | null>>>(new Map());
   const [currentPage, setCurrentPage] = useState<number>(() => {
     try {
       const raw = localStorage.getItem('settings_species_page');
@@ -98,6 +111,8 @@ const EspecesFauniques: React.FC = () => {
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Species | null>(null);
+  const [deleteForceRequired, setDeleteForceRequired] = useState(false);
+  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
 
   const [newSpecies, setNewSpecies] = useState<Partial<Species>>({
     groupe: 'petite_chasse',
@@ -189,11 +204,29 @@ const EspecesFauniques: React.FC = () => {
       const isChassable = Boolean(sp?.chassable);
       const isTaxable = Boolean(sp?.taxable);
 
+      const hasPhoto = Boolean(sp.has_photo || sp.photo_data || sp.photo_url);
+
       return (
         <tr key={sp.id} className="border-b border-gray-200 hover:bg-blue-50 transition-colors">
           <td className="p-2 sm:p-3">
-            {(sp.photo_data || sp.photo_url) ? (
-              <Button size="sm" variant="ghost" className="h-8 w-8 p-0 rounded-full" onClick={() => previewSpeciesPhoto(sp)}>
+            {hasPhoto ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 w-8 p-0 rounded-full"
+                onMouseEnter={() => {
+                  if (sp.has_photo && !sp.photo_data && !sp.photo_url && !photoCacheRef.current[sp.id]) {
+                    void fetchSpeciesPhoto(sp.id);
+                  }
+                }}
+                onFocus={() => {
+                  if (sp.has_photo && !sp.photo_data && !sp.photo_url && !photoCacheRef.current[sp.id]) {
+                    void fetchSpeciesPhoto(sp.id);
+                  }
+                }}
+                onClick={() => previewSpeciesPhoto(sp)}
+                aria-label={`Voir la photo de ${sp.nom}`}
+              >
                 <Eye className="h-4 w-4" />
               </Button>
             ) : (
@@ -238,9 +271,24 @@ const EspecesFauniques: React.FC = () => {
           </td>
           <td className="p-2 sm:p-3">
             <div className="flex gap-2">
-              <Button size="sm" variant="outline" className="h-8 w-8 p-0" onClick={() => {
-                setSelectedSpecies(sp);
+              <Button size="sm" variant="outline" className="h-8 w-8 p-0" onClick={async () => {
+                const cached = photoCacheRef.current[sp.id];
+                const initial = cached ? { ...sp, ...cached } : sp;
+                setSelectedSpecies(initial);
                 setEditSpeciesOpen(true);
+                if ((sp.has_photo || sp.photo_url) && !initial.photo_data && !initial.photo_url) {
+                  setEditPhotoLoading(true);
+                  try {
+                    const photoInfo = await fetchSpeciesPhoto(sp.id);
+                    if (photoInfo) {
+                      setSelectedSpecies(prev => prev && prev.id === sp.id ? { ...prev, ...photoInfo } : prev);
+                    }
+                  } finally {
+                    setEditPhotoLoading(false);
+                  }
+                } else {
+                  setEditPhotoLoading(false);
+                }
               }}>
                 <Edit className="h-4 w-4" />
               </Button>
@@ -248,7 +296,11 @@ const EspecesFauniques: React.FC = () => {
                 size="sm"
                 variant="outline"
                 className="h-8 w-8 p-0 text-red-500 hover:bg-red-50"
-                onClick={() => { setDeleteTarget(sp); setDeleteConfirmOpen(true); }}
+                onClick={() => {
+                  setDeleteTarget(sp);
+                  setDeleteForceRequired(false);
+                  setDeleteConfirmOpen(true);
+                }}
               >
                 <Trash2 className="h-4 w-4" />
               </Button>
@@ -262,11 +314,56 @@ const EspecesFauniques: React.FC = () => {
     }
   }, []);
 
-  // Chargement des espèces avec cache optimisé
+  const fetchSpeciesPhoto = useCallback(async (id: number) => {
+    if (photoCacheRef.current[id]) {
+      return photoCacheRef.current[id];
+    }
+    const existingPromise = photoInFlightRef.current.get(id);
+    if (existingPromise) {
+      return existingPromise;
+    }
+    const reqPromise = (async () => {
+      try {
+        const resp = await apiRequest<{ ok: boolean; data?: { photo_url?: string; photo_data?: string; photo_mime?: string; photo_name?: string } }>(
+          'GET',
+          `/api/settings/species/${id}/photo`
+        );
+        const body = resp.data as any;
+        const photoInfo = resp.ok && body?.ok && body?.data ? {
+          photo_url: body.data.photo_url || undefined,
+          photo_data: body.data.photo_data || undefined,
+          photo_mime: body.data.photo_mime || undefined,
+          photo_name: body.data.photo_name || undefined,
+        } : null;
+        if (photoInfo) {
+          photoCacheRef.current[id] = photoInfo;
+          setSpecies(prev => prev.map(item => (item.id === id ? { ...item, ...photoInfo, has_photo: !!(photoInfo.photo_data || photoInfo.photo_url) } : item)));
+        }
+        return photoInfo;
+      } catch (e) {
+        if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Photo fetch error', e);
+        return null;
+      } finally {
+        photoInFlightRef.current.delete(id);
+      }
+    })();
+    photoInFlightRef.current.set(id, reqPromise);
+    return reqPromise;
+  }, []);
+
+  // Chargement des espèces avec cache optimisé (sans blobs photo lourds à l'ouverture)
   const loadSpecies = useCallback(async (forceReload: boolean = false) => {
+    const mergeCachedPhotos = (rows: Species[]) => rows.map(row => {
+      const cachedPhoto = photoCacheRef.current[row.id];
+      const hasPhoto = Boolean(row.has_photo || row.photo_data || row.photo_url || cachedPhoto?.photo_data || cachedPhoto?.photo_url);
+      return cachedPhoto
+        ? { ...row, ...cachedPhoto, has_photo: hasPhoto }
+        : { ...row, has_photo: hasPhoto };
+    });
+
     // 1) Mémoire rapide
     if (!forceReload && speciesCache.current && (Date.now() - speciesCache.current.timestamp < CACHE_DURATION)) {
-      setSpecies(speciesCache.current.data);
+      setSpecies(mergeCachedPhotos(speciesCache.current.data));
       setLoading(false);
       return;
     }
@@ -274,7 +371,7 @@ const EspecesFauniques: React.FC = () => {
     const cachedLS = getCachedWithTTL(LS_KEYS.species, CACHE_DURATION);
     let showSpinner = true;
     if (!forceReload && cachedLS && cachedLS.data) {
-      const arr = Array.isArray(cachedLS.data) ? cachedLS.data : [];
+      const arr = mergeCachedPhotos(Array.isArray(cachedLS.data) ? cachedLS.data : []);
       setSpecies(arr);
       setLoading(false);
       speciesCache.current = { data: arr, timestamp: Date.now() };
@@ -287,13 +384,11 @@ const EspecesFauniques: React.FC = () => {
     
     try {
       if (showSpinner) setLoading(true);
-      const resp = await apiRequest<{ok: boolean, data: Species[], error?: string}>('GET', '/api/settings/species');
-      // resp.data contient {ok: true, data: [...]} du serveur
+      const resp = await apiRequest<{ok: boolean, data: Species[], error?: string}>('GET', '/api/settings/species?includePhotos=false');
       const serverResponse = resp.data as any;
       if (resp.ok && serverResponse?.ok && Array.isArray(serverResponse.data)) {
-        const speciesData = serverResponse.data;
+        const speciesData = mergeCachedPhotos(serverResponse.data);
         setSpecies(speciesData);
-        // Mettre à jour les caches
         speciesCache.current = { data: speciesData, timestamp: Date.now() };
         writeCache(LS_KEYS.species, speciesData);
       } else {
@@ -342,12 +437,20 @@ const EspecesFauniques: React.FC = () => {
   const updateSpecies = useCallback(async (id: number, speciesData: Partial<Species>) => {
     try {
       const resp = await apiRequest<{ok: boolean, error?: string}>('PUT', `/api/settings/species/${id}`, speciesData);
-      console.log('[DEBUG Frontend] updateSpecies response:', resp);
 
       const serverResponse = resp.data as any;
       if (resp.ok && serverResponse?.ok) {
+        if (speciesData.photo_data || speciesData.photo_url) {
+          photoCacheRef.current[id] = {
+            photo_data: speciesData.photo_data,
+            photo_url: speciesData.photo_url,
+            photo_mime: speciesData.photo_mime,
+            photo_name: speciesData.photo_name,
+          };
+        } else {
+          delete photoCacheRef.current[id];
+        }
         toast({ title: 'Succès', description: "Espèce mise à jour avec succès" });
-        // Invalider le cache et recharger
         speciesCache.current = null;
         removeCache(LS_KEYS.species);
         loadSpecies(true);
@@ -362,101 +465,121 @@ const EspecesFauniques: React.FC = () => {
     }
   }, [loadSpecies, toast]);
 
-  // Suppression d'une espèce
-  const deleteSpecies = useCallback(async (id: number) => {
+  // Suppression d'une espèce (sans boîte confirm() native du navigateur)
+  const deleteSpecies = useCallback(async (id: number, force: boolean = false): Promise<'deleted' | 'requires_force' | 'error'> => {
     try {
-      console.log('[DEBUG Frontend] Attempting to delete species ID:', id);
-      const resp = await apiRequest<{ok: boolean, error?: string}>('DELETE', `/api/settings/species/${id}`);
-      console.log('[DEBUG Frontend] deleteSpecies full response:', JSON.stringify(resp, null, 2));
-      console.log('[DEBUG Frontend] resp.ok:', resp.ok);
-      console.log('[DEBUG Frontend] resp.data:', resp.data);
-      console.log('[DEBUG Frontend] resp.error:', resp.error);
-
-      // resp.data contient {ok: true/false} du serveur
+      const endpoint = force ? `/api/settings/species/${id}?force=true` : `/api/settings/species/${id}`;
+      const resp = await apiRequest<{ok: boolean, error?: string}>('DELETE', endpoint);
       const serverResponse = resp.data as any;
       if (resp.ok && serverResponse?.ok) {
+        delete photoCacheRef.current[id];
         toast({ title: 'Succès', description: 'Espèce supprimée avec succès' });
-        // Invalider le cache et recharger
         speciesCache.current = null;
         removeCache(LS_KEYS.species);
         loadSpecies(true);
-      } else {
-        const errorMsg = serverResponse?.error || resp.error || 'Suppression échouée';
-        console.error('[DEBUG Frontend] Delete failed with error:', errorMsg);
-        const isUsageError = typeof errorMsg === 'string' && errorMsg.includes("utilisée dans les taxes d'abattage");
-        if (isUsageError) {
-          const confirmForce = confirm("Cette espèce est utilisée dans les taxes d'abattage. Forcer la suppression ?\nCela supprimera aussi ses références de taxes.");
-          if (confirmForce) {
-            console.log('[DEBUG Frontend] Retrying delete with force=true for species ID:', id);
-            const resp2 = await apiRequest<{ok: boolean, error?: string}>(
-              'DELETE',
-              `/api/settings/species/${id}?force=true`
-            );
-            console.log('[DEBUG Frontend] force delete response:', JSON.stringify(resp2, null, 2));
-            const serverResponse2 = resp2.data as any;
-            if (resp2.ok && serverResponse2?.ok) {
-              toast({ title: 'Succès', description: 'Espèce supprimée avec succès' });
-              // Invalider le cache et recharger
-              speciesCache.current = null;
-              removeCache(LS_KEYS.species);
-              loadSpecies(true);
-              return;
-            }
-            const err2 = serverResponse2?.error || resp2.error || 'Suppression forcée échouée';
-            console.error('[DEBUG Frontend] Force delete failed with error:', err2);
-            toast({ title: 'Erreur', description: err2, variant: 'destructive' });
-            return;
-          }
-        }
-        toast({ title: 'Erreur', description: errorMsg, variant: 'destructive' });
+        return 'deleted';
       }
+
+      const errorMsg = serverResponse?.error || resp.error || 'Suppression échouée';
+      const isUsageError = typeof errorMsg === 'string' && errorMsg.includes("utilisée dans les taxes d'abattage");
+      if (isUsageError && !force) {
+        return 'requires_force';
+      }
+      toast({ title: 'Erreur', description: errorMsg, variant: 'destructive' });
+      return 'error';
     } catch (error) {
-      console.error('[DEBUG Frontend] Exception during deletion:', error);
+      console.error('Exception during deletion:', error);
       toast({ title: 'Erreur', description: 'Impossible de supprimer l\'espèce', variant: 'destructive' });
+      return 'error';
     }
   }, [loadSpecies, toast]);
 
-  // Upload de photo
+  // Upload de photo avec compression automatique côté client (max 800px)
   const handlePhotoUpload = useCallback(async (file: File, isEdit: boolean = false) => {
     if (!file.type.startsWith('image/')) {
       toast({ title: 'Erreur', description: 'Veuillez sélectionner une image', variant: 'destructive' });
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const photoData = e.target?.result as string;
+    const applyPhoto = (photoData: string, mime: string) => {
       if (isEdit && selectedSpecies) {
         setSelectedSpecies(prev => prev ? {
           ...prev,
           photo_data: photoData,
-          photo_mime: file.type,
+          photo_mime: mime,
           photo_name: file.name
         } : null);
       } else {
         setNewSpecies(prev => ({
           ...prev,
           photo_data: photoData,
-          photo_mime: file.type,
+          photo_mime: mime,
           photo_name: file.name
         }));
       }
     };
-    reader.readAsDataURL(file);
-  }, [selectedSpecies]);
 
-  // Prévisualisation de photo
-  const previewSpeciesPhoto = useCallback((species: Species) => {
-    if (species.photo_data) {
-      setPreviewPhoto(species.photo_data);
-    } else if (species.photo_url) {
-      setPreviewPhoto(species.photo_url);
-    } else {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const rawDataUrl = e.target?.result as string;
+      if (!rawDataUrl || file.size <= 150 * 1024) {
+        applyPhoto(rawDataUrl, file.type);
+        return;
+      }
+
+      const img = new window.Image();
+      img.onload = () => {
+        const maxDim = 800;
+        const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          applyPhoto(rawDataUrl, file.type);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressed = canvas.toDataURL('image/jpeg', 0.8);
+        applyPhoto(compressed.length < rawDataUrl.length ? compressed : rawDataUrl, compressed.length < rawDataUrl.length ? 'image/jpeg' : file.type);
+      };
+      img.onerror = () => applyPhoto(rawDataUrl, file.type);
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
+  }, [selectedSpecies, toast]);
+
+  // Prévisualisation rapide et adaptative de photo
+  const previewSpeciesPhoto = useCallback(async (sp: Species) => {
+    setPreviewSpecies(sp);
+    const cached = photoCacheRef.current[sp.id];
+    const directSrc = sp.photo_data || cached?.photo_data || sp.photo_url || cached?.photo_url;
+    if (directSrc) {
+      setPreviewPhoto(directSrc);
+      setPreviewLoading(false);
+      setPhotoPreviewOpen(true);
+      return;
+    }
+
+    if (!sp.has_photo) {
       toast({ title: 'Info', description: 'Aucune photo disponible pour cette espèce' });
       return;
     }
+
+    setPreviewPhoto('');
+    setPreviewLoading(true);
     setPhotoPreviewOpen(true);
-  }, [toast]);
+
+    const photoInfo = await fetchSpeciesPhoto(sp.id);
+    const resolvedSrc = photoInfo?.photo_data || photoInfo?.photo_url || '';
+    setPreviewLoading(false);
+    if (resolvedSrc) {
+      setPreviewPhoto(resolvedSrc);
+    } else {
+      setPhotoPreviewOpen(false);
+      toast({ title: 'Info', description: 'Aucune photo disponible pour cette espèce' });
+    }
+  }, [fetchSpeciesPhoto, toast]);
 
   return (
     <main className="page-frame-container bg-gray-50">
@@ -534,34 +657,85 @@ const EspecesFauniques: React.FC = () => {
           </CardContent>
         </Card>
 
-        {/* Modal Confirmation Suppression */}
-        <Dialog open={deleteConfirmOpen} onOpenChange={(open) => { setDeleteConfirmOpen(open); if (!open) setDeleteTarget(null); }}>
-          <DialogContent className="max-w-[95vw] sm:max-w-md">
-            <DialogHeader className="border-b pb-2">
-              <DialogTitle className="text-base sm:text-lg">Confirmer la suppression</DialogTitle>
+        {/* Modal Confirmation Suppression (boîte unique sans popup navigateur) */}
+        <Dialog
+          open={deleteConfirmOpen}
+          onOpenChange={(open) => {
+            if (deleteSubmitting) return;
+            setDeleteConfirmOpen(open);
+            if (!open) {
+              setDeleteTarget(null);
+              setDeleteForceRequired(false);
+            }
+          }}
+        >
+          <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md rounded-xl">
+            <DialogHeader className="border-b pb-3">
+              <DialogTitle className="text-base sm:text-lg flex items-center gap-2 text-red-600">
+                <AlertTriangle className="h-5 w-5 shrink-0" />
+                {deleteForceRequired ? 'Confirmer la suppression forcée' : 'Confirmer la suppression'}
+              </DialogTitle>
             </DialogHeader>
-            <div className="py-4 text-sm text-gray-700">
-              {deleteTarget ? (
-                <p>Voulez-vous vraiment supprimer l'espèce <span className="font-semibold">{deleteTarget.nom}</span> ? Cette action est irréversible.</p>
+            <div className="py-3 space-y-3 text-sm text-gray-700">
+              {deleteForceRequired ? (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-amber-900 space-y-1.5">
+                  <p className="font-semibold">
+                    L'espèce « {deleteTarget?.nom} » est utilisée dans les taxes d'abattage.
+                  </p>
+                  <p className="text-xs sm:text-sm text-amber-800">
+                    Forcer la suppression supprimera définitivement cette espèce ainsi que ses références dans les taxes d'abattage. Cette action est irréversible.
+                  </p>
+                </div>
+              ) : deleteTarget ? (
+                <p>
+                  Voulez-vous vraiment supprimer l'espèce <span className="font-semibold">{deleteTarget.nom}</span> ? Cette action est irréversible.
+                </p>
               ) : (
                 <p>Voulez-vous vraiment supprimer cette espèce ? Cette action est irréversible.</p>
               )}
             </div>
-            <DialogFooter className="border-t pt-3">
-              <Button variant="outline" onClick={() => { setDeleteConfirmOpen(false); setDeleteTarget(null); }}>
+            <DialogFooter className="border-t pt-3 flex-col-reverse sm:flex-row gap-2">
+              <Button
+                variant="outline"
+                disabled={deleteSubmitting}
+                onClick={() => {
+                  setDeleteConfirmOpen(false);
+                  setDeleteTarget(null);
+                  setDeleteForceRequired(false);
+                }}
+              >
                 Annuler
               </Button>
               <Button
                 className="bg-red-600 hover:bg-red-700 text-white"
+                disabled={deleteSubmitting}
                 onClick={async () => {
-                  if (deleteTarget) {
-                    await deleteSpecies(deleteTarget.id);
+                  if (!deleteTarget || deleteSubmitting) return;
+                  setDeleteSubmitting(true);
+                  try {
+                    const result = await deleteSpecies(deleteTarget.id, deleteForceRequired);
+                    if (result === 'requires_force') {
+                      setDeleteForceRequired(true);
+                      return;
+                    }
+                    setDeleteConfirmOpen(false);
+                    setDeleteTarget(null);
+                    setDeleteForceRequired(false);
+                  } finally {
+                    setDeleteSubmitting(false);
                   }
-                  setDeleteConfirmOpen(false);
-                  setDeleteTarget(null);
                 }}
               >
-                Supprimer
+                {deleteSubmitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                    Suppression...
+                  </>
+                ) : deleteForceRequired ? (
+                  'Forcer la suppression'
+                ) : (
+                  'Supprimer'
+                )}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -569,33 +743,33 @@ const EspecesFauniques: React.FC = () => {
 
         {/* Modal Nouvelle Espèce */}
         <Dialog open={newSpeciesOpen} onOpenChange={setNewSpeciesOpen}>
-          <DialogContent className="max-w-[95vw] sm:max-w-3xl md:max-w-4xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader className="border-b pb-4">
-              <DialogTitle className="text-lg sm:text-xl">Ajouter une Nouvelle Espèce</DialogTitle>
+          <DialogContent className="w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:max-w-xl max-h-[90dvh] overflow-y-auto rounded-2xl p-4 sm:p-6 gap-0">
+            <DialogHeader className="border-b pb-3 text-left pr-8">
+              <DialogTitle className="text-base sm:text-lg font-semibold">Ajouter une Nouvelle Espèce</DialogTitle>
             </DialogHeader>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6 py-4">
-              <div className="space-y-2">
-                <Label className="font-medium">Nom *</Label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 py-4">
+              <div className="space-y-1.5">
+                <Label className="text-xs sm:text-sm font-medium">Nom *</Label>
                 <Input
                   value={newSpecies.nom || ''}
                   onChange={(e) => setNewSpecies(prev => ({ ...prev, nom: e.target.value }))}
                   placeholder="Nom de l'espèce"
-                  className="mt-1"
+                  className="h-9 sm:h-10"
                 />
               </div>
-              <div className="space-y-2">
-                <Label className="font-medium">Nom Scientifique</Label>
+              <div className="space-y-1.5">
+                <Label className="text-xs sm:text-sm font-medium">Nom Scientifique</Label>
                 <Input
                   value={newSpecies.nom_scientifique || ''}
                   onChange={(e) => setNewSpecies(prev => ({ ...prev, nom_scientifique: e.target.value }))}
                   placeholder="Nom scientifique"
-                  className="mt-1"
+                  className="h-9 sm:h-10"
                 />
               </div>
-              <div className="space-y-2">
-                <Label className="font-medium">Groupe *</Label>
+              <div className="space-y-1.5">
+                <Label className="text-xs sm:text-sm font-medium">Groupe *</Label>
                 <Select value={newSpecies.groupe} onValueChange={(v: any) => setNewSpecies(prev => ({ ...prev, groupe: v }))}>
-                  <SelectTrigger className="mt-1">
+                  <SelectTrigger className="h-9 sm:h-10">
                     <SelectValue placeholder="Sélectionner un groupe" />
                   </SelectTrigger>
                   <SelectContent>
@@ -615,10 +789,10 @@ const EspecesFauniques: React.FC = () => {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-2">
-                <Label className="font-medium">Statut de Protection</Label>
+              <div className="space-y-1.5">
+                <Label className="text-xs sm:text-sm font-medium">Statut de Protection</Label>
                 <Select value={newSpecies.statut_protection} onValueChange={(v: any) => setNewSpecies(prev => ({ ...prev, statut_protection: v }))}>
-                  <SelectTrigger className="mt-1">
+                  <SelectTrigger className="h-9 sm:h-10">
                     <SelectValue placeholder="Sélectionner un statut" />
                   </SelectTrigger>
                   <SelectContent>
@@ -628,8 +802,8 @@ const EspecesFauniques: React.FC = () => {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-2">
-                <Label className="font-medium">Quota (optionnel)</Label>
+              <div className="space-y-1.5">
+                <Label className="text-xs sm:text-sm font-medium">Quota (optionnel)</Label>
                 <Input
                   type="number"
                   min={0}
@@ -639,13 +813,13 @@ const EspecesFauniques: React.FC = () => {
                     setNewSpecies(prev => ({ ...prev, quota: val === '' ? null : Number(val) }));
                   }}
                   placeholder="Laisser vide pour aucun quota"
-                  className="mt-1"
+                  className="h-9 sm:h-10"
                 />
               </div>
-              <div className="space-y-2">
-                <Label className="font-medium">CITES Annexe</Label>
+              <div className="space-y-1.5">
+                <Label className="text-xs sm:text-sm font-medium">CITES Annexe</Label>
                 <Select value={newSpecies.cites_annexe || 'Non CITES'} onValueChange={(v: any) => setNewSpecies(prev => ({ ...prev, cites_annexe: v }))}>
-                  <SelectTrigger className="mt-1">
+                  <SelectTrigger className="h-9 sm:h-10">
                     <SelectValue placeholder="Sélectionner une annexe CITES" />
                   </SelectTrigger>
                   <SelectContent>
@@ -656,29 +830,30 @@ const EspecesFauniques: React.FC = () => {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-2 md:col-span-2">
-                <Label className="font-medium">Photo de l'Espèce</Label>
-                <div className="flex items-center gap-4 mt-1">
+              <div className="space-y-2 sm:col-span-2">
+                <Label className="text-xs sm:text-sm font-medium">Photo de l'Espèce</Label>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 sm:p-3">
                   <Input
                     type="file"
                     accept="image/*"
+                    className="flex-1 bg-white text-xs sm:text-sm h-9 file:mr-2.5 file:text-xs"
                     onChange={(e) => {
                       const file = e.target.files?.[0];
                       if (file) handlePhotoUpload(file);
                     }}
                   />
                   {newSpecies.photo_data && (
-                    <div className="flex items-center gap-2">
-                      <img src={newSpecies.photo_data} alt="Aperçu" className="w-16 h-16 object-cover rounded-lg border" />
-                      <Button size="sm" variant="outline" onClick={() => setNewSpecies(prev => ({ ...prev, photo_data: undefined, photo_mime: undefined, photo_name: undefined }))}>
+                    <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                      <img src={newSpecies.photo_data} alt="Aperçu" className="w-14 h-14 object-contain rounded-lg border bg-white p-0.5 shrink-0" />
+                      <Button size="sm" variant="outline" className="shrink-0 h-8 text-xs text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700" onClick={() => setNewSpecies(prev => ({ ...prev, photo_data: undefined, photo_mime: undefined, photo_name: undefined }))}>
                         Supprimer
                       </Button>
                     </div>
                   )}
                 </div>
               </div>
-              <div className="space-y-2">
-                <div className="flex items-center space-x-2 mt-4">
+              <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div className="flex items-center space-x-2.5 rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2">
                   <Switch
                     checked={newSpecies.chassable}
                     onCheckedChange={(v) => setNewSpecies(prev => ({
@@ -688,11 +863,9 @@ const EspecesFauniques: React.FC = () => {
                       taxable: v ? prev.taxable : false,
                     }))}
                   />
-                  <Label className="font-normal">Chassable</Label>
+                  <Label className="text-xs sm:text-sm font-normal cursor-pointer">Chassable</Label>
                 </div>
-              </div>
-              <div className="space-y-2">
-                <div className="flex items-center space-x-2 mt-4">
+                <div className="flex items-center space-x-2.5 rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2">
                   <Switch
                     checked={!!newSpecies.taxable && !!newSpecies.chassable}
                     disabled={!newSpecies.chassable}
@@ -701,12 +874,12 @@ const EspecesFauniques: React.FC = () => {
                       taxable: prev.chassable ? v : false,
                     }))}
                   />
-                  <Label className="font-normal">Taxable (apparaîtra dans l'onglet Taxes d'Abattage)</Label>
+                  <Label className="text-xs sm:text-sm font-normal leading-tight cursor-pointer">Taxable (Taxes d'Abattage)</Label>
                 </div>
               </div>
             </div>
-            <DialogFooter className="border-t pt-4">
-              <Button variant="outline" onClick={() => {
+            <DialogFooter className="border-t pt-3 flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <Button variant="outline" className="w-full sm:w-auto h-9 sm:h-10" onClick={() => {
                 setNewSpeciesOpen(false);
                 setNewSpecies({ groupe: 'petite_chasse', statut_protection: 'Aucun', chassable: true, taxable: true, quota: null, cites_annexe: 'Non CITES' });
               }}>
@@ -726,7 +899,7 @@ const EspecesFauniques: React.FC = () => {
                   setNewSpeciesOpen(false);
                   setNewSpecies({ groupe: 'petite_chasse', statut_protection: 'Aucun', chassable: true, taxable: true, quota: null, cites_annexe: 'Non CITES' });
                 }
-              }} className="bg-black hover:bg-gray-800">
+              }} className="w-full sm:w-auto h-9 sm:h-10 bg-black hover:bg-gray-800">
                 Créer
               </Button>
             </DialogFooter>
@@ -735,32 +908,32 @@ const EspecesFauniques: React.FC = () => {
 
         {/* Modal Édition Espèce */}
         <Dialog open={editSpeciesOpen} onOpenChange={setEditSpeciesOpen}>
-          <DialogContent className="max-w-[95vw] sm:max-w-3xl md:max-w-4xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader className="border-b pb-4">
-              <DialogTitle className="text-lg sm:text-xl">Modifier l'Espèce</DialogTitle>
+          <DialogContent className="w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:max-w-xl max-h-[90dvh] overflow-y-auto rounded-2xl p-4 sm:p-6 gap-0">
+            <DialogHeader className="border-b pb-3 text-left pr-8">
+              <DialogTitle className="text-base sm:text-lg font-semibold">Modifier l'Espèce</DialogTitle>
             </DialogHeader>
             {selectedSpecies && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6 py-4">
-                <div className="space-y-2">
-                  <Label className="font-medium">Nom *</Label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 py-4">
+                <div className="space-y-1.5">
+                  <Label className="text-xs sm:text-sm font-medium">Nom *</Label>
                   <Input
                     value={selectedSpecies.nom}
                     onChange={(e) => setSelectedSpecies(prev => prev ? ({ ...prev, nom: e.target.value }) : null)}
-                    className="mt-1"
+                    className="h-9 sm:h-10"
                   />
                 </div>
-                <div className="space-y-2">
-                  <Label className="font-medium">Nom Scientifique</Label>
+                <div className="space-y-1.5">
+                  <Label className="text-xs sm:text-sm font-medium">Nom Scientifique</Label>
                   <Input
                     value={selectedSpecies.nom_scientifique || ''}
                     onChange={(e) => setSelectedSpecies(prev => prev ? ({ ...prev, nom_scientifique: e.target.value }) : null)}
-                    className="mt-1"
+                    className="h-9 sm:h-10"
                   />
                 </div>
-                <div className="space-y-2">
-                  <Label className="font-medium">Groupe</Label>
+                <div className="space-y-1.5">
+                  <Label className="text-xs sm:text-sm font-medium">Groupe</Label>
                   <Select value={selectedSpecies.groupe} onValueChange={(v: any) => setSelectedSpecies(prev => prev ? ({ ...prev, groupe: v }) : null)}>
-                    <SelectTrigger className="mt-1">
+                    <SelectTrigger className="h-9 sm:h-10">
                       <SelectValue placeholder="Sélectionner un groupe" />
                     </SelectTrigger>
                     <SelectContent>
@@ -770,10 +943,10 @@ const EspecesFauniques: React.FC = () => {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="space-y-2">
-                  <Label className="font-medium">Statut de Protection</Label>
+                <div className="space-y-1.5">
+                  <Label className="text-xs sm:text-sm font-medium">Statut de Protection</Label>
                   <Select value={selectedSpecies.statut_protection} onValueChange={(v: any) => setSelectedSpecies(prev => prev ? ({ ...prev, statut_protection: v }) : null)}>
-                    <SelectTrigger className="mt-1">
+                    <SelectTrigger className="h-9 sm:h-10">
                       <SelectValue placeholder="Sélectionner un statut" />
                     </SelectTrigger>
                     <SelectContent>
@@ -783,8 +956,8 @@ const EspecesFauniques: React.FC = () => {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="space-y-2">
-                  <Label className="font-medium">Quota (optionnel)</Label>
+                <div className="space-y-1.5">
+                  <Label className="text-xs sm:text-sm font-medium">Quota (optionnel)</Label>
                   <Input
                     type="number"
                     min={0}
@@ -794,13 +967,13 @@ const EspecesFauniques: React.FC = () => {
                       setSelectedSpecies(prev => prev ? ({ ...prev, quota: val === '' ? null : Number(val) }) : null);
                     }}
                     placeholder="Laisser vide pour aucun quota"
-                    className="mt-1"
+                    className="h-9 sm:h-10"
                   />
                 </div>
-                <div className="space-y-2">
-                  <Label className="font-medium">CITES Annexe</Label>
+                <div className="space-y-1.5">
+                  <Label className="text-xs sm:text-sm font-medium">CITES Annexe</Label>
                   <Select value={selectedSpecies.cites_annexe || 'Non CITES'} onValueChange={(v: any) => setSelectedSpecies(prev => prev ? ({ ...prev, cites_annexe: v }) : null)}>
-                    <SelectTrigger className="mt-1">
+                    <SelectTrigger className="h-9 sm:h-10">
                       <SelectValue placeholder="Sélectionner une annexe CITES" />
                     </SelectTrigger>
                     <SelectContent>
@@ -811,25 +984,26 @@ const EspecesFauniques: React.FC = () => {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="space-y-2 md:col-span-2">
-                  <Label className="font-medium">Photo de l'Espèce</Label>
-                  <div className="flex items-center gap-4 mt-1">
+                <div className="space-y-2 sm:col-span-2">
+                  <Label className="text-xs sm:text-sm font-medium">Photo de l'Espèce</Label>
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 sm:p-3">
                     <Input
                       type="file"
                       accept="image/*"
+                      className="flex-1 bg-white text-xs sm:text-sm h-9 file:mr-2.5 file:text-xs"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
                         if (file) handlePhotoUpload(file, true);
                       }}
                     />
                     {(selectedSpecies.photo_data || selectedSpecies.photo_url) && (
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
                         <img
                           src={selectedSpecies.photo_data || selectedSpecies.photo_url}
                           alt="Aperçu"
-                          className="w-16 h-16 object-cover rounded-lg border"
+                          className="w-14 h-14 object-contain rounded-lg border bg-white p-0.5 shrink-0"
                         />
-                        <Button size="sm" variant="outline" onClick={() => setSelectedSpecies(prev => prev ? ({
+                        <Button size="sm" variant="outline" className="shrink-0 h-8 text-xs text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700" onClick={() => setSelectedSpecies(prev => prev ? ({
                           ...prev,
                           photo_data: undefined,
                           photo_mime: undefined,
@@ -842,8 +1016,8 @@ const EspecesFauniques: React.FC = () => {
                     )}
                   </div>
                 </div>
-                <div className="space-y-2">
-                  <div className="flex items-center space-x-2 mt-4">
+                <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="flex items-center space-x-2.5 rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2">
                     <Switch
                       checked={selectedSpecies.chassable}
                       onCheckedChange={(v) => setSelectedSpecies(prev => prev ? ({
@@ -852,11 +1026,9 @@ const EspecesFauniques: React.FC = () => {
                         taxable: v ? prev.taxable : false,
                       }) : null)}
                     />
-                    <Label className="font-normal">Chassable</Label>
+                    <Label className="text-xs sm:text-sm font-normal cursor-pointer">Chassable</Label>
                   </div>
-                </div>
-                <div className="space-y-2">
-                  <div className="flex items-center space-x-2 mt-4">
+                  <div className="flex items-center space-x-2.5 rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2">
                     <Switch
                       checked={!!selectedSpecies.taxable && !!selectedSpecies.chassable}
                       disabled={!selectedSpecies.chassable}
@@ -865,47 +1037,81 @@ const EspecesFauniques: React.FC = () => {
                         taxable: prev.chassable ? v : false,
                       }) : null)}
                     />
-                    <Label className="font-normal">Taxable (apparaîtra dans l'onglet Taxes d'Abattage)</Label>
+                    <Label className="text-xs sm:text-sm font-normal leading-tight cursor-pointer">Taxable (Taxes d'Abattage)</Label>
                   </div>
                 </div>
               </div>
             )}
-            <DialogFooter className="border-t pt-4">
-              <Button variant="outline" onClick={() => {
+            <DialogFooter className="border-t pt-3 flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <Button variant="outline" className="w-full sm:w-auto h-9 sm:h-10" onClick={() => {
                 setEditSpeciesOpen(false);
                 setSelectedSpecies(null);
               }}>
                 Annuler
               </Button>
-              <Button onClick={async () => {
-                if (!selectedSpecies?.nom || !selectedSpecies?.groupe) {
-                  toast({ title: 'Erreur', description: 'Nom et groupe sont requis', variant: 'destructive' });
-                  return;
-                }
-                const payload = {
-                  ...selectedSpecies,
-                  taxable: selectedSpecies.chassable ? !!selectedSpecies.taxable : false,
-                } as Partial<Species>;
-                const success = await updateSpecies(selectedSpecies.id, payload);
-                if (success) {
-                  setEditSpeciesOpen(false);
-                  setSelectedSpecies(null);
-                }
-              }} className="bg-black hover:bg-gray-800">
+              <Button
+                disabled={editPhotoLoading}
+                onClick={async () => {
+                  if (!selectedSpecies?.nom || !selectedSpecies?.groupe) {
+                    toast({ title: 'Erreur', description: 'Nom et groupe sont requis', variant: 'destructive' });
+                    return;
+                  }
+                  const payload = {
+                    ...selectedSpecies,
+                    taxable: selectedSpecies.chassable ? !!selectedSpecies.taxable : false,
+                  } as Partial<Species>;
+                  const success = await updateSpecies(selectedSpecies.id, payload);
+                  if (success) {
+                    setEditSpeciesOpen(false);
+                    setSelectedSpecies(null);
+                  }
+                }}
+                className="bg-black hover:bg-gray-800"
+              >
+                {editPhotoLoading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                 Sauvegarder
               </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
 
-        {/* Modal Prévisualisation Photo */}
-        <Dialog open={photoPreviewOpen} onOpenChange={setPhotoPreviewOpen}>
-          <DialogContent className="max-w-[95vw] sm:max-w-2xl">
-            <DialogHeader>
-              <DialogTitle className="text-base sm:text-lg">Aperçu de la Photo</DialogTitle>
+        {/* Modal Prévisualisation Photo (cadre net, esthétique et adapté au format de chaque photo) */}
+        <Dialog
+          open={photoPreviewOpen}
+          onOpenChange={(open) => {
+            setPhotoPreviewOpen(open);
+            if (!open) {
+              setPreviewLoading(false);
+              setPreviewSpecies(null);
+            }
+          }}
+        >
+          <DialogContent className="!w-fit max-w-[94vw] sm:max-w-[88vw] lg:max-w-4xl p-0 gap-0 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl">
+            <DialogHeader className="px-4 py-3 pr-11 border-b border-slate-100 bg-slate-50/90 text-left space-y-0.5">
+              <DialogTitle className="text-sm sm:text-base font-semibold text-slate-900 truncate max-w-[75vw] sm:max-w-md">
+                {previewSpecies?.nom || 'Aperçu de la Photo'}
+              </DialogTitle>
+              {previewSpecies?.nom_scientifique && (
+                <p className="text-xs italic text-slate-500 truncate max-w-[75vw] sm:max-w-md">
+                  {previewSpecies.nom_scientifique}
+                </p>
+              )}
             </DialogHeader>
-            <div className="flex justify-center p-2">
-              <img src={previewPhoto} alt="Photo de l'espèce" className="max-w-full max-h-[70vh] object-contain rounded-lg" />
+            <div className="p-2 sm:p-3 bg-slate-100/80 flex items-center justify-center">
+              {previewLoading && !previewPhoto ? (
+                <div className="min-w-[220px] min-h-[160px] flex flex-col items-center justify-center gap-2 text-xs text-slate-500 px-6 py-8">
+                  <Loader2 className="h-6 w-6 animate-spin text-emerald-700" />
+                  <span>Chargement de la photo...</span>
+                </div>
+              ) : (
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm flex items-center justify-center">
+                  <img
+                    src={previewPhoto}
+                    alt={previewSpecies?.nom ? `Photo de ${previewSpecies.nom}` : "Photo de l'espèce"}
+                    className="block w-auto h-auto max-w-[calc(94vw-1.5rem)] sm:max-w-[calc(88vw-2rem)] lg:max-w-[820px] max-h-[75dvh] object-contain select-none"
+                  />
+                </div>
+              )}
             </div>
           </DialogContent>
         </Dialog>

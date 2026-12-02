@@ -1,5 +1,7 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
+import { db } from '../db.js';
+import { syncUserDomainToAffectation } from '../lib/agentSyncUtils.js';
 import { storage } from '../storage.js';
 
 const upsertSchema = z.object({
@@ -25,6 +27,13 @@ export async function upsertAffectationByUserDomain(req: Request, res: Response)
         active: parsed.active,
         roleMetierId: parsed.roleMetierId ?? null,
       } as any);
+      await syncUserDomainToAffectation(db, {
+        userId,
+        domaineId: (found as any).domaineId ? Number((found as any).domaineId) : null,
+        domainName: domain,
+        active: parsed.active,
+        roleMetierId: parsed.roleMetierId ?? undefined,
+      }).catch((e) => console.warn('[affectationsAdmin] syncUserDomainToAffectation warning:', e));
       return res.json({ message: 'Affectation mise à jour', userDomain: updated });
     }
 
@@ -35,6 +44,13 @@ export async function upsertAffectationByUserDomain(req: Request, res: Response)
       role: null,
       roleMetierId: parsed.roleMetierId ?? null,
     } as any);
+    await syncUserDomainToAffectation(db, {
+      userId,
+      domaineId: (created as any)?.domaineId ? Number((created as any).domaineId) : null,
+      domainName: domain,
+      active: parsed.active,
+      roleMetierId: parsed.roleMetierId ?? undefined,
+    }).catch((e) => console.warn('[affectationsAdmin] syncUserDomainToAffectation warning:', e));
     return res.status(201).json({ message: 'Affectation créée', userDomain: created });
   } catch (e: any) {
     if (e?.name === 'ZodError') {
@@ -60,6 +76,12 @@ export async function setAffectationActiveByUserDomain(req: Request, res: Respon
     if (!found) return res.status(404).json({ message: 'Affectation non trouvée (user_domains)' });
 
     const updated = await storage.updateUserDomain(Number((found as any).id), { active } as any);
+    await syncUserDomainToAffectation(db, {
+      userId,
+      domaineId: (found as any).domaineId ? Number((found as any).domaineId) : null,
+      domainName: domain,
+      active,
+    }).catch((e) => console.warn('[affectationsAdmin] syncUserDomainToAffectation warning:', e));
     return res.json({ message: 'Statut mis à jour', userDomain: updated });
   } catch (e: any) {
     console.error('Erreur setAffectationActiveByUserDomain:', e);

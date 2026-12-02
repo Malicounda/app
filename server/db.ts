@@ -2,6 +2,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import * as schema from "../shared/schema.js";
 import { getDatabaseUrl, getConfigFilePath } from './config.js';
+import { resolveDbPoolConfig } from './lib/dbPoolConfig.js';
 
 console.log("🔌 Initialisation de la connexion PostgreSQL...");
 
@@ -18,17 +19,32 @@ try {
   );
 }
 
-// Créer la connexion avec gestion d'erreur améliorée
+// Résolution bornée de la taille du pool (défaut conservateur 10, surcharge contrôlée via DB_POOL_MAX [5..50])
+const poolCfg = resolveDbPoolConfig();
+
+// Créer la connexion avec gestion d'erreur améliorée (pool partagé unique pour toute l'application)
 const client = postgres(connectionString, { 
-  max: 10,
-  idle_timeout: 20,
-  connect_timeout: 10,
+  max: poolCfg.poolMax,
+  idle_timeout: poolCfg.idleTimeoutSec,
+  connect_timeout: poolCfg.connectTimeoutSec,
   onnotice: () => {}, // Ignorer les notices PostgreSQL
-  prepare: false, // Désactiver les prepared statements pour éviter les problèmes d'encodage
+  prepare: false, // Compatible PgBouncer mode transaction et encodages legacy
+  connection: poolCfg.startupTimeoutsEnabled
+    ? {
+        application_name: 'scodi-api',
+        statement_timeout: poolCfg.statementTimeoutMs,
+        idle_in_transaction_session_timeout: poolCfg.idleInTransactionTimeoutMs,
+      }
+    : {
+        application_name: 'scodi-api',
+      },
   transform: {
     undefined: null, // Convertir undefined en null
   },
 });
+
+// Export du client postgres.js partagé (évite la création de pools secondaires max:1 dans les routeurs)
+export const sqlClient = client;
 
 // Tester la connexion au démarrage
 (async () => {

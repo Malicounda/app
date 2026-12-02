@@ -1,10 +1,7 @@
 import { Router } from 'express';
+import { sql } from 'drizzle-orm';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
-import postgres from 'postgres';
-import { getDatabaseUrl } from '../config.js';
-
-const connectionString = getDatabaseUrl();
-const sql = postgres(connectionString, { max: 1 });
+import { db, pg } from '../db.js';
 
 const router = Router();
 
@@ -14,19 +11,7 @@ router.get('/', isAuthenticated, async (req, res) => {
     const activeOnly = String(req.query.activeOnly || 'false').toLowerCase() === 'true';
     const season = typeof req.query.season === 'string' ? req.query.season : undefined;
 
-    const categories = await sql<{
-      id: number;
-      key: string;
-      label_fr: string;
-      groupe: string;
-      genre: string;
-      sous_categorie: string | null;
-      default_validity_days: number | null;
-      max_renewals: number;
-      is_active: boolean;
-      display_order: number | null;
-      price: string | null;
-    }[]>`
+    const categories = (await db.execute(sql`
       SELECT 
         pc.id,
         pc.key,
@@ -50,9 +35,9 @@ router.get('/', isAuthenticated, async (req, res) => {
       FROM permit_categories pc
       ${activeOnly ? sql`WHERE pc.is_active = true` : sql``}
       ORDER BY pc.groupe, pc.genre, COALESCE(pc.display_order, 9999), pc.label_fr
-    `;
+    `)) as any[];
 
-    return res.json(categories.map(c => ({
+    return res.json((Array.isArray(categories) ? categories : []).map(c => ({
       id: c.id,
       key: c.key,
       labelFr: c.label_fr,
@@ -82,7 +67,7 @@ router.post('/', isAuthenticated, async (req, res) => {
       return res.status(400).json({ message: 'Champs requis: key, labelFr, groupe, genre' });
     }
 
-    const result = await sql`
+    const result = (await db.execute(sql`
       INSERT INTO permit_categories (
         key, label_fr, groupe, genre, sous_categorie, default_validity_days, max_renewals, is_active, display_order
       ) VALUES (
@@ -91,7 +76,7 @@ router.post('/', isAuthenticated, async (req, res) => {
       )
       ON CONFLICT (key) DO UPDATE SET key = EXCLUDED.key
       RETURNING id
-    `;
+    `)) as any[];
 
     const createdId = result[0]?.id;
 
@@ -137,7 +122,7 @@ router.put('/:id', isAuthenticated, async (req, res) => {
     }
 
     params.push(id);
-    await sql.unsafe(`UPDATE permit_categories SET ${sets.join(', ')} WHERE id = $${params.length}`, params);
+    await pg.query(`UPDATE permit_categories SET ${sets.join(', ')} WHERE id = $${params.length}`, params);
 
     return res.json({ message: 'Catégorie mise à jour' });
   } catch (err) {
@@ -155,30 +140,30 @@ router.delete('/:id', isAuthenticated, async (req, res) => {
     if (!Number.isFinite(id)) return res.status(400).json({ message: 'Paramètre id invalide' });
 
     // 1. Récupérer la clé de la catégorie
-    const catRows = await sql<{ key: string }[]>`SELECT key FROM permit_categories WHERE id = ${id} LIMIT 1`;
+    const catRows = (await db.execute(sql`SELECT key FROM permit_categories WHERE id = ${id} LIMIT 1`)) as any[];
     if (catRows.length === 0) {
       return res.status(404).json({ message: 'Catégorie non trouvée.' });
     }
     const categoryKey = catRows[0].key;
 
-    // 2. Vérifier s'il y a des permis délivrés
-    const permitsCheck = await sql`SELECT 1 FROM permits WHERE category_id = ${categoryKey} LIMIT 1`;
-
-    // 3. Vérifier s'il y a des demandes de permis
-    const requestsCheck = await sql`SELECT 1 FROM permit_requests WHERE requested_category = ${categoryKey} LIMIT 1`;
+    // 2. Vérifier s'il y a des permis délivrés ou des demandes liées (en parallèle)
+    const [permitsCheck, requestsCheck] = (await Promise.all([
+      db.execute(sql`SELECT 1 FROM permits WHERE category_id = ${categoryKey} LIMIT 1`),
+      db.execute(sql`SELECT 1 FROM permit_requests WHERE requested_category = ${categoryKey} LIMIT 1`),
+    ])) as any[][];
 
     const hasLinkedData = permitsCheck.length > 0 || requestsCheck.length > 0;
 
     if (hasLinkedData) {
       // Désactivation logique (Soft Delete)
-      await sql`UPDATE permit_categories SET is_active = false, updated_at = ${new Date()} WHERE id = ${id}`;
+      await db.execute(sql`UPDATE permit_categories SET is_active = false, updated_at = ${new Date()} WHERE id = ${id}`);
       return res.json({
         deleted: false,
         message: 'La catégorie a été désactivée car des demandes ou permis y sont liés.'
       });
     } else {
       // Suppression physique (Hard Delete - cascade sur les tarifs)
-      await sql`DELETE FROM permit_categories WHERE id = ${id}`;
+      await db.execute(sql`DELETE FROM permit_categories WHERE id = ${id}`);
       return res.json({
         deleted: true,
         message: 'La catégorie a été supprimée définitivement avec succès.'
@@ -195,7 +180,7 @@ router.delete('/:id', isAuthenticated, async (req, res) => {
 router.get('/prices', isAuthenticated, async (req, res) => {
   try {
     const season = typeof req.query.season === 'string' ? req.query.season : undefined;
-    const rows = await sql`
+    const rows = (await db.execute(sql`
       SELECT 
         pcp.id,
         pcp.category_id AS "categoryId",
@@ -207,7 +192,7 @@ router.get('/prices', isAuthenticated, async (req, res) => {
       FROM permit_category_prices pcp
       ${season ? sql`WHERE pcp.season_year = ${season}` : sql``}
       ORDER BY pcp.season_year DESC, pcp.updated_at DESC
-    `;
+    `)) as any[];
     return res.json(rows);
   } catch (err) {
     console.error('[GET /api/permit-category-prices] error:', err);
@@ -225,12 +210,12 @@ router.post('/prices', isAuthenticated, async (req, res) => {
       return res.status(400).json({ message: 'Champs requis: categoryId, seasonYear' });
     }
 
-    await sql`
+    await db.execute(sql`
       INSERT INTO permit_category_prices (category_id, season_year, tarif_xof, is_active)
       VALUES (${Number(categoryId)}, ${String(seasonYear)}, ${Number(tarifXof ?? 0)}, ${Boolean(isActive ?? true)})
       ON CONFLICT (category_id, season_year)
       DO UPDATE SET tarif_xof = EXCLUDED.tarif_xof, is_active = EXCLUDED.is_active, updated_at = NOW()
-    `;
+    `);
 
     return res.status(201).json({ message: 'Tarif enregistré' });
   } catch (err) {

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   AlertTriangle,
@@ -38,6 +38,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiRequest } from "@/lib/queryClient";
+import PartnerApiControlTab from "@/components/superadmin/PartnerApiControlTab";
+import DbSessionsHealthTab from "@/components/superadmin/DbSessionsHealthTab";
 
 interface OverviewResponse {
   windowHours: number;
@@ -246,6 +248,7 @@ function methodColorClass(method: string): string {
 }
 
 export default function ApiCenterPage() {
+  const queryClient = useQueryClient();
   const [windowHours, setWindowHours] = useState<string>("24");
   const [activeTab, setActiveTab] = useState<string>("overview");
   const [endpointSearch, setEndpointSearch] = useState<string>("");
@@ -370,6 +373,11 @@ export default function ApiCenterPage() {
     void syncQuery.refetch();
     void eventsQuery.refetch();
     void performanceQuery.refetch();
+    void queryClient.invalidateQueries({
+      predicate: (query) =>
+        typeof query.queryKey?.[0] === "string" &&
+        query.queryKey[0].startsWith("/api/v1/superadmin/api-center"),
+    });
   };
 
   const overview = overviewQuery.data;
@@ -487,10 +495,12 @@ export default function ApiCenterPage() {
           <TabsTrigger value="endpoints">Catalogue API</TabsTrigger>
           <TabsTrigger value="versions">Versions & Perf</TabsTrigger>
           <TabsTrigger value="auth">Auth & Domaines</TabsTrigger>
+          <TabsTrigger value="db-sessions">Sessions & Santé DB</TabsTrigger>
           <TabsTrigger value="idempotency">Idempotence</TabsTrigger>
           <TabsTrigger value="conflicts">Conflits 409</TabsTrigger>
           <TabsTrigger value="sync">Sync offline</TabsTrigger>
           <TabsTrigger value="events">Journal & OpenAPI</TabsTrigger>
+          <TabsTrigger value="partners">Partenaires & Clés API</TabsTrigger>
         </TabsList>
 
         {/* 1. Vue générale */}
@@ -1272,6 +1282,14 @@ export default function ApiCenterPage() {
               </Table>
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="partners" className="space-y-4">
+          <PartnerApiControlTab />
+        </TabsContent>
+
+        <TabsContent value="db-sessions" className="space-y-4">
+          <DbSessionsHealthTab />
         </TabsContent>
       </Tabs>
     </div>

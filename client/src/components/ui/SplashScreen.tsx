@@ -1,5 +1,11 @@
 import React from 'react';
 import { getAppLogo } from '@/utils/environment';
+import logoScodiInline from '@/assets/logo-scodi.png?inline';
+
+const RESOLVED_SPLASH_LOGO =
+  typeof logoScodiInline === 'string' && logoScodiInline.length > 0
+    ? logoScodiInline
+    : '/logo-scodi.png';
 
 interface SplashScreenProps {
   message?: string;
@@ -9,21 +15,25 @@ export function SplashScreen({ message = "Chargement..." }: SplashScreenProps) {
   return (
     <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-slate-50">
       <div className="flex flex-col items-center justify-center space-y-6 max-w-sm w-full px-6 text-center">
-        {/* Logo de l'application */}
+        {/* Logo de l'application (inlined pour affichage instantané sans latence réseau) */}
         <div className="relative flex items-center justify-center w-24 h-24">
           <div className="absolute inset-0 bg-green-500 rounded-full blur-xl opacity-20 animate-pulse"></div>
           <img
-            src="/logo-scodi.png"
+            src={RESOLVED_SPLASH_LOGO}
             alt="SCoDi Logo"
             width={96}
             height={96}
             loading="eager"
             decoding="sync"
+            fetchPriority="high"
             className="w-24 h-24 object-contain relative z-10 drop-shadow-sm"
             onError={(e) => {
               const img = e.currentTarget;
               if (!img.dataset.fallback) {
                 img.dataset.fallback = "1";
+                img.src = "/logo-scodi.png";
+              } else if (img.dataset.fallback === "1") {
+                img.dataset.fallback = "2";
                 img.src = getAppLogo();
               }
             }}

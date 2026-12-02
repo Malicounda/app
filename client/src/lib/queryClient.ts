@@ -70,7 +70,7 @@ async function throwIfResNotOk(res: Response, ctx?: { url?: string; method?: str
       if (res.status >= 500 || !text || isHtmlPayload(text)) {
         baseMessage = getHumanHttpErrorMessage(res.status);
       } else {
-        baseMessage = text.length > 220 ? getHumanHttpErrorMessage(res.status) : `${res.status}: ${text}`;
+        baseMessage = text.length > 220 ? getHumanHttpErrorMessage(res.status) : text;
       }
     } else if (isHtmlPayload(baseMessage)) {
       baseMessage = getHumanHttpErrorMessage(res.status);
@@ -107,8 +107,10 @@ async function throwIfResNotOk(res: Response, ctx?: { url?: string; method?: str
 
       const isAlertsDeleteTimeout = res.status === 403 && isAlertsEndpoint && ctx?.method === 'DELETE';
       const isVerifyPasswordEndpoint = typeof detail.url === 'string' && detail.url.includes('/api/auth/verify-password');
+      const isReplacedSession =
+        res.status === 401 && (body?.code === 'SESSION_REPLACED' || body?.code === 'SESSION_REVOKED');
 
-      if (!ctx?.silent && !isDuplicateAlert && !isStaleMessaging404 && !isIgnoredOfflineEndpoint && !isAlertsDeleteTimeout && !isVerifyPasswordEndpoint) {
+      if (!ctx?.silent && !isDuplicateAlert && !isStaleMessaging404 && !isIgnoredOfflineEndpoint && !isAlertsDeleteTimeout && !isVerifyPasswordEndpoint && !isReplacedSession) {
         window.dispatchEvent(new CustomEvent('apiRefusal', { detail }));
       }
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
@@ -118,7 +120,11 @@ async function throwIfResNotOk(res: Response, ctx?: { url?: string; method?: str
       // Émettre un événement global pour que AuthContext gère le logout proprement
       console.log("Session expirée - Déclenchement du logout propre...");
       try {
-        window.dispatchEvent(new CustomEvent('sessionExpired'));
+        window.dispatchEvent(
+          new CustomEvent('sessionExpired', {
+            detail: { code: body?.code, message: baseMessage },
+          })
+        );
       } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
     }
 
@@ -281,13 +287,24 @@ export function getQueryFn<T = any>(options: {
 
       if (res.status === 401) {
         console.log("Session expirée - 401 reçu");
+        let errBody: any = null;
+        try {
+          errBody = await res.clone().json();
+        } catch {
+          errBody = null;
+        }
         // Émettre l'événement de session expirée pour logout propre
         try {
-          window.dispatchEvent(new CustomEvent('sessionExpired'));
+          window.dispatchEvent(
+            new CustomEvent('sessionExpired', {
+              detail: { code: errBody?.code, message: errBody?.message },
+            })
+          );
         } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
         if (unauthorizedBehavior === "returnNull") return null as any;
-        const err: any = new Error("Unauthorized");
+        const err: any = new Error(errBody?.message || "Unauthorized");
         err.status = 401;
+        err.body = errBody;
         throw err;
       }
 

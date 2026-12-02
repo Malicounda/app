@@ -17,6 +17,8 @@ import { apiRequest } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { AlertTriangle, CalendarIcon, CheckCircle2, Edit, FileText, Info, Loader2, MapPin, Plus, Trash2, Upload, Search, Filter } from "lucide-react";
+import ShapefileImportPanel from "@/components/settings/ShapefileImportPanel";
+import LayerTableManagerPanel from "@/components/settings/LayerTableManagerPanel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FaDrawPolygon, FaGlobeEurope, FaLeaf, FaMapMarkedAlt, FaTree, FaPaw } from "react-icons/fa";
@@ -185,32 +187,6 @@ export default function Settings() {
 
   const [protectedZoneType, setProtectedZoneType] = useState<string>("");
 
-  // États pour la suppression de couches
-  const [deleteLayerTable, setDeleteLayerTable] = useState<string>("");
-  const [deleteLayerFilterType, setDeleteLayerFilterType] = useState<string>("all");
-  const [deleteLayerEntities, setDeleteLayerEntities] = useState<any[]>([]);
-  const [selectedDeleteEntities, setSelectedDeleteEntities] = useState<number[]>([]);
-  const [loadingDeleteEntities, setLoadingDeleteEntities] = useState<boolean>(false);
-  const [deletingEntities, setDeletingEntities] = useState<boolean>(false);
-  const [deleteEntitiesConfirmOpen, setDeleteEntitiesConfirmOpen] = useState<boolean>(false);
-
-  const filteredDeleteLayerEntities = useMemo(() => {
-    if ((deleteLayerTable !== 'protected_zones' && deleteLayerTable !== 'zones') || deleteLayerFilterType === 'all') {
-      return deleteLayerEntities;
-    }
-    return deleteLayerEntities.filter(e => e.type === deleteLayerFilterType);
-  }, [deleteLayerEntities, deleteLayerTable, deleteLayerFilterType]);
-
-  // Compteur cohérent des sélections sur la liste visible
-  const selectedDeleteCountInView = useMemo(() => {
-    try {
-      if (!Array.isArray(filteredDeleteLayerEntities) || !Array.isArray(selectedDeleteEntities)) return 0;
-      return filteredDeleteLayerEntities.reduce((acc, e) => acc + (selectedDeleteEntities.includes(e.id) ? 1 : 0), 0);
-    } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-      return selectedDeleteEntities.length;
-     }
-  }, [filteredDeleteLayerEntities, selectedDeleteEntities]);
-
   // États pour la gestion des types de zones protégées
   type ProtectedZoneTypeItem = {
     id?: number;
@@ -281,7 +257,7 @@ export default function Settings() {
   const [editingUnit, setEditingUnit] = useState<{ key: string; label: string }>({ key: '', label: '' });
   const [codesSubTab, setCodesSubTab] = useState<'items' | 'saisie'>('items');
   const [deleteZoneSubTab, setDeleteZoneSubTab] = useState<'supprimer-couches'>('supprimer-couches');
-  const [zonesConfigSubTab, setZonesConfigSubTab] = useState<'types-zones-protegees' | 'zones-chasse'>('types-zones-protegees');
+  const [zonesConfigSubTab, setZonesConfigSubTab] = useState<'zones-chasse' | 'types-zones-protegees'>('zones-chasse');
 
   // Configuration des unités par item (dialog)
   const [unitConfigOpen, setUnitConfigOpen] = useState<boolean>(false);
@@ -1049,178 +1025,6 @@ export default function Settings() {
     // Supprimer une zone (exemple)
   };
 
-  // Charger les entités d'une table pour suppression
-  const loadDeleteLayerEntities = useCallback(async (table: string) => {
-    if (!table) return;
-    setLoadingDeleteEntities(true);
-    try {
-      let endpoint = '';
-      switch (table) {
-        case 'regions':
-          endpoint = '/api/regions';
-          break;
-        case 'departements':
-          endpoint = '/api/departements';
-          break;
-        case 'communes':
-          endpoint = '/api/communes';
-          break;
-        case 'arrondissements':
-          endpoint = '/api/arrondissements';
-          break;
-        case 'eco_geographie_zones':
-          endpoint = '/api/eco-zones';
-          break;
-        case 'protected_zones':
-          endpoint = '/api/protected-zones';
-          break;
-        case 'zones':
-          endpoint = '/api/zones';
-          break;
-        default:
-          throw new Error('Table non supportée');
-      }
-
-      const resp = await apiRequest<any>('GET', endpoint);
-      if (!resp.ok) throw new Error(resp.error || 'Erreur chargement des entités');
-
-      // Extraire les features du GeoJSON
-      const data = resp.data;
-      let entities = [];
-
-      if (data?.features && Array.isArray(data.features)) {
-        // Format GeoJSON
-        entities = data.features.map((f: any, idx: number) => {
-          const rawId = (f.properties?.id ?? f.id ?? f.properties?.code ?? f.properties?.nom ?? f.properties?.name);
-          let idNum: number | undefined;
-          if (typeof rawId === 'number') {
-            idNum = rawId;
-          } else if (typeof rawId === 'string') {
-            const parsed = Number(rawId);
-            idNum = Number.isFinite(parsed) ? parsed : undefined;
-          }
-          const safeId = (idNum !== undefined && !Number.isNaN(idNum)) ? idNum : (idx + 1); // Fallback index to ensure uniqueness
-          return {
-            id: safeId,
-            name: f.properties?.nom || f.properties?.name || f.properties?.code || `ID: ${safeId}`,
-            type: f.properties?.type || f.properties?.zone_type || '',
-          };
-        });
-      } else if (Array.isArray(data)) {
-        // Format tableau direct
-        entities = data.map((item: any, idx: number) => {
-          const rawId = (item.id ?? item.code ?? item.nom ?? item.name);
-          let idNum: number | undefined;
-          if (typeof rawId === 'number') {
-            idNum = rawId;
-          } else if (typeof rawId === 'string') {
-            const parsed = Number(rawId);
-            idNum = Number.isFinite(parsed) ? parsed : undefined;
-          }
-          const safeId = (idNum !== undefined && !Number.isNaN(idNum)) ? idNum : (idx + 1);
-          return {
-            id: safeId,
-            name: item.nom || item.name || item.code || `ID: ${safeId}`,
-            type: item.type || item.zone_type || '',
-          };
-        });
-      }
-
-      setDeleteLayerEntities(entities);
-      setSelectedDeleteEntities([]);
-    } catch (e: any) {
-      console.error('[SETTINGS] load delete entities error:', e);
-      toast({
-        title: 'Erreur',
-        description: e?.message || 'Chargement des entités impossible',
-        variant: 'destructive'
-      });
-      setDeleteLayerEntities([]);
-    } finally {
-      setLoadingDeleteEntities(false);
-    }
-  }, [toast]);
-
-  // Supprimer les entités sélectionnées
-  const handleDeleteSelectedEntities = async () => {
-    if (selectedDeleteEntities.length === 0) {
-      toast({
-        title: 'Aucune sélection',
-        description: 'Veuillez sélectionner au moins une entité à supprimer',
-        variant: 'destructive'
-      });
-      return;
-    }
-
-    setDeletingEntities(true);
-    try {
-      let endpoint = '';
-      switch (deleteLayerTable) {
-        case 'regions':
-          endpoint = '/api/regions';
-          break;
-        case 'departements':
-          endpoint = '/api/departements';
-          break;
-        case 'communes':
-          endpoint = '/api/communes';
-          break;
-        case 'arrondissements':
-          endpoint = '/api/arrondissements';
-          break;
-        case 'eco_geographie_zones':
-          endpoint = '/api/eco-zones';
-          break;
-        case 'protected_zones':
-          endpoint = '/api/protected-zones';
-          break;
-        case 'zones':
-          endpoint = '/api/zones';
-          break;
-        default:
-          throw new Error('Table non supportée');
-      }
-
-      let successCount = 0;
-      let errorCount = 0;
-
-      for (const id of selectedDeleteEntities) {
-        try {
-          const resp = await apiRequest<any>('DELETE', `${endpoint}/${id}`);
-          if (resp.ok) {
-            successCount++;
-          } else {
-            errorCount++;
-          }
-        } catch (e) {
-          errorCount++;
-          console.error(`Erreur suppression entité ${id}:`, e);
-        }
-      }
-
-      if (successCount > 0) {
-        toast({
-          title: 'Succès',
-          description: `${successCount} entité(s) supprimée(s) avec succès${errorCount > 0 ? ` (${errorCount} erreur(s))` : ''}`
-        });
-
-        // Recharger la liste
-        await loadDeleteLayerEntities(deleteLayerTable);
-      } else {
-        throw new Error('Aucune entité n\'a pu être supprimée');
-      }
-    } catch (e: any) {
-      console.error('[SETTINGS] delete entities error:', e);
-      toast({
-        title: 'Erreur',
-        description: e?.message || 'Suppression impossible',
-        variant: 'destructive'
-      });
-    } finally {
-      setDeletingEntities(false);
-    }
-  };
-
   // Charger les types de zones protégées depuis l'API
   const loadProtectedZoneTypes = useCallback(async () => {
     try {
@@ -1513,6 +1317,24 @@ export default function Settings() {
   // Fonctions pour Paramètres Zones
   // -----------------------------
 
+  const invalidateZoneCaches = useCallback(() => {
+    try {
+      localStorage.removeItem('regionsZones.zoneTypes');
+      localStorage.removeItem('regionsZones.zoneStatuses');
+      localStorage.removeItem('regionsZones.zonesLiteCache');
+    } catch (e) {
+      if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
+    }
+  }, []);
+
+  const toZoneSlug = (label: string) =>
+    label
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+
   // Charger les types de zones
   const loadZoneTypes = useCallback(async () => {
     try {
@@ -1591,6 +1413,7 @@ export default function Settings() {
       const resp = await apiRequest<any>(method, url, typeData);
       if (!resp.ok) throw new Error(resp.error || 'Erreur sauvegarde type de zone');
 
+      invalidateZoneCaches();
       toast({ title: 'Succès', description: isEdit ? 'Type de zone mis à jour' : 'Type de zone créé' });
       try {
         await loadZoneTypes();
@@ -1608,16 +1431,14 @@ export default function Settings() {
   // Sauvegarder un statut de zone
   const saveZoneStatus = async (statusData: Partial<ZoneStatus>, isEdit = false) => {
     try {
-      console.log('[DEBUG] Saving zone status:', { statusData, isEdit });
       const method = isEdit ? 'PUT' : 'POST';
       const url = isEdit ? `/settings/zone-statuses/${statusData.id}` : '/settings/zone-statuses';
       const resp = await apiRequest<any>(method, url, statusData);
-      console.log('[DEBUG] Save zone status response:', resp);
       if (!resp.ok) throw new Error(resp.error || 'Erreur sauvegarde statut de zone');
 
+      invalidateZoneCaches();
       toast({ title: 'Succès', description: isEdit ? 'Statut de zone mis à jour' : 'Statut de zone créé' });
       try {
-        console.log('[DEBUG] Reloading zone statuses after save...');
         await loadZoneStatuses();
       } catch (reloadError) {
         console.warn('Erreur lors du rechargement des statuts de zones:', reloadError);
@@ -1656,9 +1477,10 @@ export default function Settings() {
         matched.map((f: any) => ({ id: Number(f?.properties?.id), name: String(f?.properties?.name || f?.properties?.nom || f?.properties?.code || `Zone ${f?.properties?.id}`) }))
       );
       setDeleteZoneTypeConfirmCascadeAck(false);
-      // Pré-sélectionner une cible différente si possible
-      const firstOther = zoneTypes.find(t => t.id !== id);
+      // Pré-sélectionner une cible différente si possible et privilégier la réaffectation
+      const firstOther = zoneTypes.find(t => t.id !== id && t.isActive) || zoneTypes.find(t => t.id !== id);
       setDeleteZoneTypeTargetId(firstOther ? firstOther.id : null);
+      setDeleteZoneTypeMode(firstOther ? 'reassign' : 'delete-zones');
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
       setDeleteZoneTypeUsageCount(0);
       setDeleteZoneTypeUsageIds([]);
@@ -1702,8 +1524,9 @@ export default function Settings() {
       }
       console.log('[DELETE TYPE] Suppression réussie');
 
+      invalidateZoneCaches();
       toast({
-        title: '✅ Succès',
+        title: 'Succès',
         description: `Le type de zone "${name}" a été supprimé avec succès.`
       });
 
@@ -1796,8 +1619,9 @@ export default function Settings() {
         throw new Error(errorMsg);
       }
 
+      invalidateZoneCaches();
       toast({
-        title: '✅ Succès',
+        title: 'Succès',
         description: `Le statut "${name}" a été supprimé avec succès.`
       });
 
@@ -2902,7 +2726,6 @@ export default function Settings() {
           </Button>
         </div>
 
-        {/* Filtrage régional: affiché uniquement dans l'onglet "Régions et Shp" pour éviter la redondance */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full min-w-0">
           <TabsList className="w-full flex flex-wrap h-auto justify-start gap-1 text-xs sm:text-sm">
             <TabsTrigger value="hunting-season" className="px-2 sm:px-3">Campagne Cynégétique</TabsTrigger>
@@ -4453,205 +4276,367 @@ export default function Settings() {
           </Dialog>
         </TabsContent>
 
-        {/* Onglet Types de Zones */}
+        {/* Onglet Types & Paramètres des Zones */}
         <TabsContent value="zones-config">
-          <Card className="min-w-0 overflow-hidden">
-            <CardHeader>
-              <div className="flex flex-col xl:flex-row items-start justify-between gap-4">
-                <div>
-                  <CardTitle>Types de Zones</CardTitle>
+          <Card className="min-w-0 overflow-hidden shadow-sm">
+            <CardHeader className="border-b bg-slate-50/70 pb-4">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <CardTitle className="text-xl flex items-center gap-2">
+                    <MapPin className="h-5 w-5 text-emerald-700 shrink-0" />
+                    Types & Paramètres des Zones
+                  </CardTitle>
                   <CardDescription>
-                    Gérez les types de zones protégées et les paramètres des zones de chasse.
+                    Configurez en priorité les catégories et statuts des zones de chasse (utilisés sur la carte et lors des imports), puis les types et la visibilité des zones protégées.
                   </CardDescription>
                 </div>
-                {/* Bouton de filtrage régional */}
-                <div className="flex items-center gap-3 bg-blue-50 border border-blue-200 rounded-lg px-4 py-3">
-                  <div className="flex flex-col">
-                    <Label htmlFor="regional-filter-toggle" className="text-sm font-semibold text-blue-900 cursor-pointer">
-                      Filtrage régional
-                    </Label>
-                    <span className="text-xs text-blue-700">
-                      {enableRegionalFilterProtectedZones
-                        ? 'Agents voient leur région uniquement'
-                        : 'Tous les agents voient toutes les zones'}
-                    </span>
-                  </div>
-                  <Switch
-                    id="regional-filter-toggle"
-                    checked={enableRegionalFilterProtectedZones}
-                    onCheckedChange={saveRegionalFilterSetting}
-                    disabled={loadingRegionalFilter}
-                    className="data-[state=checked]:bg-blue-600"
-                  />
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <Badge variant="outline" className="bg-white text-emerald-800 border-emerald-200 px-3 py-1 text-xs font-medium">
+                    Chasse : {(zoneTypes || []).filter(t => t.isActive).length} types · {(zoneStatuses || []).filter(s => s.isActive).length} statuts
+                  </Badge>
+                  <Badge variant="outline" className="bg-white text-slate-700 border-slate-200 px-3 py-1 text-xs font-medium">
+                    Protégées : {(protectedZoneTypes || []).filter(t => t.isActive).length} types
+                  </Badge>
                 </div>
               </div>
             </CardHeader>
-            <CardContent>
-              <Tabs value={zonesConfigSubTab} onValueChange={(v) => setZonesConfigSubTab(v as 'types-zones-protegees' | 'zones-chasse')}>
-                <TabsList className="grid w-full grid-cols-1 sm:grid-cols-2 h-auto mb-4">
-                  <TabsTrigger value="types-zones-protegees" className="flex items-center gap-2 whitespace-normal text-center">
-                    <FaDrawPolygon className="h-4 w-4 shrink-0" />
-                    Types de Zones Protégées
+            <CardContent className="pt-5">
+              <Tabs value={zonesConfigSubTab} onValueChange={(v) => setZonesConfigSubTab(v as 'zones-chasse' | 'types-zones-protegees')}>
+                <TabsList className="grid w-full grid-cols-1 sm:grid-cols-2 h-auto p-1 mb-6 bg-slate-100 rounded-xl gap-1">
+                  <TabsTrigger
+                    value="zones-chasse"
+                    className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg whitespace-normal text-center data-[state=active]:bg-white data-[state=active]:text-emerald-900 data-[state=active]:shadow-sm"
+                  >
+                    <FaPaw className="h-4 w-4 shrink-0 text-emerald-700" />
+                    <span className="font-medium">Zones de Chasse & d'Exploitation</span>
+                    <Badge variant="secondary" className="text-[10px] ml-1">Principal</Badge>
                   </TabsTrigger>
-                  <TabsTrigger value="zones-chasse" className="flex items-center gap-2 whitespace-normal text-center">
-                    <FaPaw className="h-4 w-4 shrink-0" />
-                    Paramètres des Zones de Chasse
+                  <TabsTrigger
+                    value="types-zones-protegees"
+                    className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg whitespace-normal text-center data-[state=active]:bg-white data-[state=active]:text-blue-900 data-[state=active]:shadow-sm"
+                  >
+                    <FaDrawPolygon className="h-4 w-4 shrink-0 text-blue-700" />
+                    <span className="font-medium">Zones Protégées & Visibilité</span>
                   </TabsTrigger>
                 </TabsList>
 
-                {/* Sous-onglet: Zones de Chasse */}
-                <TabsContent value="zones-chasse">
-              <div className="space-y-8">
+                {/* Sous-onglet 1 (Principal) : Zones de Chasse & d'Exploitation */}
+                <TabsContent value="zones-chasse" className="mt-0">
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
 
-                {/* Section Types de Zones */}
-                <div className="space-y-4">
-                  <div className="flex justify-between items-center border-b pb-3">
-                    <div className="flex items-center gap-2">
-                      <MapPin className="h-5 w-5 text-green-600" />
-                      <h3 className="text-lg font-semibold text-gray-800">Types de Zones</h3>
-                    </div>
-                    <Dialog open={newZoneTypeOpen} onOpenChange={setNewZoneTypeOpen}>
-                      <DialogTrigger asChild>
-                        <Button className="flex items-center gap-2">
-                          <Plus className="h-4 w-4" />
-                          Nouveau Type
-                        </Button>
-                      </DialogTrigger>
-                      <DialogContent>
-                        <DialogHeader>
-                          <DialogTitle>Créer un Nouveau Type de Zone</DialogTitle>
-                        </DialogHeader>
-                        <div className="space-y-4">
+                    {/* Colonne gauche (prioritaire) : Types de Zones de Chasse */}
+                    <Card className="xl:col-span-7 border border-emerald-200/80 shadow-none">
+                      <CardHeader className="pb-3 border-b bg-emerald-50/40">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           <div>
-                            <Label>Clé (identifiant technique) *</Label>
-                            <Input
-                              value={newZoneType.key || ''}
-                              onChange={(e) => setNewZoneType(prev => ({ ...prev, key: e.target.value }))}
-                              placeholder="zic, amodiee, parc_visite..."
-                            />
+                            <CardTitle className="text-base sm:text-lg flex items-center gap-2 text-emerald-950">
+                              <MapPin className="h-4 w-4 text-emerald-700 shrink-0" />
+                              Types de Zones de Chasse
+                            </CardTitle>
+                            <CardDescription className="text-xs mt-0.5">
+                              Définissent chaque catégorie (ZIC, Amodiée…) et la couleur appliquée aux polygones sur la carte.
+                            </CardDescription>
                           </div>
-                          <div>
-                            <Label>Libellé (affiché à l'utilisateur) *</Label>
-                            <Input
-                              value={newZoneType.label || ''}
-                              onChange={(e) => setNewZoneType(prev => ({ ...prev, label: e.target.value }))}
-                              placeholder="ZIC, Amodiée, Parc de visite..."
-                            />
-                          </div>
-                          <div>
-                            <Label>Couleur par défaut</Label>
-                            <div className="flex items-center gap-2">
-                              <Input
-                                type="color"
-                                value={newZoneType.color || '#0ea5e9'}
-                                onChange={(e) => setNewZoneType(prev => ({ ...prev, color: e.target.value }))}
-                                className="w-16 h-10"
-                              />
-                              <div className="flex-1 h-10 rounded border" style={{ backgroundColor: newZoneType.color || '#0ea5e9' }} />
-                            </div>
-                          </div>
-                          <div className="flex items-center space-x-2">
-                            <Switch
-                              checked={newZoneType.isActive}
-                              onCheckedChange={(v) => setNewZoneType(prev => ({ ...prev, isActive: v }))}
-                            />
-                            <Label>Actif</Label>
-                          </div>
-                        </div>
-                        <DialogFooter>
-                          <Button variant="outline" onClick={() => {
-                            setNewZoneTypeOpen(false);
-                            setNewZoneType({ key: '', label: '', color: '#0ea5e9', isActive: true });
-                          }}>
-                            Annuler
-                          </Button>
-                          <Button onClick={async () => {
-                            if (!newZoneType.key || !newZoneType.label) {
-                              toast({ title: 'Erreur', description: 'Clé et libellé sont requis', variant: 'destructive' });
-                              return;
-                            }
-                            const success = await saveZoneType(newZoneType);
-                            if (success) {
-                              setNewZoneTypeOpen(false);
-                              setNewZoneType({ key: '', label: '', color: '#0ea5e9', isActive: true });
-                            }
-                          }}>
-                            Créer
-                          </Button>
-                        </DialogFooter>
-                      </DialogContent>
-                    </Dialog>
-                  </div>
-
-                  {loadingZoneConfig ? (
-                    <div className="text-center py-4">
-                      <Loader2 className="h-6 w-6 animate-spin mx-auto" />
-                      <p className="text-sm text-gray-500 mt-2">Chargement des types de zones...</p>
-                    </div>
-                  ) : (
-                    <div className="border border-green-200 rounded-lg overflow-hidden bg-white">
-                      <div className="divide-y">
-                        {(zoneTypes || []).map((type) => (
-                          <div
-                            key={type.id}
-                            className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4"
-                          >
-                            <div className="flex items-start gap-3 sm:flex-1">
-                              <div
-                                className="mt-1 h-3.5 w-3.5 rounded-full border border-white shadow"
-                                style={{ backgroundColor: type.color }}
-                              />
-                              <div className="space-y-1 text-sm text-gray-700">
-                                <div className="flex items-center gap-2">
-                                  <span className="font-semibold text-gray-900">{type.label}</span>
-                                  <Badge variant={type.isActive ? "default" : "secondary"} className="text-xs">
-                                    {type.isActive ? "Actif" : "Inactif"}
-                                  </Badge>
+                          <Dialog open={newZoneTypeOpen} onOpenChange={setNewZoneTypeOpen}>
+                            <DialogTrigger asChild>
+                              <Button size="sm" className="flex items-center gap-1.5 shrink-0 bg-emerald-800 hover:bg-emerald-900 text-white">
+                                <Plus className="h-4 w-4" />
+                                Nouveau Type
+                              </Button>
+                            </DialogTrigger>
+                            <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md">
+                              <DialogHeader>
+                                <DialogTitle>Créer un Type de Zone de Chasse</DialogTitle>
+                              </DialogHeader>
+                              <div className="space-y-4">
+                                <div>
+                                  <Label>Libellé (affiché à l'utilisateur) *</Label>
+                                  <Input
+                                    value={newZoneType.label || ''}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setNewZoneType(prev => {
+                                        const prevAuto = toZoneSlug(prev.label || '');
+                                        const shouldSyncKey = !prev.key || prev.key === prevAuto;
+                                        return { ...prev, label: val, key: shouldSyncKey ? toZoneSlug(val) : prev.key };
+                                      });
+                                    }}
+                                    placeholder="ZIC, Amodiée, Parc de visite..."
+                                  />
                                 </div>
-                                <div className="flex flex-wrap items-center gap-3 text-xs text-gray-600">
-                                  <span className="flex items-center gap-1">
-                                    <span className="font-medium text-gray-700">Clé:</span>
-                                    <code className="rounded bg-gray-100 px-2 py-0.5">{type.key}</code>
-                                  </span>
-                                  <span className="flex items-center gap-1">
-                                    <span className="font-medium text-gray-700">Couleur:</span>
-                                    <span className="font-mono">{type.color}</span>
-                                  </span>
+                                <div>
+                                  <Label>Clé (identifiant technique) *</Label>
+                                  <Input
+                                    value={newZoneType.key || ''}
+                                    onChange={(e) => setNewZoneType(prev => ({ ...prev, key: e.target.value }))}
+                                    placeholder="zic, amodiee, parc_visite..."
+                                  />
+                                </div>
+                                <div>
+                                  <Label>Couleur sur la carte</Label>
+                                  <div className="flex items-center gap-2 mt-1">
+                                    <Input
+                                      type="color"
+                                      value={newZoneType.color || '#0ea5e9'}
+                                      onChange={(e) => setNewZoneType(prev => ({ ...prev, color: e.target.value }))}
+                                      className="w-16 h-10 p-1 cursor-pointer"
+                                    />
+                                    <div className="flex-1 h-10 rounded border flex items-center px-3 text-xs font-mono text-white shadow-inner" style={{ backgroundColor: newZoneType.color || '#0ea5e9' }}>
+                                      {newZoneType.color || '#0ea5e9'}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="flex items-center space-x-2">
+                                  <Switch
+                                    checked={newZoneType.isActive}
+                                    onCheckedChange={(v) => setNewZoneType(prev => ({ ...prev, isActive: v }))}
+                                  />
+                                  <Label>Actif immédiatement</Label>
                                 </div>
                               </div>
-                            </div>
-                            <div className="flex items-center gap-2 sm:justify-end">
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  setSelectedZoneType(type);
-                                  setEditZoneTypeOpen(true);
-                                }}
-                                className="flex items-center gap-1"
-                              >
-                                <Edit className="h-3 w-3" />
-                                <span className="text-xs">Éditer</span>
-                              </Button>
-                              <Button
-                                variant="destructive"
-                                size="sm"
-                                onClick={() => deleteZoneType(type.id, type.label)}
-                                className="flex items-center gap-1"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                                <span className="text-xs">Suppr.</span>
-                              </Button>
-                            </div>
+                              <DialogFooter>
+                                <Button variant="outline" onClick={() => {
+                                  setNewZoneTypeOpen(false);
+                                  setNewZoneType({ key: '', label: '', color: '#0ea5e9', isActive: true });
+                                }}>
+                                  Annuler
+                                </Button>
+                                <Button onClick={async () => {
+                                  if (!newZoneType.key || !newZoneType.label) {
+                                    toast({ title: 'Erreur', description: 'Clé et libellé sont requis', variant: 'destructive' });
+                                    return;
+                                  }
+                                  const success = await saveZoneType(newZoneType);
+                                  if (success) {
+                                    setNewZoneTypeOpen(false);
+                                    setNewZoneType({ key: '', label: '', color: '#0ea5e9', isActive: true });
+                                  }
+                                }}>
+                                  Créer
+                                </Button>
+                              </DialogFooter>
+                            </DialogContent>
+                          </Dialog>
+                        </div>
+                      </CardHeader>
+                      <CardContent className="p-0">
+                        {loadingZoneConfig ? (
+                          <div className="text-center py-8">
+                            <Loader2 className="h-6 w-6 animate-spin mx-auto text-emerald-700" />
+                            <p className="text-sm text-gray-500 mt-2">Chargement des types de zones...</p>
                           </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                        ) : (zoneTypes || []).length === 0 ? (
+                          <div className="py-8 text-center text-sm text-gray-500">Aucun type configuré.</div>
+                        ) : (
+                          <div className="divide-y">
+                            {(zoneTypes || []).map((type) => (
+                              <div
+                                key={type.id}
+                                className={`flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between transition-colors ${type.isActive ? 'bg-white hover:bg-emerald-50/30' : 'bg-slate-50/70 opacity-75'}`}
+                              >
+                                <div className="flex items-start gap-3 min-w-0">
+                                  <span
+                                    className="mt-1 h-4 w-4 rounded-full border border-slate-200 shadow-sm shrink-0"
+                                    style={{ backgroundColor: type.color }}
+                                    title={`Couleur : ${type.color}`}
+                                  />
+                                  <div className="space-y-1 min-w-0">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="font-semibold text-sm text-gray-900">{type.label}</span>
+                                      <Badge variant={type.isActive ? "default" : "secondary"} className="text-[11px]">
+                                        {type.isActive ? "Actif" : "Inactif"}
+                                      </Badge>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-3 text-xs text-gray-600">
+                                      <span className="flex items-center gap-1">
+                                        <span className="font-medium text-gray-700">Clé :</span>
+                                        <code className="rounded bg-gray-100 px-1.5 py-0.5">{type.key}</code>
+                                      </span>
+                                      <span className="font-mono text-gray-500">{type.color}</span>
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 sm:justify-end shrink-0">
+                                  <div className="flex items-center gap-1.5 mr-1" title="Activer ou désactiver ce type">
+                                    <Switch
+                                      checked={type.isActive}
+                                      onCheckedChange={(v) => saveZoneType({ ...type, isActive: v }, true)}
+                                      aria-label={`Activer ${type.label}`}
+                                    />
+                                  </div>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => {
+                                      setSelectedZoneType(type);
+                                      setEditZoneTypeOpen(true);
+                                    }}
+                                    className="h-8 px-2.5 flex items-center gap-1"
+                                  >
+                                    <Edit className="h-3.5 w-3.5" />
+                                    <span className="text-xs">Éditer</span>
+                                  </Button>
+                                  <Button
+                                    variant="destructive"
+                                    size="sm"
+                                    onClick={() => deleteZoneType(type.id, type.label)}
+                                    className="h-8 px-2.5 flex items-center gap-1"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    <span className="text-xs">Suppr.</span>
+                                  </Button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+
+                    {/* Colonne droite : Statuts des Zones de Chasse */}
+                    <Card className="xl:col-span-5 border border-slate-200 shadow-none">
+                      <CardHeader className="pb-3 border-b bg-slate-50/70">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div>
+                            <CardTitle className="text-base sm:text-lg text-slate-900">Statuts des Zones</CardTitle>
+                            <CardDescription className="text-xs mt-0.5">
+                              Contrôlent la disponibilité des zones (Actif, Inactif, Suspendu…) sur la carte et les fiches.
+                            </CardDescription>
+                          </div>
+                          <Dialog open={newZoneStatusOpen} onOpenChange={setNewZoneStatusOpen}>
+                            <DialogTrigger asChild>
+                              <Button size="sm" variant="outline" className="flex items-center gap-1.5 shrink-0 border-slate-300">
+                                <Plus className="h-4 w-4" />
+                                Nouveau Statut
+                              </Button>
+                            </DialogTrigger>
+                            <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md">
+                              <DialogHeader>
+                                <DialogTitle>Créer un Statut de Zone</DialogTitle>
+                              </DialogHeader>
+                              <div className="space-y-4">
+                                <div>
+                                  <Label>Libellé (affiché à l'utilisateur) *</Label>
+                                  <Input
+                                    value={newZoneStatus.label || ''}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setNewZoneStatus(prev => {
+                                        const prevAuto = toZoneSlug(prev.label || '');
+                                        const shouldSyncKey = !prev.key || prev.key === prevAuto;
+                                        return { ...prev, label: val, key: shouldSyncKey ? toZoneSlug(val) : prev.key };
+                                      });
+                                    }}
+                                    placeholder="Actif, Inactif, Suspendu..."
+                                  />
+                                </div>
+                                <div>
+                                  <Label>Clé (identifiant technique) *</Label>
+                                  <Input
+                                    value={newZoneStatus.key || ''}
+                                    onChange={(e) => setNewZoneStatus(prev => ({ ...prev, key: e.target.value }))}
+                                    placeholder="active, inactive, suspended..."
+                                  />
+                                </div>
+                                <div className="flex items-center space-x-2">
+                                  <Switch
+                                    checked={newZoneStatus.isActive}
+                                    onCheckedChange={(v) => setNewZoneStatus(prev => ({ ...prev, isActive: v }))}
+                                  />
+                                  <Label>Actif immédiatement</Label>
+                                </div>
+                              </div>
+                              <DialogFooter>
+                                <Button variant="outline" onClick={() => {
+                                  setNewZoneStatusOpen(false);
+                                  setNewZoneStatus({ key: '', label: '', isActive: true });
+                                }}>
+                                  Annuler
+                                </Button>
+                                <Button onClick={async () => {
+                                  if (!newZoneStatus.key || !newZoneStatus.label) {
+                                    toast({ title: 'Erreur', description: 'Clé et libellé sont requis', variant: 'destructive' });
+                                    return;
+                                  }
+                                  const success = await saveZoneStatus(newZoneStatus);
+                                  if (success) {
+                                    setNewZoneStatusOpen(false);
+                                    setNewZoneStatus({ key: '', label: '', isActive: true });
+                                  }
+                                }}>
+                                  Créer
+                                </Button>
+                              </DialogFooter>
+                            </DialogContent>
+                          </Dialog>
+                        </div>
+                      </CardHeader>
+                      <CardContent className="p-0">
+                        {loadingZoneConfig ? (
+                          <div className="text-center py-8">
+                            <Loader2 className="h-6 w-6 animate-spin mx-auto text-slate-600" />
+                            <p className="text-sm text-gray-500 mt-2">Chargement des statuts...</p>
+                          </div>
+                        ) : (zoneStatuses || []).length === 0 ? (
+                          <div className="py-8 text-center text-sm text-gray-500">Aucun statut configuré.</div>
+                        ) : (
+                          <div className="divide-y">
+                            {(zoneStatuses || []).map((status) => (
+                              <div
+                                key={status.id}
+                                className={`flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between transition-colors ${status.isActive ? 'bg-white hover:bg-slate-50/70' : 'bg-slate-50/70 opacity-75'}`}
+                              >
+                                <div className="space-y-1 min-w-0">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-semibold text-sm text-gray-900">{status.label}</span>
+                                    <Badge variant={status.isActive ? "default" : "secondary"} className="text-[11px]">
+                                      {status.isActive ? "Actif" : "Inactif"}
+                                    </Badge>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 text-xs text-gray-600">
+                                    <span className="font-medium text-gray-700">Clé :</span>
+                                    <code className="rounded bg-gray-100 px-1.5 py-0.5">{status.key}</code>
+                                  </div>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 sm:justify-end shrink-0">
+                                  <Switch
+                                    checked={status.isActive}
+                                    onCheckedChange={(v) => saveZoneStatus({ ...status, isActive: v }, true)}
+                                    aria-label={`Activer ${status.label}`}
+                                  />
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => {
+                                      setSelectedZoneStatus(status);
+                                      setEditZoneStatusOpen(true);
+                                    }}
+                                    className="h-8 px-2.5 flex items-center gap-1"
+                                  >
+                                    <Edit className="h-3.5 w-3.5" />
+                                    <span className="text-xs">Éditer</span>
+                                  </Button>
+                                  <Button
+                                    variant="destructive"
+                                    size="sm"
+                                    onClick={() => deleteZoneStatus(status.id, status.label)}
+                                    className="h-8 px-2.5 flex items-center gap-1"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    <span className="text-xs">Suppr.</span>
+                                  </Button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+                  </div>
 
                   {/* Modal d'édition des types de zones */}
                   <Dialog open={editZoneTypeOpen} onOpenChange={setEditZoneTypeOpen}>
-                    <DialogContent>
+                    <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md">
                       <DialogHeader>
                         <DialogTitle>Modifier le Type de Zone</DialogTitle>
                       </DialogHeader>
@@ -4672,15 +4657,17 @@ export default function Settings() {
                             />
                           </div>
                           <div>
-                            <Label>Couleur par défaut</Label>
-                            <div className="flex items-center gap-2">
+                            <Label>Couleur sur la carte</Label>
+                            <div className="flex items-center gap-2 mt-1">
                               <Input
                                 type="color"
                                 value={selectedZoneType.color}
                                 onChange={(e) => setSelectedZoneType(prev => prev ? ({ ...prev, color: e.target.value }) : null)}
-                                className="w-16 h-10"
+                                className="w-16 h-10 p-1 cursor-pointer"
                               />
-                              <div className="flex-1 h-10 rounded border" style={{ backgroundColor: selectedZoneType.color }} />
+                              <div className="flex-1 h-10 rounded border flex items-center px-3 text-xs font-mono text-white shadow-inner" style={{ backgroundColor: selectedZoneType.color }}>
+                                {selectedZoneType.color}
+                              </div>
                             </div>
                           </div>
                           <div className="flex items-center space-x-2">
@@ -4713,132 +4700,10 @@ export default function Settings() {
                       </DialogFooter>
                     </DialogContent>
                   </Dialog>
-                </div>
-
-                {/* Section Statuts de Zones */}
-                <div className="space-y-4">
-                  <div className="flex justify-between items-center border-b pb-3">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-lg font-semibold text-gray-800">Statuts de Zones</h3>
-                    </div>
-                    <Dialog open={newZoneStatusOpen} onOpenChange={setNewZoneStatusOpen}>
-                      <DialogTrigger asChild>
-                        <Button className="flex items-center gap-2">
-                          <Plus className="h-4 w-4" />
-                          Nouveau Statut
-                        </Button>
-                      </DialogTrigger>
-                      <DialogContent>
-                        <DialogHeader>
-                          <DialogTitle>Créer un Nouveau Statut de Zone</DialogTitle>
-                        </DialogHeader>
-                        <div className="space-y-4">
-                          <div>
-                            <Label>Clé (identifiant technique) *</Label>
-                            <Input
-                              value={newZoneStatus.key || ''}
-                              onChange={(e) => setNewZoneStatus(prev => ({ ...prev, key: e.target.value }))}
-                              placeholder="active, inactive, suspended..."
-                            />
-                          </div>
-                          <div>
-                            <Label>Libellé (affiché à l'utilisateur) *</Label>
-                            <Input
-                              value={newZoneStatus.label || ''}
-                              onChange={(e) => setNewZoneStatus(prev => ({ ...prev, label: e.target.value }))}
-                              placeholder="Actif, Inactif, Suspendu..."
-                            />
-                          </div>
-                          <div className="flex items-center space-x-2">
-                            <Switch
-                              checked={newZoneStatus.isActive}
-                              onCheckedChange={(v) => setNewZoneStatus(prev => ({ ...prev, isActive: v }))}
-                            />
-                            <Label>Actif</Label>
-                          </div>
-                        </div>
-                        <DialogFooter>
-                          <Button variant="outline" onClick={() => {
-                            setNewZoneStatusOpen(false);
-                            setNewZoneStatus({ key: '', label: '', isActive: true });
-                          }}>
-                            Annuler
-                          </Button>
-                          <Button onClick={async () => {
-                            if (!newZoneStatus.key || !newZoneStatus.label) {
-                              toast({ title: 'Erreur', description: 'Clé et libellé sont requis', variant: 'destructive' });
-                              return;
-                            }
-                            const success = await saveZoneStatus(newZoneStatus);
-                            if (success) {
-                              setNewZoneStatusOpen(false);
-                              setNewZoneStatus({ key: '', label: '', isActive: true });
-                            }
-                          }}>
-                            Créer
-                          </Button>
-                        </DialogFooter>
-                      </DialogContent>
-                    </Dialog>
-                  </div>
-
-                  {loadingZoneConfig ? (
-                    <div className="text-center py-4">
-                      <Loader2 className="h-6 w-6 animate-spin mx-auto" />
-                      <p className="text-sm text-gray-500 mt-2">Chargement des statuts de zones...</p>
-                    </div>
-                  ) : (
-                    <div className="border border-green-200 rounded-lg overflow-hidden bg-white">
-                      <div className="divide-y">
-                        {(zoneStatuses || []).map((status) => (
-                          <div
-                            key={status.id}
-                            className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4"
-                          >
-                            <div className="space-y-1 text-sm text-gray-700 sm:flex-1">
-                              <div className="flex items-center gap-2">
-                                <span className="font-semibold text-gray-900">{status.label}</span>
-                                <Badge variant={status.isActive ? "default" : "secondary"} className="text-xs">
-                                  {status.isActive ? "Actif" : "Inactif"}
-                                </Badge>
-                              </div>
-                              <div className="flex items-center gap-2 text-xs text-gray-600">
-                                <span className="font-medium text-gray-700">Clé:</span>
-                                <code className="rounded bg-gray-100 px-2 py-0.5">{status.key}</code>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-2 sm:justify-end">
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  setSelectedZoneStatus(status);
-                                  setEditZoneStatusOpen(true);
-                                }}
-                                className="flex items-center gap-1"
-                              >
-                                <Edit className="h-3 w-3" />
-                                <span className="text-xs">Éditer</span>
-                              </Button>
-                              <Button
-                                variant="destructive"
-                                size="sm"
-                                onClick={() => deleteZoneStatus(status.id, status.label)}
-                                className="flex items-center gap-1"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                                <span className="text-xs">Suppr.</span>
-                              </Button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
 
                   {/* Modal d'édition des statuts de zones */}
                   <Dialog open={editZoneStatusOpen} onOpenChange={setEditZoneStatusOpen}>
-                    <DialogContent>
+                    <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md">
                       <DialogHeader>
                         <DialogTitle>Modifier le Statut de Zone</DialogTitle>
                       </DialogHeader>
@@ -4889,9 +4754,9 @@ export default function Settings() {
                     </DialogContent>
                   </Dialog>
 
-                  {/* Modal de confirmation de suppression de type de zone */}
+                  {/* Modal de confirmation de suppression / réaffectation de type de zone */}
                   <Dialog open={deleteZoneTypeConfirm.open} onOpenChange={(open) => !open && setDeleteZoneTypeConfirm({ open: false, id: null, name: '' })}>
-                    <DialogContent>
+                    <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-lg">
                       <DialogHeader>
                         <DialogTitle className="flex items-center gap-2 text-red-600">
                           <Trash2 className="h-5 w-5" />
@@ -4899,28 +4764,58 @@ export default function Settings() {
                         </DialogTitle>
                       </DialogHeader>
                       <div className="space-y-3 pt-2">
-                        <p className="text-base text-gray-700">
+                        <p className="text-sm sm:text-base text-gray-700">
                           Êtes-vous sûr de vouloir supprimer le type de zone <strong>"{deleteZoneTypeConfirm.name}"</strong> ?
                         </p>
-                        <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 space-y-2">
-                          <p className="text-sm text-amber-800 font-semibold flex items-center gap-2">
-                            <Info className="h-4 w-4" />
-                            Attention : Cette action est irréversible
-                          </p>
-                          <p className="text-sm text-amber-700">
-                            Si ce type est utilisé par des zones existantes, la suppression sera refusée par le système.
-                          </p>
-                        </div>
-                        {deleteZoneTypeUsageCount > 0 && (
-                          <div className="mt-2 space-y-3">
-                            <div className="text-sm text-gray-700">
-                              Ce type est actuellement utilisé par <strong>{deleteZoneTypeUsageCount}</strong> zone(s).
+                        {deleteZoneTypeUsageCount > 0 ? (
+                          <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-3.5">
+                            <div className="text-sm text-amber-900 font-semibold flex items-center gap-2">
+                              <AlertTriangle className="h-4 w-4 shrink-0" />
+                              Ce type est utilisé par {deleteZoneTypeUsageCount} zone(s) existante(s)
                             </div>
-                            {deleteZoneTypeMode === 'delete-zones' && (
-                              <div className="space-y-2">
-                                <Label>Zones qui seront supprimées</Label>
-                                <div className="max-h-40 overflow-auto border rounded">
-                                  <ul className="text-sm divide-y">
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={deleteZoneTypeMode === 'reassign' ? 'default' : 'outline'}
+                                disabled={!zoneTypes.some(t => t.id !== deleteZoneTypeConfirm.id)}
+                                onClick={() => setDeleteZoneTypeMode('reassign')}
+                                className="flex-1"
+                              >
+                                Réaffecter les zones
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={deleteZoneTypeMode === 'delete-zones' ? 'destructive' : 'outline'}
+                                onClick={() => setDeleteZoneTypeMode('delete-zones')}
+                                className="flex-1"
+                              >
+                                Supprimer aussi les zones
+                              </Button>
+                            </div>
+                            {deleteZoneTypeMode === 'reassign' ? (
+                              <div className="space-y-1.5 pt-1">
+                                <Label className="text-xs text-amber-900">Nouveau type pour ces {deleteZoneTypeUsageCount} zone(s)</Label>
+                                <Select
+                                  value={deleteZoneTypeTargetId ? String(deleteZoneTypeTargetId) : ''}
+                                  onValueChange={(v) => setDeleteZoneTypeTargetId(Number(v))}
+                                >
+                                  <SelectTrigger className="bg-white">
+                                    <SelectValue placeholder="Sélectionner un type cible" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {zoneTypes.filter(t => t.id !== deleteZoneTypeConfirm.id).map(t => (
+                                      <SelectItem key={t.id} value={String(t.id)}>{t.label}</SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            ) : (
+                              <div className="space-y-2 pt-1">
+                                <Label className="text-xs text-amber-900">Zones qui seront supprimées</Label>
+                                <div className="max-h-36 overflow-auto border rounded bg-white">
+                                  <ul className="text-xs sm:text-sm divide-y">
                                     {(deleteZoneTypeUsageItems || []).map(z => (
                                       <li key={z.id} className="px-3 py-2 flex items-center justify-between">
                                         <span>{z.name}</span>
@@ -4931,10 +4826,14 @@ export default function Settings() {
                                 </div>
                                 <div className="flex items-center gap-2 pt-1">
                                   <input id="ack-cascade" type="checkbox" className="h-4 w-4" checked={deleteZoneTypeConfirmCascadeAck} onChange={(e) => setDeleteZoneTypeConfirmCascadeAck(e.target.checked)} />
-                                  <label htmlFor="ack-cascade" className="text-sm text-gray-700">Je comprends que toutes les zones listées ci-dessus seront définitivement supprimées.</label>
+                                  <label htmlFor="ack-cascade" className="text-xs sm:text-sm text-gray-700">Je confirme la suppression définitive de ces zones.</label>
                                 </div>
                               </div>
                             )}
+                          </div>
+                        ) : (
+                          <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs sm:text-sm text-slate-600">
+                            Aucune zone existante n'utilise ce type. Il sera désactivé de la liste des choix.
                           </div>
                         )}
                       </div>
@@ -4948,11 +4847,14 @@ export default function Settings() {
                         <Button
                           variant="destructive"
                           onClick={confirmDeleteZoneType}
-                          disabled={deleteZoneTypeUsageCount > 0 && deleteZoneTypeMode === 'delete-zones' && !deleteZoneTypeConfirmCascadeAck}
+                          disabled={
+                            (deleteZoneTypeUsageCount > 0 && deleteZoneTypeMode === 'delete-zones' && !deleteZoneTypeConfirmCascadeAck) ||
+                            (deleteZoneTypeUsageCount > 0 && deleteZoneTypeMode === 'reassign' && !deleteZoneTypeTargetId)
+                          }
                           className="flex items-center gap-2"
                         >
                           <Trash2 className="h-4 w-4" />
-                          Supprimer définitivement
+                          {deleteZoneTypeUsageCount > 0 && deleteZoneTypeMode === 'reassign' ? 'Réaffecter et désactiver' : 'Supprimer définitivement'}
                         </Button>
                       </DialogFooter>
                     </DialogContent>
@@ -4960,7 +4862,7 @@ export default function Settings() {
 
                   {/* Modal de confirmation de suppression de statut de zone */}
                   <Dialog open={deleteZoneStatusConfirm.open} onOpenChange={(open) => !open && setDeleteZoneStatusConfirm({ open: false, id: null, name: '' })}>
-                    <DialogContent>
+                    <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md">
                       <DialogHeader>
                         <DialogTitle className="flex items-center gap-2 text-red-600">
                           <Trash2 className="h-5 w-5" />
@@ -4968,16 +4870,16 @@ export default function Settings() {
                         </DialogTitle>
                       </DialogHeader>
                       <div className="space-y-3 pt-2">
-                        <p className="text-base text-gray-700">
+                        <p className="text-sm sm:text-base text-gray-700">
                           Êtes-vous sûr de vouloir supprimer le statut <strong>"{deleteZoneStatusConfirm.name}"</strong> ?
                         </p>
-                        <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 space-y-2">
+                        <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 space-y-1.5">
                           <p className="text-sm text-amber-800 font-semibold flex items-center gap-2">
                             <Info className="h-4 w-4" />
-                            Attention : Cette action est irréversible
+                            Protection contre la suppression
                           </p>
-                          <p className="text-sm text-amber-700">
-                            Si ce statut est utilisé par des zones existantes, la suppression sera refusée par le système.
+                          <p className="text-xs sm:text-sm text-amber-700">
+                            Si ce statut est utilisé par des zones existantes, le système refusera la suppression pour préserver l'intégrité des données.
                           </p>
                         </div>
                       </div>
@@ -4999,52 +4901,85 @@ export default function Settings() {
                       </DialogFooter>
                     </DialogContent>
                   </Dialog>
-                </div>
-              </div>
                 </TabsContent>
 
-                {/* Sous-onglet: Types de Zones Protégées */}
-                <TabsContent value="types-zones-protegees">
-                  {/* Section: Gérer les types de zones protégées */}
-                  <Card className="border-2 border-green-100">
-                    <CardHeader>
-                      <CardTitle className="text-lg flex items-center gap-2">
-                        <FaDrawPolygon className="h-5 w-5 text-green-700" />
-                        Types de Zones Protégées
-                      </CardTitle>
-                      <CardDescription>
-                        Gérer la liste des types disponibles pour les zones protégées
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                      {/* Bouton d'ajout */}
-                      <div className="flex justify-end">
+                {/* Sous-onglet 2 : Zones Protégées & Visibilité */}
+                <TabsContent value="types-zones-protegees" className="mt-0 space-y-5">
+                  {/* Règle de visibilité régionale dédiée aux zones protégées */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-blue-50/80 border border-blue-200 rounded-xl px-4 py-3.5">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Filter className="h-4 w-4 text-blue-700 shrink-0" />
+                        <Label htmlFor="regional-filter-toggle" className="text-sm font-semibold text-blue-950 cursor-pointer">
+                          Filtrage régional des zones protégées
+                        </Label>
+                        <Badge variant={enableRegionalFilterProtectedZones ? 'default' : 'secondary'} className="text-[11px]">
+                          {enableRegionalFilterProtectedZones ? 'Activé' : 'Désactivé'}
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-blue-800">
+                        {enableRegionalFilterProtectedZones
+                          ? 'Les agents régionaux et de secteur voient uniquement les zones protégées situées dans leur région.'
+                          : 'Tous les agents peuvent consulter l’ensemble des zones protégées sur la carte nationale.'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                      <Switch
+                        id="regional-filter-toggle"
+                        checked={enableRegionalFilterProtectedZones}
+                        onCheckedChange={saveRegionalFilterSetting}
+                        disabled={loadingRegionalFilter}
+                        className="data-[state=checked]:bg-blue-600"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Catalogue des types de zones protégées */}
+                  <Card className="border border-blue-100 shadow-none">
+                    <CardHeader className="pb-3 border-b bg-slate-50/60">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <CardTitle className="text-base sm:text-lg flex items-center gap-2">
+                            <FaDrawPolygon className="h-4 w-4 text-blue-700 shrink-0" />
+                            Types de Zones Protégées
+                          </CardTitle>
+                          <CardDescription className="text-xs mt-0.5">
+                            Utilisés lors de l'import Shapefile et du classement des aires protégées (Parcs, Réserves…).
+                          </CardDescription>
+                        </div>
                         <Dialog open={newProtectedTypeOpen} onOpenChange={setNewProtectedTypeOpen}>
                           <DialogTrigger asChild>
-                            <Button className="flex items-center gap-2">
+                            <Button size="sm" className="flex items-center gap-1.5 shrink-0">
                               <Plus className="h-4 w-4" />
                               Ajouter un Type
                             </Button>
                           </DialogTrigger>
-                          <DialogContent>
+                          <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md">
                             <DialogHeader>
                               <DialogTitle>Nouveau Type de Zone Protégée</DialogTitle>
                             </DialogHeader>
                             <div className="space-y-4">
+                              <div>
+                                <Label>Libellé (affiché à l'utilisateur) *</Label>
+                                <Input
+                                  value={newProtectedType.label || ''}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setNewProtectedType(prev => {
+                                      const prevAuto = toZoneSlug(prev.label || '');
+                                      const shouldSyncKey = !prev.key || prev.key === prevAuto;
+                                      return { ...prev, label: val, key: shouldSyncKey ? toZoneSlug(val) : prev.key };
+                                    });
+                                  }}
+                                  placeholder="ex: Réserve naturelle"
+                                />
+                              </div>
                               <div>
                                 <Label>Clé (identifiant technique) *</Label>
                                 <Input
                                   value={newProtectedType.key || ''}
                                   onChange={(e) => setNewProtectedType(prev => ({ ...prev, key: e.target.value }))}
                                   placeholder="ex: reserve_naturelle"
-                                />
-                              </div>
-                              <div>
-                                <Label>Libellé (affiché à l'utilisateur) *</Label>
-                                <Input
-                                  value={newProtectedType.label || ''}
-                                  onChange={(e) => setNewProtectedType(prev => ({ ...prev, label: e.target.value }))}
-                                  placeholder="ex: Réserve naturelle"
                                 />
                               </div>
                               <div className="flex items-center space-x-2">
@@ -5083,10 +5018,11 @@ export default function Settings() {
                           </DialogContent>
                         </Dialog>
                       </div>
-
+                    </CardHeader>
+                    <CardContent className="pt-4 space-y-4">
                       {/* Barre d'actions pour suppression multiple */}
                       {selectedProtectedTypesToDelete.length > 0 && (
-                        <div className="flex items-center justify-between p-3 bg-red-50 border border-red-200 rounded-lg">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 bg-red-50 border border-red-200 rounded-lg">
                           <div className="flex items-center gap-2">
                             <Badge variant="destructive">
                               {selectedProtectedTypesToDelete.length} sélectionné(s)
@@ -5121,7 +5057,19 @@ export default function Settings() {
                           <thead className="bg-gray-50 sticky top-0">
                             <tr>
                               <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-12">
-                                {/* Colonne pour les cases à cocher */}
+                                <input
+                                  type="checkbox"
+                                  className="h-4 w-4 rounded border-gray-300"
+                                  checked={protectedZoneTypes.length > 0 && selectedProtectedTypesToDelete.length === protectedZoneTypes.length}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setSelectedProtectedTypesToDelete(protectedZoneTypes.map(t => t.key));
+                                    } else {
+                                      setSelectedProtectedTypesToDelete([]);
+                                    }
+                                  }}
+                                  aria-label="Tout sélectionner"
+                                />
                               </th>
                               <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                                 Nom
@@ -5137,7 +5085,7 @@ export default function Settings() {
                               </th>
                             </tr>
                           </thead>
-                          <tbody className="bg-white">
+                          <tbody className="bg-white divide-y">
                             {protectedZoneTypes.length === 0 ? (
                               <tr>
                                 <td colSpan={5} className="px-4 py-8 text-center text-sm text-gray-500">
@@ -5145,7 +5093,7 @@ export default function Settings() {
                                 </td>
                               </tr>
                             ) : (
-                              protectedZoneTypes.map((type, idx) => (
+                              protectedZoneTypes.map((type) => (
                                 <tr
                                   key={type.key}
                                   className={`hover:bg-gray-50 cursor-pointer ${
@@ -5164,7 +5112,7 @@ export default function Settings() {
                                       type="checkbox"
                                       className="h-4 w-4 rounded border-gray-300"
                                       checked={selectedProtectedTypesToDelete.includes(type.key)}
-                                      onChange={() => {}} // Géré par le onClick du tr
+                                      onChange={() => {}}
                                     />
                                   </td>
                                   <td className="px-4 py-3 text-sm font-medium text-gray-900">
@@ -5175,10 +5123,17 @@ export default function Settings() {
                                       {type.key}
                                     </code>
                                   </td>
-                                  <td className="px-4 py-3 text-sm">
-                                    <Badge variant={type.isActive ? "default" : "secondary"} className="text-xs">
-                                      {type.isActive ? 'Actif' : 'Inactif'}
-                                    </Badge>
+                                  <td className="px-4 py-3 text-sm" onClick={(e) => e.stopPropagation()}>
+                                    <div className="flex items-center gap-2">
+                                      <Switch
+                                        checked={type.isActive}
+                                        onCheckedChange={(v) => saveProtectedZoneType({ ...type, isActive: v }, true)}
+                                        aria-label={`Activer ${type.label}`}
+                                      />
+                                      <Badge variant={type.isActive ? "default" : "secondary"} className="text-xs">
+                                        {type.isActive ? 'Actif' : 'Inactif'}
+                                      </Badge>
+                                    </div>
                                   </td>
                                   <td className="px-4 py-3 text-sm text-right" onClick={(e) => e.stopPropagation()}>
                                     <div className="flex justify-end gap-2">
@@ -5214,7 +5169,7 @@ export default function Settings() {
 
                       {/* Modal de confirmation de suppression multiple */}
                       <Dialog open={deleteProtectedTypesConfirmOpen} onOpenChange={setDeleteProtectedTypesConfirmOpen}>
-                        <DialogContent>
+                        <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md">
                           <DialogHeader>
                             <DialogTitle className="flex items-center gap-2 text-red-600">
                               <Trash2 className="h-5 w-5" />
@@ -5285,7 +5240,7 @@ export default function Settings() {
 
                       {/* Modal d'édition */}
                       <Dialog open={editProtectedTypeOpen} onOpenChange={setEditProtectedTypeOpen}>
-                        <DialogContent>
+                        <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md">
                           <DialogHeader>
                             <DialogTitle>Modifier le Type de Zone Protégée</DialogTitle>
                           </DialogHeader>
@@ -5358,7 +5313,7 @@ export default function Settings() {
                 <TabsList className="grid w-full grid-cols-2 md:grid-cols-3">
                   <TabsTrigger value="add-shapefile">Ajouter une couche .shp (shapefile)</TabsTrigger>
                   <TabsTrigger value="modify-statuses">Modifier Statuts</TabsTrigger>
-                  <TabsTrigger value="delete-zone">Supprimer Couches</TabsTrigger>
+                  <TabsTrigger value="delete-zone">Gérer / Supprimer Couches</TabsTrigger>
                 </TabsList>
 
                 {/* Ajouter une couche shapefile */}
@@ -5370,348 +5325,10 @@ export default function Settings() {
                     </p>
                   </div>
 
-                  <div className="space-y-4">
-                    {/* Sélection de la table de destination */}
-                    <div className="space-y-2">
-                      <Label className="text-base font-semibold">Table de destination</Label>
-                      <Select value={shapefileDestTable} onValueChange={setShapefileDestTable} required>
-                        <SelectTrigger className="w-full">
-                          <SelectValue placeholder="Sélectionner la table de destination" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="regions">
-                            <div className="flex items-center gap-2">
-                              <img src="/icone_Senegal.ico" alt="Sénégal" style={{ width: 18, height: 18, mixBlendMode: 'multiply' }} />
-                              <span>Régions</span>
-                            </div>
-                          </SelectItem>
-                          <SelectItem value="departements">
-                            <div className="flex items-center gap-2">
-                              <FaMapMarkedAlt className="w-4 h-4 text-green-600" />
-                              <span>Départements</span>
-                            </div>
-                          </SelectItem>
-                          <SelectItem value="communes">
-                            <div className="flex items-center gap-2">
-                              <FaMapMarkedAlt className="w-4 h-4 text-yellow-600" />
-                              <span>Communes</span>
-                            </div>
-                          </SelectItem>
-                          <SelectItem value="arrondissements">
-                            <div className="flex items-center gap-2">
-                              <FaMapMarkedAlt className="w-4 h-4 text-purple-600" />
-                              <span>Arrondissements</span>
-                            </div>
-                          </SelectItem>
-                          <SelectItem value="protected_zones">
-                            <div className="flex items-center gap-2">
-                              <FaDrawPolygon className="w-4 h-4 text-green-700" />
-                              <span>Zones Protégées</span>
-                            </div>
-                          </SelectItem>
-                          <SelectItem value="eco_geographie_zones">
-                            <div className="flex items-center gap-2">
-                              <FaLeaf className="w-4 h-4 text-teal-600" />
-                              <span>Zones Éco-Géographiques</span>
-                            </div>
-                          </SelectItem>
-                          <SelectItem value="zones">
-                            <div className="flex items-center gap-2">
-                              <FaPaw className="w-4 h-4 text-orange-600" />
-                              <span>Zones d'Exploitation (Chasse)</span>
-                            </div>
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-
-                    {/* Nom de la couche */}
-                    <div className="space-y-2">
-                      <Label className="text-base font-semibold">Nom de la couche</Label>
-                      <Input
-                        value={shapefileLayerName}
-                        onChange={(e) => setShapefileLayerName(e.target.value)}
-                        placeholder="Ex: Nouvelles régions 2025"
-                        className="w-full"
-                        required
-                      />
-                    </div>
-
-                    {/* Type (uniquement pour zones protégées et zones d'exploitation) */}
-                    {(shapefileDestTable === 'protected_zones' || shapefileDestTable === 'zones') && (
-                      <div className="space-y-2">
-                        <Label className="text-base font-semibold">Type de Zone</Label>
-                        <Select value={protectedZoneType} onValueChange={setProtectedZoneType}>
-                          <SelectTrigger className="w-full">
-                            <SelectValue placeholder="Sélectionner un type normalisé" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {(shapefileDestTable === 'zones' ? zoneTypes : protectedZoneTypes)
-                              .filter(t => t.isActive)
-                              .map(type => (
-                              <SelectItem key={type.key} value={type.key}>
-                                {type.label}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <p className="text-xs text-gray-500">Requis pour cette table.</p>
-                      </div>
-                    )}
-
-                    {/* Upload du fichier shapefile */}
-                    <div className="space-y-2">
-                      <Label className="text-base font-semibold">Fichiers Shapefile</Label>
-                      <div className="border-2 border-dashed border-gray-300 rounded-lg p-6 hover:border-blue-400 transition-colors">
-                        <div className="flex flex-col items-center gap-3">
-                          <div className="p-3 bg-blue-100 rounded-full">
-                            <Upload className="h-6 w-6 text-blue-600" />
-                          </div>
-                          <div className="text-center">
-                            <p className="text-sm font-medium text-gray-700">
-                              Glissez-déposez vos fichiers shapefile ici
-                            </p>
-                            <p className="text-xs text-gray-500 mt-1">
-                              ou cliquez pour parcourir
-                            </p>
-                          </div>
-                          <Input
-                            type="file"
-                            accept=".shp,.shx,.dbf,.prj"
-                            multiple
-                            className="hidden"
-                            id="shapefile-upload"
-                            onChange={(e) => {
-                              const files = e.target.files;
-                              if (files) {
-                                const newFiles = { ...uploadedFiles };
-                                Array.from(files).forEach(file => {
-                                  const ext = file.name.split('.').pop()?.toLowerCase();
-                                  if (ext === 'shp') newFiles.shp = file;
-                                  else if (ext === 'shx') newFiles.shx = file;
-                                  else if (ext === 'dbf') newFiles.dbf = file;
-                                  else if (ext === 'prj') newFiles.prj = file;
-                                });
-                                setUploadedFiles(newFiles);
-                              }
-                            }}
-                          />
-                          <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() => document.getElementById('shapefile-upload')?.click()}
-                          >
-                            Parcourir les fichiers
-                          </Button>
-                        </div>
-                      </div>
-
-                      {/* Checklist des fichiers */}
-                      <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 space-y-2">
-                        <p className="text-sm font-semibold text-gray-700 mb-3">📋 Fichiers détectés :</p>
-                        <div className="grid grid-cols-2 gap-2">
-                          {/* Fichier .shp */}
-                          <div className="flex items-center gap-2">
-                            {uploadedFiles.shp ? (
-                              <div className="flex items-center gap-2 text-green-600">
-                                <div className="w-5 h-5 rounded-full bg-green-100 flex items-center justify-center">
-                                  <span className="text-xs">✓</span>
-                                </div>
-                                <span className="text-sm font-medium">.shp</span>
-                                <span className="text-xs text-gray-500">({uploadedFiles.shp.name})</span>
-                              </div>
-                            ) : (
-                              <div className="flex items-center gap-2 text-red-600">
-                                <div className="w-5 h-5 rounded-full bg-red-100 flex items-center justify-center">
-                                  <span className="text-xs">✗</span>
-                                </div>
-                                <span className="text-sm font-medium">.shp (requis)</span>
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Fichier .shx */}
-                          <div className="flex items-center gap-2">
-                            {uploadedFiles.shx ? (
-                              <div className="flex items-center gap-2 text-green-600">
-                                <div className="w-5 h-5 rounded-full bg-green-100 flex items-center justify-center">
-                                  <span className="text-xs">✓</span>
-                                </div>
-                                <span className="text-sm font-medium">.shx</span>
-                                <span className="text-xs text-gray-500">({uploadedFiles.shx.name})</span>
-                              </div>
-                            ) : (
-                              <div className="flex items-center gap-2 text-red-600">
-                                <div className="w-5 h-5 rounded-full bg-red-100 flex items-center justify-center">
-                                  <span className="text-xs">✗</span>
-                                </div>
-                                <span className="text-sm font-medium">.shx (requis)</span>
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Fichier .dbf */}
-                          <div className="flex items-center gap-2">
-                            {uploadedFiles.dbf ? (
-                              <div className="flex items-center gap-2 text-green-600">
-                                <div className="w-5 h-5 rounded-full bg-green-100 flex items-center justify-center">
-                                  <span className="text-xs">✓</span>
-                                </div>
-                                <span className="text-sm font-medium">.dbf</span>
-                                <span className="text-xs text-gray-500">({uploadedFiles.dbf.name})</span>
-                              </div>
-                            ) : (
-                              <div className="flex items-center gap-2 text-red-600">
-                                <div className="w-5 h-5 rounded-full bg-red-100 flex items-center justify-center">
-                                  <span className="text-xs">✗</span>
-                                </div>
-                                <span className="text-sm font-medium">.dbf (requis)</span>
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Fichier .prj */}
-                          <div className="flex items-center gap-2">
-                            {uploadedFiles.prj ? (
-                              <div className="flex items-center gap-2 text-green-600">
-                                <div className="w-5 h-5 rounded-full bg-green-100 flex items-center justify-center">
-                                  <span className="text-xs">✓</span>
-                                </div>
-                                <span className="text-sm font-medium">.prj</span>
-                                <span className="text-xs text-gray-500">({uploadedFiles.prj.name})</span>
-                              </div>
-                            ) : (
-                              <div className="flex items-center gap-2 text-yellow-600">
-                                <div className="w-5 h-5 rounded-full bg-yellow-100 flex items-center justify-center">
-                                  <span className="text-xs">○</span>
-                                </div>
-                                <span className="text-sm font-medium">.prj (optionnel)</span>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Validation des fichiers requis */}
-                        {uploadedFiles.shp && uploadedFiles.shx && uploadedFiles.dbf ? (
-                          <div className="mt-3 p-2 bg-green-50 border border-green-200 rounded text-xs text-green-700">
-                            ✓ Tous les fichiers requis sont présents
-                          </div>
-                        ) : (
-                          <div className="mt-3 p-2 bg-red-50 border border-red-200 rounded text-xs text-red-700">
-                            ⚠️ Fichiers manquants : {!uploadedFiles.shp && '.shp '}{!uploadedFiles.shx && '.shx '}{!uploadedFiles.dbf && '.dbf'}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-
-
-                    {/* Boutons d'action */}
-                    <div className="flex gap-3 pt-4">
-                      <Button
-                        type="button"
-                        className="flex-1"
-                        disabled={!uploadedFiles.shp || !uploadedFiles.shx || !uploadedFiles.dbf || !shapefileDestTable || !shapefileLayerName || ((shapefileDestTable === 'protected_zones' || shapefileDestTable === 'zones') && !protectedZoneType)}
-                        onClick={async () => {
-                          if (!uploadedFiles.shp || !uploadedFiles.shx || !uploadedFiles.dbf) {
-                            toast({
-                              title: "Fichiers manquants",
-                              description: "Veuillez téléverser tous les fichiers requis (.shp, .shx, .dbf)",
-                              variant: "destructive"
-                            });
-                            return;
-                          }
-
-                          if (!shapefileDestTable || !shapefileLayerName) {
-                            toast({
-                              title: "Informations manquantes",
-                              description: "Veuillez sélectionner une table de destination et saisir un nom de couche",
-                              variant: "destructive"
-                            });
-                            return;
-                          }
-
-                          if ((shapefileDestTable === 'protected_zones' || shapefileDestTable === 'zones') && !protectedZoneType) {
-                            toast({
-                              title: "Type requis",
-                              description: "Veuillez préciser le type de la zone.",
-                              variant: "destructive"
-                            });
-                            return;
-                          }
-
-                          try {
-                            setLoading(true);
-
-                            // Créer FormData pour l'upload
-                            const formData = new FormData();
-                            formData.append('shp', uploadedFiles.shp);
-                            formData.append('shx', uploadedFiles.shx);
-                            formData.append('dbf', uploadedFiles.dbf);
-                            if (uploadedFiles.prj) formData.append('prj', uploadedFiles.prj);
-                            formData.append('destTable', shapefileDestTable);
-                            formData.append('layerName', shapefileLayerName);
-                            if ((shapefileDestTable === 'protected_zones' || shapefileDestTable === 'zones') && protectedZoneType) {
-                              formData.append('protectedZoneType', protectedZoneType);
-                            }
-
-                            // Envoyer au backend pour traitement
-                            // Le backend va :
-                            // 1. Lire les fichiers shapefile
-                            // 2. Convertir en SRID 32628 (UTM 28N)
-                            // 3. Calculer les géométries et centroïdes
-                            // 4. Insérer dans la table choisie
-                            const res = await apiRequest<{ count?: number; message?: string }>(
-                              'POST',
-                              '/api/shapefile/upload',
-                              formData
-                            );
-
-                            if (!res.ok) {
-                              throw new Error(res.error || 'Erreur lors du téléversement');
-                            }
-
-                            const result = res.data ?? {};
-
-                            toast({
-                              title: "Succès",
-                              description: `Couche "${shapefileLayerName}" ajoutée avec succès à la table ${shapefileDestTable}. ${result.count ?? 0} entités importées.`,
-                            });
-
-                            // Réinitialiser le formulaire
-                            setUploadedFiles({ shp: null, shx: null, dbf: null, prj: null });
-                            setShapefileLayerName('');
-                            setShapefileDestTable('');
-
-                            setProtectedZoneType('');
-
-                          } catch (error: any) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', error);
-                            toast({
-                              title: "Erreur",
-                              description: error.message || "Impossible de téléverser les fichiers shapefile",
-                              variant: "destructive"
-                             });
-                          } finally {
-                            setLoading(false);
-                          }
-                        }}
-                      >
-                        <Upload className="h-4 w-4 mr-2" />
-                        {loading ? "Traitement en cours..." : "Téléverser et Ajouter à la Carte"}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => {
-                          setUploadedFiles({ shp: null, shx: null, dbf: null, prj: null });
-                          setShapefileLayerName('');
-                          setShapefileDestTable('');
-                        }}
-                      >
-                        Annuler
-                      </Button>
-                    </div>
-                  </div>
+                  <ShapefileImportPanel
+                    zoneTypes={zoneTypes}
+                    protectedZoneTypes={protectedZoneTypes}
+                  />
                 </TabsContent>
 
                 {/* Modifier Statuts (régions, départements, communes, arrondissements) */}
@@ -5899,313 +5516,12 @@ export default function Settings() {
                   </div>
                 </TabsContent>
 
-                {/* Supprimer une zone */}
+                {/* Gérer / Supprimer les tables de couches */}
                 <TabsContent value="delete-zone" className="pt-4 space-y-4">
-                      <div className="bg-red-50 border border-red-200 rounded-lg p-4 space-y-2 mb-4">
-                        <p className="text-red-700 font-semibold flex items-center gap-2">
-                          <Trash2 className="h-5 w-5" />
-                          Attention : Action irréversible
-                        </p>
-                        <p className="text-sm text-red-600">
-                          La suppression de couches est définitive et peut affecter les données liées.
-                        </p>
-                      </div>
-                      <Card className="border-2 border-red-100">
-                    <CardHeader>
-                      <CardTitle className="text-lg flex items-center gap-2">
-                        <Trash2 className="h-5 w-5 text-red-600" />
-                        Supprimer des Couches
-                      </CardTitle>
-                      <CardDescription>
-                        Sélectionnez une table et les entités à supprimer
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                      {/* Sélection de la table */}
-                      <div className="space-y-2">
-                        <Label className="text-base font-semibold">Table source</Label>
-                        <Select
-                          value={deleteLayerTable}
-                          onValueChange={(v) => {
-                            setDeleteLayerTable(v);
-                            setSelectedDeleteEntities([]);
-                            setDeleteLayerFilterType("all");
-                            loadDeleteLayerEntities(v);
-                          }}
-                        >
-                          <SelectTrigger className="w-full">
-                            <SelectValue placeholder="Sélectionner la table" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="regions">
-                              <div className="flex items-center gap-2">
-                                <img src="/icone_Senegal.ico" alt="Sénégal" style={{ width: 18, height: 18, mixBlendMode: 'multiply' }} />
-                                <span>Régions</span>
-                              </div>
-                            </SelectItem>
-                            <SelectItem value="departements">
-                              <div className="flex items-center gap-2">
-                                <FaMapMarkedAlt className="w-4 h-4 text-green-600" />
-                                <span>Départements</span>
-                              </div>
-                            </SelectItem>
-                            <SelectItem value="communes">
-                              <div className="flex items-center gap-2">
-                                <FaMapMarkedAlt className="w-4 h-4 text-yellow-600" />
-                                <span>Communes</span>
-                              </div>
-                            </SelectItem>
-                            <SelectItem value="arrondissements">
-                              <div className="flex items-center gap-2">
-                                <FaMapMarkedAlt className="w-4 h-4 text-purple-600" />
-                                <span>Arrondissements</span>
-                              </div>
-                            </SelectItem>
-                            <SelectItem value="eco_geographie_zones">
-                              <div className="flex items-center gap-2">
-                                <FaLeaf className="w-4 h-4 text-teal-600" />
-                                <span>Zones Éco-Géographiques</span>
-                              </div>
-                            </SelectItem>
-                            <SelectItem value="protected_zones">
-                              <div className="flex items-center gap-2">
-                                <FaDrawPolygon className="w-4 h-4 text-green-700" />
-                                <span>Zones Protégées</span>
-                              </div>
-                            </SelectItem>
-                            <SelectItem value="zones">
-                              <div className="flex items-center gap-2">
-                                <FaPaw className="w-4 h-4 text-orange-600" />
-                                <span>Zones d'Exploitation (Chasse)</span>
-                              </div>
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-
-                      {(deleteLayerTable === 'protected_zones' || deleteLayerTable === 'zones') && (
-                        <div className="space-y-2 mt-4">
-                          <Label className="text-sm font-semibold text-gray-700">Filtrer par Type de Zone</Label>
-                          <Select
-                            value={deleteLayerFilterType}
-                            onValueChange={(v) => setDeleteLayerFilterType(v)}
-                          >
-                            <SelectTrigger className="w-full">
-                              <SelectValue placeholder="Tous les types" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="all">Tous les types</SelectItem>
-                              {(deleteLayerTable === 'zones' ? zoneTypes : protectedZoneTypes).map((type) => (
-                                <SelectItem key={type.key} value={type.key}>
-                                  {type.label}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      )}
-
-                      {/* Liste des entités */}
-                      {deleteLayerTable && (
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between">
-                            <Label className="text-base font-semibold">
-                              Entités disponibles ({filteredDeleteLayerEntities.length})
-                            </Label>
-                            {selectedDeleteEntities.length > 0 && (
-                              <Badge variant="destructive">
-                                {selectedDeleteEntities.length} sélectionnée(s)
-                              </Badge>
-                            )}
-                          </div>
-
-                          {loadingDeleteEntities ? (
-                            <div className="text-center py-8">
-                              <Loader2 className="h-6 w-6 animate-spin mx-auto text-gray-400" />
-                              <p className="text-sm text-gray-500 mt-2">Chargement des entités...</p>
-                            </div>
-                          ) : filteredDeleteLayerEntities.length === 0 ? (
-                            <div className="text-center py-8 bg-gray-50 rounded-lg border border-gray-200">
-                              <p className="text-sm text-gray-500">Aucune entité trouvée dans cette table</p>
-                            </div>
-                          ) : (
-                            <div className="border rounded-lg max-h-96 overflow-auto">
-                              <table className="min-w-full">
-                                <thead className="bg-gray-50 sticky top-0">
-                                  <tr>
-                                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-12">
-                                      {/* Sélection globale (liste visible) */}
-                                      <input
-                                        type="checkbox"
-                                        className="h-4 w-4 rounded border-gray-300 cursor-pointer"
-                                        checked={filteredDeleteLayerEntities.length > 0 && selectedDeleteCountInView === filteredDeleteLayerEntities.length}
-                                        onChange={(e) => {
-                                          const idsInView = filteredDeleteLayerEntities.map((x:any) => x.id);
-                                          if (e.currentTarget.checked) {
-                                            // Ajouter tous les ids visibles
-                                            setSelectedDeleteEntities(prev => {
-                                              const set = new Set(prev);
-                                              idsInView.forEach((id:number) => set.add(id));
-                                              return Array.from(set);
-                                            });
-                                          } else {
-                                            // Retirer tous les ids visibles
-                                            setSelectedDeleteEntities(prev => prev.filter(id => !idsInView.includes(id)));
-                                          }
-                                        }}
-                                      />
-                                    </th>
-                                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                      Nom
-                                    </th>
-                                    {(deleteLayerTable === 'protected_zones' || deleteLayerTable === 'zones') && (
-                                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                        Type
-                                      </th>
-                                    )}
-                                  </tr>
-                                </thead>
-                                <tbody className="bg-white">
-                                  {filteredDeleteLayerEntities.map((entity) => (
-                                    <tr
-                                      key={entity.id}
-                                      className={`hover:bg-gray-50 ${
-                                        selectedDeleteEntities.includes(entity.id) ? 'bg-red-50' : ''
-                                      }`}
-                                    >
-                                      <td className="px-4 py-3">
-                                        <input
-                                          type="checkbox"
-                                          className="h-4 w-4 rounded border-gray-300 cursor-pointer"
-                                          checked={selectedDeleteEntities.includes(entity.id)}
-                                          onChange={(e) => {
-                                            e.stopPropagation();
-                                            if (selectedDeleteEntities.includes(entity.id)) {
-                                              setSelectedDeleteEntities(prev => prev.filter(id => id !== entity.id));
-                                            } else {
-                                              setSelectedDeleteEntities(prev => [...prev, entity.id]);
-                                            }
-                                          }}
-                                        />
-                                      </td>
-                                      <td className="px-4 py-3 text-sm text-gray-900">
-                                        {entity.name}
-                                      </td>
-                                      {(deleteLayerTable === 'protected_zones' || deleteLayerTable === 'zones') && (
-                                        <td className="px-4 py-3 text-sm text-gray-500">
-                                          {(deleteLayerTable === 'zones' ? zoneTypes : protectedZoneTypes).find(t => t.key === entity.type)?.label || entity.type || 'Non défini'}
-                                        </td>
-                                      )}
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          )}
-
-                          {/* Bouton de suppression */}
-                          {filteredDeleteLayerEntities.length > 0 && (
-                            <div className="flex justify-end pt-2">
-                              <Button
-                                variant="destructive"
-                                onClick={() => setDeleteEntitiesConfirmOpen(true)}
-                                disabled={selectedDeleteEntities.length === 0 || deletingEntities}
-                                className="flex items-center gap-2"
-                              >
-                                {deletingEntities ? (
-                                  <>
-                                    <Loader2 className="h-4 w-4 animate-spin" />
-                                    Suppression en cours...
-                                  </>
-                                ) : (
-                                  <>
-                                    <Trash2 className="h-4 w-4" />
-                                    Supprimer {selectedDeleteEntities.length > 0 ? `(${selectedDeleteEntities.length})` : ''}
-                                  </>
-                                )}
-                              </Button>
-                            </div>
-                          )}
-
-                          {/* Modal de confirmation de suppression */}
-                          <Dialog open={deleteEntitiesConfirmOpen} onOpenChange={setDeleteEntitiesConfirmOpen}>
-                            <DialogContent>
-                              <DialogHeader>
-                                <DialogTitle className="flex items-center gap-2 text-red-600">
-                                  <Trash2 className="h-5 w-5" />
-                                  Confirmer la suppression
-                                </DialogTitle>
-                              </DialogHeader>
-                              <div className="space-y-3 pt-2">
-                                <p className="text-base text-gray-700">
-                                  Êtes-vous sûr de vouloir supprimer <strong>{selectedDeleteEntities.length}</strong> entité(s) de la table <strong>{deleteLayerTable}</strong> ?
-                                </p>
-                                <div className="bg-red-50 border border-red-200 rounded-lg p-3 space-y-2">
-                                  <p className="text-sm text-red-800 font-semibold flex items-center gap-2">
-                                    <Info className="h-4 w-4" />
-                                    Attention : Cette action est irréversible
-                                  </p>
-                                  <p className="text-sm text-red-700">
-                                    Les entités supprimées seront définitivement retirées de la base de données et ne pourront pas être récupérées.
-                                  </p>
-                                </div>
-                                {selectedDeleteEntities.length > 0 && (
-                                  <div className="mt-2">
-                                    <Label className="text-sm font-semibold">Entités qui seront supprimées :</Label>
-                                    <div className="mt-2 max-h-40 overflow-auto border rounded p-2 bg-gray-50">
-                                      <ul className="text-sm space-y-1">
-                                        {selectedDeleteEntities.map(id => {
-                                          const entity = deleteLayerEntities.find(e => e.id === id);
-                                          return (
-                                            <li key={id} className="flex items-center justify-between py-1">
-                                              <span>{entity?.name || `ID: ${id}`}</span>
-                                              {entity?.type && (
-                                                <code className="text-xs bg-gray-200 px-2 py-0.5 rounded">{entity.type}</code>
-                                              )}
-                                            </li>
-                                          );
-                                        })}
-                                      </ul>
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-                              <DialogFooter className="gap-2">
-                                <Button
-                                  variant="outline"
-                                  onClick={() => setDeleteEntitiesConfirmOpen(false)}
-                                  disabled={deletingEntities}
-                                >
-                                  Annuler
-                                </Button>
-                                <Button
-                                  variant="destructive"
-                                  onClick={async () => {
-                                    await handleDeleteSelectedEntities();
-                                    setDeleteEntitiesConfirmOpen(false);
-                                  }}
-                                  disabled={deletingEntities}
-                                  className="flex items-center gap-2"
-                                >
-                                  {deletingEntities ? (
-                                    <>
-                                      <Loader2 className="h-4 w-4 animate-spin" />
-                                      Suppression...
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Trash2 className="h-4 w-4" />
-                                      Supprimer définitivement
-                                    </>
-                                  )}
-                                </Button>
-                              </DialogFooter>
-                            </DialogContent>
-                          </Dialog>
-                        </div>
-                      )}
-                    </CardContent>
-                      </Card>
+                  <LayerTableManagerPanel
+                    zoneTypes={zoneTypes}
+                    protectedZoneTypes={protectedZoneTypes}
+                  />
                 </TabsContent>
               </Tabs>
             </CardContent>
@@ -7652,7 +6968,7 @@ export default function Settings() {
           <div className="py-4">
             <p className="text-gray-700 mb-4">{protectedTypeUsageError.message}</p>
             <p className="text-sm text-gray-500 bg-gray-50 p-3 rounded-md border border-gray-100">
-              <strong>Action requise :</strong> Avant de pouvoir supprimer ce Type de Zone, vous devez d'abord vous rendre dans l'onglet <strong>"Supprimer des Couches"</strong>, sélectionner la table <strong>"Zones Protégées"</strong>, et supprimer toutes les entités qui utilisent ce type précis.
+              <strong>Action requise :</strong> Avant de pouvoir supprimer ce Type de Zone, vous devez d'abord vous rendre dans l'onglet <strong>"Gérer / Supprimer Couches"</strong>, sélectionner la table <strong>"Zones Protégées"</strong>, et supprimer ou modifier les entités qui utilisent ce type précis.
             </p>
           </div>
           <DialogFooter>

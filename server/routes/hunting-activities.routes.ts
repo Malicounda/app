@@ -3,6 +3,8 @@ import { db } from '../db.js';
 import { sql } from 'drizzle-orm';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
+import { decodeStoredBinary } from '../lib/binaryData.js';
+import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
 
 const router = Router();
 router.use(isAuthenticated, checkDomain('CHASSE'));
@@ -22,15 +24,48 @@ router.get('/', isAuthenticated, async (req, res) => {
     
     const scope = String(req.query.scope || '').toLowerCase();
     const limit = Math.min(Number(req.query.limit) || 500, 5000);
+    const pilotage =
+      (req as any).territorialPilotage ||
+      (await resolveUserTerritorialPilotage(Number(currentUser?.id)));
+    const pilotageLevel = pilotage?.level || null;
 
-    console.log(`[GET /hunting-activities] User: ${currentUser?.id}, role: ${role}, scope: ${scope}, region: ${currentUser?.region}, departement: ${currentUser?.departement}, isRegional: ${isRegional}, isSector: ${isSector}`);
+    console.log(`[GET /hunting-activities] User: ${currentUser?.id}, role: ${role}, pilotage: ${pilotageLevel}, scope: ${scope}, region: ${currentUser?.region}, departement: ${currentUser?.departement}, isRegional: ${isRegional}, isSector: ${isSector}`);
 
     let whereClause = sql`TRUE`;
 
-    if (isAdmin && scope === 'all') {
-      // Admin avec scope=all: toutes les activités
-      console.log('[GET /hunting-activities] Mode ADMIN - Toutes les activités');
+    if ((isAdmin && scope === 'all') || pilotageLevel === 'national') {
+      // Admin scope=all ou cadre Pilotage KPI national: toutes les activités
+      console.log('[GET /hunting-activities] Mode NATIONAL/ADMIN - Toutes les activités');
       whereClause = sql`TRUE`;
+    } else if (pilotageLevel === 'regional' && pilotage?.region) {
+      const regionName = pilotage.region;
+      whereClause = sql`
+        ha.lat IS NOT NULL AND ha.lon IS NOT NULL
+        AND (
+          LOWER(COALESCE(ha.region, '')) = LOWER(${regionName})
+          OR EXISTS (
+            SELECT 1 FROM regions r 
+            WHERE LOWER(r.nom) = LOWER(${regionName})
+              AND ST_Intersects(r.geom, ST_Transform(ST_SetSRID(ST_Point(ha.lon, ha.lat), 4326), ST_SRID(r.geom)))
+          )
+        )
+      ` as any;
+    } else if ((pilotageLevel === 'departemental' || pilotageLevel === 'arrondissement') && (pilotage?.departement || pilotage?.region)) {
+      const regionName = pilotage.region || '';
+      const deptName = pilotage.departement || '';
+      whereClause = deptName
+        ? (sql`
+          ha.lat IS NOT NULL AND ha.lon IS NOT NULL
+          AND (
+            LOWER(COALESCE(ha.departement, '')) = LOWER(${deptName})
+            OR EXISTS (
+              SELECT 1 FROM departements d 
+              WHERE LOWER(d.nom) = LOWER(${deptName})
+                AND ST_Intersects(d.geom, ST_Transform(ST_SetSRID(ST_Point(ha.lon, ha.lat), 4326), ST_SRID(d.geom)))
+            )
+          )
+        ` as any)
+        : (sql`LOWER(COALESCE(ha.region, '')) = LOWER(${regionName})` as any);
     } else if (isRegional || isSector) {
       // Agents: filtrer par région/département via coordonnées GPS
       const userRows: any[] = await db.execute(sql`
@@ -403,19 +438,35 @@ router.get('/hunter/:hunterId', isAuthenticated, async (req, res) => {
 // Récupérer toutes les activités de chasse déclarées par un guide
 router.get('/guide/:guideId', isAuthenticated, async (req, res) => {
   try {
-    const guideId = Number(req.params.guideId);
-    
-    if (Number.isNaN(guideId)) {
+    const rawGuideId = Number(req.params.guideId);
+
+    if (Number.isNaN(rawGuideId)) {
       return res.status(400).json({ message: 'ID de guide invalide' });
     }
 
     const currentUser = req.user as any;
-    if (currentUser?.role !== 'admin' && Number(currentUser?.guideId) !== guideId) {
+    const gRows: any[] = await db.execute(sql`
+      SELECT id, user_id
+      FROM hunting_guides
+      WHERE id = ${rawGuideId} OR user_id = ${rawGuideId}
+      LIMIT 1
+    ` as any);
+    const resolvedGuideId = gRows?.[0]?.id ? Number(gRows[0].id) : rawGuideId;
+    const guideUserId = gRows?.[0]?.user_id ? Number(gRows[0].user_id) : null;
+
+    const currentRole = String(currentUser?.role || '').toLowerCase();
+    const isAdmin = currentRole === 'admin';
+    const isOwnByGuideId = currentUser?.guideId && Number(currentUser.guideId) === resolvedGuideId;
+    const isOwnByUserId =
+      (guideUserId !== null && Number(currentUser?.id) === guideUserId) ||
+      Number(currentUser?.id) === rawGuideId;
+
+    if (!isAdmin && !isOwnByGuideId && !isOwnByUserId) {
       return res.status(403).json({ message: 'Non autorisé' });
     }
 
-    // Un guide n'a que des déclarations directes (dans declaration_especes)
-    // Certaines peuvent être approuvées (status = 'approved'), rejetées ('rejected'), ou en attente ('pending' ou NULL)
+    // Récupérer toutes les déclarations du guide (en attente, approuvées/validées ou rejetées)
+    // En gérant les anciens enregistrements où guide_id contenait soit hunting_guides.id soit users.id
     const guideRows = await db.execute(sql`
       SELECT 
         de.id,
@@ -423,67 +474,112 @@ router.get('/guide/:guideId', isAuthenticated, async (req, res) => {
         de.permit_id,
         de.permit_number,
         de.espece_id AS species_id,
-        de.nom_espece AS species_name,
-        de.nom_scientifique AS scientific_name,
+        COALESCE(NULLIF(TRIM(de.nom_espece), ''), NULLIF(TRIM(ha.species_name), ''), e.nom, 'Espèce déclarée') AS species_name,
+        COALESCE(NULLIF(TRIM(de.nom_scientifique), ''), NULLIF(TRIM(ha.scientific_name), ''), e.nom_scientifique) AS scientific_name,
         de.sexe AS sex,
         COALESCE(de.quantity, 1) AS quantity,
         de.location,
         de.lat,
         de.lon,
         de.created_at AS hunting_date,
-        CASE WHEN de.photo_data IS NOT NULL THEN true ELSE false END as has_photo,
-        de.photo_mime,
-        de.photo_name,
-        NULL AS activity_number,
+        CASE WHEN COALESCE(de.photo_data, ha.photo_data) IS NOT NULL THEN true ELSE false END as has_photo,
+        COALESCE(de.photo_mime, ha.photo_mime) AS photo_mime,
+        COALESCE(de.photo_name, ha.photo_name) AS photo_name,
+        ha.activity_number AS activity_number,
+        COALESCE(
+          NULLIF(NULLIF(NULLIF(TRIM(de.region), ''), 'Régions du Sénégal'), 'Regions du Senegal'),
+          NULLIF(NULLIF(NULLIF(TRIM(ha.region), ''), 'Régions du Sénégal'), 'Regions du Senegal'),
+          (
+            SELECT r.nom
+            FROM regions r
+            WHERE COALESCE(de.lat, ha.lat) IS NOT NULL AND COALESCE(de.lon, ha.lon) IS NOT NULL
+              AND ST_Intersects(
+                r.geom,
+                ST_Transform(ST_SetSRID(ST_Point(COALESCE(de.lon, ha.lon), COALESCE(de.lat, ha.lat)), 4326), ST_SRID(r.geom))
+              )
+            LIMIT 1
+          )
+        ) AS region_name,
+        COALESCE(
+          NULLIF(NULLIF(NULLIF(TRIM(de.departement), ''), 'Départements'), 'Departements'),
+          NULLIF(NULLIF(NULLIF(TRIM(ha.departement), ''), 'Départements'), 'Departements'),
+          (
+            SELECT d.nom
+            FROM departements d
+            WHERE COALESCE(de.lat, ha.lat) IS NOT NULL AND COALESCE(de.lon, ha.lon) IS NOT NULL
+              AND ST_Intersects(
+                d.geom,
+                ST_Transform(ST_SetSRID(ST_Point(COALESCE(de.lon, ha.lon), COALESCE(de.lat, ha.lat)), 4326), ST_SRID(d.geom))
+              )
+            LIMIT 1
+          )
+        ) AS departement_name,
+        COALESCE(de.arrondissement, ha.arrondissement) AS arrondissement_name,
+        COALESCE(de.commune, ha.commune) AS commune_name,
         COALESCE(de.status, 'pending') AS status,
         'guide_declaration' AS source_type,
         de.review_notes,
+        TRIM(CONCAT(COALESCE(h.first_name, ''), ' ', COALESCE(h.last_name, ''))) AS hunter_name,
         (
           SELECT CONCAT(hg.first_name, ' ', hg.last_name)
           FROM hunting_guides hg
-          WHERE hg.id = de.guide_id
+          WHERE hg.id = de.guide_id OR hg.user_id = de.guide_id
+          LIMIT 1
         ) AS guide_name
       FROM declaration_especes de
-      WHERE de.guide_id = ${guideId} 
-         OR (de.guide_id IS NOT NULL AND de.user_id = (SELECT user_id FROM hunting_guides WHERE id = ${guideId}))
+      LEFT JOIN hunters h ON h.id = de.hunter_id
+      LEFT JOIN hunting_activities ha ON ha.source_type = 'guide_declaration' AND ha.source_id = de.id
+      LEFT JOIN especes e ON e.id::text = de.espece_id::text
+      WHERE de.guide_id = ${resolvedGuideId}
+         OR (${guideUserId}::int IS NOT NULL AND de.guide_id = ${guideUserId})
+         OR (${guideUserId}::int IS NOT NULL AND de.guide_id IS NOT NULL AND de.user_id = ${guideUserId})
          OR (de.guide_id IS NOT NULL AND de.user_id = ${currentUser.id})
     `);
 
     const resultRows = Array.isArray(guideRows) ? guideRows : [];
 
-    const activities = resultRows.map((row: any) => ({
-      id: row.id,
-      source_id: row.id,
-      source_type: row.source_type,
-      hunter_id: row.hunter_id,
-      permit_id: row.permit_id,
-      permit_number: row.permit_number,
-      species_id: row.species_id,
-      species_name: row.species_name,
-      scientific_name: row.scientific_name,
-      sex: row.sex,
-      quantity: row.quantity || 1,
-      location: row.location,
-      lat: row.lat ? parseFloat(row.lat) : null,
-      lon: row.lon ? parseFloat(row.lon) : null,
-      hunting_date: row.hunting_date,
-      photo_data: row.has_photo,
-      photo_mime: row.photo_mime,
-      photo_name: row.photo_name,
-      created_at: row.hunting_date,
-      activity_number: null,
-      status: row.status,
-      // Indicateurs
-      is_validated_activity: false,
-      is_guide_declaration: true,
-      guide_name: row.guide_name || null,
-      review_notes: row.review_notes || null,
-    }));
+    const activities = resultRows.map((row: any) => {
+      const statusNorm = String(row.status || 'pending').toLowerCase();
+      const isValidated = statusNorm === 'approved' || Boolean(row.activity_number);
+      return {
+        id: row.id,
+        source_id: row.id,
+        source_type: row.source_type,
+        hunter_id: row.hunter_id,
+        hunter_name: row.hunter_name || null,
+        permit_id: row.permit_id,
+        permit_number: row.permit_number,
+        species_id: row.species_id ?? row.id,
+        species_name: row.species_name || 'Espèce déclarée',
+        scientific_name: row.scientific_name,
+        sex: row.sex,
+        quantity: row.quantity || 1,
+        location: row.location,
+        lat: row.lat ? parseFloat(row.lat) : null,
+        lon: row.lon ? parseFloat(row.lon) : null,
+        hunting_date: row.hunting_date,
+        region_name: row.region_name || null,
+        departement_name: row.departement_name || null,
+        arrondissement_name: row.arrondissement_name || null,
+        commune_name: row.commune_name || null,
+        photo_data: row.has_photo,
+        photo_mime: row.photo_mime,
+        photo_name: row.photo_name,
+        created_at: row.hunting_date,
+        activity_number: row.activity_number || null,
+        status: statusNorm,
+        // Indicateurs
+        is_validated_activity: isValidated,
+        is_guide_declaration: true,
+        guide_name: row.guide_name || null,
+        review_notes: row.review_notes || null,
+      };
+    });
 
     // Trier par date
     activities.sort((a, b) => new Date(b.created_at || new Date()).getTime() - new Date(a.created_at || new Date()).getTime());
 
-    console.log(`✅ Retour de ${activities.length} activités pour le guide ${guideId}`);
+    console.log(`✅ Retour de ${activities.length} activités pour le guide ${resolvedGuideId}`);
     res.json(activities);
   } catch (error: any) {
     console.error('❌ Erreur lors de la récupération des activités du guide:', error);
@@ -511,6 +607,9 @@ router.get('/:id/photo', isAuthenticated, async (req, res) => {
 
     if (isValidated === 'true' || status === 'approved') {
       searchInValidated = true;
+      if (sourceType === 'guide_declaration') {
+        searchInPending = true;
+      }
     } else if (isValidated === 'false' || status === 'pending' || status === 'rejected') {
       searchInPending = true;
     } else {
@@ -531,16 +630,22 @@ router.get('/:id/photo', isAuthenticated, async (req, res) => {
         SELECT photo_data, photo_mime, photo_name 
         FROM hunting_activities 
         WHERE id = ${activityId}
+           OR (source_type = 'guide_declaration' AND source_id = ${activityId})
+        LIMIT 1
       `);
       const activityPhoto = Array.isArray(activityResult) ? activityResult[0] : activityResult;
 
       if (activityPhoto?.photo_data) {
-        const mime = String(activityPhoto.photo_mime || 'application/octet-stream');
-        res.setHeader('Content-Type', mime);
-        if (activityPhoto.photo_name) {
-          res.setHeader('Content-Disposition', `inline; filename="${String(activityPhoto.photo_name)}"`);
+        const binary = decodeStoredBinary(activityPhoto.photo_data);
+        if (binary && binary.length > 0) {
+          const mime = String(activityPhoto.photo_mime || 'application/octet-stream');
+          res.setHeader('Content-Type', mime);
+          res.setHeader('Content-Length', String(binary.length));
+          if (activityPhoto.photo_name) {
+            res.setHeader('Content-Disposition', `inline; filename="${String(activityPhoto.photo_name)}"`);
+          }
+          return res.end(binary);
         }
-        return res.end(activityPhoto.photo_data);
       }
     }
 
@@ -553,12 +658,16 @@ router.get('/:id/photo', isAuthenticated, async (req, res) => {
       const declarationPhoto = Array.isArray(declarationResult) ? declarationResult[0] : declarationResult;
 
       if (declarationPhoto?.photo_data) {
-        const mime = String(declarationPhoto.photo_mime || 'application/octet-stream');
-        res.setHeader('Content-Type', mime);
-        if (declarationPhoto.photo_name) {
-          res.setHeader('Content-Disposition', `inline; filename="${String(declarationPhoto.photo_name)}"`);
+        const binary = decodeStoredBinary(declarationPhoto.photo_data);
+        if (binary && binary.length > 0) {
+          const mime = String(declarationPhoto.photo_mime || 'application/octet-stream');
+          res.setHeader('Content-Type', mime);
+          res.setHeader('Content-Length', String(binary.length));
+          if (declarationPhoto.photo_name) {
+            res.setHeader('Content-Disposition', `inline; filename="${String(declarationPhoto.photo_name)}"`);
+          }
+          return res.end(binary);
         }
-        return res.end(declarationPhoto.photo_data);
       }
     }
 

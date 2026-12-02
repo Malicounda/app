@@ -125,18 +125,24 @@ export default function GuideProfilePage() {
 
     // Mutation pour mettre à jour le profil du guide
     const updateMutation = useMutation({
-        mutationFn: (data: any) => apiRequest({
-            url: `/api/guides/${user?.guideId}`,
-            method: 'PUT',
-            data
-        }),
+        mutationFn: (data: any) => {
+            const targetGuideId = (guideData as any)?.id ?? (guideData as any)?.guideId ?? user?.id;
+            if (!targetGuideId) {
+                return Promise.reject(new Error("Profil guide introuvable."));
+            }
+            return apiRequest({
+                url: `/api/guides/${targetGuideId}`,
+                method: 'PUT',
+                data
+            });
+        },
         onSuccess: () => {
             toast({
                 title: "Profil mis à jour",
                 description: "Vos informations ont été enregistrées avec succès.",
             });
             setEditMode(false);
-            queryClient.invalidateQueries({ queryKey: ['/api/guides', user?.guideId] });
+            queryClient.invalidateQueries({ queryKey: ['/api/guides', user?.id] });
         },
         onError: (error: any) => {
             toast({

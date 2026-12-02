@@ -15,8 +15,9 @@ export function useUnreadNotificationsCount() {
     },
     enabled: isOnline && isAuthenticated,
     retry: false,
-    refetchInterval: isOnline && isAuthenticated ? 5000 : false,
+    refetchInterval: isOnline && isAuthenticated ? 30_000 : false,
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: isOnline && isAuthenticated,
-    staleTime: 0,
+    staleTime: 15_000,
   });
 }

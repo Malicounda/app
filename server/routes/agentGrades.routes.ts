@@ -5,7 +5,7 @@ import { isAdmin, isAuthenticated } from './middlewares/auth.middleware.js';
 const router = Router();
 
 router.use(isAuthenticated);
-router.get('/', isAdmin, listAgentGrades);
+router.get('/', listAgentGrades);
 router.post('/', isAdmin, createAgentGrade);
 router.put('/:id', isAdmin, updateAgentGrade);
 router.delete('/:id', isAdmin, deleteAgentGrade);

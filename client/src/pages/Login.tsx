@@ -95,10 +95,12 @@ export default function Login() {
   useEffect(() => {
     try {
       const expiredMsg = localStorage.getItem("sessionExpiredMessage");
+      const expiredTitle = localStorage.getItem("sessionExpiredTitle") || "Session expirée";
       if (expiredMsg) {
         localStorage.removeItem("sessionExpiredMessage");
+        localStorage.removeItem("sessionExpiredTitle");
         toast({
-          title: "Session expirée",
+          title: expiredTitle,
           description: expiredMsg,
           variant: "destructive",
         });
@@ -187,14 +189,16 @@ export default function Login() {
       style={{ backgroundImage: loginTheme.bgImage ? `url("${loginTheme.bgImage}")` : 'url("/login_bg_chasse.png")', backgroundColor: loginTheme.bgColor || undefined }}
     >
       <div className="w-full max-w-md bg-white/30 backdrop-blur-lg border-2 border-white/80 rounded-3xl shadow-2xl p-8 relative">
-        {typeof navigator !== 'undefined' && !navigator.userAgent.includes('ChasseAPK') && canShowBackToModules && (
+        {typeof navigator !== 'undefined' && !navigator.userAgent.includes('ChasseAPK') && (
           <button
             type="button"
-            onClick={() => setLocation('/?showModules=1')}
-            className="mb-3 inline-flex items-center gap-2 text-green-700 hover:text-green-800" style={loginTheme.primary ? { color: loginTheme.primary } : {}}
+            onClick={() => setLocation('/')}
+            aria-label="Accueil"
+            title="Retour à l'accueil"
+            className="mb-3 inline-flex items-center justify-center rounded-xl border border-emerald-700/30 bg-white/85 hover:bg-white p-2 text-green-700 hover:text-green-800 shadow-sm transition-colors"
+            style={loginTheme.primary ? { color: loginTheme.primary, borderColor: `${loginTheme.primary}40` } : {}}
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Retour</span>
           </button>
         )}
         <div className="w-24 h-24 mx-auto mb-4 rounded-full flex items-center justify-center overflow-hidden border-2 border-green-100 shadow-sm bg-white">

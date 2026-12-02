@@ -1,20 +1,14 @@
 import { Router } from 'express';
+import { sql } from 'drizzle-orm';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
-import postgres from 'postgres';
-import dotenv from 'dotenv';
-import path from 'path';
-
-dotenv.config({ path: path.resolve(process.cwd(), '.env') });
-const connectionString = process.env.DATABASE_URL || "";
-const client = postgres(connectionString, { max: 1 });
+import { db, pg } from '../db.js';
 
 const router = Router();
 
 // GET /api/species -> liste des espèces
 router.get('/', isAuthenticated, async (req, res) => {
   try {
-    // Utiliser une requête SQL directe pour récupérer les espèces
-    const result = await client`
+    const result = (await db.execute(sql`
       SELECT 
         id,
         species_id as "speciesId",
@@ -27,7 +21,7 @@ router.get('/', isAuthenticated, async (req, res) => {
       FROM taxe_especes 
       WHERE is_active = true 
       ORDER BY created_at DESC
-    `;
+    `)) as any[];
     
     return res.json(result);
   } catch (err) {
@@ -63,7 +57,7 @@ router.get('/:id', isAuthenticated, async (req, res) => {
       return res.status(400).json({ message: "Paramètre id invalide" });
     }
     
-    const result = await client`
+    const result = (await db.execute(sql`
       SELECT 
         id,
         species_id as "speciesId",
@@ -75,7 +69,7 @@ router.get('/:id', isAuthenticated, async (req, res) => {
         updated_at as "updatedAt"
       FROM taxe_especes 
       WHERE id = ${idNum}
-    `;
+    `)) as any[];
     
     if (result.length === 0) {
       return res.status(404).json({ message: "Espèce introuvable" });
@@ -102,9 +96,9 @@ router.post('/', isAuthenticated, async (req, res) => {
     }
     
     // Vérifier si le code existe déjà
-    const existingSpecies = await client`
+    const existingSpecies = (await db.execute(sql`
       SELECT id FROM taxe_especes WHERE code = ${code.toUpperCase()}
-    `;
+    `)) as any[];
     
     if (existingSpecies.length > 0) {
       return res.status(400).json({ 
@@ -115,11 +109,11 @@ router.post('/', isAuthenticated, async (req, res) => {
     // Générer un speciesId unique
     const speciesId = code.toUpperCase();
     
-    const result = await client`
+    const result = (await db.execute(sql`
       INSERT INTO taxe_especes (species_id, name, price, code, is_active, created_at, updated_at)
       VALUES (${speciesId}, ${name.trim()}, ${Number(price)}, ${code.toUpperCase()}, true, ${new Date()}, ${new Date()})
       RETURNING *
-    `;
+    `)) as any[];
     
     return res.status(201).json({
       message: "Espèce créée avec succès",
@@ -145,9 +139,9 @@ router.put('/:id', isAuthenticated, async (req, res) => {
     const { name, price, code, isActive } = req.body;
     
     // Vérifier que l'espèce existe
-    const existingSpecies = await client`
+    const existingSpecies = (await db.execute(sql`
       SELECT id FROM taxe_especes WHERE id = ${idNum}
-    `;
+    `)) as any[];
     
     if (existingSpecies.length === 0) {
       return res.status(404).json({ message: "Espèce introuvable" });
@@ -155,9 +149,9 @@ router.put('/:id', isAuthenticated, async (req, res) => {
     
     // Vérifier si le code existe déjà (sauf pour l'espèce actuelle)
     if (code) {
-      const duplicateCode = await client`
+      const duplicateCode = (await db.execute(sql`
         SELECT id FROM taxe_especes WHERE code = ${code.toUpperCase()} AND id != ${idNum}
-      `;
+      `)) as any[];
       
       if (duplicateCode.length > 0) {
         return res.status(400).json({ 
@@ -198,7 +192,7 @@ router.put('/:id', isAuthenticated, async (req, res) => {
     // WHERE id param
     params.push(idNum);
 
-    await client.unsafe(
+    await pg.query(
       `UPDATE taxe_especes SET ${setClauses.join(', ')} WHERE id = $${params.length}`,
       params
     );
@@ -222,20 +216,20 @@ router.delete('/:id', isAuthenticated, async (req, res) => {
     }
     
     // Vérifier que l'espèce existe
-    const existingSpecies = await client`
+    const existingSpecies = (await db.execute(sql`
       SELECT id FROM taxe_especes WHERE id = ${idNum}
-    `;
+    `)) as any[];
     
     if (existingSpecies.length === 0) {
       return res.status(404).json({ message: "Espèce introuvable" });
     }
     
     // Soft delete en mettant isActive à false
-    await client`
+    await db.execute(sql`
       UPDATE taxe_especes 
       SET is_active = false, updated_at = ${new Date()}
       WHERE id = ${idNum}
-    `;
+    `);
     
     return res.json({ message: "Espèce supprimée avec succès" });
   } catch (err) {
