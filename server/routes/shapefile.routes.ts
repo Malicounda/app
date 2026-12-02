@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { uploadShapefile } from '../controllers/shapefile.controller.js';
+import { previewShapefile, uploadShapefile } from '../controllers/shapefile.controller.js';
 import { isAuthenticated, isAdmin } from './middlewares/auth.middleware.js';
 
 const router = Router();
@@ -12,17 +12,22 @@ const upload = multer({
   limits: { fileSize: 50 * 1024 * 1024 } // 50MB max
 });
 
+const shapefileFields = upload.fields([
+  { name: 'shp', maxCount: 1 },
+  { name: 'shx', maxCount: 1 },
+  { name: 'dbf', maxCount: 1 },
+  { name: 'prj', maxCount: 1 }
+]);
+
+// Route pour prévisualiser les colonnes .dbf et les premières lignes avant import
+router.post('/preview', isAuthenticated, isAdmin, shapefileFields, previewShapefile);
+
 // Route pour téléverser un shapefile
 router.post(
   '/upload',
   isAuthenticated,
   isAdmin,
-  upload.fields([
-    { name: 'shp', maxCount: 1 },
-    { name: 'shx', maxCount: 1 },
-    { name: 'dbf', maxCount: 1 },
-    { name: 'prj', maxCount: 1 }
-  ]),
+  shapefileFields,
   uploadShapefile
 );
 

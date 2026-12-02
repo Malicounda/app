@@ -13,17 +13,21 @@ import SessionLockOverlay from "@/components/layout/SessionLockOverlay";
 import { Toaster } from "@/components/ui/sonner"; // Changé de toaster à sonner
 import { useAuth } from "@/contexts/AuthContext";
 import { useDisableContextMenu } from "@/hooks/useDisableContextMenu";
+import { usePageSeo } from "@/hooks/usePageSeo";
 import { usePortalDomains } from "@/hooks/usePortalDomains";
 import { useSessionHeartbeat } from "@/hooks/useSessionHeartbeat";
 import { ArrowLeft, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import NotFound from "@/pages/not-found";
-import { isUserSuperAdmin } from "@/utils/navigation";
+import { getHomePage, isUserSuperAdmin } from "@/utils/navigation";
 import { getLoginRoute } from "@/utils/getLoginRoute";
 import { isChasseAPK } from "@/utils/environment";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
-import { Route, Switch, useLocation, Router as WouterRouter } from "wouter";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { Redirect, Route, Switch, useLocation, Router as WouterRouter } from "wouter";
+import { formatOpaqueHref, useOpaqueBrowserLocation } from "@/lib/opaqueRouter";
+import { OPAQUE_BLOCKED_INTERNAL_PATH, isPublicRoutePath } from "@shared/opaqueRoutes";
+import { lazyWithRetry as lazy } from "@/utils/lazyWithRetry";
 import { PwaUpdatePrompt } from "@/components/ui/PwaUpdatePrompt";
 import { OtaUpdatePrompt } from "@/components/ui/OtaUpdatePrompt";
 import { initOtaUpdater } from "@/lib/otaUpdater";
@@ -31,16 +35,18 @@ import { SplashScreen } from "@/components/ui/SplashScreen";
 import PageLoader from "@/components/ui/PageLoader";
 import NetworkStatusBanner from "@/components/ui/NetworkStatusBanner";
 
-// Pages d'entrée et dashboards principaux gardés en import direct pour un démarrage instantané
+// Page d'entrée gardée en import direct pour un démarrage instantané
 import HomePageWrapper from "@/components/auth/HomePageWrapper";
-import Login from "@/pages/Login";
-import SystemLogin from "@/pages/SystemLogin";
-import AlerteLogin from "@/pages/AlerteLogin";
-import ReboisementLogin from "@/pages/ReboisementLogin";
-import AdminDashboard from "@/pages/admin/AdminDashboard";
-import RegionalAgentDashboard from "@/pages/Regional/regional-dashboard";
-import SectorAgentDashboard from "@/pages/agents-secteur/Dashboard";
-import HunterDashboard from "@/pages/Hunter/Dashboard";
+
+// Pages de connexion et tableaux de bord chargés à la demande (réduit fortement le bundle initial)
+const Login = lazy(() => import("@/pages/Login"));
+const SystemLogin = lazy(() => import("@/pages/SystemLogin"));
+const AlerteLogin = lazy(() => import("@/pages/AlerteLogin"));
+const ReboisementLogin = lazy(() => import("@/pages/ReboisementLogin"));
+const AdminDashboard = lazy(() => import("@/pages/admin/AdminDashboard"));
+const RegionalAgentDashboard = lazy(() => import("@/pages/Regional/regional-dashboard"));
+const SectorAgentDashboard = lazy(() => import("@/pages/agents-secteur/Dashboard"));
+const HunterDashboard = lazy(() => import("@/pages/Hunter/Dashboard"));
 
 // Code-splitting (lazy-loading) des pages métier : charge uniquement ce que l'utilisateur ouvre
 const RegisterForm = lazy(() => import("@/components/auth/RegisterForm"));
@@ -60,6 +66,7 @@ const GeoJSONTestPage = lazy(() => import("@/pages/GeoJSONTestPage"));
 const AssociateHunters = lazy(() => import("@/pages/Guides/AssociateHunters"));
 const GuideDashboard = lazy(() => import("@/pages/Guides/GuideDashboard"));
 const Guides = lazy(() => import("@/pages/Guides/Guides"));
+const AmodiatairesPage = lazy(() => import("@/pages/Amodiataires/AmodiatairesPage"));
 const AdminHistory = lazy(() => import("@/pages/Historique/AdminHistory"));
 const History = lazy(() => import("@/pages/Historique/History"));
 const MapPage = lazy(() => import("@/pages/MapPage"));
@@ -75,6 +82,8 @@ const HunterPermits = lazy(() => import("@/pages/Permis/HunterPermits"));
 const PermitRequestReception = lazy(() => import("@/pages/Permis/PermitRequestReception"));
 const Permits = lazy(() => import("@/pages/Permis/Permits"));
 const ProduitsForestiers = lazy(() => import("@/pages/ProduitsForestiers"));
+const ChassePublicPage = lazy(() => import("@/pages/ChassePublicPage"));
+const AlertesPublicPage = lazy(() => import("@/pages/AlertesPublicPage"));
 const Agents = lazy(() => import("@/pages/Profile/Agents"));
 const Hunters = lazy(() => import("@/pages/Profile/Hunters"));
 const Profile = lazy(() => import("@/pages/Profile/ProfilePage"));
@@ -147,6 +156,44 @@ function MyRequestsRedirect() {
   return null;
 }
 
+function OpaqueBlockedView() {
+  const { logout } = useAuth();
+  const [isRedirecting, setIsRedirecting] = useState(false);
+
+  const handleReturnToLogin = async () => {
+    if (isRedirecting) return;
+    setIsRedirecting(true);
+    try {
+      await logout();
+    } catch {
+      window.location.replace(getLoginRoute());
+    }
+  };
+
+  return (
+    <div className="min-h-screen w-full flex items-center justify-center bg-slate-50 p-4">
+      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-lg">
+        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-red-50 text-red-600">
+          <Lock className="h-7 w-7" />
+        </div>
+        <h1 className="text-xl font-bold text-slate-900">Lien expiré ou inaccessible</h1>
+        <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+          Votre session a expiré ou cette adresse n&apos;est plus valide. Veuillez vous reconnecter.
+        </p>
+        <Button
+          type="button"
+          disabled={isRedirecting}
+          onClick={handleReturnToLogin}
+          className="mt-6 w-full bg-emerald-700 hover:bg-emerald-800 text-white"
+        >
+          <ArrowLeft className="mr-2 h-4 w-4" />
+          {isRedirecting ? "Redirection vers la connexion…" : "Retour à la page de connexion"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function Router() {
   const [location, setLocation] = useLocation();
   const { user, isLoading } = useAuth();
@@ -175,17 +222,12 @@ function Router() {
   // Heartbeat de session + verrouillage d'écran après inactivité
   const sessionHeartbeat = useSessionHeartbeat(isAuthenticated, disableLockScreen);
 
-  const publicRoutes = ["/", "/login", "/connexion", "/register", "/permit-simple", "/select-profile", "/produits-forestiers", "/reboisement-pepinieres", "/reboisement-login", "/alerte", "/alerte-login"];
-  
-  // Normalisation de l'URL pour gérer le préfixe public_id (UUID v4 de 36 caractères)
-  const pathParts = location.split('/');
-  const urlPublicId = (pathParts.length > 1 && pathParts[1].length === 36) ? pathParts[1] : '';
-  const routerBase = urlPublicId ? `/${urlPublicId}` : '';
-  const normalizedLocation = urlPublicId ? location.replace(`/${urlPublicId}`, '') || '/' : location;
+  const normalizedLocation = location || '/';
 
-  const isPublicRoute = publicRoutes.some(
-    (route) => normalizedLocation === route || (route !== "/" && normalizedLocation.startsWith(route))
-  );
+  // Synchronisation automatique SEO (index pour les 6 pages vitrines publiques, noindex pour le reste)
+  usePageSeo(normalizedLocation);
+
+  const isPublicRoute = isPublicRoutePath(normalizedLocation);
 
   // Bloquer les gestes de retour (swipe-back) sur mobile quand authentifié,
   // et aussi sur la Home publique ('/') pour éviter les retours indésirables depuis l'accueil
@@ -227,6 +269,14 @@ function Router() {
   // Plus aucune logique de redirection globale ici pour éviter les conflits.
 
   if (isLoading) {
+    const isApkSplash =
+      typeof navigator !== 'undefined' &&
+      (navigator.userAgent.includes('ChasseAPK') ||
+        navigator.userAgent.includes('AlerteAPK') ||
+        Boolean((window as any)?.Capacitor?.isNativePlatform?.()));
+    if (isApkSplash) {
+      return <div className="min-h-screen bg-white" />;
+    }
     return <SplashScreen message={wasAuthenticatedRef.current ? "Déconnexion en cours..." : "Connexion en cours..."} />;
   }
 
@@ -239,6 +289,16 @@ function Router() {
       forceLogout={sessionHeartbeat.forceLogout}
     />
   ) : null;
+
+  if (normalizedLocation === OPAQUE_BLOCKED_INTERNAL_PATH) {
+    return (
+      <>
+        {lockOverlay}
+        <PwaUpdatePrompt />
+        <OpaqueBlockedView />
+      </>
+    );
+  }
 
   if (isPublicRoute) {
     return (
@@ -325,6 +385,18 @@ function Router() {
             </div>
           )}
         />
+        <Route path="/chasse" component={ChassePublicPage} />
+        <Route path="/alertes" component={AlertesPublicPage} />
+        <Route
+          path="/a-propos"
+          component={() => {
+            const [, setLocation] = useLocation();
+            useEffect(() => {
+              setLocation("/", { replace: true });
+            }, [setLocation]);
+            return null;
+          }}
+        />
         <Route path="/produits-forestiers" component={ProduitsForestiers} />
         <Route path="/reboisement-pepinieres" component={ReboisementPepinieres} />
         <Route path="/reboisement-login" component={ReboisementLogin} />
@@ -347,7 +419,7 @@ function Router() {
   // Routes Reboisement rendues dans un layout dédié (sans MainLayout CHASSE)
   if (normalizedLocation.startsWith('/reboisement')) {
     return (
-      <WouterRouter base={routerBase}>
+      <>
       {lockOverlay}
       <PwaUpdatePrompt />
       <ReforestLayout>
@@ -430,12 +502,12 @@ function Router() {
           </Route>
         </Switch>
       </ReforestLayout>
-      </WouterRouter>
+      </>
     );
   }
 
   return (
-    <WouterRouter base={routerBase}>
+    <>
     {lockOverlay}
     <PwaUpdatePrompt />
     <MainLayout>
@@ -699,6 +771,20 @@ function Router() {
             </ProtectedRoute>
           </ChasseRoute>
         </Route>
+        <Route path="/amodiataire">
+          <ChasseRoute>
+            <ProtectedRoute allowedRoles={["amodiataire", "admin", "agent", "sub-agent"]}>
+              <AmodiatairesPage />
+            </ProtectedRoute>
+          </ChasseRoute>
+        </Route>
+        <Route path="/amodiataires">
+          <ChasseRoute>
+            <ProtectedRoute allowedRoles={["admin", "agent", "sub-agent", "brigade", "triage", "poste-control", "sous-secteur", "amodiataire"]}>
+              <AmodiatairesPage />
+            </ProtectedRoute>
+          </ChasseRoute>
+        </Route>
         {/* Redirection de fallback pour l'ancien tableau de bord admin */}
         <Route
           path="/dashboard-admin"
@@ -908,7 +994,7 @@ function Router() {
         <Route path="/sms">
           <ChasseRoute>
             <ProtectedRoute
-              allowedRoles={["admin","agent","sub-agent","brigade","triage","poste-control","sous-secteur","hunter","hunting-guide"]}
+              allowedRoles={["admin","agent","sub-agent","brigade","triage","poste-control","sous-secteur","hunter","hunting-guide","amodiataire"]}
               allowAlerteRoles
             >
               <SMSPage />
@@ -1040,7 +1126,7 @@ function Router() {
         <Route path="/alerts">
           <ChasseRoute>
             <ProtectedRoute
-              allowedRoles={["admin", "agent", "sub-agent", "brigade", "triage", "poste-control", "sous-secteur", "hunter", "hunting-guide"]}
+              allowedRoles={["admin", "agent", "sub-agent", "brigade", "triage", "poste-control", "sous-secteur", "hunter", "hunting-guide", "amodiataire"]}
               allowAlerteRoles
             >
               <AlertsPage />
@@ -1085,7 +1171,7 @@ function Router() {
         <Route component={NotFound} />
       </Switch>
     </MainLayout>
-    </WouterRouter>
+    </>
   );
 }
 
@@ -1139,7 +1225,7 @@ function applyTheme(cfg: any, user: any, location: string) {
       lowerLoc.startsWith('/sous-secteur') || lowerLoc.startsWith('/brigade') || lowerLoc.startsWith('/triage') ||
       lowerLoc.startsWith('/poste-control') || lowerLoc.startsWith('/dashboard') || lowerLoc.startsWith('/permits') ||
       lowerLoc.startsWith('/permit-request') || lowerLoc.startsWith('/gestion-permis') || lowerLoc.startsWith('/taxes') ||
-      lowerLoc.startsWith('/guides') || lowerLoc.startsWith('/agents') || lowerLoc.startsWith('/hunters') ||
+      lowerLoc.startsWith('/guides') || lowerLoc.startsWith('/amodiataire') || lowerLoc.startsWith('/agents') || lowerLoc.startsWith('/hunters') ||
       lowerLoc.startsWith('/chasse') || lowerLoc.startsWith('/especes') || lowerLoc.startsWith('/infractions') ||
       lowerLoc.startsWith('/history') || lowerLoc.startsWith('/statistics') || lowerLoc.startsWith('/hunting') ||
       lowerLoc.startsWith('/regions-zones') ||
@@ -1361,10 +1447,12 @@ function App() {
   return (
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
-        <AuthWrapper>
-          <AlerteApkNotifications />
-          <AppContent />
-        </AuthWrapper>
+        <WouterRouter hook={useOpaqueBrowserLocation} hrefs={formatOpaqueHref}>
+          <AuthWrapper>
+            <AlerteApkNotifications />
+            <AppContent />
+          </AuthWrapper>
+        </WouterRouter>
       </QueryClientProvider>
     </ErrorBoundary>
   );

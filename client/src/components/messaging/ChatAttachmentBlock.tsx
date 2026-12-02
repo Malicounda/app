@@ -31,7 +31,7 @@ function AuthInlineImage({ url, alt, className }: { url: string; alt: string; cl
     authenticatedFetch(url)
       .then(async (res) => {
         if (!res.ok) {
-          let msg = `Erreur ${res.status}`;
+          let msg = "Impossible de charger la pièce jointe.";
           try {
             const j = await res.json();
             msg = j?.message || msg;

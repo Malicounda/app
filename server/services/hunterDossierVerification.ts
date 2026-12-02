@@ -593,7 +593,10 @@ export async function sendDossierNotificationMessage(
   senderUserId: number,
   hunterId: number,
   subject: string,
-  content: string
+  content: string,
+  notificationService?: {
+    sendToUser: (userId: number, payload: { title: string; body: string; data?: any }) => Promise<void> | void;
+  }
 ): Promise<{ sent: boolean; recipientUsername?: string | null }> {
   try {
     const linkedUser: any = await storage.getUserByHunterId(hunterId);
@@ -604,7 +607,7 @@ export async function sendDossierNotificationMessage(
     const domaineRows: any[] = Array.isArray(domaineRes) ? domaineRes : (domaineRes?.rows || []);
     const domaineId = domaineRows.length > 0 ? Number(domaineRows[0].id) : undefined;
 
-    await storage.createMessage({
+    const createdMessage: any = await storage.createMessage({
       senderId: senderUserId,
       recipientId: Number(linkedUser.id),
       subject,
@@ -612,6 +615,14 @@ export async function sendDossierNotificationMessage(
       type: 'standard',
       ...(domaineId ? { domaineId } : {}),
     } as any);
+
+    if (notificationService) {
+      void notificationService.sendToUser(Number(linkedUser.id), {
+        title: subject,
+        body: content.replace(/\s+/g, ' ').trim().slice(0, 180),
+        data: { type: 'MESSAGE', entityId: createdMessage?.id },
+      });
+    }
 
     return { sent: true, recipientUsername: linkedUser.username ?? null };
   } catch (err) {

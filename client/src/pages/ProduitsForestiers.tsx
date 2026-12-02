@@ -1,110 +1,96 @@
-import React from 'react';
-import { useLocation } from 'wouter';
-import { ArrowLeft, Trees, FileText, TrendingUp, Package } from 'lucide-react';
-import { usePortalDomains } from '@/hooks/usePortalDomains';
+import React from "react";
+import { Link } from "wouter";
+import { ArrowRight, FileText, Package, Trees, TrendingUp } from "lucide-react";
+import PublicSiteLayout from "@/components/public/PublicSiteLayout";
+import { usePageSeo } from "@/hooks/usePageSeo";
 
 export default function ProduitsForestiers() {
-  const [, setLocation] = useLocation();
-  const { canShowBackToModules } = usePortalDomains();
+  usePageSeo("/produits-forestiers");
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-teal-50 via-teal-100 to-cyan-50">
-      {/* Header */}
-      <div className="bg-teal-600 text-white py-6 shadow-lg">
-        <div className="container mx-auto px-4">
-          {canShowBackToModules && (
-            <button
-              onClick={() => setLocation('/?showModules=1')}
-              className="flex items-center gap-2 text-white hover:text-teal-100 transition-colors mb-4"
-            >
-              <ArrowLeft className="w-5 h-5" />
-              <span>Retour à l'accueil</span>
-            </button>
-          )}
-          <div className="flex items-center gap-4">
-            <Trees className="w-12 h-12" />
+    <PublicSiteLayout>
+      <section className="bg-gradient-to-br from-teal-800 via-teal-700 to-cyan-800 text-white py-14 sm:py-18">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <p className="inline-flex items-center rounded-full bg-white/15 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-teal-100">
+            Domaine Eaux et Forêts · Module en développement
+          </p>
+          <div className="mt-4 flex items-center gap-4">
+            <Trees className="w-11 h-11 shrink-0" />
             <div>
-              <h1 className="text-3xl font-bold">Produits Forestiers</h1>
-              <p className="text-teal-100">Circulation des produits forestiers</p>
+              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
+                Produits Forestiers — Circulation, Traçabilité &amp; Économie Forestière
+              </h1>
+              <p className="mt-2 text-teal-100 text-lg">
+                Circulation des produits forestiers, économie circulaire, CITES et gestion durable
+              </p>
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* Content */}
-      <div className="container mx-auto px-4 py-12">
-        {/* Hero Section */}
-        <div className="bg-white rounded-2xl shadow-xl p-8 mb-8">
-          <h2 className="text-2xl font-bold text-gray-800 mb-4">
-            Gestion de la circulation des produits forestiers
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-sm">
+          <h2 className="text-2xl font-bold text-slate-900 mb-3">
+            Circulation des produits forestiers, économie forestière et durabilité
           </h2>
-          <p className="text-gray-600 text-lg leading-relaxed">
-            Ce module permet de gérer et suivre la circulation des produits forestiers 
-            sur le territoire national. Il assure la traçabilité et le contrôle des 
-            mouvements de bois et autres produits issus des forêts.
+          <p className="text-slate-600 text-base sm:text-lg leading-relaxed">
+            Ce module conçu dans le cadre de l&apos;initiative SYSCoDi vise à structurer le suivi de la circulation des
+            produits forestiers, à renforcer la traçabilité des ressources forestières et des essences encadrées
+            (y compris au regard des exigences CITES), et à soutenir l&apos;économie forestière, l&apos;économie
+            circulaire et la gestion durable.
           </p>
         </div>
 
-        {/* Features Grid */}
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
-          {/* Feature 1 */}
-          <div className="bg-white rounded-xl shadow-lg p-6 hover:shadow-xl transition-shadow">
-            <div className="w-14 h-14 bg-teal-100 rounded-full flex items-center justify-center mb-4">
-              <FileText className="w-7 h-7 text-teal-600" />
+        <div className="grid md:grid-cols-3 gap-6">
+          <article className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+            <div className="w-12 h-12 bg-teal-50 rounded-xl flex items-center justify-center mb-4">
+              <FileText className="w-6 h-6 text-teal-700" />
             </div>
-            <h3 className="text-xl font-semibold text-gray-800 mb-3">
-              Permis de circulation
-            </h3>
-            <p className="text-gray-600">
-              Délivrance et gestion des permis de circulation pour le transport 
-              des produits forestiers.
+            <h3 className="text-lg font-semibold text-slate-900 mb-2">Permis de circulation</h3>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Structuration et suivi numérique des autorisations de circulation pour le transport des produits
+              forestiers.
             </p>
-          </div>
+          </article>
 
-          {/* Feature 2 */}
-          <div className="bg-white rounded-xl shadow-lg p-6 hover:shadow-xl transition-shadow">
-            <div className="w-14 h-14 bg-teal-100 rounded-full flex items-center justify-center mb-4">
-              <TrendingUp className="w-7 h-7 text-teal-600" />
+          <article className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+            <div className="w-12 h-12 bg-teal-50 rounded-xl flex items-center justify-center mb-4">
+              <TrendingUp className="w-6 h-6 text-teal-700" />
             </div>
-            <h3 className="text-xl font-semibold text-gray-800 mb-3">
-              Suivi en temps réel
-            </h3>
-            <p className="text-gray-600">
-              Traçabilité complète des mouvements de produits forestiers 
-              avec géolocalisation.
+            <h3 className="text-lg font-semibold text-slate-900 mb-2">Suivi et traçabilité</h3>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Suivi géolocalisé des mouvements et contrôles de cohérence tout au long de la chaîne de transport.
             </p>
-          </div>
+          </article>
 
-          {/* Feature 3 */}
-          <div className="bg-white rounded-xl shadow-lg p-6 hover:shadow-xl transition-shadow">
-            <div className="w-14 h-14 bg-teal-100 rounded-full flex items-center justify-center mb-4">
-              <Package className="w-7 h-7 text-teal-600" />
+          <article className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+            <div className="w-12 h-12 bg-teal-50 rounded-xl flex items-center justify-center mb-4">
+              <Package className="w-6 h-6 text-teal-700" />
             </div>
-            <h3 className="text-xl font-semibold text-gray-800 mb-3">
-              Inventaire
-            </h3>
-            <p className="text-gray-600">
-              Gestion des stocks et inventaire des produits forestiers 
-              en circulation.
+            <h3 className="text-lg font-semibold text-slate-900 mb-2">Inventaire, CITES &amp; économie circulaire</h3>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Consolidation des stocks, appui aux ingénieurs des travaux et indicateurs pour la gestion durable,
+              l&apos;économie forestière et l&apos;économie circulaire.
             </p>
-          </div>
+          </article>
         </div>
 
-        {/* Demo Notice */}
-        <div className="bg-gradient-to-r from-teal-500 to-cyan-500 rounded-2xl shadow-xl p-8 text-white text-center">
-          <h3 className="text-2xl font-bold mb-4">Module en développement</h3>
-          <p className="text-teal-50 text-lg mb-6">
-            Cette fonctionnalité sera bientôt disponible. Elle permettra une gestion 
-            complète et digitalisée de la circulation des produits forestiers.
-          </p>
-          <button
-            onClick={() => setLocation('/')}
-            className="bg-white text-teal-600 px-8 py-3 rounded-lg font-semibold hover:bg-teal-50 transition-colors"
+        <div className="bg-gradient-to-r from-teal-700 to-cyan-700 rounded-2xl p-6 sm:p-8 text-white flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div>
+            <h3 className="text-xl font-bold">Module en cours de développement</h3>
+            <p className="mt-1 text-teal-50 text-sm sm:text-base max-w-2xl">
+              Cette brique est développée progressivement par SYSCoDi afin de compléter les modules déjà opérationnels.
+            </p>
+          </div>
+          <Link
+            href="/reboisement-pepinieres"
+            className="inline-flex items-center gap-2 bg-white text-teal-800 px-5 py-2.5 rounded-lg font-semibold text-sm hover:bg-teal-50 transition-colors shrink-0"
           >
-            Retour à l'accueil
-          </button>
+            <span>Voir Reboisement & Pépinières</span>
+            <ArrowRight className="w-4 h-4" />
+          </Link>
         </div>
-      </div>
-    </div>
+      </section>
+    </PublicSiteLayout>
   );
 }

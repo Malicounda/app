@@ -34,16 +34,17 @@ RETURNS TRIGGER AS $$
 DECLARE
   existing_niveau TEXT;
 BEGIN
-  -- Vérifier si l'agent a déjà des affectations avec un niveau différent
-  SELECT niveau_hierarchique INTO existing_niveau
+  -- Vérifier si l'agent a déjà des affectations avec un niveau différent.
+  -- Cast explicite ::text pour compatibilité aussi bien avec TEXT qu'avec l'ENUM niveau_hierarchique.
+  SELECT niveau_hierarchique::text INTO existing_niveau
   FROM affectations
   WHERE agent_id = NEW.agent_id
-    AND id != NEW.id  -- Exclure la ligne en cours de modification
+    AND (NEW.id IS NULL OR id != NEW.id)  -- Exclure la ligne en cours de modification
   LIMIT 1;
 
-  IF existing_niveau IS NOT NULL AND existing_niveau != NEW.niveau_hierarchique THEN
+  IF existing_niveau IS NOT NULL AND existing_niveau != NEW.niveau_hierarchique::text THEN
     RAISE EXCEPTION 'Règle de Rang Unique violée: L''agent % a déjà le niveau %, impossible d''attribuer le niveau %',
-      NEW.agent_id, existing_niveau, NEW.niveau_hierarchique;
+      NEW.agent_id, existing_niveau, NEW.niveau_hierarchique::text;
   END IF;
 
   RETURN NEW;

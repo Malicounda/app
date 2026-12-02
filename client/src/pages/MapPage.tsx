@@ -1176,9 +1176,20 @@ const MapPage: React.FC = () => {
   useEffect(() => {
     const loadCount = async () => {
       try {
+        const hasTerritorialPilotage = Boolean((user as any)?.territorialScope);
+        if (
+          !user ||
+          user?.role === 'hunter' ||
+          user?.role === 'hunting-guide' ||
+          (!hasTerritorialPilotage && ((user as any)?.isDefaultRole || (user as any)?.isSupervisorRole))
+        ) {
+          setHuntingReportsCount(0);
+          return;
+        }
         const qs: string[] = [];
         const role = (user?.role || '').toLowerCase();
-        const isAdmin = role.includes('admin') || isUserSuperAdmin(user);
+        const isNationalPilotage = String((user as any)?.territorialScope || '').toLowerCase() === 'national';
+        const isAdmin = role.includes('admin') || isUserSuperAdmin(user) || isNationalPilotage;
 
         // Détection correcte des agents régionaux et secteur
         const isAgentGeneric = role === 'agent';
@@ -1227,7 +1238,7 @@ const MapPage: React.FC = () => {
     // Rafraîchir le compteur toutes les 2 minutes
     const interval = setInterval(loadCount, 120 * 1000);
     return () => clearInterval(interval);
-  }, [user?.role, (user as any)?.region, (user as any)?.departement]); // Recharger si le rôle ou la zone change
+  }, [user?.role, (user as any)?.region, (user as any)?.departement, (user as any)?.territorialScope]); // Recharger si le rôle ou la zone change
 
   // Suppression de l'activation automatique des alertes au montage (demande utilisateur)
 
@@ -1328,9 +1339,20 @@ const MapPage: React.FC = () => {
   useEffect(() => {
     const loadCount = async () => {
       try {
+        const hasTerritorialPilotage = Boolean((user as any)?.territorialScope);
+        if (
+          !user ||
+          user?.role === 'hunter' ||
+          user?.role === 'hunting-guide' ||
+          (!hasTerritorialPilotage && ((user as any)?.isDefaultRole || (user as any)?.isSupervisorRole))
+        ) {
+          setHuntingReportsCount(0);
+          return;
+        }
         const qs: string[] = [];
         const role = (user?.role || '').toLowerCase();
-        const isAdmin = role.includes('admin') || isUserSuperAdmin(user);
+        const isNationalPilotage = String((user as any)?.territorialScope || '').toLowerCase() === 'national';
+        const isAdmin = role.includes('admin') || isUserSuperAdmin(user) || isNationalPilotage;
         const isRegional = role.includes('regional');
         const isAgentGeneric = role.includes('agent');
         const isSector = role.includes('sector') || role.includes('secteur') || role.includes('sub-agent') || (isAgentGeneric && !!(user as any)?.departement);
@@ -1414,7 +1436,7 @@ const MapPage: React.FC = () => {
     };
     // Charger au montage et lorsque la zone/role change
     loadCount();
-  }, [user?.role, (user as any)?.region, (user as any)?.departement]);
+  }, [user?.role, (user as any)?.region, (user as any)?.departement, (user as any)?.territorialScope]);
 
   return (
     <div className="map-page-container">
@@ -2211,8 +2233,8 @@ const MapPage: React.FC = () => {
               </button>
             </>
           )}
-          {/* Bouton Abattage: admin/agents uniquement — masqué pour les rôles Alerte */}
-          {!(user?.role === 'hunter' || user?.role === 'hunting-guide') && !((user as any)?.isDefaultRole || (user as any)?.isSupervisorRole) && (
+          {/* Bouton Abattage: admin/agents et cadres pilotage territorial — masqué pour chasseurs/guides et rôles Alerte purs */}
+          {!(user?.role === 'hunter' || user?.role === 'hunting-guide') && (Boolean((user as any)?.territorialScope) || !((user as any)?.isDefaultRole || (user as any)?.isSupervisorRole)) && (
             <button
               className={`map-control-button ${showHuntingReports ? 'active' : ''}`}
               onClick={async () => {
@@ -2222,7 +2244,8 @@ const MapPage: React.FC = () => {
                   try {
                     const qs: string[] = [];
                     const role = (user?.role || '').toLowerCase();
-                    const isAdmin = role.includes('admin') || isUserSuperAdmin(user);
+                    const isNationalPilotage = String((user as any)?.territorialScope || '').toLowerCase() === 'national';
+                    const isAdmin = role.includes('admin') || isUserSuperAdmin(user) || isNationalPilotage;
 
                     // Détection correcte des agents régionaux et secteur
                     const isAgentGeneric = role === 'agent';

@@ -1,22 +1,8 @@
-/**
- * Détecte si on est dans l'APK Alerte de manière fiable.
- * User-agent « AlerteAPK » en premier (toujours injecté par le natif Android),
- * puis le bridge Capacitor en fallback.
- */
-function isInAlerteApk(): boolean {
-  if (typeof navigator !== "undefined" && navigator.userAgent.includes("AlerteAPK")) {
-    return true;
-  }
-  const cap =
-    typeof window !== "undefined"
-      ? (window as Window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor
-      : undefined;
-  return Boolean(cap?.isNativePlatform?.());
-}
+import { isCapacitorNative } from "@/utils/environment";
 
 /** Met à jour le badge sur l'icône de l'app (APK / launchers compatibles ShortcutBadger). */
 export async function syncLauncherBadge(count: number): Promise<void> {
-  if (!isInAlerteApk()) return;
+  if (!isCapacitorNative()) return;
   try {
     const { Badge } = await import("@capawesome/capacitor-badge");
     const { isSupported } = await Badge.isSupported();

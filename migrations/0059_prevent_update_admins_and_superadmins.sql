@@ -4,25 +4,30 @@ BEGIN;
 -- Objectif: empêcher la désactivation/suspension et le changement de rôle.
 CREATE OR REPLACE FUNCTION prevent_update_protected_users()
 RETURNS TRIGGER AS $$
+DECLARE
+  is_sa BOOLEAN := EXISTS (SELECT 1 FROM super_admins sa WHERE sa.user_id = OLD.id) OR COALESCE(OLD.is_super_admin, FALSE);
+  allow_sa_role_change BOOLEAN := current_setting('scodi.allow_superadmin_role_change', true) = 'on';
 BEGIN
-  -- Comptes protégés: super admin (présent dans super_admins) OU role=admin
-  IF EXISTS (SELECT 1 FROM super_admins sa WHERE sa.user_id = OLD.id) OR OLD.role = 'admin' THEN
+  -- Comptes protégés: super admin (super_admins / is_super_admin) OU role=admin
+  IF is_sa OR OLD.role = 'admin' THEN
 
-    -- Interdire le changement de rôle
+    -- Interdire le changement de rôle (autorisé pour un admin de domaine uniquement sous contrôle Super-Admin)
     IF NEW.role IS DISTINCT FROM OLD.role THEN
-      RAISE EXCEPTION 'Mise à jour interdite: changement de rôle interdit pour un compte protégé';
+      IF is_sa OR NOT allow_sa_role_change THEN
+        RAISE EXCEPTION 'Mise à jour interdite: changement de rôle interdit pour un compte protégé';
+      END IF;
     END IF;
 
-    -- Interdire la désactivation / suspension
-    IF NEW.is_active IS DISTINCT FROM OLD.is_active THEN
+    -- Interdire la désactivation (TRUE -> FALSE) tout en autorisant l'activation (FALSE -> TRUE)
+    IF COALESCE(OLD.is_active, FALSE) = TRUE AND COALESCE(NEW.is_active, FALSE) = FALSE THEN
       RAISE EXCEPTION 'Mise à jour interdite: désactivation interdite pour un compte protégé';
     END IF;
 
-    IF NEW.active IS DISTINCT FROM OLD.active THEN
+    IF COALESCE(OLD.active, FALSE) = TRUE AND COALESCE(NEW.active, FALSE) = FALSE THEN
       RAISE EXCEPTION 'Mise à jour interdite: désactivation (active) interdite pour un compte protégé';
     END IF;
 
-    IF NEW.is_suspended IS DISTINCT FROM OLD.is_suspended THEN
+    IF COALESCE(OLD.is_suspended, FALSE) = FALSE AND COALESCE(NEW.is_suspended, FALSE) = TRUE THEN
       RAISE EXCEPTION 'Mise à jour interdite: suspension interdite pour un compte protégé';
     END IF;
 

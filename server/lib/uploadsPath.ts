@@ -3,7 +3,7 @@ import path from 'path';
 
 /**
  * Dossier unique pour toutes les pièces jointes (messages, documents, etc.).
- * En prod Render : définir STORAGE_PATH sur un disque persistant (voir render.yaml).
+ * En production (OVH/VPS) : définir STORAGE_PATH sur un répertoire externe persistant (ex. /var/lib/scodi/uploads).
  */
 export function getUploadsDir(): string {
   const raw = (process.env.STORAGE_PATH || process.env.UPLOADS_DIR || 'uploads').trim();

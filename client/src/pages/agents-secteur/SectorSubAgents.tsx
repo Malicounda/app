@@ -1,4 +1,5 @@
 import ResponsivePage from "@/components/layout/ResponsivePage";
+import { AgentGradeSelect } from "@/components/agents/AgentGradeSelect";
 import { AlertDialog, AlertDialogAction, AlertDialogDescription, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -620,14 +621,11 @@ export default function SectorSubAgentsPage() {
 
               <div className="space-y-2">
                 <Label htmlFor="grade">Grade</Label>
-                <Input
+                <AgentGradeSelect
                   id="grade"
-                  placeholder="Grade"
                   value={grade}
-                  onChange={(e) => {
-                    const cleaned = e.target.value.replace(/[\p{N}\p{P}\p{S}_]+/gu, "");
-                    setGrade(cleaned);
-                  }}
+                  onChange={setGrade}
+                  withFormControl={false}
                 />
               </div>
 

@@ -1,0 +1,130 @@
+{
+  "auditDateUtc": "2026-12-01T09:15:38Z",
+  "auditMode": "PASSIVE_STATIC_CODE_AND_CONFIG_AUDIT",
+  "productionTouched": false,
+  "activeLoadTestsExecuted": false,
+  "preproductionEnvironmentDetected": false,
+  "git": {
+    "currentBranch": "syscodi-seo-mobile-step7",
+    "headCommit": "d0b113d",
+    "otherBranches": ["main", "backup-v123", "acd94219"],
+    "workingTreeDirty": true,
+    "notes": "Nombreux fichiers modifiés et non suivis en local (deploy/, docs/, routes, controllers, client)."
+  },
+  "runtimeToolchainLocal": {
+    "nodeVersion": "v22.23.5",
+    "npmVersion": "10.9.9",
+    "k6Installed": false,
+    "psqlInstalled": false,
+    "dockerInstalled": false,
+    "sshAvailable": true
+  },
+  "codebaseInventory": {
+    "routeFilesCount": 44,
+    "totalMatchedRouteEntries": 511,
+    "apiPrefixes": ["/api/v1", "/api"],
+    "controllersCount": 23,
+    "sqlMigrationsCount": 80,
+    "produitsForestiersBackendEndpoints": 0,
+    "produitsForestiersStatus": "Vitrine frontend uniquement (client/src/pages/ProduitsForestiers.tsx — Module en cours de développement)"
+  },
+  "measuredCodeBottlenecks": {
+    "dbPoolMaxConnectionsMain": {
+      "file": "server/db.ts",
+      "line": 23,
+      "value": 10,
+      "prepareStatementsEnabled": false,
+      "extraSingleConnectionPools": [
+        { "file": "server/routes/permitCategories.routes.ts", "line": 7, "max": 1 },
+        { "file": "server/routes/species.routes.ts", "line": 9, "max": 1 }
+      ]
+    },
+    "authAndDomainQueryAmplification": {
+      "perAuthenticatedDomainRequestSqlQueriesBeforeController": {
+        "withBearerJwtOnly": 7,
+        "withCookieSessionRollingTrue": 9,
+        "breakdown": [
+          "CustomPGStore.get (1 SELECT) + CustomPGStore.set due to rolling:true (1 INSERT/UPDATE)",
+          "auth.middleware.ts:27 storage.isSuperAdmin (2 SELECT: users + super_admins)",
+          "domain.middleware.ts:37 storage.isSuperAdmin (2 SELECT: users + super_admins)",
+          "domain.middleware.ts:43 storage.getUserDomainsByUserId -> calls isSuperAdmin AGAIN (2 SELECT) + user_domains (1 SELECT)"
+        ]
+      }
+    },
+    "nPlusOneAndUnboundedQueries": [
+      {
+        "endpoint": "GET /api/permits",
+        "file": "server/routes/permits.routes.ts",
+        "lines": "772-834",
+        "pattern": "SELECT sans LIMIT + Promise.all(computeValidityAndExpiry) exécutant 2 à 3 requêtes SQL par permis"
+      },
+      {
+        "endpoint": "GET /api/messages/sent",
+        "file": "server/routes/messages.routes.ts",
+        "lines": "460-495",
+        "pattern": "Promise.all(storage.getMessagesByParent(m.id)) — N+1 appelé toutes les 5 secondes par useInternalMessaging.ts"
+      },
+      {
+        "endpoint": "GET /api/territorial-kpi/overview",
+        "file": "server/routes/territorialKpi.routes.ts",
+        "lines": "256-360",
+        "pattern": "Promise.all de 8+ full-table scans simultanés + filtrage territorial en JavaScript"
+      },
+      {
+        "endpoint": "GET /api/protected-zones",
+        "file": "server/controllers/protectedZones.controller.ts",
+        "lines": "45-248",
+        "pattern": "Query information_schema.columns à chaque requête + 2 LEFT JOIN LATERAL ST_Intersects + ST_Transform + ST_SimplifyPreserveTopology + JSON.parse/stringify sans cache"
+      },
+      {
+        "endpoint": "GET /api/zones",
+        "file": "server/controllers/zones.controller.ts",
+        "lines": "117-218",
+        "pattern": "ST_Area(Geography) + ST_Perimeter(Geography) + ST_SimplifyPreserveTopology sur toutes les lignes, filtrage region/departement en JS, sans cache"
+      },
+      {
+        "endpoint": "GET /api/regions, /departements, /communes, /arrondissements",
+        "file": "server/controllers/regions.controller.ts",
+        "lines": "8-375",
+        "pattern": "information_schema.columns + ST_AsGeoJSON(ST_Transform(ST_Force2D)) sans simplification ni cache"
+      },
+      {
+        "endpoint": "GET /api/alerts/received/:userId",
+        "file": "server/controllers/alerts.controller.ts",
+        "lines": "1323-1337",
+        "pattern": "4 LEFT JOIN sans LIMIT ni pagination"
+      }
+    ],
+    "clientBackgroundPollingPerUser": {
+      "useLauncherBadge_30s": { "requestsPerMinutePerUser": 4, "endpoints": ["/api/alerts/unread-count", "/api/messages/unread-count"] },
+      "useSessionHeartbeat_60s": { "requestsPerMinutePerUser": 1, "endpoints": ["/api/auth/heartbeat"] },
+      "useInternalMessaging_5s_whenOpen": { "requestsPerMinutePerUser": 24, "endpoints": ["/api/messages/inbox", "/api/messages/sent"] },
+      "mapPageAlerts_60s_whenOpen": { "requestsPerMinutePerUser": 1, "endpoints": ["/api/alerts/map"] },
+      "socketIoPingIntervalMs": 10000
+    },
+    "rateLimiting": {
+      "authLimiter": { "windowMs": 900000, "maxPerIp": 20, "store": "in-memory" },
+      "apiLimiter": { "windowMs": 60000, "maxPerIp": 300, "store": "in-memory" }
+    },
+    "nodeProcessArchitecture": {
+      "processCount": 1,
+      "systemdUnit": "deploy/systemd/scodi-api.service",
+      "bcryptLibrary": "bcryptjs (pure JS, event-loop blocking)",
+      "doubleCompression": "Express compression() + Nginx gzip on",
+      "socketIoAdapter": "in-memory Map<number, string[]> (non scalable multi-processus)",
+      "globalApiCacheControl": "no-store, no-cache, must-revalidate, proxy-revalidate",
+      "nginxUpstreamKeepalive": false
+    }
+  },
+  "phaseStatuses": {
+    "phase1_vps_live_metrics": "BLOCKED",
+    "phase1_code_and_config_audit": "PASS",
+    "phase2_endpoint_mapping": "PASS",
+    "phase3_k6_scenarios_preparation": "PASS",
+    "phase4_stages_1_to_7_execution": "NOT TESTED",
+    "phase5_live_load_indicators": "NOT TESTED",
+    "phase6_bottleneck_analysis_static": "PASS",
+    "phase7_optimizations_evaluation": "PASS",
+    "phase8_final_report": "PASS"
+  }
+}

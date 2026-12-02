@@ -41,7 +41,9 @@ import {
   Settings2,
   ShieldCheck,
   ShieldOff,
+  User,
   UserCheck,
+  X,
   XCircle,
 } from 'lucide-react';
 import { Textarea } from '@/components/ui/textarea';
@@ -691,54 +693,96 @@ export function HunterProfilesManagement() {
 
       {/* Modal Détail du Dossier & Documents */}
       <Dialog open={!!detailRow} onOpenChange={(open) => !open && setDetailRow(null)}>
-        <DialogContent hideClose className="max-w-2xl w-[calc(100vw-2rem)] max-h-[90vh] overflow-y-auto overflow-x-hidden">
+        <DialogContent
+          hideClose
+          className="flex flex-col p-0 gap-0 overflow-hidden w-[calc(100vw-1rem)] sm:w-[calc(100vw-2rem)] max-w-2xl max-h-[90dvh] rounded-2xl"
+        >
           {detailRow && (
             <>
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
-                  <FileText className="h-5 w-5 text-primary" />
-                  Dossier de {detailRow.hunter.firstName} {detailRow.hunter.lastName}
-                </DialogTitle>
-                <DialogDescription>
-                  État détaillé des pièces justificatives et du compte associé.
-                </DialogDescription>
+              <DialogHeader className="shrink-0 px-4 py-3.5 sm:px-6 sm:py-4 border-b bg-slate-50/80 text-left">
+                <div className="flex items-start justify-between gap-3 min-w-0">
+                  <div className="min-w-0 space-y-1">
+                    <DialogTitle className="flex items-center gap-2 text-base sm:text-lg leading-snug break-words">
+                      <FileText className="h-5 w-5 text-primary shrink-0" />
+                      <span className="min-w-0 break-words">
+                        Dossier de {detailRow.hunter.firstName} {detailRow.hunter.lastName}
+                      </span>
+                    </DialogTitle>
+                    <DialogDescription className="text-xs sm:text-sm">
+                      État détaillé des pièces justificatives et du compte associé.
+                    </DialogDescription>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setDetailRow(null)}
+                    disabled={!!submittingReview}
+                    className="h-8 w-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                    aria-label="Fermer"
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
               </DialogHeader>
 
-              <div className="space-y-4">
+              <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden px-4 py-3.5 sm:px-6 sm:py-4 space-y-4">
                 {/* Infos chasseur & compte */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-                  <div className="rounded-lg border p-3 space-y-1 bg-muted/30">
-                    <div className="text-xs font-semibold uppercase text-muted-foreground">Chasseur</div>
-                    <div className="font-medium">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm min-w-0">
+                  <div className="min-w-0 overflow-hidden rounded-xl border bg-slate-50/70 p-3.5 space-y-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      <User className="h-3.5 w-3.5 shrink-0 text-primary" />
+                      <span>Chasseur</span>
+                    </div>
+                    <div className="font-semibold text-slate-900 break-words">
                       {detailRow.hunter.firstName} {detailRow.hunter.lastName}
                     </div>
-                    {detailRow.hunter.phone && (
-                      <div className="text-xs text-muted-foreground">Tél. : {detailRow.hunter.phone}</div>
-                    )}
-                    {detailRow.hunter.idNumber && (
-                      <div className="text-xs text-muted-foreground">N° Pièce : {detailRow.hunter.idNumber}</div>
-                    )}
-                    {(detailRow.region || detailRow.zone) && (
-                      <div className="text-xs text-muted-foreground">
-                        {[detailRow.region, detailRow.zone].filter(Boolean).join(' · ')}
-                      </div>
-                    )}
+                    <div className="space-y-1 text-xs text-muted-foreground">
+                      {detailRow.hunter.phone && (
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                          <span>Téléphone</span>
+                          <span className="font-medium text-foreground break-all">{detailRow.hunter.phone}</span>
+                        </div>
+                      )}
+                      {detailRow.hunter.idNumber && (
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                          <span>N° Pièce</span>
+                          <span className="font-medium text-foreground break-all">{detailRow.hunter.idNumber}</span>
+                        </div>
+                      )}
+                      {(detailRow.region || detailRow.zone) && (
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                          <span>Localisation</span>
+                          <span className="font-medium text-foreground text-right break-words">
+                            {[detailRow.region, detailRow.zone].filter(Boolean).join(' · ')}
+                          </span>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="rounded-lg border p-3 space-y-1 bg-muted/30">
-                    <div className="text-xs font-semibold uppercase text-muted-foreground">Compte associé</div>
+                  <div className="min-w-0 overflow-hidden rounded-xl border bg-slate-50/70 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground min-w-0">
+                        <UserCheck className="h-3.5 w-3.5 shrink-0 text-primary" />
+                        <span className="truncate">Compte associé</span>
+                      </div>
+                      {detailRow.user &&
+                        (detailRow.user.accessActive === false ? (
+                          <Badge variant="destructive" className="text-[10px] shrink-0">
+                            Désactivé
+                          </Badge>
+                        ) : (
+                          <Badge variant="secondary" className="text-[10px] bg-emerald-100 text-emerald-800 shrink-0">
+                            Actif
+                          </Badge>
+                        ))}
+                    </div>
                     {detailRow.user ? (
-                      <>
-                        <div className="font-medium flex items-center gap-2 flex-wrap">
-                          <span>@{detailRow.user.username}</span>
-                          {detailRow.user.accessActive === false ? (
-                            <Badge variant="destructive" className="text-[10px]">Désactivé</Badge>
-                          ) : (
-                            <Badge variant="secondary" className="text-[10px] bg-emerald-100 text-emerald-800">Actif</Badge>
-                          )}
-                        </div>
-                        <div className="text-xs text-muted-foreground">{detailRow.user.email}</div>
-                      </>
+                      <div className="space-y-1 min-w-0">
+                        <div className="font-semibold text-slate-900 break-all">@{detailRow.user.username}</div>
+                        <div className="text-xs text-muted-foreground break-all">{detailRow.user.email}</div>
+                      </div>
                     ) : (
                       <div className="text-xs text-muted-foreground italic">Aucun compte utilisateur associé</div>
                     )}
@@ -747,7 +791,7 @@ export function HunterProfilesManagement() {
 
                 {/* Statut de vérification du dossier */}
                 <div
-                  className={`rounded-lg border p-3 text-sm ${
+                  className={`min-w-0 overflow-hidden rounded-xl border p-3.5 text-sm ${
                     detailRow.verification?.status === 'validated'
                       ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                       : detailRow.verification?.status === 'rejected'
@@ -755,43 +799,45 @@ export function HunterProfilesManagement() {
                       : 'bg-amber-50 border-amber-200 text-amber-900'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="font-semibold flex items-center gap-1.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap min-w-0">
+                    <div className="font-semibold flex items-center gap-1.5 min-w-0">
                       {detailRow.verification?.status === 'validated' ? (
                         <>
-                          <ShieldCheck className="h-4 w-4 text-emerald-700" />
-                          Dossier validé — Demande de permis autorisée
+                          <ShieldCheck className="h-4 w-4 text-emerald-700 shrink-0" />
+                          <span className="break-words">Dossier validé — Demande de permis autorisée</span>
                         </>
                       ) : detailRow.verification?.status === 'rejected' ? (
                         <>
-                          <AlertTriangle className="h-4 w-4 text-red-700" />
-                          Dossier invalidé — En attente de correction ({detailRow.verification.invalidatedDocs.length} pièce(s))
+                          <AlertTriangle className="h-4 w-4 text-red-700 shrink-0" />
+                          <span className="break-words">
+                            Dossier invalidé — En attente de correction ({detailRow.verification.invalidatedDocs.length} pièce(s))
+                          </span>
                         </>
                       ) : (
                         <>
-                          <Clock className="h-4 w-4 text-amber-700" />
-                          En attente de vérification — Demande de permis bloquée
+                          <Clock className="h-4 w-4 text-amber-700 shrink-0" />
+                          <span className="break-words">En attente de vérification — Demande de permis bloquée</span>
                         </>
                       )}
                     </div>
                     {detailRow.verification?.reviewedAt && (
-                      <span className="text-xs opacity-75">
+                      <span className="text-xs opacity-75 shrink-0">
                         Le {new Date(detailRow.verification.reviewedAt).toLocaleDateString('fr-FR')}
                       </span>
                     )}
                   </div>
                   {detailRow.verification?.status === 'rejected' && detailRow.verification?.reason && (
-                    <p className="text-xs mt-1.5 opacity-90">
+                    <p className="text-xs mt-1.5 opacity-90 break-words">
                       <strong>Dernier motif envoyé :</strong> {detailRow.verification.reason}
                     </p>
                   )}
                 </div>
 
                 {/* Barre de progression globale */}
-                <div className="rounded-lg border p-3 space-y-2">
-                  <div className="flex items-center justify-between text-sm">
+                <div className="min-w-0 overflow-hidden rounded-xl border bg-white p-3.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-sm min-w-0">
                     <span className="font-semibold">Taux de remplissage du dossier</span>
-                    <span className="font-bold">
+                    <span className="font-bold text-slate-900 shrink-0">
                       {detailRow.documentsCompleted}/{detailRow.documentsTotal} documents ({detailRow.documentsPercent}%)
                     </span>
                   </div>
@@ -804,11 +850,11 @@ export function HunterProfilesManagement() {
                 </div>
 
                 {/* Barre de sélection pour invalidation */}
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs min-w-0">
                   <span className="font-medium text-muted-foreground">
                     Cochez les pièces à invalider ({selectedInvalidDocs.length} sélectionnée{selectedInvalidDocs.length > 1 ? 's' : ''}) :
                   </span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <Button
                       type="button"
                       size="sm"
@@ -833,17 +879,18 @@ export function HunterProfilesManagement() {
                 </div>
 
                 {/* Liste des 7 documents */}
-                <div className="border rounded-lg divide-y">
+                <div className="min-w-0 w-full overflow-hidden border rounded-xl divide-y bg-white">
                   {(detailRow.documents || []).map((doc) => {
                     const isChecked = selectedInvalidDocs.includes(doc.code);
+                    const repairedName = doc.present ? repairAttachmentFileName(doc.name) : '';
                     return (
                       <div
                         key={doc.code}
-                        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 text-sm transition-colors ${
+                        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 text-sm transition-colors min-w-0 w-full ${
                           isChecked ? 'bg-red-50/70' : doc.invalidated ? 'bg-red-50/40' : ''
                         }`}
                       >
-                        <div className="flex items-start gap-2.5 min-w-0">
+                        <div className="flex items-start gap-2.5 flex-1 min-w-0 overflow-hidden">
                           <input
                             type="checkbox"
                             checked={isChecked}
@@ -860,9 +907,9 @@ export function HunterProfilesManagement() {
                           ) : (
                             <XCircle className="h-4 w-4 text-slate-400 shrink-0 mt-0.5" />
                           )}
-                          <div className="min-w-0">
-                            <div className="font-medium flex items-center gap-1.5 flex-wrap">
-                              <span>{doc.label}</span>
+                          <div className="flex-1 min-w-0 overflow-hidden">
+                            <div className="font-medium flex items-center gap-1.5 flex-wrap min-w-0">
+                              <span className="break-words">{doc.label}</span>
                               {doc.invalidated && (
                                 <Badge variant="destructive" className="text-[10px] px-1.5 py-0">
                                   Invalidée
@@ -870,11 +917,15 @@ export function HunterProfilesManagement() {
                               )}
                             </div>
                             {doc.present ? (
-                              <div className="text-xs text-muted-foreground truncate" title={repairAttachmentFileName(doc.name)}>
-                                {repairAttachmentFileName(doc.name) || 'Document téléversé'}
-                                {doc.expiryDate
-                                  ? ` · Expire le ${new Date(doc.expiryDate).toLocaleDateString('fr-FR')}`
-                                  : ''}
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground min-w-0">
+                                <span className="truncate max-w-full" title={repairedName}>
+                                  {repairedName || 'Document téléversé'}
+                                </span>
+                                {doc.expiryDate && (
+                                  <span className="shrink-0 text-[11px] text-slate-500">
+                                    · Expire le {new Date(doc.expiryDate).toLocaleDateString('fr-FR')}
+                                  </span>
+                                )}
                               </div>
                             ) : (
                               <div className="text-xs text-muted-foreground italic">Non fourni</div>
@@ -913,12 +964,13 @@ export function HunterProfilesManagement() {
                 </div>
 
                 {/* Zone message au chasseur */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-foreground block">
+                <div className="space-y-1.5 min-w-0">
+                  <label className="text-xs font-semibold text-foreground block break-words">
                     Message / Motif envoyé au chasseur (obligatoire en cas d&apos;invalidation, optionnel pour validation)
                   </label>
                   <Textarea
                     rows={3}
+                    className="w-full min-w-0"
                     value={reviewMessage}
                     onChange={(e) => setReviewMessage(e.target.value)}
                     placeholder="Ex. : La photo de la pièce d'identité est floue / la quittance est expirée. Merci de téléverser un document lisible..."
@@ -941,8 +993,13 @@ export function HunterProfilesManagement() {
                 </div>
               </div>
 
-              <DialogFooter className="flex-col sm:flex-row flex-wrap gap-2 pt-2">
-                <Button variant="outline" onClick={() => setDetailRow(null)} disabled={!!submittingReview}>
+              <DialogFooter className="shrink-0 px-4 py-3 sm:px-6 border-t bg-slate-50/80 flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
+                <Button
+                  variant="outline"
+                  onClick={() => setDetailRow(null)}
+                  disabled={!!submittingReview}
+                  className="w-full sm:w-auto"
+                >
                   Fermer
                 </Button>
                 <Button
@@ -955,7 +1012,7 @@ export function HunterProfilesManagement() {
                     detailAnalysis.isSameInvalidationAlreadySent
                   }
                   onClick={handleInvalidateDossier}
-                  className="gap-1.5"
+                  className="gap-1.5 w-full sm:w-auto"
                   title={
                     selectedInvalidDocs.length === 0
                       ? 'Cochez au moins une pièce à invalider'
@@ -979,7 +1036,7 @@ export function HunterProfilesManagement() {
                   type="button"
                   disabled={!!submittingReview || detailAnalysis.isAlreadyValidated}
                   onClick={handleValidateDossier}
-                  className={`gap-1.5 text-white ${
+                  className={`gap-1.5 text-white w-full sm:w-auto ${
                     detailAnalysis.isAlreadyValidated
                       ? 'bg-emerald-600/70'
                       : detailAnalysis.hasValidationAnomalies

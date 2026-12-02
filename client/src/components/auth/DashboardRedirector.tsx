@@ -15,7 +15,7 @@ import { useLocation } from 'wouter';
  */
 export default function DashboardRedirector() {
   const { user, isLoading } = useAuth();
-  const [, setLocation] = useLocation();
+  const [location, setLocation] = useLocation();
 
   useEffect(() => {
     if (isLoading || !user) return;
@@ -24,25 +24,13 @@ export default function DashboardRedirector() {
     const domain = (localStorage.getItem('domain') || '').toUpperCase();
 
     // ──────────────────────────────────────────────────────────────────
-    // Normalisation de la location : retirer le préfixe public_id (UUID)
-    // pour comparer avec les chemins de route "purs"
-    // ──────────────────────────────────────────────────────────────────
-    const rawPath = window.location.pathname;
-    const parts = rawPath.split('/');
-    const firstSegment = parts.length > 1 ? parts[1] : '';
-    const isUUID = firstSegment.length === 36;
-    const normalizedPath = isUUID
-      ? '/' + parts.slice(2).join('/')
-      : rawPath;
-
-    // ──────────────────────────────────────────────────────────────────
     // GARDE PRINCIPALE : Si l'utilisateur est déjà sur une route valide
     // (différente de '/' ou '/dashboard'), on ne redirige pas. Cela
     // évite l'écrasement de la page courante après un simple rechargement.
     // ──────────────────────────────────────────────────────────────────
     const nonRedirectPaths = ['/', '/dashboard', ''];
-    if (!nonRedirectPaths.includes(normalizedPath)) {
-      console.log(`[DashboardRedirector] Déjà sur une route valide (${normalizedPath}), pas de redirection.`);
+    if (!nonRedirectPaths.includes(location)) {
+      console.log(`[DashboardRedirector] Déjà sur une route valide (${location}), pas de redirection.`);
       return;
     }
 
@@ -114,23 +102,17 @@ export default function DashboardRedirector() {
         case 'hunting-guide':
           target = '/guide';
           break;
+        case 'amodiataire':
+          target = '/amodiataire';
+          break;
         default:
           target = '/login';
       }
     }
 
-    // Préfixer avec le public_id si disponible (seulement s'il n'est pas déjà présent dans l'URL)
-    if ((user as any).publicId) {
-      const isUUIDInUrl = window.location.pathname.split('/')[1]?.length === 36;
-      if (!isUUIDInUrl) {
-        const pubId = (user as any).publicId;
-        target = `/${pubId}${target}`;
-      }
-    }
-
     console.log(`[DashboardRedirector] → ${target} (role=${user.role}, domain=${domain}, superAdmin=${isSuperAdmin})`);
     setLocation(target);
-  }, [user, isLoading, setLocation]);
+  }, [user, isLoading, location, setLocation]);
 
   // Indicateur de chargement pendant la redirection
   return (

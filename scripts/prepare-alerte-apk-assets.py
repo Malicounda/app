@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prépare icon/splash Alerte à partir du logo officiel dans icons/."""
+"""Prépare icon/splash Alerte à partir de client/public/Eaux et Forets logo/apple-touch-icon-120x120.png."""
 from __future__ import annotations
 
 import sys
@@ -11,6 +11,7 @@ from apk_icon_utils import fit_center, generate_android_mipmaps, generate_ios_as
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC_CANDIDATES = [
+    ROOT / "client" / "public" / "Eaux et Forets logo" / "apple-touch-icon-120x120.png",
     ROOT / "icons" / "icon-512.webp",
     ROOT / "icons" / "icon-256.webp",
 ]
@@ -21,14 +22,14 @@ ANDROID_RES = ROOT / "android" / "app" / "src" / "main" / "res"
 IOS_ASSETS = ROOT / "ios" / "App" / "App" / "Assets.xcassets"
 OUT_SPLASH_LOGO = ANDROID_RES / "drawable-nodpi" / "splash_logo.png"
 
-BRAND_GREEN = (17, 75, 38, 255)  # #114b26
+WHITE_BG = (255, 255, 255, 255)
 
 
 def load_source() -> Image.Image:
     for p in SRC_CANDIDATES:
         if p.is_file():
             return Image.open(p).convert("RGBA")
-    raise FileNotFoundError("Aucune source logo trouvée dans icons/")
+    raise FileNotFoundError("Aucune source logo trouvée pour EF Alerte")
 
 
 def main() -> None:
@@ -41,9 +42,8 @@ def main() -> None:
         fit_center(icon_canvas, logo, 0.80)
         save_png(icon_canvas, OUT_ICON)
 
-        # Splash plein écran
-        splash = Image.new("RGBA", (2732, 2732), BRAND_GREEN)
-        fit_center(splash, logo, 0.42)
+        # Splash neutralisé (fond blanc pur, sans écran vert)
+        splash = Image.new("RGBA", (2732, 2732), WHITE_BG)
         save_png(splash, OUT_SPLASH)
 
         # Logo in-app (fond transparent)
@@ -58,9 +58,8 @@ def main() -> None:
     # Toujours régénérer tous les mipmap-* Android de manière atomique
     generate_android_mipmaps(ANDROID_RES, logo, foreground_scale=0.66, legacy_scale=0.80)
 
-    # Générer aussi les assets iOS (AppIcon 1024x1024 opaque + Splash)
-    ios_splash = Image.new("RGBA", (2732, 2732), BRAND_GREEN)
-    fit_center(ios_splash, logo, 0.42)
+    # Générer aussi les assets iOS (AppIcon 1024x1024 opaque + Splash blanc)
+    ios_splash = Image.new("RGBA", (2732, 2732), WHITE_BG)
     generate_ios_assets(IOS_ASSETS, logo, icon_scale=0.82, splash_img=ios_splash)
 
     print("OK:", OUT_ICON, OUT_SPLASH, OUT_PUBLIC_LOGO, OUT_SPLASH_LOGO)

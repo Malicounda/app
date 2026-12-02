@@ -1489,7 +1489,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
 
               {/* Carte d'identité */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg">
-                <div className="space-y-2">
+                <div className="space-y-2 min-w-0">
                   <FormField
                     control={form.control}
                     name="idCardDocument"
@@ -1500,6 +1500,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                           <Input
                             type="file"
                             accept=".pdf,.jpg,.jpeg,.png"
+                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
                             onChange={(e) => {
                               const file = e.target.files?.[0];
                               if (file) {
@@ -1517,7 +1518,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                     )}
                   />
                   {form.watch('idCardDocument') && (
-                    <div className="text-sm text-green-600">
+                    <div className="text-sm text-green-600 break-all [overflow-wrap:anywhere]">
                       Fichier sélectionné: {form.watch('idCardDocument').name || 'Document existant'}
                     </div>
                   )}
@@ -1539,7 +1540,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
 
               {/* Permis de port d'arme */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg">
-                <div className="space-y-2">
+                <div className="space-y-2 min-w-0">
                   <FormField
                     control={form.control}
                     name="weaponPermit"
@@ -1550,6 +1551,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                           <Input
                             type="file"
                             accept=".pdf,.jpg,.jpeg,.png"
+                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
                             onChange={(e) => {
                               const file = e.target.files?.[0];
                               if (file) {
@@ -1564,7 +1566,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                     )}
                   />
                   {form.watch('weaponPermit') && (
-                    <div className="text-sm text-green-600">
+                    <div className="text-sm text-green-600 break-all [overflow-wrap:anywhere]">
                       Fichier sélectionné: {form.watch('weaponPermit').name || 'Document existant'}
                     </div>
                   )}
@@ -1586,7 +1588,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
 
               {/* Photo du chasseur */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg">
-                <div className="space-y-2">
+                <div className="space-y-2 min-w-0">
                   <FormField
                     control={form.control}
                     name="hunterPhoto"
@@ -1598,6 +1600,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                             type="file"
                             accept="image/*"
                             capture="environment"
+                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
                             onChange={(e) => {
                               const file = e.target.files?.[0];
                               if (file) {
@@ -1615,7 +1618,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                     )}
                   />
                   {form.watch('hunterPhoto') && (
-                    <div className="text-sm text-green-600">
+                    <div className="text-sm text-green-600 break-all [overflow-wrap:anywhere]">
                       Fichier sélectionné: {form.watch('hunterPhoto').name || 'Photo existante'}
                     </div>
                   )}
@@ -1637,7 +1640,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
 
               {/* Timbre Impôt */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg">
-                <div className="space-y-2">
+                <div className="space-y-2 min-w-0">
                   <FormField
                     control={form.control}
                     name="treasuryStamp"
@@ -1648,6 +1651,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                           <Input
                             type="file"
                             accept=".pdf,.jpg,.jpeg,.png"
+                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
                             onChange={(e) => {
                               const file = e.target.files?.[0];
                               if (file) {
@@ -1662,7 +1666,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                     )}
                   />
                   {form.watch('treasuryStamp') && (
-                    <div className="text-sm text-green-600">
+                    <div className="text-sm text-green-600 break-all [overflow-wrap:anywhere]">
                       Fichier sélectionné: {form.watch('treasuryStamp').name || 'Document existant'}
                     </div>
                   )}
@@ -1684,7 +1688,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
 
               {/* Quittance de l'arme par le Trésor */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg">
-                <div className="space-y-2">
+                <div className="space-y-2 min-w-0">
                   <FormField
                     control={form.control}
                     name="weaponReceipt"
@@ -1695,6 +1699,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                           <Input
                             type="file"
                             accept=".pdf,.jpg,.jpeg,.png"
+                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
                             onChange={(e) => {
                               const file = e.target.files?.[0];
                               if (file) {
@@ -1709,7 +1714,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                     )}
                   />
                   {form.watch('weaponReceipt') && (
-                    <div className="text-sm text-green-600">
+                    <div className="text-sm text-green-600 break-all [overflow-wrap:anywhere]">
                       Fichier sélectionné: {form.watch('weaponReceipt').name || 'Document existant'}
                     </div>
                   )}
@@ -1731,7 +1736,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
 
               {/* Assurance */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg">
-                <div className="space-y-2">
+                <div className="space-y-2 min-w-0">
                   <FormField
                     control={form.control}
                     name="insurance"
@@ -1742,6 +1747,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                           <Input
                             type="file"
                             accept=".pdf,.jpg,.jpeg,.png"
+                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
                             onChange={(e) => {
                               const file = e.target.files?.[0];
                               if (file) {

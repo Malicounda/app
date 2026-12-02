@@ -23,7 +23,7 @@ const geometry = customType<{ data: string; driverData: string }>({
 // Enum pour les rôles utilisateur
 // Rôles principaux uniquement. Les sous-types (Brigade, Triage, Poste de contrôle, Sous-Secteur)
 // sont des sub-agent identifiés par la colonne service_location.
-export const userRoleEnum = pgEnum('user_role', ['admin', 'hunter', 'agent', 'sub-agent', 'hunting-guide']);
+export const userRoleEnum = pgEnum('user_role', ['admin', 'hunter', 'agent', 'sub-agent', 'hunting-guide', 'amodiataire']);
 
 
 // User schema (utilisé pour l'authentification)
@@ -53,6 +53,7 @@ export const users = pgTable("users", {
   isActive: boolean("is_active").notNull().default(true),
   active: boolean("active").notNull().default(true),
   isSuspended: boolean("is_suspended").notNull().default(false),
+  activeSessionId: text("active_session_id"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   // Ajout des colonnes de suivi
   lastLogin: timestamp("last_login"),
@@ -2041,6 +2042,7 @@ export const zones = pgTable("zones", {
 	responsiblePhone: text("responsible_phone"),
 	responsibleEmail: text("responsible_email"),
 	responsiblePhoto: text("responsible_photo"),
+	amodiataireId: integer("amodiataire_id"),
 	attachments: jsonb("attachments"),
 	notes: text("notes"),
 	guidesCount: integer("guides_count"),
@@ -2348,6 +2350,7 @@ export const activeSessions = pgTable("active_sessions", {
 	lastActivity: timestamp("last_activity", { mode: 'string' }).defaultNow(),
 	isActive: boolean("is_active").default(true),
 	blockedReason: text("blocked_reason"),
+	routeMap: jsonb("route_map"),
 },
 (table) => {
 	return {
@@ -2404,4 +2407,123 @@ export const apiTelemetryEvents = pgTable("api_telemetry_events", {
 		idxApiTelemetryEventsStatusCreated: index("idx_api_telemetry_events_status_created").using("btree", table.statusCode.asc().nullsLast(), table.createdAt.asc().nullsLast()),
 		idxApiTelemetryEventsPathCreated: index("idx_api_telemetry_events_path_created").using("btree", table.pathPattern.asc().nullsLast(), table.createdAt.asc().nullsLast()),
 	}
+});
+
+// ==================== MODULE AMODIATAIRES ====================
+
+export const amodiataires = pgTable("amodiataires", {
+	id: serial("id").primaryKey().notNull(),
+	userId: integer("user_id"),
+	name: text("name").notNull(),
+	companyName: text("company_name"),
+	phone: text("phone"),
+	email: text("email"),
+	idNumber: text("id_number"),
+	photo: text("photo"),
+	region: text("region"),
+	departement: text("departement"),
+	commune: text("commune"),
+	address: text("address"),
+	notes: text("notes"),
+	isActive: boolean("is_active").default(true).notNull(),
+	createdBy: integer("created_by"),
+	createdAt: timestamp("created_at", { mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { mode: 'string' }).defaultNow().notNull(),
+});
+
+export const amodiataireLicences = pgTable("amodiataire_licences", {
+	id: serial("id").primaryKey().notNull(),
+	amodiataireId: integer("amodiataire_id").notNull(),
+	campagneId: integer("campagne_id"),
+	campagneLabel: text("campagne_label"),
+	licenceNumber: text("licence_number").notNull(),
+	licenceDate: date("licence_date"),
+	receiptNumber: text("receipt_number"),
+	amount: numeric("amount").default('0').notNull(),
+	status: varchar("status", { length: 30 }).default('confirmed').notNull(),
+	attachments: jsonb("attachments").default([]),
+	notes: text("notes"),
+	confirmedBy: integer("confirmed_by"),
+	confirmedByName: text("confirmed_by_name"),
+	confirmedAt: timestamp("confirmed_at", { mode: 'string' }).defaultNow().notNull(),
+	createdAt: timestamp("created_at", { mode: 'string' }).defaultNow().notNull(),
+});
+
+export const zoneAmodiationPayments = pgTable("zone_amodiation_payments", {
+	id: serial("id").primaryKey().notNull(),
+	zoneId: integer("zone_id").notNull(),
+	amodiataireId: integer("amodiataire_id").notNull(),
+	campagneId: integer("campagne_id"),
+	campagneLabel: text("campagne_label"),
+	superficieHa: doublePrecision("superficie_ha"),
+	amount: numeric("amount").notNull(),
+	receiptNumber: text("receipt_number").notNull(),
+	paidAt: date("paid_at"),
+	status: varchar("status", { length: 30 }).default('confirmed').notNull(),
+	attachments: jsonb("attachments").default([]),
+	notes: text("notes"),
+	confirmedBy: integer("confirmed_by"),
+	confirmedByName: text("confirmed_by_name"),
+	confirmedAt: timestamp("confirmed_at", { mode: 'string' }).defaultNow().notNull(),
+	createdAt: timestamp("created_at", { mode: 'string' }).defaultNow().notNull(),
+});
+
+export const zonePisteurs = pgTable("zone_pisteurs", {
+	id: serial("id").primaryKey().notNull(),
+	zoneId: integer("zone_id").notNull(),
+	firstName: text("first_name").notNull(),
+	lastName: text("last_name").notNull(),
+	phone: text("phone"),
+	attestationNumber: text("attestation_number"),
+	receiptNumber: text("receipt_number"),
+	photo: text("photo"),
+	isActive: boolean("is_active").default(true).notNull(),
+	createdBy: integer("created_by"),
+	createdAt: timestamp("created_at", { mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { mode: 'string' }).defaultNow().notNull(),
+});
+
+export const amodiataireHabitatActivities = pgTable("amodiataire_habitat_activities", {
+	id: serial("id").primaryKey().notNull(),
+	campagneId: integer("campagne_id"),
+	zoneId: integer("zone_id").notNull(),
+	amodiataireId: integer("amodiataire_id").notNull(),
+	category: varchar("category", { length: 20 }).notNull(), // 'AC' | 'RB' | 'FB' | 'ExF'
+	activityType: text("activity_type").notNull(),
+	description: text("description"),
+	amountFcfa: numeric("amount_fcfa").default('0').notNull(),
+	activityDate: date("activity_date"),
+	observations: text("observations"),
+	attachments: jsonb("attachments").default([]),
+	status: varchar("status", { length: 20 }).default('pending').notNull(), // 'pending' | 'validated' | 'rejected'
+	submittedBy: integer("submitted_by"),
+	validatedBy: integer("validated_by"),
+	validatedByName: text("validated_by_name"),
+	validatedAt: timestamp("validated_at", { mode: 'string' }),
+	reviewNotes: text("review_notes"),
+	createdAt: timestamp("created_at", { mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { mode: 'string' }).defaultNow().notNull(),
+});
+
+export const amodiataireSocioInvestments = pgTable("amodiataire_socio_investments", {
+	id: serial("id").primaryKey().notNull(),
+	campagneId: integer("campagne_id"),
+	zoneId: integer("zone_id").notNull(),
+	amodiataireId: integer("amodiataire_id").notNull(),
+	commune: text("commune"),
+	village: text("village"),
+	domain: varchar("domain", { length: 50 }).notNull(), // 'Santé' | 'Education' | 'Hydraulique' | 'Jeunesse / sports' | 'Femme' | 'Religion' | 'Autres' | 'Appuis aux Communes'
+	realisation: text("realisation").notNull(),
+	amountFcfa: numeric("amount_fcfa").default('0').notNull(),
+	investmentDate: date("investment_date"),
+	observations: text("observations"),
+	attachments: jsonb("attachments").default([]),
+	status: varchar("status", { length: 20 }).default('pending').notNull(), // 'pending' | 'validated' | 'rejected'
+	submittedBy: integer("submitted_by"),
+	validatedBy: integer("validated_by"),
+	validatedByName: text("validated_by_name"),
+	validatedAt: timestamp("validated_at", { mode: 'string' }),
+	reviewNotes: text("review_notes"),
+	createdAt: timestamp("created_at", { mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { mode: 'string' }).defaultNow().notNull(),
 });

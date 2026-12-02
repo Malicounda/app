@@ -13,7 +13,9 @@ import { permitRequests } from '../../shared/schema.js';
 import { z } from 'zod';
 import { db } from '../db.js';
 import { storage } from '../storage.js';
+import { decodeStoredBinary } from '../lib/binaryData.js';
 import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
+import { parsePaginationParams, setPaginationHeaders } from '../lib/pagination.js';
 
 
 const router = Router();
@@ -59,10 +61,17 @@ router.get('/all', isAuthenticated, async (req: Request, res: Response) => {
       return res.status(403).json({ message: "Accès refusé" });
     }
 
+    const pagination = parsePaginationParams(req.query, { defaultLimit: null, maxLimit: 1000 });
+    const sliceIfPaginated = <T>(items: T[]): T[] => {
+      if (pagination.limit === null) return items;
+      return items.slice(pagination.offset, pagination.offset + pagination.limit);
+    };
+
     // Admin: toujours autorisé
     if (role === 'admin') {
-      const list = await storage.getAllHunters();
+      const list = sliceIfPaginated(await storage.getAllHunters());
       const withMeta = await attachRegisteredBy(list as any);
+      setPaginationHeaders(res, pagination, withMeta.length);
       return res.json(withMeta);
     }
 
@@ -84,8 +93,9 @@ router.get('/all', isAuthenticated, async (req: Request, res: Response) => {
       return res.status(403).json({ message: "Accès refusé: l'accès national est désactivé par l'administrateur" });
     }
 
-    const list = await storage.getAllHunters();
+    const list = sliceIfPaginated(await storage.getAllHunters());
     const withMeta = await attachRegisteredBy(list as any);
+    setPaginationHeaders(res, pagination, withMeta.length);
     return res.json(withMeta);
   } catch (error) {
     console.error("Erreur lors de la récupération de la liste nationale des chasseurs:", error);
@@ -277,13 +287,13 @@ router.get('/my-documents', isAuthenticated, async (req: Request, res: Response)
       const nameKey = `${docType.key}_name`;
 
       if (attachment[dataKey]) {
-        const fileData = attachment[dataKey] as Buffer;
+        const decoded = decodeStoredBinary(attachment[dataKey]);
         documents.push({
           id: `${hunterId}_${docType.key}`,
           hunterId: hunterId,
           documentType: docType.type,
           fileName: (attachment[nameKey] as string) || `${docType.label}.pdf`,
-          fileSize: fileData ? fileData.length : 0,
+          fileSize: decoded ? decoded.length : String(attachment[dataKey]).length,
           mimeType: (attachment[mimeKey] as string) || 'application/octet-stream',
           uploadedAt: (attachment.updated_at as string) || new Date().toISOString()
         });
@@ -300,12 +310,13 @@ router.get('/my-documents', isAuthenticated, async (req: Request, res: Response)
 
     otherDocs.forEach((doc: any) => {
       if (doc.file_data) {
+        const decoded = decodeStoredBinary(doc.file_data);
         documents.push({
           id: `other_${doc.id}`,
           hunterId: hunterId,
           documentType: doc.document_type || 'other',
           fileName: doc.file_name || `document_${doc.id}.pdf`,
-          fileSize: (doc.file_data as Buffer).length,
+          fileSize: decoded ? decoded.length : String(doc.file_data).length,
           mimeType: doc.file_mime || 'application/octet-stream',
           uploadedAt: doc.updated_at || new Date().toISOString()
         });
@@ -322,15 +333,17 @@ router.get('/my-documents', isAuthenticated, async (req: Request, res: Response)
 // Rechercher des chasseurs par numéro d'identité (pour association avec guides)
 router.get('/search', isAuthenticated, async (req: Request, res: Response) => {
   try {
-    // Support both legacy 'idNumber' and generic 'q'
+    // Support generic 'q', legacy 'idNumber', and explicit 'hunterId'
+    const explicitHunterId = typeof req.query.hunterId === 'string' ? Number(req.query.hunterId) : NaN;
     const raw = (typeof req.query.q === 'string' && req.query.q) || (typeof req.query.idNumber === 'string' && req.query.idNumber) || '';
     const q = raw.trim();
-    if (!q) {
+    if (!q && !Number.isFinite(explicitHunterId)) {
       return res.status(400).json({ message: "Paramètre 'q' requis" });
     }
 
     // Déterminer périmètre si override national désactivé
-    const role = (req.user as any)?.role as string | undefined;
+    const role = String((req.user as any)?.role || '');
+    const isGuideCaller = role.toLowerCase() === 'hunting-guide' || role.toLowerCase() === 'guide';
     const userRegion = String((req.user as any)?.region || '');
     const userDepartement = String((req.user as any)?.departement || (req.user as any)?.zone || '');
 
@@ -347,17 +360,22 @@ router.get('/search', isAuthenticated, async (req: Request, res: Response) => {
       }
     } catch {}
 
-    // Construire le WHERE avec éventuellement des restrictions
-    const baseWhere = `(
-        h.id_number ILIKE '%${q.replace(/'/g, "''")}%' OR
-        h.first_name ILIKE '%${q.replace(/'/g, "''")}%' OR
-        h.last_name ILIKE '%${q.replace(/'/g, "''")}%' OR
-        CAST(h.phone AS TEXT) ILIKE '%${q.replace(/'/g, "''")}%' OR
-        p.permit_number ILIKE '%${q.replace(/'/g, "''")}%'
-      )`;
+    // Construire le WHERE (inclut nom complet, CNI, téléphone et n° permis)
+    const escaped = q.replace(/'/g, "''");
+    const baseWhere = Number.isFinite(explicitHunterId) && explicitHunterId > 0
+      ? `h.id = ${Math.trunc(explicitHunterId)}`
+      : `(
+          h.id_number ILIKE '%${escaped}%' OR
+          h.first_name ILIKE '%${escaped}%' OR
+          h.last_name ILIKE '%${escaped}%' OR
+          CONCAT(COALESCE(h.first_name, ''), ' ', COALESCE(h.last_name, '')) ILIKE '%${escaped}%' OR
+          CONCAT(COALESCE(h.last_name, ''), ' ', COALESCE(h.first_name, '')) ILIKE '%${escaped}%' OR
+          CAST(h.phone AS TEXT) ILIKE '%${escaped}%' OR
+          p.permit_number ILIKE '%${escaped}%'
+        )`;
 
     let scopeFilter = '';
-    if (!nationalOverride && role && role !== 'admin') {
+    if (!nationalOverride && role && role !== 'admin' && !isGuideCaller) {
       if (role === 'agent' && userRegion) {
         scopeFilter = ` AND (h.region IS NOT NULL AND lower(h.region) = lower('${userRegion.replace(/'/g, "''")}'))`;
       } else if ((role === 'sub-agent' || role === 'sub_agent') && userDepartement) {
@@ -365,19 +383,59 @@ router.get('/search', isAuthenticated, async (req: Request, res: Response) => {
       }
     }
 
-    // Recherche: idNumber, firstName, lastName, phone, et numéro de permis
-    // On renvoie des chasseurs DISTINCT (h.*) et on mappe au format API
+    // Recherche: idNumber, nom/prénom, phone, et numéro de permis avec méta permis pour l'UI d'association
     const sqlQuery = sql.raw(`
-      SELECT DISTINCT h.*
+      SELECT DISTINCT ON (h.id)
+        h.*,
+        lp.permit_number AS "permit_number",
+        lp.permit_status AS "permit_status",
+        COALESCE(lp.has_active_permit, FALSE) AS "has_active_permit"
       FROM hunters h
       LEFT JOIN permits p ON p.hunter_id = h.id
+      LEFT JOIN LATERAL (
+        SELECT
+          p2.permit_number,
+          p2.status AS permit_status,
+          EXISTS (
+            SELECT 1 FROM permits pa
+            WHERE pa.hunter_id = h.id
+              AND pa.status = 'active'
+              AND pa.expiry_date >= CURRENT_DATE
+              AND COALESCE(
+                NULLIF((pa.metadata::jsonb)->>'renewalCount', '')::int,
+                CASE
+                  WHEN jsonb_typeof(COALESCE(pa.metadata::jsonb, '{}'::jsonb)->'renewals') = 'array'
+                    THEN jsonb_array_length((COALESCE(pa.metadata::jsonb, '{}'::jsonb))->'renewals')
+                  ELSE 0
+                END,
+                0
+              ) < 2
+          ) AS has_active_permit
+        FROM permits p2
+        WHERE p2.hunter_id = h.id
+        ORDER BY (CASE WHEN p2.status = 'active' THEN 0 ELSE 1 END), p2.expiry_date DESC NULLS LAST, p2.id DESC
+        LIMIT 1
+      ) lp ON TRUE
       WHERE ${baseWhere}${scopeFilter}
-      ORDER BY h.created_at DESC
+      ORDER BY h.id, h.created_at DESC
       LIMIT 25
     `);
 
     const rows = await db.execute(sqlQuery);
-    const mapped = Array.isArray(rows) ? (rows as any[]).map(mapHunterToApi) : [];
+    const mapped = Array.isArray(rows)
+      ? (rows as any[]).map((r) => {
+          const item: any = {
+            ...mapHunterToApi(r),
+            permitNumber: r.permit_number ?? null,
+            permitStatus: r.permit_status ?? null,
+            hasActivePermit: Boolean(r.has_active_permit),
+          };
+          if (isGuideCaller) {
+            delete item.idNumber;
+          }
+          return item;
+        })
+      : [];
     res.json(mapped);
   } catch (error) {
     console.error('Erreur lors de la recherche de chasseurs:', error);
@@ -556,7 +614,7 @@ async function attachRegisteredBy(hunters: any[]) {
   }));
 }
 
-// Récupérer tous les chasseurs
+// Récupérer tous les chasseurs (pagination optionnelle ?limit=&offset=)
 router.get('/', isAuthenticated, async (req: Request, res: Response) => {
   try {
     const currentUser: any = req.user as any;
@@ -565,12 +623,19 @@ router.get('/', isAuthenticated, async (req: Request, res: Response) => {
     const userId: number | undefined = currentUser?.id;
     const region: string = String(currentUser?.region || '');
     const createdByMe = String(req.query.createdByMe || '').toLowerCase() === 'true';
-    console.log(`[hunters] GET /api/hunters role=${role} region=${region} createdByMe=${createdByMe} userId=${userId}`);
+    const pagination = parsePaginationParams(req.query, { defaultLimit: null, maxLimit: 1000 });
+    const limitClause = pagination.limit !== null
+      ? `LIMIT ${pagination.limit} OFFSET ${pagination.offset}`
+      : '';
 
-    // Admin: retourne tout
+    // Admin: retourne tout (ou page demandée)
     if (role === 'admin') {
-      const list = await storage.getAllHunters();
+      const allList = await storage.getAllHunters();
+      const list = pagination.limit !== null
+        ? allList.slice(pagination.offset, pagination.offset + pagination.limit)
+        : allList;
       const withMeta = await attachRegisteredBy(list as any);
+      setPaginationHeaders(res, pagination, withMeta.length);
       return res.json(withMeta);
     }
 
@@ -585,26 +650,26 @@ router.get('/', isAuthenticated, async (req: Request, res: Response) => {
            FROM history
            WHERE entity_type = 'hunter'
              AND operation = 'create_hunter'
-             AND user_id = ${userId}
-         )`
+             AND user_id = ${Number(userId)}
+         )
+         ORDER BY h.created_at DESC
+         ${limitClause}`
       ));
       // Uniformiser le format de réponse côté API (camelCase)
       const mapped = Array.isArray(rows) ? (rows as any[]).map(mapHunterToApi) : [];
-      console.log(`[hunters] createdByMe rows=${Array.isArray(rows) ? (rows as any[]).length : 0}`);
       const withMeta = await attachRegisteredBy(mapped as any);
+      setPaginationHeaders(res, pagination, withMeta.length);
       return res.json(withMeta);
     }
 
-    // Agent: filtre par région (par défaut)
-    if (role === 'agent') {
-      // Inclure:
-      // 1) Chasseurs dont la région correspond (insensible à la casse)
-      // 2) Chasseurs créés par des utilisateurs (agents/secteurs) de cette région via la table history
+    // Agent ou Sub-agent: filtre par région (par défaut) avec échappement sûr
+    if (role === 'agent' || role === 'sub_agent' || role === 'sub-agent') {
+      const safeRegion = region.replace(/'/g, "''");
       const rows = await db.execute(sql.raw(
         `SELECT h.*
          FROM hunters h
          WHERE (
-           h.region IS NOT NULL AND lower(h.region) = lower('${region}')
+           h.region IS NOT NULL AND lower(h.region) = lower('${safeRegion}')
          )
          OR h.id IN (
            SELECT hi.entity_id
@@ -613,36 +678,14 @@ router.get('/', isAuthenticated, async (req: Request, res: Response) => {
            WHERE hi.entity_type = 'hunter'
              AND hi.operation = 'create_hunter'
              AND u.region IS NOT NULL
-             AND lower(u.region) = lower('${region}')
+             AND lower(u.region) = lower('${safeRegion}')
          )
-         ORDER BY h.created_at DESC`
+         ORDER BY h.created_at DESC
+         ${limitClause}`
       ));
       const mapped = Array.isArray(rows) ? (rows as any[]).map(mapHunterToApi) : [];
       const withMeta = await attachRegisteredBy(mapped as any);
-      return res.json(withMeta);
-    }
-
-    // Sub-agent: par défaut, même périmètre que l'agent (région)
-    if (role === 'sub_agent' || role === 'sub-agent') {
-      const rows = await db.execute(sql.raw(
-        `SELECT h.*
-         FROM hunters h
-         WHERE (
-           h.region IS NOT NULL AND lower(h.region) = lower('${region}')
-         )
-         OR h.id IN (
-           SELECT hi.entity_id
-           FROM history hi
-           INNER JOIN users u ON u.id = hi.user_id
-           WHERE hi.entity_type = 'hunter'
-             AND hi.operation = 'create_hunter'
-             AND u.region IS NOT NULL
-             AND lower(u.region) = lower('${region}')
-         )
-         ORDER BY h.created_at DESC`
-      ));
-      const mapped = Array.isArray(rows) ? (rows as any[]).map(mapHunterToApi) : [];
-      const withMeta = await attachRegisteredBy(mapped as any);
+      setPaginationHeaders(res, pagination, withMeta.length);
       return res.json(withMeta);
     }
 
@@ -1368,9 +1411,39 @@ router.get('/:id', isAuthenticated, async (req: Request, res: Response) => {
     if (!hunter) {
       return res.status(404).json({ message: "Chasseur non trouvé" });
     }
-    // storage.getHunter() renvoie déjà un objet au format API (camelCase)
+    const roleLower = String((req.user as any)?.role || '').toLowerCase();
+    const isGuideCaller = roleLower === 'hunting-guide' || roleLower === 'guide';
+
+    // Joindre le numéro de permis principal si disponible
+    let permitMeta: { permitNumber: string | null; permitStatus: string | null } = {
+      permitNumber: null,
+      permitStatus: null,
+    };
+    try {
+      const pRows: any[] = await db.execute(sql`
+        SELECT permit_number, status
+        FROM permits
+        WHERE hunter_id = ${hunterId}
+        ORDER BY (CASE WHEN status = 'active' THEN 0 ELSE 1 END), expiry_date DESC NULLS LAST, id DESC
+        LIMIT 1
+      `);
+      if (pRows?.[0]) {
+        permitMeta = {
+          permitNumber: pRows[0].permit_number ?? null,
+          permitStatus: pRows[0].status ?? null,
+        };
+      }
+    } catch {}
+
     const withMetaList = await attachRegisteredBy([hunter] as any);
-    res.json((withMetaList && withMetaList[0]) ? withMetaList[0] : hunter);
+    const payload: any = {
+      ...((withMetaList && withMetaList[0]) ? withMetaList[0] : hunter),
+      ...permitMeta,
+    };
+    if (isGuideCaller) {
+      delete payload.idNumber;
+    }
+    res.json(payload);
   } catch (error) {
     console.error("Erreur lors de la récupération du chasseur:", error);
     res.status(500).json({ message: "Erreur lors de la récupération du chasseur" });

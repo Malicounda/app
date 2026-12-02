@@ -174,16 +174,19 @@ export default function GuideDashboard() {
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50">
       <AgentTopHeader />
 
-      <div className="flex-1 space-y-4 overflow-y-auto overflow-x-hidden no-scrollbar overscroll-contain px-4 pb-20 pt-4">
+      <div className={activeTab === 'home'
+        ? "flex-1 overflow-hidden flex flex-col justify-between px-4 pb-20 pt-2"
+        : "flex-1 space-y-4 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain px-4 pb-24 pt-4"
+      }>
         {/* Contenu selon l'onglet actif */}
         {activeTab === 'home' && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex flex-col justify-center gap-3 my-auto">
             {/* Logo and Title */}
-            <div className="flex flex-col items-center gap-3 pb-2 pt-2">
+            <div className="flex flex-col items-center gap-1.5 pb-0.5 pt-0.5">
               <img
                 src="/assets/logoprojets/Sans fond_Scodi/android-chrome-512x512.png"
                 alt="ScoDi"
-                className="h-16 object-contain"
+                className="h-12 sm:h-14 object-contain"
               />
               <p className="max-w-xs text-center text-[11px] font-bold leading-tight text-gray-700">
                 Système de Contrôle et de Digitalisation
@@ -191,7 +194,7 @@ export default function GuideDashboard() {
             </div>
 
             {/* Action Cards Grid */}
-            <div className="relative z-10 mx-auto w-full max-w-md pt-2">
+            <div className="relative z-10 mx-auto w-full max-w-md pt-0.5">
               <div className="grid grid-cols-2 gap-3 sm:gap-4">
                 {/* Associer un chasseur */}
                 <motion.button
@@ -271,7 +274,21 @@ export default function GuideDashboard() {
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {filteredHunters.flatMap((assoc) => {
                   const list = (permitsByHunter as any)[assoc.hunterId] as any[] | undefined;
-                  if (!Array.isArray(list) || list.length === 0) return [];
+                  if (!Array.isArray(list) || list.length === 0) {
+                    return [(
+                      <div key={`${assoc.id}-no-permit`} className="p-3 rounded-xl border border-slate-200 bg-white">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-xs font-bold text-slate-800 truncate">
+                            {assoc.hunter?.firstName} {assoc.hunter?.lastName}
+                          </span>
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                            Aucun permis
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-slate-500">Chasseur associé</div>
+                      </div>
+                    )];
+                  }
                   const normalizeCategory = (p: any) => {
                     const raw = (p?.categoryId ?? p?.type ?? '').toString();
                     if (raw === 'petite-chasse' || raw === 'sportif-petite-chasse') return 'Petite chasse';
@@ -378,12 +395,12 @@ export default function GuideDashboard() {
 
         {/* Footer Blasons only on home */}
         {activeTab === 'home' && (
-          <div className="mt-6 flex items-center justify-center gap-6 pb-6 pt-4 border-t border-slate-200">
-            <img src="/icon-blason.svg" alt="Blason" className="h-16 object-contain opacity-70" />
+          <div className="mt-2 flex items-center justify-center gap-6 pb-1 pt-2 border-t border-slate-200 shrink-0">
+            <img src="/icon-blason.svg" alt="Blason" className="h-12 sm:h-14 object-contain opacity-70" />
             <img
               src={getAppLogo()}
               alt="Eaux et Forets"
-              className="h-16 object-contain mix-blend-multiply opacity-70"
+              className="h-12 sm:h-14 object-contain mix-blend-multiply opacity-70"
             />
           </div>
         )}
@@ -403,7 +420,7 @@ export default function GuideDashboard() {
       {/* Dialog Quitus - Bottom Sheet */}
       <Dialog open={openPermit} onOpenChange={setOpenPermit}>
         <DialogContent className="max-w-full m-0 p-0 h-[95vh] rounded-t-2xl sm:rounded-2xl sm:h-auto sm:max-h-[90vh] overflow-hidden flex flex-col fixed bottom-0 left-0 right-0 sm:relative translate-y-0 data-[state=closed]:translate-y-full transition-transform duration-300">
-          <div className="bg-slate-50 flex-1 overflow-y-auto no-scrollbar">
+          <div className="bg-slate-50 flex-1 overflow-y-auto subtle-scrollbar">
             <div className="sticky top-0 z-10 bg-white/80 backdrop-blur-md border-b border-slate-200 px-4 py-3 flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-bold text-slate-800">Quitus du Permis</h2>
@@ -430,7 +447,12 @@ export default function GuideDashboard() {
         <AssociateHunters 
           guideId={String(guideInfo.id)} 
           open={showAssociateModal} 
-          onOpenChange={setShowAssociateModal} 
+          onOpenChange={setShowAssociateModal}
+          onAssociationComplete={() => {
+            queryClient.invalidateQueries({ queryKey: ["/api/guides"] });
+            queryClient.invalidateQueries({ queryKey: ["/api/permits", "by-associated-hunters"] });
+            queryClient.invalidateQueries({ queryKey: ["/api/taxes", "by-associated-hunters"] });
+          }}
         />
       )}
     </div>

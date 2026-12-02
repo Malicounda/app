@@ -170,66 +170,81 @@ export default function HuntingReports() {
   };
 
   // Normaliser la source d'image d'une espèce (data URL, base64 + mime, ou URL relative/absolue)
-  const resolveSpeciesImage = (sp: DBSpecies): string | undefined => {
+  const resolveSpeciesImage = useCallback((sp: DBSpecies): string | undefined => {
     try {
-      const data = (sp?.photo_data ?? '').toString();
-      const mime = (sp?.photo_mime ?? '').toString();
-      const url = (sp?.photo_url ?? '').toString();
+      const data = (sp?.photo_data ?? '').toString().trim();
+      const mime = (sp?.photo_mime ?? '').toString().trim();
+      const url = (sp?.photo_url ?? '').toString().trim();
 
       if (data) {
-        if (data.startsWith('data:')) return data; // déjà un data URL complet
-        if (mime) return `data:${mime};base64,${data}`; // base64 sans préfixe -> le reconstruire
+        if (data.startsWith('data:')) return data;
+        const inferredMime =
+          mime ||
+          (data.startsWith('iVBOR') ? 'image/png' : data.startsWith('/9j/') ? 'image/jpeg' : data.startsWith('UklGR') ? 'image/webp' : 'image/jpeg');
+        return `data:${inferredMime};base64,${data}`;
       }
 
       if (url) {
         if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) return url;
         const path = url.startsWith('/') ? url : `/${url}`;
-        return `${window.location.origin}${path}`; // URL relative -> absolue
+        return `${window.location.origin}${path}`;
       }
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
-    return undefined; // pas d'image
-  };
-
-  // Charger les espèces chassables depuis la base de données
-  useEffect(() => {
-    (async () => {
-      try {
-        setLoadingSpecies(true);
-        const resp = await apiRequest<{ ok: boolean, data: DBSpecies[] }>('GET', '/api/settings/species/huntable');
-        console.log('[HuntingReports] Réponse API espèces chassables:', resp);
-
-        if (resp.ok && resp.data) {
-          const serverResponse = resp.data as any;
-          const speciesData = serverResponse?.data || [];
-
-          // Convertir au format frontend (déjà chassables côté backend)
-          const huntableSpecies: Species[] = speciesData
-            .map((sp: DBSpecies) => ({
-              id: sp.id,
-              name: sp.nom,
-              scientificName: sp.nom_scientifique,
-              category: mapGroupeToCategory(sp.groupe),
-              groupe: sp.groupe,
-              emoji: '🦌', // Emoji par défaut
-              image: resolveSpeciesImage(sp),
-              taxable: sp.taxable,
-              chassable: sp.chassable,
-            }));
-
-          setAvailableSpecies(huntableSpecies);
-          console.log('[HuntingReports] Espèces chassables chargées:', huntableSpecies.length);
-        } else {
-          console.warn('Espèces non chargées:', resp.error);
-          setAvailableSpecies([]);
-        }
-      } catch (err) {
-        console.error('Erreur chargement espèces:', err);
-        setAvailableSpecies([]);
-      } finally {
-        setLoadingSpecies(false);
-      }
-    })();
+    return undefined;
   }, []);
+
+  // Charger / actualiser dynamiquement les espèces chassables et leurs photos depuis le serveur
+  const loadHuntableSpecies = useCallback(async (silent: boolean = false) => {
+    try {
+      if (!silent) setLoadingSpecies(true);
+      const resp = await apiRequest<{ ok: boolean, data: DBSpecies[] }>('GET', '/api/settings/species/huntable');
+
+      if (resp.ok && resp.data) {
+        const serverResponse = resp.data as any;
+        const speciesData = serverResponse?.data || [];
+
+        const huntableSpecies: Species[] = speciesData.map((sp: DBSpecies) => ({
+          id: sp.id,
+          name: sp.nom,
+          scientificName: sp.nom_scientifique,
+          category: mapGroupeToCategory(sp.groupe),
+          groupe: sp.groupe,
+          emoji: '🦌',
+          image: resolveSpeciesImage(sp),
+          taxable: sp.taxable,
+          chassable: sp.chassable,
+        }));
+
+        setAvailableSpecies(huntableSpecies);
+      } else if (!silent) {
+        console.warn('Espèces non chargées:', resp.error);
+        setAvailableSpecies([]);
+      }
+    } catch (err) {
+      console.error('Erreur chargement espèces:', err);
+      if (!silent) setAvailableSpecies([]);
+    } finally {
+      if (!silent) setLoadingSpecies(false);
+    }
+  }, [resolveSpeciesImage]);
+
+  useEffect(() => {
+    void loadHuntableSpecies(false);
+  }, [loadHuntableSpecies]);
+
+  // Actualiser automatiquement les espèces & photos à l'ouverture du formulaire, changement de permis ou reprise de focus
+  useEffect(() => {
+    if (!showForm) return;
+    void loadHuntableSpecies(true);
+    if (formData.permitNumber) {
+      void queryClient.invalidateQueries({ queryKey: ['/api/taxes/by-permit', formData.permitNumber] });
+    }
+    const handleFocus = () => {
+      void loadHuntableSpecies(true);
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
+  }, [showForm, formData.permitNumber, loadHuntableSpecies, queryClient]);
 
   // Charger les catégories de permis depuis le backend
   useEffect(() => {
@@ -403,7 +418,7 @@ export default function HuntingReports() {
   // Flux guide: récupérer chasseurs associés puis leurs permis
   type GuideInfo = { id: number };
   type Assoc = { id: number; hunterId: number; hunter?: { firstName?: string; lastName?: string } };
-  const { data: guideInfo } = useQuery<GuideInfo | undefined>({
+  const { data: guideInfo, isLoading: loadingGuideInfo } = useQuery<GuideInfo | undefined>({
     queryKey: ['/guides', user?.id],
     queryFn: async () => {
       if (!isGuide || !user?.id) return undefined as any;
@@ -411,18 +426,29 @@ export default function HuntingReports() {
       return (res && res.id) ? (res as GuideInfo) : (res?.data as GuideInfo | undefined);
     },
     enabled: isGuide && !!user?.id,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    staleTime: 0,
   });
-  const { data: associatedHunters = EMPTY_ARRAY } = useQuery<Assoc[]>({
+  const { data: associatedHunters = EMPTY_ARRAY, isLoading: loadingAssociatedHunters } = useQuery<Assoc[]>({
     queryKey: ['/guides', guideInfo?.id, 'hunters'],
     queryFn: async () => {
       const res: any = await apiRequest('GET', `/api/guides/${guideInfo?.id}/hunters`);
       return Array.isArray(res) ? res : (res?.data ?? []);
     },
     enabled: isGuide && !!guideInfo?.id,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+    staleTime: 0,
   });
   const { data: permitsByHunter = EMPTY_OBJ, isLoading: loadingGuidePermits } = useQuery<Record<number, UserPermit[]>>({
     queryKey: ['/permits/by-hunters', associatedHunters.map(a => a.hunterId)],
     enabled: isGuide && associatedHunters.length > 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+    staleTime: 0,
     queryFn: async () => {
       const entries = await Promise.all(
         associatedHunters.map(async (a) => {
@@ -432,7 +458,7 @@ export default function HuntingReports() {
             return [a.hunterId, list] as const;
           } catch (e) {
             if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-            return [a.hunterId, []] as const;
+            return [a.hunterId, [] as UserPermit[]] as const;
           }
         })
       );
@@ -473,7 +499,7 @@ export default function HuntingReports() {
   const nowTs = Date.now();
   const getActiveForHunter = (hid: number) => {
     const list = (permitsByHunter as any)[hid] as UserPermit[] | undefined;
-    return Array.isArray(list) ? list.filter(p => String(p.status) === 'active') : [];
+    return Array.isArray(list) ? list.filter(p => String(p.status || '').toLowerCase() === 'active') : [];
   };
   const eligibleHunters = (associatedHunters || []).filter(h => getActiveForHunter(h.hunterId).length > 0);
   const getActiveCount = (hid: number) => getActiveForHunter(hid).length;
@@ -762,6 +788,7 @@ export default function HuntingReports() {
       console.log('✅ Succès mutation:', response);
       // Invalider les rapports (chasseur) et activités (guide)
       await queryClient.invalidateQueries({ queryKey: ['/api/hunting-reports', user?.id] });
+      await queryClient.invalidateQueries({ queryKey: ['/api/hunting-activities'] });
       if (isGuide && selectedHunterId) {
         await queryClient.invalidateQueries({ queryKey: ['/api/hunting-activities/hunter', selectedHunterId] });
       } else if (!isGuide && user?.hunterId) {
@@ -795,12 +822,13 @@ export default function HuntingReports() {
 
     // Si c'est un guide qui fait la déclaration pour un chasseur
     if (isGuide && selectedHunterId) {
+      const resolvedGuideId = guideInfo?.id || user?.guideId || user?.id;
       basePayload = {
         ...basePayload,
         hunterId: selectedHunterId,  // ID du chasseur pour qui on déclare
-        guideId: user?.guideId || user?.id,          // ID du guide qui fait la déclaration
+        guideId: resolvedGuideId,    // ID du guide qui fait la déclaration
       };
-      console.log('🎯 Déclaration par guide pour chasseur:', { hunterId: selectedHunterId, guideId: user?.guideId || user?.id });
+      console.log('🎯 Déclaration par guide pour chasseur:', { hunterId: selectedHunterId, guideId: resolvedGuideId });
     } else if (!isGuide) {
       // Si c'est un chasseur qui fait sa propre déclaration
       basePayload = {
@@ -1004,9 +1032,9 @@ export default function HuntingReports() {
   );
 
   return (
-    <div className="h-[calc(100dvh-75px)] sm:h-screen bg-stone-100 flex flex-col overflow-hidden pb-safe">
-      <div className="flex-1 flex flex-col min-h-0">
-        <div className="container mx-auto max-w-4xl px-2 sm:px-4 py-2 sm:py-4 flex-1 flex flex-col min-h-0 overflow-y-auto no-scrollbar">
+    <div className="h-full w-full bg-stone-100 flex flex-col overflow-hidden">
+      <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+        <div className="container mx-auto max-w-4xl px-2 sm:px-4 pt-1.5 pb-2 sm:py-3 flex-1 flex flex-col min-h-0 overflow-hidden">
         <div className="mb-2 shrink-0">
           <Tabs value="carnet" onValueChange={(v) => { if (v === 'activites') setLocation('/hunting-activities'); }} className="w-full">
             <TabsList className="grid grid-cols-2 bg-[#0b3d2e] border border-emerald-700/50 rounded-lg w-full p-1 shadow-md">
@@ -1022,11 +1050,11 @@ export default function HuntingReports() {
         </div>
 
         {!showForm ? (
-          <div className="relative flex-1 flex flex-col min-h-0 overflow-y-auto subtle-scrollbar pr-1 pb-4">
+          <div className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
             {/* Carnet unifié en un seul bloc continu avec reliure dorée */}
             <div className="w-full max-w-4xl mx-auto rounded-xl shadow-2xl overflow-hidden flex flex-col flex-1 min-h-0 bg-emerald-50/70">
               {/* Couverture */}
-              <div className="bg-gradient-to-br from-[#0b3d2e] to-[#14532d] p-3 sm:p-6 relative overflow-hidden flex flex-col justify-center items-center font-serif text-white shrink-0">
+              <div className="bg-gradient-to-br from-[#0b3d2e] to-[#14532d] p-3 sm:p-5 relative overflow-hidden flex flex-col justify-center items-center font-serif text-white shrink-0">
                 <div className="absolute inset-0 opacity-20" style={{ backgroundImage: `repeating-linear-gradient(45deg, transparent, transparent 2px, rgba(34,139,34,0.15) 2px, rgba(34,139,34,0.15) 4px), repeating-linear-gradient(-45deg, transparent, transparent 2px, rgba(34,139,34,0.15) 2px, rgba(34,139,34,0.15) 4px)` }}></div>
                 <div className="absolute left-0 top-0 bottom-0 w-4 sm:w-8 bg-gradient-to-r from-emerald-900 to-emerald-800 shadow-inner">
                   <div className="flex flex-col justify-evenly h-full px-0.5 sm:px-1">{[...Array(8)].map((_, i) => (<div key={i} className="w-1.5 h-1.5 sm:w-2 sm:h-2 bg-yellow-600 rounded-full shadow-inner mx-auto"></div>))}</div>
@@ -1049,7 +1077,7 @@ export default function HuntingReports() {
               </div>
 
               {/* Page intérieure collée en continuité */}
-              <div className="bg-emerald-50/70 p-2 sm:p-4 md:p-6 relative flex-1 min-h-[260px] flex flex-col border-t border-emerald-900/15">
+              <div className="bg-emerald-50/70 p-2 sm:p-4 md:p-6 relative flex-1 min-h-0 overflow-hidden flex flex-col border-t border-emerald-900/15">
                 <div className="absolute left-0 top-0 bottom-0 w-4 sm:w-8 bg-gradient-to-r from-emerald-900 to-emerald-800 shadow-inner">
                   <div className="flex flex-col justify-evenly h-full px-0.5 sm:px-1">{[...Array(8)].map((_, i) => (<div key={i} className="w-1.5 h-1.5 sm:w-2 sm:h-2 bg-yellow-600 rounded-full shadow-inner mx-auto"></div>))}</div>
                 </div>
@@ -1090,18 +1118,20 @@ export default function HuntingReports() {
         ) : (
           <div className="bg-emerald-50/70 rounded-lg shadow-xl p-3 sm:p-4 md:p-8 relative flex-1 flex flex-col min-h-0">
             <div className="flex flex-col sm:flex-row items-start sm:items-center mb-4 sm:mb-6 gap-2 sm:gap-0 shrink-0"><Button variant="ghost" onClick={() => setShowForm(false)} className="sm:mr-4 bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs sm:text-sm"><ArrowLeft className="mr-1 sm:mr-2 h-3 w-3 sm:h-4 sm:w-4" />Retour au carnet</Button><h1 className="text-xs sm:text-sm md:text-base font-bold text-amber-900 font-serif">📝 Nouvelle déclaration d'abattage</h1></div>
-            <form onSubmit={(e) => e.preventDefault()} className="space-y-4 sm:space-y-6 md:space-y-8 flex-1 overflow-y-auto no-scrollbar pr-2 pb-2">
+            <form onSubmit={(e) => e.preventDefault()} className="space-y-4 sm:space-y-6 md:space-y-8 flex-1 overflow-y-auto subtle-scrollbar pr-2 pb-2">
               <Card>
-                <CardHeader className="p-3 sm:p-4 md:p-6">
-                  <CardTitle className="text-base sm:text-lg md:text-xl">Permis de chasse</CardTitle>
-                  <CardDescription className="text-xs sm:text-sm">Sélectionnez votre numéro de permis actif</CardDescription>
-                </CardHeader>
+                {!isGuide && (
+                  <CardHeader className="p-3 sm:p-4 md:p-6">
+                    <CardTitle className="text-base sm:text-lg md:text-xl">Permis de chasse</CardTitle>
+                    <CardDescription className="text-xs sm:text-sm">Sélectionnez votre numéro de permis actif</CardDescription>
+                  </CardHeader>
+                )}
                 <CardContent className="p-3 sm:p-4 md:p-6">
                   <div className="max-w-md space-y-3 sm:space-y-4">
                     {isGuide && (
                       <div>
                         <Label htmlFor="hunterSelect">Chasseur associé</Label>
-                        {loadingGuidePermits ? (
+                        {loadingGuideInfo || loadingAssociatedHunters || loadingGuidePermits ? (
                           <p>Chargement…</p>
                         ) : eligibleHuntersSorted.length === 0 ? (
                           <p className="text-red-600">Aucun chasseur associé avec permis actif.</p>
@@ -1213,18 +1243,27 @@ export default function HuntingReports() {
                                           handleSpeciesSelect(s);
                                         }}
                                       >
-                                        <img
-                                          src={s.image || '/images/logo_carnet.jpg'}
-                                          alt={s.name}
-                                          loading="lazy"
-                                          decoding="async"
-                                          onError={(e) => {
-                                            const img = e.currentTarget as HTMLImageElement;
-                                            img.onerror = null;
-                                            img.src = '/images/logo_carnet.jpg';
-                                          }}
-                                          className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 object-cover rounded-md mb-1 sm:mb-2"
-                                        />
+                                        {s.image ? (
+                                          <img
+                                            src={s.image}
+                                            alt={s.name}
+                                            decoding="async"
+                                            onError={(e) => {
+                                              const img = e.currentTarget as HTMLImageElement;
+                                              img.style.display = 'none';
+                                              const fallback = img.nextElementSibling as HTMLElement | null;
+                                              if (fallback) fallback.style.display = 'flex';
+                                            }}
+                                            className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 object-cover rounded-md mb-1 sm:mb-2 border border-amber-200/80 bg-white"
+                                          />
+                                        ) : null}
+                                        <div
+                                          className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 rounded-md mb-1 sm:mb-2 border border-amber-200/80 bg-amber-100/70 flex-col items-center justify-center text-amber-800"
+                                          style={{ display: s.image ? 'none' : 'flex' }}
+                                        >
+                                          <span className="text-2xl sm:text-3xl leading-none">{s.emoji || '🦌'}</span>
+                                          <span className="text-[10px] text-amber-700 mt-1">Sans photo</span>
+                                        </div>
                                         <CardTitle className="text-xs sm:text-sm font-semibold text-amber-900 break-words">{s.name}</CardTitle>
                                         {isTaxable && !paidBySpeciesId[s.id] && (
                                           <div className="mt-1 text-[10px] px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-semibold">

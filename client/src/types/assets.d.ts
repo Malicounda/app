@@ -12,6 +12,11 @@ type ImageModule = {
   [key: string]: unknown;
 };
 
+declare module '*.png?inline' {
+  const src: string;
+  export default src;
+}
+
 declare module '*.png' {
   const content: ImageModule;
   export default content;

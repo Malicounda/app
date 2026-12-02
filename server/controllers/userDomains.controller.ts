@@ -1,5 +1,7 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
+import { db } from '../db.js';
+import { syncUserDomainToAffectation } from '../lib/agentSyncUtils.js';
 import { storage } from '../storage.js';
 
 const createSchema = z.object({
@@ -56,6 +58,13 @@ export async function createUserDomain(req: Request, res: Response) {
   try {
     const parsed = createSchema.parse(req.body);
     const created = await storage.createUserDomain(parsed as any);
+    await syncUserDomainToAffectation(db, {
+      userId: parsed.userId,
+      domaineId: (created as any)?.domaineId ? Number((created as any).domaineId) : null,
+      domainName: parsed.domain,
+      active: parsed.active ?? true,
+      roleMetierId: parsed.roleMetierId ?? undefined,
+    }).catch((e) => console.warn('[userDomains] syncUserDomainToAffectation warning:', e));
     return res.status(201).json(created);
   } catch (e: any) {
     const msg = String(e?.message || '');
@@ -75,6 +84,13 @@ export async function updateUserDomain(req: Request, res: Response) {
     const parsed = updateSchema.parse(req.body);
     const updated = await storage.updateUserDomain(id, parsed as any);
     if (!updated) return res.status(404).json({ message: 'Non trouvé' });
+    await syncUserDomainToAffectation(db, {
+      userId: Number((updated as any).userId),
+      domaineId: (updated as any)?.domaineId ? Number((updated as any).domaineId) : null,
+      domainName: (updated as any)?.domain ?? parsed.domain,
+      active: (updated as any)?.active !== false,
+      roleMetierId: parsed.roleMetierId ?? undefined,
+    }).catch((e) => console.warn('[userDomains] syncUserDomainToAffectation warning:', e));
     return res.json(updated);
   } catch (e: any) {
     if (e?.name === 'ZodError') {
@@ -87,8 +103,17 @@ export async function updateUserDomain(req: Request, res: Response) {
 export async function deleteUserDomain(req: Request, res: Response) {
   try {
     const id = Number(req.params.id);
+    const existing = await storage.getUserDomainById(id);
     const ok = await storage.deleteUserDomain(id);
     if (!ok) return res.status(404).json({ message: 'Non trouvé' });
+    if (existing) {
+      await syncUserDomainToAffectation(db, {
+        userId: Number((existing as any).userId),
+        domaineId: (existing as any)?.domaineId ? Number((existing as any).domaineId) : null,
+        domainName: (existing as any)?.domain,
+        active: false,
+      }).catch((e) => console.warn('[userDomains] syncUserDomainToAffectation warning:', e));
+    }
     return res.json({ success: true });
   } catch (e: any) {
     return res.status(500).json({ message: e?.message || 'Erreur lors de la suppression' });
@@ -113,6 +138,12 @@ export async function setUserDomainActiveByUserAndDomain(req: Request, res: Resp
 
     const updated = await storage.updateUserDomain(Number((match as any).id), { active } as any);
     if (!updated) return res.status(404).json({ message: 'Affectation non trouvée' });
+    await syncUserDomainToAffectation(db, {
+      userId,
+      domaineId: (match as any)?.domaineId ? Number((match as any).domaineId) : null,
+      domainName: domain,
+      active,
+    }).catch((e) => console.warn('[userDomains] syncUserDomainToAffectation warning:', e));
     return res.json(updated);
   } catch (e: any) {
     return res.status(500).json({ message: e?.message || 'Erreur lors de la mise à jour' });
@@ -136,6 +167,12 @@ export async function deleteUserDomainByUserAndDomain(req: Request, res: Respons
 
     const ok = await storage.deleteUserDomain(Number((match as any).id));
     if (!ok) return res.status(404).json({ message: 'Affectation non trouvée' });
+    await syncUserDomainToAffectation(db, {
+      userId,
+      domaineId: (match as any)?.domaineId ? Number((match as any).domaineId) : null,
+      domainName: domain,
+      active: false,
+    }).catch((e) => console.warn('[userDomains] syncUserDomainToAffectation warning:', e));
     return res.json({ success: true });
   } catch (e: any) {
     return res.status(500).json({ message: e?.message || 'Erreur lors de la suppression' });

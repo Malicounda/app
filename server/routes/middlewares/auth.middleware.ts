@@ -2,6 +2,17 @@ import { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { storage } from '../../storage.js';
 import { getJwtSecret } from '../../lib/securitySecrets.js';
+import { verifyActiveSessionForUser } from '../../lib/singleSession.js';
+
+async function resolveSuperAdminOnce(req: Request, userId: number): Promise<boolean> {
+  const cached = (req as any).__superAdminChecked as { userId: number; value: boolean } | undefined;
+  if (cached && cached.userId === userId) {
+    return cached.value;
+  }
+  const isSuper = await storage.isSuperAdmin(userId);
+  (req as any).__superAdminChecked = { userId, value: isSuper };
+  return isSuper;
+}
 
 export const isAuthenticated = async (req: Request, res: Response, next: NextFunction) => {
   const sessionUser = (req.session as any)?.user;
@@ -21,16 +32,33 @@ export const isAuthenticated = async (req: Request, res: Response, next: NextFun
     if (token) {
       try {
         const decoded: any = jwt.verify(token, getJwtSecret());
-        // Toujours vérifier/hydrater isSuperAdmin via storage.isSuperAdmin (users.is_super_admin + table super_admins)
-        if (decoded?.id && decoded.isSuperAdmin !== true) {
-          try {
-            const isSuper = await storage.isSuperAdmin(Number(decoded.id));
-            decoded.isSuperAdmin = isSuper;
-            if (!decoded.role) {
-              const dbUser: any = await storage.getUser(Number(decoded.id));
-              if (dbUser?.role) decoded.role = dbUser.role;
-            }
-          } catch {}
+        // Vérifier que ce JWT correspond toujours à la session active unique de l'utilisateur
+        if (decoded?.id) {
+          const jwtUserId = Number(decoded.id);
+          const jwtSid =
+            typeof decoded.sid === 'string' && decoded.sid.trim().length > 0
+              ? decoded.sid.trim()
+              : null;
+          const sessionCheck = await verifyActiveSessionForUser(jwtUserId, jwtSid);
+          if (!sessionCheck.valid) {
+            return res.status(401).json({
+              code: sessionCheck.code,
+              message: sessionCheck.message,
+            });
+          }
+
+          if (decoded.isSuperAdmin === true) {
+            (req as any).__superAdminChecked = { userId: jwtUserId, value: true };
+          } else {
+            try {
+              const isSuper = await resolveSuperAdminOnce(req, jwtUserId);
+              decoded.isSuperAdmin = isSuper;
+              if (!decoded.role) {
+                const dbUser: any = await storage.getUser(jwtUserId);
+                if (dbUser?.role) decoded.role = dbUser.role;
+              }
+            } catch {}
+          }
         }
         req.user = decoded as any;
         return next();
@@ -43,15 +71,36 @@ export const isAuthenticated = async (req: Request, res: Response, next: NextFun
     return res.status(401).json({ message: "Vous devez être connecté pour accéder à cette ressource" });
   }
 
-  // Si la session existe mais ne porte pas encore le booléen isSuperAdmin (ex. session partielle), l'hydrater depuis la DB
-  if ((currentUser as any)?.id && typeof (currentUser as any).isSuperAdmin !== 'boolean') {
-    try {
-      const isSuper = await storage.isSuperAdmin(Number((currentUser as any).id));
-      (currentUser as any).isSuperAdmin = isSuper;
-      if (sessionUser) {
-        sessionUser.isSuperAdmin = isSuper;
-      }
-    } catch {}
+  // Vérifier la session active unique pour les requêtes authentifiées par cookie/session
+  if ((currentUser as any)?.id) {
+    const uid = Number((currentUser as any).id);
+    const requestSid =
+      typeof (currentUser as any)?.sid === 'string' && (currentUser as any).sid.trim().length > 0
+        ? (currentUser as any).sid.trim()
+        : null;
+    const sessionCheck = await verifyActiveSessionForUser(uid, requestSid);
+    if (!sessionCheck.valid) {
+      try {
+        req.session?.destroy?.(() => {});
+        res.clearCookie('connect.sid');
+      } catch {}
+      return res.status(401).json({
+        code: sessionCheck.code,
+        message: sessionCheck.message,
+      });
+    }
+
+    if (typeof (currentUser as any).isSuperAdmin !== 'boolean') {
+      try {
+        const isSuper = await resolveSuperAdminOnce(req, uid);
+        (currentUser as any).isSuperAdmin = isSuper;
+        if (sessionUser) {
+          sessionUser.isSuperAdmin = isSuper;
+        }
+      } catch {}
+    } else if ((currentUser as any).isSuperAdmin === true) {
+      (req as any).__superAdminChecked = { userId: uid, value: true };
+    }
   }
 
   req.user = currentUser;

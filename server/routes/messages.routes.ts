@@ -6,18 +6,23 @@ import { agents, rolesMetier, superAdmins, userDomains, users, messages } from '
 import { db } from '../db.js';
 import { normalizeOriginalFilename } from '../lib/filenameEncoding.js';
 import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
+import { parsePaginationParams, setPaginationHeaders } from '../lib/pagination.js';
 import {
   guessMimeFromFilename,
   persistMessageAttachment,
   readMessageAttachment,
 } from '../lib/messageAttachmentStorage.js';
 import { MessagingService, DomainResolver } from '../services/messaging.service.js';
+import {
+  buildParticipantMap,
+  isExternalHunterOrGuideViewer,
+} from '../lib/messagingParticipants.js';
 import { storage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
 const router = Router();
 
-// Mémoire → écriture explicite (disque + Supabase) pour éviter perte au redéploiement Render
+// Mémoire → écriture explicite (disque + PostgreSQL) pour éviter toute perte au redéploiement
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -101,6 +106,9 @@ router.get('/agents', isAuthenticated, async (req: Request, res: Response) => {
       : (String(resolvedCurrent?.role || '').toLowerCase() === 'admin' ? null : (resolvedCurrent?.region || null));
     const departementFilter = (req.query.departement as string)?.trim() || null;
 
+    const viewerRole = String(resolvedCurrent?.role || current?.role || '').trim();
+    const isExternalViewer = isExternalHunterOrGuideViewer(viewerRole);
+
     const isSectorLikeRole = (r: string) => {
       const rr = String(r || '').toLowerCase();
       return rr === 'sector' || rr === 'sub-agent' || rr.includes('sector');
@@ -113,16 +121,8 @@ router.get('/agents', isAuthenticated, async (req: Request, res: Response) => {
       const supervisorUsers = await db
         .select({
           id: users.id,
-          username: users.username,
-          email: users.email,
-          matricule: users.matricule,
-          firstName: users.firstName,
-          lastName: users.lastName,
           region: users.region,
           departement: users.departement,
-          role: users.role,
-          grade: agents.grade,
-          isSupervisor: (rolesMetier as any).isSupervisor,
         })
         .from(users)
         .innerJoin(agents, eq(agents.userId as any, users.id as any))
@@ -138,28 +138,20 @@ router.get('/agents', isAuthenticated, async (req: Request, res: Response) => {
       const regionFilter = (req.query.region as string)?.trim() || null;
       const deptFilter = (req.query.departement as string)?.trim() || null;
 
-      const filteredSupervisors = (supervisorUsers as any[])
+      const filteredSupervisorIds = (supervisorUsers as any[])
         .filter(u => Number(u.id) !== currentUserId)
         .filter(u => {
           const matchRegion = regionFilter ? norm(u.region) === norm(regionFilter) : true;
           const matchDept = deptFilter ? norm(u.departement) === norm(deptFilter) : true;
           return matchRegion && matchDept;
-        });
+        })
+        .map(u => Number(u.id));
 
-      const payload = filteredSupervisors.map((u: any) => ({
-        id: u.id,
-        username: u.username ?? null,
-        email: u.email ?? null,
-        matricule: u.matricule ?? null,
-        firstName: u.firstName ?? null,
-        lastName: u.lastName ?? null,
-        grade: u.grade ?? null,
-        label: [u.firstName, u.lastName].filter(Boolean).join(' ').trim() || (u.username ?? `#${u.id}`),
-        region: u.region ?? null,
-        departement: u.departement ?? null,
-        role: u.role ?? null,
-        isSupervisor: true,
-      }));
+      const pMap = await buildParticipantMap(filteredSupervisorIds, viewerRole);
+      const payload = filteredSupervisorIds
+        .map((id) => pMap.get(id))
+        .filter(Boolean)
+        .map((p: any) => ({ ...p, isSupervisor: true }));
       return res.json(payload);
     }
     // ─────────────────────────────────────────────────────────────────────────
@@ -172,31 +164,26 @@ router.get('/agents', isAuthenticated, async (req: Request, res: Response) => {
         return res.json([]);
       }
       const supportUsers = await db
-        .select({
-          id: users.id,
-          username: users.username,
-          email: users.email,
-          matricule: users.matricule,
-          role: users.role,
-        })
+        .select({ id: users.id })
         .from(users)
         .where(and(inArray(users.id as any, targetIds as any), eq(users.isActive as any, true as any)) as any);
 
-      const payload = (Array.isArray(supportUsers) ? supportUsers : []).map((u: any) => ({
-        id: u.id,
-        username: u.username ?? null,
-        email: u.email ?? null,
-        matricule: u.matricule ?? null,
-        firstName: 'Équipe',
-        lastName: 'Support',
-        grade: null,
-        label: 'Support Technique',
-        region: null,
-        departement: null,
-        role: 'support',
-        isSuperAdmin: true,
-        isSupervisor: false,
-      }));
+      const activeIds = (Array.isArray(supportUsers) ? supportUsers : []).map((u: any) => Number(u.id));
+      const pMap = await buildParticipantMap(activeIds, viewerRole);
+      const payload = activeIds
+        .map((id) => pMap.get(id))
+        .filter(Boolean)
+        .map((p: any) => ({
+          ...p,
+          firstName: isExternalViewer ? null : 'Équipe',
+          lastName: isExternalViewer ? null : 'Support',
+          label: 'Support Technique',
+          role: 'support',
+          roleMetierLabel: 'Support Technique',
+          role_metier_label: 'Support Technique',
+          isSuperAdmin: true,
+          isSupervisor: false,
+        }));
       return res.json(payload);
     }
 
@@ -296,20 +283,29 @@ router.get('/agents', isAuthenticated, async (req: Request, res: Response) => {
       ? [...supportEntries, ...filtered]
       : filtered;
 
+    const mergedIds = mergedForAdmin.map((u: any) => Number(u.id)).filter((n) => Number.isFinite(n) && n > 0);
+    const participantMap = await buildParticipantMap(mergedIds, viewerRole);
+
     const payload = mergedForAdmin.map((u: any) => {
+      const enriched = participantMap.get(Number(u.id));
+      if (enriched) {
+        return { ...enriched, isSupervisor: false };
+      }
       const isSuper = superAdminIds.has(Number(u.id));
       return {
         id: u.id,
-        username: u.username ?? null,
-        email: u.email ?? null,
-        matricule: u.matricule ?? null,
-        firstName: isSuper ? 'Équipe' : (u.firstName ?? null),
-        lastName: isSuper ? 'Support' : (u.lastName ?? null),
-        grade: isSuper ? null : (u.grade ?? null),
-        label: isSuper ? 'Support Technique' : ([u.firstName, u.lastName].filter(Boolean).join(' ').trim() || (u.username ?? `#${u.id}`)),
-        region: isSuper ? null : (u.region ?? null),
-        departement: isSuper ? null : (u.departement ?? null),
+        username: isExternalViewer ? null : (u.username ?? null),
+        email: isExternalViewer ? null : (u.email ?? null),
+        matricule: isExternalViewer ? null : (u.matricule ?? null),
+        firstName: isExternalViewer ? null : (isSuper ? 'Équipe' : (u.firstName ?? null)),
+        lastName: isExternalViewer ? null : (isSuper ? 'Support' : (u.lastName ?? null)),
+        grade: isExternalViewer || isSuper ? null : (u.grade ?? null),
+        label: isSuper ? 'Support Technique' : (isExternalViewer ? 'Agent' : ([u.firstName, u.lastName].filter(Boolean).join(' ').trim() || (u.username ?? `#${u.id}`))),
+        region: isExternalViewer || isSuper ? null : (u.region ?? null),
+        departement: isExternalViewer || isSuper ? null : (u.departement ?? null),
         role: isSuper ? 'support' : (u.role ?? null),
+        roleMetierLabel: isSuper ? 'Support Technique' : null,
+        role_metier_label: isSuper ? 'Support Technique' : null,
         isSuperAdmin: isSuper,
         isSupervisor: false,
       };
@@ -410,7 +406,7 @@ router.post('/:id/forward', isAuthenticated, async (req: Request, res: Response)
   }
 });
 
-// Récupérer les messages reçus
+// Récupérer les messages reçus (pagination optionnelle ?limit=&offset=)
 router.get('/inbox', isAuthenticated, async (req, res) => {
   try {
     const userId = (req as any)?.user?.id;
@@ -418,76 +414,48 @@ router.get('/inbox', isAuthenticated, async (req, res) => {
       return res.status(401).json({ message: 'Non authentifié' });
     }
 
+    const viewerRole = String((req as any)?.user?.role || '').trim();
+    const isExternalViewer = isExternalHunterOrGuideViewer(viewerRole);
+    const pagination = parsePaginationParams(req.query, { defaultLimit: null, maxLimit: 500 });
+
     const domaineId = await MessagingService.getAuthorizedContext(userId, req.query.domaineId, res);
     if (domaineId === false) return;
 
-    const userMessages = await storage.getMessagesByRecipient(userId, domaineId);
-    const superAdminIdList = await storage.getSuperAdminUserIds();
-    const superAdminIds = new Set(superAdminIdList.map((n: any) => Number(n)));
+    const userMessages = await storage.getMessagesByRecipient(
+      userId,
+      domaineId,
+      pagination.limit !== null ? { limit: pagination.limit, offset: pagination.offset } : undefined
+    );
 
-    // Enrich messages with sender details (grade from agents, roleMetier from rolesMetier)
-    const senderIds = [...new Set(userMessages.map((m: any) => m.senderId).filter(Boolean))];
-    const senderMap = new Map<number, any>();
-    if (senderIds.length > 0) {
-      for (const sid of senderIds) {
-        try {
-          const rows = await db.select({
-            id: users.id,
-            username: users.username,
-            firstName: users.firstName,
-            lastName: users.lastName,
-            email: users.email,
-            matricule: users.matricule,
-            role: users.role,
-            region: users.region,
-            departement: users.departement,
-          }).from(users).where(eq(users.id, sid as any)).limit(1);
-          if (rows[0]) {
-            const isSuperSender = superAdminIds.has(Number(sid));
-            if (isSuperSender) {
-              senderMap.set(Number(sid), {
-                ...rows[0],
-                firstName: 'Équipe',
-                lastName: 'Support',
-                isSuperAdmin: true,
-                grade: '',
-                roleMetierLabel: 'Support Système',
-              });
-              continue;
-            }
-            // Get grade and roleMetierId from agents table
-            let grade = '';
-            let roleMetierLabel = '';
-            try {
-              const agentRows = await db.select({ grade: agents.grade, roleMetierId: agents.roleMetierId })
-                .from(agents)
-                .where(eq(agents.userId, sid as any))
-                .limit(1);
-              grade = String(agentRows?.[0]?.grade || '').trim();
-              const rmId = agentRows?.[0]?.roleMetierId;
-              if (rmId) {
-                const rmRows = await db.select({ labelFr: rolesMetier.labelFr })
-                  .from(rolesMetier)
-                  .where(eq(rolesMetier.id, rmId))
-                  .limit(1);
-                roleMetierLabel = String(rmRows?.[0]?.labelFr || '').trim();
-              }
-            } catch { }
-            senderMap.set(Number(sid), { ...rows[0], isSuperAdmin: false, grade, roleMetierLabel });
-          }
-        } catch { }
-      }
-    }
+    // Enrich messages with sender details (grade/roleMetier, hunter nationality, guide zone)
+    const senderIds = [...new Set(userMessages.map((m: any) => Number(m.senderId)).filter((n) => Number.isFinite(n) && n > 0))];
+    const senderMap = await buildParticipantMap(senderIds, viewerRole);
 
     const enriched = userMessages.map((m: any) => {
+      if (Number(m.senderId) === 0) {
+        return {
+          ...m,
+          senderDisplayName: 'Contact Support Public',
+          sender: {
+            id: 0,
+            firstName: 'Contact',
+            lastName: 'Public',
+            role: 'public',
+            roleMetierLabel: 'Message Support Public',
+          },
+        };
+      }
       const senderInfo = senderMap.get(Number(m.senderId)) || { id: m.senderId };
       return {
         ...m,
-        senderDisplayName: senderInfo?.isSuperAdmin ? 'Équipe Support' : undefined,
+        senderDisplayName: senderInfo?.isSuperAdmin
+          ? (isExternalViewer ? 'Support Technique' : 'Équipe Support')
+          : undefined,
         sender: senderInfo,
       };
     });
 
+    setPaginationHeaders(res, pagination, enriched.length);
     res.json(enriched);
   } catch (error) {
     console.error("Erreur lors de la récupération des messages:", error);
@@ -495,143 +463,148 @@ router.get('/inbox', isAuthenticated, async (req, res) => {
   }
 });
 
-// Récupérer les messages envoyés
+// Récupérer les messages envoyés (batch anti-N+1 + pagination optionnelle ?limit=&offset=)
 router.get('/sent', isAuthenticated, async (req, res) => {
   try {
     const senderId = (req as any)?.user?.id || 0;
+    const pagination = parsePaginationParams(req.query, { defaultLimit: null, maxLimit: 500 });
     const domaineId = await MessagingService.getAuthorizedContext(senderId, req.query.domaineId, res);
     if (domaineId === false) return;
 
+    const viewerRole = String((req as any)?.user?.role || '').trim();
     const [individual, group] = await Promise.all([
-      storage.getMessagesBySender(senderId, domaineId),
+      storage.getMessagesBySender(
+        senderId,
+        domaineId,
+        pagination.limit !== null ? { limit: pagination.limit, offset: pagination.offset } : undefined
+      ),
       storage.getGroupMessagesBySender(senderId, domaineId),
     ]);
 
-    const superAdminIdListSent = await storage.getSuperAdminUserIds();
-    const superAdminIdsSent = new Set(superAdminIdListSent.map((n: any) => Number(n)));
+    const individualArr = Array.isArray(individual) ? individual : [];
+    const groupArr = Array.isArray(group) ? group : [];
+    const recipientIds = individualArr
+      .map((m: any) => Number(m.recipientId))
+      .filter((v: number) => Number.isFinite(v) && v > 0);
 
-    // Enrichir les individuels avec info destinataire
-    const recipientIds = (Array.isArray(individual) ? individual : []).map((m: any) => m.recipientId).filter((v: any) => Number.isFinite(v));
-    const recipientUsers = await storage.getUsersByIds(recipientIds as number[]);
-    const recipientMap = new Map(recipientUsers.map((u: any) => [u.id, u]));
+    // Chargement en lot des messages enfants et des lectures de groupe (2 requêtes SQL max au lieu de N+M)
+    const parentIds = individualArr.map((m: any) => Number(m.id)).filter((id) => Number.isFinite(id) && id > 0);
+    const groupIds = groupArr.map((m: any) => Number(m.id)).filter((id) => Number.isFinite(id) && id > 0);
 
-    // Récupérer grade et rôle métier depuis la table agents + rolesMetier
-    let agentInfoMap = new Map<number, { grade: string | null; role_metier_label: string | null }>();
-    if (recipientIds.length > 0) {
-      try {
-        const agentRows = await db
-          .select({
-            userId: agents.userId,
-            grade: agents.grade,
-            roleMetierLabel: rolesMetier.labelFr,
-          })
-          .from(agents)
-          .leftJoin(rolesMetier, eq(agents.roleMetierId, rolesMetier.id))
-          .where(inArray(agents.userId, recipientIds as number[]));
-        for (const row of agentRows) {
-          agentInfoMap.set(row.userId, {
-            grade: row.grade ?? null,
-            role_metier_label: row.roleMetierLabel ?? null,
-          });
-        }
-      } catch { }
+    const [allChildren, allGroupReads] = await Promise.all([
+      parentIds.length > 0
+        ? (typeof (storage as any).getMessagesByParentIds === 'function'
+            ? storage.getMessagesByParentIds(parentIds).catch(() => [])
+            : Promise.all(parentIds.map((pid) => storage.getMessagesByParent(pid).catch(() => []))).then((arr) => arr.flat()))
+        : Promise.resolve([]),
+      groupIds.length > 0
+        ? (typeof (storage as any).getGroupReadsWithUsersByMessageIds === 'function'
+            ? storage.getGroupReadsWithUsersByMessageIds(groupIds).catch(() => [])
+            : Promise.all(groupIds.map((gid) => storage.getGroupReadsWithUsers(gid).catch(() => []))).then((arr) => arr.flat()))
+        : Promise.resolve([]),
+    ]);
+
+    const childrenByParentId = new Map<number, any[]>();
+    const childRecipientIds: number[] = [];
+    for (const c of Array.isArray(allChildren) ? allChildren : []) {
+      const pid = Number((c as any)?.parentMessageId);
+      if (!Number.isFinite(pid)) continue;
+      const list = childrenByParentId.get(pid) || [];
+      list.push(c);
+      childrenByParentId.set(pid, list);
+      const cid = Number((c as any)?.recipientId);
+      if (Number.isFinite(cid) && cid > 0) childRecipientIds.push(cid);
     }
 
-    // Agréger aussi les lecteurs des messages transférés (enfants via parentMessageId)
-    const enrichedIndividual = await Promise.all((Array.isArray(individual) ? individual : []).map(async (m: any) => {
+    const groupReadsByMessageId = new Map<number, any[]>();
+    for (const r of Array.isArray(allGroupReads) ? allGroupReads : []) {
+      const mid = Number((r as any)?.messageId);
+      if (!Number.isFinite(mid)) continue;
+      const list = groupReadsByMessageId.get(mid) || [];
+      list.push(r);
+      groupReadsByMessageId.set(mid, list);
+    }
+
+    const participantMap = await buildParticipantMap(
+      [...recipientIds, ...childRecipientIds],
+      viewerRole,
+    );
+
+    const buildReaderEntry = (p: any, readAt: any) => ({
+      firstName: p?.firstName ?? null,
+      lastName: p?.lastName ?? null,
+      matricule: p?.matricule ?? null,
+      grade: p?.grade ?? null,
+      roleMetierLabel: p?.roleMetierLabel ?? null,
+      nationality: p?.nationality ?? null,
+      zoneAmodieeName: p?.zoneAmodieeName ?? null,
+      name: p
+        ? ([p.firstName, p.lastName].filter(Boolean).join(' ').trim() ||
+          p.roleMetierLabel ||
+          p.username ||
+          `#${p.id}`)
+        : 'Utilisateur',
+      role: p?.role ?? null,
+      region: p?.region ?? null,
+      departement: p?.departement ?? null,
+      readAt: readAt ?? null,
+    });
+
+    const enrichedIndividual = individualArr.map((m: any) => {
       const readers: any[] = [];
-      const user = recipientMap.get(m.recipientId);
-      const agentInfo = agentInfoMap.get(m.recipientId);
-      if (m.isRead && user) {
-        readers.push({
-          firstName: user.firstName ?? null,
-          lastName: user.lastName ?? null,
-          matricule: user.matricule ?? null,
-          name: [user.firstName, user.lastName].filter(Boolean).join(' ').trim() || (user.username ?? `#${user.id}`),
-          role: user.role ?? null,
-          region: user.region ?? null,
-          departement: user.departement ?? null,
-          readAt: m.readAt ?? null,
-        });
+      const recipientParticipant = participantMap.get(Number(m.recipientId));
+      if (m.isRead && recipientParticipant) {
+        readers.push(buildReaderEntry(recipientParticipant, m.readAt));
       }
-      // enfants transférés
-      try {
-        const children = await storage.getMessagesByParent(m.id);
-        const childRecipientIds = (children || []).map((c: any) => c.recipientId).filter((v: any) => Number.isFinite(v));
-        const childRecipients = await storage.getUsersByIds(childRecipientIds as number[]);
-        const childMap = new Map(childRecipients.map((u: any) => [u.id, u]));
-        for (const c of (children || [])) {
-          if (c.isRead) {
-            const cu = childMap.get(c.recipientId);
-            readers.push({
-              firstName: cu?.firstName ?? null,
-              lastName: cu?.lastName ?? null,
-              matricule: cu?.matricule ?? null,
-              name: cu ? ([cu.firstName, cu.lastName].filter(Boolean).join(' ').trim() || (cu.username ?? `#${cu.id}`)) : 'Utilisateur',
-              role: cu?.role ?? null,
-              region: cu?.region ?? null,
-              departement: cu?.departement ?? null,
-              readAt: c.readAt ?? null,
-            });
-          }
+      const children = childrenByParentId.get(Number(m.id)) || [];
+      for (const c of children) {
+        if (c.isRead) {
+          const cu = participantMap.get(Number(c.recipientId));
+          readers.push(buildReaderEntry(cu, c.readAt));
         }
-      } catch { }
-      const isSuperRecipient = user ? superAdminIdsSent.has(Number(user.id)) : false;
+      }
       return {
         ...m,
         isGroupMessage: false,
-        recipient: user ? {
-          id: user.id,
-          firstName: isSuperRecipient ? 'Équipe' : user.firstName,
-          lastName: isSuperRecipient ? 'Support' : user.lastName,
-          username: user.username,
-          email: user.email,
-          matricule: user.matricule,
-          isSuperAdmin: isSuperRecipient,
-          grade: isSuperRecipient ? null : (agentInfo?.grade ?? null),
-          role_metier_label: isSuperRecipient ? 'Support Système' : (agentInfo?.role_metier_label ?? null),
-        } : undefined,
+        recipient: recipientParticipant || undefined,
         readers,
         readStatus: readers.length > 0 ? 'read' : 'unread',
       };
-    }));
+    });
 
-    // Enrichir les groupes avec les lecteurs réels
-    const normalizedGroup = Array.isArray(group)
-      ? await Promise.all(group.map(async (message: any) => {
-        const reads = await storage.getGroupReadsWithUsers(message.id);
-        const readers = (Array.isArray(reads) ? reads : [])
-          .filter((r: any) => r && r.isRead && !r.isDeleted)
-          .map((r: any) => ({
-            firstName: r.firstName ?? null,
-            lastName: r.lastName ?? null,
-            matricule: r.matricule ?? null,
-            name: [r.firstName, r.lastName].filter(Boolean).join(' ').trim() || 'Utilisateur',
-            role: r.role ?? null,
-            region: r.region ?? null,
-            departement: r.departement ?? null,
-            readAt: r.readAt ?? null,
-          }));
-        return {
-          ...message,
-          isGroupMessage: true,
-          recipientId: undefined,
-          recipientName: undefined,
-          targetRole: message.targetRole,
-          targetRegion: message.targetRegion,
-          attachmentPath: message.attachmentPath ?? undefined,
-          attachmentName: message.attachmentName ?? undefined,
-          attachmentMime: message.attachmentMime ?? undefined,
-          attachmentSize: message.attachmentSize ?? undefined,
-          readers,
-          readStatus: readers.length > 0 ? 'read' : 'unread',
-        };
-      }))
-      : [];
+    // Enrichir les groupes avec les lecteurs réels (depuis le résultat batch)
+    const normalizedGroup = groupArr.map((message: any) => {
+      const reads = groupReadsByMessageId.get(Number(message.id)) || [];
+      const readers = reads
+        .filter((r: any) => r && r.isRead && !r.isDeleted)
+        .map((r: any) => ({
+          firstName: r.firstName ?? null,
+          lastName: r.lastName ?? null,
+          matricule: r.matricule ?? null,
+          name: [r.firstName, r.lastName].filter(Boolean).join(' ').trim() || 'Utilisateur',
+          role: r.role ?? null,
+          region: r.region ?? null,
+          departement: r.departement ?? null,
+          readAt: r.readAt ?? null,
+        }));
+      return {
+        ...message,
+        isGroupMessage: true,
+        recipientId: undefined,
+        recipientName: undefined,
+        targetRole: message.targetRole,
+        targetRegion: message.targetRegion,
+        attachmentPath: message.attachmentPath ?? undefined,
+        attachmentName: message.attachmentName ?? undefined,
+        attachmentMime: message.attachmentMime ?? undefined,
+        attachmentSize: message.attachmentSize ?? undefined,
+        readers,
+        readStatus: readers.length > 0 ? 'read' : 'unread',
+      };
+    });
 
     const combined = [...enrichedIndividual, ...normalizedGroup];
-
-    console.log('[GET /api/messages/sent] userId=%s individual=%d group=%d combined=%d', senderId, Array.isArray(individual) ? individual.length : 0, normalizedGroup.length, combined.length);
+    setPaginationHeaders(res, pagination, combined.length);
     res.json(combined);
   } catch (error) {
     console.error("Erreur lors de la récupération des messages envoyés:", error);

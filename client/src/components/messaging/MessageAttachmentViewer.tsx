@@ -36,7 +36,7 @@ function useAuthBlob(url: string, enabled: boolean) {
     authenticatedFetch(url)
       .then(async (res) => {
         if (!res.ok) {
-          let msg = `Erreur ${res.status}`;
+          let msg = "Impossible de charger la pièce jointe.";
           try {
             const j = await res.json();
             msg = j?.message || msg;
@@ -89,7 +89,7 @@ function downloadBlob(url: string, filename: string) {
   // Attempt authenticated blob download first (works in WebViews/Capacitor)
   authenticatedFetch(url.includes('download=1') ? url : (url + (url.includes('?') ? '&download=1' : '?download=1')))
     .then(async (res) => {
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error("Téléchargement impossible.");
       const blob = await res.blob();
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');

@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { db } from '../db.js';
+import { toBase64DataString } from '../lib/binaryData.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
 
@@ -100,7 +101,7 @@ router.get('/guide-declarations/:hunterId', isAuthenticated, async (req, res) =>
       lat: row.lat ? parseFloat(row.lat) : null,
       lon: row.lon ? parseFloat(row.lon) : null,
       location: row.location,
-      photo_data: row.photo_data ? Buffer.from(row.photo_data).toString('base64') : null,
+      photo_data: toBase64DataString(row.photo_data),
       photo_mime: row.photo_mime,
       photo_name: row.photo_name,
       status: row.status || 'pending',

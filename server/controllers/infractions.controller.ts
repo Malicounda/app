@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { pg as pgdb } from '../db.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
+import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
 import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 
 const storage = multer.memoryStorage();
@@ -1656,7 +1657,28 @@ export const getInfractions = async (req: Request, res: Response) => {
     const whereClauses: string[] = [];
     const params: any[] = [];
 
-    if (normalizedRole.includes('sub-agent') || normalizedRole.includes('sector') || normalizedRole.includes('secteur')) {
+    const pilotage =
+      (req as any).territorialPilotage ||
+      (userId ? await resolveUserTerritorialPilotage(Number(userId)) : null);
+    const pilotageLevel = pilotage?.level || null;
+
+    if (pilotageLevel === 'national') {
+      // Cadre KPI national: accès en lecture à toutes les infractions
+    } else if (pilotageLevel === 'regional' && pilotage?.region) {
+      whereClauses.push(`LOWER(COALESCE(l.region, '')) = LOWER($${params.length + 1})`);
+      params.push(pilotage.region);
+    } else if (pilotageLevel === 'departemental' && pilotage?.departement) {
+      whereClauses.push(`LOWER(COALESCE(l.departement, '')) = LOWER($${params.length + 1})`);
+      params.push(pilotage.departement);
+    } else if (pilotageLevel === 'arrondissement' && (pilotage?.arrondissement || pilotage?.departement)) {
+      if (pilotage.arrondissement) {
+        whereClauses.push(`(LOWER(COALESCE(l.departement, '')) = LOWER($${params.length + 1}) OR LOWER(COALESCE(creator.arrondissement, '')) = LOWER($${params.length + 2}))`);
+        params.push(pilotage.departement || '', pilotage.arrondissement);
+      } else {
+        whereClauses.push(`LOWER(COALESCE(l.departement, '')) = LOWER($${params.length + 1})`);
+        params.push(pilotage.departement);
+      }
+    } else if (normalizedRole.includes('sub-agent') || normalizedRole.includes('sector') || normalizedRole.includes('secteur')) {
       // Agent secteur: ses propres enregistrements + toutes les infractions de son département (s'il est défini)
       if (rawDepartement) {
         whereClauses.push(`(

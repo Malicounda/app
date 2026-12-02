@@ -1,0 +1,45 @@
+# ==============================================================================
+# SCODI Lot 6D4 — Unité systemd modèle : scodi-api.service
+# À placer dans /etc/systemd/system/scodi-api.service sur le VPS Ubuntu LTS.
+# Prérequis : utilisateur 'scodi', /opt/scodi/current, /var/lib/scodi/uploads,
+#             et /etc/scodi/scodi.env (chmod 600, propriétaire scodi:scodi).
+# ==============================================================================
+
+[Unit]
+Description=SCODI API Backend (Node.js 22 LTS / Express / Socket.IO)
+Documentation=https://github.com/Malicounda/app
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=scodi
+Group=scodi
+WorkingDirectory=/opt/scodi/current
+EnvironmentFile=/etc/scodi/scodi.env
+ExecStart=/usr/bin/node /opt/scodi/current/dist/server/index.js
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+
+# Durcissement système
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+# Écriture limitée exclusivement aux répertoires nécessaires
+ReadWritePaths=/var/lib/scodi/uploads /opt/scodi/current/logs
+
+# Journaux gérés par systemd / journald (aucun secret journalisé)
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=scodi-api
+
+[Install]
+WantedBy=multi-user.target

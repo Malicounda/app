@@ -3779,7 +3779,7 @@ export default function RegionsZones() {
                         className="mt-1 rounded-md"
                       />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <Label className="text-slate-700 text-sm">Photo du responsable</Label>
                       <Input
                         type="file"
@@ -3790,10 +3790,10 @@ export default function RegionsZones() {
                             setEditForm({ ...editForm, responsible_photo: file });
                           }
                         }}
-                        className="mt-1 rounded-md"
+                        className="mt-1 rounded-md w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
                       />
                       {editForm.responsible_photo && (
-                        <p className="text-xs text-slate-500 mt-1">
+                        <p className="text-xs text-slate-500 mt-1 break-all [overflow-wrap:anywhere]">
                           Fichier sélectionné: {(editForm.responsible_photo as File).name}
                         </p>
                       )}

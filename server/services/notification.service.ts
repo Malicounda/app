@@ -35,12 +35,21 @@ export class NotificationService {
 
     // Configuration Firebase Admin (pour FCM natif)
     try {
-      const serviceAccountPath = path.resolve(process.cwd(), 'serviceAccountKey.json');
-      if (fs.existsSync(serviceAccountPath)) {
-        admin.initializeApp({
-          credential: admin.credential.cert(serviceAccountPath),
-        });
-        log('✅ Firebase Admin configuré avec succès', 'notification');
+      const candidatePaths = [
+        process.env.FIREBASE_SERVICE_ACCOUNT_PATH?.trim(),
+        path.resolve(process.cwd(), 'serviceAccountKey.json'),
+        path.resolve(process.cwd(), 'server', 'serviceAccountKey.json'),
+        '/etc/scodi/serviceAccountKey.json',
+      ].filter((p): p is string => Boolean(p));
+
+      const serviceAccountPath = candidatePaths.find((p) => fs.existsSync(p));
+      if (serviceAccountPath) {
+        if (admin.apps.length === 0) {
+          admin.initializeApp({
+            credential: admin.credential.cert(serviceAccountPath),
+          });
+        }
+        log(`✅ Firebase Admin configuré avec succès (${serviceAccountPath})`, 'notification');
       } else {
         log('⚠️ Firebase Admin non configuré (serviceAccountKey.json introuvable)', 'warning');
       }
@@ -80,10 +89,26 @@ export class NotificationService {
                     body: payload.body,
                   },
                   android: {
+                    priority: 'high',
+                    ttl: 24 * 60 * 60 * 1000,
                     notification: {
                       channelId: 'alerte_messages_v5', // Forcer le channel avec son
-                      sound: 'default'
-                    }
+                      sound: 'default',
+                      priority: 'max',
+                      visibility: 'public',
+                      defaultVibrateTimings: true,
+                      defaultLightSettings: true,
+                      notificationCount: 1,
+                    },
+                  },
+                  apns: {
+                    payload: {
+                      aps: {
+                        sound: 'default',
+                        badge: 1,
+                        'content-available': 1,
+                      },
+                    },
                   },
                   data: payload.data ? { data: JSON.stringify(payload.data) } : undefined,
                 });

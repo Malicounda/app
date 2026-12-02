@@ -1,11 +1,12 @@
 // @ts-nocheck
-import { and, eq, like, or, sql } from 'drizzle-orm';
+import { and, eq, ilike, like, or, sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { hunters, huntingCampaigns, insertPermitSchema, permits, settings, taxes, users } from '../../shared/schema.js';
 import { db } from '../db.js';
 import { storage } from '../storage.js';
 import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
+import { parsePaginationParams, setPaginationHeaders } from '../lib/pagination.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
 
@@ -83,6 +84,168 @@ async function computeTouristValidityDays(categoryId?: string): Promise<number |
     return 7; // défaut touriste si non précisé
   }
   return null;
+}
+
+interface ValidityBatchContext {
+  campaign: Campaign | null;
+  touristConfig: Record<string, number> | null;
+  categoriesByKey: Map<string, { defaultValidityDays: number | null; subcategoryHint: string | null }>;
+  categoryPeriodEnds: Map<string, Date>;
+}
+
+function resolveGroupCodeForCategory(categoryKey?: string | null): string {
+  const cat = (categoryKey || '').toString().toLowerCase();
+  if (cat.includes('gibier-eau') || cat.includes('gibier_eau') || cat.includes('water')) return 'waterfowl';
+  if (cat.includes('grande')) return 'big_game';
+  if (cat.includes('petite')) return 'small_game';
+  return '';
+}
+
+function computeTouristDaysFromConfig(
+  categoryKey: string | undefined,
+  cfg: Record<string, number> | null
+): number | null {
+  if (!categoryKey) return null;
+  const cat = categoryKey.toLowerCase();
+  if (!cat.includes('touriste') && !cat.includes('touristique')) return null;
+  if (cfg) {
+    for (const [keyword, days] of Object.entries(cfg)) {
+      if (cat.includes(keyword.toLowerCase())) {
+        const n = Number(days);
+        if (Number.isFinite(n) && n > 0) return n;
+      }
+    }
+  }
+  if (cat.includes('1-semaine') || cat.includes('1semaine') || cat.includes('7j') || cat.includes('7-jours')) return 7;
+  if (cat.includes('2-semaines') || cat.includes('2semaines') || cat.includes('14j') || cat.includes('14-jours')) return 14;
+  if (cat.includes('1-mois') || cat.includes('1mois') || cat.includes('30j') || cat.includes('30-jours')) return 30;
+  return 7;
+}
+
+/**
+ * Charge en lot (O(1) requêtes SQL, max 4) tout le contexte nécessaire au calcul de validité
+ * d'une liste de permis, éliminant la tempête N+1 (jusqu'à 4*N requêtes sur GET /api/permits).
+ */
+async function loadValidityBatchContext(categoryKeys: Array<string | null | undefined>): Promise<ValidityBatchContext> {
+  const uniqueKeys = Array.from(
+    new Set(
+      categoryKeys
+        .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+        .map((k) => k.trim())
+    )
+  );
+  const needsTouristConfig = uniqueKeys.some((k) => {
+    const low = k.toLowerCase();
+    return low.includes('touriste') || low.includes('touristique');
+  });
+
+  const [campaign, touristConfig, catRows] = await Promise.all([
+    getActiveCampaign(),
+    needsTouristConfig ? getTouristDurationsConfig() : Promise.resolve(null),
+    uniqueKeys.length > 0
+      ? db
+          .execute(
+            sql`SELECT key, default_validity_days, sous_categorie FROM permit_categories WHERE key IN (${sql.join(
+              uniqueKeys.map((k) => sql`${k}`),
+              sql`, `
+            )})`
+          )
+          .catch(() => [] as any[])
+      : Promise.resolve([] as any[]),
+  ]);
+
+  const categoriesByKey = new Map<string, { defaultValidityDays: number | null; subcategoryHint: string | null }>();
+  for (const row of Array.isArray(catRows) ? (catRows as any[]) : []) {
+    if (!row?.key) continue;
+    const v = row.default_validity_days;
+    const sc = row.sous_categorie;
+    categoriesByKey.set(String(row.key), {
+      defaultValidityDays: v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : null,
+      subcategoryHint: sc !== undefined && sc !== null ? String(sc) : null,
+    });
+  }
+
+  const categoryPeriodEnds = new Map<string, Date>();
+  const periodKeys = campaign ? uniqueKeys.filter((k) => Boolean(resolveGroupCodeForCategory(k))) : [];
+  if (campaign && periodKeys.length > 0) {
+    try {
+      const periodRows: any[] = await db.execute(sql`
+        SELECT category_key, MAX(end_date) AS end_date
+        FROM hunting_campaign_category_periods
+        WHERE campaign_id = ${campaign.id}
+          AND category_key IN (${sql.join(
+            periodKeys.map((k) => sql`${k}`),
+            sql`, `
+          )})
+          AND (enabled IS DISTINCT FROM FALSE)
+        GROUP BY category_key
+      `);
+      for (const row of Array.isArray(periodRows) ? periodRows : []) {
+        if (!row?.category_key || !row?.end_date) continue;
+        const dt = new Date(row.end_date);
+        if (!isNaN(dt.getTime())) {
+          categoryPeriodEnds.set(String(row.category_key), dt);
+        }
+      }
+    } catch {
+      // table absente ou colonne manquante -> fallback campagne
+    }
+  }
+
+  return { campaign, touristConfig, categoriesByKey, categoryPeriodEnds };
+}
+
+function computeValidityAndExpiryWithContext(
+  params: { issueDate: Date; categoryId?: string | null },
+  ctx: ValidityBatchContext
+): { validityDays: number; expiryDate: string } | null {
+  try {
+    const { issueDate } = params;
+    const categoryKey = params.categoryId ? String(params.categoryId).trim() : undefined;
+    const touristDays = computeTouristDaysFromConfig(categoryKey, ctx.touristConfig);
+    const campaign = ctx.campaign;
+    const catMeta = categoryKey ? ctx.categoriesByKey.get(categoryKey) : undefined;
+    const defaultDaysFromCategory = catMeta?.defaultValidityDays ?? null;
+    const subcategoryHint = catMeta?.subcategoryHint ?? null;
+
+    let baseValidity = 0;
+    if (typeof defaultDaysFromCategory === 'number') {
+      baseValidity = defaultDaysFromCategory;
+    } else if (typeof touristDays === 'number') {
+      baseValidity = touristDays;
+    } else if (subcategoryHint) {
+      const sc = subcategoryHint.toLowerCase();
+      if (sc.includes('1-semaine') || sc.includes('1 semaine') || sc.includes('1semaine') || sc.includes('7')) baseValidity = 7;
+      else if (sc.includes('2-semaines') || sc.includes('2 semaines') || sc.includes('2semaines') || sc.includes('14')) baseValidity = 14;
+      else if (sc.includes('1-mois') || sc.includes('1 mois') || sc.includes('30')) baseValidity = 30;
+    } else if (campaign) {
+      const end = new Date(campaign.endDate);
+      baseValidity = Math.max(1, daysBetween(issueDate, end));
+    } else {
+      baseValidity = 365;
+    }
+
+    let rawExpiry = new Date(issueDate);
+    rawExpiry.setDate(rawExpiry.getDate() + baseValidity);
+
+    if (campaign) {
+      const campaignEnd = new Date(campaign.endDate);
+      const periodEnd = categoryKey && resolveGroupCodeForCategory(categoryKey)
+        ? (ctx.categoryPeriodEnds.get(categoryKey) ?? null)
+        : null;
+      const clampTarget = periodEnd || campaignEnd;
+      if (clampTarget && clampTarget >= issueDate && rawExpiry > clampTarget) {
+        rawExpiry = clampTarget;
+        baseValidity = Math.max(1, daysBetween(issueDate, clampTarget));
+      }
+    }
+
+    const expiryISO = rawExpiry.toISOString().split('T')[0];
+    return { validityDays: baseValidity, expiryDate: expiryISO };
+  } catch (e) {
+    console.warn('[PERMITS] Échec du calcul automatique de validité (batch):', e);
+    return null;
+  }
 }
 
 async function computeValidityAndExpiry(params: {
@@ -229,8 +392,8 @@ router.get('/search', isAuthenticated, async (req, res) => {
     .from(permits)
     .where(
       or(
-        eq(permits.permitNumber, query),
-        like(permits.permitNumber, `%${query}%`)
+        eq(permits.permitNumber, query.trim()),
+        ilike(permits.permitNumber, `%${query.trim()}%`)
       )
     )
     .limit(10); // Limiter les résultats pour éviter la surcharge
@@ -768,15 +931,17 @@ router.get('/:id/reactivation-eligibility', isAuthenticated, async (req, res) =>
   }
 });
 
-// Route pour récupérer tous les permis (scopés par l'émetteur)
+// Route pour récupérer tous les permis (scopés par l'émetteur, avec pagination optionnelle ?limit=&offset=)
 router.get('/', isAuthenticated, async (req, res) => {
   try {
     const currentUser = (req as any).user as any;
     const role = currentUser?.role;
     const region = String(currentUser?.region || '');
     const userId = Number(currentUser?.id);
-
-    console.log(`[PERMITS DEBUG] Utilisateur connecté: ${currentUser?.username} (${role}) - region=${region}`);
+    const pagination = parsePaginationParams(req.query, { defaultLimit: null, maxLimit: 1000 });
+    const limitClause = pagination.limit !== null
+      ? `LIMIT ${pagination.limit} OFFSET ${pagination.offset}`
+      : '';
 
     if (role === 'admin') {
       const adminPermits = await db.execute(sql.raw(`
@@ -815,21 +980,28 @@ router.get('/', isAuthenticated, async (req, res) => {
         LEFT JOIN hunters h ON p.hunter_id = h.id
         LEFT JOIN users u ON p.created_by = u.id
         ORDER BY p.created_at DESC
+        ${limitClause}
       `));
-      // Recalcul dynamique (Option A)
-      const enriched = await Promise.all((adminPermits as any[]).map(async (p: any) => {
-        try {
-          const auto = await computeValidityAndExpiry({
-            issueDate: p.issueDate ? new Date(p.issueDate) : new Date(),
-            categoryId: p.categoryId || undefined,
-          });
+      const rows = Array.isArray(adminPermits) ? (adminPermits as any[]) : [];
+      const validityCtx = rows.length > 0
+        ? await loadValidityBatchContext(rows.map((p: any) => p.categoryId))
+        : null;
+      const enriched = rows.map((p: any) => {
+        if (validityCtx) {
+          const auto = computeValidityAndExpiryWithContext(
+            {
+              issueDate: p.issueDate ? new Date(p.issueDate) : new Date(),
+              categoryId: p.categoryId || undefined,
+            },
+            validityCtx
+          );
           if (auto) {
             return { ...p, computedEffectiveValidityDays: auto.validityDays, computedEffectiveExpiry: auto.expiryDate };
           }
-        } catch {}
+        }
         return { ...p };
-      }));
-      console.log(`[PERMITS DEBUG] Nombre de permis (admin avec issuer): ${Array.isArray(enriched) ? enriched.length : 0}`);
+      });
+      setPaginationHeaders(res, pagination, enriched.length);
       return res.json(enriched);
     }
 
@@ -911,20 +1083,28 @@ router.get('/', isAuthenticated, async (req, res) => {
         ${renewedByUserCondition}
       )
       ORDER BY p.created_at DESC
+      ${limitClause}
     `));
-    const enriched = await Promise.all((scopedPermits as any[]).map(async (p: any) => {
-      try {
-        const auto = await computeValidityAndExpiry({
-          issueDate: p.issueDate ? new Date(p.issueDate) : new Date(),
-          categoryId: p.categoryId || undefined,
-        });
+    const scopedRows = Array.isArray(scopedPermits) ? (scopedPermits as any[]) : [];
+    const validityCtx = scopedRows.length > 0
+      ? await loadValidityBatchContext(scopedRows.map((p: any) => p.categoryId))
+      : null;
+    const enriched = scopedRows.map((p: any) => {
+      if (validityCtx) {
+        const auto = computeValidityAndExpiryWithContext(
+          {
+            issueDate: p.issueDate ? new Date(p.issueDate) : new Date(),
+            categoryId: p.categoryId || undefined,
+          },
+          validityCtx
+        );
         if (auto) {
           return { ...p, computedEffectiveValidityDays: auto.validityDays, computedEffectiveExpiry: auto.expiryDate };
         }
-      } catch {}
+      }
       return { ...p };
-    }));
-    console.log(`[PERMITS DEBUG] Nombre de permis (createdBy in ${JSON.stringify(allowedUserIds)}): ${Array.isArray(enriched) ? enriched.length : 0}`);
+    });
+    setPaginationHeaders(res, pagination, enriched.length);
     return res.json(enriched);
   } catch (error) {
     console.error('Erreur lors de la récupération des permis:', error);

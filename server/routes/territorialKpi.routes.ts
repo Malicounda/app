@@ -504,7 +504,27 @@ router.get('/overview', async (req: Request, res: Response) => {
         const s = String(val).trim();
         return /^gps\s*:/i.test(s) || /^-?\d+(\.\d+)?\s*[,;]\s*-?\d+(\.\d+)?$/.test(s);
       };
-      const speciesGeoCache = new Map<string, { region: string | null; departement: string | null; arrondissement: string | null; commune: string | null }>();
+      // Déduplication par promesse en vol pour éviter les rafales PostGIS dupliquées dans Promise.all
+      const speciesGeoPromiseCache = new Map<
+        string,
+        Promise<{ region: string | null; departement: string | null; arrondissement: string | null; commune: string | null }>
+      >();
+      const resolveSpeciesAreasOnce = (lat: number, lon: number) => {
+        const cacheKey = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+        const existing = speciesGeoPromiseCache.get(cacheKey);
+        if (existing) return existing;
+        const p = resolveAdministrativeAreas(lat, lon)
+          .then((areas) => ({
+            region: areas.region || null,
+            departement: areas.departement || null,
+            arrondissement: areas.arrondissement || null,
+            commune: areas.commune || null,
+          }))
+          .catch(() => ({ region: null, departement: null, arrondissement: null, commune: null }));
+        speciesGeoPromiseCache.set(cacheKey, p);
+        return p;
+      };
+
       const speciesRows = await Promise.all(
         rawSpeciesRows.map(async (r: any) => {
           const lat = r.lat != null && r.lat !== '' ? Number(r.lat) : null;
@@ -515,22 +535,7 @@ router.get('/overview', async (req: Request, res: Response) => {
           let com = r.commune && !isGpsString(r.commune) ? String(r.commune).trim() : null;
 
           if ((!reg || !dept || !arr || !com) && lat != null && lon != null && Number.isFinite(lat) && Number.isFinite(lon)) {
-            const cacheKey = `${lat.toFixed(3)},${lon.toFixed(3)}`;
-            let resolved = speciesGeoCache.get(cacheKey);
-            if (!resolved) {
-              try {
-                const areas = await resolveAdministrativeAreas(lat, lon);
-                resolved = {
-                  region: areas.region || null,
-                  departement: areas.departement || null,
-                  arrondissement: areas.arrondissement || null,
-                  commune: areas.commune || null,
-                };
-              } catch {
-                resolved = { region: null, departement: null, arrondissement: null, commune: null };
-              }
-              speciesGeoCache.set(cacheKey, resolved);
-            }
+            const resolved = await resolveSpeciesAreasOnce(lat, lon);
             if (!reg && resolved.region) reg = resolved.region;
             if (!dept && resolved.departement) dept = resolved.departement;
             if (!arr && resolved.arrondissement) arr = resolved.arrondissement;
@@ -963,24 +968,25 @@ router.get('/overview', async (req: Request, res: Response) => {
         let totalPlantsPlanted = 0;
         const reportIds = scopedReports.map((r) => Number(r.id)).filter((n) => Number.isFinite(n));
         if (reportIds.length > 0) {
-          try {
-            const idList = sql.join(reportIds.map((id) => sql`${id}`), sql`, `);
-            const prodRes = await db.execute(sql`
-              SELECT COALESCE(SUM(COALESCE(quantite_produite, 0)), 0) AS total
-              FROM reforestation_production_data
-              WHERE report_id IN (${idList})
-            `);
-            totalPlantsProduced = Number(asRows(prodRes)[0]?.total) || 0;
-          } catch {}
-          try {
-            const idList = sql.join(reportIds.map((id) => sql`${id}`), sql`, `);
-            const plantRes = await db.execute(sql`
-              SELECT COALESCE(SUM(COALESCE(nombre_plants, 0)), 0) AS total
-              FROM reforestation_plants_data
-              WHERE report_id IN (${idList})
-            `);
-            totalPlantsPlanted = Number(asRows(plantRes)[0]?.total) || 0;
-          } catch {}
+          const idList = sql.join(reportIds.map((id) => sql`${id}`), sql`, `);
+          const [prodRes, plantRes] = await Promise.all([
+            db
+              .execute(sql`
+                SELECT COALESCE(SUM(COALESCE(quantite_produite, 0)), 0) AS total
+                FROM reforestation_production_data
+                WHERE report_id IN (${idList})
+              `)
+              .catch(() => [] as any[]),
+            db
+              .execute(sql`
+                SELECT COALESCE(SUM(COALESCE(nombre_plants, 0)), 0) AS total
+                FROM reforestation_plants_data
+                WHERE report_id IN (${idList})
+              `)
+              .catch(() => [] as any[]),
+          ]);
+          totalPlantsProduced = Number(asRows(prodRes)[0]?.total) || 0;
+          totalPlantsPlanted = Number(asRows(plantRes)[0]?.total) || 0;
         }
 
         reboisementKpi = {

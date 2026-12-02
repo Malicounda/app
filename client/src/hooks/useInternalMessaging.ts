@@ -58,7 +58,7 @@ const extractErrorMessage = async (response: Response) => {
     if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', err);
     // Ignore JSON parsing errors
   }
-  return `Erreur ${response.status}`;
+  return "Une erreur est survenue lors du traitement de la demande.";
 };
 
 // ── LocalStorage cache helpers ────────────────────────────────────────────────
@@ -331,10 +331,29 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
   useEffect(() => {
     if (autoLoad && isAuthenticated) {
       void refreshAll();
+      // Polling de secours réduit (45s) et suspendu en arrière-plan :
+      // le temps réel immédiat est déjà assuré par Socket.IO via l'événement 'messaging-refresh-all'.
+      const FALLBACK_POLL_MS = 45_000;
       const interval = setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
         void refreshAll();
-      }, 5000);
-      return () => clearInterval(interval);
+      }, FALLBACK_POLL_MS);
+
+      const handleVisibilityChange = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+          void refreshAll();
+        }
+      };
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+      }
+
+      return () => {
+        clearInterval(interval);
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', handleVisibilityChange);
+        }
+      };
     }
   }, [autoLoad, refreshAll, isAuthenticated]);
 

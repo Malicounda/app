@@ -20,6 +20,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle
 } from "@/components/ui/dialog";
@@ -31,7 +32,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { BadgeCheck, Eye, FileText, Loader2, Phone, XCircle, Plus, Users, Trash2 } from "lucide-react";
+import { BadgeCheck, Eye, FileText, Loader2, Phone, XCircle, Trash2, UserPlus } from "lucide-react";
 
 // Types pour les données
 interface Hunter {
@@ -39,7 +40,8 @@ interface Hunter {
   lastName: string;
   firstName: string;
   phone: string;
-  idNumber: string;
+  idNumber?: string;
+  permitNumber?: string | null;
   region: string | null;
   zone: string | null; // legacy
   departement?: string | null; // canonical key returned by API
@@ -77,6 +79,7 @@ export default function AssociateHuntersPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [hunterToRemove, setHunterToRemove] = useState<{ hunterId: number; name: string; permitNumber?: string | null } | null>(null);
   const [page, setPage] = useState(1);
   const pageSize = 5;
 
@@ -95,10 +98,13 @@ export default function AssociateHuntersPage() {
   
 
   // Récupérer les chasseurs déjà associés au guide
-  const { data: associatedHunters = [], isLoading: isLoadingAssociations } = useQuery<GuideHunter[]>({
-    queryKey: ["/api/guides", guideInfo?.id, "hunters"],
+  const { data: associatedHunters = [], isLoading: isLoadingAssociations, refetch: refetchAssociations } = useQuery<GuideHunter[]>({
+    queryKey: ["/api/guides", Number(guideInfo?.id), "hunters"],
     queryFn: () => apiRequest<GuideHunter[]>({ url: `/api/guides/${guideInfo?.id}/hunters`, method: "GET" }),
     enabled: !!guideInfo && !!(guideInfo as GuideMeInfo).id,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+    staleTime: 0,
   });
 
 
@@ -109,12 +115,19 @@ export default function AssociateHuntersPage() {
         url: `/api/guides/${guideInfo?.id}/hunters/${hunterId}`,
         method: "DELETE",
       }),
-    onSuccess: () => {
+    onSuccess: async () => {
       toast({
         title: "Chasseur dissocié",
         description: "Le chasseur a été retiré de votre liste.",
       });
-      queryClient.invalidateQueries({ queryKey: ["/api/guides", guideInfo?.id, "hunters"] });
+      setHunterToRemove(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["/api/guides"] }),
+        queryClient.invalidateQueries({ queryKey: ["/guides"] }),
+        queryClient.invalidateQueries({ queryKey: ["/permits/by-hunters"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/permits", "by-associated-hunters"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/taxes", "by-associated-hunters"] }),
+      ]);
     },
     onError: (error) => {
       toast({
@@ -126,11 +139,14 @@ export default function AssociateHuntersPage() {
     },
   });
 
-  // Gestionnaire pour la dissociation d'un chasseur
-  const handleRemoveHunter = (hunterId: number) => {
-    if (confirm("Êtes-vous sûr de vouloir retirer ce chasseur de votre liste ?")) {
-      removeHunterAssociationMutation.mutate(hunterId);
-    }
+  // Gestionnaire pour ouvrir la confirmation de dissociation d'un chasseur
+  const handleRemoveHunter = (assoc: GuideHunter) => {
+    const fullName = `${assoc.hunter?.firstName || ""} ${assoc.hunter?.lastName || ""}`.trim() || "ce chasseur";
+    setHunterToRemove({
+      hunterId: assoc.hunterId,
+      name: fullName,
+      permitNumber: assoc.hunter?.permitNumber || null,
+    });
   };
 
   if (!isHuntingGuide) {
@@ -160,41 +176,37 @@ export default function AssociateHuntersPage() {
   }
 
   return (
-    <div className="w-full sm:container sm:mx-auto px-0 sm:px-4 mt-[-1.5rem] sm:mt-0 pb-20 sm:pb-24">
-      {/* Barre d'action sticky (remplace l'ancien titre) */}
-      <div className="px-4 py-3 sm:py-4 sticky top-0 z-40 bg-[#f8fafc] border-b border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm mb-4">
-        <p className="text-xs sm:text-sm text-slate-600 max-w-md leading-relaxed">
+    <div className="w-full max-w-5xl mx-auto px-3 sm:px-6 pt-3 sm:pt-5 pb-24 min-w-0">
+      {/* Barre d'action fluide et adaptative */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <p className="text-xs sm:text-sm text-slate-600 sm:max-w-xl leading-relaxed">
           En tant que guide de chasse, vous pouvez associer des chasseurs à votre compte pour faciliter le suivi de leurs activités.
         </p>
-        <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
-          {/* Badge texte inactif (Ancien bouton) */}
-          <div className="inline-flex items-center gap-2 bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-2 rounded-md text-sm font-medium shadow-sm cursor-default">
-            <Users className="h-4 w-4 text-emerald-600" />
-            Associer des chasseurs
-          </div>
-          
-          {/* Nouveau bouton Plus actif */}
+        <div className="w-full sm:w-auto shrink-0">
           {guideInfo?.id ? (
             <AssociateHunters
               guideId={String(guideInfo.id)}
               onAssociationComplete={() => {
-                queryClient.invalidateQueries({ queryKey: ["/api/guides", guideInfo?.id, "hunters"] });
+                queryClient.invalidateQueries({ queryKey: ["/api/guides"] });
+                refetchAssociations();
               }}
               trigger={
-                <Button size="icon" className="h-10 w-10 rounded-full bg-emerald-600 hover:bg-emerald-700 shadow-md transition-transform hover:scale-105">
-                  <Plus className="h-5 w-5 text-white" />
+                <Button className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-4 py-2.5 h-auto min-h-[42px] rounded-xl shadow-sm whitespace-nowrap">
+                  <UserPlus className="h-4 w-4 shrink-0" />
+                  <span>Associer des chasseurs</span>
                 </Button>
               }
             />
           ) : (
-            <Button size="icon" disabled className="h-10 w-10 rounded-full bg-slate-200">
-              <Loader2 className="h-4 w-4 animate-spin text-slate-500" />
+            <Button disabled className="w-full sm:w-auto rounded-xl bg-slate-200 text-slate-500">
+              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              Chargement...
             </Button>
           )}
         </div>
       </div>
 
-      <Card className="rounded-none sm:rounded-xl border-x-0 border-t-0 sm:border-x sm:border-t shadow-none sm:shadow-sm m-0">
+      <Card className="rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <CardContent className="p-0 sm:p-4 md:p-6">
           {associatedHunters && associatedHunters.length > 0 ? (
             <div className="divide-y divide-slate-100">
@@ -202,21 +214,80 @@ export default function AssociateHuntersPage() {
                 <HunterAssociationRow
                   key={assoc.id}
                   assoc={assoc}
-                  onRemove={() => handleRemoveHunter(assoc.hunterId)}
+                  onRemove={() => handleRemoveHunter(assoc)}
                   removing={removeHunterAssociationMutation.isPending}
                 />
               ))}
             </div>
           ) : (
-            <div className="py-4 sm:py-8 text-center">
+            <div className="py-8 px-4 text-center">
               <p className="text-muted-foreground text-xs sm:text-sm">
                 Vous n'avez pas encore de chasseurs associés à votre compte.
               </p>
             </div>
           )}
         </CardContent>
-        {/* Bouton déplacé dans l'entête */}
       </Card>
+
+      {/* Dialog de confirmation adaptatif (mobile / tablette / ordinateur) */}
+      <Dialog
+        open={!!hunterToRemove}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && !removeHunterAssociationMutation.isPending) {
+            setHunterToRemove(null);
+          }
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md rounded-2xl p-5 sm:p-6 bg-white border border-slate-200 shadow-2xl">
+          <DialogHeader className="text-left space-y-2">
+            <div className="w-11 h-11 rounded-full bg-red-50 border border-red-100 flex items-center justify-center mb-1">
+              <Trash2 className="h-5 w-5 text-red-600" />
+            </div>
+            <DialogTitle className="text-base sm:text-lg font-bold text-slate-900">
+              Retirer ce chasseur ?
+            </DialogTitle>
+            <DialogDescription className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              Êtes-vous sûr de vouloir retirer{" "}
+              <span className="font-semibold text-slate-800">{hunterToRemove?.name}</span>
+              {hunterToRemove?.permitNumber ? (
+                <span> ({hunterToRemove.permitNumber})</span>
+              ) : null}{" "}
+              de votre liste de chasseurs associés ?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="mt-4 flex flex-col-reverse sm:flex-row sm:justify-end gap-2 sm:gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={removeHunterAssociationMutation.isPending}
+              onClick={() => setHunterToRemove(null)}
+              className="w-full sm:w-auto h-11 rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50"
+            >
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={removeHunterAssociationMutation.isPending || !hunterToRemove}
+              onClick={() => {
+                if (hunterToRemove) {
+                  removeHunterAssociationMutation.mutate(hunterToRemove.hunterId);
+                }
+              }}
+              className="w-full sm:w-auto h-11 rounded-xl bg-red-600 hover:bg-red-700 text-white shadow-sm"
+            >
+              {removeHunterAssociationMutation.isPending ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  Suppression...
+                </>
+              ) : (
+                "Retirer"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
     </div>
   );
@@ -369,6 +440,8 @@ function HunterAssociationRow({
   const activePermit = Array.isArray(permits) ? permits.find((p) => p.status === "active") : undefined;
   const hasPermits = Array.isArray(permits) && permits.length > 0;
   const hasActive = !!activePermit;
+  const displayPermitNumber =
+    activePermit?.permitNumber || permits[0]?.permitNumber || assoc.hunter?.permitNumber || null;
 
   const rowClass = hasActive
     ? "bg-green-50 hover:bg-green-100"
@@ -404,7 +477,7 @@ function HunterAssociationRow({
               </span>
             </div>
             <div className="text-xs text-slate-500 truncate mt-0.5">
-              CNI: {assoc.hunter?.idNumber || '—'}
+              N° Permis : {displayPermitNumber || '—'}
             </div>
             <div className="flex items-center gap-2 mt-1">
               {loadingPermits ? (
@@ -459,7 +532,7 @@ function HunterAssociationRow({
               {assoc.hunter?.firstName} {assoc.hunter?.lastName}
             </DialogTitle>
             <DialogDescription className="text-sm text-slate-500 text-center mt-1">
-              CNI: {assoc.hunter?.idNumber || '—'}
+              N° Permis : {displayPermitNumber || '—'}
             </DialogDescription>
           </div>
           

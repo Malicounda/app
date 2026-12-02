@@ -77,8 +77,9 @@ export function useLauncherBadge(enabled: boolean) {
     if (!enabled || !user) return;
 
     intervalRef.current = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void refreshBadge();
-    }, 8_000);
+    }, 30_000);
 
     return () => {
       if (intervalRef.current) {

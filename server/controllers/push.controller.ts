@@ -72,7 +72,7 @@ export const unsubscribe = async (req: Request, res: Response) => {
 export const getVapidPublicKey = async (req: Request, res: Response) => {
   const publicKey = process.env.VAPID_PUBLIC_KEY;
   if (!publicKey) {
-    return res.status(500).json({ message: 'Clé publique VAPID non configurée sur le serveur' });
+    return res.status(200).json({ publicKey: null, configured: false });
   }
-  res.status(200).json({ publicKey });
+  res.status(200).json({ publicKey, configured: true });
 };

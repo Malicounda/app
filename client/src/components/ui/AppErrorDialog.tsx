@@ -110,11 +110,14 @@ export default function AppErrorDialog() {
     if (accessDenied) return "Accès refusé";
     if (sessionExpired) return "Session expirée";
     if (!detail?.status) return "Erreur";
-    if (detail.status === 400) return "Requête invalide";
+    if (detail.status === 400 || detail.status === 422) return "Requête invalide";
     if (detail.status === 404) return "Ressource introuvable";
+    if (detail.status === 408) return "Délai d'attente dépassé";
     if (detail.status === 409) return "Conflit";
+    if (detail.status === 413) return "Fichier trop volumineux";
+    if (detail.status === 429) return "Trop de tentatives";
     if (detail.status >= 500) return "Erreur serveur";
-    return `Erreur (${detail.status})`;
+    return "Erreur";
   })();
 
   const bodyText = (() => {
@@ -125,7 +128,9 @@ export default function AppErrorDialog() {
     if (sessionExpired) {
       return "Reconnectez-vous depuis la page de connexion, puis réessayez.";
     }
-    const rawMsg = typeof detail?.message === "string" ? detail.message.trim() : "";
+    const rawMsg = typeof detail?.message === "string"
+      ? detail.message.replace(/^\s*(?:Erreur\s*\(?\d{3}\)?|HTTP\s+\d{3}|\d{3})\s*[:\-–]\s*/i, "").trim()
+      : "";
     const hasRoleOrPrivilegeLeak =
       /\b(super[\s_-]*admin(?:istrateur)?|administrateur|admin|r[oô]le|fonction|privil[eè]ge|réserv[eé]e?\s+au(?:x)?|agent|chasseur|guide|observateur|cadre|secteur)\b/i.test(
         rawMsg

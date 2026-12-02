@@ -29,7 +29,7 @@ function downloadImage(url: string, dest: string): Promise<void> {
     const file = fs.createWriteStream(dest);
     const request = https.get(url, {
       headers: {
-        'User-Agent': 'AlerteSenegalApp/1.0 (Contact: admin@eforets.pages.dev)'
+        'User-Agent': 'AlerteSenegalApp/1.0 (Contact: contact@syscodi.org)'
       }
     }, (response) => {
       if (response.statusCode !== 200) {

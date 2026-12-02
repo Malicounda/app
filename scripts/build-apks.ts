@@ -67,7 +67,7 @@ function updateOtaBuildInfo(versionName: string): string {
 export const OTA_BUILTIN_BUNDLE_ID = '${bundleId}';
 export const OTA_BUILTIN_VERSION = '${versionName}';
 export const OTA_BASE_URL =
-  ((import.meta as any).env?.VITE_OTA_BASE_URL as string | undefined)?.trim().replace(/\/+$/, '') ||
+  ((import.meta as any).env?.VITE_OTA_BASE_URL as string | undefined)?.trim().replace(/\\/+$/, '') ||
   '';
 `,
     'utf8'
@@ -124,7 +124,7 @@ async function main() {
     execSync('npm run build:client', {
       stdio: 'inherit',
       cwd: rootDir,
-      env: { ...process.env, SKIP_OTA_PACKAGE: '1' },
+      env: { ...process.env, SKIP_OTA_PACKAGE: '1', SKIP_SEO_PRERENDER: '1' },
     });
   } else {
     console.log(`\n📦 Packaging Android Release APK (client/dist existant conservé)\n`);

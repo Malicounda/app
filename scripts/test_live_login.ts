@@ -4,7 +4,7 @@ const BASE_URL = (process.env.SCODI_API_URL || 'http://localhost:3000').replace(
 const URL = `${BASE_URL}/api/auth/login`;
 
 async function main() {
-  console.log('Sending login request to live Render server...');
+  console.log('Sending login request to live SYSCoDi API server...');
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout
 

@@ -6,6 +6,8 @@ import { z } from 'zod';
 import { agents, insertUserSchema as baseInsertUserSchema, domaines, userDomains, userRoleEnum, users as usersTableSchema } from '../../shared/schema.js';
 import { db } from '../db.js';
 import { getDepartementCentroid, getRegionCentroid } from '../lib/geoAgentLookup.js';
+import { resolveUserActiveDomains, syncUserDomainToAffectation } from '../lib/agentSyncUtils.js';
+import { buildParticipantMap } from '../lib/messagingParticipants.js';
 import { isAdmin, isAdminAgentOrSubAgent } from '../src/middleware/roles.js';
 import { DatabaseStorage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
@@ -46,12 +48,21 @@ router.get('/sector-subagents', isAuthenticated, async (req, res) => {
       .where(
         and(
           eq((usersTableSchema as any).createdByUserId, Number(currentUser.id)),
-          or(
-            eq(usersTableSchema.role, 'brigade' as any),
-            eq(usersTableSchema.role, 'triage' as any),
-            eq(usersTableSchema.role, 'poste-control' as any),
-            eq(usersTableSchema.role, 'sous-secteur' as any),
-          ),
+          sql`(
+            ${usersTableSchema.role}::text IN ('brigade', 'triage', 'poste-control', 'sous-secteur')
+            OR (
+              ${usersTableSchema.role}::text = 'sub-agent'
+              AND LOWER(COALESCE(${(usersTableSchema as any).sousService}, '')) IN (
+                'brigade',
+                'triage',
+                'poste de contrôle',
+                'poste de controle',
+                'poste-control',
+                'sous-secteur',
+                'sous secteur'
+              )
+            )
+          )`,
         ),
       )
       .orderBy(dslDesc(usersTableSchema.createdAt));
@@ -84,11 +95,12 @@ const createAgentSchema = baseInsertUserSchema.extend({
   hunterId: true,
 });
 
-// Pré-remplissage : récupérer le profil agent (table agents) par matricule
+// Pré-remplissage : récupérer le profil agent (table agents + fallback users) par matricule
 router.get('/agent-profile-by-matricule/:matricule', isAuthenticated, isAdminAgentOrSubAgent, async (req, res) => {
   try {
     const matricule = String(req.params.matricule || '').trim();
     if (!matricule) return res.status(400).json({ message: 'Matricule requis' });
+    const normalizedNoSpace = matricule.replace(/\s+/g, '').toUpperCase();
 
     const rows = await db
       .select({
@@ -101,21 +113,48 @@ router.get('/agent-profile-by-matricule/:matricule', isAuthenticated, isAdminAge
         genre: agents.genre,
         contact: agents.contact,
         username: usersTableSchema.username,
+        firstName: usersTableSchema.firstName,
+        lastName: usersTableSchema.lastName,
         email: usersTableSchema.email,
         phone: usersTableSchema.phone,
+        userMatricule: usersTableSchema.matricule,
       })
       .from(agents)
       .leftJoin(usersTableSchema, eq(agents.userId as any, usersTableSchema.id as any))
-      .where(eq(agents.matriculeSol as any, matricule as any))
+      .where(sql`replace(upper(coalesce(${agents.matriculeSol}, '')), ' ', '') = ${normalizedNoSpace} OR replace(upper(coalesce(${usersTableSchema.matricule}, '')), ' ', '') = ${normalizedNoSpace}`)
       .limit(1);
 
     const r: any = rows?.[0];
-    if (!r) return res.status(404).json({ message: 'Agent non trouvé' });
+    if (!r) {
+      const userOnlyRows = await db
+        .select({
+          id: usersTableSchema.id,
+          matricule: usersTableSchema.matricule,
+          firstName: usersTableSchema.firstName,
+          lastName: usersTableSchema.lastName,
+          email: usersTableSchema.email,
+          phone: usersTableSchema.phone,
+        })
+        .from(usersTableSchema)
+        .where(sql`replace(upper(coalesce(${usersTableSchema.matricule}, '')), ' ', '') = ${normalizedNoSpace}`)
+        .limit(1);
+      const u: any = userOnlyRows?.[0];
+      if (!u) return res.status(404).json({ message: 'Agent non trouvé' });
+      return res.json({
+        matriculeSol: u.matricule ?? matricule,
+        firstName: u.firstName ?? null,
+        lastName: u.lastName ?? null,
+        grade: null,
+        genre: null,
+        email: u.email ?? null,
+        phone: u.phone ?? null,
+      });
+    }
 
     return res.json({
-      matriculeSol: r.matriculeSol ?? null,
-      firstName: r.prenom ?? null,
-      lastName: r.nom ?? null,
+      matriculeSol: r.matriculeSol ?? r.userMatricule ?? null,
+      firstName: r.prenom ?? r.firstName ?? null,
+      lastName: r.nom ?? r.lastName ?? null,
       grade: r.grade ?? null,
       genre: r.genre ?? null,
       email: (r?.contact?.email ?? r.email) ?? null,
@@ -247,6 +286,16 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
         if ((match as any).active === false) {
           await storage.updateUserDomain(Number((match as any).id), { active: true } as any);
         }
+        try {
+          await syncUserDomainToAffectation(db, {
+            userId,
+            domaineId: (match as any).domaineId ? Number((match as any).domaineId) : null,
+            domainName: normalized,
+            active: true,
+          });
+        } catch (syncErr) {
+          console.warn('[create-agent] syncUserDomainToAffectation failed:', syncErr);
+        }
         await ensureUserActive(userId);
         return;
       }
@@ -264,7 +313,41 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
       }
 
       await storage.createUserDomain({ userId, domain: normalized, domaineId: domaineId ?? null, role: roleForDomain ?? null, active: true } as any);
+      try {
+        await syncUserDomainToAffectation(db, {
+          userId,
+          domaineId,
+          domainName: normalized,
+          active: true,
+        });
+      } catch (syncErr) {
+        console.warn('[create-agent] syncUserDomainToAffectation failed:', syncErr);
+      }
       await ensureUserActive(userId);
+    };
+
+    // Résoudre le(s) domaine(s) à attribuer selon le domaine explicite OU les domaines actifs du créateur
+    const resolveDomainsForCreatedAgent = async (explicitDomain?: string | null): Promise<string[]> => {
+      const explicitClean = String(explicitDomain || '').trim().toUpperCase();
+      const headerClean = String(headerDomain || '').trim().toUpperCase();
+      const creatorDomains = currentUser?.id
+        ? (await resolveUserActiveDomains(db, Number(currentUser.id)).catch(() => [])).map((d) => d.domain)
+        : [];
+      const isCreatorSuperAdmin = Boolean(currentUser?.isSuperAdmin);
+
+      const domains = new Set<string>();
+      if (explicitClean && explicitClean !== 'SYSTEM') {
+        domains.add(explicitClean);
+      } else if (!isCreatorSuperAdmin && creatorDomains.length > 0) {
+        creatorDomains.forEach((d) => domains.add(d));
+      } else if (headerClean && headerClean !== 'SYSTEM') {
+        domains.add(headerClean);
+      } else if (creatorDomains.length > 0) {
+        creatorDomains.forEach((d) => domains.add(d));
+      } else {
+        domains.add('CHASSE');
+      }
+      return Array.from(domains);
     };
 
     const getExistingUserByMatriculeOrAgentRegistry = async (matricule: string) => {
@@ -316,14 +399,31 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
       agentLon: rawBody.agentLon !== undefined ? Number(rawBody.agentLon) : (rawBody.agent_lon !== undefined ? Number(rawBody.agent_lon) : undefined),
     };
 
+    const rawRequestedSubRole = String(normalizedBody?.role || '').trim().toLowerCase();
     const isSectorCreator =
       String(currentUser?.role || '') === 'sub-agent' ||
       (String(currentUser?.role || '') === 'agent' && String((currentUser as any)?.type || '').toLowerCase() === 'secteur');
-    const isSectorSubRole = ['brigade', 'triage', 'poste-control', 'sous-secteur'].includes(String(normalizedBody?.role || ''));
+    const isSectorSubRole =
+      ['brigade', 'triage', 'poste-control', 'sous-secteur'].includes(rawRequestedSubRole) ||
+      (rawRequestedSubRole === 'sub-agent' && Boolean(normalizedBody?.sousService));
+
+    if (['brigade', 'triage', 'poste-control', 'sous-secteur'].includes(rawRequestedSubRole)) {
+      const subServiceLabels: Record<string, string> = {
+        brigade: 'Brigade',
+        triage: 'Triage',
+        'poste-control': 'Poste de contrôle',
+        'sous-secteur': 'Sous-Secteur',
+      };
+      if (!normalizedBody.sousService) {
+        normalizedBody.sousService = subServiceLabels[rawRequestedSubRole];
+      }
+      normalizedBody.role = 'sub-agent';
+    }
 
     if (isSectorCreator && isSectorSubRole) {
       const validatedData = createAgentSchema.parse(normalizedBody);
-      const requestedDomain = String(validatedData.domain || headerDomain || 'CHASSE');
+      const domainsToAssign = await resolveDomainsForCreatedAgent(validatedData.domain);
+      const requestedDomain = domainsToAssign[0] || 'CHASSE';
 
       if (!currentUser?.region || !currentUser?.departement) {
         return res.status(400).json({ message: "Votre compte n'a pas de région/département configuré." });
@@ -415,7 +515,9 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
         details: `Création du sous-compte ${validatedData.role} ${created.username} (ID: ${created.id}) par l'agent secteur ${currentUser.username} (ID: ${currentUser.id}).`,
       });
 
-      await ensureDomainAssignment(created.id, requestedDomain, String(validatedData.role));
+      for (const dom of domainsToAssign) {
+        await ensureDomainAssignment(created.id, dom, String(validatedData.role));
+      }
 
       return res.status(201).json({
         id: created.id,
@@ -435,7 +537,8 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
     if (currentUser.role === 'agent') {
       // AGENT: peut créer uniquement des sub-agents pour sa région
       const validatedData = createAgentSchema.parse(normalizedBody);
-      const requestedDomain = String(validatedData.domain || headerDomain || 'CHASSE');
+      const domainsToAssign = await resolveDomainsForCreatedAgent(validatedData.domain);
+      const requestedDomain = domainsToAssign[0] || 'CHASSE';
 
       if (validatedData.matricule) {
         const existingByMatricule = await getExistingUserByMatriculeOrAgentRegistry(validatedData.matricule);
@@ -522,7 +625,9 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
             console.warn('[create-agent] upsert agents failed (non-blocking):', e);
           }
 
-          await ensureDomainAssignment(existingUserId, requestedDomain, 'sub-agent');
+          for (const dom of domainsToAssign) {
+            await ensureDomainAssignment(existingUserId, dom, 'sub-agent');
+          }
           return res.status(200).json({
             message: "Affectation ajoutée.",
             user: { id: existingUserId, username: (existingByMatricule as any).username },
@@ -578,6 +683,7 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
         serviceLocation: validatedData.serviceLocation || 'Secteur',
         region: currentUser.region,
         departement: validatedData.departement,
+        createdByUserId: Number(currentUser.id),
         role: 'sub-agent' as any,
         isActive: true,
         // N'écrase pas si le client a explicitement fourni (pas le cas actuellement)
@@ -637,13 +743,16 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
         entityId: newUser.id,
         details: `Création du sous-compte agent ${newUser.username} (ID: ${newUser.id}) pour la région ${currentUser.region}.`
       });
-      await ensureDomainAssignment(newUser.id, requestedDomain, 'sub-agent');
+      for (const dom of domainsToAssign) {
+        await ensureDomainAssignment(newUser.id, dom, 'sub-agent');
+      }
       return res.status(201).json(newUser);
     }
 
     // ADMIN: peut tout faire
     const validatedData = createAgentSchema.parse(normalizedBody);
-    const requestedDomain = String(validatedData.domain || headerDomain || 'CHASSE');
+    const domainsToAssign = await resolveDomainsForCreatedAgent(validatedData.domain);
+    const requestedDomain = domainsToAssign[0] || 'CHASSE';
 
     if (validatedData.matricule) {
       const existingByMatricule = await getExistingUserByMatriculeOrAgentRegistry(validatedData.matricule);
@@ -734,7 +843,9 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
         }
 
         const roleForDomain = String(((existingByMatricule as any).role || validatedData.role || 'agent') as any);
-        await ensureDomainAssignment(existingUserId, requestedDomain, roleForDomain);
+        for (const dom of domainsToAssign) {
+          await ensureDomainAssignment(existingUserId, dom, roleForDomain);
+        }
         return res.status(200).json({
           message: "Affectation ajoutée.",
           user: { id: existingUserId, username: (existingByMatricule as any).username },
@@ -803,6 +914,7 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
       serviceLocation: roleToAssign === 'agent' ? 'IREF' : (roleToAssign === 'sub-agent' ? (validatedData.serviceLocation || 'Secteur') : validatedData.serviceLocation),
       region: validatedData.region || (roleToAssign === 'sub-agent' ? currentUser?.region : undefined),
       departement: validatedData.departement,
+      createdByUserId: Number(currentUser.id),
       role: roleToAssign as User['role'],
       isActive: true,
       agentLat: normalizedBody.agentLat ?? (autoLat as any),
@@ -864,7 +976,9 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
       details: `Création de l'agent ${newUser.username} (ID: ${newUser.id}) avec le rôle ${newUser.role}.`
     });
 
-    await ensureDomainAssignment(newUser.id, requestedDomain, String(newUser.role || roleToAssign));
+    for (const dom of domainsToAssign) {
+      await ensureDomainAssignment(newUser.id, dom, String(newUser.role || roleToAssign));
+    }
 
     res.status(201).json(newUser);
 
@@ -1084,8 +1198,52 @@ router.get('/', isAuthenticated, isAdmin, async (req: Request<{}, {}, {}, UserLi
 
     const totalUsers = await db.select({ count: count() }).from(usersTableSchema).where(conditions.length > 0 ? and(...conditions) : undefined);
 
+    // Enrichir avec les informations de pilotage / observateurs KPI (roles_metier & affectations)
+    const userIds = allUsers.map((u) => Number(u.id)).filter((id) => Number.isFinite(id) && id > 0);
+    const kpiMetaByUserId = new Map<number, { isKpiObserver: boolean; roleMetierLabel: string | null }>();
+    if (userIds.length > 0) {
+      try {
+        const idsSql = sql.join(userIds.map((id) => sql`${id}`), sql`, `);
+        const metaRes: any = await db.execute(sql`
+          SELECT
+            ag.user_id AS "userId",
+            COALESCE(MAX(rm_aff.nom), MAX(rm_direct.nom)) AS "roleMetierLabel",
+            BOOL_OR(
+              rm_direct.territorial_scope IS NOT NULL
+              OR jsonb_array_length(COALESCE(rm_direct.pilotage_domains, '[]'::jsonb)) > 0
+              OR rm_aff.territorial_scope IS NOT NULL
+              OR jsonb_array_length(COALESCE(rm_aff.pilotage_domains, '[]'::jsonb)) > 0
+            ) AS "isKpiObserver"
+          FROM agents ag
+          LEFT JOIN roles_metier rm_direct ON rm_direct.id = ag.role_metier_id
+          LEFT JOIN affectations af ON af.agent_id = ag.id_agent AND af.active = true
+          LEFT JOIN roles_metier rm_aff ON rm_aff.id = af.role_metier_id
+          WHERE ag.user_id IN (${idsSql})
+          GROUP BY ag.user_id
+        `);
+        const metaRows: any[] = Array.isArray(metaRes) ? metaRes : metaRes?.rows || [];
+        for (const row of metaRows) {
+          kpiMetaByUserId.set(Number(row.userId), {
+            isKpiObserver: Boolean(row.isKpiObserver),
+            roleMetierLabel: row.roleMetierLabel || null,
+          });
+        }
+      } catch (metaErr) {
+        console.warn('[GET /api/users] KPI meta enrich skipped:', metaErr);
+      }
+    }
+
+    const enrichedUsers = allUsers.map((u) => {
+      const meta = kpiMetaByUserId.get(Number(u.id));
+      return {
+        ...u,
+        isKpiObserver: meta?.isKpiObserver || false,
+        roleMetierLabel: meta?.roleMetierLabel || null,
+      };
+    });
+
     res.json({
-      data: allUsers,
+      data: enrichedUsers,
       pagination: {
         page: pageNumber,
         limit: limitNumber,
@@ -1109,35 +1267,24 @@ router.get('/resolve-identifier', isAuthenticated, async (req, res) => {
       return res.status(404).json({ message: "Utilisateur non trouvé" });
     }
     
-    // Récupérer le grade et le rôle métier depuis agents / rolesMetier
-    let grade = null;
-    let roleMetierLabel = null;
-    try {
-      const agentRows = await db.select({ grade: agents.grade, roleMetierId: agents.roleMetierId })
-        .from(agents)
-        .where(eq(agents.userId, user.id as any))
-        .limit(1);
-      if (agentRows?.[0]) {
-        grade = agentRows[0].grade;
-        if (agentRows[0].roleMetierId) {
-          const rmRes = await db.execute(sql`SELECT label_fr FROM roles_metier WHERE id = ${agentRows[0].roleMetierId} LIMIT 1`);
-          if (rmRes && rmRes.length > 0) roleMetierLabel = (rmRes[0] as any).label_fr;
-        }
-      }
-    } catch (e) {
-      console.warn("Failed to fetch agent info for resolve-identifier", e);
-    }
-    
+    const viewerRole = String((req as any)?.user?.role || '').trim();
+    const pMap = await buildParticipantMap([Number(user.id)], viewerRole);
+    const enriched = pMap.get(Number(user.id));
+
     return res.json({
       id: user.id,
-      firstName: user.firstName,
-      lastName: user.lastName,
-      username: user.username,
-      grade: grade,
-      roleMetier: roleMetierLabel,
-      departement: (user as any).departement,
-      region: user.region,
-      serviceLocation: (user as any).serviceLocation
+      firstName: enriched ? enriched.firstName : user.firstName,
+      lastName: enriched ? enriched.lastName : user.lastName,
+      username: enriched ? enriched.username : user.username,
+      grade: enriched ? enriched.grade : null,
+      role: enriched ? enriched.role : user.role,
+      roleMetier: enriched ? (enriched.roleMetierLabel ?? null) : null,
+      roleMetierLabel: enriched ? (enriched.roleMetierLabel ?? null) : null,
+      nationality: enriched ? (enriched.nationality ?? null) : null,
+      zoneAmodieeName: enriched ? (enriched.zoneAmodieeName ?? null) : null,
+      departement: enriched ? enriched.departement : (user as any).departement,
+      region: enriched ? enriched.region : user.region,
+      serviceLocation: enriched && enriched.firstName === null ? null : (user as any).serviceLocation,
     });
   } catch (e: any) {
     return res.status(500).json({ message: e?.message || "Erreur serveur" });
@@ -1338,6 +1485,21 @@ router.put('/:id', isAuthenticated, async (req, res) => {
 
     const targetIsAdmin = String((targetUser as any).role || '').toLowerCase() === 'admin';
     const isProtectedTarget = targetIsSuperAdmin || targetIsAdmin;
+
+    let callerIsSuperAdmin = false;
+    try {
+      callerIsSuperAdmin = await storage.isSuperAdmin(Number(currentUser.id));
+    } catch {
+      callerIsSuperAdmin = Boolean(currentUser?.isSuperAdmin);
+    }
+
+    if (targetIsSuperAdmin && Number(currentUser.id) !== userIdToUpdate) {
+      return res.status(403).json({ message: "Seul le Super-Administrateur concerné peut modifier son propre compte." });
+    }
+
+    if (targetIsAdmin && !targetIsSuperAdmin && !callerIsSuperAdmin && Number(currentUser.id) !== userIdToUpdate) {
+      return res.status(403).json({ message: "Seul un Super-Administrateur peut modifier le compte ou le mot de passe d'un administrateur de domaine." });
+    }
 
     if (isProtectedTarget) {
       const raw: any = req.body || {};

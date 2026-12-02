@@ -26,7 +26,8 @@ import {
   UserCheck,
   Users,
 } from "lucide-react";
-import React, { lazy, Suspense, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
+import { lazyWithRetry as lazy } from "@/utils/lazyWithRetry";
 
 // Import dynamique des composants de profil
 const HunterProfilePage = lazy(() => import("./HunterProfilePage"));
@@ -256,7 +257,7 @@ export default function ProfilePage() {
       <div
         className={
           isAlerteDomain
-            ? "flex-1 overflow-y-auto overflow-x-hidden no-scrollbar overscroll-contain"
+            ? "flex-1 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain"
             : ""
         }
       >

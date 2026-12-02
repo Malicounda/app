@@ -41,6 +41,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
+import { AgentGradeSelect } from "@/components/agents/AgentGradeSelect";
 import { departmentsByRegion, regionEnum } from "@/lib/constants";
 
 function normalizeNom(raw: string) {
@@ -640,16 +641,7 @@ export const AddAgentSubAccountForm: React.FC<AddSubAccountFormProps> = ({ open,
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Grade</FormLabel>
-                    <FormControl>
-                      <Input
-                        placeholder="Grade"
-                        {...field}
-                        onChange={(e) => {
-                          const cleaned = e.target.value.replace(/[\p{N}\p{P}\p{S}_]+/gu, "");
-                          field.onChange(cleaned);
-                        }}
-                      />
-                    </FormControl>
+                    <AgentGradeSelect value={field.value} onChange={field.onChange} />
                     <FormMessage />
                   </FormItem>
                 )}

@@ -542,7 +542,7 @@ export default function NationalStatistics({
     queryKey: ['/api/settings/species', 'all-for-species-filter'],
     enabled: Boolean(user),
     queryFn: async () => {
-      const resp = await apiRequest<any>('GET', '/api/settings/species');
+      const resp = await apiRequest<any>('GET', '/api/settings/species?includePhotos=false');
       const serverResp = (resp as any)?.data;
       if ((resp as any)?.ok && serverResp?.ok && Array.isArray(serverResp.data)) {
         return serverResp.data;

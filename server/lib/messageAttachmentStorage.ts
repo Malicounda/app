@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { promises as fsp } from 'fs';
 import path from 'path';
 import { pg } from '../db.js';
 import { normalizeOriginalFilename } from './filenameEncoding.js';
@@ -47,7 +48,7 @@ export function buildSafeAttachmentKey(originalName: string): string {
 
 let blobsTableReady: Promise<void> | null = null;
 
-/** Table BYTEA dans PostgreSQL (Supabase) — persiste les PJ même si le disque Render est vide. */
+/** Table BYTEA dans PostgreSQL — persiste les PJ même si le stockage disque local est réinitialisé. */
 export function ensureAttachmentBlobsTable(): Promise<void> {
   if (!blobsTableReady) {
     blobsTableReady = pg
@@ -160,7 +161,27 @@ export type PersistedAttachment = {
   size: number;
 };
 
-/** Enregistre une PJ sur disque (+ Supabase si configuré). */
+// Évite de réécrire le même blob BYTEA dans PostgreSQL à chaque téléchargement depuis le disque
+const MAX_BACKFILL_TRACKED = 5_000;
+const syncedBlobKeys = new Set<string>();
+function markBlobSynced(key: string): void {
+  if (syncedBlobKeys.size >= MAX_BACKFILL_TRACKED && !syncedBlobKeys.has(key)) {
+    const oldest = syncedBlobKeys.values().next().value;
+    if (oldest !== undefined) syncedBlobKeys.delete(oldest);
+  }
+  syncedBlobKeys.add(key);
+}
+
+async function fileExistsAsync(filePath: string): Promise<boolean> {
+  try {
+    await fsp.access(filePath, fs.constants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Enregistre une PJ sur disque (async non bloquant) + PostgreSQL (+ Supabase si configuré). */
 export async function persistMessageAttachment(opts: {
   buffer: Buffer;
   originalName: string;
@@ -173,13 +194,14 @@ export async function persistMessageAttachment(opts: {
   const uploadsDir = getUploadsDir();
   const localPath = path.join(uploadsDir, key);
   try {
-    fs.writeFileSync(localPath, opts.buffer);
+    await fsp.writeFile(localPath, opts.buffer);
   } catch (e) {
     console.warn('[attachments] écriture disque échouée, PostgreSQL seul:', e);
   }
 
   try {
     await saveAttachmentBlob(key, opts.buffer, mime);
+    markBlobSynced(key);
   } catch (e) {
     console.error('[attachments] échec enregistrement PostgreSQL:', e);
     throw new Error('Impossible de sauvegarder la pièce jointe');
@@ -199,22 +221,28 @@ export async function persistMessageAttachment(opts: {
 
 export type AttachmentReadResult = { buffer: Buffer; size: number };
 
-/** Lit une PJ : disque → PostgreSQL BYTEA → Supabase Storage ; cache disque si trouvé en cloud. */
+/** Lit une PJ (async non bloquant) : disque → PostgreSQL BYTEA → Supabase Storage ; cache disque si trouvé en cloud. */
 export async function readMessageAttachment(storageKey: string): Promise<AttachmentReadResult | null> {
   const localPath = resolveAttachmentFilePath(storageKey);
-  if (fs.existsSync(localPath)) {
-    const buffer = fs.readFileSync(localPath);
-    void saveAttachmentBlob(storageKey, buffer, guessMimeFromFilename(storageKey)).catch(() => {});
+  if (await fileExistsAsync(localPath)) {
+    const buffer = await fsp.readFile(localPath);
+    if (!syncedBlobKeys.has(storageKey)) {
+      markBlobSynced(storageKey);
+      void saveAttachmentBlob(storageKey, buffer, guessMimeFromFilename(storageKey)).catch(() => {
+        syncedBlobKeys.delete(storageKey);
+      });
+    }
     return { buffer, size: buffer.length };
   }
 
   try {
     const fromDb = await readAttachmentBlob(storageKey);
     if (fromDb) {
+      markBlobSynced(storageKey);
       try {
         const cachePath = path.join(getUploadsDir(), path.basename(storageKey));
-        if (!fs.existsSync(cachePath)) {
-          fs.writeFileSync(cachePath, fromDb.buffer);
+        if (!(await fileExistsAsync(cachePath))) {
+          await fsp.writeFile(cachePath, fromDb.buffer);
         }
       } catch {
         /* ignore */
@@ -231,12 +259,17 @@ export async function readMessageAttachment(storageKey: string): Promise<Attachm
   const buffer = await downloadFromSupabase(supabase, storageKey);
   if (!buffer?.length) return null;
 
-  void saveAttachmentBlob(storageKey, buffer, guessMimeFromFilename(storageKey)).catch(() => {});
+  if (!syncedBlobKeys.has(storageKey)) {
+    markBlobSynced(storageKey);
+    void saveAttachmentBlob(storageKey, buffer, guessMimeFromFilename(storageKey)).catch(() => {
+      syncedBlobKeys.delete(storageKey);
+    });
+  }
 
   try {
     const cachePath = path.join(getUploadsDir(), path.basename(storageKey));
-    if (!fs.existsSync(cachePath)) {
-      fs.writeFileSync(cachePath, buffer);
+    if (!(await fileExistsAsync(cachePath))) {
+      await fsp.writeFile(cachePath, buffer);
     }
   } catch (e) {
     console.warn('[attachments] cache local après Supabase:', e);

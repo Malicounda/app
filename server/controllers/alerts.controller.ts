@@ -6,6 +6,8 @@ import { storage } from '../storage.js';
 import { persistMessageAttachment, readMessageAttachment } from '../lib/messageAttachmentStorage.js';
 import { alertMatchesSupervisorZone, supervisorReceivesAlert } from '../lib/alertZoneScope.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
+import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
+import { parsePaginationParams, setPaginationHeaders } from '../lib/pagination.js';
 const DEBUG_LOGS = process.env.DEBUG_GEO === '1';
 
 // Enum pour les rôles utilisateur (équivalent Prisma)
@@ -300,6 +302,28 @@ export const getMapAlerts = async (req: Request, res: Response, next: NextFuncti
                 )
             );
             console.log(`[getMapAlerts] Superviseur: ${before} -> ${scopedItems.length} alertes dans la zone`);
+        } else {
+            const pilotage =
+              (req as any).territorialPilotage ||
+              (await resolveUserTerritorialPilotage(Number(authenticatedUser.id)));
+            if (pilotage?.level && pilotage.level !== 'national') {
+              scopedItems = scopedItems.filter((a: any) =>
+                alertMatchesSupervisorZone(
+                  {
+                    region: a.region,
+                    departement: a.departement,
+                    commune: a.commune,
+                    arrondissement: a.arrondissement,
+                  },
+                  {
+                    region: pilotage.region,
+                    departement: pilotage.level === 'regional' ? null : pilotage.departement,
+                    arrondissement: pilotage.level === 'arrondissement' ? pilotage.arrondissement : null,
+                    commune: null,
+                  }
+                )
+              );
+            }
         }
 
         console.log(`[getMapAlerts] After mapping/filtering: ${scopedItems.length} alerts with valid coords`);
@@ -1296,8 +1320,15 @@ export const getReceivedAlerts = async (req: Request, res: Response, next: NextF
             user_id: authenticatedUser.id,
         } as any;
 
-        // Utiliser SQL brut pour les jointures complexes
-        const notificationsFromDb: any[] = await db.execute(sql`
+        // Rétrocompatibilité totale : si ?limit= n'est pas fourni, toutes les alertes (>200 incluses) restent accessibles.
+        // Si ?limit= / ?page= est fourni, on applique LIMIT (limit+1) OFFSET offset pour calculer X-Pagination-Has-More sans COUNT(*).
+        const pagination = parsePaginationParams(req.query, { defaultLimit: null, maxLimit: 500 });
+        const limitClause = pagination.limit !== null
+            ? sql`LIMIT ${pagination.limit + 1} OFFSET ${pagination.offset}`
+            : sql``;
+
+        // Utiliser SQL brut pour les jointures complexes (pagination optionnelle)
+        const rawNotificationsFromDb: any[] = await db.execute(sql`
             SELECT
                 n.id, n.user_id, n.alert_id, n.message, n.type, n.status, n.is_read, n.created_at,
                 a.id as alert_id_full, a.title, a.message as alert_message, a.nature, a.region, a.zone,
@@ -1311,7 +1342,13 @@ export const getReceivedAlerts = async (req: Request, res: Response, next: NextF
             LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
             WHERE n.user_id = ${authenticatedUser.id}
             ORDER BY n.created_at DESC
+            ${limitClause}
         ` as any);
+        const safeRawNotifications = Array.isArray(rawNotificationsFromDb) ? rawNotificationsFromDb : [];
+        const hasMoreReceived = pagination.limit !== null && safeRawNotifications.length > pagination.limit;
+        const notificationsFromDb = hasMoreReceived && pagination.limit !== null
+            ? safeRawNotifications.slice(0, pagination.limit)
+            : safeRawNotifications;
 
         // Restructurer les données SQL en objets imbriqués
         const notificationsWithAlerts = notificationsFromDb.map(n => ({
@@ -1363,6 +1400,33 @@ export const getReceivedAlerts = async (req: Request, res: Response, next: NextF
             return notif.alert !== null && notif.alert !== undefined;
         });
 
+        // Déduplication en vol des résolutions PostGIS par coordonnées (anti-N+1)
+        const geoPromiseCache = new Map<string, Promise<{
+            region: string | null;
+            departement: string | null;
+            commune: string | null;
+            arrondissement: string | null;
+            localite: string | null;
+        }>>();
+        const resolveAreasDedup = (lat: number, lon: number) => {
+            const key = `${lat.toFixed(4)},${lon.toFixed(4)}`;
+            const existing = geoPromiseCache.get(key);
+            if (existing) return existing;
+            const p = resolveAdministrativeAreas(lat, lon).catch(async (e) => {
+                console.warn('[getReceivedAlerts] resolveAdministrativeAreas failed:', e);
+                const resolved = await resolveRegionDeptFromCoords(lat, lon);
+                return {
+                    region: resolved.region ?? null,
+                    departement: resolved.departement ?? null,
+                    commune: null,
+                    arrondissement: null,
+                    localite: null,
+                };
+            });
+            geoPromiseCache.set(key, p);
+            return p;
+        };
+
         const responseNotifications: NotificationResponse[] = await Promise.all(validNotifications.map(async (notif) => {
             let alertResponse: AlertResponse | undefined = undefined;
             if (notif.alert) {
@@ -1370,7 +1434,7 @@ export const getReceivedAlerts = async (req: Request, res: Response, next: NextF
                 let computedDept: string | null = (notif.alert as any).departement ?? null;
                 let computedCommune: string | null = (notif.alert as any).commune ?? null;
                 let computedArrondissement: string | null = (notif.alert as any).arrondissement ?? null;
-                let computedLocalite: string | null = null;
+                let computedLocalite: string | null = (notif.alert as any).localite ?? null;
                 const latVal = (notif.alert as any).lat as number | null | undefined;
                 const lonVal = (notif.alert as any).lon as number | null | undefined;
                 let latNum: number | null = (typeof latVal === 'number' && isFinite(latVal)) ? latVal : null;
@@ -1387,21 +1451,15 @@ export const getReceivedAlerts = async (req: Request, res: Response, next: NextF
                     }
                 }
 
-                // Enrichir commune / arrondissement / département / région depuis les coordonnées GPS
-                if (latNum != null && lonNum != null) {
-                    try {
-                        const areas = await resolveAdministrativeAreas(latNum, lonNum);
-                        computedRegion = areas.region ?? computedRegion;
-                        computedDept = areas.departement ?? computedDept;
-                        computedCommune = areas.commune ?? computedCommune;
-                        computedArrondissement = areas.arrondissement ?? computedArrondissement;
-                        computedLocalite = areas.localite ?? null;
-                    } catch (e) {
-                        console.warn('[getReceivedAlerts] resolveAdministrativeAreas failed:', e);
-                        const resolved = await resolveRegionDeptFromCoords(latNum, lonNum);
-                        computedRegion = resolved.region ?? computedRegion;
-                        computedDept = resolved.departement ?? computedDept;
-                    }
+                // Ne lancer PostGIS que si au moins une zone administrative manque en base
+                const missingAdminArea = !computedRegion || !computedDept || !computedCommune || !computedArrondissement;
+                if (missingAdminArea && latNum != null && lonNum != null) {
+                    const areas = await resolveAreasDedup(latNum, lonNum);
+                    computedRegion = computedRegion ?? areas.region ?? null;
+                    computedDept = computedDept ?? areas.departement ?? null;
+                    computedCommune = computedCommune ?? areas.commune ?? null;
+                    computedArrondissement = computedArrondissement ?? areas.arrondissement ?? null;
+                    computedLocalite = computedLocalite ?? areas.localite ?? null;
                 }
 
                 alertResponse = {
@@ -1450,6 +1508,7 @@ export const getReceivedAlerts = async (req: Request, res: Response, next: NextF
             };
         }));
 
+        setPaginationHeaders(res, pagination, responseNotifications.length, hasMoreReceived);
         res.status(200).json(responseNotifications);
     } catch (error) {
         console.error('[ERROR] In getReceivedAlerts:', error);
@@ -1464,30 +1523,22 @@ export const getSentAlerts = async (req: Request, res: Response, next: NextFunct
             return res.status(403).json({ message: "Utilisateur non authentifié." });
         }
 
-        // Construction de la requête de base
-        const whereClause: any = {};
-
-        // Pour les administrateurs, on filtre pour ne voir que les alertes des agents
-        if (authenticatedUser.role === user_role.admin) {
-            whereClause.users = {
-                role: user_role.agent
-            };
-        } else {
-            // Pour les autres utilisateurs, on filtre par expéditeur
-            whereClause.sender_id = authenticatedUser.id;
-        }
-
-        // NOTE: Ancienne logique supprimée car elle empêchait les agents de voir leurs propres alertes envoyées.
-        // Pour tous les utilisateurs non-admin, on retourne simplement les alertes dont ils sont l'expéditeur.
+        // Pagination optionnelle (?limit=&offset= / ?page=) avec X-Pagination-Has-More ;
+        // sans paramètre, toutes les alertes envoyées restent accessibles (>100 et >200 incluses).
+        const pagination = parsePaginationParams(req.query, { defaultLimit: null, maxLimit: 500 });
+        const limitClause = pagination.limit !== null
+            ? sql`LIMIT ${pagination.limit + 1} OFFSET ${pagination.offset}`
+            : sql``;
 
         // Construire la requête avec jointure si nécessaire
-        let sentAlertsFromDb: any[];
+        let rawSentAlertsFromDb: any[];
 
         if (authenticatedUser.role === user_role.admin) {
             // Pour les admins, joindre avec users et filtrer par rôle agent
-            sentAlertsFromDb = await db.execute(sql`
+            rawSentAlertsFromDb = await db.execute(sql`
                 SELECT a.id, a.title, a.message, a.nature, a.region, a.zone,
-                       a.lat, a.lon, a.departement, a.sender_id, a.is_read,
+                       a.lat, a.lon, a.departement, a.commune, a.arrondissement, a.localite,
+                       a.sender_id, a.is_read,
                        a.created_at, a.updated_at, a.audio_path, a.image_path,
                        u.username, u.first_name, u.last_name, u.role,
                        u.region as user_region, u.departement as user_departement,
@@ -1498,13 +1549,14 @@ export const getSentAlerts = async (req: Request, res: Response, next: NextFunct
                 LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
                 WHERE u.role = 'agent'
                 ORDER BY a.created_at DESC
-                LIMIT 100
+                ${limitClause}
             ` as any);
         } else {
             // Pour les autres utilisateurs, filtrer par sender_id
-            sentAlertsFromDb = await db.execute(sql`
+            rawSentAlertsFromDb = await db.execute(sql`
                 SELECT a.id, a.title, a.message, a.nature, a.region, a.zone,
-                       a.lat, a.lon, a.departement, a.sender_id, a.is_read,
+                       a.lat, a.lon, a.departement, a.commune, a.arrondissement, a.localite,
+                       a.sender_id, a.is_read,
                        a.created_at, a.updated_at, a.audio_path, a.image_path,
                        u.username, u.first_name, u.last_name, u.role,
                        u.region as user_region, u.departement as user_departement,
@@ -1515,12 +1567,18 @@ export const getSentAlerts = async (req: Request, res: Response, next: NextFunct
                 LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
                 WHERE a.sender_id = ${authenticatedUser.id}
                 ORDER BY a.created_at DESC
-                LIMIT 100
+                ${limitClause}
             ` as any);
         }
 
+        const safeRawSent = Array.isArray(rawSentAlertsFromDb) ? rawSentAlertsFromDb : [];
+        const hasMoreSent = pagination.limit !== null && safeRawSent.length > pagination.limit;
+        const sentAlertsFromDb = hasMoreSent && pagination.limit !== null
+            ? safeRawSent.slice(0, pagination.limit)
+            : safeRawSent;
+
         // Restructurer les données SQL en objets imbriqués
-        const alertsWithUsers = sentAlertsFromDb.map(a => ({
+        const alertsWithUsers = (Array.isArray(sentAlertsFromDb) ? sentAlertsFromDb : []).map(a => ({
             id: a.id,
             title: a.title,
             message: a.message,
@@ -1530,6 +1588,9 @@ export const getSentAlerts = async (req: Request, res: Response, next: NextFunct
             lat: a.lat,
             lon: a.lon,
             departement: a.departement,
+            commune: a.commune ?? null,
+            arrondissement: a.arrondissement ?? null,
+            localite: a.localite ?? null,
             imagePath: a.image_path,
             audioPath: a.audio_path,
             sender_id: a.sender_id,
@@ -1548,14 +1609,66 @@ export const getSentAlerts = async (req: Request, res: Response, next: NextFunct
             } : null
         }));
 
+        // Charger en 1 seule requête SQL tous les accusés de lecture des alertes retournées (anti-N+1)
+        const alertIds = alertsWithUsers.map((a) => Number(a.id)).filter((id) => Number.isFinite(id) && id > 0);
+        const readersByAlertId = new Map<number, any[]>();
+        if (alertIds.length > 0) {
+            try {
+                const allReaders: any[] = await db.execute(sql`
+                    SELECT n.alert_id, u.role, u.first_name, u.last_name, a.grade, rm.label_fr AS role_metier_label
+                    FROM notifications n
+                    JOIN users u ON n.user_id = u.id
+                    LEFT JOIN agents a ON u.id = a.user_id
+                    LEFT JOIN roles_metier rm ON a.role_metier_id = rm.id
+                    WHERE n.alert_id IN (${sql.join(alertIds.map((id) => sql`${id}`), sql`, `)})
+                      AND n.is_read = true
+                ` as any);
+                for (const r of Array.isArray(allReaders) ? allReaders : []) {
+                    const aid = Number((r as any)?.alert_id);
+                    if (!Number.isFinite(aid)) continue;
+                    const list = readersByAlertId.get(aid) || [];
+                    list.push(r);
+                    readersByAlertId.set(aid, list);
+                }
+            } catch (e) {
+                console.warn('[getSentAlerts] Impossible de récupérer les lecteurs en lot:', e);
+            }
+        }
+
+        // Déduplication en vol des résolutions PostGIS par coordonnées
+        const sentGeoPromiseCache = new Map<string, Promise<{
+            region: string | null;
+            departement: string | null;
+            commune: string | null;
+            arrondissement: string | null;
+            localite: string | null;
+        }>>();
+        const resolveSentAreasDedup = (lat: number, lon: number) => {
+            const key = `${lat.toFixed(4)},${lon.toFixed(4)}`;
+            const existing = sentGeoPromiseCache.get(key);
+            if (existing) return existing;
+            const p = resolveAdministrativeAreas(lat, lon).catch(async (e) => {
+                console.warn('[getSentAlerts] resolveAdministrativeAreas failed:', e);
+                const resolved = await resolveRegionDeptFromCoords(lat, lon);
+                return {
+                    region: resolved.region ?? null,
+                    departement: resolved.departement ?? null,
+                    commune: null,
+                    arrondissement: null,
+                    localite: null,
+                };
+            });
+            sentGeoPromiseCache.set(key, p);
+            return p;
+        };
+
         const responseAlerts: AlertResponse[] = await Promise.all(alertsWithUsers.map(async (alert) => {
             const alertData = alert as any;
-            // TOUJOURS recalculer depuis coords (ignorer valeurs stockées)
-            let computedRegion: string | null = null;
-            let computedDept: string | null = null;
-            let computedArrondissement: string | null = null;
-            let computedCommune: string | null = null;
-            let computedLocalite: string | null = null;
+            let computedRegion: string | null = alertData.region ?? null;
+            let computedDept: string | null = alertData.departement ?? null;
+            let computedArrondissement: string | null = alertData.arrondissement ?? null;
+            let computedCommune: string | null = alertData.commune ?? null;
+            let computedLocalite: string | null = alertData.localite ?? null;
             let latNum: number | null = (typeof alertData.lat === 'number' && isFinite(alertData.lat)) ? alertData.lat : null;
             let lonNum: number | null = (typeof alertData.lon === 'number' && isFinite(alertData.lon)) ? alertData.lon : null;
 
@@ -1570,60 +1683,38 @@ export const getSentAlerts = async (req: Request, res: Response, next: NextFunct
                 }
             }
 
-            // Recalcul depuis coordonnées
-            if (latNum != null && lonNum != null) {
-                try {
-                    const resolved = await resolveAdministrativeAreas(latNum, lonNum);
-                    computedRegion = resolved.region;
-                    computedDept = resolved.departement;
-                    computedArrondissement = resolved.arrondissement;
-                    computedCommune = resolved.commune;
-                    computedLocalite = resolved.localite;
-                } catch (e) {
-                    console.warn('[getSentAlerts] resolveAdministrativeAreas failed:', e);
-                    const resolved = await resolveRegionDeptFromCoords(latNum, lonNum);
-                    computedRegion = resolved.region;
-                    computedDept = resolved.departement;
-                }
+            // Ne déclencher PostGIS que si des champs territoriaux manquent
+            const missingAdminArea = !computedRegion || !computedDept || !computedCommune || !computedArrondissement;
+            if (missingAdminArea && latNum != null && lonNum != null) {
+                const resolved = await resolveSentAreasDedup(latNum, lonNum);
+                computedRegion = computedRegion ?? resolved.region ?? null;
+                computedDept = computedDept ?? resolved.departement ?? null;
+                computedArrondissement = computedArrondissement ?? resolved.arrondissement ?? null;
+                computedCommune = computedCommune ?? resolved.commune ?? null;
+                computedLocalite = computedLocalite ?? resolved.localite ?? null;
             }
 
-            // Lire les accusés de lecture (notifications lues) pour cette alerte
-            let readByRoles: string[] = [];
-            let readByDetails: { name: string, role: string }[] = [];
-            try {
-                const readers: any[] = await db.execute(sql`
-                    SELECT u.role, u.first_name, u.last_name, a.grade, rm.label_fr AS role_metier_label
-                    FROM notifications n
-                    JOIN users u ON n.user_id = u.id
-                    LEFT JOIN agents a ON u.id = a.user_id
-                    LEFT JOIN roles_metier rm ON a.role_metier_id = rm.id
-                    WHERE n.alert_id = ${alertData.id} AND n.is_read = true
-                ` as any);
-                const roleSet = new Set<string>();
-                for (const r of readers) {
-                    const raw = (r as any)?.role;
-                    const norm = typeof raw === 'string' ? raw.toLowerCase().replace(/-/g, '_') : String(raw).toLowerCase().replace(/-/g, '_');
-                    
-                    let displayRole = 'Inconnu';
-                    if (norm === 'agent') { roleSet.add('IREF'); displayRole = 'IREF'; }
-                    else if (norm === 'sub_agent') { roleSet.add('Secteur'); displayRole = 'Secteur'; }
-                    else if (norm === 'admin') { roleSet.add('Admin'); displayRole = 'Admin'; }
-                    else { roleSet.add(raw); displayRole = raw; }
-                    
-                    let displayName = '';
-                    if (r.role_metier_label) {
-                        displayName = r.role_metier_label;
-                    } else {
-                        displayName = [r.first_name, r.last_name].filter(Boolean).join(' ') || 'Agent inconnu';
-                    }
-                    readByDetails.push({ name: displayName, role: displayRole });
-                }
-                // Ordonner: IREF, Secteur, Admin
-                const order = ['IREF', 'Secteur', 'Admin'];
-                readByRoles = Array.from(roleSet).sort((a,b)=> order.indexOf(a)-order.indexOf(b));
-            } catch (e) {
-                console.warn('[getSentAlerts] Impossible de récupérer les lecteurs pour alerte', alertData.id, e);
+            // Lire les accusés de lecture depuis le lot préchargé
+            const readers = readersByAlertId.get(Number(alertData.id)) || [];
+            const roleSet = new Set<string>();
+            const readByDetails: { name: string, role: string }[] = [];
+            for (const r of readers) {
+                const raw = (r as any)?.role;
+                const norm = typeof raw === 'string' ? raw.toLowerCase().replace(/-/g, '_') : String(raw).toLowerCase().replace(/-/g, '_');
+
+                let displayRole = 'Inconnu';
+                if (norm === 'agent') { roleSet.add('IREF'); displayRole = 'IREF'; }
+                else if (norm === 'sub_agent') { roleSet.add('Secteur'); displayRole = 'Secteur'; }
+                else if (norm === 'admin') { roleSet.add('Admin'); displayRole = 'Admin'; }
+                else { roleSet.add(raw); displayRole = raw; }
+
+                const displayName = r.role_metier_label
+                    ? r.role_metier_label
+                    : ([r.first_name, r.last_name].filter(Boolean).join(' ') || 'Agent inconnu');
+                readByDetails.push({ name: displayName, role: displayRole });
             }
+            const order = ['IREF', 'Secteur', 'Admin'];
+            const readByRoles = Array.from(roleSet).sort((a, b) => order.indexOf(a) - order.indexOf(b));
 
             return {
                 id: alertData.id,
@@ -1659,6 +1750,7 @@ export const getSentAlerts = async (req: Request, res: Response, next: NextFunct
             };
         }));
 
+        setPaginationHeaders(res, pagination, responseAlerts.length, hasMoreSent);
         res.status(200).json(responseAlerts);
     } catch (error) {
         console.error("[Alerts Controller] Erreur dans getSentAlerts:", error);

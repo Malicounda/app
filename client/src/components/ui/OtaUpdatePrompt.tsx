@@ -1,7 +1,38 @@
 import { useEffect, useState } from 'react';
 import { DownloadCloud, RefreshCw, X } from 'lucide-react';
+import { LocalNotifications } from '@capacitor/local-notifications';
 import { Button } from './button';
 import { applyStagedOtaUpdate, getStagedOtaManifest, type OtaManifest } from '@/lib/otaUpdater';
+import { isCapacitorNative } from '@/utils/environment';
+import { playNotificationSound } from '@/lib/notificationSound';
+
+async function notifyOtaReadyNative(manifest: OtaManifest): Promise<void> {
+  if (!isCapacitorNative()) return;
+  const storageKey = `ota:notified:${manifest.bundleId}`;
+  try {
+    if (sessionStorage.getItem(storageKey)) return;
+    sessionStorage.setItem(storageKey, '1');
+  } catch {}
+
+  try {
+    void playNotificationSound('MESSAGE');
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: 900_000_001,
+          title: `Mise à jour disponible (v${manifest.version})`,
+          body: manifest.notes || "Une nouvelle version de l'application est prête à être appliquée.",
+          channelId: 'alerte_messages_v5',
+          smallIcon: 'ic_launcher_foreground',
+          iconColor: '#114B26',
+          schedule: { at: new Date(Date.now() + 150) },
+        },
+      ],
+    });
+  } catch {
+    /* ignore si permission refusée */
+  }
+}
 
 /**
  * Affiche une bannière discrète dans les APK Capacitor lorsqu'un nouveau bundle OTA
@@ -18,6 +49,7 @@ export function OtaUpdatePrompt() {
       if (customEvent.detail) {
         setManifest(customEvent.detail);
         setDismissed(false);
+        void notifyOtaReadyNative(customEvent.detail);
       }
     };
 

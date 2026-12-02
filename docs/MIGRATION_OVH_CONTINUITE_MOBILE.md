@@ -18,5 +18,5 @@ Les applications **EF Alerte** (`com.eforets.alerte`) et **SN Chasse** (`com.efo
 
 ## 3. Références conservées intentionnellement jusqu'au Lot 6D5
 
-- `render.yaml` et `wrangler.toml` : conservés sans modification destructive jusqu'à la décommission effective.
+- `render.yaml` et `wrangler.toml` : supprimés du dépôt pour éviter toute réintroduction de configuration Render/Cloudflare dans les builds.
 - `client/src/components/AlerteApkNotifications.tsx` et `scripts/download_tiles.ts` : simples commentaires / User-Agent de contact non opérationnels.

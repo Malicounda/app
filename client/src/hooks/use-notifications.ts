@@ -4,7 +4,7 @@ import { PushNotifications } from '@capacitor/push-notifications';
 import { useQueryClient } from '@tanstack/react-query';
 import { io, Socket } from 'socket.io-client';
 import { authenticatedFetch } from '../lib/authenticatedFetch';
-import { getApiBaseUrl } from '../utils/environment';
+import { getApiBaseUrl, isCapacitorNative } from '../utils/environment';
 import { useToast } from './use-toast';
 import { syncLauncherBadge } from '../lib/launcherBadge';
 import { initNotificationAudioUnlock, playNotificationSound } from '../lib/notificationSound';
@@ -21,22 +21,7 @@ const VAPID_PUBLIC_KEY =
 const ANDROID_CHANNEL_ID = 'alerte_messages_v5';
 const OLD_CHANNEL_IDS = ['alerte_messages', 'alerte_messages_v2', 'alerte_messages_v3', 'alerte_messages_v4'];
 
-/**
- * Détecte si on est dans l'APK Alerte de manière fiable.
- * User-agent « AlerteAPK » est TOUJOURS injecté par Android natif.
- */
-function isInAlerteApk(): boolean {
-  if (
-    typeof navigator !== 'undefined' &&
-    (navigator.userAgent.includes('AlerteAPK') || navigator.userAgent.includes('ChasseAPK'))
-  ) {
-    return true;
-  }
-  const cap = typeof window !== 'undefined'
-    ? (window as Window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor
-    : undefined;
-  return Boolean(cap?.isNativePlatform?.());
-}
+const isInAlerteApk = isCapacitorNative;
 
 function getSocketServerUrl(): string {
   const api = getApiBaseUrl();
@@ -59,18 +44,30 @@ async function ensureAndroidNotificationChannel(): Promise<void> {
       try { await LocalNotifications.deleteChannel({ id: oldId }); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  /* ignore */  }
     }
 
-    await LocalNotifications.createChannel({
-      id: ANDROID_CHANNEL_ID,
-      name: 'Alertes et messages',
-      description: 'Son, vibration et notification en tête pour les alertes et messages',
-      importance: 5,     // MAX — heads-up notification
-      visibility: 1,     // PUBLIC — visible sur l'écran verrouillé
-      vibration: true,
-      lights: true,
-      lightColor: '#114B26',
-      // sound: omis volontairement — Android utilise la sonnerie système par défaut
-      // quand importance >= 3 et qu'aucun fichier son custom n'est spécifié
-    });
+      await LocalNotifications.createChannel({
+        id: ANDROID_CHANNEL_ID,
+        name: 'Alertes et messages',
+        description: 'Son, vibration et notification en tête pour les alertes et messages',
+        importance: 5,     // MAX — heads-up notification
+        visibility: 1,     // PUBLIC — visible sur l'écran verrouillé
+        vibration: true,
+        lights: true,
+        lightColor: '#114B26',
+      });
+      try {
+        await PushNotifications.createChannel({
+          id: ANDROID_CHANNEL_ID,
+          name: 'Alertes et messages',
+          description: 'Son, vibration et notification en tête pour les alertes et messages',
+          importance: 5,
+          visibility: 1,
+          vibration: true,
+          lights: true,
+          lightColor: '#114B26',
+        });
+      } catch {
+        /* Certaines versions Android partagent déjà le canal créé ci-dessus */
+      }
     channelReady = true;
     console.log('[Notif] ✅ Channel Android créé:', ANDROID_CHANNEL_ID);
   } catch (e) {
@@ -235,6 +232,7 @@ export function useNotifications(enabled = true, userId?: number | null) {
 
       socket = io(socketUrl, {
         transports: ['websocket', 'polling'],
+        withCredentials: true,
         reconnectionAttempts: 20,
         reconnectionDelay: 2000,
         auth: {
@@ -318,8 +316,39 @@ export function useNotifications(enabled = true, userId?: number | null) {
         window.dispatchEvent(new CustomEvent('launcher-badge-refresh'));
       });
 
+      socket.on('force_logout', (payload: { code?: string; reason?: string; message?: string }) => {
+        console.warn('[Socket.io] Déconnexion forcée reçue:', payload);
+        try {
+          window.dispatchEvent(
+            new CustomEvent('sessionExpired', {
+              detail: {
+                code: payload?.code || 'SESSION_REPLACED',
+                message:
+                  payload?.message ||
+                  "Vous avez été déconnecté car votre compte vient d'être ouvert sur un autre appareil ou navigateur.",
+              },
+            })
+          );
+        } catch {}
+      });
+
       socket.on('connect_error', (err) => {
         console.warn('[Socket.io] Erreur connexion:', err.message);
+        if (err?.message === 'SESSION_REPLACED' || err?.message === 'SESSION_REVOKED') {
+          try {
+            window.dispatchEvent(
+              new CustomEvent('sessionExpired', {
+                detail: {
+                  code: err.message,
+                  message:
+                    err.message === 'SESSION_REPLACED'
+                      ? "Vous avez été déconnecté car votre compte vient d'être ouvert sur un autre appareil ou navigateur."
+                      : 'Votre session a été fermée ou révoquée. Veuillez vous reconnecter.',
+                },
+              })
+            );
+          } catch {}
+        }
       });
 
       socketRef.current = socket;
@@ -372,10 +401,58 @@ export function useNotifications(enabled = true, userId?: number | null) {
         console.error('[FCM] Erreur de registration:', error);
       });
 
+      // Notification FCM reçue alors que l'app est au premier plan / en reprise de veille
+      PushNotifications.addListener('pushNotificationReceived', async (notification) => {
+        console.log('[FCM] Notification reçue au premier plan:', notification);
+        let parsedData: { type?: string; entityId?: number | string } = {};
+        try {
+          const raw = notification?.data?.data;
+          parsedData = typeof raw === 'string' ? JSON.parse(raw) : (notification?.data || {});
+        } catch {
+          parsedData = {};
+        }
+
+        if (parsedData.type === 'ALERT') {
+          queryClient.invalidateQueries({ queryKey: ['/api/alerts'] });
+          queryClient.invalidateQueries({ queryKey: ['/api/alerts/received'] });
+          queryClient.invalidateQueries({ queryKey: ['unread-alerts-count'] });
+          queryClient.invalidateQueries({ queryKey: ['unread-notifications-count'] });
+        } else {
+          queryClient.invalidateQueries({ queryKey: ['messages-unread-count'] });
+          queryClient.invalidateQueries({ queryKey: ['messages-unread-count-main'] });
+          queryClient.invalidateQueries({ queryKey: ['messages-unread-count-launcher-badge'] });
+          window.dispatchEvent(new CustomEvent('messaging-refresh-all'));
+        }
+        queryClient.invalidateQueries({ queryKey: ['/api/notifications'] });
+        window.dispatchEvent(new CustomEvent('launcher-badge-refresh'));
+
+        // Si Socket.io était coupé par la veille au moment du réveil, assurer le son + bannière locale
+        if (!socketRef.current?.connected) {
+          void showSystemNotification(
+            notification.title || 'Nouveau message',
+            notification.body || '',
+            parsedData as Record<string, unknown>
+          );
+        }
+      });
+
       // Listener pour les notifications reçues en arrière-plan (quand l'utilisateur clique dessus)
-      PushNotifications.addListener('pushNotificationActionPerformed', (notification) => {
-        console.log('[FCM] Notification cliquée (arrière-plan):', notification);
-        // On pourrait naviguer vers la page correspondante ici
+      PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
+        console.log('[FCM] Notification cliquée (arrière-plan):', action);
+        let parsedData: { type?: string } = {};
+        try {
+          const raw = action?.notification?.data?.data;
+          parsedData = typeof raw === 'string' ? JSON.parse(raw) : (action?.notification?.data || {});
+        } catch {
+          parsedData = {};
+        }
+
+        queryClient.invalidateQueries({ queryKey: ['/api/notifications'] });
+        window.dispatchEvent(new CustomEvent('messaging-refresh-all'));
+        window.dispatchEvent(new CustomEvent('launcher-badge-refresh'));
+
+        const targetRoute = parsedData.type === 'ALERT' ? '/alerts' : '/sms';
+        window.dispatchEvent(new CustomEvent('scodi:navigate', { detail: targetRoute }));
       });
 
       // ═══ ENREGISTREMENT AUTOMATIQUE FCM ═══

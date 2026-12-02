@@ -412,7 +412,7 @@ export default function DemandePermisChasse() {
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50">
       <AgentTopHeader />
-      <div className="flex-1 overflow-y-auto overflow-x-hidden no-scrollbar overscroll-contain pb-24">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain pb-24">
         <div className="container mx-auto py-8 px-4 max-w-3xl">
           <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-2">

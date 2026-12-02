@@ -15,7 +15,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
-import { db } from './db.js';
+import { db, sqlClient } from './db.js';
 import { getSessionMaxAgeMs } from './sessionConfig.js';
 import { eq, and, isNull, or } from 'drizzle-orm';
 import { users as usersTable, agents as agentsTable } from '../shared/schema.js';
@@ -23,15 +23,22 @@ import registerRoutes from './routes/index.js';
 import { storage } from './storage.js';
 import { ensureAttachmentBlobsTable, logAttachmentStorageStatus } from './lib/messageAttachmentStorage.js';
 import { getJwtSecret, getSessionSecret } from './lib/securitySecrets.js';
+import { ensureUsersActiveSessionColumn } from './lib/singleSession.js';
 import {
   isOriginAllowedInProduction,
   resolveAllowedCorsOrigins,
   resolveSessionCookieSameSite,
+  shouldCompressInNode,
 } from './lib/productionConfig.js';
 import { getUploadsDir, migrateLegacyUploadsToCanonical } from './lib/uploadsPath.js';
 import { log } from './utils/logger.js';
 import { ensurePortAvailable } from './utils/portGuard.js';
 import { CustomPGStore } from './utils/sessionStore.js';
+import {
+  bindSocketHandlers,
+  createSocketAuthMiddleware,
+  onlyForSessionHandshake,
+} from './lib/socketAuth.js';
 
 // Configuration des chemins de fichiers pour les modules ES
 const __filename = fileURLToPath(import.meta.url);
@@ -69,7 +76,7 @@ app.disable('x-powered-by');
 // En-têtes de sécurité HTTP niveau audit (HSTS, X-Content-Type-Options, X-Frame-Options, Referrer-Policy...)
 app.use(
   helmet({
-    // L'API sert du JSON et des pièces jointes cross-origin (Cloudflare Pages + Capacitor)
+    // L'API sert du JSON et des pièces jointes (web même origine + Capacitor)
     contentSecurityPolicy: false,
     crossOriginResourcePolicy: { policy: 'cross-origin' },
     crossOriginEmbedderPolicy: false,
@@ -107,17 +114,40 @@ const corsOptions: cors.CorsOptions = {
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'Cache-Control', 'Pragma', 'X-Domain', 'X-Idempotency-Key', 'x-idempotency-key'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'Cache-Control', 'Pragma', 'X-Domain', 'X-Idempotency-Key', 'x-idempotency-key', 'X-API-Key', 'x-api-key', 'X-User-Token', 'x-user-token'],
   exposedHeaders: ['set-cookie', 'Authorization', 'X-Idempotency-Replayed', 'X-API-Version'],
   optionsSuccessStatus: 200, // Pour les navigateurs plus anciens
   maxAge: 600 // Durée de mise en cache des pré-vérifications CORS (en secondes)
 };
 
-// Appliquer CORS
-app.use(cors(corsOptions));
+// Configuration CORS dédiée à la passerelle API partenaires (compatible outils locaux file:// Origin: null et partenaires externes, sans cookies CSRF)
+const isPartnerGatewayPath = (reqPath: string): boolean =>
+  reqPath === '/api/partner/v1' ||
+  reqPath.startsWith('/api/partner/v1/') ||
+  reqPath === '/api/v1/partner/v1' ||
+  reqPath.startsWith('/api/v1/partner/v1/');
 
-// Middleware pour gérer manuellement les requêtes OPTIONS (prévol)
-app.options('*', cors(corsOptions));
+const strictCorsMiddleware = cors(corsOptions);
+const partnerCorsMiddleware = cors({
+  origin: '*',
+  credentials: false,
+  methods: ['GET', 'POST', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key', 'x-api-key', 'X-User-Token', 'x-user-token', 'Accept'],
+  exposedHeaders: ['X-API-Version'],
+  optionsSuccessStatus: 204,
+  maxAge: 600,
+});
+
+const corsSelector = (req: express.Request, res: express.Response, next: express.NextFunction) =>
+  isPartnerGatewayPath(req.path)
+    ? partnerCorsMiddleware(req, res, next)
+    : strictCorsMiddleware(req, res, next);
+
+// Appliquer CORS (passerelle partenaire dédiée vs CORS strict global)
+app.use(corsSelector);
+
+// Gérer les requêtes OPTIONS (prévol) avec la même séparation stricte
+app.options('*', corsSelector);
 
 /* // Middleware pour ajouter les en-têtes CORS manquants (Probablement redondant avec la configuration ci-dessus)
 app.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -139,8 +169,17 @@ app.use((req: express.Request, res: express.Response, next: express.NextFunction
 });
 */
 
-// Middleware de compression GZIP pour réduire la taille des réponses (optimisation prod)
-app.use(compression());
+// Compression GZIP côté Node.js uniquement si non gérée en amont par Nginx (évite la double compression CPU)
+app.use(
+  compression({
+    filter: (req, res) => {
+      if (!shouldCompressInNode(req.headers as Record<string, unknown>)) {
+        return false;
+      }
+      return compression.filter(req, res);
+    },
+  })
+);
 
 // Middleware pour parser le JSON et les données de formulaire
 app.use(express.json({ limit: '10mb' }));
@@ -170,7 +209,9 @@ const sessionConfig: session.SessionOptions = {
   secret: getSessionSecret(),
   resave: false,
   saveUninitialized: false,
-  rolling: true, // Rafraîchir le cookie de session à chaque requête
+  // rolling: false évite un INSERT/UPDATE PostgreSQL sur chaque requête ;
+  // express-session appelle CustomPGStore.touch() (throttlé à 5 min) pour maintenir la session active.
+  rolling: false,
   cookie: {
     httpOnly: isProd, // httpOnly activé en prod
     // En prod, secure=true; si ALLOW_INSECURE_COOKIES=true (tests LAN HTTP), alors secure=false
@@ -188,8 +229,9 @@ const sessionConfig: session.SessionOptions = {
       : new session.MemoryStore()
 };
 
-// Initialiser le middleware de session AVANT les routes
-app.use(session(sessionConfig));
+// Initialiser le middleware de session AVANT les routes (réutilisé pour Socket.io sur handshake cookie)
+const sessionMiddleware = session(sessionConfig);
+app.use(sessionMiddleware);
 
 // ── Route publique de health-check (pour cron-job.org / UptimeRobot / OVH) ──
 // Placée AVANT tout middleware d'authentification pour éviter le 401
@@ -256,9 +298,10 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     // Armes (types, marques, calibres) pour formulaires publics
     if (p.startsWith('/api/weapons')) return true;
 
-    // Domaines publics (accueil / sélection profil)
+    // Domaines publics et contact support public (accueil / vitrine)
     if (p === '/api/domaines/public/active' && r.method === 'GET') return true;
     if (p === '/api/themes/active' && r.method === 'GET') return true;
+    if ((p === '/api/public/support-contact' || p === '/api/v1/public/support-contact') && r.method === 'POST') return true;
 
     // Routes qui ont leur propre middleware d'authentification - les laisser passer
     if (p.startsWith('/api/hunters/')) return true;
@@ -284,6 +327,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     if (p.startsWith('/api/roles-metier')) return true;
     if (p.startsWith('/api/agent-grades')) return true;
     if (p.startsWith('/api/agents')) return true;
+    if (p === '/api/partner/v1' || p.startsWith('/api/partner/v1/')) return true;
 
     return false;
   };
@@ -486,47 +530,22 @@ const startServer = async (): Promise<HttpServer> => {
     // Créer le serveur HTTP
     const server: HttpServer = createServer(app);
 
-    // Initialiser Socket.io
+    // Initialiser Socket.io (pingInterval aligné sur les standards v4 pour limiter la charge keep-alive)
     const io = new Server(server, {
       cors: corsOptions,
-      pingInterval: 10000,
-      pingTimeout: 5000,
+      pingInterval: 25000,
+      pingTimeout: 20000,
     });
 
-    // Stockage des sockets actifs par userId
+    // Hydrater la session Express uniquement sur handshake initial avec cookie connect.sid
+    io.engine.use(onlyForSessionHandshake(sessionMiddleware));
+
+    // Authentification obligatoire au handshake (JWT vérifié ou session Express valide)
+    io.use(createSocketAuthMiddleware());
+
+    // Stockage des sockets actifs par userId (isolation stricte anti-IDOR + plafond par utilisateur)
     const userSockets = new Map<number, string[]>();
-
-    io.on('connection', (socket) => {
-      log(`Nouveau client connecté: ${socket.id}`, 'socket');
-
-      socket.on('authenticate', (userId: number) => {
-        if (!userId) return;
-        const sockets = userSockets.get(userId) || [];
-        if (!sockets.includes(socket.id)) {
-          sockets.push(socket.id);
-          userSockets.set(userId, sockets);
-        }
-        (socket as any).userId = userId;
-        log(`Socket ${socket.id} authentifié pour l'utilisateur ${userId}`, 'socket');
-      });
-
-      socket.on('disconnect', () => {
-        const userId = (socket as any).userId;
-        if (userId) {
-          const sockets = userSockets.get(userId) || [];
-          const index = sockets.indexOf(socket.id);
-          if (index !== -1) {
-            sockets.splice(index, 1);
-            if (sockets.length === 0) {
-              userSockets.delete(userId);
-            } else {
-              userSockets.set(userId, sockets);
-            }
-          }
-        }
-        log(`Client déconnecté: ${socket.id}`, 'socket');
-      });
-    });
+    bindSocketHandlers(io, userSockets);
 
     // Attacher io à l'app pour y accéder dans les contrôleurs
     (app as any).io = io;
@@ -539,6 +558,11 @@ const startServer = async (): Promise<HttpServer> => {
 
     migrateLegacyUploadsToCanonical();
     await ensureAttachmentBlobsTable();
+    await ensureUsersActiveSessionColumn();
+    try {
+      const { loadPersistedSessionPolicy } = await import('./lib/sessionHealth.js');
+      await loadPersistedSessionPolicy();
+    } catch {}
     logAttachmentStorageStatus();
     const uploadsDir = getUploadsDir();
     log(`Dossier uploads (pièces jointes): ${uploadsDir}`, 'static');
@@ -563,13 +587,16 @@ const startServer = async (): Promise<HttpServer> => {
     // Enregistrer les routes API
     registerRoutes(app);
 
+    // Instancier express.static UNE SEULE FOIS au démarrage (évite une recréation par requête)
+    const staticClientDir = process.env.NODE_ENV === 'production'
+      ? path.join(process.cwd(), 'client', 'dist')
+      : path.join(process.cwd(), 'client');
+    const staticClientMiddleware = express.static(staticClientDir);
+
     // Servir les fichiers statiques du client uniquement pour les routes non-API
     app.use((req, res, next) => {
       if (!req.path.startsWith('/api')) {
-        const clientDir = process.env.NODE_ENV === 'production'
-          ? path.join(process.cwd(), 'client', 'dist')
-          : path.join(process.cwd(), 'client');
-        express.static(clientDir)(req, res, next);
+        staticClientMiddleware(req, res, next);
       } else {
         next();
       }
@@ -673,6 +700,36 @@ const startServer = async (): Promise<HttpServer> => {
         } catch (purgeErr) {
           log('⚠️ [idempotency] Échec purge des clés expirées', 'cron');
         }
+        try {
+          const {
+            expireInactiveActiveSessions,
+            purgeStaleInactiveActiveSessions,
+            maybeCaptureAutoCampaignSnapshots,
+          } = await import('./lib/sessionHealth.js');
+          const expiredSessions = await expireInactiveActiveSessions();
+          if (expiredSessions > 0) {
+            log(`🔒 [sessions] ${expiredSessions} session(s) active(s) expirée(s) par inactivité`, 'cron');
+          }
+          const purgedSessions = await purgeStaleInactiveActiveSessions();
+          if (purgedSessions > 0) {
+            log(`🧹 [sessions] ${purgedSessions} session(s) inactive(s) (>30j) purgée(s)`, 'cron');
+          }
+          const autoSummary = await maybeCaptureAutoCampaignSnapshots();
+          if (autoSummary.beforeCampaignIds.length > 0) {
+            log(
+              `📸 [campaign-health] Instantané auto "before" enregistré (campagne(s): ${autoSummary.beforeCampaignIds.join(', ')})`,
+              'cron'
+            );
+          }
+          if (autoSummary.afterCampaignIds.length > 0) {
+            log(
+              `📸 [campaign-health] Instantané auto "after" enregistré (campagne(s): ${autoSummary.afterCampaignIds.join(', ')})`,
+              'cron'
+            );
+          }
+        } catch {
+          log('⚠️ [sessions] Échec maintenance sessions/instantané campagne', 'cron');
+        }
       });
 
       log('⏰ Cron job d\'auto-validation configuré (toutes les 30 minutes)', 'cron');
@@ -690,8 +747,9 @@ const startServer = async (): Promise<HttpServer> => {
         try {
           if (typeof (storage as any).shutdown === 'function') {
             await (storage as any).shutdown();
-            log('✅ Déconnecté de la base de données', 'database');
           }
+          await sqlClient.end({ timeout: 5 });
+          log('✅ Déconnecté de la base de données', 'database');
         } catch (error) {
           log('❌ Erreur lors de la déconnexion de la base de données:', 'database');
           console.error(error);

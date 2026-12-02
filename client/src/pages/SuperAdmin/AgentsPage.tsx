@@ -56,7 +56,12 @@ type AgentRow = {
   grade: string | null;
   genre?: string | null;
   roleMetierId: number | null;
+  roleMetierCode?: string | null;
   roleMetierLabel: string | null;
+  roleMetierIsSupervisor?: boolean | null;
+  roleMetierTerritorialScope?: string | null;
+  roleMetierPilotageDomains?: string[] | null;
+  userDomains?: Array<{ domain: string; domaineNom?: string | null; role?: string | null }>;
   contact: any;
   createdAt: string;
   username: string | null;
@@ -302,6 +307,7 @@ export default function SuperAdminAgentsPage() {
   const [filterDepartement, setFilterDepartement] = useState("all");
   const [filterArrondissement, setFilterArrondissement] = useState("all");
   const [filterCommune, setFilterCommune] = useState("all");
+  const [filterProfile, setFilterProfile] = useState<"all" | "supervisor" | "terrain" | "admin">("all");
   const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
 
   const uniqueRegions = useMemo(() => Array.from(new Set(rows.map(r => r.region).filter(Boolean))).sort(), [rows]);
@@ -320,9 +326,16 @@ export default function SuperAdminAgentsPage() {
     if (filterDepartement !== "all") result = result.filter(r => r.departement === filterDepartement);
     if (filterArrondissement !== "all") result = result.filter(r => r.arrondissement === filterArrondissement);
     if (filterCommune !== "all") result = result.filter(r => r.commune === filterCommune);
+    if (filterProfile === "admin") {
+      result = result.filter(r => String(r?.userRole || "").toLowerCase() === "admin");
+    } else if (filterProfile === "supervisor") {
+      result = result.filter(r => String(r?.userRole || "").toLowerCase() !== "admin" && Boolean(r.roleMetierIsSupervisor));
+    } else if (filterProfile === "terrain") {
+      result = result.filter(r => String(r?.userRole || "").toLowerCase() !== "admin" && !r.roleMetierIsSupervisor);
+    }
     
     return result;
-  }, [rows, searchMatricule, filterRegion, filterDepartement, filterArrondissement, filterCommune]);
+  }, [rows, searchMatricule, filterRegion, filterDepartement, filterArrondissement, filterCommune, filterProfile]);
 
   const adminRows = useMemo(
     () => filteredRows.filter((r: any) => String(r?.userRole || "").toLowerCase() === "admin"),
@@ -346,6 +359,8 @@ export default function SuperAdminAgentsPage() {
   const [roleMetierId, setRoleMetierId] = useState<string>("");
   const [editSystemRole, setEditSystemRole] = useState("agent");
   const [editAdminDomainId, setEditAdminDomainId] = useState("");
+  const [initialEditSystemRole, setInitialEditSystemRole] = useState("agent");
+  const [initialEditAdminDomainId, setInitialEditAdminDomainId] = useState("");
   const [contactTelephone, setContactTelephone] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [enablePasswordChange, setEnablePasswordChange] = useState(false);
@@ -607,6 +622,8 @@ export default function SuperAdminAgentsPage() {
       setNewGenre("");
       setNewRoleMetierId("");
       setNewRoleMetierUnlocked(false);
+      setNewSystemRole("agent");
+      setNewAdminDomainId("");
       setNewContactTelephone("");
       setNewContactEmail("");
       setNewRegion("");
@@ -688,6 +705,8 @@ export default function SuperAdminAgentsPage() {
     }
     setEditSystemRole(defaultSysRole);
     setEditAdminDomainId(row.adminDomainId ? String(row.adminDomainId) : "");
+    setInitialEditSystemRole(defaultSysRole);
+    setInitialEditAdminDomainId(row.adminDomainId ? String(row.adminDomainId) : "");
 
     setEnablePasswordChange(false);
     setNewPassword("");
@@ -1111,6 +1130,15 @@ export default function SuperAdminAgentsPage() {
                     {uniqueArrondissements.map(r => <SelectItem key={r} value={r}>{r}</SelectItem>)}
                   </SelectContent>
                 </Select>
+                <Select value={filterProfile} onValueChange={(v) => setFilterProfile(v as any)}>
+                  <SelectTrigger className="w-full md:w-[165px]"><SelectValue placeholder="Profil" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Tous les profils</SelectItem>
+                    <SelectItem value="supervisor">Superviseurs (KPI)</SelectItem>
+                    <SelectItem value="terrain">Agents Terrain</SelectItem>
+                    <SelectItem value="admin">Administrateurs</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="flex flex-wrap items-center gap-2 justify-start sm:justify-end w-full xl:w-auto mt-2 xl:mt-0">
                 <AlertDialog>
@@ -1227,8 +1255,9 @@ export default function SuperAdminAgentsPage() {
                       <TableHead>Département</TableHead>
                       <TableHead>Commune</TableHead>
                       <TableHead>Arrondissement</TableHead>
+                      <TableHead>Profil / KPI</TableHead>
                       <TableHead>Affectations</TableHead>
-                      <TableHead></TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
                     </TableRow>
                   </TableHeader>
 
@@ -1249,7 +1278,7 @@ export default function SuperAdminAgentsPage() {
                           ) : null}
                         </TableCell>
                         <TableCell>
-                          <User className={`h-4 w-4 ${r.userRole?.toLowerCase() === 'admin' ? 'text-blue-600' : 'text-green-600'}`} />
+                          <User className={`h-4 w-4 ${r.userRole?.toLowerCase() === 'admin' ? 'text-blue-600' : r.roleMetierIsSupervisor ? 'text-violet-600' : 'text-green-600'}`} />
                         </TableCell>
                         <TableCell>{r.matriculeSol}</TableCell>
                         <TableCell>{r.prenom || "-"}</TableCell>
@@ -1264,9 +1293,65 @@ export default function SuperAdminAgentsPage() {
                         <TableCell>{r.arrondissement || "-"}</TableCell>
                         <TableCell>
                           {(() => {
+                            const isAdmin = String(r?.userRole || "").toLowerCase() === "admin";
+                            const isSup = Boolean(r?.roleMetierIsSupervisor);
+                            const pilotage: string[] = Array.isArray(r?.roleMetierPilotageDomains) ? r.roleMetierPilotageDomains : [];
+                            const pilotageLabel = pilotage.includes("ALL")
+                              ? "KPI : Tous domaines"
+                              : pilotage.length > 0
+                                ? `KPI : ${pilotage.join(", ")}`
+                                : null;
+
+                            if (isAdmin) {
+                              return (
+                                <div className="flex flex-col gap-1 items-start">
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-sky-50 text-sky-700 border border-sky-200">
+                                    Admin Domaine
+                                  </span>
+                                  {r.adminDomainName && (
+                                    <span className="text-[10px] text-slate-500">{r.adminDomainName}</span>
+                                  )}
+                                </div>
+                              );
+                            }
+
+                            if (isSup) {
+                              return (
+                                <div className="flex flex-col gap-1 items-start">
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-violet-50 text-violet-700 border border-violet-200">
+                                    Superviseur KPI
+                                  </span>
+                                  {pilotageLabel && (
+                                    <span className="text-[10px] text-violet-600 font-medium">{pilotageLabel}</span>
+                                  )}
+                                </div>
+                              );
+                            }
+
+                            return (
+                              <div className="flex flex-col gap-1 items-start">
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  Terrain
+                                </span>
+                                {pilotageLabel && (
+                                  <span className="text-[10px] text-slate-500" title="Accès consultation KPI">{pilotageLabel}</span>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </TableCell>
+                        <TableCell>
+                          {(() => {
                             const agentAffs = r.idAgent ? affectationsByAgentId.get(Number(r.idAgent)) || [] : [];
                             if (agentAffs.length === 0) {
-                              return <span className="text-xs text-muted-foreground">-</span>;
+                              return (
+                                <span
+                                  className="text-xs text-muted-foreground"
+                                  title={r.roleMetierIsSupervisor ? "Superviseur KPI non encore affecté dans un domaine" : "Aucune affectation domaine"}
+                                >
+                                  -
+                                </span>
+                              );
                             }
                             return (
                               <div className="flex flex-wrap gap-1 max-w-[200px]">
@@ -1292,18 +1377,32 @@ export default function SuperAdminAgentsPage() {
                             <Button size="sm" variant="outline" onClick={() => openEdit(r)}>
                               Modifier
                             </Button>
-                            {String(r?.userRole || "").toLowerCase() === "admin" && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                className="text-sky-500 hover:text-sky-600"
-                                onClick={() => setInfoRow(r)}
-                                title="Information sur le domaine administré"
-                              >
-                                <Info className="h-4 w-4" />
-                              </Button>
-                            )}
+                            {(() => {
+                              const isAdmin = String(r?.userRole || "").toLowerCase() === "admin";
+                              const isSup = Boolean(r?.roleMetierIsSupervisor);
+                              const btnTone = isAdmin
+                                ? "text-sky-600 hover:text-sky-700 hover:bg-sky-50"
+                                : isSup
+                                  ? "text-violet-600 hover:text-violet-700 hover:bg-violet-50 border-violet-200"
+                                  : "text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 border-emerald-200";
+                              const btnTitle = isAdmin
+                                ? "Voir domaine administré & accès"
+                                : isSup
+                                  ? "Superviseur KPI : voir accès KPI & affectations domaine"
+                                  : "Terrain : voir affectations domaine & rôle";
+                              return (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className={btnTone}
+                                  onClick={() => setInfoRow(r)}
+                                  title={btnTitle}
+                                >
+                                  <Info className="h-4 w-4" />
+                                </Button>
+                              );
+                            })()}
                           </div>
                         </TableCell>
                       </TableRow>
@@ -1316,13 +1415,99 @@ export default function SuperAdminAgentsPage() {
         </Card>
 
         <Dialog open={!!infoRow} onOpenChange={(open) => !open && setInfoRow(null)}>
-          <DialogContent className="max-w-md">
+          <DialogContent className="max-w-lg">
             <DialogHeader>
-              <DialogTitle>Information</DialogTitle>
+              <DialogTitle>Profil d'accès & Affectations</DialogTitle>
             </DialogHeader>
-            <div className="text-sm">
-              Cet utilisateur est l'administrateur du domaine "{infoRow?.adminDomainName || "-"}".
-            </div>
+            {infoRow && (() => {
+              const isAdmin = String(infoRow?.userRole || "").toLowerCase() === "admin";
+              const isSup = Boolean(infoRow?.roleMetierIsSupervisor);
+              const pilotage: string[] = Array.isArray(infoRow?.roleMetierPilotageDomains) ? infoRow.roleMetierPilotageDomains : [];
+              const affs = infoRow.idAgent ? (affectationsByAgentId.get(Number(infoRow.idAgent)) || []) : [];
+              const scopeLabel = infoRow.roleMetierTerritorialScope || (infoRow.region === "national" ? "national" : infoRow.departement ? "départemental" : infoRow.region ? "régional" : "-");
+
+              return (
+                <div className="space-y-4 text-sm">
+                  <div className="rounded-lg border bg-slate-50 p-3 space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-900">
+                        {[infoRow.prenom, infoRow.nom].filter(Boolean).join(" ") || infoRow.matriculeSol}
+                      </span>
+                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+                        isAdmin
+                          ? "bg-sky-50 text-sky-700 border-sky-200"
+                          : isSup
+                            ? "bg-violet-50 text-violet-700 border-violet-200"
+                            : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      }`}>
+                        {isAdmin ? "Administrateur de Domaine" : isSup ? "Superviseur (KPI)" : "Agent de Terrain"}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-600">
+                      Matricule : <span className="font-mono">{infoRow.matriculeSol}</span>
+                      {infoRow.roleMetierLabel ? ` · ${infoRow.roleMetierLabel}` : ""}
+                      {scopeLabel !== "-" ? ` · Portée : ${scopeLabel}` : ""}
+                    </div>
+                  </div>
+
+                  {isAdmin && (
+                    <div className="rounded-lg border border-sky-200 bg-sky-50/70 p-3 text-sky-900">
+                      Cet utilisateur est administrateur du domaine <strong>{infoRow.adminDomainName || "-"}</strong>.
+                    </div>
+                  )}
+
+                  {!isAdmin && (
+                    <div className={`rounded-lg border p-3 space-y-1.5 ${isSup ? "border-violet-200 bg-violet-50/60" : "border-slate-200 bg-white"}`}>
+                      <div className="font-semibold text-xs uppercase tracking-wide text-slate-700">
+                        Habilitation Superviseur / Pilotage KPI
+                      </div>
+                      {isSup || pilotage.length > 0 ? (
+                        <>
+                          <div className="text-xs text-slate-800">
+                            Domaines KPI accessibles :{" "}
+                            <strong>
+                              {pilotage.includes("ALL") ? "Tous les domaines" : pilotage.length > 0 ? pilotage.join(", ") : "Aucun"}
+                            </strong>
+                          </div>
+                          {isSup && (
+                            <p className="text-xs text-violet-800">
+                              L'accès Superviseur KPI est distinct d'une affectation opérationnelle : cet agent n'est affecté dans un domaine que lorsqu'un administrateur ou agent du domaine l'y affecte explicitement.
+                            </p>
+                          )}
+                        </>
+                      ) : (
+                        <div className="text-xs text-slate-500">Aucune habilitation Superviseur KPI (profil Terrain).</div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="rounded-lg border border-teal-200 bg-teal-50/40 p-3 space-y-2">
+                    <div className="font-semibold text-xs uppercase tracking-wide text-teal-900">
+                      Affectations opérationnelles (Domaine / Terrain)
+                    </div>
+                    {affs.length === 0 ? (
+                      <div className="text-xs text-slate-600">
+                        Aucune affectation domaine active pour le moment.
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {affs.map((aff: any) => (
+                          <div key={aff.id} className="flex items-center justify-between text-xs bg-white border border-teal-100 rounded px-2.5 py-1.5">
+                            <div>
+                              <span className="font-semibold text-teal-900">{aff.domaineNom || `Domaine #${aff.domaineId}`}</span>
+                              <span className="text-slate-500 ml-2">{aff.niveauHierarchique} · {aff.codeZone}</span>
+                            </div>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${aff.active ? "bg-teal-100 text-teal-800" : "bg-slate-100 text-slate-500"}`}>
+                              {aff.active ? "Actif" : "Inactif"}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
             <DialogFooter>
               <Button variant="outline" onClick={() => setInfoRow(null)}>
                 Fermer
@@ -1757,7 +1942,8 @@ export default function SuperAdminAgentsPage() {
                     !(enablePasswordChange && newPassword.trim().length >= 6) &&
                     !roleMetierUnlocked &&
                     !regionUnlocked &&
-                    !(editRegion && !editing?.region)) ||
+                    !(editRegion && !editing?.region) &&
+                    !(user?.isSuperAdmin && (editSystemRole !== initialEditSystemRole || editAdminDomainId !== initialEditAdminDomainId))) ||
                   (enablePasswordChange && newPassword.trim().length < 6)
                 }
               >

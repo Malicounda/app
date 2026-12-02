@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { agents, domaines, rolesMetier, userDomains, users } from '../../shared/schema.js';
@@ -11,8 +11,10 @@ import {
 } from '../lib/matriculeUtils.js';
 import {
   resolveOfficialAgentGrade,
+  resolveUserActiveDomains,
   syncAgentChangesToAffectations,
 } from '../lib/agentSyncUtils.js';
+import { ensureRolesMetierPilotageColumns } from './rolesMetier.controller.js';
 import { storage } from '../storage.js';
 
 const createAgentSchema = z.object({
@@ -56,6 +58,7 @@ const updateAgentSchema = z.object({
 });
 
 async function getAgentJoinedRow(idAgent: number) {
+  await ensureRolesMetierPilotageColumns().catch(() => {});
   const rows = await db
     .select({
       idAgent: agents.idAgent,
@@ -76,7 +79,11 @@ async function getAgentJoinedRow(idAgent: number) {
       commune: users.commune,
       arrondissement: users.arrondissement,
       userRole: users.role,
+      roleMetierCode: rolesMetier.code,
       roleMetierLabel: rolesMetier.labelFr,
+      roleMetierIsSupervisor: rolesMetier.isSupervisor,
+      roleMetierTerritorialScope: rolesMetier.territorialScope,
+      roleMetierPilotageDomains: rolesMetier.pilotageDomains,
     })
     .from(agents)
     .leftJoin(users, eq(agents.userId as any, users.id as any))
@@ -93,6 +100,64 @@ async function getAgentRowByUserId(userId: number) {
     .where(eq(agents.userId as any, userId as any))
     .limit(1);
   return rows?.[0] as any;
+}
+
+/**
+ * Synchronise l'activation du compte et l'accès domaine lorsqu'un Super-Admin
+ * attribue un rôle d'Administrateur de Domaine ou de Super-Administrateur.
+ */
+async function syncPromotedSystemRoleAndDomain(
+  tx: any,
+  opts: {
+    userId: number;
+    userRole: string;
+    adminDomainId?: number | null;
+  }
+): Promise<void> {
+  if ((opts.userRole === 'admin' && opts.adminDomainId) || opts.userRole === 'super-admin') {
+    const [targetUser] = await tx
+      .select({ isSuspended: users.isSuspended })
+      .from(users)
+      .where(eq(users.id as any, opts.userId as any))
+      .limit(1);
+    if (targetUser && targetUser.isSuspended !== true) {
+      await tx
+        .update(users)
+        .set({ active: true as any, isActive: true as any } as any)
+        .where(eq(users.id as any, opts.userId as any));
+    }
+  }
+
+  if (opts.userRole === 'admin' && opts.adminDomainId) {
+    const existingDomain = await tx
+      .select()
+      .from(userDomains)
+      .where(and(eq(userDomains.userId as any, opts.userId as any), eq(userDomains.domaineId as any, opts.adminDomainId as any)));
+    if (existingDomain.length === 0) {
+      const domainNameRow = await tx
+        .select()
+        .from(domaines)
+        .where(eq(domaines.id as any, opts.adminDomainId as any))
+        .limit(1);
+      await tx.insert(userDomains).values({
+        userId: opts.userId,
+        domain: (domainNameRow?.[0] as any)?.nomDomaine || 'UNKNOWN',
+        domaineId: opts.adminDomainId,
+        role: 'admin',
+        active: true,
+      } as any);
+    } else {
+      await tx
+        .update(userDomains)
+        .set({ role: 'admin' as any, active: true } as any)
+        .where(and(eq(userDomains.userId as any, opts.userId as any), eq(userDomains.domaineId as any, opts.adminDomainId as any)));
+    }
+  } else if (opts.userRole !== 'admin') {
+    await tx
+      .update(userDomains)
+      .set({ role: 'agent' as any } as any)
+      .where(and(eq(userDomains.userId as any, opts.userId as any), eq(userDomains.role as any, 'admin' as any)));
+  }
 }
 
 export async function deleteAgent(req: Request, res: Response) {
@@ -123,6 +188,7 @@ export async function deleteAgent(req: Request, res: Response) {
 
 export async function listAgents(req: Request, res: Response) {
   try {
+    await ensureRolesMetierPilotageColumns().catch(() => {});
     const superAdminIds = await storage.getSuperAdminUserIds();
     const rows = await db
       .select({
@@ -144,7 +210,11 @@ export async function listAgents(req: Request, res: Response) {
         commune: users.commune,
         arrondissement: users.arrondissement,
         userRole: users.role,
+        roleMetierCode: rolesMetier.code,
         roleMetierLabel: rolesMetier.labelFr,
+        roleMetierIsSupervisor: rolesMetier.isSupervisor,
+        roleMetierTerritorialScope: rolesMetier.territorialScope,
+        roleMetierPilotageDomains: rolesMetier.pilotageDomains,
       })
       .from(agents)
       .leftJoin(users, eq(agents.userId as any, users.id as any))
@@ -153,6 +223,36 @@ export async function listAgents(req: Request, res: Response) {
     const filteredRows = Array.isArray(superAdminIds) && superAdminIds.length > 0
       ? rows.filter((r: any) => !superAdminIds.includes(Number(r.userId)))
       : rows;
+
+    const allUserIds = filteredRows
+      .map((r: any) => Number(r.userId))
+      .filter((v: any) => Number.isFinite(v));
+
+    const userDomainsByUserId = new Map<number, Array<{ domain: string; domaineNom?: string | null; role?: string | null }>>();
+    if (allUserIds.length > 0) {
+      const udRows = await db
+        .select({
+          userId: userDomains.userId,
+          domain: userDomains.domain,
+          domaineNom: domaines.nomDomaine,
+          role: userDomains.role,
+        })
+        .from(userDomains)
+        .leftJoin(domaines, eq(userDomains.domaineId as any, domaines.id as any))
+        .where(and(eq(userDomains.active as any, true as any), inArray(userDomains.userId as any, allUserIds as any)));
+
+      for (const ud of udRows as any[]) {
+        const uid = Number(ud?.userId);
+        if (!Number.isFinite(uid)) continue;
+        const list = userDomainsByUserId.get(uid) || [];
+        list.push({
+          domain: String(ud?.domaineNom || ud?.domain || '').trim(),
+          domaineNom: ud?.domaineNom ?? null,
+          role: ud?.role ?? null,
+        });
+        userDomainsByUserId.set(uid, list);
+      }
+    }
 
     const adminUserIds = filteredRows
       .filter((r: any) => String(r?.userRole || '').toLowerCase() === 'admin')
@@ -192,12 +292,17 @@ export async function listAgents(req: Request, res: Response) {
     }
 
     const enrichedRows = filteredRows.map((r: any) => {
+      const uid = Number(r.userId);
       const isAdmin = String(r?.userRole || '').toLowerCase() === 'admin';
-      if (!isAdmin) return r;
-      return {
+      const base = {
         ...r,
-        adminDomainName: adminDomainByUserId.get(Number(r.userId)) || null,
-        adminDomainId: adminDomainIdByUserId.get(Number(r.userId)) || null,
+        userDomains: userDomainsByUserId.get(uid) || [],
+      };
+      if (!isAdmin) return base;
+      return {
+        ...base,
+        adminDomainName: adminDomainByUserId.get(uid) || null,
+        adminDomainId: adminDomainIdByUserId.get(uid) || null,
       };
     });
 
@@ -326,42 +431,22 @@ export async function upsertAgentByUser(req: Request, res: Response) {
       return res.status(400).json({ message: 'Aucune donnée à mettre à jour' });
     }
 
+    const isCallerSuperAdmin = Boolean((req.session as any)?.user?.isSuperAdmin);
     const agentRow = await db.transaction(async (tx) => {
+      if (isCallerSuperAdmin && parsed.userRole !== undefined && parsed.userRole !== null) {
+        await tx.execute(sql`SET LOCAL scodi.allow_superadmin_role_change = 'on'`);
+      }
+
       if (Object.keys(userUpdateData).length > 0) {
         await tx.update(users).set(userUpdateData).where(eq(users.id as any, userId as any));
       }
 
-      if (parsed.userRole !== undefined && parsed.userRole !== null && (req.session as any)?.user?.isSuperAdmin) {
-        if (parsed.userRole === 'admin' && parsed.adminDomainId) {
-          const existingDomain = await tx
-            .select()
-            .from(userDomains)
-            .where(and(eq(userDomains.userId as any, userId as any), eq(userDomains.domaineId as any, parsed.adminDomainId as any)));
-          if (existingDomain.length === 0) {
-            const domainNameRow = await tx
-              .select()
-              .from(domaines)
-              .where(eq(domaines.id as any, parsed.adminDomainId as any))
-              .limit(1);
-            await tx.insert(userDomains).values({
-              userId,
-              domain: (domainNameRow?.[0] as any)?.nomDomaine || 'UNKNOWN',
-              domaineId: parsed.adminDomainId,
-              role: 'admin',
-              active: true,
-            } as any);
-          } else {
-            await tx
-              .update(userDomains)
-              .set({ role: 'admin' as any, active: true } as any)
-              .where(and(eq(userDomains.userId as any, userId as any), eq(userDomains.domaineId as any, parsed.adminDomainId as any)));
-          }
-        } else if (parsed.userRole !== 'admin') {
-          await tx
-            .update(userDomains)
-            .set({ role: 'agent' as any } as any)
-            .where(and(eq(userDomains.userId as any, userId as any), eq(userDomains.role as any, 'admin' as any)));
-        }
+      if (parsed.userRole !== undefined && parsed.userRole !== null && isCallerSuperAdmin) {
+        await syncPromotedSystemRoleAndDomain(tx, {
+          userId,
+          userRole: parsed.userRole,
+          adminDomainId: parsed.adminDomainId ?? null,
+        });
       }
 
       const existing = await tx
@@ -487,6 +572,13 @@ export async function createAgent(req: Request, res: Response) {
 
       let userId: number;
 
+      const isCallerSuperAdmin = Boolean((req.session as any)?.user?.isSuperAdmin);
+      const requestedRole = isCallerSuperAdmin && parsed.userRole ? parsed.userRole : 'agent';
+      const effectiveRole = requestedRole === 'super-admin' ? 'admin' : requestedRole;
+      const shouldPromoteActive =
+        isCallerSuperAdmin &&
+        ((requestedRole === 'admin' && Boolean(parsed.adminDomainId)) || requestedRole === 'super-admin');
+
       if (existingUser) {
         const linkedAgent = await tx
           .select({ idAgent: agents.idAgent })
@@ -502,6 +594,10 @@ export async function createAgent(req: Request, res: Response) {
           );
         }
 
+        if (isCallerSuperAdmin && parsed.userRole) {
+          await tx.execute(sql`SET LOCAL scodi.allow_superadmin_role_change = 'on'`);
+        }
+
         // Compte utilisateur orphelin (suppression agent seule) : réutiliser le compte
         await tx
           .update(users)
@@ -511,32 +607,16 @@ export async function createAgent(req: Request, res: Response) {
             lastName: (parsed.lastName ?? parsed.nom ?? null) as any,
             phone: (parsed.phone ?? null) as any,
             matricule: userMatricule as any,
-            role: 'agent' as any,
+            role: effectiveRole as any,
+            ...(isCallerSuperAdmin && parsed.userRole
+              ? { isSuperAdmin: requestedRole === 'super-admin' }
+              : {}),
             region: (parsed.region ?? null) as any,
             departement: (parsed.departement ?? null) as any,
             commune: (parsed.commune ?? null) as any,
             arrondissement: (parsed.arrondissement ?? null) as any,
           } as any)
           .where(eq(users.id as any, existingUser.id as any));
-
-        if (parsed.userRole && (req.session as any)?.user?.isSuperAdmin) {
-          await tx.update(users).set({ role: parsed.userRole as any } as any).where(eq(users.id as any, existingUser.id as any));
-          if (parsed.userRole === 'admin' && parsed.adminDomainId) {
-             const existingDomain = await tx.select().from(userDomains).where(and(eq(userDomains.userId as any, existingUser.id as any), eq(userDomains.domaineId as any, parsed.adminDomainId as any)));
-             if (existingDomain.length === 0) {
-                 const domainNameRow = await tx.select().from(domaines).where(eq(domaines.id as any, parsed.adminDomainId as any)).limit(1);
-                 await tx.insert(userDomains).values({
-                    userId: existingUser.id,
-                    domain: (domainNameRow?.[0] as any)?.nomDomaine || 'UNKNOWN',
-                    domaineId: parsed.adminDomainId,
-                    role: 'admin',
-                    active: true,
-                 } as any);
-             } else {
-                 await tx.update(userDomains).set({ role: 'admin' as any, active: true } as any).where(and(eq(userDomains.userId as any, existingUser.id as any), eq(userDomains.domaineId as any, parsed.adminDomainId as any)));
-             }
-          }
-        }
 
         userId = existingUser.id;
       } else {
@@ -554,9 +634,10 @@ export async function createAgent(req: Request, res: Response) {
             lastName: (parsed.lastName ?? parsed.nom ?? null) as any,
             phone: (parsed.phone ?? null) as any,
             matricule: userMatricule as any,
-            role: 'agent' as any,
-            isActive: false as any,
-            active: false as any,
+            role: effectiveRole as any,
+            isSuperAdmin: (isCallerSuperAdmin && requestedRole === 'super-admin') as any,
+            isActive: shouldPromoteActive as any,
+            active: shouldPromoteActive as any,
             region: (parsed.region ?? null) as any,
             departement: (parsed.departement ?? null) as any,
             commune: (parsed.commune ?? null) as any,
@@ -568,6 +649,34 @@ export async function createAgent(req: Request, res: Response) {
           throw Object.assign(new Error("Erreur lors de la création de l'utilisateur"), { statusCode: 500 });
         }
         userId = createdUser.id;
+      }
+
+      const callerUserId = Number((req.session as any)?.user?.id || (req as any).user?.id || 0);
+      if (isCallerSuperAdmin && parsed.userRole) {
+        await syncPromotedSystemRoleAndDomain(tx, {
+          userId,
+          userRole: parsed.userRole,
+          adminDomainId: parsed.adminDomainId ?? null,
+        });
+      } else if (!isCallerSuperAdmin && callerUserId > 0) {
+        // Hériter automatiquement du/des domaine(s) actif(s) du compte agent/admin créateur
+        const creatorDomains = await resolveUserActiveDomains(tx, callerUserId);
+        for (const cd of creatorDomains) {
+          const existingUD = await tx
+            .select({ id: userDomains.id })
+            .from(userDomains)
+            .where(and(eq(userDomains.userId as any, userId as any), eq(userDomains.domain as any, cd.domain as any)))
+            .limit(1);
+          if (existingUD.length === 0) {
+            await tx.insert(userDomains).values({
+              userId,
+              domain: cd.domain,
+              domaineId: cd.domaineId ?? null,
+              role: effectiveRole,
+              active: true,
+            } as any);
+          }
+        }
       }
 
       const [createdAgent] = await tx
@@ -709,28 +818,20 @@ export async function updateAgent(req: Request, res: Response) {
 
       if (!agentRow) return null;
 
+      if ((req.session as any)?.user?.isSuperAdmin && parsed.userRole !== undefined && parsed.userRole !== null) {
+        await tx.execute(sql`SET LOCAL scodi.allow_superadmin_role_change = 'on'`);
+      }
+
       if (Object.keys(userUpdateData).length > 0) {
         await tx.update(users).set(userUpdateData).where(eq(users.id as any, agentRow.userId as any));
       }
 
       if (parsed.userRole !== undefined && parsed.userRole !== null && (req.session as any)?.user?.isSuperAdmin) {
-         if (parsed.userRole === 'admin' && parsed.adminDomainId) {
-             const existingDomain = await tx.select().from(userDomains).where(and(eq(userDomains.userId as any, agentRow.userId as any), eq(userDomains.domaineId as any, parsed.adminDomainId as any)));
-             if (existingDomain.length === 0) {
-                 const domainNameRow = await tx.select().from(domaines).where(eq(domaines.id as any, parsed.adminDomainId as any)).limit(1);
-                 await tx.insert(userDomains).values({
-                    userId: agentRow.userId,
-                    domain: (domainNameRow?.[0] as any)?.nomDomaine || 'UNKNOWN',
-                    domaineId: parsed.adminDomainId,
-                    role: 'admin',
-                    active: true,
-                 } as any);
-             } else {
-                 await tx.update(userDomains).set({ role: 'admin' as any, active: true } as any).where(and(eq(userDomains.userId as any, agentRow.userId as any), eq(userDomains.domaineId as any, parsed.adminDomainId as any)));
-             }
-         } else if (parsed.userRole !== 'admin') {
-             await tx.update(userDomains).set({ role: 'agent' as any } as any).where(and(eq(userDomains.userId as any, agentRow.userId as any), eq(userDomains.role as any, 'admin' as any)));
-         }
+         await syncPromotedSystemRoleAndDomain(tx, {
+           userId: Number(agentRow.userId),
+           userRole: parsed.userRole,
+           adminDomainId: parsed.adminDomainId ?? null,
+         });
       }
 
       const [latestUser] = await tx

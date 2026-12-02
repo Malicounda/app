@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { db } from '../db.js';
 import { sql } from 'drizzle-orm';
 import { markDocumentResubmitted } from '../services/hunterDossierVerification.js';
+import { decodeStoredBinary } from '../lib/binaryData.js';
 
 type DocBaseName =
   | 'id_card'
@@ -73,7 +74,7 @@ export const uploadAttachment = async (req: Request, res: Response) => {
     
     const data: any = {};
     if (file) {
-      data[`${base}_data`] = file.buffer ?? undefined;
+      data[`${base}_data`] = file.buffer ? file.buffer.toString('base64') : undefined;
       data[`${base}_mime`] = file.mimetype;
       data[`${base}_name`] = file.originalname || '';
     }
@@ -180,6 +181,11 @@ export const downloadAttachment = async (req: Request, res: Response) => {
       return res.status(404).json({ message: 'Pièce jointe introuvable' });
     }
 
+    const binary = decodeStoredBinary(record[`${base}_data`]);
+    if (!binary || binary.length === 0) {
+      return res.status(404).json({ message: 'Pièce jointe introuvable' });
+    }
+
     const inline = String(req.query.inline ?? '').toLowerCase();
     if (record[`${base}_mime`]) {
       res.setHeader('Content-Type', String(record[`${base}_mime`]));
@@ -187,7 +193,8 @@ export const downloadAttachment = async (req: Request, res: Response) => {
     const safeName = String(record[`${base}_name`] ?? 'document');
     const disposition = (inline === '1' || inline === 'true') ? 'inline' : 'attachment';
     res.setHeader('Content-Disposition', `${disposition}; filename="${safeName}"`);
-    return res.end(record[`${base}_data`] as Buffer);
+    res.setHeader('Content-Length', String(binary.length));
+    return res.end(binary);
   } catch (error) {
     console.error('Error downloading attachment:', error);
     return res.status(500).json({ message: 'Erreur lors du téléchargement de la pièce jointe' });
