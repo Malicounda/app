@@ -19,6 +19,7 @@ import {
     generateSessionRouteMap,
     getSessionRouteMap,
     revokeUserActiveSession,
+    setCachedSessionRouteMap,
 } from '../lib/singleSession.js';
 
 // Schéma de validation pour l'inscription
@@ -959,6 +960,14 @@ export const getMe = async (req: Request, res: Response) => {
             sessionRouteMap = filled;
             if (changed && req.session) {
                 (req.session as any).routeMap = filled;
+            }
+        } else {
+            sessionRouteMap = generateSessionRouteMap();
+            if (req.session) {
+                (req.session as any).routeMap = sessionRouteMap;
+            }
+            if (preservedSid) {
+                setCachedSessionRouteMap(preservedSid, sessionRouteMap);
             }
         }
 

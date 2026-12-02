@@ -51,7 +51,81 @@ function isAgentOrAdmin(user: any): boolean {
   if (!user) return false;
   if (user.isSuperAdmin) return true;
   const role = String(user.role || '').toLowerCase();
-  return ['admin', 'agent', 'sub-agent', 'brigade', 'triage', 'poste-control', 'sous-secteur'].includes(role);
+  return [
+    'admin',
+    'agent',
+    'sub-agent',
+    'brigade',
+    'triage',
+    'poste-control',
+    'sous-secteur',
+    'regional',
+    'adjoint',
+    'chef-secteur',
+    'supervisor',
+  ].includes(role);
+}
+
+/**
+ * Crée et active automatiquement un compte amodiataire directement rattaché au domaine CHASSE.
+ */
+async function createAndActivateChasseAmodiataireAccount(params: {
+  username: string;
+  password: string;
+  name: string;
+  companyName?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  region?: string | null;
+  departement?: string | null;
+  creatorUserId?: number | null;
+}): Promise<number | null> {
+  const cleanUsername = String(params.username || '').trim();
+  const cleanPassword = String(params.password || '');
+  if (cleanUsername.length < 3) {
+    throw new Error("Le nom d'utilisateur doit contenir au moins 3 caractères.");
+  }
+  if (cleanPassword.length < 6) {
+    throw new Error('Le mot de passe doit contenir au moins 6 caractères.');
+  }
+
+  const hashed = await bcrypt.hash(cleanPassword, 10);
+  const userEmail = params.email && String(params.email).trim()
+    ? String(params.email).trim()
+    : `${cleanUsername.toLowerCase()}@amodiataire.scodi.sn`;
+
+  const createdUserRows = asRows(
+    await db.execute(sql`
+      INSERT INTO users (
+        username, password, email, first_name, last_name, phone,
+        region, departement, created_by_user_id, role, is_active, active, is_suspended
+      )
+      VALUES (
+        ${cleanUsername}, ${hashed}, ${userEmail}, ${String(params.name).trim()},
+        ${params.companyName || ''}, ${params.phone || null},
+        ${params.region || null}, ${params.departement || null},
+        ${params.creatorUserId || null}, 'amodiataire', TRUE, TRUE, FALSE
+      )
+      RETURNING id
+    `)
+  );
+  const linkedUserId = createdUserRows[0]?.id ? Number(createdUserRows[0].id) : null;
+  if (linkedUserId) {
+    const domRows = asRows(
+      await db.execute(sql`
+        SELECT id FROM domaines WHERE UPPER(nom_domaine) = 'CHASSE' LIMIT 1
+      `)
+    );
+    const chasseDomaineId = domRows[0]?.id ? Number(domRows[0].id) : 1;
+    await db.execute(sql`
+      INSERT INTO user_domains (user_id, domain, domaine_id, role, active, created_at)
+      SELECT ${linkedUserId}, 'CHASSE', ${chasseDomaineId}, 'amodiataire', TRUE, NOW()
+      WHERE NOT EXISTS (
+        SELECT 1 FROM user_domains WHERE user_id = ${linkedUserId} AND UPPER(domain) = 'CHASSE'
+      )
+    `);
+  }
+  return linkedUserId;
 }
 
 function mapUploadedFiles(files: Express.Multer.File[] | undefined) {
@@ -840,25 +914,31 @@ router.post('/', upload.single('photo'), async (req: Request, res: Response) => 
       return res.status(400).json({ message: 'Le nom de l’amodiataire est requis.' });
     }
 
+    const hasCredentials = Boolean(String(username || '').trim() || String(password || '').trim());
     let linkedUserId: number | null = null;
-    if (String(createAccount) === 'true' && username && password) {
-      const cleanUsername = String(username).trim();
-      const hashed = await bcrypt.hash(String(password), 10);
-      const userEmail = email ? String(email).trim() : `${cleanUsername}@amodiataire.scodi.sn`;
-      const createdUserRows = asRows(
-        await db.execute(sql`
-          INSERT INTO users (username, password, email, first_name, last_name, phone, region, departement, role, is_active)
-          VALUES (${cleanUsername}, ${hashed}, ${userEmail}, ${String(name).trim()}, ${companyName || ''}, ${phone || null}, ${region || null}, ${departement || null}, 'amodiataire', TRUE)
-          RETURNING id
-        `)
-      );
-      linkedUserId = createdUserRows[0]?.id ? Number(createdUserRows[0].id) : null;
-      if (linkedUserId) {
-        await db.execute(sql`
-          INSERT INTO user_domains (user_id, domain, domaine_id, role, active, created_at)
-          SELECT ${linkedUserId}, 'CHASSE', 1, 'amodiataire', TRUE, NOW()
-          WHERE NOT EXISTS (SELECT 1 FROM user_domains WHERE user_id = ${linkedUserId} AND domain = 'CHASSE')
-        `);
+    if (String(createAccount) === 'true' || hasCredentials) {
+      if (!String(username || '').trim() || !String(password || '')) {
+        return res.status(400).json({
+          message: "Veuillez renseigner à la fois le nom d'utilisateur et le mot de passe pour activer le compte.",
+        });
+      }
+      try {
+        linkedUserId = await createAndActivateChasseAmodiataireAccount({
+          username: String(username),
+          password: String(password),
+          name: String(name),
+          companyName: companyName || null,
+          phone: phone || null,
+          email: email || null,
+          region: region || null,
+          departement: departement || null,
+          creatorUserId: user?.id ? Number(user.id) : null,
+        });
+      } catch (accErr: any) {
+        if (String(accErr?.message || '').includes('duplicate key')) {
+          throw accErr;
+        }
+        return res.status(400).json({ message: accErr?.message || 'Données de compte invalides.' });
       }
     }
 
@@ -951,25 +1031,31 @@ router.put('/:id', upload.single('photo'), async (req: Request, res: Response) =
       password,
     } = req.body;
 
+    const hasCredentials = Boolean(String(username || '').trim() || String(password || '').trim());
     let linkedUserId: number | null = existing.user_id ? Number(existing.user_id) : null;
-    if (!linkedUserId && String(createAccount) === 'true' && username && password) {
-      const cleanUsername = String(username).trim();
-      const hashed = await bcrypt.hash(String(password), 10);
-      const userEmail = email ? String(email).trim() : `${cleanUsername}@amodiataire.scodi.sn`;
-      const createdUserRows = asRows(
-        await db.execute(sql`
-          INSERT INTO users (username, password, email, first_name, last_name, phone, region, departement, role, is_active)
-          VALUES (${cleanUsername}, ${hashed}, ${userEmail}, ${String(name || existing.name).trim()}, ${companyName || ''}, ${phone || existing.phone || null}, ${region || existing.region || null}, ${departement || existing.departement || null}, 'amodiataire', TRUE)
-          RETURNING id
-        `)
-      );
-      linkedUserId = createdUserRows[0]?.id ? Number(createdUserRows[0].id) : null;
-      if (linkedUserId) {
-        await db.execute(sql`
-          INSERT INTO user_domains (user_id, domain, domaine_id, role, active, created_at)
-          SELECT ${linkedUserId}, 'CHASSE', 1, 'amodiataire', TRUE, NOW()
-          WHERE NOT EXISTS (SELECT 1 FROM user_domains WHERE user_id = ${linkedUserId} AND domain = 'CHASSE')
-        `);
+    if (!linkedUserId && (String(createAccount) === 'true' || hasCredentials)) {
+      if (!String(username || '').trim() || !String(password || '')) {
+        return res.status(400).json({
+          message: "Veuillez renseigner à la fois le nom d'utilisateur et le mot de passe pour activer le compte.",
+        });
+      }
+      try {
+        linkedUserId = await createAndActivateChasseAmodiataireAccount({
+          username: String(username),
+          password: String(password),
+          name: String(name || existing.name),
+          companyName: companyName || existing.company_name || null,
+          phone: phone || existing.phone || null,
+          email: email || existing.email || null,
+          region: region || existing.region || null,
+          departement: departement || existing.departement || null,
+          creatorUserId: user?.id ? Number(user.id) : null,
+        });
+      } catch (accErr: any) {
+        if (String(accErr?.message || '').includes('duplicate key')) {
+          throw accErr;
+        }
+        return res.status(400).json({ message: accErr?.message || 'Données de compte invalides.' });
       }
     }
 

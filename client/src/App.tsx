@@ -156,44 +156,6 @@ function MyRequestsRedirect() {
   return null;
 }
 
-function OpaqueBlockedView() {
-  const { logout } = useAuth();
-  const [isRedirecting, setIsRedirecting] = useState(false);
-
-  const handleReturnToLogin = async () => {
-    if (isRedirecting) return;
-    setIsRedirecting(true);
-    try {
-      await logout();
-    } catch {
-      window.location.replace(getLoginRoute());
-    }
-  };
-
-  return (
-    <div className="min-h-screen w-full flex items-center justify-center bg-slate-50 p-4">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-lg">
-        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-red-50 text-red-600">
-          <Lock className="h-7 w-7" />
-        </div>
-        <h1 className="text-xl font-bold text-slate-900">Lien expiré ou inaccessible</h1>
-        <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-          Votre session a expiré ou cette adresse n&apos;est plus valide. Veuillez vous reconnecter.
-        </p>
-        <Button
-          type="button"
-          disabled={isRedirecting}
-          onClick={handleReturnToLogin}
-          className="mt-6 w-full bg-emerald-700 hover:bg-emerald-800 text-white"
-        >
-          <ArrowLeft className="mr-2 h-4 w-4" />
-          {isRedirecting ? "Redirection vers la connexion…" : "Retour à la page de connexion"}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 function Router() {
   const [location, setLocation] = useLocation();
   const { user, isLoading } = useAuth();
@@ -289,16 +251,6 @@ function Router() {
       forceLogout={sessionHeartbeat.forceLogout}
     />
   ) : null;
-
-  if (normalizedLocation === OPAQUE_BLOCKED_INTERNAL_PATH) {
-    return (
-      <>
-        {lockOverlay}
-        <PwaUpdatePrompt />
-        <OpaqueBlockedView />
-      </>
-    );
-  }
 
   if (isPublicRoute) {
     return (
@@ -1168,6 +1120,7 @@ function Router() {
             </ProtectedRoute>
           </ChasseRoute>
         </Route>
+        <Route path={OPAQUE_BLOCKED_INTERNAL_PATH} component={NotFound} />
         <Route component={NotFound} />
       </Switch>
     </MainLayout>
