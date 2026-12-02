@@ -103,7 +103,8 @@ function applyInMemory(userId: number | null, routeMap: SessionRouteMap | null):
   try {
     const hasToken = !!localStorage.getItem("token");
     const hasSession = !!localStorage.getItem("scodi_session");
-    if (!hasToken && !hasSession) {
+    const isOpaqueUrl = window.location.pathname.startsWith("/c/");
+    if (!hasToken && !hasSession && !isOpaqueUrl) {
       localStorage.removeItem(ROUTE_MAP_STORAGE_KEY);
       return;
     }

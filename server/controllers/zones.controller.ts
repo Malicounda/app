@@ -38,7 +38,7 @@ export const getZones = async (req: Request, res: Response) => {
 
       const baseLite = sql`
         SELECT
-          id, name, type, status, color,
+          id, name, type, status, color, amodiataire_id,
           responsible_name, responsible_phone, responsible_email, responsible_photo,
           attachments, notes, guides_count, trackers_count,
           region, departement, commune, arrondissement,
@@ -84,6 +84,7 @@ export const getZones = async (req: Request, res: Response) => {
             type: outType,
             status: r.status,
             color,
+            amodiataire_id: r.amodiataire_id ?? null,
             responsible_name: r.responsible_name,
             responsible_phone: r.responsible_phone,
             responsible_email: r.responsible_email,
@@ -116,7 +117,7 @@ export const getZones = async (req: Request, res: Response) => {
     // 1. Récupérer les zones de la table "zones" (CSV, saisie manuelle)
     const baseZones = sql`
       SELECT
-        id, name, type, status, color,
+        id, name, type, status, color, amodiataire_id,
         responsible_name, responsible_phone, responsible_email, responsible_photo,
         attachments, notes, guides_count, trackers_count,
         region, departement, commune, arrondissement,
@@ -188,6 +189,7 @@ export const getZones = async (req: Request, res: Response) => {
           type: outType,
           status: r.status,
           color,
+          amodiataire_id: r.amodiataire_id ?? null,
           responsible_name: r.responsible_name,
           responsible_phone: r.responsible_phone,
           responsible_email: r.responsible_email,
@@ -400,6 +402,7 @@ export const updateZone = async (req: Request, res: Response) => {
         type,
         status,
         color,
+        amodiataire_id,
         responsible_name,
         responsible_phone,
         responsible_email,
@@ -418,6 +421,7 @@ export const updateZone = async (req: Request, res: Response) => {
         type,
         status,
         color,
+        amodiataire_id,
         responsible_name,
         responsible_phone,
         responsible_email,
@@ -439,6 +443,7 @@ export const updateZone = async (req: Request, res: Response) => {
       type,
       status,
       color,
+      amodiataire_id,
       responsible_name,
       responsible_phone,
       responsible_email,
@@ -603,15 +608,45 @@ export const updateZone = async (req: Request, res: Response) => {
       }
     }
 
+    let resolvedAmodiataireId: number | null | undefined = undefined;
+    let linkedRespName = responsible_name;
+    let linkedRespPhone = responsible_phone;
+    let linkedRespEmail = responsible_email;
+    if (amodiataire_id !== undefined) {
+      const rawAmo = String(amodiataire_id ?? '').trim();
+      if (!rawAmo || rawAmo === 'none' || rawAmo === 'null') {
+        resolvedAmodiataireId = null;
+      } else {
+        const parsedAmoId = Number(rawAmo);
+        if (Number.isInteger(parsedAmoId) && parsedAmoId > 0) {
+          resolvedAmodiataireId = parsedAmoId;
+          try {
+            const amoRes: any = await db.execute(sql`
+              SELECT name, phone, email, photo FROM amodiataires WHERE id = ${parsedAmoId} LIMIT 1
+            `);
+            const amoRows: any[] = Array.isArray(amoRes) ? amoRes : (amoRes?.rows || []);
+            const amo = amoRows[0];
+            if (amo) {
+              if (!linkedRespName) linkedRespName = amo.name;
+              if (!linkedRespPhone) linkedRespPhone = amo.phone;
+              if (!linkedRespEmail) linkedRespEmail = amo.email;
+              if (!responsiblePhotoUrl && amo.photo) responsiblePhotoUrl = amo.photo;
+            }
+          } catch {}
+        }
+      }
+    }
+
     const result = await db.execute(sql`
       UPDATE zones SET
         name = ${name},
         type = ${type},
         status = ${status || 'active'},
         color = ${color || '#0ea5e9'},
-        responsible_name = ${responsible_name || null},
-        responsible_phone = ${responsible_phone || null},
-        responsible_email = ${responsible_email || null},
+        amodiataire_id = ${resolvedAmodiataireId === undefined ? sql`amodiataire_id` : resolvedAmodiataireId},
+        responsible_name = ${linkedRespName || null},
+        responsible_phone = ${linkedRespPhone || null},
+        responsible_email = ${linkedRespEmail || null},
         responsible_photo = ${responsiblePhotoUrl || null},
         attachments = ${finalAttachments.length > 0 ? JSON.stringify(finalAttachments) : null},
         notes = ${notes || null},

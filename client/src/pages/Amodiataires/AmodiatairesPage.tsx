@@ -4,6 +4,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -13,6 +20,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { exportMultiSheetXlsx, type ExcelSheetData } from "@/utils/export";
+import { formatSenegalPhone, isValidSenegalPhone } from "@/utils/phone";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Award,
@@ -23,12 +31,15 @@ import {
   Crosshair,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileCheck2,
   FileSpreadsheet,
   HeartHandshake,
   Landmark,
   Loader2,
   MapPin,
+  MoreHorizontal,
   Paperclip,
   Phone,
   Plus,
@@ -37,6 +48,7 @@ import {
   Trees,
   UserPlus,
   Users,
+  X,
   XCircle,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -220,17 +232,31 @@ export default function AmodiatairesPage() {
   const isAgentOrAdmin =
     !isAmodiataireUser &&
     (Boolean((user as any)?.isSuperAdmin) ||
-      ["admin", "agent", "sub-agent", "brigade", "triage", "poste-control", "sous-secteur"].includes(
-        String(user?.role || "").toLowerCase()
-      ));
+      [
+        "admin",
+        "agent",
+        "sub-agent",
+        "brigade",
+        "triage",
+        "poste-control",
+        "sous-secteur",
+        "regional",
+        "adjoint",
+        "chef-secteur",
+        "supervisor",
+      ].includes(String(user?.role || "").toLowerCase()));
 
   const [search, setSearch] = useState("");
   const [regionFilter, setRegionFilter] = useState("toutes");
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [showDetailsModal, setShowDetailsModal] = useState(false);
   const [activeTab, setActiveTab] = useState("profil");
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 10;
 
   // Modales
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showAmoPassword, setShowAmoPassword] = useState(false);
   const [showLicenceModal, setShowLicenceModal] = useState(false);
   const [showAmodiationModal, setShowAmodiationModal] = useState(false);
   const [showPisteurModal, setShowPisteurModal] = useState(false);
@@ -451,6 +477,18 @@ export default function AmodiatairesPage() {
     });
   }, [amodiataires, search, regionFilter]);
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, regionFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredAmodiataires.length / itemsPerPage));
+  const startIndex = (currentPage - 1) * itemsPerPage;
+  const endIndex = Math.min(startIndex + itemsPerPage, filteredAmodiataires.length);
+  const paginatedAmodiataires = useMemo(
+    () => filteredAmodiataires.slice(startIndex, endIndex),
+    [filteredAmodiataires, startIndex, endIndex]
+  );
+
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ["/api/amodiataires"] });
     if (effectiveSelectedId) {
@@ -463,9 +501,27 @@ export default function AmodiatairesPage() {
   // Mutations
   const createAmoMutation = useMutation({
     mutationFn: async () => {
+      if (!amoForm.name.trim()) {
+        throw new Error("Le nom ou la raison sociale de l'amodiataire est requis.");
+      }
+      if (amoForm.phone.trim() && !isValidSenegalPhone(amoForm.phone)) {
+        throw new Error("Le numéro de téléphone doit contenir 9 chiffres (format XX XXX XX XX).");
+      }
+      const wantsAccount =
+        amoForm.createAccount ||
+        Boolean(amoForm.username.trim() || amoForm.password.trim());
+      if (wantsAccount) {
+        if (amoForm.username.trim().length < 3) {
+          throw new Error("Le nom d'utilisateur doit contenir au moins 3 caractères.");
+        }
+        if (amoForm.password.length < 6) {
+          throw new Error("Le mot de passe doit contenir au moins 6 caractères.");
+        }
+      }
       const fd = new FormData();
       Object.entries(amoForm).forEach(([k, v]) => {
         if (k === "zoneIds") fd.append("zoneIds", JSON.stringify(v));
+        else if (k === "createAccount") fd.append("createAccount", String(wantsAccount));
         else fd.append(k, String(v));
       });
       if (amoPhotoFile) fd.append("photo", amoPhotoFile);
@@ -481,8 +537,31 @@ export default function AmodiatairesPage() {
       return res.json();
     },
     onSuccess: (created) => {
-      toast({ title: "Amodiataire créé", description: `${created.name} a été enregistré.` });
+      toast({
+        title: "Amodiataire créé",
+        description: created?.userId
+          ? `${created.name} enregistré et compte Chasse activé automatiquement.`
+          : `${created.name} a été enregistré.`,
+      });
       setShowCreateModal(false);
+      setShowAmoPassword(false);
+      setAmoPhotoFile(null);
+      setAmoForm({
+        name: "",
+        companyName: "",
+        phone: "",
+        email: "",
+        idNumber: "",
+        region: "",
+        departement: "",
+        commune: "",
+        address: "",
+        notes: "",
+        zoneIds: [],
+        createAccount: false,
+        username: "",
+        password: "",
+      });
       setSelectedId(created.id);
       invalidateAll();
     },
@@ -560,6 +639,13 @@ export default function AmodiatairesPage() {
   const addPisteurMutation = useMutation({
     mutationFn: async () => {
       if (!effectiveSelectedId) throw new Error("Aucun amodiataire sélectionné");
+      if (!pisteurForm.zoneId) throw new Error("Veuillez sélectionner une zone amodiée.");
+      if (!pisteurForm.firstName.trim() || !pisteurForm.lastName.trim()) {
+        throw new Error("Le prénom et le nom du pisteur sont requis.");
+      }
+      if (pisteurForm.phone.trim() && !isValidSenegalPhone(pisteurForm.phone)) {
+        throw new Error("Le numéro de téléphone doit contenir 9 chiffres (format XX XXX XX XX).");
+      }
       const res = await fetch(`/api/amodiataires/${effectiveSelectedId}/pisteurs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -826,266 +912,135 @@ export default function AmodiatairesPage() {
   const kpis = dashboard?.kpis;
   const latestConfirmedLicence = dashboard?.licences?.[0] || null;
 
-  return (
-    <ResponsivePage className="p-4 sm:p-6 space-y-5 max-w-7xl mx-auto">
-      {/* En-tête */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2.5">
-            <Award className="h-6 w-6 text-emerald-700" />
-            {isAmodiataireUser ? "Mon Espace Amodiataire" : "Amodiataires & Zones Amodiées"}
-          </h1>
-          <p className="text-sm text-slate-500 mt-0.5">
-            {isAmodiataireUser
-              ? "Consultez votre licence officielle, vos quittances, vos chasseurs accueillis, vos KPI et soumettez vos réalisations."
-              : "Gestion complète des amodiataires, licences, taxes d'amodiation, chasseurs accueillis, KPI et preuves d'actions."}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={handleExportDroitsExploitation} className="gap-1.5">
-            <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
-            Export Droits d&apos;Exploitation
-          </Button>
-          {isAgentOrAdmin && (
-            <Button
-              size="sm"
-              className="bg-emerald-700 hover:bg-emerald-800 gap-1.5"
-              onClick={() => {
-                setAmoForm({
-                  name: "",
-                  companyName: "",
-                  phone: "",
-                  email: "",
-                  idNumber: "",
-                  region: "",
-                  departement: "",
-                  commune: "",
-                  address: "",
-                  notes: "",
-                  zoneIds: [],
-                  createAccount: false,
-                  username: "",
-                  password: "",
-                });
-                setAmoPhotoFile(null);
-                setShowCreateModal(true);
-              }}
-            >
-              <Plus className="h-4 w-4" />
-              Nouvel Amodiataire
-            </Button>
-          )}
-        </div>
-      </div>
+  const openDetailsForAmodiataire = (amoId: number, initialTab: string = "profil") => {
+    setSelectedId(amoId);
+    setActiveTab(initialTab);
+    setShowDetailsModal(true);
+  };
 
-      {/* Sélecteur d'amodiataire (Agents / Admin) */}
-      {!isAmodiataireUser && (
-        <Card className="border-slate-200">
-          <CardContent className="p-4 space-y-3">
-            <div className="flex flex-col sm:flex-row gap-3">
-              <div className="relative flex-1">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                <Input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Rechercher un amodiataire, une zone amodiée, un N° de licence..."
-                  className="pl-9"
-                />
-              </div>
-              <Select value={regionFilter} onValueChange={setRegionFilter}>
-                <SelectTrigger className="w-full sm:w-56">
-                  <SelectValue placeholder="Toutes les régions" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="toutes">Toutes les régions</SelectItem>
-                  {regionsList.map((r) => (
-                    <SelectItem key={r} value={r}>
-                      {r}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {loadingList ? (
-              <div className="py-6 flex items-center justify-center text-slate-500 gap-2">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Chargement des amodiataires...
-              </div>
-            ) : filteredAmodiataires.length === 0 ? (
-              <div className="py-6 text-center text-sm text-slate-500">
-                Aucun amodiataire trouvé. Cliquez sur « Nouvel Amodiataire » ou associez un responsable à une zone amodiée.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 max-h-64 overflow-y-auto subtle-scrollbar pr-1">
-                {filteredAmodiataires.map((amo) => {
-                  const isSel = Number(amo.id) === Number(effectiveSelectedId);
-                  return (
-                    <button
-                      key={amo.id}
-                      type="button"
-                      onClick={() => setSelectedId(amo.id)}
-                      className={`text-left rounded-xl border p-3 transition-all flex items-start gap-3 ${
-                        isSel
-                          ? "border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-500"
-                          : "border-slate-200 bg-white hover:border-emerald-300"
-                      }`}
-                    >
-                      <Avatar className="h-11 w-11 shrink-0 border border-slate-200">
-                        <AvatarImage src={amo.photo || undefined} alt={amo.name} />
-                        <AvatarFallback className="bg-emerald-100 text-emerald-800 font-semibold">
-                          {amo.name.slice(0, 2).toUpperCase()}
-                        </AvatarFallback>
-                      </Avatar>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-sm text-slate-900 truncate">{amo.name}</span>
-                          {amo.pendingValidationsCount > 0 && (
-                            <Badge className="bg-amber-100 text-amber-800 border-amber-200 text-[10px] px-1.5">
-                              {amo.pendingValidationsCount} à valider
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-500 truncate">
-                          {(amo.zones || []).map((z) => z.name).join(", ") || "Aucune zone liée"}
-                        </p>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                          {amo.latestLicence ? (
-                            <Badge variant="outline" className="bg-white text-emerald-700 border-emerald-300">
-                              Lic. {amo.latestLicence.licenceNumber}
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline" className="text-slate-500">
-                              Licence non enregistrée
-                            </Badge>
-                          )}
-                          <span className="text-slate-500">
-                            {amo.totalSuperficieHa.toLocaleString("fr-FR")} Ha
-                          </span>
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Espace détaillé (6 onglets) */}
-      {loadingDashboard && effectiveSelectedId ? (
+  const renderExcelWorkbook = () => {
+    if (loadingDashboard && effectiveSelectedId) {
+      return (
         <div className="py-12 flex items-center justify-center gap-2 text-slate-500">
           <Loader2 className="h-5 w-5 animate-spin text-emerald-700" />
-          Chargement du tableau de bord de l&apos;amodiataire...
+          Chargement du classeur détaillé de l&apos;amodiataire...
         </div>
-      ) : dashboard && selectedAmo ? (
-        <div className="space-y-4">
-          {/* Carte d'identité + N° Licence bien visible */}
-          <Card className="border-emerald-200 bg-gradient-to-r from-emerald-50/80 via-white to-white shadow-sm">
-            <CardContent className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="flex items-center gap-4">
-                <Avatar className="h-16 w-16 border-2 border-emerald-600 shadow-sm shrink-0">
-                  <AvatarImage src={selectedAmo.photo || undefined} alt={selectedAmo.name} />
-                  <AvatarFallback className="bg-emerald-700 text-white text-lg font-bold">
-                    {selectedAmo.name.slice(0, 2).toUpperCase()}
-                  </AvatarFallback>
-                </Avatar>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-xl font-bold text-slate-900">{selectedAmo.name}</h2>
-                    {selectedAmo.companyName && (
-                      <Badge variant="outline" className="bg-white">{selectedAmo.companyName}</Badge>
-                    )}
-                    {selectedAmo.username && (
-                      <Badge className="bg-blue-100 text-blue-800 border-blue-200">
-                        Compte : {selectedAmo.username}
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 mt-1">
-                    {selectedAmo.region && (
-                      <span className="flex items-center gap-1">
-                        <MapPin className="h-3.5 w-3.5 text-emerald-700" />
-                        {selectedAmo.region}
-                        {selectedAmo.departement ? ` • ${selectedAmo.departement}` : ""}
-                      </span>
-                    )}
-                    {selectedAmo.phone && (
-                      <span className="flex items-center gap-1">
-                        <Phone className="h-3.5 w-3.5 text-emerald-700" />
-                        {selectedAmo.phone}
-                      </span>
-                    )}
-                    <span>
-                      {(dashboard.zones || []).length} zone(s) •{" "}
-                      <strong>{(kpis?.totalSuperficieHa || 0).toLocaleString("fr-FR")} Ha</strong>
-                    </span>
-                  </div>
-                </div>
-              </div>
+      );
+    }
+    if (!dashboard || !selectedAmo) return null;
 
-              {/* Encart Licence officielle sur le tableau de bord */}
-              <div className="rounded-xl border border-emerald-300 bg-white p-3.5 shadow-sm min-w-[260px]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-wide text-emerald-800 flex items-center gap-1.5">
-                    <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                    Licence d&apos;exploitation
-                  </span>
-                  {latestConfirmedLicence ? (
-                    <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200">Confirmée</Badge>
-                  ) : (
-                    <Badge variant="outline" className="text-amber-700 border-amber-300">Non délivrée</Badge>
+    const sheetTabs = [
+      { id: "profil", label: "Profil & Zones", icon: Building2 },
+      { id: "droits", label: "Droits & Quittances", icon: FileCheck2 },
+      { id: "equipe", label: "Guides, Pisteurs & Chasseurs", icon: Users },
+      { id: "kpi", label: "KPI Zone & Prélèvements", icon: BarChart3 },
+      { id: "habitat", label: "Habitat de la Faune", icon: Trees },
+      { id: "socio", label: "Investissements Socio-Éco", icon: HeartHandshake },
+    ];
+
+    return (
+      <div className="space-y-4">
+        {/* Bandeau identité + Licence officielle */}
+        <Card className="border-emerald-200 bg-gradient-to-r from-emerald-50/80 via-white to-white shadow-sm">
+          <CardContent className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <Avatar className="h-14 w-14 border-2 border-emerald-600 shadow-sm shrink-0">
+                <AvatarImage src={selectedAmo.photo || undefined} alt={selectedAmo.name} />
+                <AvatarFallback className="bg-emerald-700 text-white text-base font-bold">
+                  {selectedAmo.name.slice(0, 2).toUpperCase()}
+                </AvatarFallback>
+              </Avatar>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg sm:text-xl font-bold text-slate-900">{selectedAmo.name}</h2>
+                  {selectedAmo.companyName && (
+                    <Badge variant="outline" className="bg-white">{selectedAmo.companyName}</Badge>
+                  )}
+                  {selectedAmo.username && (
+                    <Badge className="bg-blue-100 text-blue-800 border-blue-200">
+                      Compte : {selectedAmo.username}
+                    </Badge>
                   )}
                 </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 mt-1">
+                  {selectedAmo.region && (
+                    <span className="flex items-center gap-1">
+                      <MapPin className="h-3.5 w-3.5 text-emerald-700" />
+                      {selectedAmo.region}
+                      {selectedAmo.departement ? ` • ${selectedAmo.departement}` : ""}
+                    </span>
+                  )}
+                  {selectedAmo.phone && (
+                    <span className="flex items-center gap-1">
+                      <Phone className="h-3.5 w-3.5 text-emerald-700" />
+                      {selectedAmo.phone}
+                    </span>
+                  )}
+                  <span>
+                    {(dashboard.zones || []).length} zone(s) •{" "}
+                    <strong>{(kpis?.totalSuperficieHa || 0).toLocaleString("fr-FR")} Ha</strong>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-emerald-300 bg-white p-3 shadow-sm min-w-[250px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800 flex items-center gap-1.5">
+                  <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                  Licence d&apos;exploitation
+                </span>
                 {latestConfirmedLicence ? (
-                  <div className="mt-1.5 space-y-1">
-                    <div className="text-base font-bold text-slate-900">
-                      N° {latestConfirmedLicence.licenceNumber}
-                    </div>
-                    <div className="text-xs text-slate-500">
-                      {latestConfirmedLicence.licenceDate ? `Du ${latestConfirmedLicence.licenceDate}` : ""}
-                      {latestConfirmedLicence.receiptNumber ? ` • Quittance : ${latestConfirmedLicence.receiptNumber}` : ""}
-                    </div>
-                    <AttachmentLinks items={latestConfirmedLicence.attachments} />
-                  </div>
+                  <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200">Confirmée</Badge>
                 ) : (
-                  <p className="text-xs text-slate-500 mt-1">
-                    En attente d&apos;enregistrement par un agent des Eaux et Forêts.
-                  </p>
+                  <Badge variant="outline" className="text-amber-700 border-amber-300">Non délivrée</Badge>
                 )}
               </div>
-            </CardContent>
-          </Card>
+              {latestConfirmedLicence ? (
+                <div className="mt-1 space-y-0.5">
+                  <div className="text-sm font-bold text-slate-900">
+                    N° {latestConfirmedLicence.licenceNumber} • {fmtFcfa(latestConfirmedLicence.amount)}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {latestConfirmedLicence.licenceDate ? `Du ${latestConfirmedLicence.licenceDate}` : ""}
+                    {latestConfirmedLicence.receiptNumber ? ` • Quittance : ${latestConfirmedLicence.receiptNumber}` : ""}
+                  </div>
+                  <AttachmentLinks items={latestConfirmedLicence.attachments} />
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500 mt-1">
+                  En attente d&apos;enregistrement par un agent des Eaux et Forêts.
+                </p>
+              )}
+            </div>
+          </CardContent>
+        </Card>
 
-          {/* Onglets */}
-          <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-            <TabsList className="flex flex-wrap h-auto gap-1 bg-slate-100 p-1 rounded-xl">
-              <TabsTrigger value="profil" className="gap-1.5 text-xs sm:text-sm">
-                <Building2 className="h-4 w-4" />
-                Profil & Zones
-              </TabsTrigger>
-              <TabsTrigger value="droits" className="gap-1.5 text-xs sm:text-sm">
-                <FileCheck2 className="h-4 w-4" />
-                Droits & Quittances
-              </TabsTrigger>
-              <TabsTrigger value="equipe" className="gap-1.5 text-xs sm:text-sm">
-                <Users className="h-4 w-4" />
-                Guides, Pisteurs & Chasseurs
-              </TabsTrigger>
-              <TabsTrigger value="kpi" className="gap-1.5 text-xs sm:text-sm">
-                <BarChart3 className="h-4 w-4" />
-                KPI Zone & Prélèvements
-              </TabsTrigger>
-              <TabsTrigger value="habitat" className="gap-1.5 text-xs sm:text-sm">
-                <Trees className="h-4 w-4" />
-                Habitat de la Faune
-              </TabsTrigger>
-              <TabsTrigger value="socio" className="gap-1.5 text-xs sm:text-sm">
-                <HeartHandshake className="h-4 w-4" />
-                Investissements Socio-Éco
-              </TabsTrigger>
-            </TabsList>
+        {/* Classeur multi-feuilles inspiré d'Excel */}
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+          <div className="rounded-t-lg border border-b-0 border-slate-300 bg-slate-100 px-2 pt-2 flex items-end gap-1 overflow-x-auto subtle-scrollbar">
+            {sheetTabs.map((sheet) => {
+              const Icon = sheet.icon;
+              const isActive = activeTab === sheet.id;
+              return (
+                <button
+                  key={sheet.id}
+                  type="button"
+                  onClick={() => setActiveTab(sheet.id)}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap px-3.5 py-2 text-xs rounded-t-md border transition-colors ${
+                    isActive
+                      ? "bg-white text-emerald-800 font-semibold border-slate-300 border-b-white border-t-2 border-t-emerald-700 -mb-px z-10 shadow-sm"
+                      : "bg-slate-200/70 text-slate-600 font-medium border-transparent border-b-slate-300 hover:bg-white/70 hover:text-slate-900"
+                  }`}
+                >
+                  <Icon className={`h-3.5 w-3.5 ${isActive ? "text-emerald-700" : "text-slate-500"}`} />
+                  {sheet.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="rounded-b-lg border border-slate-300 bg-white p-4 shadow-sm space-y-4">
 
             {/* 1. PROFIL & ZONES */}
             <TabsContent value="profil" className="space-y-4">
@@ -1772,164 +1727,586 @@ export default function AmodiatairesPage() {
                 </CardContent>
               </Card>
             </TabsContent>
-          </Tabs>
-        </div>
-      ) : null}
+          </div>
+        </Tabs>
+      </div>
+    );
+  };
 
-      {/* MODALE CRÉATION AMODIATAIRE */}
-      <Dialog open={showCreateModal} onOpenChange={setShowCreateModal}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Nouvel Amodiataire</DialogTitle>
-            <DialogDescription>
-              Créez la fiche de l&apos;amodiataire, associez-lui une ou plusieurs zones amodiées et optionnellement son compte de connexion.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-2">
-            <div>
-              <Label>Nom / Raison sociale *</Label>
-              <Input value={amoForm.name} onChange={(e) => setAmoForm({ ...amoForm, name: e.target.value })} placeholder="Ex: RENE BANCAL ou GIE KOLERE" />
-            </div>
-            <div>
-              <Label>Société / GIE (optionnel)</Label>
-              <Input value={amoForm.companyName} onChange={(e) => setAmoForm({ ...amoForm, companyName: e.target.value })} />
-            </div>
-            <div>
-              <Label>Téléphone</Label>
-              <Input value={amoForm.phone} onChange={(e) => setAmoForm({ ...amoForm, phone: e.target.value })} />
-            </div>
-            <div>
-              <Label>Email</Label>
-              <Input value={amoForm.email} onChange={(e) => setAmoForm({ ...amoForm, email: e.target.value })} />
-            </div>
-            <div>
-              <Label>Région</Label>
-              <Select
-                value={amoForm.region || undefined}
-                onValueChange={(val) => setAmoForm({ ...amoForm, region: val, departement: "", zoneIds: [] })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Sélectionner une région" />
-                </SelectTrigger>
-                <SelectContent>
-                  {dbRegions.map((r) => (
-                    <SelectItem key={r.id ?? r.nom} value={r.nom}>
-                      {r.nom}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label>Département</Label>
-              <Select
-                value={amoForm.departement || undefined}
-                onValueChange={(val) => setAmoForm({ ...amoForm, departement: val, zoneIds: [] })}
-                disabled={!amoForm.region && filteredDbDepartements.length === 0}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder={amoForm.region ? "Sélectionner un département" : "Choisir d'abord une région"} />
-                </SelectTrigger>
-                <SelectContent>
-                  {filteredDbDepartements.map((d) => (
-                    <SelectItem key={d.id ?? d.nom} value={d.nom}>
-                      {d.nom}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="sm:col-span-2">
-              <Label>Photo de l&apos;amodiataire</Label>
-              <Input type="file" accept="image/*" onChange={(e) => setAmoPhotoFile(e.target.files?.[0] || null)} />
-            </div>
-            <div className="sm:col-span-2 space-y-2">
-              <Label>Zones amodiées gérées ({selectedZoneObjects.length} sélectionnée(s))</Label>
-              <Select
-                value=""
-                onValueChange={(val) => {
-                  const id = Number(val);
-                  if (!Number.isFinite(id) || amoForm.zoneIds.includes(id)) return;
-                  setAmoForm((prev) => ({ ...prev, zoneIds: [...prev.zoneIds, id] }));
+  return (
+    <main className="page-frame-container bg-white">
+      <div className="page-frame-inner container mx-auto px-4 py-2 space-y-5">
+        {/* En-tête aligné sur Gestion des Chasseurs */}
+        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 flex items-center gap-2.5">
+              <Award className="h-6 w-6 text-emerald-700" />
+              {isAmodiataireUser ? "Mon Espace Amodiataire" : "Gestion des Amodiataires"}
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+              {isAmodiataireUser
+                ? "Consultez votre licence officielle, vos quittances, vos chasseurs accueillis, vos KPI et soumettez vos réalisations."
+                : "Suivi des amodiataires, licences d'exploitation, taxes d'amodiation et cahier détaillé des zones amodiées."}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={handleExportDroitsExploitation} className="gap-1.5">
+              <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
+              Export Droits d&apos;Exploitation
+            </Button>
+            {isAgentOrAdmin && (
+              <Button
+                size="sm"
+                className="bg-emerald-700 hover:bg-emerald-800 gap-1.5"
+                onClick={() => {
+                  setAmoForm({
+                    name: "",
+                    companyName: "",
+                    phone: "",
+                    email: "",
+                    idNumber: "",
+                    region: "",
+                    departement: "",
+                    commune: "",
+                    address: "",
+                    notes: "",
+                    zoneIds: [],
+                    createAccount: false,
+                    username: "",
+                    password: "",
+                  });
+                  setAmoPhotoFile(null);
+                  setShowCreateModal(true);
                 }}
-                disabled={filteredZoneOptions.length === 0}
               >
-                <SelectTrigger>
-                  <SelectValue
-                    placeholder={
-                      filteredZoneOptions.length === 0
-                        ? amoForm.region
-                          ? "Aucune zone amodiée disponible pour cette région / département"
-                          : "Aucune zone amodiée disponible"
-                        : "Choisir une zone amodiée à associer..."
-                    }
-                  />
+                <Plus className="h-4 w-4" />
+                Nouvel Amodiataire
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Vue Agent / Admin : Tableau structuré style Gestion des Chasseurs */}
+        {!isAmodiataireUser ? (
+          <>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800">
+                {regionFilter === "toutes" ? "Portée : Nationale" : `Région : ${regionFilter}`}
+              </span>
+              <span className="text-xs text-gray-600">
+                • Résultats : {filteredAmodiataires.length} amodiataire{filteredAmodiataires.length > 1 ? "s" : ""}
+              </span>
+            </div>
+
+            {/* Barre de recherche et filtres */}
+            <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 bg-gray-50 p-3 rounded-lg shadow-sm">
+              <div className="relative w-full sm:max-w-md">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 h-4 w-4" />
+                <Input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Rechercher (nom, société, zone, N° licence)..."
+                  className="pl-9 pr-9 bg-white h-9 text-sm border-gray-300"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+              <Select value={regionFilter} onValueChange={setRegionFilter}>
+                <SelectTrigger className="w-full sm:w-56 bg-white h-9 text-sm">
+                  <SelectValue placeholder="Toutes les régions" />
                 </SelectTrigger>
                 <SelectContent>
-                  {filteredZoneOptions.map((z) => (
-                    <SelectItem key={z.id} value={String(z.id)}>
-                      {z.name} ({z.region || "—"}
-                      {z.departement ? ` • ${z.departement}` : ""} •{" "}
-                      {Math.round(Number(z.superficieHa) || 0).toLocaleString("fr-FR")} Ha)
+                  <SelectItem value="toutes">Toutes les régions</SelectItem>
+                  {regionsList.map((r) => (
+                    <SelectItem key={r} value={r}>
+                      {r}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+            </div>
 
-              {selectedZoneObjects.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {selectedZoneObjects.map((z) => (
-                    <Badge
-                      key={z.id}
-                      variant="secondary"
-                      className="bg-emerald-50 text-emerald-800 border border-emerald-200 gap-1.5 pr-1.5 py-1"
-                    >
-                      <span>
-                        {z.name} ({Math.round(Number(z.superficieHa) || 0).toLocaleString("fr-FR")} Ha)
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setAmoForm((prev) => ({
-                            ...prev,
-                            zoneIds: prev.zoneIds.filter((id) => id !== z.id),
-                          }))
-                        }
-                        className="rounded-full hover:bg-emerald-200/70 p-0.5 text-emerald-900"
-                        title="Retirer cette zone (elle redeviendra disponible dans la liste)"
+            {/* Tableau principal des amodiataires */}
+            <div className="bg-white rounded-lg border border-gray-200 shadow-sm">
+              {loadingList ? (
+                <div className="p-8 flex items-center justify-center gap-2 text-slate-500">
+                  <Loader2 className="h-4 w-4 animate-spin text-emerald-700" />
+                  Chargement des amodiataires...
+                </div>
+              ) : filteredAmodiataires.length === 0 ? (
+                <div className="p-8 text-center text-sm text-gray-500">
+                  Aucun amodiataire trouvé. Cliquez sur « Nouvel Amodiataire » pour créer une fiche.
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-lg">
+                  <table className="w-full">
+                    <thead>
+                      <tr className="border-b border-gray-200 bg-gray-50/70">
+                        <th className="p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Amodiataire</th>
+                        <th className="p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Numéro de licence</th>
+                        <th className="p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Prix de la licence</th>
+                        <th className="p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Taxes d&apos;amodiation</th>
+                        <th className="hidden md:table-cell p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Zones &amp; Ressources</th>
+                        <th className="hidden sm:table-cell p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Statut / Compte</th>
+                        <th className="p-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="bg-white divide-y divide-gray-200">
+                      {paginatedAmodiataires.map((amo) => {
+                        const lic = amo.latestLicence;
+                        return (
+                          <tr key={amo.id} className="hover:bg-gray-50/80 transition-colors">
+                            <td className="p-3 text-sm text-gray-800">
+                              <div className="flex items-center gap-2.5">
+                                <Avatar className="h-8 w-8 shrink-0 border border-emerald-200">
+                                  <AvatarImage src={amo.photo || undefined} alt={amo.name} />
+                                  <AvatarFallback className="bg-emerald-100 text-emerald-800 text-xs font-bold">
+                                    {amo.name.slice(0, 2).toUpperCase()}
+                                  </AvatarFallback>
+                                </Avatar>
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-slate-900 truncate">{amo.name}</div>
+                                  <div className="text-xs text-slate-500 truncate">
+                                    {amo.companyName ? `${amo.companyName} • ` : ""}
+                                    {amo.region || "Région non définie"}
+                                    {amo.phone ? ` • ${amo.phone}` : ""}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+
+                            <td className="p-3 text-sm">
+                              {lic ? (
+                                <div>
+                                  <Badge className="bg-emerald-50 text-emerald-800 border-emerald-200 font-mono text-xs">
+                                    {lic.licenceNumber}
+                                  </Badge>
+                                  <div className="text-[11px] text-slate-500 mt-0.5">
+                                    {lic.licenceDate || "Confirmée"}
+                                  </div>
+                                </div>
+                              ) : (
+                                <Badge variant="outline" className="text-amber-700 border-amber-300 text-xs">
+                                  Non délivrée
+                                </Badge>
+                              )}
+                            </td>
+
+                            <td className="p-3 text-sm">
+                              {lic ? (
+                                <div>
+                                  <div className="font-mono font-semibold text-slate-900 text-xs">
+                                    {fmtFcfa(lic.amount)}
+                                  </div>
+                                  {lic.receiptNumber && (
+                                    <div className="text-[11px] text-slate-500">Quit. {lic.receiptNumber}</div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-xs text-slate-400">—</span>
+                              )}
+                            </td>
+
+                            <td className="p-3 text-sm">
+                              <div className="font-mono font-semibold text-slate-900 text-xs">
+                                {fmtFcfa(amo.totalAmodiationPaid)}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {amo.amodiationPaymentsCount} paiement{amo.amodiationPaymentsCount > 1 ? "s" : ""}
+                              </div>
+                            </td>
+
+                            <td className="hidden md:table-cell p-3 text-xs text-slate-600">
+                              <div className="font-medium text-slate-800 truncate max-w-[220px]">
+                                {(amo.zones || []).map((z) => z.name).join(", ") || "Aucune zone liée"}
+                              </div>
+                              <div className="text-[11px] text-slate-500 mt-0.5">
+                                {amo.totalSuperficieHa.toLocaleString("fr-FR")} Ha • {amo.guidesCount} guide(s) • {amo.pisteursCount} pisteur(s)
+                              </div>
+                            </td>
+
+                            <td className="hidden sm:table-cell p-3 text-xs">
+                              <div className="flex flex-col items-start gap-1">
+                                <Badge className="bg-green-100 text-green-800 border-green-200 text-[11px]">
+                                  Actif
+                                </Badge>
+                                {amo.username && (
+                                  <span className="text-[11px] text-blue-700 font-medium">
+                                    @{amo.username}
+                                  </span>
+                                )}
+                                {amo.pendingValidationsCount > 0 && (
+                                  <Badge className="bg-amber-100 text-amber-800 border-amber-200 text-[10px]">
+                                    {amo.pendingValidationsCount} à valider
+                                  </Badge>
+                                )}
+                              </div>
+                            </td>
+
+                            <td className="p-3 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-8 px-2.5 text-xs gap-1.5 border-emerald-300 text-emerald-800 hover:bg-emerald-50"
+                                  onClick={() => openDetailsForAmodiataire(amo.id, "profil")}
+                                >
+                                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                                  Détails
+                                </Button>
+                                {isAgentOrAdmin && (
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                      <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
+                                        <MoreHorizontal className="h-4 w-4" />
+                                      </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end">
+                                      <DropdownMenuItem onClick={() => openDetailsForAmodiataire(amo.id, "droits")}>
+                                        Voir droits &amp; quittances
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        onClick={() => {
+                                          setSelectedId(amo.id);
+                                          setShowLicenceModal(true);
+                                        }}
+                                      >
+                                        Enregistrer une licence
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        onClick={() => {
+                                          setSelectedId(amo.id);
+                                          setShowAmodiationModal(true);
+                                        }}
+                                      >
+                                        Enregistrer une taxe d&apos;amodiation
+                                      </DropdownMenuItem>
+                                      <DropdownMenuSeparator />
+                                      <DropdownMenuItem
+                                        onClick={() => {
+                                          setSelectedId(amo.id);
+                                          setShowPisteurModal(true);
+                                        }}
+                                      >
+                                        Ajouter un pisteur
+                                      </DropdownMenuItem>
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+
+                  {/* Pagination collée en bas style Gestion des Chasseurs */}
+                  <div className="p-3 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 text-sm bg-gray-50 border-t border-gray-200">
+                    <div className="text-muted-foreground text-xs sm:text-sm">
+                      Affichage de {startIndex + 1} à {endIndex} sur {filteredAmodiataires.length} amodiataire{filteredAmodiataires.length > 1 ? "s" : ""}
+                    </div>
+                    <div className="flex gap-2 sm:ml-auto">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
+                        disabled={currentPage === 1}
                       >
-                        <XCircle className="h-3.5 w-3.5" />
-                      </button>
-                    </Badge>
-                  ))}
+                        Précédent
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setCurrentPage(currentPage + 1)}
+                        disabled={currentPage >= totalPages}
+                      >
+                        Suivant
+                      </Button>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
+          </>
+        ) : (
+          renderExcelWorkbook()
+        )}
 
-            <div className="sm:col-span-2 border-t pt-3">
-              <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
+        {/* MODALE DÉTAILS LICENCE & ZONE STYLE EXCEL */}
+        <Dialog open={showDetailsModal} onOpenChange={setShowDetailsModal}>
+          <DialogContent className="w-[96vw] max-w-6xl max-h-[90vh] overflow-hidden flex flex-col p-0 rounded-xl">
+            <div className="h-1.5 w-full bg-gradient-to-r from-[#0b3d2e] via-emerald-600 to-emerald-500 shrink-0" />
+            <DialogHeader className="px-5 pt-4 pb-3 border-b border-slate-200 shrink-0">
+              <div>
+                <DialogTitle className="text-lg font-bold flex items-center gap-2 text-slate-900">
+                  <FileSpreadsheet className="h-5 w-5 text-emerald-700" />
+                  Détails complets — {selectedAmo?.name || "Amodiataire"}
+                </DialogTitle>
+                <DialogDescription className="text-xs text-slate-500 mt-0.5">
+                  Naviguez entre les feuilles pour consulter l&apos;ensemble des données de la licence et de la zone.
+                </DialogDescription>
+              </div>
+            </DialogHeader>
+            <div className="flex-1 overflow-y-auto p-5 bg-slate-50/50">
+              {renderExcelWorkbook()}
+            </div>
+            <DialogFooter className="px-5 py-3 border-t border-slate-200 bg-white shrink-0">
+              <Button variant="outline" size="sm" onClick={() => setShowDetailsModal(false)}>
+                Fermer
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+      {/* MODALE CRÉATION AMODIATAIRE */}
+      <Dialog
+        open={showCreateModal}
+        onOpenChange={(open) => {
+          setShowCreateModal(open);
+          if (!open) setShowAmoPassword(false);
+        }}
+      >
+        <DialogContent className="w-[95vw] max-w-[520px] max-h-[88vh] overflow-y-auto p-5 rounded-xl">
+          <DialogHeader className="pb-1">
+            <DialogTitle className="text-lg">Nouvel Amodiataire</DialogTitle>
+            <DialogDescription className="text-xs">
+              Fiche amodiataire (Domaine Chasse), zones associées et activation automatique du compte.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3.5 py-1">
+            {/* Section 1 : Identité & Contact */}
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                Identité &amp; Contact
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <Label className="text-xs">Nom / Raison sociale *</Label>
+                  <Input
+                    value={amoForm.name}
+                    onChange={(e) => setAmoForm({ ...amoForm, name: e.target.value })}
+                    placeholder="Ex: RENE BANCAL ou GIE KOLERE"
+                    className="mt-1 h-9 text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">Société / GIE (optionnel)</Label>
+                  <Input
+                    value={amoForm.companyName}
+                    onChange={(e) => setAmoForm({ ...amoForm, companyName: e.target.value })}
+                    placeholder="Ex: GIE / Société"
+                    className="mt-1 h-9 text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">Téléphone (9 chiffres)</Label>
+                  <Input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={12}
+                    value={amoForm.phone}
+                    onChange={(e) => setAmoForm({ ...amoForm, phone: formatSenegalPhone(e.target.value) })}
+                    placeholder="XX XXX XX XX"
+                    className="mt-1 h-9 text-sm bg-white"
+                  />
+                  {amoForm.phone.trim() !== "" && !isValidSenegalPhone(amoForm.phone) && (
+                    <p className="text-[11px] text-amber-700 mt-0.5">Format attendu : XX XXX XX XX (9 chiffres)</p>
+                  )}
+                </div>
+                <div>
+                  <Label className="text-xs">Email</Label>
+                  <Input
+                    type="email"
+                    value={amoForm.email}
+                    onChange={(e) => setAmoForm({ ...amoForm, email: e.target.value })}
+                    placeholder="nom@domaine.com"
+                    className="mt-1 h-9 text-sm bg-white"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <Label className="text-xs">Photo de l&apos;amodiataire</Label>
+                  <Input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => setAmoPhotoFile(e.target.files?.[0] || null)}
+                    className="mt-1 h-9 text-xs bg-white"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Section 2 : Localisation & Zones */}
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                Localisation &amp; Zones amodiées
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <Label className="text-xs">Région</Label>
+                  <Select
+                    value={amoForm.region || undefined}
+                    onValueChange={(val) => setAmoForm({ ...amoForm, region: val, departement: "", zoneIds: [] })}
+                  >
+                    <SelectTrigger className="mt-1 h-9 text-sm bg-white">
+                      <SelectValue placeholder="Sélectionner une région" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {dbRegions.map((r) => (
+                        <SelectItem key={r.id ?? r.nom} value={r.nom}>
+                          {r.nom}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label className="text-xs">Département</Label>
+                  <Select
+                    value={amoForm.departement || undefined}
+                    onValueChange={(val) => setAmoForm({ ...amoForm, departement: val, zoneIds: [] })}
+                    disabled={!amoForm.region && filteredDbDepartements.length === 0}
+                  >
+                    <SelectTrigger className="mt-1 h-9 text-sm bg-white">
+                      <SelectValue placeholder={amoForm.region ? "Sélectionner un département" : "Choisir d'abord une région"} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {filteredDbDepartements.map((d) => (
+                        <SelectItem key={d.id ?? d.nom} value={d.nom}>
+                          {d.nom}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs">Zones amodiées gérées ({selectedZoneObjects.length} sélectionnée(s))</Label>
+                <Select
+                  value=""
+                  onValueChange={(val) => {
+                    const id = Number(val);
+                    if (!Number.isFinite(id) || amoForm.zoneIds.includes(id)) return;
+                    setAmoForm((prev) => ({ ...prev, zoneIds: [...prev.zoneIds, id] }));
+                  }}
+                  disabled={filteredZoneOptions.length === 0}
+                >
+                  <SelectTrigger className="h-9 text-sm bg-white">
+                    <SelectValue
+                      placeholder={
+                        filteredZoneOptions.length === 0
+                          ? amoForm.region
+                            ? "Aucune zone amodiée disponible pour cette région / département"
+                            : "Aucune zone amodiée disponible"
+                          : "Choisir une zone amodiée à associer..."
+                      }
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {filteredZoneOptions.map((z) => (
+                      <SelectItem key={z.id} value={String(z.id)}>
+                        {z.name} ({z.region || "—"}
+                        {z.departement ? ` • ${z.departement}` : ""} •{" "}
+                        {Math.round(Number(z.superficieHa) || 0).toLocaleString("fr-FR")} Ha)
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                {selectedZoneObjects.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {selectedZoneObjects.map((z) => (
+                      <Badge
+                        key={z.id}
+                        variant="secondary"
+                        className="bg-emerald-50 text-emerald-800 border border-emerald-200 gap-1.5 pr-1.5 py-0.5 text-xs"
+                      >
+                        <span>
+                          {z.name} ({Math.round(Number(z.superficieHa) || 0).toLocaleString("fr-FR")} Ha)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAmoForm((prev) => ({
+                              ...prev,
+                              zoneIds: prev.zoneIds.filter((id) => id !== z.id),
+                            }))
+                          }
+                          className="rounded-full hover:bg-emerald-200/70 p-0.5 text-emerald-900"
+                          title="Retirer cette zone (elle redeviendra disponible dans la liste)"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                        </button>
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Section 3 : Compte d'accès Chasse */}
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
+              <label className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-emerald-950 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={amoForm.createAccount}
                   onChange={(e) => setAmoForm({ ...amoForm, createAccount: e.target.checked })}
+                  className="rounded border-emerald-400 text-emerald-700"
                 />
-                Créer un compte de connexion dédié pour cet amodiataire
+                Activer un compte de connexion (Domaine Chasse)
               </label>
+              <p className="text-[11px] text-emerald-800/90">
+                Lié directement au domaine Chasse : activé automatiquement dès qu&apos;un nom d&apos;utilisateur et un mot de passe sont saisis.
+              </p>
               {amoForm.createAccount && (
-                <div className="grid grid-cols-2 gap-3 mt-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
                   <div>
-                    <Label>Nom d&apos;utilisateur *</Label>
-                    <Input value={amoForm.username} onChange={(e) => setAmoForm({ ...amoForm, username: e.target.value })} />
+                    <Label className="text-xs">Nom d&apos;utilisateur *</Label>
+                    <Input
+                      value={amoForm.username}
+                      onChange={(e) => setAmoForm({ ...amoForm, username: e.target.value })}
+                      placeholder="Min. 3 caractères"
+                      autoComplete="off"
+                      className="mt-1 h-9 text-sm bg-white"
+                    />
                   </div>
                   <div>
-                    <Label>Mot de passe *</Label>
-                    <Input type="password" value={amoForm.password} onChange={(e) => setAmoForm({ ...amoForm, password: e.target.value })} />
+                    <Label className="text-xs">Mot de passe *</Label>
+                    <div className="relative mt-1">
+                      <Input
+                        type={showAmoPassword ? "text" : "password"}
+                        value={amoForm.password}
+                        onChange={(e) => setAmoForm({ ...amoForm, password: e.target.value })}
+                        placeholder="Min. 6 caractères"
+                        autoComplete="new-password"
+                        className="h-9 text-sm bg-white pr-9"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowAmoPassword((v) => !v)}
+                        className="absolute inset-y-0 right-0 px-2.5 flex items-center text-slate-500 hover:text-slate-800"
+                        aria-label={showAmoPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
+                      >
+                        {showAmoPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
             </div>
           </div>
-          <DialogFooter>
+
+          <DialogFooter className="pt-2 gap-2">
             <Button variant="outline" onClick={() => setShowCreateModal(false)}>Annuler</Button>
             <Button onClick={() => createAmoMutation.mutate()} disabled={createAmoMutation.isPending} className="bg-emerald-700 hover:bg-emerald-800">
               {createAmoMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
@@ -1941,38 +2318,40 @@ export default function AmodiatairesPage() {
 
       {/* MODALE LICENCE */}
       <Dialog open={showLicenceModal} onOpenChange={setShowLicenceModal}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Enregistrer &amp; Confirmer une Licence</DialogTitle>
-            <DialogDescription>
-              Le numéro de licence et les pièces jointes apparaîtront immédiatement sur le tableau de bord de l&apos;amodiataire.
+        <DialogContent className="w-[95vw] max-w-[520px] max-h-[88vh] overflow-y-auto p-5 rounded-xl">
+          <DialogHeader className="pb-1">
+            <DialogTitle className="text-lg">Enregistrer &amp; Confirmer une Licence</DialogTitle>
+            <DialogDescription className="text-xs">
+              Le numéro de licence et les pièces jointes apparaîtront immédiatement sur le dossier de l&apos;amodiataire.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div>
-              <Label>N° Licence *</Label>
-              <Input value={licenceForm.licenceNumber} onChange={(e) => setLicenceForm({ ...licenceForm, licenceNumber: e.target.value })} placeholder="Ex: 00244 IREF.SL" />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-3 py-1">
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
               <div>
-                <Label>Date de délivrance</Label>
-                <Input type="date" value={licenceForm.licenceDate} onChange={(e) => setLicenceForm({ ...licenceForm, licenceDate: e.target.value })} />
+                <Label className="text-xs">N° Licence *</Label>
+                <Input value={licenceForm.licenceNumber} onChange={(e) => setLicenceForm({ ...licenceForm, licenceNumber: e.target.value })} placeholder="Ex: 00244 IREF.SL" className="mt-1 h-9 text-sm bg-white" />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <Label className="text-xs">Date de délivrance</Label>
+                  <Input type="date" value={licenceForm.licenceDate} onChange={(e) => setLicenceForm({ ...licenceForm, licenceDate: e.target.value })} className="mt-1 h-9 text-sm bg-white" />
+                </div>
+                <div>
+                  <Label className="text-xs">Montant (FCFA)</Label>
+                  <Input type="number" value={licenceForm.amount} onChange={(e) => setLicenceForm({ ...licenceForm, amount: e.target.value })} className="mt-1 h-9 text-sm bg-white" />
+                </div>
               </div>
               <div>
-                <Label>Montant (FCFA)</Label>
-                <Input type="number" value={licenceForm.amount} onChange={(e) => setLicenceForm({ ...licenceForm, amount: e.target.value })} />
+                <Label className="text-xs">N° Quittance Licence</Label>
+                <Input value={licenceForm.receiptNumber} onChange={(e) => setLicenceForm({ ...licenceForm, receiptNumber: e.target.value })} placeholder="Ex: 0193190/22 JS du 12 décembre 2025" className="mt-1 h-9 text-sm bg-white" />
               </div>
-            </div>
-            <div>
-              <Label>N° Quittance Licence</Label>
-              <Input value={licenceForm.receiptNumber} onChange={(e) => setLicenceForm({ ...licenceForm, receiptNumber: e.target.value })} placeholder="Ex: 0193190/22 JS du 12 décembre 2025" />
-            </div>
-            <div>
-              <Label>Pièces jointes (Licence scannée, quittance...)</Label>
-              <Input type="file" multiple onChange={(e) => setLicenceFiles(e.target.files)} />
+              <div>
+                <Label className="text-xs">Pièces jointes (Licence scannée, quittance...)</Label>
+                <Input type="file" multiple onChange={(e) => setLicenceFiles(e.target.files)} className="mt-1 h-9 text-xs bg-white" />
+              </div>
             </div>
           </div>
-          <DialogFooter>
+          <DialogFooter className="pt-2 gap-2">
             <Button variant="outline" onClick={() => setShowLicenceModal(false)}>Annuler</Button>
             <Button onClick={() => addLicenceMutation.mutate()} disabled={addLicenceMutation.isPending} className="bg-emerald-700 hover:bg-emerald-800">
               {addLicenceMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
@@ -1984,56 +2363,58 @@ export default function AmodiatairesPage() {
 
       {/* MODALE TAXE AMODIATION */}
       <Dialog open={showAmodiationModal} onOpenChange={setShowAmodiationModal}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Enregistrer une Taxe d&apos;amodiation</DialogTitle>
+        <DialogContent className="w-[95vw] max-w-[520px] max-h-[88vh] overflow-y-auto p-5 rounded-xl">
+          <DialogHeader className="pb-1">
+            <DialogTitle className="text-lg">Enregistrer une Taxe d&apos;amodiation</DialogTitle>
           </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div>
-              <Label>Zone amodiée *</Label>
-              <Select
-                value={amoPayForm.zoneId}
-                onValueChange={(val) => {
-                  const z = (dashboard?.zones || []).find((item: any) => String(item.id) === val);
-                  const ha = z ? Math.round(Number(z.superficieHa) || 0) : 0;
-                  setAmoPayForm((prev) => ({
-                    ...prev,
-                    zoneId: val,
-                    superficieHa: ha ? String(ha) : "",
-                    amount: ha ? String(ha * 35) : prev.amount,
-                  }));
-                }}
-              >
-                <SelectTrigger><SelectValue placeholder="Choisir la zone" /></SelectTrigger>
-                <SelectContent>
-                  {(dashboard?.zones || []).map((z: any) => (
-                    <SelectItem key={z.id} value={String(z.id)}>
-                      {z.name} ({Math.round(Number(z.superficieHa) || 0).toLocaleString("fr-FR")} Ha)
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-3 py-1">
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
               <div>
-                <Label>Montant (FCFA) *</Label>
-                <Input type="number" value={amoPayForm.amount} onChange={(e) => setAmoPayForm({ ...amoPayForm, amount: e.target.value })} />
+                <Label className="text-xs">Zone amodiée *</Label>
+                <Select
+                  value={amoPayForm.zoneId}
+                  onValueChange={(val) => {
+                    const z = (dashboard?.zones || []).find((item: any) => String(item.id) === val);
+                    const ha = z ? Math.round(Number(z.superficieHa) || 0) : 0;
+                    setAmoPayForm((prev) => ({
+                      ...prev,
+                      zoneId: val,
+                      superficieHa: ha ? String(ha) : "",
+                      amount: ha ? String(ha * 35) : prev.amount,
+                    }));
+                  }}
+                >
+                  <SelectTrigger className="mt-1 h-9 text-sm bg-white"><SelectValue placeholder="Choisir la zone" /></SelectTrigger>
+                  <SelectContent>
+                    {(dashboard?.zones || []).map((z: any) => (
+                      <SelectItem key={z.id} value={String(z.id)}>
+                        {z.name} ({Math.round(Number(z.superficieHa) || 0).toLocaleString("fr-FR")} Ha)
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <Label className="text-xs">Montant (FCFA) *</Label>
+                  <Input type="number" value={amoPayForm.amount} onChange={(e) => setAmoPayForm({ ...amoPayForm, amount: e.target.value })} className="mt-1 h-9 text-sm bg-white" />
+                </div>
+                <div>
+                  <Label className="text-xs">Date de paiement</Label>
+                  <Input type="date" value={amoPayForm.paidAt} onChange={(e) => setAmoPayForm({ ...amoPayForm, paidAt: e.target.value })} className="mt-1 h-9 text-sm bg-white" />
+                </div>
               </div>
               <div>
-                <Label>Date de paiement</Label>
-                <Input type="date" value={amoPayForm.paidAt} onChange={(e) => setAmoPayForm({ ...amoPayForm, paidAt: e.target.value })} />
+                <Label className="text-xs">N° Quittance Taxe d&apos;amodiation *</Label>
+                <Input value={amoPayForm.receiptNumber} onChange={(e) => setAmoPayForm({ ...amoPayForm, receiptNumber: e.target.value })} placeholder="Ex: 0193191/22 JS du 12 décembre 2025" className="mt-1 h-9 text-sm bg-white" />
               </div>
-            </div>
-            <div>
-              <Label>N° Quittance Taxe d&apos;amodiation *</Label>
-              <Input value={amoPayForm.receiptNumber} onChange={(e) => setAmoPayForm({ ...amoPayForm, receiptNumber: e.target.value })} placeholder="Ex: 0193191/22 JS du 12 décembre 2025" />
-            </div>
-            <div>
-              <Label>Pièces jointes (Quittance scannée...)</Label>
-              <Input type="file" multiple onChange={(e) => setAmoPayFiles(e.target.files)} />
+              <div>
+                <Label className="text-xs">Pièces jointes (Quittance scannée...)</Label>
+                <Input type="file" multiple onChange={(e) => setAmoPayFiles(e.target.files)} className="mt-1 h-9 text-xs bg-white" />
+              </div>
             </div>
           </div>
-          <DialogFooter>
+          <DialogFooter className="pt-2 gap-2">
             <Button variant="outline" onClick={() => setShowAmodiationModal(false)}>Annuler</Button>
             <Button onClick={() => addAmodiationMutation.mutate()} disabled={addAmodiationMutation.isPending} className="bg-emerald-700 hover:bg-emerald-800">
               {addAmodiationMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
@@ -2043,37 +2424,100 @@ export default function AmodiatairesPage() {
         </DialogContent>
       </Dialog>
 
-      {/* MODALE PISTEUR */}
+      {/* MODALE PISTEUR (mêmes réglages, validation et cohérence visuelle que Nouvel Amodiataire) */}
       <Dialog open={showPisteurModal} onOpenChange={setShowPisteurModal}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Ajouter un Pisteur</DialogTitle>
+        <DialogContent className="w-[95vw] max-w-[520px] max-h-[88vh] overflow-y-auto p-5 rounded-xl">
+          <DialogHeader className="pb-1">
+            <DialogTitle className="text-lg">Ajouter un Pisteur</DialogTitle>
+            <DialogDescription className="text-xs">
+              Rattachez un pisteur à une zone amodiée avec ses coordonnées et justificatifs.
+            </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div>
-              <Label>Zone *</Label>
-              <Select value={pisteurForm.zoneId} onValueChange={(v) => setPisteurForm({ ...pisteurForm, zoneId: v })}>
-                <SelectTrigger><SelectValue placeholder="Sélectionner la zone" /></SelectTrigger>
-                <SelectContent>
-                  {(dashboard?.zones || []).map((z: any) => (
-                    <SelectItem key={z.id} value={String(z.id)}>{z.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+          <div className="space-y-3.5 py-1">
+            {/* Section 1 : Affectation & Identité */}
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                Affectation &amp; Identité
+              </p>
+              <div>
+                <Label className="text-xs">Zone amodiée *</Label>
+                <Select value={pisteurForm.zoneId} onValueChange={(v) => setPisteurForm({ ...pisteurForm, zoneId: v })}>
+                  <SelectTrigger className="mt-1 h-9 text-sm bg-white"><SelectValue placeholder="Sélectionner la zone" /></SelectTrigger>
+                  <SelectContent>
+                    {(dashboard?.zones || []).map((z: any) => (
+                      <SelectItem key={z.id} value={String(z.id)}>{z.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <Label className="text-xs">Prénom *</Label>
+                  <Input
+                    value={pisteurForm.firstName}
+                    onChange={(e) => setPisteurForm({ ...pisteurForm, firstName: e.target.value })}
+                    placeholder="Prénom"
+                    className="mt-1 h-9 text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">Nom *</Label>
+                  <Input
+                    value={pisteurForm.lastName}
+                    onChange={(e) => setPisteurForm({ ...pisteurForm, lastName: e.target.value })}
+                    placeholder="Nom"
+                    className="mt-1 h-9 text-sm bg-white"
+                  />
+                </div>
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div><Label>Prénom *</Label><Input value={pisteurForm.firstName} onChange={(e) => setPisteurForm({ ...pisteurForm, firstName: e.target.value })} /></div>
-              <div><Label>Nom *</Label><Input value={pisteurForm.lastName} onChange={(e) => setPisteurForm({ ...pisteurForm, lastName: e.target.value })} /></div>
-            </div>
-            <div><Label>Téléphone</Label><Input value={pisteurForm.phone} onChange={(e) => setPisteurForm({ ...pisteurForm, phone: e.target.value })} /></div>
-            <div className="grid grid-cols-2 gap-3">
-              <div><Label>N° Attestation</Label><Input value={pisteurForm.attestationNumber} onChange={(e) => setPisteurForm({ ...pisteurForm, attestationNumber: e.target.value })} /></div>
-              <div><Label>N° Quittance</Label><Input value={pisteurForm.receiptNumber} onChange={(e) => setPisteurForm({ ...pisteurForm, receiptNumber: e.target.value })} /></div>
+
+            {/* Section 2 : Contact & Justificatifs */}
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                Contact &amp; Justificatifs
+              </p>
+              <div>
+                <Label className="text-xs">Téléphone (9 chiffres)</Label>
+                <Input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={12}
+                  placeholder="XX XXX XX XX"
+                  value={pisteurForm.phone}
+                  onChange={(e) => setPisteurForm({ ...pisteurForm, phone: formatSenegalPhone(e.target.value) })}
+                  className="mt-1 h-9 text-sm bg-white"
+                />
+                {pisteurForm.phone.trim() !== "" && !isValidSenegalPhone(pisteurForm.phone) && (
+                  <p className="text-[11px] text-amber-700 mt-0.5">Format attendu : XX XXX XX XX (9 chiffres)</p>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <Label className="text-xs">N° Attestation</Label>
+                  <Input
+                    value={pisteurForm.attestationNumber}
+                    onChange={(e) => setPisteurForm({ ...pisteurForm, attestationNumber: e.target.value })}
+                    placeholder="Ex: ATT-2026-001"
+                    className="mt-1 h-9 text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">N° Quittance</Label>
+                  <Input
+                    value={pisteurForm.receiptNumber}
+                    onChange={(e) => setPisteurForm({ ...pisteurForm, receiptNumber: e.target.value })}
+                    placeholder="Ex: Q-2026-001"
+                    className="mt-1 h-9 text-sm bg-white"
+                  />
+                </div>
+              </div>
             </div>
           </div>
-          <DialogFooter>
+          <DialogFooter className="pt-2 gap-2">
             <Button variant="outline" onClick={() => setShowPisteurModal(false)}>Annuler</Button>
             <Button onClick={() => addPisteurMutation.mutate()} disabled={addPisteurMutation.isPending} className="bg-emerald-700 hover:bg-emerald-800">
+              {addPisteurMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
               Enregistrer
             </Button>
           </DialogFooter>
@@ -2082,62 +2526,65 @@ export default function AmodiatairesPage() {
 
       {/* MODALE HABITAT */}
       <Dialog open={showHabitatModal} onOpenChange={setShowHabitatModal}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Déclarer une réalisation (Habitat de la faune)</DialogTitle>
+        <DialogContent className="w-[95vw] max-w-[520px] max-h-[88vh] overflow-y-auto p-5 rounded-xl">
+          <DialogHeader className="pb-1">
+            <DialogTitle className="text-lg">Déclarer une réalisation (Habitat de la faune)</DialogTitle>
           </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div>
-              <Label>Zone *</Label>
-              <Select value={habitatForm.zoneId} onValueChange={(v) => setHabitatForm({ ...habitatForm, zoneId: v })}>
-                <SelectTrigger><SelectValue placeholder="Sélectionner la zone" /></SelectTrigger>
-                <SelectContent>
-                  {(dashboard?.zones || []).map((z: any) => (
-                    <SelectItem key={z.id} value={String(z.id)}>{z.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-3 py-1">
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
               <div>
-                <Label>Catégorie *</Label>
-                <Select
-                  value={habitatForm.category}
-                  onValueChange={(v: any) => {
-                    const cat = HABITAT_CATEGORIES.find((c) => c.code === v);
-                    setHabitatForm({ ...habitatForm, category: v, activityType: cat?.types[0] || "Autres" });
-                  }}
-                >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                <Label className="text-xs">Zone *</Label>
+                <Select value={habitatForm.zoneId} onValueChange={(v) => setHabitatForm({ ...habitatForm, zoneId: v })}>
+                  <SelectTrigger className="mt-1 h-9 text-sm bg-white"><SelectValue placeholder="Sélectionner la zone" /></SelectTrigger>
                   <SelectContent>
-                    {HABITAT_CATEGORIES.map((c) => (
-                      <SelectItem key={c.code} value={c.code}>{c.label}</SelectItem>
+                    {(dashboard?.zones || []).map((z: any) => (
+                      <SelectItem key={z.id} value={String(z.id)}>{z.name}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
-              <div>
-                <Label>Type de réalisation *</Label>
-                <Select value={habitatForm.activityType} onValueChange={(v) => setHabitatForm({ ...habitatForm, activityType: v })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {(HABITAT_CATEGORIES.find((c) => c.code === habitatForm.category)?.types || []).map((t) => (
-                      <SelectItem key={t} value={t}>{t}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <Label className="text-xs">Catégorie *</Label>
+                  <Select
+                    value={habitatForm.category}
+                    onValueChange={(v: any) => {
+                      const cat = HABITAT_CATEGORIES.find((c) => c.code === v);
+                      setHabitatForm({ ...habitatForm, category: v, activityType: cat?.types[0] || "Autres" });
+                    }}
+                  >
+                    <SelectTrigger className="mt-1 h-9 text-sm bg-white"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {HABITAT_CATEGORIES.map((c) => (
+                        <SelectItem key={c.code} value={c.code}>{c.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label className="text-xs">Type de réalisation *</Label>
+                  <Select value={habitatForm.activityType} onValueChange={(v) => setHabitatForm({ ...habitatForm, activityType: v })}>
+                    <SelectTrigger className="mt-1 h-9 text-sm bg-white"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {(HABITAT_CATEGORIES.find((c) => c.code === habitatForm.category)?.types || []).map((t) => (
+                        <SelectItem key={t} value={t}>{t}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div><Label className="text-xs">Valeur en FCFA</Label><Input type="number" value={habitatForm.amountFcfa} onChange={(e) => setHabitatForm({ ...habitatForm, amountFcfa: e.target.value })} className="mt-1 h-9 text-sm bg-white" /></div>
+                <div><Label className="text-xs">Date</Label><Input type="date" value={habitatForm.activityDate} onChange={(e) => setHabitatForm({ ...habitatForm, activityDate: e.target.value })} className="mt-1 h-9 text-sm bg-white" /></div>
+              </div>
+              <div><Label className="text-xs">Description / Observations</Label><Textarea value={habitatForm.description} onChange={(e) => setHabitatForm({ ...habitatForm, description: e.target.value })} className="mt-1 text-sm bg-white" /></div>
+              <div><Label className="text-xs">Preuves (Photos, factures, PV...)</Label><Input type="file" multiple onChange={(e) => setHabitatFiles(e.target.files)} className="mt-1 h-9 text-xs bg-white" /></div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div><Label>Valeur en FCFA</Label><Input type="number" value={habitatForm.amountFcfa} onChange={(e) => setHabitatForm({ ...habitatForm, amountFcfa: e.target.value })} /></div>
-              <div><Label>Date</Label><Input type="date" value={habitatForm.activityDate} onChange={(e) => setHabitatForm({ ...habitatForm, activityDate: e.target.value })} /></div>
-            </div>
-            <div><Label>Description / Observations</Label><Textarea value={habitatForm.description} onChange={(e) => setHabitatForm({ ...habitatForm, description: e.target.value })} /></div>
-            <div><Label>Preuves (Photos, factures, PV...)</Label><Input type="file" multiple onChange={(e) => setHabitatFiles(e.target.files)} /></div>
           </div>
-          <DialogFooter>
+          <DialogFooter className="pt-2 gap-2">
             <Button variant="outline" onClick={() => setShowHabitatModal(false)}>Annuler</Button>
             <Button onClick={() => addHabitatMutation.mutate()} disabled={addHabitatMutation.isPending} className="bg-emerald-700 hover:bg-emerald-800">
+              {addHabitatMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
               Soumettre
             </Button>
           </DialogFooter>
@@ -2146,54 +2593,58 @@ export default function AmodiatairesPage() {
 
       {/* MODALE SOCIO-ÉCONOMIQUE */}
       <Dialog open={showSocioModal} onOpenChange={setShowSocioModal}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Déclarer un investissement socio-économique</DialogTitle>
+        <DialogContent className="w-[95vw] max-w-[520px] max-h-[88vh] overflow-y-auto p-5 rounded-xl">
+          <DialogHeader className="pb-1">
+            <DialogTitle className="text-lg">Déclarer un investissement socio-économique</DialogTitle>
           </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label>Zone *</Label>
-                <Select value={socioForm.zoneId} onValueChange={(v) => setSocioForm({ ...socioForm, zoneId: v })}>
-                  <SelectTrigger><SelectValue placeholder="Zone" /></SelectTrigger>
-                  <SelectContent>
-                    {(dashboard?.zones || []).map((z: any) => (
-                      <SelectItem key={z.id} value={String(z.id)}>{z.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+          <div className="space-y-3 py-1">
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <Label className="text-xs">Zone *</Label>
+                  <Select value={socioForm.zoneId} onValueChange={(v) => setSocioForm({ ...socioForm, zoneId: v })}>
+                    <SelectTrigger className="mt-1 h-9 text-sm bg-white"><SelectValue placeholder="Zone" /></SelectTrigger>
+                    <SelectContent>
+                      {(dashboard?.zones || []).map((z: any) => (
+                        <SelectItem key={z.id} value={String(z.id)}>{z.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label className="text-xs">Domaine *</Label>
+                  <Select value={socioForm.domain} onValueChange={(v) => setSocioForm({ ...socioForm, domain: v })}>
+                    <SelectTrigger className="mt-1 h-9 text-sm bg-white"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {SOCIO_DOMAINS.map((d) => (
+                        <SelectItem key={d} value={d}>{d}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
-              <div>
-                <Label>Domaine *</Label>
-                <Select value={socioForm.domain} onValueChange={(v) => setSocioForm({ ...socioForm, domain: v })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {SOCIO_DOMAINS.map((d) => (
-                      <SelectItem key={d} value={d}>{d}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+              <div><Label className="text-xs">Réalisation *</Label><Input value={socioForm.realisation} onChange={(e) => setSocioForm({ ...socioForm, realisation: e.target.value })} placeholder="Ex: Réhabilitation poste de santé / Forage..." className="mt-1 h-9 text-sm bg-white" /></div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div><Label className="text-xs">Commune</Label><Input value={socioForm.commune} onChange={(e) => setSocioForm({ ...socioForm, commune: e.target.value })} className="mt-1 h-9 text-sm bg-white" /></div>
+                <div><Label className="text-xs">Village</Label><Input value={socioForm.village} onChange={(e) => setSocioForm({ ...socioForm, village: e.target.value })} className="mt-1 h-9 text-sm bg-white" /></div>
               </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div><Label className="text-xs">Valeur en FCFA</Label><Input type="number" value={socioForm.amountFcfa} onChange={(e) => setSocioForm({ ...socioForm, amountFcfa: e.target.value })} className="mt-1 h-9 text-sm bg-white" /></div>
+                <div><Label className="text-xs">Date</Label><Input type="date" value={socioForm.investmentDate} onChange={(e) => setSocioForm({ ...socioForm, investmentDate: e.target.value })} className="mt-1 h-9 text-sm bg-white" /></div>
+              </div>
+              <div><Label className="text-xs">Preuves (Photos, reçus, attestations...)</Label><Input type="file" multiple onChange={(e) => setSocioFiles(e.target.files)} className="mt-1 h-9 text-xs bg-white" /></div>
             </div>
-            <div><Label>Réalisation *</Label><Input value={socioForm.realisation} onChange={(e) => setSocioForm({ ...socioForm, realisation: e.target.value })} placeholder="Ex: Réhabilitation poste de santé / Forage..." /></div>
-            <div className="grid grid-cols-2 gap-3">
-              <div><Label>Commune</Label><Input value={socioForm.commune} onChange={(e) => setSocioForm({ ...socioForm, commune: e.target.value })} /></div>
-              <div><Label>Village</Label><Input value={socioForm.village} onChange={(e) => setSocioForm({ ...socioForm, village: e.target.value })} /></div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div><Label>Valeur en FCFA</Label><Input type="number" value={socioForm.amountFcfa} onChange={(e) => setSocioForm({ ...socioForm, amountFcfa: e.target.value })} /></div>
-              <div><Label>Date</Label><Input type="date" value={socioForm.investmentDate} onChange={(e) => setSocioForm({ ...socioForm, investmentDate: e.target.value })} /></div>
-            </div>
-            <div><Label>Preuves (Photos, reçus, attestations...)</Label><Input type="file" multiple onChange={(e) => setSocioFiles(e.target.files)} /></div>
           </div>
-          <DialogFooter>
+          <DialogFooter className="pt-2 gap-2">
             <Button variant="outline" onClick={() => setShowSocioModal(false)}>Annuler</Button>
             <Button onClick={() => addSocioMutation.mutate()} disabled={addSocioMutation.isPending} className="bg-emerald-700 hover:bg-emerald-800">
+              {addSocioMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
               Soumettre
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </ResponsivePage>
+      </div>
+    </main>
   );
 }

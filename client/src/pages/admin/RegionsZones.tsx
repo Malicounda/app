@@ -10,7 +10,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/api";
-import { BarChart3, Check, Edit, Eye, FileSpreadsheet, FileText, Lightbulb, MapPin, Plus, Search, Trash2, Upload, Users, X } from "lucide-react";
+import { formatSenegalPhone } from "@/utils/phone";
+import { BarChart3, Check, Edit, Eye, FileSpreadsheet, FileText, Lightbulb, Link2, MapPin, Plus, Search, Trash2, Upload, Users, X } from "lucide-react";
 import proj4 from 'proj4';
 import { useEffect, useMemo, useState } from "react";
 
@@ -83,6 +84,7 @@ export default function RegionsZones() {
     type: string;
     status?: string | null;
     color?: string | null;
+    amodiataire_id?: number | null;
     responsible_name?: string | null;
     responsible_phone?: string | null;
     responsible_email?: string | null;
@@ -822,6 +824,7 @@ export default function RegionsZones() {
     name: "",
     type: "zic",
     status: "active",
+    amodiataire_id: "" as string,
     responsible_name: "",
     responsible_phone: "",
     responsible_email: "",
@@ -835,6 +838,9 @@ export default function RegionsZones() {
     commune: "",
     arrondissement: "",
   });
+  const [amodiatairesOptions, setAmodiatairesOptions] = useState<
+    Array<{ id: number; name: string; companyName?: string | null; phone?: string | null; email?: string | null }>
+  >([]);
   const [importForm, setImportForm] = useState({
     name: "",
     type: "zic",
@@ -1227,6 +1233,7 @@ export default function RegionsZones() {
           mapOpacity: isInactive ? 0.5 : 0.8,
           showCrossPattern: isInactive,
           crossPatternColor: '#ff6b6b', // Rouge clair pour les croix
+          amodiataire_id: f.properties?.amodiataire_id ?? null,
           responsible_name: f.properties?.responsible_name,
           responsible_phone: f.properties?.responsible_phone,
           responsible_email: f.properties?.responsible_email,
@@ -1280,6 +1287,7 @@ export default function RegionsZones() {
           mapOpacity: isInactive ? 0.5 : 0.8,
           showCrossPattern: isInactive,
           crossPatternColor: '#ff6b6b', // Rouge clair pour les croix
+          amodiataire_id: f.properties?.amodiataire_id ?? null,
           responsible_name: f.properties?.responsible_name,
           responsible_phone: f.properties?.responsible_phone,
           responsible_email: f.properties?.responsible_email,
@@ -1367,6 +1375,30 @@ export default function RegionsZones() {
       setEditForm(prev => ({ ...prev, status: defaultStatus }));
     }
   }, [zoneStatusesConfig]);
+
+  // Charger les amodiataires lors de l'ouverture des modales d'édition / détails
+  useEffect(() => {
+    if (!openEdit && !openDetailZoneId) return;
+    let cancelled = false;
+    apiRequest<any>('GET', '/api/amodiataires')
+      .then((resp) => {
+        if (cancelled || !resp?.ok) return;
+        const list = Array.isArray(resp.data) ? resp.data : [];
+        setAmodiatairesOptions(
+          list.map((a: any) => ({
+            id: Number(a.id),
+            name: String(a.name || ''),
+            companyName: a.companyName || null,
+            phone: a.phone || null,
+            email: a.email || null,
+          }))
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [openEdit, openDetailZoneId]);
 
   // Initialiser les coordonnées d'édition quand la modal s'ouvre
   useEffect(() => {
@@ -2099,8 +2131,9 @@ export default function RegionsZones() {
       name: zone.name || "",
       type: zone.type || "zic",
       status: zone.status || "active",
+      amodiataire_id: zone.amodiataire_id ? String(zone.amodiataire_id) : "",
       responsible_name: zone.responsible_name || "",
-      responsible_phone: zone.responsible_phone || "",
+      responsible_phone: zone.responsible_phone ? formatSenegalPhone(zone.responsible_phone) : "",
       responsible_email: zone.responsible_email || "",
       responsible_photo: null,
       attachments: [],
@@ -2123,6 +2156,7 @@ export default function RegionsZones() {
       formData.append('type', editForm.type);
       formData.append('status', editForm.status);
       formData.append('color', getZoneTypeColor(editForm.type));
+      formData.append('amodiataire_id', editForm.amodiataire_id || '');
 
       if (editForm.responsible_name) formData.append('responsible_name', editForm.responsible_name);
       if (editForm.responsible_phone) formData.append('responsible_phone', editForm.responsible_phone);
@@ -2439,7 +2473,7 @@ export default function RegionsZones() {
                 }
               }}
             >
-              <DialogContent className="max-w-3xl max-h-[90vh] rounded-2xl overflow-hidden flex flex-col" aria-describedby="dialog-description">
+              <DialogContent className="w-[95vw] max-w-xl max-h-[88vh] rounded-2xl overflow-hidden flex flex-col p-5" aria-describedby="dialog-description">
                 <DialogHeader className="flex-shrink-0">
                   <DialogTitle className="text-xl font-bold">Nouvelle Zone de Chasse</DialogTitle>
                   <DialogDescription id="dialog-description" className="text-slate-600">
@@ -3385,27 +3419,30 @@ export default function RegionsZones() {
             if (!open) setOpenDetailZoneId(null);
           }}
         >
-          <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto rounded-2xl">
-            <DialogHeader>
-              <DialogTitle className="text-2xl font-bold">Détails de la Zone</DialogTitle>
+          <DialogContent className="w-[95vw] max-w-md max-h-[85vh] overflow-y-auto rounded-2xl p-5">
+            <DialogHeader className="pb-1">
+              <DialogTitle className="text-lg font-bold">Détails de la Zone</DialogTitle>
             </DialogHeader>
             {openDetailZoneId && (() => {
               const zone = zones.find(z => z.id === openDetailZoneId);
               if (!zone) return null;
+              const linkedAmo = zone.amodiataire_id
+                ? amodiatairesOptions.find((a) => a.id === Number(zone.amodiataire_id))
+                : undefined;
 
               return (
-                <div className="space-y-6">
-                  {/* En-tête avec informations principales */}
-                  <div className="bg-gradient-to-r from-slate-50 to-blue-50 rounded-xl p-6 border border-slate-200">
-                    <div className="flex justify-between items-start mb-4">
-                      <div className="flex items-center gap-3">
+                <div className="space-y-3.5 text-sm">
+                  {/* En-tête compact avec informations principales */}
+                  <div className="bg-gradient-to-r from-slate-50 to-blue-50/70 rounded-xl p-4 border border-slate-200 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <div
-                          className="w-6 h-6 rounded-full shadow-sm"
+                          className="w-4 h-4 rounded-full shadow-sm shrink-0"
                           style={{ backgroundColor: zone.color || getZoneTypeColor(zone.type || '') }}
                         />
-                        <h3 className="text-2xl font-bold text-slate-800">{zone.name}</h3>
+                        <h3 className="text-base font-bold text-slate-800 truncate">{zone.name}</h3>
                       </div>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-1.5">
                         {(zoneStatusesConfig.length > 0
                           ? zoneStatusesConfig.filter(s => s.isActive)
                           : defaultZoneStatuses
@@ -3413,7 +3450,7 @@ export default function RegionsZones() {
                           <button
                             key={status.key}
                             onClick={async () => {
-                              if (zone.status === status.key) return; // Ne rien faire si déjà sélectionné
+                              if (zone.status === status.key) return;
                               try {
                                 const formData = new FormData();
                                 formData.append('name', zone.name);
@@ -3423,7 +3460,6 @@ export default function RegionsZones() {
 
                                 const response = await apiRequest('PUT', `/api/zones/${zone.id}`, formData);
                                 if (response?.ok) {
-                                  // Mettre à jour l'état local
                                   setZones(prevZones =>
                                     prevZones.map(z =>
                                       z.id === zone.id
@@ -3435,15 +3471,16 @@ export default function RegionsZones() {
                                 } else {
                                   toast({ title: 'Erreur', description: 'Impossible de mettre à jour le statut' });
                                 }
-                              } catch (error) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', error);
-                                toast({ title: 'Erreur', description: 'Impossible de mettre à jour le statut'  });
+                              } catch (error) {
+                                if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', error);
+                                toast({ title: 'Erreur', description: 'Impossible de mettre à jour le statut' });
                               }
                             }}
                             className={`
-                              px-3 py-1.5 rounded-full text-sm font-medium transition-all duration-200 border
+                              px-2.5 py-0.5 rounded-full text-xs font-medium transition-all border
                               ${zone.status === status.key
-                                ? 'bg-blue-600 text-white border-blue-600 shadow-md'
-                                : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50 hover:border-slate-400'
+                                ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                                : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
                               }
                             `}
                           >
@@ -3453,71 +3490,79 @@ export default function RegionsZones() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-sm">
-                      <div className="flex items-center gap-2">
-                        <MapPin className="h-4 w-4 text-slate-500" />
-                        <span className="text-slate-600">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <MapPin className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+                        <span className="text-slate-600 truncate">
                           {(zone.region || 'Non défini')}
                           {zone.departement && ` • ${zone.departement}`}
                         </span>
                       </div>
                       {getZoneAreaHa(zone) != null && (
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium text-slate-700">Superficie:</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-medium text-slate-700">Superficie :</span>
                           <span className="text-slate-600">
                             {getZoneAreaHa(zone)!.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} ha
                           </span>
                         </div>
                       )}
-                      {zone.guides_count && (
-                        <div className="flex items-center gap-2">
-                          <Users className="h-4 w-4 text-slate-500" />
-                          <span className="text-slate-600">{zone.guides_count} guides</span>
+                      {zone.guides_count ? (
+                        <div className="flex items-center gap-1.5">
+                          <Users className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+                          <span className="text-slate-600">{zone.guides_count} guide(s)</span>
                         </div>
-                      )}
-                      {zone.trackers_count && (
-                        <div className="flex items-center gap-2">
-                          <Users className="h-4 w-4 text-slate-500" />
-                          <span className="text-slate-600">{zone.trackers_count} pisteurs</span>
+                      ) : null}
+                      {zone.trackers_count ? (
+                        <div className="flex items-center gap-1.5">
+                          <Users className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+                          <span className="text-slate-600">{zone.trackers_count} pisteur(s)</span>
                         </div>
-                      )}
+                      ) : null}
                     </div>
 
                     {zone.centroid_lat && zone.centroid_lon && (
-                      <div className="mt-4 flex items-center gap-2 text-sm bg-green-50 px-3 py-2 rounded-lg border border-green-200">
-                        <MapPin className="h-4 w-4 text-green-600" />
-                        <span className="font-medium text-green-700">Centre géographique:</span>
-                        <span className="text-green-600 font-mono">
-                          {Number(zone.centroid_lat).toFixed(6)}, {Number(zone.centroid_lon).toFixed(6)}
+                      <div className="flex items-center gap-1.5 text-xs bg-green-50 px-2.5 py-1.5 rounded-lg border border-green-200">
+                        <MapPin className="h-3.5 w-3.5 text-green-600 shrink-0" />
+                        <span className="font-medium text-green-700">Centre :</span>
+                        <span className="text-green-700 font-mono truncate">
+                          {Number(zone.centroid_lat).toFixed(5)}, {Number(zone.centroid_lon).toFixed(5)}
                         </span>
                       </div>
                     )}
                   </div>
 
-                  {/* Responsable */}
-                  {(zone.responsible_name || zone.responsible_phone || zone.responsible_email) && (
-                    <div className="bg-white rounded-xl p-6 border border-slate-200">
-                      <h4 className="font-semibold text-slate-800 mb-4 flex items-center gap-2">
-                        <Users className="h-5 w-5 text-slate-600" />
-                        Responsable de Zone
-                      </h4>
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        {zone.responsible_name && (
+                  {/* Amodiataire / Responsable */}
+                  {(linkedAmo || zone.responsible_name || zone.responsible_phone || zone.responsible_email) && (
+                    <div className="bg-white rounded-xl p-3.5 border border-slate-200 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="font-semibold text-xs uppercase tracking-wide text-slate-700 flex items-center gap-1.5">
+                          <Users className="h-4 w-4 text-emerald-700" />
+                          Amodiataire / Responsable
+                        </h4>
+                        {zone.amodiataire_id && (
+                          <Badge className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px]">
+                            <Link2 className="h-3 w-3 mr-1" />
+                            Lié
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        {(linkedAmo?.name || zone.responsible_name) && (
                           <div>
-                            <span className="font-medium text-slate-700">Nom:</span>
-                            <p className="text-slate-600">{zone.responsible_name}</p>
+                            <span className="text-slate-500">Nom : </span>
+                            <span className="font-medium text-slate-800">{linkedAmo?.name || zone.responsible_name}</span>
                           </div>
                         )}
-                        {zone.responsible_phone && (
+                        {(linkedAmo?.phone || zone.responsible_phone) && (
                           <div>
-                            <span className="font-medium text-slate-700">Téléphone:</span>
-                            <p className="text-slate-600">{zone.responsible_phone}</p>
+                            <span className="text-slate-500">Tél : </span>
+                            <span className="font-medium text-slate-800">{linkedAmo?.phone || zone.responsible_phone}</span>
                           </div>
                         )}
-                        {zone.responsible_email && (
-                          <div>
-                            <span className="font-medium text-slate-700">Email:</span>
-                            <p className="text-slate-600">{zone.responsible_email}</p>
+                        {(linkedAmo?.email || zone.responsible_email) && (
+                          <div className="sm:col-span-2 truncate">
+                            <span className="text-slate-500">Email : </span>
+                            <span className="font-medium text-slate-800">{linkedAmo?.email || zone.responsible_email}</span>
                           </div>
                         )}
                       </div>
@@ -3526,43 +3571,38 @@ export default function RegionsZones() {
 
                   {/* Notes */}
                   {zone.notes && (
-                    <div className="bg-white rounded-xl p-6 border border-slate-200">
-                      <h4 className="font-semibold text-slate-800 mb-4">Notes et Observations</h4>
-                      <p className="text-slate-600 leading-relaxed">{zone.notes}</p>
+                    <div className="bg-white rounded-xl p-3.5 border border-slate-200">
+                      <h4 className="font-semibold text-xs uppercase tracking-wide text-slate-700 mb-1.5">Notes</h4>
+                      <p className="text-xs text-slate-600 leading-relaxed">{zone.notes}</p>
                     </div>
                   )}
 
                   {/* Pièces jointes */}
                   {zone.attachments && zone.attachments.length > 0 && (
-                    <div className="bg-white rounded-xl p-6 border border-slate-200">
-                      <h4 className="font-semibold text-slate-800 mb-4">Pièces Jointes</h4>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <div className="bg-white rounded-xl p-3.5 border border-slate-200">
+                      <h4 className="font-semibold text-xs uppercase tracking-wide text-slate-700 mb-2">Pièces Jointes</h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {zone.attachments.map((att, index) => (
-                          <div key={index} className="border border-slate-200 rounded-lg p-3 hover:bg-slate-50 transition-colors">
-                            <div className="flex items-center justify-between mb-2">
-                              <span className="font-medium text-slate-700 truncate">{att.name || 'Document'}</span>
-                              <div className="flex gap-1">
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => openAttachmentPreview(att)}
-                                  className="h-8 px-2 text-xs"
-                                >
-                                  <Eye className="h-3 w-3" />
-                                </Button>
-                                <Button
-                                  variant="destructive"
-                                  size="sm"
-                                  onClick={() => deleteExistingAttachment(att.url)}
-                                  className="h-8 px-2 text-xs"
-                                >
-                                  <Trash2 className="h-3 w-3" />
-                                </Button>
-                              </div>
+                          <div key={index} className="border border-slate-200 rounded-lg p-2 flex items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-slate-700 truncate">{att.name || 'Document'}</span>
+                            <div className="flex gap-1 shrink-0">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => openAttachmentPreview(att)}
+                                className="h-7 px-2 text-xs"
+                              >
+                                <Eye className="h-3 w-3" />
+                              </Button>
+                              <Button
+                                variant="destructive"
+                                size="sm"
+                                onClick={() => deleteExistingAttachment(att.url)}
+                                className="h-7 px-2 text-xs"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </Button>
                             </div>
-                            {att.mime && (
-                              <p className="text-xs text-slate-500">{att.mime}</p>
-                            )}
                           </div>
                         ))}
                       </div>
@@ -3570,39 +3610,39 @@ export default function RegionsZones() {
                   )}
 
                   {/* Métadonnées */}
-                  <div className="bg-slate-50 rounded-xl p-6 border border-slate-200">
-                    <h4 className="font-semibold text-slate-800 mb-4">Informations Système</h4>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                  <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200">
+                    <h4 className="font-semibold text-xs uppercase tracking-wide text-slate-700 mb-2">Informations Système</h4>
+                    <div className="grid grid-cols-2 gap-2.5 text-xs">
                       <div>
-                        <span className="font-medium text-slate-700">Type:</span>
-                        <p className="text-slate-600">{getZoneTypeLabel(zone.type || '')}</p>
+                        <span className="text-slate-500">Type :</span>
+                        <p className="font-medium text-slate-700">{getZoneTypeLabel(zone.type || '')}</p>
                       </div>
                       {zone.created_by && (
                         <div>
-                          <span className="font-medium text-slate-700">Créé par:</span>
-                          <p className="text-slate-600">{zone.created_by}</p>
+                          <span className="text-slate-500">Créé par :</span>
+                          <p className="font-medium text-slate-700 truncate">{zone.created_by}</p>
                         </div>
                       )}
                       {zone.created_at && (
                         <div>
-                          <span className="font-medium text-slate-700">Créé le:</span>
-                          <p className="text-slate-600">{new Date(zone.created_at).toLocaleDateString('fr-FR')}</p>
+                          <span className="text-slate-500">Créé le :</span>
+                          <p className="font-medium text-slate-700">{new Date(zone.created_at).toLocaleDateString('fr-FR')}</p>
                         </div>
                       )}
                       {zone.updated_at && (
                         <div>
-                          <span className="font-medium text-slate-700">Modifié le:</span>
-                          <p className="text-slate-600">{new Date(zone.updated_at).toLocaleDateString('fr-FR')}</p>
+                          <span className="text-slate-500">Modifié le :</span>
+                          <p className="font-medium text-slate-700">{new Date(zone.updated_at).toLocaleDateString('fr-FR')}</p>
                         </div>
                       )}
                       {zone.responsible_photo && (
-                        <div className="md:col-span-2">
-                          <span className="font-medium text-slate-700">Photo du responsable:</span>
-                          <div className="mt-2">
+                        <div className="col-span-2 pt-1">
+                          <span className="text-slate-500">Photo du responsable :</span>
+                          <div className="mt-1.5">
                             <img
                               src={buildAttachmentUrl(zone.responsible_photo)}
                               alt="Photo du responsable"
-                              className="w-24 h-24 object-cover rounded-lg border border-slate-300"
+                              className="w-16 h-16 object-cover rounded-lg border border-slate-300"
                             />
                           </div>
                         </div>
@@ -3622,249 +3662,289 @@ export default function RegionsZones() {
             setOpenEdit(open);
             if (!open) {
               setEditingZone(null);
-              setAllowLocationEdit(false); // Réinitialiser le contrôle de localisation
+              setAllowLocationEdit(false);
             }
           }}
         >
-          <DialogContent className="max-w-4xl max-h-[80vh] overflow-y-auto rounded-2xl">
-            <DialogHeader>
-              <DialogTitle className="text-2xl font-bold">Modifier la Zone</DialogTitle>
-              <DialogDescription className="text-slate-600">
-                Modifiez les informations de la zone de chasse sélectionnée
+          <DialogContent className="w-[95vw] max-w-xl max-h-[88vh] overflow-y-auto rounded-2xl p-5">
+            <DialogHeader className="pb-1">
+              <DialogTitle className="text-lg font-bold">Modifier la Zone</DialogTitle>
+              <DialogDescription className="text-xs text-slate-600">
+                Informations territoriales et liaison directe avec la fiche Amodiataire.
               </DialogDescription>
             </DialogHeader>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 py-4">
-              {/* Colonne 1 - Informations de base */}
-              <div className="space-y-4">
+            <div className="space-y-3.5 py-1">
+              {/* Bloc 1 : Informations de base */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                  Informations de la zone
+                </p>
                 <div>
-                  <Label className="text-slate-700 font-medium">Nom de la zone</Label>
+                  <Label className="text-xs text-slate-700">Nom de la zone</Label>
                   <Input
                     value={editForm.name}
                     onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
                     placeholder="Nom de la zone"
-                    className="mt-1.5 rounded-lg"
+                    className="mt-1 h-9 text-sm rounded-md bg-white"
                   />
                 </div>
-
-                <div>
-                  <Label className="text-slate-700 font-medium">Type de zone</Label>
-                  <Select value={editForm.type} onValueChange={(v) => setEditForm({ ...editForm, type: v })}>
-                    <SelectTrigger className="mt-1.5 rounded-lg"><SelectValue placeholder="Choisir le type" /></SelectTrigger>
-                    <SelectContent>
-                      {zoneTypesConfig.filter(t => t.isActive).length > 0
-                        ? zoneTypesConfig.filter(t => t.isActive).map(type => (
-                            <SelectItem key={type.key} value={type.key}>
-                              <div className="flex items-center gap-2">
-                                <div className="w-3 h-3 rounded-full" style={{ backgroundColor: type.color }} />
-                                {type.label}
-                              </div>
-                            </SelectItem>
-                          ))
-                        : defaultZoneTypes.map(type => (
-                            <SelectItem key={type.key} value={type.key}>
-                              <div className="flex items-center gap-2">
-                                <div className="w-3 h-3 rounded-full" style={{ backgroundColor: type.color }} />
-                                {type.label}
-                              </div>
-                            </SelectItem>
-                          ))
-                      }
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div>
-                  <Label className="text-slate-700 font-medium">Statut</Label>
-                  <Select value={editForm.status} onValueChange={(v) => setEditForm({ ...editForm, status: v })}>
-                    <SelectTrigger className="mt-1.5 rounded-lg"><SelectValue placeholder="Choisir le statut" /></SelectTrigger>
-                    <SelectContent>
-                      {zoneStatusesConfig.filter(s => s.isActive).length > 0
-                        ? zoneStatusesConfig.filter(s => s.isActive).map(status => (
-                            <SelectItem key={status.key} value={status.key}>
-                              {status.label}
-                            </SelectItem>
-                          ))
-                        : defaultZoneStatuses.map(status => (
-                            <SelectItem key={status.key} value={status.key}>
-                              {status.label}
-                            </SelectItem>
-                          ))
-                      }
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {/* Section Localisation avec contrôle de modification */}
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-slate-700 font-medium">Localisation</Label>
-                    {!allowLocationEdit ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setAllowLocationEdit(true)}
-                        className="text-xs h-8 px-3"
-                      >
-                        <Edit className="h-3 w-3 mr-1" />
-                        Modifier
-                      </Button>
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setAllowLocationEdit(false)}
-                        className="text-xs h-8 px-3 border-green-200 text-green-600 hover:bg-green-50"
-                      >
-                        <Check className="h-3 w-3 mr-1" />
-                        Valider
-                      </Button>
-                    )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <Label className="text-xs text-slate-700">Type de zone</Label>
+                    <Select value={editForm.type} onValueChange={(v) => setEditForm({ ...editForm, type: v })}>
+                      <SelectTrigger className="mt-1 h-9 text-sm rounded-md bg-white"><SelectValue placeholder="Choisir le type" /></SelectTrigger>
+                      <SelectContent>
+                        {zoneTypesConfig.filter(t => t.isActive).length > 0
+                          ? zoneTypesConfig.filter(t => t.isActive).map(type => (
+                              <SelectItem key={type.key} value={type.key}>
+                                <div className="flex items-center gap-2">
+                                  <div className="w-3 h-3 rounded-full" style={{ backgroundColor: type.color }} />
+                                  {type.label}
+                                </div>
+                              </SelectItem>
+                            ))
+                          : defaultZoneTypes.map(type => (
+                              <SelectItem key={type.key} value={type.key}>
+                                <div className="flex items-center gap-2">
+                                  <div className="w-3 h-3 rounded-full" style={{ backgroundColor: type.color }} />
+                                  {type.label}
+                                </div>
+                              </SelectItem>
+                            ))
+                        }
+                      </SelectContent>
+                    </Select>
                   </div>
-
-                  <div className={`transition-all duration-200 ${!allowLocationEdit ? 'opacity-60 pointer-events-none' : ''}`}>
-                    <LocationSelector
-                      selectedRegion={editForm.region}
-                      selectedDepartement={editForm.departement}
-                      selectedCommune={editForm.commune}
-                      selectedArrondissement={editForm.arrondissement}
-                      onRegionChange={(value) => setEditForm(prev => ({ ...prev, region: value, departement: '', commune: '', arrondissement: '' }))}
-                      onDepartementChange={(value) => setEditForm(prev => ({ ...prev, departement: value, commune: '', arrondissement: '' }))}
-                      onCommuneChange={(value) => setEditForm(prev => ({ ...prev, commune: value, arrondissement: '' }))}
-                      onArrondissementChange={(value) => setEditForm(prev => ({ ...prev, arrondissement: value }))}
-                      showCommune={true}
-                      showArrondissement={true}
-                      disabled={!allowLocationEdit}
-                    />
+                  <div>
+                    <Label className="text-xs text-slate-700">Statut</Label>
+                    <Select value={editForm.status} onValueChange={(v) => setEditForm({ ...editForm, status: v })}>
+                      <SelectTrigger className="mt-1 h-9 text-sm rounded-md bg-white"><SelectValue placeholder="Choisir le statut" /></SelectTrigger>
+                      <SelectContent>
+                        {zoneStatusesConfig.filter(s => s.isActive).length > 0
+                          ? zoneStatusesConfig.filter(s => s.isActive).map(status => (
+                              <SelectItem key={status.key} value={status.key}>
+                                {status.label}
+                              </SelectItem>
+                            ))
+                          : defaultZoneStatuses.map(status => (
+                              <SelectItem key={status.key} value={status.key}>
+                                {status.label}
+                              </SelectItem>
+                            ))
+                        }
+                      </SelectContent>
+                    </Select>
                   </div>
-
-                  {!allowLocationEdit && (
-                    <p className="text-xs text-slate-500 italic">
-                      La localisation est verrouillée. Cliquez sur "Modifier" pour la déverrouiller.
-                    </p>
-                  )}
                 </div>
               </div>
 
-              {/* Colonne 2 - Responsable et ressources */}
-              <div className="space-y-4">
-                <div className="bg-slate-50 rounded-lg p-4 border border-slate-200">
-                  <h4 className="font-semibold text-slate-800 mb-4">Responsable de Zone</h4>
-                  <div className="space-y-3">
-                    <div>
-                      <Label className="text-slate-700 text-sm">Nom du responsable</Label>
-                      <Input
-                        value={editForm.responsible_name}
-                        onChange={(e) => setEditForm({ ...editForm, responsible_name: e.target.value })}
-                        placeholder="Nom complet"
-                        className="mt-1 rounded-md"
-                      />
-                    </div>
-                    <div>
-                      <Label className="text-slate-700 text-sm">Téléphone</Label>
-                      <Input
-                        value={editForm.responsible_phone}
-                        onChange={(e) => setEditForm({ ...editForm, responsible_phone: e.target.value })}
-                        placeholder="+221 XX XXX XX XX"
-                        className="mt-1 rounded-md"
-                      />
-                    </div>
-                    <div>
-                      <Label className="text-slate-700 text-sm">Email</Label>
-                      <Input
-                        value={editForm.responsible_email}
-                        onChange={(e) => setEditForm({ ...editForm, responsible_email: e.target.value })}
-                        placeholder="responsable@example.com"
-                        className="mt-1 rounded-md"
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <Label className="text-slate-700 text-sm">Photo du responsable</Label>
-                      <Input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) {
-                            setEditForm({ ...editForm, responsible_photo: file });
-                          }
-                        }}
-                        className="mt-1 rounded-md w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
-                      />
-                      {editForm.responsible_photo && (
-                        <p className="text-xs text-slate-500 mt-1 break-all [overflow-wrap:anywhere]">
-                          Fichier sélectionné: {(editForm.responsible_photo as File).name}
-                        </p>
-                      )}
-                    </div>
-                  </div>
+              {/* Bloc 2 : Localisation */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">Localisation</Label>
+                  {!allowLocationEdit ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setAllowLocationEdit(true)}
+                      className="text-xs h-7 px-2.5 bg-white"
+                    >
+                      <Edit className="h-3 w-3 mr-1" />
+                      Modifier
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setAllowLocationEdit(false)}
+                      className="text-xs h-7 px-2.5 border-green-200 text-green-600 bg-green-50"
+                    >
+                      <Check className="h-3 w-3 mr-1" />
+                      Valider
+                    </Button>
+                  )}
                 </div>
 
-                <div className="bg-slate-50 rounded-lg p-4 border border-slate-200">
-                  <h4 className="font-semibold text-slate-800 mb-4">Ressources Humaines</h4>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <Label className="text-slate-700 text-sm">Nombre de guides</Label>
-                      <Input
-                        type="number"
-                        min="0"
-                        value={editForm.guides_count}
-                        onChange={(e) => setEditForm({ ...editForm, guides_count: e.target.value })}
-                        placeholder="0"
-                        className="mt-1 rounded-md"
-                      />
-                    </div>
-                    <div>
-                      <Label className="text-slate-700 text-sm">Nombre de pisteurs</Label>
-                      <Input
-                        type="number"
-                        min="0"
-                        value={editForm.trackers_count}
-                        onChange={(e) => setEditForm({ ...editForm, trackers_count: e.target.value })}
-                        placeholder="0"
-                        className="mt-1 rounded-md"
-                      />
-                    </div>
-                  </div>
+                <div className={`transition-all duration-200 ${!allowLocationEdit ? 'opacity-60 pointer-events-none' : ''}`}>
+                  <LocationSelector
+                    selectedRegion={editForm.region}
+                    selectedDepartement={editForm.departement}
+                    selectedCommune={editForm.commune}
+                    selectedArrondissement={editForm.arrondissement}
+                    onRegionChange={(value) => setEditForm(prev => ({ ...prev, region: value, departement: '', commune: '', arrondissement: '' }))}
+                    onDepartementChange={(value) => setEditForm(prev => ({ ...prev, departement: value, commune: '', arrondissement: '' }))}
+                    onCommuneChange={(value) => setEditForm(prev => ({ ...prev, commune: value, arrondissement: '' }))}
+                    onArrondissementChange={(value) => setEditForm(prev => ({ ...prev, arrondissement: value }))}
+                    showCommune={true}
+                    showArrondissement={true}
+                    disabled={!allowLocationEdit}
+                  />
+                </div>
+              </div>
+
+              {/* Bloc 3 : Liaison Amodiataire / Responsable de Zone (points de liaison avec Nouvel Amodiataire) */}
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-900 flex items-center gap-1.5">
+                    <Link2 className="h-3.5 w-3.5 text-emerald-700" />
+                    Amodiataire / Responsable de Zone
+                  </p>
+                  <span className="text-[10px] text-emerald-800">Connecté aux fiches Amodiataires</span>
                 </div>
 
                 <div>
-                  <Label className="text-slate-700 font-medium">Notes et observations</Label>
+                  <Label className="text-xs text-slate-700">Lier à un amodiataire enregistré</Label>
+                  <Select
+                    value={editForm.amodiataire_id || "none"}
+                    onValueChange={(val) => {
+                      if (val === "none") {
+                        setEditForm((prev) => ({ ...prev, amodiataire_id: "" }));
+                        return;
+                      }
+                      const chosen = amodiatairesOptions.find((a) => String(a.id) === val);
+                      setEditForm((prev) => ({
+                        ...prev,
+                        amodiataire_id: val,
+                        responsible_name: chosen?.name || prev.responsible_name,
+                        responsible_phone: chosen?.phone ? formatSenegalPhone(chosen.phone) : prev.responsible_phone,
+                        responsible_email: chosen?.email || prev.responsible_email,
+                      }));
+                    }}
+                  >
+                    <SelectTrigger className="mt-1 h-9 text-sm rounded-md bg-white">
+                      <SelectValue placeholder="Choisir un amodiataire ou saisir manuellement..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">— Aucun (saisie manuelle) —</SelectItem>
+                      {amodiatairesOptions.map((a) => (
+                        <SelectItem key={a.id} value={String(a.id)}>
+                          {a.name}{a.companyName ? ` (${a.companyName})` : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <Label className="text-xs text-slate-700">Nom du responsable</Label>
+                    <Input
+                      value={editForm.responsible_name}
+                      onChange={(e) => setEditForm({ ...editForm, responsible_name: e.target.value })}
+                      placeholder="Nom complet"
+                      className="mt-1 h-9 text-sm rounded-md bg-white"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs text-slate-700">Téléphone (9 chiffres)</Label>
+                    <Input
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={12}
+                      value={editForm.responsible_phone}
+                      onChange={(e) => setEditForm({ ...editForm, responsible_phone: formatSenegalPhone(e.target.value) })}
+                      placeholder="XX XXX XX XX"
+                      className="mt-1 h-9 text-sm rounded-md bg-white"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs text-slate-700">Email</Label>
+                    <Input
+                      type="email"
+                      value={editForm.responsible_email}
+                      onChange={(e) => setEditForm({ ...editForm, responsible_email: e.target.value })}
+                      placeholder="responsable@domaine.com"
+                      className="mt-1 h-9 text-sm rounded-md bg-white"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <Label className="text-xs text-slate-700">Photo du responsable</Label>
+                    <Input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          setEditForm({ ...editForm, responsible_photo: file });
+                        }
+                      }}
+                      className="mt-1 h-9 text-xs rounded-md bg-white w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Bloc 4 : Ressources Humaines & Notes */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                  Ressources Humaines &amp; Notes
+                </p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <Label className="text-xs text-slate-700">Guides</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      value={editForm.guides_count}
+                      onChange={(e) => setEditForm({ ...editForm, guides_count: e.target.value })}
+                      placeholder="0"
+                      className="mt-1 h-9 text-sm rounded-md bg-white"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs text-slate-700">Pisteurs</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      value={editForm.trackers_count}
+                      onChange={(e) => setEditForm({ ...editForm, trackers_count: e.target.value })}
+                      placeholder="0"
+                      className="mt-1 h-9 text-sm rounded-md bg-white"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <Label className="text-xs text-slate-700">Notes et observations</Label>
                   <textarea
                     value={editForm.notes}
                     onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
-                    placeholder="Observations sur la zone, particularités, etc."
-                    className="mt-1.5 w-full h-24 p-3 border border-slate-300 rounded-lg resize-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    placeholder="Observations sur la zone, particularités..."
+                    className="mt-1 w-full h-16 p-2.5 text-sm border border-slate-300 rounded-md resize-none bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                   />
                 </div>
               </div>
             </div>
 
             {/* Boutons d'action */}
-            <DialogFooter className="pt-6 border-t border-slate-200">
-              <div className="flex justify-between w-full">
-                <div className="flex gap-2">
+            <DialogFooter className="pt-3 border-t border-slate-200 gap-2">
+              <div className="flex flex-wrap justify-between w-full gap-2">
+                <div className="flex gap-1.5">
                   <Button
+                    type="button"
                     variant="outline"
+                    size="sm"
                     onClick={() => setOpenAttachmentsZoneId(editingZone?.id || null)}
-                    className="rounded-lg"
+                    className="rounded-lg text-xs"
                   >
                     Pièces jointes
                   </Button>
                   <Button
+                    type="button"
                     variant="outline"
+                    size="sm"
                     onClick={() => setOpenCoordinatesZoneId(editingZone?.id || null)}
-                    className="rounded-lg"
+                    className="rounded-lg text-xs"
                   >
-                    Modifier coordonnées
+                    Coordonnées
                   </Button>
                 </div>
                 <div className="flex gap-2">
-                  <Button variant="outline" onClick={() => setOpenEdit(false)} className="rounded-lg">
+                  <Button variant="outline" size="sm" onClick={() => setOpenEdit(false)} className="rounded-lg">
                     Annuler
                   </Button>
-                  <Button onClick={onSubmitEdit} className="rounded-lg bg-gradient-to-r from-blue-600 to-blue-700">
+                  <Button size="sm" onClick={onSubmitEdit} className="rounded-lg bg-gradient-to-r from-blue-600 to-blue-700">
                     Enregistrer
                   </Button>
                 </div>

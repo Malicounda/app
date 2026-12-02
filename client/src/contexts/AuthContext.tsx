@@ -17,6 +17,7 @@ import { getLoginRoute, resolveLogoutRedirectRoute } from "@/utils/getLoginRoute
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import {
   clearOpaqueRouteMap,
+  hasOpaqueRouteMap,
   hydrateOpaqueRouteMapFromPreferences,
   setOpaqueRouteMap,
 } from "@/lib/opaqueRouter";
@@ -390,9 +391,17 @@ export function AuthProvider({
       await clearSession();
       await afterLogoutClearAll();
 
-      setLocation(targetRoute, { replace: true });
       setUser(null);
       setIsAuthenticated(false);
+      setLocation(targetRoute, { replace: true });
+      if (typeof window !== "undefined") {
+        window.setTimeout(() => {
+          const cur = window.location.pathname + window.location.search;
+          if (cur !== targetRoute) {
+            window.location.replace(targetRoute);
+          }
+        }, 60);
+      }
     } finally {
       isLoggingOutRef.current = false;
     }
@@ -403,23 +412,35 @@ export function AuthProvider({
     const init = async () => {
       try {
         const token = await getPreference("token");
-        
-        if (token) {
+        const savedSessionStr = await getPreference(SESSION_KEY);
+        const hasLocalAuth = Boolean(token || savedSessionStr);
+
+        if (hasLocalAuth) {
           await hydrateOpaqueRouteMapFromPreferences();
           // Optimistic initialization from local session
-          try {
-            const savedSessionStr = await getPreference(SESSION_KEY);
-            if (savedSessionStr) {
+          if (savedSessionStr) {
+            try {
               const savedUser = JSON.parse(savedSessionStr);
               setUser(savedUser);
               setIsAuthenticated(true);
+            } catch (e) {
+              if (import.meta.env.DEV) console.warn("Optimistic session load failed", e);
             }
-          } catch (e) {
-            if (import.meta.env.DEV) console.warn("Optimistic session load failed", e);
           }
-          
-          // Refresh in background without awaiting (prevents 50s splash screen on backend cold start)
-          refreshUser().catch(err => { if (import.meta.env.DEV) console.error(err); });
+
+          // Si l'URL courante est opaque (/c/...) et la table d'itinéraires n'est pas encore hydratée,
+          // attendre refreshUser() pour éviter un flash 404 intermittent au chargement.
+          const isOpaqueBoot =
+            typeof window !== "undefined" &&
+            window.location.pathname.startsWith("/c/") &&
+            !hasOpaqueRouteMap();
+
+          if (isOpaqueBoot) {
+            await refreshUser().catch(err => { if (import.meta.env.DEV) console.error(err); });
+          } else {
+            // Refresh in background without awaiting (prevents 50s splash screen on backend cold start)
+            refreshUser().catch(err => { if (import.meta.env.DEV) console.error(err); });
+          }
         }
       } finally {
         setAuthInitialized(true);
