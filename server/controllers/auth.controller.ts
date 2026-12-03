@@ -313,6 +313,17 @@ export const login = async (req: Request, res: Response) => {
             .toLowerCase()
             .replace(/_/g, '-');
 
+        // L'APK Chasse est strictement réservé aux chasseurs et aux guides de chasse (accès refusé aux amodiataires)
+        const userAgentHeader = String(req.headers['user-agent'] || '');
+        const isChasseApkRequest = userAgentHeader.includes('ChasseAPK');
+        if (isChasseApkRequest && !isSuperAdmin && normalizedRole !== 'hunter' && normalizedRole !== 'hunting-guide') {
+            console.warn(`[LOGIN] Accès ChasseAPK refusé pour ${user.username} (role=${normalizedRole})`);
+            return res.status(403).json({
+                message: "L'application mobile Chasse est réservée exclusivement aux chasseurs et aux guides de chasse. Veuillez vous connecter depuis le portail web.",
+                code: "APK_ROLE_RESTRICTED",
+            });
+        }
+
         // Résoudre guideId depuis hunting_guides pour les comptes guides
         let resolvedGuideId: number | null = (user as any).guideId ? Number((user as any).guideId) : null;
         if (normalizedRole === 'hunting-guide' && !resolvedGuideId) {

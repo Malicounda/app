@@ -208,17 +208,18 @@ export function useSessionHeartbeat(
     disableLockRef.current = disableLock;
   }, [disableLock]);
 
-  // Charger la durée dynamique depuis le serveur dès l'authentification / focus
+  // Charger et synchroniser dynamiquement la durée d'inactivité depuis le serveur (sans redémarrage)
   useEffect(() => {
     if (!isAuthenticated) return;
     let cancelled = false;
     const fetchConfig = async () => {
       try {
-        const cfg = await apiRequest<{ inactivityLockMs?: number }>({
-          url: "/api/auth/session-config",
+        const res = await authenticatedFetch("/api/auth/session-config", {
           method: "GET",
-          silent: true,
+          cache: "no-store",
         });
+        if (!res.ok) return;
+        const cfg = (await res.json()) as { inactivityLockMs?: number };
         if (!cancelled && cfg?.inactivityLockMs) {
           applyDynamicInactivityTimeout(cfg.inactivityLockMs);
         }
@@ -228,6 +229,12 @@ export function useSessionHeartbeat(
     };
     void fetchConfig();
 
+    // Synchronisation périodique légère (20s) indépendante de l'activité pour appliquer immédiatement
+    // toute modification effectuée par le Super Administrateur dans un autre navigateur/onglet.
+    const configPollTimer = setInterval(() => {
+      void fetchConfig();
+    }, 20_000);
+
     const onPolicyUpdated = (e: Event) => {
       const nextMs = (e as CustomEvent).detail;
       applyDynamicInactivityTimeout(nextMs);
@@ -235,12 +242,20 @@ export function useSessionHeartbeat(
     const onFocus = () => {
       void fetchConfig();
     };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void fetchConfig();
+      }
+    };
     window.addEventListener("scodi:inactivity-lock-updated", onPolicyUpdated);
     window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       cancelled = true;
+      clearInterval(configPollTimer);
       window.removeEventListener("scodi:inactivity-lock-updated", onPolicyUpdated);
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [isAuthenticated, applyDynamicInactivityTimeout]);
 

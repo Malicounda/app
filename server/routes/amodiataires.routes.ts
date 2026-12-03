@@ -6,7 +6,9 @@ import multer from 'multer';
 import path from 'path';
 import { db } from '../db.js';
 import { ensureAmodiatairesSchema } from '../lib/amodiatairesBootstrap.js';
+import { normalizeOriginalFilename } from '../lib/filenameEncoding.js';
 import { getUploadsDir } from '../lib/uploadsPath.js';
+import amodiataireChatRoutes from './amodiataire-chat.routes.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
 const router = express.Router();
@@ -23,7 +25,7 @@ const sanitizeFilename = (name: string) => name.replace(/[^A-Za-z0-9_.-]+/g, '_'
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, amodiatairesUploadsDir),
   filename: (_req, file, cb) => {
-    const original = file.originalname || 'file';
+    const original = normalizeOriginalFilename(file.originalname || 'file');
     const ext = path.extname(original) || '';
     const base = path.basename(original, ext);
     const safeBase = sanitizeFilename(base).slice(0, 80) || 'doc';
@@ -130,7 +132,7 @@ async function createAndActivateChasseAmodiataireAccount(params: {
 
 function mapUploadedFiles(files: Express.Multer.File[] | undefined) {
   return (files || []).map((f) => ({
-    name: f.originalname || f.filename,
+    name: normalizeOriginalFilename(f.originalname || f.filename),
     filename: f.filename,
     url: `/uploads/amodiataires/${f.filename}`,
     mime: f.mimetype,
@@ -139,12 +141,21 @@ function mapUploadedFiles(files: Express.Multer.File[] | undefined) {
   }));
 }
 
+function normalizeAttachmentList(arr: any[]): any[] {
+  return arr.map((item) => {
+    if (item && typeof item === 'object' && typeof item.name === 'string') {
+      return { ...item, name: normalizeOriginalFilename(item.name) };
+    }
+    return item;
+  });
+}
+
 function parseJsonArray(val: any): any[] {
-  if (Array.isArray(val)) return val;
+  if (Array.isArray(val)) return normalizeAttachmentList(val);
   if (typeof val === 'string') {
     try {
       const parsed = JSON.parse(val);
-      return Array.isArray(parsed) ? parsed : [];
+      return Array.isArray(parsed) ? normalizeAttachmentList(parsed) : [];
     } catch {
       return [];
     }
@@ -286,6 +297,9 @@ router.use(isAuthenticated, async (_req, res, next) => {
   }
 });
 
+// Sous-routeur dédié à la messagerie WhatsApp Web (groupes zone/région + contacts officiels + recherche)
+router.use('/chat', amodiataireChatRoutes);
+
 // GET /api/amodiataires/locations — régions et départements depuis la base
 router.get('/locations', async (_req: Request, res: Response) => {
   try {
@@ -402,12 +416,23 @@ router.get('/me', async (req: Request, res: Response) => {
     const rows = asRows(
       await db.execute(sql`
         SELECT
-          id, user_id AS "userId", name, company_name AS "companyName",
-          phone, email, id_number AS "idNumber", photo,
-          region, departement, commune, address, notes,
-          is_active AS "isActive", created_at AS "createdAt"
-        FROM amodiataires
-        WHERE user_id = ${Number(user.id)}
+          a.id, a.user_id AS "userId", a.name, a.company_name AS "companyName",
+          a.phone, a.email, a.id_number AS "idNumber",
+          COALESCE(
+            NULLIF(TRIM(a.photo), ''),
+            (
+              SELECT NULLIF(TRIM(z.responsible_photo), '')
+              FROM zones z
+              WHERE z.amodiataire_id = a.id
+                AND NULLIF(TRIM(z.responsible_photo), '') IS NOT NULL
+              ORDER BY z.id ASC
+              LIMIT 1
+            )
+          ) AS photo,
+          a.region, a.departement, a.commune, a.address, a.notes,
+          a.is_active AS "isActive", a.created_at AS "createdAt"
+        FROM amodiataires a
+        WHERE a.user_id = ${Number(user.id)}
         LIMIT 1
       `)
     );
@@ -421,8 +446,8 @@ router.get('/me', async (req: Request, res: Response) => {
   }
 });
 
-// PUT /api/amodiataires/me/profile — mise à jour sécurisée du profil personnel de l'amodiataire connecté
-router.put('/me/profile', upload.single('photo'), async (req: Request, res: Response) => {
+// PUT /api/amodiataires/me/profile — mise à jour sécurisée (téléphone, email, mot de passe ; photo verrouillée en lecture seule)
+router.put('/me/profile', async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);
     if (!user?.id) return res.status(401).json({ message: 'Non authentifié' });
@@ -438,20 +463,13 @@ router.put('/me/profile', upload.single('photo'), async (req: Request, res: Resp
     const body = req.body || {};
     const nextPhone = body.phone !== undefined ? String(body.phone || '').trim() || null : amo.phone;
     const nextEmail = body.email !== undefined ? String(body.email || '').trim() || null : amo.email;
-    const nextAddress = body.address !== undefined ? String(body.address || '').trim() || null : amo.address;
-    const nextCommune = body.commune !== undefined ? String(body.commune || '').trim() || null : amo.commune;
-    const nextCompanyName = body.companyName !== undefined ? String(body.companyName || '').trim() || null : amo.company_name;
-    const nextPhoto = req.file ? `/uploads/amodiataires/${req.file.filename}` : amo.photo;
 
+    // La photo de profil, le nom et la société restent strictement non modifiables par l'amodiataire
     await db.execute(sql`
       UPDATE amodiataires
       SET
         phone = ${nextPhone},
         email = ${nextEmail},
-        address = ${nextAddress},
-        commune = ${nextCommune},
-        company_name = ${nextCompanyName},
-        photo = ${nextPhoto},
         updated_at = NOW()
       WHERE id = ${Number(amo.id)}
     `);
@@ -494,6 +512,475 @@ router.put('/me/profile', upload.single('photo'), async (req: Request, res: Resp
   }
 });
 
+// GET /api/amodiataires/me/map-data — données cartographiques strictement filtrées pour l'amodiataire connecté
+// Retourne uniquement : sa/ses zone(s) amodiée(s), son département, ses communes, les abattages dans sa zone,
+// et les zones protégées de son département (Forêt classée, AMP, Réserve, Zone tampon).
+router.get('/me/map-data', async (req: Request, res: Response) => {
+  try {
+    const user = getRequester(req);
+    if (!user?.id) return res.status(401).json({ message: 'Non authentifié' });
+
+    const amoRows = asRows(
+      await db.execute(sql`
+        SELECT id, name, company_name AS "companyName", region, departement
+        FROM amodiataires
+        WHERE user_id = ${Number(user.id)}
+        LIMIT 1
+      `)
+    );
+    const amo = amoRows[0];
+    if (!amo) {
+      return res.status(404).json({ message: 'Aucune fiche amodiataire associée à ce compte.' });
+    }
+    const amoId = Number(amo.id);
+
+    const parseGeo = (raw: any) => {
+      if (!raw) return null;
+      try {
+        return typeof raw === 'string' ? JSON.parse(raw) : raw;
+      } catch {
+        return null;
+      }
+    };
+
+    // 1. Uniquement les zones amodiées appartenant à cet amodiataire
+    const zoneRows = asRows(
+      await db.execute(sql`
+        SELECT
+          z.id, z.name, z.type, z.status, z.color, z.amodiataire_id AS "amodiataireId",
+          z.responsible_name AS "responsibleName", z.responsible_phone AS "responsiblePhone",
+          z.responsible_email AS "responsibleEmail", z.guides_count AS "guidesCount",
+          z.trackers_count AS "trackersCount",
+          z.region, z.departement, z.commune, z.arrondissement,
+          z.centroid_lat AS "centroidLat", z.centroid_lon AS "centroidLon",
+          COALESCE(
+            CASE WHEN z.geometry IS NOT NULL THEN ST_Area(Geography(z.geometry)) / 10000.0 ELSE NULL END,
+            z.area_sq_km * 100.0,
+            0
+          ) AS "surface_ha",
+          CASE WHEN z.geometry IS NOT NULL THEN ST_Perimeter(Geography(z.geometry)) ELSE NULL END AS "perimetre_m",
+          CASE WHEN z.geometry IS NOT NULL THEN ST_AsGeoJSON(ST_SimplifyPreserveTopology(ST_Transform(ST_Force2D(z.geometry), 4326), 0.0002)) ELSE NULL END AS geojson,
+          CASE WHEN z.geometry IS NOT NULL THEN ST_Y(ST_Centroid(ST_Transform(ST_Force2D(z.geometry), 4326))) ELSE z.centroid_lat END AS "calcLat",
+          CASE WHEN z.geometry IS NOT NULL THEN ST_X(ST_Centroid(ST_Transform(ST_Force2D(z.geometry), 4326))) ELSE z.centroid_lon END AS "calcLon"
+        FROM zones z
+        WHERE z.amodiataire_id = ${amoId}
+        ORDER BY z.name ASC
+      `)
+    );
+
+    const amodieesFeatures = zoneRows
+      .map((z) => {
+        const geometry = parseGeo(z.geojson);
+        if (!geometry) return null;
+        return {
+          type: 'Feature' as const,
+          geometry,
+          properties: {
+            id: z.id,
+            name: z.name,
+            nom: z.name,
+            type: 'amodiee',
+            status: z.status || 'active',
+            color: z.color || '#10b981',
+            region: z.region || amo.region || null,
+            departement: z.departement || amo.departement || null,
+            commune: z.commune || null,
+            surface_ha: Number(z.surface_ha || 0),
+            perimetre_m: z.perimetre_m != null ? Number(z.perimetre_m) : null,
+            responsible_name: z.responsibleName || amo.name || null,
+            responsible_phone: z.responsiblePhone || null,
+            responsible_email: z.responsibleEmail || null,
+            guides_count: Number(z.guidesCount || 0),
+            trackers_count: Number(z.trackersCount || 0),
+          },
+        };
+      })
+      .filter(Boolean);
+
+    // Centre par défaut basé sur la première zone amodiée
+    let center: [number, number] | null = null;
+    for (const z of zoneRows) {
+      const lat = Number(z.calcLat);
+      const lon = Number(z.calcLon);
+      if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+        center = [lat, lon];
+        break;
+      }
+    }
+
+    // 2. Résoudre le département de l'amodiataire (par intersection PostGIS avec sa zone amodiée en priorité, puis par nom)
+    let deptRow: any = null;
+    try {
+      const depBySpatial = asRows(
+        await db.execute(sql`
+          SELECT
+            d.id, d.nom, d.code, d.region_id AS "regionId", r.nom AS "regionNom",
+            ST_AsGeoJSON(ST_Transform(ST_Force2D(d.geom), 4326)) AS geojson,
+            ST_Y(ST_Centroid(ST_Transform(ST_Force2D(d.geom), 4326))) AS "centerLat",
+            ST_X(ST_Centroid(ST_Transform(ST_Force2D(d.geom), 4326))) AS "centerLon"
+          FROM departements d
+          LEFT JOIN regions r ON r.id = d.region_id
+          WHERE d.geom IS NOT NULL
+            AND EXISTS (
+              SELECT 1 FROM zones z
+              WHERE z.amodiataire_id = ${amoId}
+                AND z.geometry IS NOT NULL
+                AND ST_Intersects(d.geom, ST_Transform(ST_Force2D(z.geometry), ST_SRID(d.geom)))
+            )
+          ORDER BY d.id ASC
+          LIMIT 1
+        `)
+      );
+      deptRow = depBySpatial[0] || null;
+    } catch {}
+
+    if (!deptRow) {
+      const candidateDept = String(
+        zoneRows.find((z) => z.departement)?.departement || amo.departement || ''
+      )
+        .replace(/^Secteur\s+/i, '')
+        .trim();
+      if (candidateDept) {
+        try {
+          const depByName = asRows(
+            await db.execute(sql`
+              SELECT
+                d.id, d.nom, d.code, d.region_id AS "regionId", r.nom AS "regionNom",
+                ST_AsGeoJSON(ST_Transform(ST_Force2D(d.geom), 4326)) AS geojson,
+                ST_Y(ST_Centroid(ST_Transform(ST_Force2D(d.geom), 4326))) AS "centerLat",
+                ST_X(ST_Centroid(ST_Transform(ST_Force2D(d.geom), 4326))) AS "centerLon"
+              FROM departements d
+              LEFT JOIN regions r ON r.id = d.region_id
+              WHERE LOWER(TRIM(d.nom)) = LOWER(${candidateDept})
+                 OR LOWER(TRIM(d.nom)) LIKE LOWER(${`%${candidateDept}%`})
+              LIMIT 1
+            `)
+          );
+          deptRow = depByName[0] || null;
+        } catch {}
+      }
+    }
+
+    if (!center && deptRow) {
+      const lat = Number(deptRow.centerLat);
+      const lon = Number(deptRow.centerLon);
+      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        center = [lat, lon];
+      }
+    }
+
+    const departementsFeatures = deptRow?.geojson
+      ? [
+          {
+            type: 'Feature' as const,
+            geometry: parseGeo(deptRow.geojson),
+            properties: {
+              id: deptRow.id,
+              nom: deptRow.nom,
+              name: deptRow.nom,
+              code: deptRow.code || null,
+              region: deptRow.regionNom || amo.region || null,
+            },
+          },
+        ].filter((f) => Boolean(f.geometry))
+      : [];
+
+    // 3. Communes appartenant strictement à son département
+    let communesFeatures: any[] = [];
+    if (deptRow?.id) {
+      try {
+        const commRows = asRows(
+          await db.execute(sql`
+            SELECT
+              c.id, c.nom,
+              ST_AsGeoJSON(ST_Transform(ST_Force2D(c.geom), 4326)) AS geojson
+            FROM communes c
+            WHERE c.geom IS NOT NULL
+              AND (
+                c.departement_id = ${Number(deptRow.id)}
+                OR EXISTS (
+                  SELECT 1 FROM departements d
+                  WHERE d.id = ${Number(deptRow.id)}
+                    AND d.geom IS NOT NULL
+                    AND ST_Intersects(d.geom, ST_Transform(ST_PointOnSurface(ST_Force2D(c.geom)), ST_SRID(d.geom)))
+                )
+              )
+            ORDER BY c.nom ASC
+          `)
+        );
+        communesFeatures = commRows
+          .map((c) => {
+            const geometry = parseGeo(c.geojson);
+            if (!geometry) return null;
+            return {
+              type: 'Feature' as const,
+              geometry,
+              properties: {
+                id: c.id,
+                nom: c.nom,
+                name: c.nom,
+                departement: deptRow.nom,
+              },
+            };
+          })
+          .filter(Boolean);
+      } catch (commErr) {
+        console.warn('[GET /amodiataires/me/map-data] communes query failed:', commErr);
+      }
+    }
+
+    // 4. Zones protégées de son département uniquement : Forêt classée, AMP, Réserve, Zone tampon
+    const foretClasseeFeatures: any[] = [];
+    const ampFeatures: any[] = [];
+    const reserveFeatures: any[] = [];
+    const zoneTamponFeatures: any[] = [];
+
+    if (deptRow?.id) {
+      try {
+        const pzCols = asRows(
+          await db.execute(sql`
+            SELECT column_name, data_type
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'protected_zones'
+          `)
+        );
+        const colNames = pzCols.map((c) => c.column_name);
+        const geomCol = colNames.includes('geom')
+          ? 'geom'
+          : colNames.includes('zone_geo')
+            ? 'zone_geo'
+            : colNames.includes('geometry')
+              ? 'geometry'
+              : null;
+
+        if (geomCol) {
+          const colType = String(pzCols.find((c) => c.column_name === geomCol)?.data_type || '').toLowerCase();
+          const fallbackSrid = parseInt(process.env.PROTECTED_ZONES_SRID || '32628', 10);
+          const srcExpr =
+            geomCol === 'geom' || geomCol === 'zone_geo'
+              ? `${geomCol} AS geom0`
+              : colType.includes('json')
+                ? `CASE WHEN ${geomCol} IS NULL THEN NULL WHEN jsonb_typeof(${geomCol}) = 'object' AND (${geomCol}->>'type') = 'Feature' THEN ST_GeomFromGeoJSON((${geomCol}->'geometry')::text) ELSE ST_GeomFromGeoJSON(${geomCol}::text) END AS geom0`
+                : `CASE WHEN ${geomCol} IS NULL OR trim(${geomCol}) = '' THEN NULL ELSE ST_GeomFromGeoJSON(${geomCol}) END AS geom0`;
+
+          const pzSql = `
+            WITH dept_area AS (
+              SELECT geom FROM departements WHERE id = ${Number(deptRow.id)} AND geom IS NOT NULL LIMIT 1
+            ),
+            src AS (
+              SELECT id, name, type, surface_ha, perimetre_m, ${srcExpr}
+              FROM protected_zones
+              WHERE LOWER(COALESCE(type, '')) IN ('foret_classee', 'amp', 'reserve', 'zone_tampon')
+                 OR LOWER(COALESCE(type, '')) LIKE '%foret%'
+                 OR LOWER(COALESCE(type, '')) LIKE '%reserve%'
+                 OR LOWER(COALESCE(type, '')) LIKE '%tampon%'
+                 OR LOWER(COALESCE(type, '')) LIKE '%marine%'
+            ),
+            norm AS (
+              SELECT
+                id, name, type, surface_ha, perimetre_m,
+                CASE
+                  WHEN geom0 IS NULL THEN NULL
+                  WHEN ST_SRID(geom0) = 0 THEN ST_SetSRID(
+                    geom0,
+                    CASE
+                      WHEN abs(ST_XMin(ST_Envelope(geom0))) > 180 OR abs(ST_XMax(ST_Envelope(geom0))) > 180
+                        OR abs(ST_YMin(ST_Envelope(geom0))) > 90 OR abs(ST_YMax(ST_Envelope(geom0))) > 90
+                      THEN ${fallbackSrid}
+                      ELSE 4326
+                    END
+                  )
+                  ELSE geom0
+                END AS geom_set
+              FROM src
+            )
+            SELECT
+              n.id, n.name, n.type, n.surface_ha, n.perimetre_m,
+              ST_AsGeoJSON(ST_Transform(ST_Force2D(n.geom_set), 4326)) AS geojson
+            FROM norm n
+            JOIN dept_area da
+              ON n.geom_set IS NOT NULL
+             AND ST_Intersects(ST_Transform(ST_Force2D(n.geom_set), ST_SRID(da.geom)), da.geom)
+          `;
+          const pzRows = asRows(await db.execute(sql.raw(pzSql)));
+          for (const pz of pzRows) {
+            const geometry = parseGeo(pz.geojson);
+            if (!geometry) continue;
+            const rawType = normalizeStr(pz.type);
+            let mappedType: 'foret_classee' | 'amp' | 'reserve' | 'zone_tampon' | null = null;
+            if (rawType.includes('foret')) mappedType = 'foret_classee';
+            else if (rawType === 'amp' || rawType.includes('marine')) mappedType = 'amp';
+            else if (rawType.includes('tampon')) mappedType = 'zone_tampon';
+            else if (rawType.includes('reserve')) mappedType = 'reserve';
+            if (!mappedType) continue;
+
+            const feature = {
+              type: 'Feature' as const,
+              geometry,
+              properties: {
+                id: pz.id,
+                name: pz.name || mappedType,
+                nom: pz.name || mappedType,
+                type: mappedType,
+                surface_ha: pz.surface_ha != null ? Number(pz.surface_ha) : null,
+                perimetre_m: pz.perimetre_m != null ? Number(pz.perimetre_m) : null,
+                departement: deptRow.nom,
+                region: deptRow.regionNom || amo.region || null,
+              },
+            };
+            if (mappedType === 'foret_classee') foretClasseeFeatures.push(feature);
+            else if (mappedType === 'amp') ampFeatures.push(feature);
+            else if (mappedType === 'reserve') reserveFeatures.push(feature);
+            else if (mappedType === 'zone_tampon') zoneTamponFeatures.push(feature);
+          }
+        }
+      } catch (pzErr) {
+        console.warn('[GET /amodiataires/me/map-data] protected_zones query failed:', pzErr);
+      }
+    }
+
+    // 5. Abattages (prélèvements validés & déclarations) effectués strictement dans sa / ses zone(s) amodiée(s)
+    const abattages: any[] = [];
+    if (zoneRows.length > 0) {
+      try {
+        const actRows = asRows(
+          await db.execute(sql`
+            SELECT
+              ha.id,
+              ha.lat,
+              ha.lon,
+              ha.species_name AS "species",
+              ha.scientific_name AS "scientificName",
+              ha.quantity,
+              COALESCE(ha.hunting_date, ha.created_at) AS "date",
+              ha.location,
+              ha.region,
+              ha.departement,
+              ha.commune,
+              COALESCE(ha.permit_number, p.permit_number) AS "permitNumber",
+              z.name AS "zoneName"
+            FROM hunting_activities ha
+            JOIN zones z
+              ON z.amodiataire_id = ${amoId}
+             AND z.geometry IS NOT NULL
+             AND ha.lat IS NOT NULL
+             AND ha.lon IS NOT NULL
+             AND ST_Intersects(
+               ST_Transform(ST_Force2D(z.geometry), 4326),
+               ST_SetSRID(ST_MakePoint(ha.lon, ha.lat), 4326)
+             )
+            LEFT JOIN permits p ON p.id = ha.permit_id
+            ORDER BY COALESCE(ha.hunting_date, ha.created_at) DESC
+            LIMIT 500
+          `)
+        );
+        for (const r of actRows) {
+          const lat = Number(r.lat);
+          const lon = Number(r.lon);
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+          abattages.push({
+            id: r.id,
+            lat,
+            lon,
+            species: r.species || null,
+            scientificName: r.scientificName || null,
+            quantity: r.quantity ?? 1,
+            date: r.date || null,
+            location: r.location || r.zoneName || null,
+            region: r.region || amo.region || null,
+            departement: r.departement || deptRow?.nom || amo.departement || null,
+            commune: r.commune || null,
+            permitNumber: r.permitNumber || null,
+            source: 'activity',
+          });
+        }
+      } catch (actErr) {
+        console.warn('[GET /amodiataires/me/map-data] hunting_activities query failed:', actErr);
+      }
+
+      try {
+        const declRows = asRows(
+          await db.execute(sql`
+            SELECT
+              de.id,
+              de.lat,
+              de.lon,
+              COALESCE(NULLIF(TRIM(de.nom_espece), ''), NULLIF(TRIM(e.nom), ''), de.espece_id) AS "species",
+              COALESCE(NULLIF(TRIM(de.nom_scientifique), ''), NULLIF(TRIM(e.nom_scientifique), ''), NULL) AS "scientificName",
+              de.quantity AS "quantity",
+              de.created_at AS "date",
+              de.location AS "location",
+              de.region,
+              de.departement,
+              de.commune,
+              de.permit_number AS "permitNumber",
+              z.name AS "zoneName"
+            FROM declaration_especes de
+            LEFT JOIN especes e ON e.id::text = de.espece_id OR LOWER(e.nom) = LOWER(de.nom_espece)
+            JOIN zones z
+              ON z.amodiataire_id = ${amoId}
+             AND z.geometry IS NOT NULL
+             AND de.lat IS NOT NULL
+             AND de.lon IS NOT NULL
+             AND COALESCE(de.status, 'pending') <> 'approved'
+             AND ST_Intersects(
+               ST_Transform(ST_Force2D(z.geometry), 4326),
+               ST_SetSRID(ST_MakePoint(de.lon, de.lat), 4326)
+             )
+            ORDER BY de.created_at DESC
+            LIMIT 500
+          `)
+        );
+        for (const r of declRows) {
+          const lat = Number(r.lat);
+          const lon = Number(r.lon);
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+          abattages.push({
+            id: r.id,
+            lat,
+            lon,
+            species: r.species || null,
+            scientificName: r.scientificName || null,
+            quantity: r.quantity ?? 1,
+            date: r.date || null,
+            location: r.location || r.zoneName || null,
+            region: r.region || amo.region || null,
+            departement: r.departement || deptRow?.nom || amo.departement || null,
+            commune: r.commune || null,
+            permitNumber: r.permitNumber || null,
+            source: 'declaration',
+          });
+        }
+      } catch (declErr) {
+        console.warn('[GET /amodiataires/me/map-data] declaration_especes query failed:', declErr);
+      }
+    }
+
+    res.json({
+      meta: {
+        amodiataireId: amoId,
+        amodiataireName: amo.name,
+        region: deptRow?.regionNom || amo.region || null,
+        departement: deptRow?.nom || amo.departement || null,
+        zonesCount: amodieesFeatures.length,
+        center,
+        zoom: amodieesFeatures.length > 0 ? 11 : 9,
+      },
+      amodieesGeoJSON: { type: 'FeatureCollection', features: amodieesFeatures },
+      departementsGeoJSON: { type: 'FeatureCollection', features: departementsFeatures },
+      communesGeoJSON: { type: 'FeatureCollection', features: communesFeatures },
+      foretClasseeGeoJSON: { type: 'FeatureCollection', features: foretClasseeFeatures },
+      ampGeoJSON: { type: 'FeatureCollection', features: ampFeatures },
+      reserveGeoJSON: { type: 'FeatureCollection', features: reserveFeatures },
+      zoneTamponGeoJSON: { type: 'FeatureCollection', features: zoneTamponFeatures },
+      abattages,
+    });
+  } catch (err) {
+    console.error('[GET /amodiataires/me/map-data]', err);
+    res.status(500).json({ message: 'Erreur chargement de la carte amodiataire' });
+  }
+});
+
 // GET /api/amodiataires — liste avec résumé par amodiataire et filtrage géographique strict (Région -> Département)
 router.get('/', async (req: Request, res: Response) => {
   try {
@@ -519,7 +1006,17 @@ router.get('/', async (req: Request, res: Response) => {
           a.phone,
           a.email,
           a.id_number AS "idNumber",
-          a.photo,
+          COALESCE(
+            NULLIF(TRIM(a.photo), ''),
+            (
+              SELECT NULLIF(TRIM(z.responsible_photo), '')
+              FROM zones z
+              WHERE z.amodiataire_id = a.id
+                AND NULLIF(TRIM(z.responsible_photo), '') IS NOT NULL
+              ORDER BY z.id ASC
+              LIMIT 1
+            )
+          ) AS photo,
           a.region,
           a.departement,
           a.commune,
@@ -1046,7 +1543,10 @@ router.get('/:id/dashboard', async (req: Request, res: Response) => {
         phone: amo.phone,
         email: amo.email,
         idNumber: amo.id_number,
-        photo: amo.photo,
+        photo:
+          (typeof amo.photo === 'string' && amo.photo.trim() ? amo.photo.trim() : null) ||
+          myZones.find((z) => typeof z.responsiblePhoto === 'string' && z.responsiblePhoto.trim())?.responsiblePhoto?.trim() ||
+          null,
         region: amo.region,
         departement: amo.departement,
         commune: amo.commune,

@@ -1,10 +1,13 @@
 import ResponsivePage from "@/components/layout/ResponsivePage";
 import AgentTopHeader from "@/components/layout/AgentTopHeader";
+import AmodiataireWhatsAppChat from "@/components/messaging/AmodiataireWhatsAppChat";
 import InternalMessageList from "@/components/messaging/InternalMessageList";
 import InternalMessagingShell from "@/components/messaging/InternalMessagingShell";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
+import { useQuery } from "@tanstack/react-query";
 import ChatAttachmentBlock from "@/components/messaging/ChatAttachmentBlock";
 import { AgentNotFoundAvatar, ContactAvatar } from "@/components/messaging/ContactAvatar";
 import MessageAttachmentViewer from "@/components/messaging/MessageAttachmentViewer";
@@ -19,7 +22,7 @@ import {
 } from "@/lib/messagingUtils";
 import { useInternalMessaging } from "@/hooks/useInternalMessaging";
 import { getMessagingDomaineIdForHook } from "@/utils/messagingDomain";
-import { ArrowLeft, MoreVertical, Plus, Search, Send, Trash2, User, X, Paperclip, Check, CheckCheck, Clock, Camera, Image as ImageIcon, Loader2 } from "lucide-react";
+import { ArrowLeft, MoreVertical, Plus, Search, Send, Trash2, User, Users, X, Paperclip, Check, CheckCheck, Clock, Camera, Image as ImageIcon, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 
@@ -65,7 +68,7 @@ function renderFormattedMessageText(text: string, isSentBubble = false) {
   );
 }
 
-export default function SimpleSMSPage() {
+function LegacySMSPage() {
   const { toast } = useToast();
   const { user } = useAuth();
   const role = (user?.role || '').toLowerCase();
@@ -75,12 +78,10 @@ export default function SimpleSMSPage() {
   const isAlerteDomain = _smsDomain === 'ALERTE' ||
     ((_smsDomain !== 'CHASSE' && _smsDomain !== 'REBOISEMENT') &&
       (isDefaultRole || isSupervisorRole));
-  const isChasseApkRuntime = typeof navigator !== 'undefined' && navigator.userAgent.includes('ChasseAPK');
   const usePhoneMessagingUi =
     isAlerteDomain ||
     role === 'hunter' ||
-    role === 'hunting-guide' ||
-    (role === 'amodiataire' && isChasseApkRuntime);
+    role === 'hunting-guide';
   const getHomePath = () => {
     if (role === 'hunter') return '/hunter';
     if (role === 'hunting-guide') return '/guide';
@@ -1748,7 +1749,7 @@ export default function SimpleSMSPage() {
     <div className={`flex flex-col bg-transparent ${usePhoneMessagingUi ? 'h-full' : 'min-h-[calc(100dvh-140px)]'}`}>
       {inboxOnly && <AgentTopHeader />}
       <ResponsivePage className={`bg-transparent w-full ${usePhoneMessagingUi ? 'flex-1 h-full flex flex-col' : 'flex-1'}`}>
-        <div className={`${usePhoneMessagingUi ? 'w-full' : inboxOnly ? 'mx-auto max-w-3xl' : 'mx-auto max-w-6xl'} ${usePhoneMessagingUi ? 'h-full flex flex-col flex-1' : ''}`}>
+        <div className={`${usePhoneMessagingUi || role === 'amodiataire' ? 'w-full' : inboxOnly ? 'mx-auto max-w-3xl' : 'mx-auto max-w-6xl'} ${usePhoneMessagingUi ? 'h-full flex flex-col flex-1' : ''}`}>
           {!usePhoneMessagingUi ? (
             <InternalMessagingShell
               activeTab={activeTab}
@@ -2216,4 +2217,87 @@ export default function SimpleSMSPage() {
       />
     </div>
   );
+}
+
+function GuideZoneGroupBanner() {
+  const { user } = useAuth();
+  const [open, setOpen] = useState(false);
+
+  const { data } = useQuery<{ rooms: Array<{ roomKey: string; title: string; unreadCount: number }> }>({
+    queryKey: ["/api/amodiataires/chat/bootstrap", "guide-banner", user?.id],
+    queryFn: async () => {
+      const res = await authenticatedFetch("/api/amodiataires/chat/bootstrap");
+      if (!res.ok) return { rooms: [] };
+      return res.json();
+    },
+    enabled: Boolean(user?.id),
+    refetchInterval: 15000,
+  });
+
+  const rooms = data?.rooms || [];
+  if (rooms.length === 0) return null;
+
+  const totalUnread = rooms.reduce((sum, r) => sum + (r.unreadCount || 0), 0);
+
+  return (
+    <>
+      <div className="shrink-0 px-3 pt-2 bg-transparent">
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="w-full max-w-3xl mx-auto flex items-center justify-between gap-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2.5 shadow-sm transition-colors"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/15 shrink-0">
+              <Users className="h-4 w-4" />
+            </span>
+            <div className="text-left min-w-0">
+              <div className="text-xs sm:text-sm font-bold truncate">
+                {rooms.length === 1 ? rooms[0].title : `Groupes Zones Amodiées (${rooms.length})`}
+              </div>
+              <div className="text-[11px] text-emerald-100 truncate">
+                Discussion de groupe avec votre amodiataire et les guides
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {totalUnread > 0 && (
+              <span className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded-full bg-amber-400 text-emerald-950 text-[11px] font-extrabold">
+                {totalUnread > 99 ? "99+" : totalUnread}
+              </span>
+            )}
+            <span className="text-xs font-semibold bg-white/15 px-2.5 py-1 rounded-lg">Ouvrir</span>
+          </div>
+        </button>
+      </div>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="w-[96vw] max-w-5xl h-[86vh] p-0 overflow-hidden rounded-2xl">
+          <AmodiataireWhatsAppChat groupsOnly initialRoomKey={rooms[0]?.roomKey || null} />
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+export default function SimpleSMSPage() {
+  const { user } = useAuth();
+  const role = String(user?.role || "").toLowerCase();
+
+  if (role === "amodiataire") {
+    return <AmodiataireWhatsAppChat />;
+  }
+
+  if (role === "hunting-guide" || role.includes("guide")) {
+    return (
+      <div className="flex flex-col h-full min-h-0 w-full">
+        <GuideZoneGroupBanner />
+        <div className="flex-1 min-h-0">
+          <LegacySMSPage />
+        </div>
+      </div>
+    );
+  }
+
+  return <LegacySMSPage />;
 }

@@ -1046,7 +1046,7 @@ function Router() {
         </Route>
         <Route path="/map">
           <ProtectedRoute
-            allowedRoles={["admin", "agent", "sub-agent", "brigade", "triage", "poste-control", "sous-secteur"]}
+            allowedRoles={["admin", "agent", "sub-agent", "brigade", "triage", "poste-control", "sous-secteur", "amodiataire"]}
             allowSuperAdmin
             allowAlerteRoles
           >

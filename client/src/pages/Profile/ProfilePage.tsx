@@ -186,21 +186,17 @@ export default function ProfilePage() {
   }
 
   if (user.role === "amodiataire") {
-    const isApk = typeof navigator !== "undefined" && navigator.userAgent.includes("ChasseAPK");
     return (
-      <div className={isApk ? "fixed inset-0 flex flex-col bg-slate-50" : "w-full min-h-[calc(100vh-4rem)] bg-slate-50/70"}>
-        {isApk && <AgentTopHeader />}
-        <div className={isApk ? "flex-1 overflow-y-auto overscroll-contain pb-20" : ""}>
-          <Suspense
-            fallback={
-              <div className="flex-1 flex items-center justify-center p-8">
-                <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-emerald-600" />
-              </div>
-            }
-          >
-            <AmodiataireProfilePage />
-          </Suspense>
-        </div>
+      <div className="w-full min-h-[calc(100vh-4rem)] bg-slate-50/70">
+        <Suspense
+          fallback={
+            <div className="flex-1 flex items-center justify-center p-8">
+              <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-emerald-600" />
+            </div>
+          }
+        >
+          <AmodiataireProfilePage />
+        </Suspense>
       </div>
     );
   }

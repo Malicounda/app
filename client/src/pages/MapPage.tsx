@@ -1,4 +1,5 @@
 import { loadEcoZones } from '@/components/data/data';
+import AmodiataireMapView from '@/components/map/AmodiataireMapView';
 import MapComponent from '@/components/MapComponent';
 import { useAuth } from '@/contexts/AuthContext';
 import {
@@ -38,7 +39,7 @@ import {
 import { GiWoodPile } from 'react-icons/gi';
 import './MapPage.css';
 
-const MapPage: React.FC = () => {
+const FullMapPage: React.FC = () => {
       const [showRegions, setShowRegions] = useState(true);
   const [showDepartements, setShowDepartements] = useState(false);
   const [showCommunes, setShowCommunes] = useState(false);
@@ -2674,6 +2675,14 @@ const MapPage: React.FC = () => {
       )}
     </div>
   );
+};
+
+const MapPage: React.FC = () => {
+  const { user } = useAuth();
+  if (String(user?.role || '').toLowerCase() === 'amodiataire') {
+    return <AmodiataireMapView />;
+  }
+  return <FullMapPage />;
 };
 
 export default MapPage;

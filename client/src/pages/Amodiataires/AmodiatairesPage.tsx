@@ -1,4 +1,3 @@
-import AgentTopHeader from "@/components/layout/AgentTopHeader";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,6 +46,7 @@ import {
   Layers,
   List,
   Loader2,
+  Map as MapIcon,
   MapPin,
   MessageSquare,
   MoreHorizontal,
@@ -64,6 +64,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { FaDrawPolygon } from "react-icons/fa";
 import { useLocation } from "wouter";
 
 interface AttachmentItem {
@@ -214,27 +215,139 @@ function StatusBadge({ status }: { status?: string | null }) {
   );
 }
 
+function cleanAttachmentName(raw?: string | null): string {
+  const s = String(raw || "").trim() || "Pièce jointe";
+  if (/Ã.|â€™|â€œ|â€|ï¿½/.test(s)) {
+    try {
+      const bytes = new Uint8Array(Array.from(s, (ch) => ch.charCodeAt(0) & 0xff));
+      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      if (decoded) return decoded.normalize("NFC");
+    } catch {
+      // ignore invalid UTF-8 sequences
+    }
+  }
+  return s.normalize("NFC");
+}
+
+function getAttachmentPreviewKind(att: AttachmentItem): "image" | "pdf" | "other" {
+  const mime = String(att.mime || "").toLowerCase();
+  const url = String(att.url || "").toLowerCase().split("?")[0];
+  const name = String(att.name || "").toLowerCase();
+  if (
+    mime.startsWith("image/") ||
+    /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/.test(url) ||
+    /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/.test(name)
+  ) {
+    return "image";
+  }
+  if (mime === "application/pdf" || url.endsWith(".pdf") || name.endsWith(".pdf")) {
+    return "pdf";
+  }
+  return "other";
+}
+
 function AttachmentLinks({ items }: { items?: AttachmentItem[] }) {
+  const [previewItem, setPreviewItem] = useState<AttachmentItem | null>(null);
+
   if (!items || items.length === 0) {
     return <span className="text-xs text-slate-400">Aucune pièce</span>;
   }
+
+  const previewKind = previewItem ? getAttachmentPreviewKind(previewItem) : null;
+  const previewName = previewItem ? cleanAttachmentName(previewItem.name) : "";
+
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {items.map((att, idx) => (
-        <a
-          key={`${att.url}-${idx}`}
-          href={att.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100 transition-colors"
-          title={att.name}
+    <>
+      <div className="flex flex-wrap gap-1.5">
+        {items.map((att, idx) => {
+          const displayName = cleanAttachmentName(att.name);
+          return (
+            <button
+              key={`${att.url}-${idx}`}
+              type="button"
+              onClick={() => setPreviewItem(att)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-100 hover:border-emerald-300 transition-colors cursor-pointer"
+              title={displayName}
+            >
+              <Paperclip className="h-3 w-3 shrink-0" />
+              <span className="max-w-[160px] truncate">{displayName}</span>
+              <Eye className="h-3 w-3 shrink-0 opacity-75" />
+            </button>
+          );
+        })}
+      </div>
+
+      <Dialog open={Boolean(previewItem)} onOpenChange={(open) => { if (!open) setPreviewItem(null); }}>
+        <DialogContent
+          className={
+            previewKind === "image"
+              ? "w-fit max-w-[94vw] sm:max-w-[90vw] p-3 sm:p-4 gap-3 rounded-2xl overflow-hidden"
+              : previewKind === "pdf"
+                ? "w-[94vw] max-w-4xl h-[86vh] p-3 sm:p-4 flex flex-col gap-3 rounded-2xl overflow-hidden"
+                : "w-[92vw] max-w-md p-5 gap-4 rounded-2xl"
+          }
         >
-          <Paperclip className="h-3 w-3 shrink-0" />
-          <span className="max-w-[140px] truncate">{att.name || "Pièce jointe"}</span>
-          <ExternalLink className="h-3 w-3 shrink-0 opacity-70" />
-        </a>
-      ))}
-    </div>
+          <DialogHeader className="pr-8 text-left space-y-0.5">
+            <DialogTitle className="text-sm sm:text-base font-semibold text-slate-900 flex items-center gap-2 truncate">
+              <Paperclip className="h-4 w-4 text-emerald-700 shrink-0" />
+              <span className="truncate" title={previewName}>{previewName}</span>
+            </DialogTitle>
+          </DialogHeader>
+
+          {previewItem && previewKind === "image" && (
+            <div className="flex items-center justify-center bg-slate-50 rounded-xl border border-slate-100 p-1.5 overflow-hidden">
+              <img
+                src={previewItem.url}
+                alt={previewName}
+                className="max-w-[86vw] sm:max-w-[80vw] max-h-[72vh] w-auto h-auto object-contain rounded-lg"
+              />
+            </div>
+          )}
+
+          {previewItem && previewKind === "pdf" && (
+            <div className="flex-1 min-h-0 w-full rounded-xl border border-slate-200 overflow-hidden bg-slate-100">
+              <iframe
+                src={previewItem.url}
+                title={previewName}
+                className="w-full h-full border-0"
+              />
+            </div>
+          )}
+
+          {previewItem && previewKind === "other" && (
+            <div className="flex flex-col items-center justify-center text-center py-6 px-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <FileCheck2 className="h-10 w-10 text-emerald-700" />
+              <p className="text-sm font-medium text-slate-800 break-all">{previewName}</p>
+              <p className="text-xs text-slate-500">
+                Ce format de fichier ne s&apos;affiche pas en aperçu direct. Vous pouvez le télécharger ci-dessous.
+              </p>
+            </div>
+          )}
+
+          {previewItem && (
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <a
+                href={previewItem.url}
+                download={previewName}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-3 py-1.5 text-xs font-semibold transition-colors"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Télécharger
+              </a>
+              <a
+                href={previewItem.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-3 py-1.5 text-xs font-medium transition-colors"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Ouvrir
+              </a>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 
@@ -246,9 +359,6 @@ export default function AmodiatairesPage() {
   const { showExportCsv, canExportCsv, guardExportCsv } = useActionPolicy("amodiataires");
 
   const isAmodiataireUser = String(user?.role || "").toLowerCase() === "amodiataire";
-  const isChasseApkRuntime =
-    typeof navigator !== "undefined" && navigator.userAgent.includes("ChasseAPK");
-  const isAmodiataireApk = isAmodiataireUser && isChasseApkRuntime;
   const isSuperAdminUser = Boolean((user as any)?.isSuperAdmin);
   const roleLower = String(user?.role || "").toLowerCase().replace(/[_\s]/g, "-");
 
@@ -1146,7 +1256,7 @@ export default function AmodiatairesPage() {
     if (!dashboard || !selectedAmo) return null;
 
     const sheetTabs = [
-      { id: "profil", label: "Profil & Zones", icon: Building2 },
+      { id: "profil", label: "Profil & Zones", icon: FaDrawPolygon },
       { id: "droits", label: "Droits & Quittances", icon: FileCheck2 },
       { id: "equipe", label: "Guides, Pisteurs & Chasseurs", icon: Users },
       { id: "kpi", label: "KPI Zone & Prélèvements", icon: BarChart3 },
@@ -1155,9 +1265,9 @@ export default function AmodiatairesPage() {
     ];
 
     return (
-      <div className="space-y-4">
+      <div className={isAmodiataireUser ? "flex-1 min-h-0 flex flex-col gap-3 overflow-hidden" : "space-y-4"}>
         {/* Bandeau identité + Licence officielle */}
-        <Card className="border-emerald-200 bg-gradient-to-r from-emerald-50/80 via-white to-white shadow-sm">
+        <Card className="shrink-0 border-emerald-200 bg-gradient-to-r from-emerald-50/80 via-white to-white shadow-sm">
           <CardContent className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
               <Avatar className="h-14 w-14 border-2 border-emerald-600 shadow-sm shrink-0">
@@ -1233,8 +1343,12 @@ export default function AmodiatairesPage() {
         </Card>
 
         {/* Classeur multi-feuilles inspiré d'Excel */}
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-          <div className="rounded-t-lg border border-b-0 border-slate-300 bg-slate-100 px-2 pt-2 flex items-end gap-1 overflow-x-auto subtle-scrollbar">
+        <Tabs
+          value={activeTab}
+          onValueChange={setActiveTab}
+          className={isAmodiataireUser ? "w-full flex-1 min-h-0 flex flex-col overflow-hidden" : "w-full"}
+        >
+          <div className="shrink-0 rounded-t-lg border border-b-0 border-slate-300 bg-slate-100 px-2 pt-2 flex items-end gap-1 overflow-x-auto no-scrollbar">
             {sheetTabs.map((sheet) => {
               const Icon = sheet.icon;
               const isActive = activeTab === sheet.id;
@@ -1256,7 +1370,13 @@ export default function AmodiatairesPage() {
             })}
           </div>
 
-          <div className="rounded-b-lg border border-slate-300 bg-white p-4 shadow-sm space-y-4">
+          <div
+            className={
+              isAmodiataireUser
+                ? "flex-1 min-h-0 overflow-y-auto subtle-scrollbar rounded-b-lg border border-slate-300 bg-white p-4 shadow-sm space-y-4"
+                : "rounded-b-lg border border-slate-300 bg-white p-4 shadow-sm space-y-4"
+            }
+          >
 
             {/* 1. PROFIL & ZONES */}
             <TabsContent value="profil" className="space-y-4">
@@ -1576,30 +1696,30 @@ export default function AmodiatairesPage() {
             <TabsContent value="kpi" className="space-y-4">
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <Card>
-                  <CardContent className="p-4">
-                    <div className="text-xs text-slate-500">Chasseurs accueillis</div>
-                    <div className="text-2xl font-bold text-slate-900 mt-1">{kpis?.totalHuntersHosted || 0}</div>
+                  <CardContent className="p-4 text-center flex flex-col items-center justify-center">
+                    <div className="text-xs font-medium text-slate-500">Chasseurs accueillis</div>
+                    <div className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">{kpis?.totalHuntersHosted || 0}</div>
                     <div className="text-xs text-slate-500 mt-1">{kpis?.totalGuides || 0} guides • {kpis?.totalPisteurs || 0} pisteurs</div>
                   </CardContent>
                 </Card>
                 <Card>
-                  <CardContent className="p-4">
-                    <div className="text-xs text-slate-500">Permis touristes / zone</div>
-                    <div className="text-2xl font-bold text-emerald-700 mt-1">{kpis?.touristMatrix?.totalGeneral || 0}</div>
+                  <CardContent className="p-4 text-center flex flex-col items-center justify-center">
+                    <div className="text-xs font-medium text-slate-500">Permis touristes / zone</div>
+                    <div className="text-2xl sm:text-3xl font-bold text-emerald-700 mt-1">{kpis?.touristMatrix?.totalGeneral || 0}</div>
                     <div className="text-xs text-slate-500 mt-1">{kpis?.totalPermits || 0} permis au total</div>
                   </CardContent>
                 </Card>
                 <Card>
-                  <CardContent className="p-4">
-                    <div className="text-xs text-slate-500">Espèces prélevées</div>
-                    <div className="text-2xl font-bold text-amber-700 mt-1">{kpis?.totalPiecesHarvested || 0}</div>
+                  <CardContent className="p-4 text-center flex flex-col items-center justify-center">
+                    <div className="text-xs font-medium text-slate-500">Espèces prélevées</div>
+                    <div className="text-2xl sm:text-3xl font-bold text-amber-700 mt-1">{kpis?.totalPiecesHarvested || 0}</div>
                     <div className="text-xs text-slate-500 mt-1">{kpis?.speciesHarvested?.length || 0} espèce(s)</div>
                   </CardContent>
                 </Card>
                 <Card>
-                  <CardContent className="p-4">
-                    <div className="text-xs text-slate-500">Recettes totales générées</div>
-                    <div className="text-xl font-bold text-purple-800 mt-1">{fmtFcfa(kpis?.revenues?.totalRevenue)}</div>
+                  <CardContent className="p-4 text-center flex flex-col items-center justify-center">
+                    <div className="text-xs font-medium text-slate-500">Recettes totales générées</div>
+                    <div className="text-xl sm:text-2xl font-bold text-purple-800 mt-1">{fmtFcfa(kpis?.revenues?.totalRevenue)}</div>
                     <div className="text-xs text-slate-500 mt-1">
                       Licence + Amodiation + Permis + Taxes
                     </div>
@@ -2137,44 +2257,22 @@ export default function AmodiatairesPage() {
           : `${regionFilter} • ${departementFilter}`;
 
   return (
-    <main className={isAmodiataireApk ? "fixed inset-0 flex flex-col bg-slate-50 overflow-hidden" : "page-frame-container bg-white"}>
-      {isAmodiataireApk && <AgentTopHeader />}
-      <div className={isAmodiataireApk ? "flex-1 overflow-y-auto overscroll-contain pb-24" : ""}>
-      <div className="page-frame-inner container mx-auto px-3 sm:px-4 py-2 sm:py-3 space-y-5">
-        {/* En-tête aligné sur Gestion des Chasseurs */}
+    <main className={isAmodiataireUser ? "w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden" : "page-frame-container bg-white"}>
+      <div className={isAmodiataireUser ? "w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden" : undefined}>
+      <div className={isAmodiataireUser ? "w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden" : "page-frame-inner container mx-auto px-3 sm:px-4 py-2 sm:py-3 space-y-5"}>
+        {/* En-tête affiché uniquement pour les agents / administrateurs (masqué pour l'amodiataire afin de caler son espace directement sous la barre d'entête) */}
+        {!isAmodiataireUser && (
         <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
           <div>
             <h1 className="text-xl sm:text-3xl font-bold text-slate-900 flex items-center gap-2.5">
               <Award className="h-6 w-6 text-emerald-700 shrink-0" />
-              {isAmodiataireUser ? "Mon Espace Amodiataire" : "Gestion des Amodiataires"}
+              Gestion des Amodiataires
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-              {isAmodiataireUser
-                ? "Consultez votre licence officielle, vos quittances, vos chasseurs accueillis, vos KPI et soumettez vos réalisations."
-                : "Organisation par région et département, licences d'exploitation, taxes d'amodiation et cahier détaillé des zones amodiées."}
+              Organisation par région et département, licences d&apos;exploitation, taxes d&apos;amodiation et cahier détaillé des zones amodiées.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {isAmodiataireUser && (
-              <>
-                <Button variant="outline" size="sm" onClick={() => setLocation("/profile")} className="gap-1.5">
-                  <UserIcon className="h-4 w-4 text-emerald-700" />
-                  Mon Profil
-                </Button>
-                <Button variant="outline" size="sm" onClick={() => setLocation("/sms")} className="gap-1.5">
-                  <MessageSquare className="h-4 w-4 text-blue-600" />
-                  Messagerie SMS
-                </Button>
-                <Button
-                  size="sm"
-                  className="bg-amber-600 hover:bg-amber-700 text-white gap-1.5"
-                  onClick={() => setLocation("/alerts")}
-                >
-                  <Bell className="h-4 w-4" />
-                  Signaler une Alerte
-                </Button>
-              </>
-            )}
             {showExportCsv && (
               <Button
                 variant="outline"
@@ -2219,6 +2317,7 @@ export default function AmodiatairesPage() {
             )}
           </div>
         </div>
+        )}
 
         {/* Vue Agent / Admin : Répartition géographique Région -> Département + Tableau complet */}
         {!isAmodiataireUser ? (

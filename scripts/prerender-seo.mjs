@@ -149,7 +149,7 @@ function replaceMetaAndHead(baseHtml, siteData, page) {
   );
   html = html.replace(
     /<div\s+id="root">[\s\S]*?<\/div>\s*(?=\n?\s*<!--|\n?\s*<script|\n?\s*<\/body>)/i,
-    `<div id="root">${buildStaticBody(siteData, page)}</div>\n`
+    page.path === '/' ? `<div id="root"></div>\n` : `<div id="root">${buildStaticBody(siteData, page)}</div>\n`
   );
   return html;
 }

@@ -111,6 +111,11 @@ export default defineConfig({
         changeOrigin: true,
         secure: false
       },
+      '/uploads': {
+        target: BACKEND_URL,
+        changeOrigin: true,
+        secure: false
+      },
       '/ws': {
         target: WS_BACKEND_URL,
         ws: true,
@@ -128,6 +133,11 @@ export default defineConfig({
     },
     proxy: {
       '/api': {
+        target: BACKEND_URL,
+        changeOrigin: true,
+        secure: false
+      },
+      '/uploads': {
         target: BACKEND_URL,
         changeOrigin: true,
         secure: false
