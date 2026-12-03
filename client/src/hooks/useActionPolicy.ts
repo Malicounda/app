@@ -36,11 +36,14 @@ export const ACTION_POLICY_PAGES = [
   { key: "permits", label: "Permis" },
   { key: "permit-requests", label: "Demandes de permis" },
   { key: "taxes", label: "Taxes & Recettes" },
+  { key: "amodiataires", label: "Amodiataires & Zones amodiées" },
+  { key: "zones", label: "Régions et Zones" },
   { key: "statistics", label: "Statistiques (Nationales / Régionales)" },
   { key: "pilotage", label: "Pilotage KPI (Cadres / Observateurs)" },
   { key: "agents", label: "Gestion des Agents" },
+  { key: "affectations", label: "Affectations" },
   { key: "accounts", label: "Comptes Utilisateurs" },
-  { key: "history", label: "Historique" },
+  { key: "history", label: "Historique & Audit" },
   { key: "reboisement", label: "Reboisement / Rapports" },
 ] as const;
 

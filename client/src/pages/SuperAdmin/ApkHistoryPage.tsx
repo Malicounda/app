@@ -13,6 +13,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
+import { useActionPolicy } from '@/hooks/useActionPolicy';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { Shield, Activity, MapPin, Search, Bell, MessageSquare, Trash2, Paperclip, Download } from 'lucide-react';
@@ -770,6 +771,7 @@ type TabKey = "sessions" | "alertes" | "messages";
 
 export default function ApkHistoryPage() {
   const { toast } = useToast();
+  const { showExportCsv, canExportCsv, guardExportCsv } = useActionPolicy("history");
   const [activeTab, setActiveTab] = useState<TabKey>("sessions");
 
   const { data: sessionsData = [], isLoading: sessionsLoading, error: sessionsError } = useQuery({
@@ -877,15 +879,19 @@ export default function ApkHistoryPage() {
           </div>
         </div>
 
-        <Button
-          type="button"
-          onClick={handleExportWorkbook}
-          className="gap-2 bg-emerald-700 hover:bg-emerald-800 text-white shrink-0 self-start sm:self-auto"
-          size="sm"
-        >
-          <Download className="h-4 w-4" />
-          Exporter tout (Classeur 3 onglets)
-        </Button>
+        {showExportCsv && (
+          <Button
+            type="button"
+            disabled={!canExportCsv}
+            title={!canExportCsv ? "Export désactivé par le Super Administrateur" : undefined}
+            onClick={() => guardExportCsv(handleExportWorkbook)}
+            className="gap-2 bg-emerald-700 hover:bg-emerald-800 text-white shrink-0 self-start sm:self-auto"
+            size="sm"
+          >
+            <Download className="h-4 w-4" />
+            Exporter tout (Classeur 3 onglets)
+          </Button>
+        )}
       </div>
 
       {/* Tabs */}

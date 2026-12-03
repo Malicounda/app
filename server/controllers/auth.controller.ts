@@ -9,7 +9,8 @@ import { db, pg } from '../db.js';
 import { storage } from '../storage.js';
 import { ensureRolesMetierPilotageColumns } from './rolesMetier.controller.js';
 import { countVisibleActiveDomaines, isDomainSelfRegistrationAllowed } from './domaines.controller.js';
-import { getSessionMaxAgeMs } from '../sessionConfig.js';
+import { getSessionInactivityLockMs, getSessionMaxAgeMs } from '../sessionConfig.js';
+import { loadPersistedSessionPolicy } from '../lib/sessionHealth.js';
 import { getJwtSecret } from '../lib/securitySecrets.js';
 import { disconnectReplacedUserSockets, disconnectSessionSockets } from '../lib/socketAuth.js';
 import {
@@ -855,10 +856,29 @@ export const heartbeat = async (req: Request, res: Response) => {
             }
         }
 
-        res.json({ active: true, expiresAt, username: sessionUser.username });
+        await loadPersistedSessionPolicy().catch(() => {});
+        res.json({
+            active: true,
+            expiresAt,
+            username: sessionUser.username,
+            inactivityLockMs: getSessionInactivityLockMs(),
+        });
     } catch (error) {
         console.error("Erreur heartbeat:", error);
         res.status(500).json({ active: false, message: "Erreur serveur" });
+    }
+};
+
+export const getSessionClientConfig = async (_req: Request, res: Response) => {
+    try {
+        await loadPersistedSessionPolicy().catch(() => {});
+        res.json({
+            inactivityLockMs: getSessionInactivityLockMs(),
+        });
+    } catch {
+        res.json({
+            inactivityLockMs: getSessionInactivityLockMs(),
+        });
     }
 };
 

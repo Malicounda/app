@@ -34,6 +34,7 @@ interface AttachmentPreview {
 const GLOBAL_TARGETS = [
   { key: "hunters", label: "Tous les chasseurs", target: { role: "hunter" } },
   { key: "guides", label: "Guides", target: { role: "hunting-guide" } },
+  { key: "amodiataires", label: "Amodiataires", target: { role: "amodiataire" } },
   { key: "agents", label: "Agents", target: { role: "agent" } },
 ];
 
@@ -74,10 +75,16 @@ export default function SimpleSMSPage() {
   const isAlerteDomain = _smsDomain === 'ALERTE' ||
     ((_smsDomain !== 'CHASSE' && _smsDomain !== 'REBOISEMENT') &&
       (isDefaultRole || isSupervisorRole));
-  const usePhoneMessagingUi = isAlerteDomain || role === 'hunter' || role === 'hunting-guide';
+  const isChasseApkRuntime = typeof navigator !== 'undefined' && navigator.userAgent.includes('ChasseAPK');
+  const usePhoneMessagingUi =
+    isAlerteDomain ||
+    role === 'hunter' ||
+    role === 'hunting-guide' ||
+    (role === 'amodiataire' && isChasseApkRuntime);
   const getHomePath = () => {
     if (role === 'hunter') return '/hunter';
     if (role === 'hunting-guide') return '/guide';
+    if (role === 'amodiataire') return '/amodiataire';
     if (isSupervisorRole) return '/supervisor';
     return '/default-home';
   };
@@ -304,13 +311,18 @@ export default function SimpleSMSPage() {
         const userRegion = String((user as any)?.region || '').trim();
         const userDept = String((user as any)?.departement || '').trim();
 
-        if (role === 'hunter' || role === 'hunting-guide') {
+        if (role === 'hunter' || role === 'hunting-guide' || role === 'amodiataire') {
           const currentDomaineId = domaineId || 2;
           const requests = [
             authenticatedFetch(`/api/messages/agents?role=support`),
             authenticatedFetch(`/api/messages/agents?role=admin&domaineId=${encodeURIComponent(String(currentDomaineId))}`),
             authenticatedFetch(`/api/messages/agents?role=agent&domaineId=${encodeURIComponent(String(currentDomaineId))}`),
           ];
+          if (role === 'amodiataire' && userDept) {
+            requests.push(
+              authenticatedFetch(`/api/messages/agents?role=sector&departement=${encodeURIComponent(userDept)}&domaineId=${encodeURIComponent(String(currentDomaineId))}`)
+            );
+          }
           const responses = await Promise.all(requests);
           const jsons = await Promise.all(responses.map(r => r.ok ? r.json() : Promise.resolve([])));
           const allAgents = jsons.flat();
@@ -467,6 +479,7 @@ export default function SimpleSMSPage() {
     (async () => {
       try {
         const isRegional = role === 'agent' || role === 'regional' || role === 'chef-regional';
+        const canContactAmodiataires = role === 'admin' || isRegional || role === 'sub-agent';
 
         const requests: Array<Promise<Response>> = [
           authenticatedFetch(`/api/messages/agents?role=admin&domaineId=${encodeURIComponent(String(domaineId))}`),
@@ -475,13 +488,18 @@ export default function SimpleSMSPage() {
         if (isRegional) {
           requests.push(authenticatedFetch(`/api/messages/agents?role=sector&domaineId=${encodeURIComponent(String(domaineId))}`));
         }
+        if (canContactAmodiataires) {
+          requests.push(authenticatedFetch(`/api/messages/agents?role=amodiataire&domaineId=${encodeURIComponent(String(domaineId))}`));
+        }
 
         const responses = await Promise.all(requests);
         const jsons = await Promise.all(responses.map((r) => (r.ok ? r.json() : Promise.resolve([]))));
 
         const adminsArr = Array.isArray(jsons[0]) ? jsons[0] : [];
         const regionalsArr = Array.isArray(jsons[1]) ? jsons[1] : [];
-        const sectorsArr = isRegional ? (Array.isArray(jsons[2]) ? jsons[2] : []) : [];
+        let nextIdx = 2;
+        const sectorsArr = isRegional ? (Array.isArray(jsons[nextIdx++]) ? jsons[nextIdx - 1] : []) : [];
+        const amodiatairesArr = canContactAmodiataires ? (Array.isArray(jsons[nextIdx++]) ? jsons[nextIdx - 1] : []) : [];
 
         const pickValue = (u: any) => String(u?.id || u?.username || u?.email || u?.matricule || '').trim();
         const isSelf = (u: any) => {
@@ -516,6 +534,7 @@ export default function SimpleSMSPage() {
           ...(!isAlerteDomain ? adminsArr.map((u: any) => ({ u, roleLabel: 'Administrateur' })) : []),
           ...regionalsArr.map((u: any) => ({ u, roleLabel: 'Agent régional' })),
           ...sectorsArr.map((u: any) => ({ u, roleLabel: 'Secteur' })),
+          ...amodiatairesArr.map((u: any) => ({ u, roleLabel: 'Amodiataire' })),
         ];
 
         const opts = optsRaw

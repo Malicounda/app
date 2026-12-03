@@ -1,4 +1,4 @@
-import ResponsivePage from "@/components/layout/ResponsivePage";
+import AgentTopHeader from "@/components/layout/AgentTopHeader";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,17 +19,24 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
+import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { exportMultiSheetXlsx, type ExcelSheetData } from "@/utils/export";
+import { getMessagingDomaineIdForHook } from "@/utils/messagingDomain";
 import { formatSenegalPhone, isValidSenegalPhone } from "@/utils/phone";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Award,
   BarChart3,
+  Bell,
   Building2,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Crosshair,
   Download,
+  Edit3,
   ExternalLink,
   Eye,
   EyeOff,
@@ -37,21 +44,27 @@ import {
   FileSpreadsheet,
   HeartHandshake,
   Landmark,
+  Layers,
+  List,
   Loader2,
   MapPin,
+  MessageSquare,
   MoreHorizontal,
   Paperclip,
   Phone,
   Plus,
   Search,
+  Send,
   ShieldCheck,
   Trees,
+  User as UserIcon,
   UserPlus,
   Users,
   X,
   XCircle,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useLocation } from "wouter";
 
 interface AttachmentItem {
   name: string;
@@ -89,6 +102,8 @@ interface AmodiataireSummary {
   region?: string | null;
   departement?: string | null;
   commune?: string | null;
+  address?: string | null;
+  notes?: string | null;
   zones: AmodiataireZone[];
   totalSuperficieHa: number;
   guidesCount: number;
@@ -227,11 +242,36 @@ export default function AmodiatairesPage() {
   const { user } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const [, setLocation] = useLocation();
+  const { showExportCsv, canExportCsv, guardExportCsv } = useActionPolicy("amodiataires");
 
   const isAmodiataireUser = String(user?.role || "").toLowerCase() === "amodiataire";
+  const isChasseApkRuntime =
+    typeof navigator !== "undefined" && navigator.userAgent.includes("ChasseAPK");
+  const isAmodiataireApk = isAmodiataireUser && isChasseApkRuntime;
+  const isSuperAdminUser = Boolean((user as any)?.isSuperAdmin);
+  const roleLower = String(user?.role || "").toLowerCase().replace(/[_\s]/g, "-");
+
+  const isSectorScopedAgent =
+    !isSuperAdminUser &&
+    !isAmodiataireUser &&
+    (["sub-agent", "sector-agent", "agent-secteur", "chef-secteur", "sous-secteur", "brigade", "triage", "poste-control"].includes(roleLower) ||
+      (roleLower === "agent" && String((user as any)?.type || "").toLowerCase() === "secteur"));
+  const isRegionalScopedAgent =
+    !isSuperAdminUser &&
+    !isAmodiataireUser &&
+    !isSectorScopedAgent &&
+    ["agent", "regional", "adjoint", "supervisor"].includes(roleLower) &&
+    Boolean((user as any)?.region);
+
+  const lockedUserRegion = String((user as any)?.region || "").trim();
+  const lockedUserDepartement = String((user as any)?.departement || (user as any)?.zone || "")
+    .replace(/^Secteur\s+/i, "")
+    .trim();
+
   const isAgentOrAdmin =
     !isAmodiataireUser &&
-    (Boolean((user as any)?.isSuperAdmin) ||
+    (isSuperAdminUser ||
       [
         "admin",
         "agent",
@@ -244,10 +284,13 @@ export default function AmodiatairesPage() {
         "adjoint",
         "chef-secteur",
         "supervisor",
-      ].includes(String(user?.role || "").toLowerCase()));
+      ].includes(roleLower));
 
   const [search, setSearch] = useState("");
   const [regionFilter, setRegionFilter] = useState("toutes");
+  const [departementFilter, setDepartementFilter] = useState("tous");
+  const [viewMode, setViewMode] = useState<"geo" | "table">("geo");
+  const [collapsedRegions, setCollapsedRegions] = useState<Record<string, boolean>>({});
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [showDetailsModal, setShowDetailsModal] = useState(false);
   const [activeTab, setActiveTab] = useState("profil");
@@ -257,6 +300,24 @@ export default function AmodiatairesPage() {
   // Modales
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showAmoPassword, setShowAmoPassword] = useState(false);
+  const [showEditProfileModal, setShowEditProfileModal] = useState(false);
+  const [editProfileTarget, setEditProfileTarget] = useState<AmodiataireSummary | null>(null);
+  const [editProfileForm, setEditProfileForm] = useState({
+    name: "",
+    companyName: "",
+    phone: "",
+    email: "",
+    idNumber: "",
+    region: "",
+    departement: "",
+    commune: "",
+    address: "",
+    notes: "",
+  });
+  const [showSmsModal, setShowSmsModal] = useState(false);
+  const [smsTargetAmo, setSmsTargetAmo] = useState<AmodiataireSummary | null>(null);
+  const [smsSubject, setSmsSubject] = useState("Notification SCODI");
+  const [smsContent, setSmsContent] = useState("");
   const [showLicenceModal, setShowLicenceModal] = useState(false);
   const [showAmodiationModal, setShowAmodiationModal] = useState(false);
   const [showPisteurModal, setShowPisteurModal] = useState(false);
@@ -453,15 +514,38 @@ export default function AmodiatairesPage() {
   const regionsList = useMemo(() => {
     const s = new Set<string>();
     amodiataires.forEach((a) => {
-      if (a.region) s.add(a.region);
+      const reg = a.region || a.zones?.[0]?.region;
+      if (reg) s.add(reg);
     });
     return Array.from(s).sort((a, b) => a.localeCompare(b, "fr"));
   }, [amodiataires]);
 
+  const departementsFilterList = useMemo(() => {
+    const s = new Set<string>();
+    amodiataires.forEach((a) => {
+      const reg = a.region || a.zones?.[0]?.region || "";
+      if (regionFilter !== "toutes" && reg.toLowerCase() !== regionFilter.toLowerCase()) return;
+      const dep = a.departement || a.zones?.[0]?.departement;
+      if (dep) s.add(dep);
+    });
+    return Array.from(s).sort((a, b) => a.localeCompare(b, "fr"));
+  }, [amodiataires, regionFilter]);
+
+  useEffect(() => {
+    if (departementFilter !== "tous" && !departementsFilterList.some((d) => d.toLowerCase() === departementFilter.toLowerCase())) {
+      setDepartementFilter("tous");
+    }
+  }, [regionFilter, departementsFilterList, departementFilter]);
+
   const filteredAmodiataires = useMemo(() => {
     const q = search.trim().toLowerCase();
     return amodiataires.filter((a) => {
-      if (regionFilter !== "toutes" && (a.region || "").toLowerCase() !== regionFilter.toLowerCase()) {
+      const amoReg = (a.region || a.zones?.[0]?.region || "").toLowerCase();
+      const amoDep = (a.departement || a.zones?.[0]?.departement || "").toLowerCase();
+      if (regionFilter !== "toutes" && amoReg !== regionFilter.toLowerCase()) {
+        return false;
+      }
+      if (departementFilter !== "tous" && amoDep !== departementFilter.toLowerCase()) {
         return false;
       }
       if (!q) return true;
@@ -469,17 +553,149 @@ export default function AmodiatairesPage() {
       return (
         a.name.toLowerCase().includes(q) ||
         (a.companyName || "").toLowerCase().includes(q) ||
-        (a.region || "").toLowerCase().includes(q) ||
-        (a.departement || "").toLowerCase().includes(q) ||
+        amoReg.includes(q) ||
+        amoDep.includes(q) ||
+        (a.phone || "").toLowerCase().includes(q) ||
+        (a.username || "").toLowerCase().includes(q) ||
         (a.latestLicence?.licenceNumber || "").toLowerCase().includes(q) ||
         zonesNames.includes(q)
       );
     });
-  }, [amodiataires, search, regionFilter]);
+  }, [amodiataires, search, regionFilter, departementFilter]);
+
+  // Regroupement hiérarchique Région -> Département (même méthode de répartition que Guides de Chasse)
+  const groupedByRegionDept = useMemo(() => {
+    const regMap = new Map<string, Map<string, AmodiataireSummary[]>>();
+    for (const amo of filteredAmodiataires) {
+      const regLabel = (amo.region || amo.zones?.[0]?.region || "Région non définie").trim();
+      const depLabel = (amo.departement || amo.zones?.[0]?.departement || "Département non défini").trim();
+      if (!regMap.has(regLabel)) regMap.set(regLabel, new Map());
+      const depMap = regMap.get(regLabel)!;
+      if (!depMap.has(depLabel)) depMap.set(depLabel, []);
+      depMap.get(depLabel)!.push(amo);
+    }
+    return Array.from(regMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b, "fr"))
+      .map(([regionName, depMap]) => {
+        const departments = Array.from(depMap.entries())
+          .sort(([a], [b]) => a.localeCompare(b, "fr"))
+          .map(([departementName, items]) => ({
+            departementName,
+            items,
+            totalSuperficieHa: items.reduce((acc, i) => acc + (Number(i.totalSuperficieHa) || 0), 0),
+          }));
+        const totalCount = departments.reduce((acc, d) => acc + d.items.length, 0);
+        const totalSuperficieHa = departments.reduce((acc, d) => acc + d.totalSuperficieHa, 0);
+        return { regionName, departments, totalCount, totalSuperficieHa };
+      });
+  }, [filteredAmodiataires]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, regionFilter]);
+  }, [search, regionFilter, departementFilter]);
+
+  const openEditProfileForAmo = (amo: AmodiataireSummary) => {
+    setEditProfileTarget(amo);
+    setEditProfileForm({
+      name: amo.name || "",
+      companyName: amo.companyName || "",
+      phone: amo.phone ? formatSenegalPhone(amo.phone) : "",
+      email: amo.email || "",
+      idNumber: amo.idNumber || "",
+      region: amo.region || "",
+      departement: amo.departement || "",
+      commune: amo.commune || "",
+      address: amo.address || "",
+      notes: amo.notes || "",
+    });
+    setShowEditProfileModal(true);
+  };
+
+  const openSmsForAmo = (amo: AmodiataireSummary) => {
+    setSmsTargetAmo(amo);
+    setSmsSubject("Notification / Information SCODI");
+    setSmsContent("");
+    setShowSmsModal(true);
+  };
+
+  const updateAmoProfileMutation = useMutation({
+    mutationFn: async () => {
+      if (!editProfileTarget?.id) throw new Error("Amodiataire non sélectionné");
+      if (!editProfileForm.name.trim()) throw new Error("Le nom / raison sociale est requis.");
+      if (editProfileForm.phone.trim() && !isValidSenegalPhone(editProfileForm.phone)) {
+        throw new Error("Le numéro de téléphone doit contenir 9 chiffres (format XX XXX XX XX).");
+      }
+      const res = await fetch(`/api/amodiataires/${editProfileTarget.id}`, {
+        method: "PUT",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: editProfileForm.name.trim(),
+          companyName: editProfileForm.companyName.trim() || null,
+          phone: editProfileForm.phone.trim() || null,
+          email: editProfileForm.email.trim() || null,
+          idNumber: editProfileForm.idNumber.trim() || null,
+          region: editProfileForm.region.trim() || null,
+          departement: editProfileForm.departement.trim() || null,
+          commune: editProfileForm.commune.trim() || null,
+          address: editProfileForm.address.trim() || null,
+          notes: editProfileForm.notes.trim() || null,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.message || "Erreur lors de la mise à jour du profil");
+      return body;
+    },
+    onSuccess: () => {
+      toast({ title: "Profil mis à jour", description: "Les informations de l'amodiataire ont été enregistrées." });
+      setShowEditProfileModal(false);
+      invalidateAll();
+    },
+    onError: (err: any) => {
+      toast({ title: "Erreur", description: err?.message || "Mise à jour impossible", variant: "destructive" });
+    },
+  });
+
+  const sendAmoSmsMutation = useMutation({
+    mutationFn: async () => {
+      if (!smsTargetAmo) throw new Error("Aucun destinataire");
+      if (!smsContent.trim()) throw new Error("Veuillez saisir le contenu du message / notification.");
+      const recipientIdentifier = smsTargetAmo.userId
+        ? String(smsTargetAmo.userId)
+        : smsTargetAmo.username || smsTargetAmo.phone || smsTargetAmo.email || "";
+      if (!recipientIdentifier) {
+        throw new Error("Cet amodiataire ne dispose pas encore d'un compte utilisateur ou identifiant joignable.");
+      }
+      const fd = new FormData();
+      fd.append("recipientIdentifier", recipientIdentifier);
+      fd.append("subject", smsSubject.trim() || "Notification SCODI");
+      fd.append("content", smsContent.trim());
+      fd.append("domaineId", String(getMessagingDomaineIdForHook() || 2));
+
+      const res = await authenticatedFetch("/api/messages/send", {
+        method: "POST",
+        body: fd,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.message || "Échec de l'envoi du message SMS");
+      return body;
+    },
+    onSuccess: () => {
+      toast({
+        title: "Message SMS envoyé",
+        description: `Notification transmise à ${smsTargetAmo?.name || "l'amodiataire"}.`,
+      });
+      setShowSmsModal(false);
+      setSmsContent("");
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Erreur d'envoi",
+        description: err?.message || "Impossible d'envoyer le message SMS",
+        variant: "destructive",
+      });
+    },
+  });
 
   const totalPages = Math.max(1, Math.ceil(filteredAmodiataires.length / itemsPerPage));
   const startIndex = (currentPage - 1) * itemsPerPage;
@@ -1528,10 +1744,19 @@ export default function AmodiatairesPage() {
                     </CardDescription>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <Button size="sm" variant="outline" onClick={handleExportHabitatExcel} className="gap-1.5">
-                      <Download className="h-4 w-4" />
-                      Export Fiche Habitat
-                    </Button>
+                    {showExportCsv && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!canExportCsv}
+                        title={!canExportCsv ? "Export Excel désactivé par le Super Administrateur" : undefined}
+                        onClick={() => guardExportCsv(handleExportHabitatExcel)}
+                        className="gap-1.5"
+                      >
+                        <Download className="h-4 w-4" />
+                        Export Fiche Habitat
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       className="bg-emerald-700 hover:bg-emerald-800 gap-1.5"
@@ -1633,10 +1858,19 @@ export default function AmodiatairesPage() {
                     </CardDescription>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <Button size="sm" variant="outline" onClick={handleExportSocioExcel} className="gap-1.5">
-                      <Download className="h-4 w-4" />
-                      Export Fiche Socio-Éco
-                    </Button>
+                    {showExportCsv && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!canExportCsv}
+                        title={!canExportCsv ? "Export Excel désactivé par le Super Administrateur" : undefined}
+                        onClick={() => guardExportCsv(handleExportSocioExcel)}
+                        className="gap-1.5"
+                      >
+                        <Download className="h-4 w-4" />
+                        Export Fiche Socio-Éco
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       className="bg-emerald-700 hover:bg-emerald-800 gap-1.5"
@@ -1733,27 +1967,227 @@ export default function AmodiatairesPage() {
     );
   };
 
+  const renderAmodiataireTableRow = (amo: AmodiataireSummary) => {
+    const lic = amo.latestLicence;
+    const amoRegion = amo.region || amo.zones?.[0]?.region || "Région non définie";
+    const amoDept = amo.departement || amo.zones?.[0]?.departement || "";
+    return (
+      <tr key={amo.id} className="hover:bg-gray-50/80 transition-colors">
+        <td className="p-3 text-sm text-gray-800">
+          <div className="flex items-center gap-2.5">
+            <Avatar className="h-8 w-8 shrink-0 border border-emerald-200">
+              <AvatarImage src={amo.photo || undefined} alt={amo.name} />
+              <AvatarFallback className="bg-emerald-100 text-emerald-800 text-xs font-bold">
+                {amo.name.slice(0, 2).toUpperCase()}
+              </AvatarFallback>
+            </Avatar>
+            <div className="min-w-0">
+              <div className="font-semibold text-slate-900 truncate">{amo.name}</div>
+              <div className="text-xs text-slate-500 truncate">
+                {amo.companyName ? `${amo.companyName} • ` : ""}
+                {amoRegion}
+                {amoDept ? ` / ${amoDept}` : ""}
+                {amo.phone ? ` • ${amo.phone}` : ""}
+              </div>
+            </div>
+          </div>
+        </td>
+
+        <td className="p-3 text-sm">
+          {lic ? (
+            <div>
+              <Badge className="bg-emerald-50 text-emerald-800 border-emerald-200 font-mono text-xs">
+                {lic.licenceNumber}
+              </Badge>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                {lic.licenceDate || "Confirmée"}
+              </div>
+            </div>
+          ) : (
+            <Badge variant="outline" className="text-amber-700 border-amber-300 text-xs">
+              Non délivrée
+            </Badge>
+          )}
+        </td>
+
+        <td className="p-3 text-sm">
+          {lic ? (
+            <div>
+              <div className="font-mono font-semibold text-slate-900 text-xs">
+                {fmtFcfa(lic.amount)}
+              </div>
+              {lic.receiptNumber && (
+                <div className="text-[11px] text-slate-500">Quit. {lic.receiptNumber}</div>
+              )}
+            </div>
+          ) : (
+            <span className="text-xs text-slate-400">—</span>
+          )}
+        </td>
+
+        <td className="p-3 text-sm">
+          <div className="font-mono font-semibold text-slate-900 text-xs">
+            {fmtFcfa(amo.totalAmodiationPaid)}
+          </div>
+          <div className="text-[11px] text-slate-500">
+            {amo.amodiationPaymentsCount} paiement{amo.amodiationPaymentsCount > 1 ? "s" : ""}
+          </div>
+        </td>
+
+        <td className="hidden md:table-cell p-3 text-xs text-slate-600">
+          <div className="font-medium text-slate-800 truncate max-w-[220px]">
+            {(amo.zones || []).map((z) => z.name).join(", ") || "Aucune zone liée"}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            {amo.totalSuperficieHa.toLocaleString("fr-FR")} Ha • {amo.guidesCount} guide(s) • {amo.pisteursCount} pisteur(s)
+          </div>
+        </td>
+
+        <td className="hidden sm:table-cell p-3 text-xs">
+          <div className="flex flex-col items-start gap-1">
+            <Badge className="bg-green-100 text-green-800 border-green-200 text-[11px]">
+              Actif
+            </Badge>
+            {amo.username && (
+              <span className="text-[11px] text-blue-700 font-medium">
+                @{amo.username}
+              </span>
+            )}
+            {amo.pendingValidationsCount > 0 && (
+              <Badge className="bg-amber-100 text-amber-800 border-amber-200 text-[10px]">
+                {amo.pendingValidationsCount} à valider
+              </Badge>
+            )}
+          </div>
+        </td>
+
+        <td className="p-3 text-right">
+          <div className="inline-flex items-center gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 px-2.5 text-xs gap-1.5 border-emerald-300 text-emerald-800 hover:bg-emerald-50"
+              onClick={() => openDetailsForAmodiataire(amo.id, "profil")}
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              Détails
+            </Button>
+            {isAgentOrAdmin && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
+                    <MoreHorizontal className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => openEditProfileForAmo(amo)}>
+                    <UserIcon className="h-3.5 w-3.5 mr-2 text-emerald-700" />
+                    Profil (Consulter / Modifier)
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => openSmsForAmo(amo)}>
+                    <MessageSquare className="h-3.5 w-3.5 mr-2 text-blue-600" />
+                    Envoyer un SMS / Notification
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => openDetailsForAmodiataire(amo.id, "droits")}>
+                    Voir droits &amp; quittances
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setSelectedId(amo.id);
+                      setShowLicenceModal(true);
+                    }}
+                  >
+                    Enregistrer une licence
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setSelectedId(amo.id);
+                      setShowAmodiationModal(true);
+                    }}
+                  >
+                    Enregistrer une taxe d&apos;amodiation
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setSelectedId(amo.id);
+                      setShowPisteurModal(true);
+                    }}
+                  >
+                    Ajouter un pisteur
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
+        </td>
+      </tr>
+    );
+  };
+
+  const scopeBadgeLabel = isSectorScopedAgent
+    ? `Portée : Secteur — ${lockedUserDepartement || "Non défini"}`
+    : isRegionalScopedAgent
+      ? `Portée : Régionale — ${lockedUserRegion}`
+      : regionFilter === "toutes"
+        ? "Portée : Nationale"
+        : departementFilter === "tous"
+          ? `Région : ${regionFilter}`
+          : `${regionFilter} • ${departementFilter}`;
+
   return (
-    <main className="page-frame-container bg-white">
-      <div className="page-frame-inner container mx-auto px-4 py-2 space-y-5">
+    <main className={isAmodiataireApk ? "fixed inset-0 flex flex-col bg-slate-50 overflow-hidden" : "page-frame-container bg-white"}>
+      {isAmodiataireApk && <AgentTopHeader />}
+      <div className={isAmodiataireApk ? "flex-1 overflow-y-auto overscroll-contain pb-24" : ""}>
+      <div className="page-frame-inner container mx-auto px-3 sm:px-4 py-2 sm:py-3 space-y-5">
         {/* En-tête aligné sur Gestion des Chasseurs */}
         <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 flex items-center gap-2.5">
-              <Award className="h-6 w-6 text-emerald-700" />
+            <h1 className="text-xl sm:text-3xl font-bold text-slate-900 flex items-center gap-2.5">
+              <Award className="h-6 w-6 text-emerald-700 shrink-0" />
               {isAmodiataireUser ? "Mon Espace Amodiataire" : "Gestion des Amodiataires"}
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
               {isAmodiataireUser
                 ? "Consultez votre licence officielle, vos quittances, vos chasseurs accueillis, vos KPI et soumettez vos réalisations."
-                : "Suivi des amodiataires, licences d'exploitation, taxes d'amodiation et cahier détaillé des zones amodiées."}
+                : "Organisation par région et département, licences d'exploitation, taxes d'amodiation et cahier détaillé des zones amodiées."}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={handleExportDroitsExploitation} className="gap-1.5">
-              <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
-              Export Droits d&apos;Exploitation
-            </Button>
+            {isAmodiataireUser && (
+              <>
+                <Button variant="outline" size="sm" onClick={() => setLocation("/profile")} className="gap-1.5">
+                  <UserIcon className="h-4 w-4 text-emerald-700" />
+                  Mon Profil
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => setLocation("/sms")} className="gap-1.5">
+                  <MessageSquare className="h-4 w-4 text-blue-600" />
+                  Messagerie SMS
+                </Button>
+                <Button
+                  size="sm"
+                  className="bg-amber-600 hover:bg-amber-700 text-white gap-1.5"
+                  onClick={() => setLocation("/alerts")}
+                >
+                  <Bell className="h-4 w-4" />
+                  Signaler une Alerte
+                </Button>
+              </>
+            )}
+            {showExportCsv && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!canExportCsv}
+                title={!canExportCsv ? "Export Excel désactivé par le Super Administrateur" : undefined}
+                onClick={() => guardExportCsv(handleExportDroitsExploitation)}
+                className="gap-1.5"
+              >
+                <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
+                Export Droits d&apos;Exploitation
+              </Button>
+            )}
             {isAgentOrAdmin && (
               <Button
                 size="sm"
@@ -1765,8 +2199,8 @@ export default function AmodiatairesPage() {
                     phone: "",
                     email: "",
                     idNumber: "",
-                    region: "",
-                    departement: "",
+                    region: isRegionalScopedAgent || isSectorScopedAgent ? lockedUserRegion : "",
+                    departement: isSectorScopedAgent ? lockedUserDepartement : "",
                     commune: "",
                     address: "",
                     notes: "",
@@ -1786,27 +2220,62 @@ export default function AmodiatairesPage() {
           </div>
         </div>
 
-        {/* Vue Agent / Admin : Tableau structuré style Gestion des Chasseurs */}
+        {/* Vue Agent / Admin : Répartition géographique Région -> Département + Tableau complet */}
         {!isAmodiataireUser ? (
           <>
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800">
-                {regionFilter === "toutes" ? "Portée : Nationale" : `Région : ${regionFilter}`}
-              </span>
-              <span className="text-xs text-gray-600">
-                • Résultats : {filteredAmodiataires.length} amodiataire{filteredAmodiataires.length > 1 ? "s" : ""}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                  <MapPin className="h-3.5 w-3.5 mr-1" />
+                  {scopeBadgeLabel}
+                </span>
+                <span className="text-xs text-gray-600">
+                  • {filteredAmodiataires.length} amodiataire{filteredAmodiataires.length > 1 ? "s" : ""} •{" "}
+                  {groupedByRegionDept.length} région{groupedByRegionDept.length > 1 ? "s" : ""}
+                </span>
+              </div>
+
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setViewMode("geo")}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                    viewMode === "geo"
+                      ? "bg-white text-emerald-800 shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  Par Région / Département
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("table")}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                    viewMode === "table"
+                      ? "bg-white text-emerald-800 shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <List className="h-3.5 w-3.5" />
+                  Tableau complet
+                </button>
+              </div>
             </div>
 
-            {/* Barre de recherche et filtres */}
-            <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 bg-gray-50 p-3 rounded-lg shadow-sm">
-              <div className="relative w-full sm:max-w-md">
+            {/* Barre de recherche et filtres en cascade Région -> Département */}
+            <div className="flex flex-col lg:flex-row lg:justify-between lg:items-center gap-3 bg-gray-50 p-3 rounded-lg shadow-sm border border-slate-200/70">
+              <div className="relative w-full lg:max-w-md">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 h-4 w-4" />
                 <Input
-                  type="text"
+                  type="search"
+                  name="amodiataires-search-filter"
+                  autoComplete="off"
+                  data-lpignore="true"
+                  data-form-type="other"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Rechercher (nom, société, zone, N° licence)..."
+                  placeholder="Rechercher (nom, société, région, département, zone, N° licence)..."
                   className="pl-9 pr-9 bg-white h-9 text-sm border-gray-300"
                 />
                 {search && (
@@ -1819,33 +2288,136 @@ export default function AmodiatairesPage() {
                   </button>
                 )}
               </div>
-              <Select value={regionFilter} onValueChange={setRegionFilter}>
-                <SelectTrigger className="w-full sm:w-56 bg-white h-9 text-sm">
-                  <SelectValue placeholder="Toutes les régions" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="toutes">Toutes les régions</SelectItem>
-                  {regionsList.map((r) => (
-                    <SelectItem key={r} value={r}>
-                      {r}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="flex flex-col sm:flex-row gap-2 w-full lg:w-auto">
+                {!isRegionalScopedAgent && !isSectorScopedAgent && (
+                  <Select value={regionFilter} onValueChange={setRegionFilter}>
+                    <SelectTrigger className="w-full sm:w-48 bg-white h-9 text-sm">
+                      <SelectValue placeholder="Toutes les régions" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="toutes">Toutes les régions</SelectItem>
+                      {regionsList.map((r) => (
+                        <SelectItem key={r} value={r}>
+                          {r}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                {!isSectorScopedAgent && (
+                  <Select value={departementFilter} onValueChange={setDepartementFilter}>
+                    <SelectTrigger className="w-full sm:w-52 bg-white h-9 text-sm">
+                      <SelectValue placeholder="Tous les départements" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="tous">Tous les départements</SelectItem>
+                      {departementsFilterList.map((d) => (
+                        <SelectItem key={d} value={d}>
+                          {d}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
             </div>
 
-            {/* Tableau principal des amodiataires */}
-            <div className="bg-white rounded-lg border border-gray-200 shadow-sm">
-              {loadingList ? (
-                <div className="p-8 flex items-center justify-center gap-2 text-slate-500">
-                  <Loader2 className="h-4 w-4 animate-spin text-emerald-700" />
-                  Chargement des amodiataires...
-                </div>
-              ) : filteredAmodiataires.length === 0 ? (
-                <div className="p-8 text-center text-sm text-gray-500">
-                  Aucun amodiataire trouvé. Cliquez sur « Nouvel Amodiataire » pour créer une fiche.
-                </div>
-              ) : (
+            {loadingList ? (
+              <div className="bg-white rounded-lg border border-gray-200 p-8 flex items-center justify-center gap-2 text-slate-500">
+                <Loader2 className="h-4 w-4 animate-spin text-emerald-700" />
+                Chargement des amodiataires...
+              </div>
+            ) : filteredAmodiataires.length === 0 ? (
+              <div className="bg-white rounded-lg border border-gray-200 p-8 text-center text-sm text-gray-500">
+                Aucun amodiataire trouvé dans votre périmètre géographique.
+              </div>
+            ) : viewMode === "geo" ? (
+              /* Vue hiérarchique Région -> Département */
+              <div className="space-y-4">
+                {groupedByRegionDept.map((regGroup) => {
+                  const isCollapsed = Boolean(collapsedRegions[regGroup.regionName]);
+                  return (
+                    <div
+                      key={regGroup.regionName}
+                      className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedRegions((prev) => ({
+                            ...prev,
+                            [regGroup.regionName]: !prev[regGroup.regionName],
+                          }))
+                        }
+                        className="w-full flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-gradient-to-r from-emerald-50/90 via-slate-50 to-white border-b border-slate-200 hover:bg-emerald-50/70 transition-colors text-left"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          {isCollapsed ? (
+                            <ChevronRight className="h-4 w-4 text-emerald-700" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4 text-emerald-700" />
+                          )}
+                          <MapPin className="h-4 w-4 text-emerald-700" />
+                          <span className="font-bold text-slate-900 text-sm sm:text-base">
+                            Région : {regGroup.regionName}
+                          </span>
+                          <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200 text-xs">
+                            {regGroup.totalCount} amodiataire{regGroup.totalCount > 1 ? "s" : ""}
+                          </Badge>
+                        </div>
+                        <div className="text-xs text-slate-500 flex items-center gap-3">
+                          <span>
+                            {regGroup.departments.length} département{regGroup.departments.length > 1 ? "s" : ""}
+                          </span>
+                          <span className="font-mono font-semibold text-emerald-800">
+                            {regGroup.totalSuperficieHa.toLocaleString("fr-FR")} Ha
+                          </span>
+                        </div>
+                      </button>
+
+                      {!isCollapsed && (
+                        <div className="divide-y divide-slate-200">
+                          {regGroup.departments.map((depGroup) => (
+                            <div key={`${regGroup.regionName}-${depGroup.departementName}`}>
+                              <div className="px-4 py-2 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100">
+                                <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                                  <span className="h-2 w-2 rounded-full bg-emerald-600" />
+                                  Département / Secteur : <span className="text-slate-900">{depGroup.departementName}</span>
+                                </div>
+                                <div className="text-[11px] text-slate-500">
+                                  {depGroup.items.length} amodiataire{depGroup.items.length > 1 ? "s" : ""} •{" "}
+                                  {depGroup.totalSuperficieHa.toLocaleString("fr-FR")} Ha
+                                </div>
+                              </div>
+                              <div className="overflow-x-auto">
+                                <table className="w-full">
+                                  <thead>
+                                    <tr className="border-b border-gray-100 bg-white">
+                                      <th className="p-3 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Amodiataire</th>
+                                      <th className="p-3 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Numéro de licence</th>
+                                      <th className="p-3 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Prix de la licence</th>
+                                      <th className="p-3 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Taxes d&apos;amodiation</th>
+                                      <th className="hidden md:table-cell p-3 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Zones &amp; Ressources</th>
+                                      <th className="hidden sm:table-cell p-3 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Statut / Compte</th>
+                                      <th className="p-3 text-right text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Actions</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="bg-white divide-y divide-gray-100">
+                                    {depGroup.items.map(renderAmodiataireTableRow)}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              /* Tableau complet paginé */
+              <div className="bg-white rounded-lg border border-gray-200 shadow-sm">
                 <div className="overflow-x-auto rounded-lg">
                   <table className="w-full">
                     <thead>
@@ -1860,152 +2432,7 @@ export default function AmodiatairesPage() {
                       </tr>
                     </thead>
                     <tbody className="bg-white divide-y divide-gray-200">
-                      {paginatedAmodiataires.map((amo) => {
-                        const lic = amo.latestLicence;
-                        return (
-                          <tr key={amo.id} className="hover:bg-gray-50/80 transition-colors">
-                            <td className="p-3 text-sm text-gray-800">
-                              <div className="flex items-center gap-2.5">
-                                <Avatar className="h-8 w-8 shrink-0 border border-emerald-200">
-                                  <AvatarImage src={amo.photo || undefined} alt={amo.name} />
-                                  <AvatarFallback className="bg-emerald-100 text-emerald-800 text-xs font-bold">
-                                    {amo.name.slice(0, 2).toUpperCase()}
-                                  </AvatarFallback>
-                                </Avatar>
-                                <div className="min-w-0">
-                                  <div className="font-semibold text-slate-900 truncate">{amo.name}</div>
-                                  <div className="text-xs text-slate-500 truncate">
-                                    {amo.companyName ? `${amo.companyName} • ` : ""}
-                                    {amo.region || "Région non définie"}
-                                    {amo.phone ? ` • ${amo.phone}` : ""}
-                                  </div>
-                                </div>
-                              </div>
-                            </td>
-
-                            <td className="p-3 text-sm">
-                              {lic ? (
-                                <div>
-                                  <Badge className="bg-emerald-50 text-emerald-800 border-emerald-200 font-mono text-xs">
-                                    {lic.licenceNumber}
-                                  </Badge>
-                                  <div className="text-[11px] text-slate-500 mt-0.5">
-                                    {lic.licenceDate || "Confirmée"}
-                                  </div>
-                                </div>
-                              ) : (
-                                <Badge variant="outline" className="text-amber-700 border-amber-300 text-xs">
-                                  Non délivrée
-                                </Badge>
-                              )}
-                            </td>
-
-                            <td className="p-3 text-sm">
-                              {lic ? (
-                                <div>
-                                  <div className="font-mono font-semibold text-slate-900 text-xs">
-                                    {fmtFcfa(lic.amount)}
-                                  </div>
-                                  {lic.receiptNumber && (
-                                    <div className="text-[11px] text-slate-500">Quit. {lic.receiptNumber}</div>
-                                  )}
-                                </div>
-                              ) : (
-                                <span className="text-xs text-slate-400">—</span>
-                              )}
-                            </td>
-
-                            <td className="p-3 text-sm">
-                              <div className="font-mono font-semibold text-slate-900 text-xs">
-                                {fmtFcfa(amo.totalAmodiationPaid)}
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                {amo.amodiationPaymentsCount} paiement{amo.amodiationPaymentsCount > 1 ? "s" : ""}
-                              </div>
-                            </td>
-
-                            <td className="hidden md:table-cell p-3 text-xs text-slate-600">
-                              <div className="font-medium text-slate-800 truncate max-w-[220px]">
-                                {(amo.zones || []).map((z) => z.name).join(", ") || "Aucune zone liée"}
-                              </div>
-                              <div className="text-[11px] text-slate-500 mt-0.5">
-                                {amo.totalSuperficieHa.toLocaleString("fr-FR")} Ha • {amo.guidesCount} guide(s) • {amo.pisteursCount} pisteur(s)
-                              </div>
-                            </td>
-
-                            <td className="hidden sm:table-cell p-3 text-xs">
-                              <div className="flex flex-col items-start gap-1">
-                                <Badge className="bg-green-100 text-green-800 border-green-200 text-[11px]">
-                                  Actif
-                                </Badge>
-                                {amo.username && (
-                                  <span className="text-[11px] text-blue-700 font-medium">
-                                    @{amo.username}
-                                  </span>
-                                )}
-                                {amo.pendingValidationsCount > 0 && (
-                                  <Badge className="bg-amber-100 text-amber-800 border-amber-200 text-[10px]">
-                                    {amo.pendingValidationsCount} à valider
-                                  </Badge>
-                                )}
-                              </div>
-                            </td>
-
-                            <td className="p-3 text-right">
-                              <div className="inline-flex items-center gap-1.5">
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="h-8 px-2.5 text-xs gap-1.5 border-emerald-300 text-emerald-800 hover:bg-emerald-50"
-                                  onClick={() => openDetailsForAmodiataire(amo.id, "profil")}
-                                >
-                                  <FileSpreadsheet className="h-3.5 w-3.5" />
-                                  Détails
-                                </Button>
-                                {isAgentOrAdmin && (
-                                  <DropdownMenu>
-                                    <DropdownMenuTrigger asChild>
-                                      <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
-                                        <MoreHorizontal className="h-4 w-4" />
-                                      </Button>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent align="end">
-                                      <DropdownMenuItem onClick={() => openDetailsForAmodiataire(amo.id, "droits")}>
-                                        Voir droits &amp; quittances
-                                      </DropdownMenuItem>
-                                      <DropdownMenuItem
-                                        onClick={() => {
-                                          setSelectedId(amo.id);
-                                          setShowLicenceModal(true);
-                                        }}
-                                      >
-                                        Enregistrer une licence
-                                      </DropdownMenuItem>
-                                      <DropdownMenuItem
-                                        onClick={() => {
-                                          setSelectedId(amo.id);
-                                          setShowAmodiationModal(true);
-                                        }}
-                                      >
-                                        Enregistrer une taxe d&apos;amodiation
-                                      </DropdownMenuItem>
-                                      <DropdownMenuSeparator />
-                                      <DropdownMenuItem
-                                        onClick={() => {
-                                          setSelectedId(amo.id);
-                                          setShowPisteurModal(true);
-                                        }}
-                                      >
-                                        Ajouter un pisteur
-                                      </DropdownMenuItem>
-                                    </DropdownMenuContent>
-                                  </DropdownMenu>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
+                      {paginatedAmodiataires.map(renderAmodiataireTableRow)}
                     </tbody>
                   </table>
 
@@ -2034,8 +2461,8 @@ export default function AmodiatairesPage() {
                     </div>
                   </div>
                 </div>
-              )}
-            </div>
+              </div>
+            )}
           </>
         ) : (
           renderExcelWorkbook()
@@ -2046,14 +2473,38 @@ export default function AmodiatairesPage() {
           <DialogContent className="w-[96vw] max-w-6xl max-h-[90vh] overflow-hidden flex flex-col p-0 rounded-xl">
             <div className="h-1.5 w-full bg-gradient-to-r from-[#0b3d2e] via-emerald-600 to-emerald-500 shrink-0" />
             <DialogHeader className="px-5 pt-4 pb-3 border-b border-slate-200 shrink-0">
-              <div>
-                <DialogTitle className="text-lg font-bold flex items-center gap-2 text-slate-900">
-                  <FileSpreadsheet className="h-5 w-5 text-emerald-700" />
-                  Détails complets — {selectedAmo?.name || "Amodiataire"}
-                </DialogTitle>
-                <DialogDescription className="text-xs text-slate-500 mt-0.5">
-                  Naviguez entre les feuilles pour consulter l&apos;ensemble des données de la licence et de la zone.
-                </DialogDescription>
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pr-8">
+                <div>
+                  <DialogTitle className="text-lg font-bold flex items-center gap-2 text-slate-900">
+                    <FileSpreadsheet className="h-5 w-5 text-emerald-700" />
+                    Détails complets — {selectedAmo?.name || "Amodiataire"}
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-slate-500 mt-0.5">
+                    Naviguez entre les feuilles pour consulter l&apos;ensemble des données de la licence et de la zone.
+                  </DialogDescription>
+                </div>
+                {isAgentOrAdmin && selectedAmo && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-xs gap-1.5"
+                      onClick={() => openEditProfileForAmo(selectedAmo)}
+                    >
+                      <Edit3 className="h-3.5 w-3.5 text-emerald-700" />
+                      Gérer Profil
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-xs gap-1.5 border-blue-200 text-blue-700 hover:bg-blue-50"
+                      onClick={() => openSmsForAmo(selectedAmo)}
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      SMS / Notification
+                    </Button>
+                  </div>
+                )}
               </div>
             </DialogHeader>
             <div className="flex-1 overflow-y-auto p-5 bg-slate-50/50">
@@ -2644,6 +3095,235 @@ export default function AmodiatairesPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* MODALE GESTION / CONSULTATION PROFIL AMODIATAIRE (SuperAdmin / Agent) */}
+      <Dialog open={showEditProfileModal} onOpenChange={setShowEditProfileModal}>
+        <DialogContent className="w-[95vw] max-w-[520px] max-h-[88vh] overflow-y-auto p-5 rounded-xl">
+          <DialogHeader className="pb-1">
+            <DialogTitle className="text-lg flex items-center gap-2">
+              <UserIcon className="h-4 w-4 text-emerald-700" />
+              Profil Amodiataire — {editProfileTarget?.name || ""}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Consultez et mettez à jour les informations personnelles et la localisation géographique.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-1">
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                Identité &amp; Contact
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <Label className="text-xs">Nom / Raison sociale *</Label>
+                  <Input
+                    value={editProfileForm.name}
+                    onChange={(e) => setEditProfileForm({ ...editProfileForm, name: e.target.value })}
+                    className="mt-1 h-9 text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">Société / GIE</Label>
+                  <Input
+                    value={editProfileForm.companyName}
+                    onChange={(e) => setEditProfileForm({ ...editProfileForm, companyName: e.target.value })}
+                    className="mt-1 h-9 text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">Téléphone (9 chiffres)</Label>
+                  <Input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={12}
+                    placeholder="XX XXX XX XX"
+                    value={editProfileForm.phone}
+                    onChange={(e) =>
+                      setEditProfileForm({ ...editProfileForm, phone: formatSenegalPhone(e.target.value) })
+                    }
+                    className="mt-1 h-9 text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">Email</Label>
+                  <Input
+                    type="email"
+                    value={editProfileForm.email}
+                    onChange={(e) => setEditProfileForm({ ...editProfileForm, email: e.target.value })}
+                    className="mt-1 h-9 text-sm bg-white"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <Label className="text-xs">N° Pièce d&apos;identité / NINEA</Label>
+                  <Input
+                    value={editProfileForm.idNumber}
+                    onChange={(e) => setEditProfileForm({ ...editProfileForm, idNumber: e.target.value })}
+                    className="mt-1 h-9 text-sm bg-white"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                Localisation (Région &amp; Département)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <Label className="text-xs">Région</Label>
+                  <Select
+                    value={editProfileForm.region || "__none__"}
+                    onValueChange={(v) =>
+                      setEditProfileForm({
+                        ...editProfileForm,
+                        region: v === "__none__" ? "" : v,
+                        departement: "",
+                      })
+                    }
+                  >
+                    <SelectTrigger className="mt-1 h-9 text-sm bg-white">
+                      <SelectValue placeholder="Sélectionner une région" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">Non définie</SelectItem>
+                      {(locationsData?.regions || []).map((r) => (
+                        <SelectItem key={r.nom} value={r.nom}>
+                          {r.nom}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label className="text-xs">Département</Label>
+                  <Select
+                    value={editProfileForm.departement || "__none__"}
+                    onValueChange={(v) =>
+                      setEditProfileForm({
+                        ...editProfileForm,
+                        departement: v === "__none__" ? "" : v,
+                      })
+                    }
+                    disabled={!editProfileForm.region}
+                  >
+                    <SelectTrigger className="mt-1 h-9 text-sm bg-white">
+                      <SelectValue placeholder="Choisir un département" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">Non défini</SelectItem>
+                      {(locationsData?.departements || [])
+                        .filter(
+                          (d) =>
+                            !editProfileForm.region ||
+                            (d.regionNom || "").toLowerCase() === editProfileForm.region.toLowerCase()
+                        )
+                        .map((d) => (
+                          <SelectItem key={`${d.regionNom || ""}-${d.nom}`} value={d.nom}>
+                            {d.nom}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label className="text-xs">Commune</Label>
+                  <Input
+                    value={editProfileForm.commune}
+                    onChange={(e) => setEditProfileForm({ ...editProfileForm, commune: e.target.value })}
+                    className="mt-1 h-9 text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">Adresse</Label>
+                  <Input
+                    value={editProfileForm.address}
+                    onChange={(e) => setEditProfileForm({ ...editProfileForm, address: e.target.value })}
+                    className="mt-1 h-9 text-sm bg-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <Label className="text-xs">Notes</Label>
+                <Textarea
+                  rows={2}
+                  value={editProfileForm.notes}
+                  onChange={(e) => setEditProfileForm({ ...editProfileForm, notes: e.target.value })}
+                  className="mt-1 text-sm bg-white"
+                />
+              </div>
+            </div>
+          </div>
+          <DialogFooter className="pt-2 gap-2">
+            <Button variant="outline" onClick={() => setShowEditProfileModal(false)}>
+              Annuler
+            </Button>
+            <Button
+              onClick={() => updateAmoProfileMutation.mutate()}
+              disabled={updateAmoProfileMutation.isPending}
+              className="bg-emerald-700 hover:bg-emerald-800"
+            >
+              {updateAmoProfileMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
+              Enregistrer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODALE ENVOI SMS / NOTIFICATION À L'AMODIATAIRE */}
+      <Dialog open={showSmsModal} onOpenChange={setShowSmsModal}>
+        <DialogContent className="w-[95vw] max-w-[480px] p-5 rounded-xl">
+          <DialogHeader className="pb-1">
+            <DialogTitle className="text-lg flex items-center gap-2">
+              <MessageSquare className="h-4 w-4 text-blue-600" />
+              Envoyer un SMS / Notification
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Destinataire : <strong>{smsTargetAmo?.name || "Amodiataire"}</strong>
+              {smsTargetAmo?.username ? ` (@${smsTargetAmo.username})` : ""}
+              {smsTargetAmo?.phone ? ` • ${smsTargetAmo.phone}` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-1">
+            <div>
+              <Label className="text-xs">Objet</Label>
+              <Input
+                value={smsSubject}
+                onChange={(e) => setSmsSubject(e.target.value)}
+                placeholder="Objet de la notification"
+                className="mt-1 h-9 text-sm"
+              />
+            </div>
+            <div>
+              <Label className="text-xs">Message / Alerte SMS *</Label>
+              <Textarea
+                rows={4}
+                value={smsContent}
+                onChange={(e) => setSmsContent(e.target.value)}
+                placeholder="Saisissez le message ou la notification à envoyer à cet amodiataire..."
+                className="mt-1 text-sm"
+              />
+            </div>
+          </div>
+          <DialogFooter className="pt-2 gap-2">
+            <Button variant="outline" onClick={() => setShowSmsModal(false)}>
+              Annuler
+            </Button>
+            <Button
+              onClick={() => sendAmoSmsMutation.mutate()}
+              disabled={sendAmoSmsMutation.isPending || !smsContent.trim()}
+              className="bg-blue-600 hover:bg-blue-700 text-white gap-1.5"
+            >
+              {sendAmoSmsMutation.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="h-4 w-4" />
+              )}
+              Envoyer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      </div>
       </div>
     </main>
   );

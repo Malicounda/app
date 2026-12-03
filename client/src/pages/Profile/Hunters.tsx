@@ -466,7 +466,11 @@ export default function Hunters() {
           <div className="relative w-full sm:max-w-md">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
             <Input
-              type="text"
+              type="search"
+              name="hunters-search-filter"
+              autoComplete="off"
+              data-lpignore="true"
+              data-form-type="other"
               placeholder="Rechercher (N° pièce, nom, téléphone, N° permis)"
               className="pl-10 pr-10 bg-white h-9 text-sm border-gray-300"
               value={searchTerm}

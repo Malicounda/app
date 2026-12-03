@@ -7,28 +7,74 @@ import { removePreference } from "@/utils/preferences";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 // ── Configuration ─────────────────────────────────────────────────
-const INACTIVITY_TIMEOUT_MS = 4 * 60 * 1000;   // 4 minutes d'inactivité avant verrouillage
-const COUNTDOWN_MS          = 30 * 1000;        // 30 secondes de compte à rebours avant verrouillage
-const HEARTBEAT_INTERVAL_MS = 60 * 1000;        // Heartbeat toutes les 60 secondes
-const WARNING_BEFORE_MS     = INACTIVITY_TIMEOUT_MS - COUNTDOWN_MS; // Moment où le countdown démarre
+const DEFAULT_INACTIVITY_TIMEOUT_MS = 4 * 60 * 1000; // 4 minutes par défaut avant verrouillage
+const MIN_INACTIVITY_TIMEOUT_MS     = 30 * 1000;     // 30 secondes minimum
+const MAX_INACTIVITY_TIMEOUT_MS     = 120 * 60 * 1000; // 120 minutes maximum
+const COUNTDOWN_MS                  = 30 * 1000;     // 30 secondes de compte à rebours max avant verrouillage
+const HEARTBEAT_INTERVAL_MS         = 60 * 1000;     // Heartbeat toutes les 60 secondes
 
 // ── États du verrouillage ─────────────────────────────────────────
 export type LockState = "active" | "countdown" | "locked" | "expired";
 
-const LOCK_STORAGE_KEY = "scodi_session_lock_state";
+const LOCK_STORAGE_KEY          = "scodi_session_lock_state";
+const LOCK_USER_STORAGE_KEY     = "scodi_session_lock_user_id";
 const LAST_ACTIVITY_STORAGE_KEY = "scodi_last_activity_at";
+const INACTIVITY_LOCK_MS_KEY    = "scodi_inactivity_lock_ms";
 
-function readPersistedLockState(disableLock: boolean): LockState {
+function clampInactivityMs(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return DEFAULT_INACTIVITY_TIMEOUT_MS;
+  return Math.min(MAX_INACTIVITY_TIMEOUT_MS, Math.max(MIN_INACTIVITY_TIMEOUT_MS, Math.round(n)));
+}
+
+function readCachedInactivityTimeoutMs(): number {
+  if (typeof window === "undefined") return DEFAULT_INACTIVITY_TIMEOUT_MS;
+  try {
+    const raw = localStorage.getItem(INACTIVITY_LOCK_MS_KEY);
+    if (!raw) return DEFAULT_INACTIVITY_TIMEOUT_MS;
+    return clampInactivityMs(raw);
+  } catch {
+    return DEFAULT_INACTIVITY_TIMEOUT_MS;
+  }
+}
+
+function writeCachedInactivityTimeoutMs(ms: number): number {
+  const clamped = clampInactivityMs(ms);
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem(INACTIVITY_LOCK_MS_KEY, String(clamped));
+    } catch {
+      // ignore
+    }
+  }
+  return clamped;
+}
+
+function readPersistedLockState(
+  disableLock: boolean,
+  inactivityTimeoutMs: number,
+  currentUserId?: number | string | null
+): LockState {
   if (typeof window === "undefined") return "active";
   try {
+    // Isolation stricte entre comptes : un verrouillage issu d'un autre utilisateur ne s'applique jamais
+    const storedUid = localStorage.getItem(LOCK_USER_STORAGE_KEY);
+    const activeUid = currentUserId != null ? String(currentUserId) : "";
+    if (storedUid && activeUid && storedUid !== activeUid) {
+      localStorage.removeItem(LOCK_STORAGE_KEY);
+      localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+      localStorage.setItem(LOCK_USER_STORAGE_KEY, activeUid);
+      return "active";
+    }
     const persisted = localStorage.getItem(LOCK_STORAGE_KEY);
     if (persisted === "expired") return "expired";
     if (!disableLock && persisted === "locked") return "locked";
     const lastRaw = localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY);
     if (!disableLock && lastRaw) {
       const lastTs = Number(lastRaw);
-      if (Number.isFinite(lastTs) && lastTs > 0 && Date.now() - lastTs >= INACTIVITY_TIMEOUT_MS) {
+      if (Number.isFinite(lastTs) && lastTs > 0 && Date.now() - lastTs >= inactivityTimeoutMs) {
         localStorage.setItem(LOCK_STORAGE_KEY, "locked");
+        if (activeUid) localStorage.setItem(LOCK_USER_STORAGE_KEY, activeUid);
         return "locked";
       }
     }
@@ -38,11 +84,14 @@ function readPersistedLockState(disableLock: boolean): LockState {
   return "active";
 }
 
-function writePersistedLockState(state: LockState): void {
+function writePersistedLockState(state: LockState, currentUserId?: number | string | null): void {
   if (typeof window === "undefined") return;
   try {
     if (state === "locked" || state === "expired") {
       localStorage.setItem(LOCK_STORAGE_KEY, state);
+      if (currentUserId != null) {
+        localStorage.setItem(LOCK_USER_STORAGE_KEY, String(currentUserId));
+      }
     } else if (state === "active") {
       localStorage.removeItem(LOCK_STORAGE_KEY);
     }
@@ -62,26 +111,33 @@ function writeLastActivity(ts: number): void {
 
 export interface SessionHeartbeatState {
   lockState: LockState;
-  countdownSeconds: number;      // Secondes restantes avant verrouillage (0-30)
+  countdownSeconds: number;      // Secondes restantes avant verrouillage
+  inactivityTimeoutMs: number;   // Durée dynamique actuelle d'inactivité (ms)
   reauthenticate: (password: string) => Promise<{ ok: boolean; error?: string }>;
   forceLogout: () => Promise<void>;
 }
 
 /**
- * Hook qui gère le heartbeat de session + verrouillage d'écran.
+ * Hook qui gère le heartbeat de session + verrouillage d'écran dynamique.
  *
- * - Tant que l'utilisateur bouge la souris / tape au clavier, un heartbeat
- *   est envoyé au serveur toutes les 60s pour maintenir la session vivante.
- * - Après 3min30 d'inactivité, un countdown de 30s s'affiche.
- * - Après 4min, l'écran se verrouille (overlay opaque).
- *   L'utilisateur peut saisir son mot de passe pour reprendre sans perdre
- *   son état React (formulaires en cours, etc.).
- * - Si la session côté serveur a expiré, l'état passe à "expired"
- *   et l'utilisateur est redirigé vers /login.
+ * - La durée d'inactivité avant verrouillage (4 min par défaut) est pilotée dynamiquement
+ *   depuis le Centre API SuperAdmin (Sessions et santé -> 1. Sessions applicatives)
+ *   via /api/auth/session-config et /api/auth/heartbeat.
+ * - L'état de verrouillage est strictement isolé par identifiant utilisateur.
  */
-export function useSessionHeartbeat(isAuthenticated: boolean, disableLock: boolean = false): SessionHeartbeatState {
+export function useSessionHeartbeat(
+  isAuthenticated: boolean,
+  disableLock: boolean = false,
+  currentUserId?: number | string | null
+): SessionHeartbeatState {
+  const [inactivityTimeoutMs, setInactivityTimeoutMs] = useState<number>(() =>
+    readCachedInactivityTimeoutMs()
+  );
+  const inactivityTimeoutRef = useRef<number>(inactivityTimeoutMs);
+  const currentUserIdRef = useRef<number | string | null | undefined>(currentUserId);
+
   const [lockState, setLockState] = useState<LockState>(() =>
-    isAuthenticated ? readPersistedLockState(disableLock) : "active"
+    isAuthenticated ? readPersistedLockState(disableLock, readCachedInactivityTimeoutMs(), currentUserId) : "active"
   );
   const [countdownSeconds, setCountdownSeconds] = useState(0);
 
@@ -98,10 +154,53 @@ export function useSessionHeartbeat(isAuthenticated: boolean, disableLock: boole
   const disableLockRef      = useRef(disableLock);
   const isForceLoggingOutRef = useRef(false);
 
+  const applyDynamicInactivityTimeout = useCallback((rawMs: unknown) => {
+    const n = Number(rawMs);
+    if (!Number.isFinite(n) || n <= 0) return;
+    const clamped = writeCachedInactivityTimeoutMs(n);
+    if (clamped !== inactivityTimeoutRef.current) {
+      inactivityTimeoutRef.current = clamped;
+      setInactivityTimeoutMs(clamped);
+    }
+  }, []);
+
+  useEffect(() => {
+    inactivityTimeoutRef.current = inactivityTimeoutMs;
+  }, [inactivityTimeoutMs]);
+
+  useEffect(() => {
+    const prevUid = currentUserIdRef.current;
+    currentUserIdRef.current = currentUserId;
+    if (currentUserId != null) {
+      try {
+        const storedUid = localStorage.getItem(LOCK_USER_STORAGE_KEY);
+        if (storedUid && storedUid !== String(currentUserId)) {
+          localStorage.removeItem(LOCK_STORAGE_KEY);
+          localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+          const now = Date.now();
+          lastActivityRef.current = now;
+          writeLastActivity(now);
+          setLockState("active");
+          setCountdownSeconds(0);
+        }
+        localStorage.setItem(LOCK_USER_STORAGE_KEY, String(currentUserId));
+      } catch {
+        // ignore
+      }
+    } else if (prevUid != null && !isAuthenticated) {
+      try {
+        localStorage.removeItem(LOCK_STORAGE_KEY);
+        localStorage.removeItem(LOCK_USER_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+    }
+  }, [currentUserId, isAuthenticated]);
+
   useEffect(() => {
     lockStateRef.current = lockState;
     if (lockState === "locked" || lockState === "expired") {
-      writePersistedLockState(lockState);
+      writePersistedLockState(lockState, currentUserIdRef.current);
     }
   }, [lockState]);
 
@@ -109,11 +208,51 @@ export function useSessionHeartbeat(isAuthenticated: boolean, disableLock: boole
     disableLockRef.current = disableLock;
   }, [disableLock]);
 
+  // Charger la durée dynamique depuis le serveur dès l'authentification / focus
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let cancelled = false;
+    const fetchConfig = async () => {
+      try {
+        const cfg = await apiRequest<{ inactivityLockMs?: number }>({
+          url: "/api/auth/session-config",
+          method: "GET",
+          silent: true,
+        });
+        if (!cancelled && cfg?.inactivityLockMs) {
+          applyDynamicInactivityTimeout(cfg.inactivityLockMs);
+        }
+      } catch {
+        // conserver la valeur en cache
+      }
+    };
+    void fetchConfig();
+
+    const onPolicyUpdated = (e: Event) => {
+      const nextMs = (e as CustomEvent).detail;
+      applyDynamicInactivityTimeout(nextMs);
+    };
+    const onFocus = () => {
+      void fetchConfig();
+    };
+    window.addEventListener("scodi:inactivity-lock-updated", onPolicyUpdated);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("scodi:inactivity-lock-updated", onPolicyUpdated);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [isAuthenticated, applyDynamicInactivityTimeout]);
+
   // Garder le ref synchronisé et préserver un verrouillage déjà persistant lors d'un rechargement (F5)
   useEffect(() => {
     isActiveRef.current = isAuthenticated;
     if (isAuthenticated) {
-      const persisted = readPersistedLockState(disableLock);
+      const persisted = readPersistedLockState(
+        disableLock,
+        inactivityTimeoutRef.current,
+        currentUserIdRef.current
+      );
       if (persisted === "locked" || persisted === "expired") {
         setLockState(persisted);
         setCountdownSeconds(0);
@@ -125,13 +264,21 @@ export function useSessionHeartbeat(isAuthenticated: boolean, disableLock: boole
         setCountdownSeconds(0);
       }
     }
-  }, [isAuthenticated, disableLock]);
+  }, [isAuthenticated, disableLock, currentUserId]);
 
-  // Synchroniser le verrouillage entre onglets
+  // Synchroniser le verrouillage et la durée dynamique entre onglets (en respectant l'isolation utilisateur)
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onStorage = (e: StorageEvent) => {
+      if (e.key === INACTIVITY_LOCK_MS_KEY && e.newValue) {
+        applyDynamicInactivityTimeout(e.newValue);
+        return;
+      }
       if (e.key !== LOCK_STORAGE_KEY) return;
+      const storedUid = localStorage.getItem(LOCK_USER_STORAGE_KEY);
+      const activeUid = currentUserIdRef.current != null ? String(currentUserIdRef.current) : "";
+      if (storedUid && activeUid && storedUid !== activeUid) return;
+
       if (e.newValue === "expired") setLockState("expired");
       else if (e.newValue === "locked" && !disableLockRef.current) setLockState("locked");
       else if (!e.newValue) {
@@ -143,7 +290,7 @@ export function useSessionHeartbeat(isAuthenticated: boolean, disableLock: boole
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, []);
+  }, [applyDynamicInactivityTimeout]);
 
   // ── Re-authentification (déverrouillage avec timeout sécurisé) ──
   const reauthenticate = useCallback(async (password: string): Promise<{ ok: boolean; error?: string }> => {
@@ -258,6 +405,7 @@ export function useSessionHeartbeat(isAuthenticated: boolean, disableLock: boole
       localStorage.removeItem("userRole");
       localStorage.removeItem("userRegion");
       localStorage.removeItem(LOCK_STORAGE_KEY);
+      localStorage.removeItem(LOCK_USER_STORAGE_KEY);
       localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
       sessionStorage.removeItem("token");
     } catch (e) {
@@ -290,10 +438,13 @@ export function useSessionHeartbeat(isAuthenticated: boolean, disableLock: boole
       return;
     }
     try {
-      const res = await apiRequest<{ active: boolean; expiresAt?: number }>({
+      const res = await apiRequest<{ active: boolean; expiresAt?: number; inactivityLockMs?: number }>({
         url: "/api/auth/heartbeat",
         method: "GET",
       });
+      if (res?.inactivityLockMs) {
+        applyDynamicInactivityTimeout(res.inactivityLockMs);
+      }
       if (!res?.active) {
         // Session serveur expirée
         setLockState("expired");
@@ -303,7 +454,7 @@ export function useSessionHeartbeat(isAuthenticated: boolean, disableLock: boole
         setLockState("expired");
        }
     }
-  }, []);
+  }, [applyDynamicInactivityTimeout]);
 
   // ── Détection d'activité utilisateur ────────────────────────────
   const onActivity = useCallback(() => {
@@ -340,20 +491,23 @@ export function useSessionHeartbeat(isAuthenticated: boolean, disableLock: boole
     };
   }, [isAuthenticated, sendHeartbeat]);
 
-  // ── Vérification d'inactivité + countdown ──────────────────────
+  // ── Vérification d'inactivité + countdown (durée dynamique) ────
   useEffect(() => {
     if (!isAuthenticated || lockState === "locked" || lockState === "expired" || disableLock) return;
 
     const checkInterval = setInterval(() => {
+      const timeoutMs = inactivityTimeoutRef.current;
+      const countdownWindowMs = Math.min(COUNTDOWN_MS, Math.max(10_000, Math.floor(timeoutMs / 3)));
+      const warningBeforeMs = Math.max(0, timeoutMs - countdownWindowMs);
       const elapsed = Date.now() - lastActivityRef.current;
 
-      if (elapsed >= INACTIVITY_TIMEOUT_MS) {
+      if (elapsed >= timeoutMs) {
         // Verrouiller
         setLockState("locked");
         setCountdownSeconds(0);
-      } else if (elapsed >= WARNING_BEFORE_MS) {
+      } else if (elapsed >= warningBeforeMs) {
         // Démarrer le countdown
-        const remaining = Math.ceil((INACTIVITY_TIMEOUT_MS - elapsed) / 1000);
+        const remaining = Math.max(1, Math.ceil((timeoutMs - elapsed) / 1000));
         setLockState("countdown");
         setCountdownSeconds(remaining);
       } else {
@@ -363,7 +517,7 @@ export function useSessionHeartbeat(isAuthenticated: boolean, disableLock: boole
     }, 1000);
 
     return () => clearInterval(checkInterval);
-  }, [isAuthenticated, lockState, disableLock]);
+  }, [isAuthenticated, lockState, disableLock, inactivityTimeoutMs]);
 
   // ── Écouteurs d'activité (mouse, keyboard, touch, scroll) ──────
   useEffect(() => {
@@ -401,5 +555,5 @@ export function useSessionHeartbeat(isAuthenticated: boolean, disableLock: boole
     };
   }, [isAuthenticated, lockState, onActivity]);
 
-  return { lockState, countdownSeconds, reauthenticate, forceLogout };
+  return { lockState, countdownSeconds, inactivityTimeoutMs, reauthenticate, forceLogout };
 }

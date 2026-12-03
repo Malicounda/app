@@ -630,6 +630,10 @@ function AlertsPage() {
   const isAlertMobileChromeless = (isDefaultRole || isSupervisorRole) && isAlerteDomain;
   const isHunter = user.role === 'hunter';
   const isGuide = normalizedRole === 'hunting-guide' || normalizedRole.includes('guide');
+  const isAmodiataire = normalizedRole === 'amodiataire';
+  const isAmodiataireApk = isAmodiataire && typeof navigator !== 'undefined' && navigator.userAgent.includes('ChasseAPK');
+  const isFieldChasseReporter = isHunter || isGuide || isAmodiataire;
+  const isChromelessChasseAlerts = isHunter || isGuide || isAmodiataireApk;
 
   const [showAlertForm, setShowAlertForm] = useState(true);
   const [alertNature, setAlertNature] = useState<"braconnage" | "trafic-bois" | "feux_de_brousse" | "autre">("braconnage");
@@ -1444,6 +1448,8 @@ function AlertsPage() {
       case "hunting-guide": // Autre variation possible
       case "guide de chasse":
         return "Guide de Chasse";
+      case "amodiataire":
+        return "Amodiataire";
       case "agent secteur":
       case "agent_secteur":
         return "Agent de Secteur";
@@ -1675,14 +1681,14 @@ function AlertsPage() {
     return result;
   };
 
-  // Déterminer si l'utilisateur peut envoyer des alertes (Chasseurs et Guides toujours autorisés sur leur espace)
-  const canSendAlerts = !isAdmin && (isHunter || isGuide || ((isSectorAgent || isRegionalAgent || isDefaultRole || isSupervisorRole) && isAlerteDomain));
+  // Déterminer si l'utilisateur peut envoyer des alertes (Chasseurs, Guides et Amodiataires toujours autorisés)
+  const canSendAlerts = !isAdmin && (isFieldChasseReporter || ((isSectorAgent || isRegionalAgent || isDefaultRole || isSupervisorRole) && isAlerteDomain));
 
   // Effet pour gérer la configuration initiale en fonction du type d'utilisateur
   useEffect(() => {
     // Initialiser sans type d'alerte sélectionné (l'utilisateur choisit Braconnage, Coupe de bois ou Feux de brousse)
     setSelectedAlertType(null);
-    if (isHunter || isGuide) {
+    if (isFieldChasseReporter) {
       setShowAlertForm(true);
     }
 
@@ -1885,7 +1891,7 @@ function AlertsPage() {
       if (isDuplicate) {
         const body = error?.body || {};
         setDuplicateModalInfo({
-          nature: (isHunter || isGuide) ? 'autre' : selectedAlertType,
+          nature: isFieldChasseReporter ? 'autre' : selectedAlertType,
           lat: location?.latitude ?? null,
           lon: location?.longitude ?? null,
           self: !!body?.self || String(body?.code || '').toUpperCase() === 'ALERT_DUPLICATE_SELF',
@@ -1963,10 +1969,10 @@ function AlertsPage() {
   const showLeftColumn = canSendAlerts && !isAgentDedicatedListPage;
 
   return (
-    <div className={isHunter || isGuide || isAlertMobileChromeless ? "fixed inset-0 flex flex-col overflow-hidden bg-slate-50" : `flex flex-col bg-transparent min-h-0`}>
-      {(isHunter || isGuide || isAlertMobileChromeless) && <AgentTopHeader />}
+    <div className={isChromelessChasseAlerts || isAlertMobileChromeless ? "fixed inset-0 flex flex-col overflow-hidden bg-slate-50" : `flex flex-col bg-transparent min-h-0`}>
+      {(isChromelessChasseAlerts || isAlertMobileChromeless) && <AgentTopHeader />}
       <div className={
-        isHunter || isGuide
+        isChromelessChasseAlerts
           ? (showHunterSentAlerts
             ? "flex-1 flex flex-col min-h-0 overflow-hidden pb-16"
             : "flex-1 overflow-y-auto overflow-x-hidden no-scrollbar overscroll-contain pb-24")
@@ -1974,11 +1980,11 @@ function AlertsPage() {
             ? "flex-1 flex flex-col min-h-0 overflow-hidden pb-16"
             : `w-full flex-1 flex flex-col min-h-0 justify-center px-2 sm:px-4 py-2 sm:py-3 lg:py-4`
       }>
-        <div className={isHunter || isGuide ? `w-full max-w-3xl flex flex-col flex-1 min-h-0 mx-auto px-2 sm:px-4 ${showHunterSentAlerts ? 'py-2 sm:py-3' : 'py-4'}` : `w-full flex flex-col flex-1 min-h-0 mx-auto`}>
+        <div className={isFieldChasseReporter ? `w-full max-w-3xl flex flex-col flex-1 min-h-0 mx-auto px-2 sm:px-4 ${showHunterSentAlerts ? 'py-2 sm:py-3' : 'py-4'}` : `w-full flex flex-col flex-1 min-h-0 mx-auto`}>
           {/* Bouton Retour + Actions - Barre supérieure */}
           <div className="shrink-0 bg-white rounded-t-lg shadow-sm border border-b-0 border-gray-200 px-3 py-2 flex flex-wrap items-center gap-2 justify-between">
-            {/* Fil d'Ariane lorsque Chasseur/Guide ou Agent consulte les alertes envoyées, sinon Bouton Retour */}
-            {(isHunter || isGuide) && showHunterSentAlerts ? (
+            {/* Fil d'Ariane lorsque Chasseur/Guide/Amodiataire ou Agent consulte les alertes envoyées, sinon Bouton Retour */}
+            {isFieldChasseReporter && showHunterSentAlerts ? (
               <div className="flex items-center gap-1.5 text-sm min-w-0">
                 <Button
                   variant="ghost"
@@ -2081,27 +2087,27 @@ function AlertsPage() {
                   : mobileSupervisorLayout
                     ? "flex flex-1 min-h-0 flex-col"
                     : (showLeftColumn
-                      ? `flex flex-1 min-h-0 flex-col ${!(isHunter || isGuide) ? "lg:grid lg:grid-cols-[minmax(340px,420px)_1fr] lg:gap-4" : "w-full"} gap-0`
+                      ? `flex flex-1 min-h-0 flex-col ${!isFieldChasseReporter ? "lg:grid lg:grid-cols-[minmax(340px,420px)_1fr] lg:gap-4" : "w-full"} gap-0`
                       : "flex flex-1 min-h-0 flex-col")
             }
           >
 
             {/* === COLONNE GAUCHE : Formulaire d'envoi === */}
-            {showLeftColumn && !((isHunter || isGuide) && showHunterSentAlerts) && (
+            {showLeftColumn && !(isFieldChasseReporter && showHunterSentAlerts) && (
               <div
                 className={
                   isAgentSummaryHome
                     ? "shrink-0 rounded-xl border border-gray-200 bg-white p-4 shadow-sm w-full"
                     : mobileAlertLayout
                       ? "shrink-0 max-h-[38vh] overflow-y-auto no-scrollbar rounded-lg border border-gray-200 bg-white p-3 shadow-md lg:max-h-none lg:overflow-visible lg:p-4 lg:sticky lg:top-4 lg:self-start"
-                      : (isHunter || isGuide)
+                      : isFieldChasseReporter
                         ? "w-full bg-white rounded-b-lg shadow-md border border-gray-200 p-4 sm:p-6"
                         : "bg-white rounded-b-lg lg:rounded-lg shadow-md border border-gray-200 p-4 lg:sticky lg:top-4 lg:self-start"
                 }
               >
                 {!mobileAlertLayout && (
                   <h3 className="mb-3 text-lg font-semibold text-gray-800">
-                    {(isHunter || isGuide) ? 'Signaler une alerte' : 'Envoyer une alerte rapide'}
+                    {isFieldChasseReporter ? 'Signaler une alerte' : 'Envoyer une alerte rapide'}
                   </h3>
                 )}
 
@@ -2148,7 +2154,7 @@ function AlertsPage() {
                 )}
 
                 {/* Type d'alerte pour Chasseurs et Guides : Braconnage, Coupe de bois, Feux de brousse */}
-                {(isHunter || isGuide) && location && (
+                {isFieldChasseReporter && location && (
                   <div className="mt-3 mb-4">
                     <label className="block text-xs font-medium text-gray-700 mb-2">
                       Type d'alerte
@@ -2185,7 +2191,7 @@ function AlertsPage() {
                 )}
 
                 {/* Type d'alerte buttons — 3 visibles + scroll horizontal */}
-                {!isHunter && !isGuide && location && (
+                {!isFieldChasseReporter && location && (
                   <div className="relative mt-3">
                     <div 
                       ref={scrollContainerRef}
@@ -2300,7 +2306,7 @@ function AlertsPage() {
             )}
 
             {/* === CHASSEURS & GUIDES : Bouton d'accès OU Page complète Mes alertes envoyées === */}
-            {(isHunter || isGuide) && (() => {
+            {isFieldChasseReporter && (() => {
               const resolveHunterAlertNature = (a: Alert): 'braconnage' | 'trafic-bois' | 'feux_de_brousse' | 'autre' => {
                 const rawNature = String(a.nature || '').toLowerCase();
                 const rawTitle = String(a.title || '').toLowerCase();
@@ -2467,7 +2473,7 @@ function AlertsPage() {
             })()}
 
             {/* === COLONNE DROITE : Liste des alertes (ou Résumé compact sur l'accueil Alerte) === */}
-            {!(isHunter || isGuide) && (
+            {!isFieldChasseReporter && (
               <div
                 className={
                   isAgentSummaryHome
@@ -2638,7 +2644,7 @@ function AlertsPage() {
                         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
                       </div>
                     ) : filteredInbox.length === 0 ? (
-                      (isHunter || isGuide)
+                      isFieldChasseReporter
                         ? null
                         : (
                           <Card className="border-dashed border-gray-300 bg-gray-50 m-4">

@@ -93,6 +93,8 @@ export const getHomePage = (role?: string, type?: string, isSuperAdmin?: boolean
       return '/hunter';
     case 'hunting-guide':
       return '/guide';
+    case 'amodiataire':
+      return '/amodiataire';
     default:
       return getLoginRoute();
   }

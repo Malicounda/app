@@ -181,8 +181,8 @@ function Router() {
   const isPilotageUrl = location === '/pilotage' || location.endsWith('/pilotage');
   const disableLockScreen = (isAlerteDomain && !isPilotageUrl) || isHunterOrGuide;
 
-  // Heartbeat de session + verrouillage d'écran après inactivité
-  const sessionHeartbeat = useSessionHeartbeat(isAuthenticated, disableLockScreen);
+  // Heartbeat de session + verrouillage d'écran après inactivité (durée dynamique isolée par compte)
+  const sessionHeartbeat = useSessionHeartbeat(isAuthenticated, disableLockScreen, user?.id);
 
   const normalizedLocation = location || '/';
 

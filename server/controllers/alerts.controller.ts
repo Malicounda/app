@@ -16,7 +16,8 @@ enum user_role {
   hunter = 'hunter',
   agent = 'agent',
   sub_agent = 'sub-agent',
-  hunting_guide = 'hunting-guide'
+  hunting_guide = 'hunting-guide',
+  amodiataire = 'amodiataire'
 }
 
 // Type pour l'utilisateur authentifié
@@ -129,8 +130,8 @@ export const getMapAlerts = async (req: Request, res: Response, next: NextFuncti
         // Base: alertes géolocalisées
         conditions.push(sql`((a.lat IS NOT NULL AND a.lon IS NOT NULL) OR (a.zone IS NOT NULL))`);
 
-        // Règles d'accès: chasseurs/guides voient seulement leurs propres alertes
-        if (normalizedRole === 'hunter' || normalizedRole === 'hunting_guide') {
+        // Règles d'accès: chasseurs/guides/amodiataires voient seulement leurs propres alertes
+        if (normalizedRole === 'hunter' || normalizedRole === 'hunting_guide' || normalizedRole === 'amodiataire') {
             conditions.push(sql`a.sender_id = ${authenticatedUser.id}`);
         }
 

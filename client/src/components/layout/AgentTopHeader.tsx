@@ -92,6 +92,22 @@ export default function AgentTopHeader() {
         return;
       }
 
+      if (user.role === "amodiataire") {
+        try {
+          const infoRes = await authenticatedFetch("/api/amodiataires/me");
+          if (infoRes.ok) {
+            const amo = await infoRes.json();
+            if (typeof amo?.photo === "string" && amo.photo.trim()) {
+              saveAndSet(amo.photo.trim());
+              return;
+            }
+          }
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
       if (user.role === "hunter") {
         const ownerId = user.hunterId || user.id;
         if (ownerId) {
@@ -157,7 +173,7 @@ export default function AgentTopHeader() {
   const isSupervisorRole = !!(user as any)?.isSupervisorRole;
 
   const isChromelessHome =
-    location === "/supervisor" || location === "/default-home" || location === "/profile" || location.startsWith("/hunter") || location.startsWith("/guide") || location.includes("/hunting-declarations") || location.includes("/permit-request") || location.includes("/alerts") || location.includes("/sms");
+    location === "/supervisor" || location === "/default-home" || location === "/profile" || location.startsWith("/hunter") || location.startsWith("/guide") || location.startsWith("/amodiataire") || location.includes("/hunting-declarations") || location.includes("/permit-request") || location.includes("/alerts") || location.includes("/sms");
 
   /** Accueil plein écran (fixed) : décalage sous barre République. Profil : le parent MainLayout compense déjà — pas de double marge. */
   const headerPaddingTop = isChromelessHome
@@ -212,7 +228,9 @@ export default function AgentTopHeader() {
                     ? 'CHASSEUR' 
                     : user?.role === 'hunting-guide' 
                       ? 'GUIDE DE CHASSE' 
-                      : (roleUpper((user as any)?.roleMetierLabel) || "AGENT")
+                      : user?.role === 'amodiataire'
+                        ? 'AMODIATAIRE'
+                        : (roleUpper((user as any)?.roleMetierLabel) || "AGENT")
                   }
                 </p>
               )}

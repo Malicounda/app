@@ -8,8 +8,14 @@ export const DEFAULT_PRUNE_INTERVAL_MS = 60 * 60 * 1000; // 60 minutes
 export const MIN_PRUNE_INTERVAL_MS = 60 * 1000; // 1 minute
 export const MAX_PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 heures
 
+/** Durée d'inactivité avant verrouillage automatique de session côté client (ms). */
+export const DEFAULT_INACTIVITY_LOCK_MS = 4 * 60 * 1000; // 4 minutes
+export const MIN_INACTIVITY_LOCK_MS = 30 * 1000; // 30 secondes
+export const MAX_INACTIVITY_LOCK_MS = 120 * 60 * 1000; // 120 minutes
+
 let runtimeSessionMaxAgeMs: number | null = null;
 let runtimePruneIntervalMs: number | null = null;
+let runtimeInactivityLockMs: number | null = null;
 const pruneIntervalListeners = new Set<(intervalMs: number) => void>();
 
 export function clampSessionMaxAgeMs(rawMs: number): number {
@@ -20,6 +26,11 @@ export function clampSessionMaxAgeMs(rawMs: number): number {
 export function clampPruneIntervalMs(rawMs: number): number {
   if (!Number.isFinite(rawMs) || rawMs <= 0) return DEFAULT_PRUNE_INTERVAL_MS;
   return Math.min(MAX_PRUNE_INTERVAL_MS, Math.max(MIN_PRUNE_INTERVAL_MS, Math.round(rawMs)));
+}
+
+export function clampInactivityLockMs(rawMs: number): number {
+  if (!Number.isFinite(rawMs) || rawMs <= 0) return DEFAULT_INACTIVITY_LOCK_MS;
+  return Math.min(MAX_INACTIVITY_LOCK_MS, Math.max(MIN_INACTIVITY_LOCK_MS, Math.round(rawMs)));
 }
 
 export function getEnvDefaultSessionMaxAgeMs(): number {
@@ -40,12 +51,25 @@ export function getEnvDefaultPruneIntervalMs(): number {
   return DEFAULT_PRUNE_INTERVAL_MS;
 }
 
+export function getEnvDefaultInactivityLockMs(): number {
+  const raw = process.env.SESSION_INACTIVITY_LOCK_MS;
+  if (raw) {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n > 0) return clampInactivityLockMs(n);
+  }
+  return DEFAULT_INACTIVITY_LOCK_MS;
+}
+
 export function getSessionMaxAgeMs(): number {
   return runtimeSessionMaxAgeMs ?? getEnvDefaultSessionMaxAgeMs();
 }
 
 export function getSessionPruneIntervalMs(): number {
   return runtimePruneIntervalMs ?? getEnvDefaultPruneIntervalMs();
+}
+
+export function getSessionInactivityLockMs(): number {
+  return runtimeInactivityLockMs ?? getEnvDefaultInactivityLockMs();
 }
 
 /** Durée pour jwt.sign expiresIn (secondes) */
@@ -56,7 +80,8 @@ export function getJwtExpiresInSeconds(): number {
 export function setRuntimeSessionPolicy(policy: {
   maxAgeMs?: number | null;
   pruneIntervalMs?: number | null;
-}): { maxAgeMs: number; pruneIntervalMs: number } {
+  inactivityLockMs?: number | null;
+}): { maxAgeMs: number; pruneIntervalMs: number; inactivityLockMs: number } {
   if (policy.maxAgeMs !== undefined) {
     runtimeSessionMaxAgeMs =
       policy.maxAgeMs === null ? null : clampSessionMaxAgeMs(policy.maxAgeMs);
@@ -77,9 +102,14 @@ export function setRuntimeSessionPolicy(policy: {
       }
     }
   }
+  if (policy.inactivityLockMs !== undefined) {
+    runtimeInactivityLockMs =
+      policy.inactivityLockMs === null ? null : clampInactivityLockMs(policy.inactivityLockMs);
+  }
   return {
     maxAgeMs: getSessionMaxAgeMs(),
     pruneIntervalMs: getSessionPruneIntervalMs(),
+    inactivityLockMs: getSessionInactivityLockMs(),
   };
 }
 
@@ -93,4 +123,5 @@ export function registerPruneIntervalListener(listener: (intervalMs: number) => 
 export function resetRuntimeSessionPolicyForTests(): void {
   runtimeSessionMaxAgeMs = null;
   runtimePruneIntervalMs = null;
+  runtimeInactivityLockMs = null;
 }

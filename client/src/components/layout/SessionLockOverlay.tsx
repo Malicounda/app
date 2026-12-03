@@ -62,6 +62,7 @@ export default function SessionLockOverlay({
 }: SessionLockOverlayProps) {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [unlockInputReadOnly, setUnlockInputReadOnly] = useState(true);
   const [error, setError] = useState("");
   const [isVerifying, setIsVerifying] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -74,9 +75,23 @@ export default function SessionLockOverlay({
     if (lockState === "active") {
       document.body.removeAttribute("data-session-locked");
       setShowPassword(false);
+      setPassword("");
+      setUnlockInputReadOnly(true);
       return;
     }
 
+    // Retirer le focus de tout champ sous-jacent (recherche, formulaire) avant d'afficher le verrouillage
+    // afin d'empêcher tout gestionnaire de mots de passe de remplir un champ de la page précédente.
+    try {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl && activeEl !== document.body && typeof activeEl.blur === "function") {
+        activeEl.blur();
+      }
+    } catch {}
+
+    setPassword("");
+    setError("");
+    setUnlockInputReadOnly(true);
     document.body.setAttribute("data-session-locked", "true");
     restoreBodyPointerEvents();
     document.body.style.overflow = "hidden";
@@ -190,28 +205,70 @@ export default function SessionLockOverlay({
           <h2 id="session-lock-title" className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-1">
             Session verrouillée
           </h2>
-          <p className="text-sm text-gray-500 mb-6">
+          <p className="text-sm text-gray-500 mb-1">
             {user?.firstName
               ? `${user.firstName} ${user.lastName || ""}`.trim()
               : user?.username || "Utilisateur"}
           </p>
+          {user?.username && (
+            <p className="text-xs text-gray-400 mb-5 font-mono">@{user.username}</p>
+          )}
 
-          <div className="space-y-3 mb-4">
+          {/* Formulaire strictement isolé : empêche le gestionnaire de mots de passe du navigateur
+              de remplir un champ de recherche ou un formulaire de la page sous-jacente. */}
+          <form
+            autoComplete="off"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleUnlock();
+            }}
+            className="space-y-3 mb-4"
+          >
+            {/* Champ ancre isolé lié au compte verrouillé pour bloquer le ciblage des champs d'arrière-plan */}
+            <input
+              type="text"
+              name="locked_session_username"
+              value={user?.username || ""}
+              readOnly
+              tabIndex={-1}
+              aria-hidden="true"
+              autoComplete="username"
+              style={{
+                position: "absolute",
+                left: "-9999px",
+                width: "1px",
+                height: "1px",
+                opacity: 0,
+                pointerEvents: "none",
+              }}
+            />
             <div className="relative">
               <Input
                 type={showPassword ? "text" : "password"}
+                name={`session_unlock_secret_${user?.id ?? "current"}`}
                 placeholder={unlockWithMatricule ? "Mot de passe ou matricule" : "Mot de passe de connexion"}
                 value={password}
+                readOnly={unlockInputReadOnly}
+                onFocus={() => setUnlockInputReadOnly(false)}
+                onPointerDown={() => setUnlockInputReadOnly(false)}
+                onKeyDown={(e) => {
+                  if (unlockInputReadOnly) setUnlockInputReadOnly(false);
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleUnlock();
+                  }
+                }}
                 onChange={(e) => {
                   setPassword(e.target.value);
                   setError("");
                 }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void handleUnlock();
-                }}
                 disabled={isVerifying || isLoggingOut}
-                autoFocus
-                autoComplete="current-password"
+                autoComplete="new-password"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-bwignore="true"
+                data-form-type="other"
                 className="text-center px-10"
               />
               <button
@@ -233,14 +290,13 @@ export default function SessionLockOverlay({
             )}
             {error && <p className="text-sm text-red-600 whitespace-pre-line">{error}</p>}
             <Button
-              type="button"
+              type="submit"
               className="w-full"
-              onClick={() => void handleUnlock()}
               disabled={isVerifying || isLoggingOut || !password.trim()}
             >
               {isVerifying ? "Vérification…" : "Déverrouiller"}
             </Button>
-          </div>
+          </form>
 
           <div className="border-t pt-4">
             <Button
@@ -252,7 +308,7 @@ export default function SessionLockOverlay({
               onClick={handleForceLogout}
             >
               <LogOut className="h-4 w-4 mr-1" />
-              {isLoggingOut ? "Déconnexion…" : "Se déconnecter"}
+              {isLoggingOut ? "Déconnexion…" : "Changer de compte / Se déconnecter"}
             </Button>
           </div>
         </div>
