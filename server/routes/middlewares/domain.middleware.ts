@@ -1,9 +1,20 @@
 import { NextFunction, Request, Response } from 'express';
 import { storage } from '../../storage.js';
+import { TtlCache } from '../../lib/ttlCache.js';
 import {
   pilotageCoversDomains,
   resolveUserTerritorialPilotage,
 } from '../../lib/territorialPilotage.js';
+
+const userDomainsCache = new TtlCache<any[]>(2 * 60_000, 5000);
+
+export function invalidateUserDomainsCache(userId?: number): void {
+  if (typeof userId === 'number' && Number.isFinite(userId)) {
+    userDomainsCache.delete(String(userId));
+  } else {
+    userDomainsCache.clear();
+  }
+}
 
 interface CheckDomainOptions {
   domain?: string;
@@ -48,13 +59,19 @@ export function checkDomain(arg?: string | CheckDomainOptions) {
         return next();
       }
 
-      // Déduplication par requête des domaines utilisateur (évite une 3e requête isSuperAdmin dans storage)
+      // Cache mémoire TTL 2 min + déduplication par requête des domaines utilisateur
       const cachedDomains = (req as any).__userDomainsChecked as { userId: number; domains: any[] } | undefined;
-      const domains =
-        cachedDomains && cachedDomains.userId === uid
-          ? cachedDomains.domains
-          : await (storage as any).getUserDomainsByUserId(uid, { skipSuperAdminCheck: true });
-      if (!cachedDomains || cachedDomains.userId !== uid) {
+      let domains: any[];
+      if (cachedDomains && cachedDomains.userId === uid) {
+        domains = cachedDomains.domains;
+      } else {
+        const fromTtl = userDomainsCache.get(String(uid));
+        if (fromTtl) {
+          domains = fromTtl;
+        } else {
+          domains = await (storage as any).getUserDomainsByUserId(uid, { skipSuperAdminCheck: true });
+          userDomainsCache.set(String(uid), Array.isArray(domains) ? domains : []);
+        }
         (req as any).__userDomainsChecked = { userId: uid, domains };
       }
       const activeUserDomains = Array.isArray(domains)

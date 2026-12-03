@@ -152,7 +152,7 @@ router.get('/guide-declarations/:hunterId', async (req, res) => {
 });
 
 // Approuver ou rejeter une déclaration d'espèce faite par un guide
-router.post('/:declarationId/review', isAuthenticated, async (req, res) => {
+router.post('/:declarationId/review', async (req, res) => {
   try {
     const declarationId = Number(req.params.declarationId);
     const { action, notes } = req.body;
@@ -247,7 +247,7 @@ router.post('/:declarationId/review', isAuthenticated, async (req, res) => {
 });
 
 // Supprimer une déclaration d'espèce
-router.delete('/:id', isAuthenticated, async (req, res) => {
+router.delete('/:id', async (req, res) => {
   try {
     const declarationId = Number(req.params.id);
 
