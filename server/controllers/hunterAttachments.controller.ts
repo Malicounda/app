@@ -190,12 +190,28 @@ export const downloadAttachment = async (req: Request, res: Response) => {
     const inline = String(req.query.inline ?? '').toLowerCase();
     const safeName = String(record[`${base}_name`] ?? 'document');
     const disposition = (inline === '1' || inline === 'true') ? 'inline' : 'attachment';
-    return sendCachedBinary(req, res, binary, {
-      mime: record[`${base}_mime`] ? String(record[`${base}_mime`]) : 'application/octet-stream',
-      filename: safeName,
-      disposition,
-      etagPrefix: `att-${hunterIdNum}-${base}`,
-    });
+    const mime = record[`${base}_mime`] ? String(record[`${base}_mime`]) : 'application/octet-stream';
+
+    // Sécurité : seuls les portraits UI (hunter_photo) bénéficient du cache privé revalidé (ETag/304).
+    // Tous les documents sensibles (CNI, permis d'arme, quittance, assurance, bonne vie & mœurs, timbre)
+    // restent strictement en no-store (jamais écrits sur le cache disque navigateur/WebView).
+    if (base === 'hunter_photo') {
+      const hasVersion = typeof req.query.v === 'string' && req.query.v.trim().length > 0;
+      return sendCachedBinary(req, res, binary, {
+        mime,
+        filename: safeName,
+        disposition,
+        etagPrefix: `att-${hunterIdNum}-hunter_photo`,
+        cacheControl: hasVersion ? 'private, max-age=2592000, immutable' : 'private, no-cache',
+      });
+    }
+
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Content-Disposition', `${disposition}; filename="${safeName}"`);
+    res.setHeader('Content-Length', String(binary.length));
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.end(binary);
   } catch (error) {
     console.error('Error downloading attachment:', error);
     return res.status(500).json({ message: 'Erreur lors du téléchargement de la pièce jointe' });

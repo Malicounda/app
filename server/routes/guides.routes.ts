@@ -40,8 +40,8 @@ router.get('/', isAuthenticated, async (req, res) => {
     // Utiliser SQL brut pour éviter les conflits de types Drizzle
     const includePhoto = String(req.query.includePhoto ?? 'true').toLowerCase() !== 'false';
     const photoSelect = includePhoto
-      ? sql`hg.photo, (hg.photo IS NOT NULL) AS "hasPhoto"`
-      : sql`NULL::text AS photo, (hg.photo IS NOT NULL) AS "hasPhoto"`;
+      ? sql`hg.photo, (hg.photo IS NOT NULL) AS "hasPhoto", CASE WHEN hg.photo IS NOT NULL THEN LEFT(md5(hg.photo::text), 12) ELSE NULL END AS "photoVersion"`
+      : sql`NULL::text AS photo, (hg.photo IS NOT NULL) AS "hasPhoto", CASE WHEN hg.photo IS NOT NULL THEN LEFT(md5(hg.photo::text), 12) ELSE NULL END AS "photoVersion"`;
 
     let rows: any[] = [];
     if (isRegionalAgent) {
@@ -116,7 +116,9 @@ router.get('/', isAuthenticated, async (req, res) => {
       ? rows
       : rows.map((r: any) => ({
           ...r,
-          photoUrl: r.hasPhoto ? `/api/guides/${r.id}/photo` : null,
+          photoUrl: r.hasPhoto
+            ? `/api/guides/${r.id}/photo${r.photoVersion ? `?v=${r.photoVersion}` : ''}`
+            : null,
         }));
 
     res.json(mapped);
@@ -137,8 +139,8 @@ router.get('/:id', isAuthenticated, async (req, res) => {
 
     const includePhoto = String(req.query.includePhoto ?? 'true').toLowerCase() !== 'false';
     const photoSelect = includePhoto
-      ? sql`hg.photo, (hg.photo IS NOT NULL) AS "hasPhoto"`
-      : sql`NULL::text AS photo, (hg.photo IS NOT NULL) AS "hasPhoto"`;
+      ? sql`hg.photo, (hg.photo IS NOT NULL) AS "hasPhoto", CASE WHEN hg.photo IS NOT NULL THEN LEFT(md5(hg.photo::text), 12) ELSE NULL END AS "photoVersion"`
+      : sql`NULL::text AS photo, (hg.photo IS NOT NULL) AS "hasPhoto", CASE WHEN hg.photo IS NOT NULL THEN LEFT(md5(hg.photo::text), 12) ELSE NULL END AS "photoVersion"`;
 
     // Chercher d'abord par guide_id, puis par user_id
     const rows: any[] = await db.execute(sql`
@@ -173,7 +175,9 @@ router.get('/:id', isAuthenticated, async (req, res) => {
         ? guide
         : {
             ...guide,
-            photoUrl: guide.hasPhoto ? `/api/guides/${guide.id}/photo` : null,
+            photoUrl: guide.hasPhoto
+              ? `/api/guides/${guide.id}/photo${guide.photoVersion ? `?v=${guide.photoVersion}` : ''}`
+              : null,
           }
     );
   } catch (error) {
@@ -865,11 +869,13 @@ router.get('/:id/photo', isAuthenticated, async (req, res) => {
 
     const mimeType = detectMimeType(Buffer.from(photoBuffer));
     const resolvedMime = mimeType === 'application/octet-stream' ? 'image/jpeg' : mimeType;
+    const hasVersion = typeof req.query.v === 'string' && req.query.v.trim().length > 0;
 
     return sendCachedBinary(req, res, Buffer.from(photoBuffer), {
       mime: resolvedMime,
       disposition: 'inline',
       etagPrefix: `guide-${id}`,
+      cacheControl: hasVersion ? 'private, max-age=2592000, immutable' : 'private, no-cache',
     });
   } catch (error) {
     console.error('❌ [GUIDES PHOTO] Erreur lors de la récupération de la photo du guide:', error);
