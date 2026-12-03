@@ -97,36 +97,28 @@ export default function HuntingActivities() {
   const [, setLocation] = useLocation();
   const token = typeof window !== 'undefined' ? (localStorage.getItem('token') || sessionStorage.getItem('token')) : '';
 
-  // Vérifier si le chasseur a des permis actifs
+  // Vérifier si le chasseur a des permis actifs (cache partagé avec HuntingReports)
   const { data: hunterPermits = [] } = useQuery({
     queryKey: ['hunter-permits'],
     queryFn: async () => {
       if (user?.role !== 'hunter') return [];
       const response = await apiRequest('GET', '/api/permits/hunter/my-permits');
       const permits = Array.isArray(response) ? response : (response as any)?.data || [];
-      console.log('[HuntingActivities] Permis récupérés:', permits);
       return permits;
     },
     enabled: user?.role === 'hunter',
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
+    refetchOnMount: true,
+    refetchOnWindowFocus: false,
     refetchOnReconnect: true,
-    staleTime: 5_000,
-    refetchInterval: 30_000,
+    staleTime: 60_000,
   });
-
-
 
   // Vérifier si le chasseur a des permis actifs (non expirés et non suspendus)
   const hasActivePermits = Array.isArray(hunterPermits) && hunterPermits.some((permit: any) => {
     const isActive = permit.status === 'active';
     const isNotExpired = permit.expiryDate && new Date(permit.expiryDate) >= new Date();
-    const result = isActive && isNotExpired;
-    console.log(`[HuntingActivities] Permis ${permit.permitNumber}: status=${permit.status}, expiryDate=${permit.expiryDate}, isActive=${isActive}, isNotExpired=${isNotExpired}, hasActivePermit=${result}`);
-    return result;
+    return isActive && isNotExpired;
   });
-
-  console.log('[HuntingActivities] hasActivePermits:', hasActivePermits, 'Total permis:', Array.isArray(hunterPermits) ? hunterPermits.length : 0);
   const [selectedActivity, setSelectedActivity] = useState<HuntingActivity | null>(null);
   const [selectedActivityIndex, setSelectedActivityIndex] = useState<number | null>(null);
   const [selectedGuideActivity, setSelectedGuideActivity] = useState<GuideActivity | null>(null);
@@ -153,39 +145,33 @@ export default function HuntingActivities() {
 
   const isGuide = user?.role === 'hunting-guide';
   const { data: guideProfile } = useQuery<{ id: number } | null>({
-    queryKey: ['/api/guides', user?.id],
+    queryKey: ['/api/guides', user?.id, 'lite'],
     queryFn: async () => {
       if (!user?.id) return null;
-      const res: any = await apiRequest('GET', `/api/guides/${user.id}`);
+      const res: any = await apiRequest('GET', `/api/guides/${user.id}?includePhoto=false`);
       return (res && res.id) ? res : (res?.data ?? null);
     },
     enabled: isGuide && !!user?.id && !user?.guideId,
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
   });
   const queryId = isGuide ? (user?.guideId || guideProfile?.id || user?.id) : user?.hunterId;
   const endpointPath = isGuide ? 'guide' : 'hunter';
 
-  // Récupérer les activités de chasse unifiées (déclarations + activités validées)
+  // Récupérer les activités de chasse unifiées (clé unifiée avec HuntingReports)
   const { data: unifiedActivities = [], isLoading: activitiesLoading } = useQuery({
     queryKey: ['/api/hunting-activities', endpointPath, queryId],
     queryFn: async () => {
       if (!queryId) return [];
       const response = await apiRequest<UnifiedActivity[]>('GET', `/api/hunting-activities/${endpointPath}/${queryId}`);
       const data = Array.isArray(response) ? response : (response as any)?.data || [];
-      console.log('[HuntingActivities] API response:', data.map((a: any) => ({
-        id: a.id,
-        source_type: a.source_type,
-        is_validated_activity: a.is_validated_activity,
-        status: a.status
-      })));
       return data as UnifiedActivity[];
     },
     enabled: !!queryId,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
+    refetchOnMount: true,
+    refetchOnWindowFocus: false,
     refetchOnReconnect: true,
-    staleTime: 5_000,
-    refetchInterval: 15_000,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
   });
 
   // Convertir les activités unifiées au format attendu par l'interface
@@ -570,6 +556,8 @@ export default function HuntingActivities() {
                                         <img
                                           src={resolveApiUrl(`/api/hunting-activities/${activity.reportId}/photo?source_type=${(activity as any).source_type || ''}&status=${activity.status || ''}&is_validated=${activity.type === 'validated' ? 'true' : 'false'}${token ? `&token=${token}` : ''}`)}
                                           alt={activity.species[0]?.name && activity.species[0].name !== 'null' ? `Photo: ${activity.species[0].name}` : "Photo de l'espèce déclarée"}
+                                          loading="lazy"
+                                          decoding="async"
                                           className="w-24 h-24 object-cover rounded-md border-2 border-amber-300 bg-white shadow-sm mb-2"
                                           onError={(e) => {
                                             (e.target as HTMLImageElement).src = '/fallback-image-url.png';
