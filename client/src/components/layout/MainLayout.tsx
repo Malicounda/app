@@ -60,7 +60,9 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
   const isProfileComplete = profileCompletion?.isComplete ?? true;
 
   const isSuperAdmin = (user as any)?.isSuperAdmin === true;
-  const isHunterOrGuide = user?.role === 'hunter' || user?.role === 'hunting-guide';
+  const isChasseApkRuntime = typeof navigator !== 'undefined' && navigator.userAgent.includes('ChasseAPK');
+  const isAmodiataireApk = user?.role === 'amodiataire' && isChasseApkRuntime;
+  const isHunterOrGuide = user?.role === 'hunter' || user?.role === 'hunting-guide' || isAmodiataireApk;
   const isPilotagePage = location === '/pilotage' || location.endsWith('/pilotage');
   const isAlerteAgent = (typeof window !== 'undefined' && (localStorage.getItem('domain') || '').toUpperCase() === 'ALERTE') ||
     ((() => { const d = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase(); return d !== 'CHASSE' && d !== 'REBOISEMENT'; })() &&
@@ -574,6 +576,52 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                   if (isProfileComplete) setLocation('/profile');
                 }} 
                 className={`flex flex-col items-center justify-center w-full h-full ${!isProfileComplete ? 'opacity-50 cursor-not-allowed text-slate-400' : location === '/profile' ? 'text-green-600' : 'text-slate-400'}`}
+              >
+                <User className="w-5 h-5 mb-1" />
+                <span className="text-[10px] font-bold">Profil</span>
+              </button>
+            </>
+          ) : user?.role === 'amodiataire' ? (
+            <>
+              {/* Amodiataire APK: Accueil | Alertes | Messagerie | Profil */}
+              <button
+                onClick={() => setLocation('/amodiataire')}
+                className={`flex flex-col items-center justify-center w-full h-full ${location.startsWith('/amodiataire') ? 'text-green-600' : 'text-slate-400'}`}
+              >
+                <Home className="w-5 h-5 mb-1" />
+                <span className="text-[10px] font-bold">Accueil</span>
+              </button>
+              <button
+                onClick={() => setLocation('/alerts')}
+                className={`flex flex-col items-center justify-center w-full h-full ${location === '/alerts' ? 'text-green-600' : 'text-slate-400'}`}
+              >
+                <div className="relative">
+                  <Bell className="w-5 h-5 mb-1" />
+                  {unread > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
+                      {unread > 99 ? '99+' : unread}
+                    </span>
+                  )}
+                </div>
+                <span className="text-[10px] font-bold">Alertes</span>
+              </button>
+              <button
+                onClick={() => setLocation('/sms')}
+                className={`flex flex-col items-center justify-center w-full h-full relative ${location === '/sms' ? 'text-green-600' : 'text-slate-400'}`}
+              >
+                <div className="relative">
+                  <MessageSquare className="w-5 h-5 mb-1" />
+                  {unreadMsg > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
+                      {unreadMsg > 99 ? '99+' : unreadMsg}
+                    </span>
+                  )}
+                </div>
+                <span className="text-[10px] font-bold">Messagerie</span>
+              </button>
+              <button
+                onClick={() => setLocation('/profile')}
+                className={`flex flex-col items-center justify-center w-full h-full ${location === '/profile' ? 'text-green-600' : 'text-slate-400'}`}
               >
                 <User className="w-5 h-5 mb-1" />
                 <span className="text-[10px] font-bold">Profil</span>

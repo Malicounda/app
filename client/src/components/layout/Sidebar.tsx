@@ -255,8 +255,8 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
       <div className="flex flex-col h-full">
         {/* Zone de navigation scrollable */}
         <div className="flex flex-col space-y-0.5 pb-1 flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar">
-        {/* Section Profil - commune à tous les utilisateurs (sauf guides de chasse) */}
-        {user?.role !== 'hunting-guide' && !isUserSuperAdmin(user) && (
+        {/* Section Profil - commune à tous les utilisateurs (sauf guides de chasse et amodiataires qui ont leur bloc dédié) */}
+        {user?.role !== 'hunting-guide' && user?.role !== 'amodiataire' && !isUserSuperAdmin(user) && (
           <Link
             href={profileHref}
             onClick={handleLinkClick}
@@ -571,6 +571,17 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
             </Link>
 
             <Link
+              href="/amodiataires"
+              onClick={handleLinkClick}
+              className={location.startsWith('/amodiataire') ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                <UserProfileIcon className={cn('text-purple-400', iconSize)} />
+              </span>
+              <span className={labelCls}>Amodiataires</span>
+            </Link>
+
+            <Link
               href="/changeprofil"
               onClick={handleLinkClick}
               className={location === '/changeprofil' ? activeLinkStyle : linkStyle}
@@ -708,6 +719,17 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                 <GuidesIcon className={cn('text-blue-600', iconSize)} />
               </span>
               <span className={labelCls}>Guides de Chasse</span>
+            </Link>
+
+            <Link
+              href="/amodiataires"
+              onClick={handleLinkClick}
+              className={location.startsWith('/amodiataire') ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                <UserProfileIcon className={cn('text-purple-600', iconSize)} />
+              </span>
+              <span className={labelCls}>Amodiataires</span>
             </Link>
 
             <Link
@@ -892,6 +914,17 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                 <GuidesIcon className={cn('text-blue-600', iconSize)} />
               </span>
               <span className={labelCls}>Guides de Chasse</span>
+            </Link>
+
+            <Link
+              href="/amodiataires"
+              onClick={handleLinkClick}
+              className={location.startsWith('/amodiataire') ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                <UserProfileIcon className={cn('text-purple-600', iconSize)} />
+              </span>
+              <span className={labelCls}>Amodiataires</span>
             </Link>
 
             <Link
@@ -1667,6 +1700,29 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                 {!collapsed && unreadMsg > 0 && (
                   <span className="ml-1 inline-flex items-center justify-center min-w-[18px] h-5 px-1 rounded-full bg-blue-100/80 text-blue-700 border border-blue-200/50 text-xs font-semibold">
                     {unreadMsgDisplay}
+                  </span>
+                )}
+              </span>
+            </Link>
+
+            <Link
+              href="/alerts"
+              onClick={handleLinkClick}
+              className={location === '/alerts' ? activeLinkStyle : linkStyle}
+            >
+              <span className={cn(iconWrapCls, collapsed && 'relative')}>
+                <AlertsIcon className={cn('text-amber-600', iconSize)} />
+                {collapsed && unread > 0 && (
+                  <span className="absolute -top-2 left-1/2 -translate-x-1/2 inline-flex items-center justify-center min-w-[18px] h-5 px-1 rounded-full bg-red-100/80 text-red-700 border border-red-200/50 text-xs font-semibold">
+                    {unreadDisplay}
+                  </span>
+                )}
+              </span>
+              <span className={cn(labelCls, 'flex items-center gap-2')}>
+                Alertes
+                {!collapsed && unread > 0 && (
+                  <span className="ml-1 inline-flex items-center justify-center min-w-[18px] h-5 px-1 rounded-full bg-red-100/80 text-red-700 border border-red-200/50 text-xs font-semibold">
+                    {unreadDisplay}
                   </span>
                 )}
               </span>

@@ -24,6 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { usePagination } from "@/hooks/usePagination";
 import { departmentsByRegion, regionEnum } from "@/lib/constants";
 import { apiRequest } from "@/lib/queryClient";
@@ -283,6 +284,7 @@ function ZoneSelector({ niveau, zone, onChange }: ZoneFieldProps) {
 export default function AffectationsPage() {
   const qc = useQueryClient();
   const { toast } = useToast();
+  const { showExportCsv, canExportCsv, guardExportCsv } = useActionPolicy("affectations");
 
   // ===== DATA QUERIES =====
   const { data: affectations = [], isLoading: isLoadingAffectations } = useQuery({
@@ -1060,16 +1062,19 @@ export default function AffectationsPage() {
                   Effacer les filtres
                 </Button>
               )}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleExportCsv}
-                disabled={filtered.length === 0}
-                className="gap-2"
-              >
-                <Download className="w-4 h-4" />
-                Exporter CSV
-              </Button>
+              {showExportCsv && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => guardExportCsv(handleExportCsv)}
+                  disabled={!canExportCsv || filtered.length === 0}
+                  title={!canExportCsv ? "Export désactivé par le Super Administrateur" : undefined}
+                  className="gap-2"
+                >
+                  <Download className="w-4 h-4" />
+                  Exporter CSV
+                </Button>
+              )}
             </div>
           </div>
 

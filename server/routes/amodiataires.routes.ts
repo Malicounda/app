@@ -160,9 +160,113 @@ function normalizeStr(s: unknown): string {
     .trim();
 }
 
+function normalizeDeptStr(s: unknown): string {
+  return normalizeStr(String(s || '').replace(/^secteur\s+/i, ''));
+}
+
+interface GeoScope {
+  level: 'national' | 'region' | 'departement' | 'self';
+  region?: string | null;
+  departement?: string | null;
+  missingDepartement?: boolean;
+}
+
+/**
+ * Même méthode de répartition géographique que Guides de chasse :
+ * - SuperAdmin / Admin : portée nationale
+ * - Agent régional (role=agent, hors type=secteur) : limité strictement à sa région
+ * - Responsable / Agent de secteur (sub-agent, chef-secteur, brigade, triage, sous-secteur, poste-control, ou agent type=secteur) : limité strictement à son département
+ * - Amodiataire : limité strictement à sa propre fiche
+ */
+async function resolveAmodiataireGeoScope(user: any): Promise<GeoScope> {
+  if (!user) return { level: 'self' };
+  if (user.isSuperAdmin) return { level: 'national' };
+
+  const roleNorm = String(user.role || '').toLowerCase().replace(/[_\s]/g, '-');
+  if (roleNorm === 'admin') return { level: 'national' };
+  if (roleNorm === 'amodiataire') return { level: 'self' };
+
+  const isSectorLike =
+    ['sub-agent', 'sector-agent', 'agent-secteur', 'chef-secteur', 'sous-secteur', 'brigade', 'triage', 'poste-control'].includes(roleNorm) ||
+    (roleNorm === 'agent' && String(user.type || '').toLowerCase() === 'secteur');
+
+  if (isSectorLike) {
+    let dept: string | null = (user.departement || user.zone) ? String(user.departement || user.zone).trim() : null;
+    let reg: string | null = user.region ? String(user.region).trim() : null;
+    if (!dept && user.id) {
+      try {
+        const uRows = asRows(
+          await db.execute(sql`SELECT departement, region FROM users WHERE id = ${Number(user.id)} LIMIT 1`)
+        );
+        dept = uRows[0]?.departement ? String(uRows[0].departement).trim() : dept;
+        reg = uRows[0]?.region ? String(uRows[0].region).trim() : reg;
+      } catch {}
+    }
+    if (dept) {
+      dept = dept.replace(/^Secteur\s+/i, '').trim();
+    }
+    if (!dept) {
+      return { level: 'departement', region: reg, departement: null, missingDepartement: true };
+    }
+    return { level: 'departement', region: reg, departement: dept };
+  }
+
+  const isRegionalLike = roleNorm === 'agent' || roleNorm === 'regional' || roleNorm === 'adjoint' || roleNorm === 'supervisor';
+  if (isRegionalLike) {
+    let reg: string | null = user.region ? String(user.region).trim() : null;
+    if (!reg && user.id) {
+      try {
+        const uRows = asRows(
+          await db.execute(sql`SELECT region FROM users WHERE id = ${Number(user.id)} LIMIT 1`)
+        );
+        reg = uRows[0]?.region ? String(uRows[0].region).trim() : null;
+      } catch {}
+    }
+    if (reg) {
+      return { level: 'region', region: reg };
+    }
+  }
+
+  return { level: 'national' };
+}
+
+function matchesGeoScope(
+  amo: { region?: unknown; departement?: unknown },
+  amoZones: Array<{ region?: unknown; departement?: unknown }>,
+  scope: GeoScope
+): boolean {
+  if (scope.level === 'national') return true;
+  if (scope.level === 'region' && scope.region) {
+    const targetReg = normalizeStr(scope.region);
+    if (normalizeStr(amo.region) === targetReg) return true;
+    return amoZones.some((z) => normalizeStr(z.region) === targetReg);
+  }
+  if (scope.level === 'departement') {
+    if (!scope.departement) return false;
+    const targetDept = normalizeDeptStr(scope.departement);
+    if (normalizeDeptStr(amo.departement) === targetDept) return true;
+    return amoZones.some((z) => normalizeDeptStr(z.departement) === targetDept);
+  }
+  return false;
+}
+
 async function canAccessAmodiataire(user: any, amodiataireId: number): Promise<boolean> {
-  if (isAgentOrAdmin(user)) return true;
   if (!user?.id) return false;
+  if (user.isSuperAdmin || String(user.role || '').toLowerCase() === 'admin') return true;
+
+  if (isAgentOrAdmin(user)) {
+    const scope = await resolveAmodiataireGeoScope(user);
+    if (scope.level === 'national') return true;
+    if (scope.missingDepartement) return false;
+    const [amoRes, zRes] = await Promise.all([
+      db.execute(sql`SELECT id, region, departement FROM amodiataires WHERE id = ${amodiataireId} LIMIT 1`),
+      db.execute(sql`SELECT region, departement FROM zones WHERE amodiataire_id = ${amodiataireId}`),
+    ]);
+    const amo = asRows(amoRes)[0];
+    if (!amo) return false;
+    return matchesGeoScope(amo, asRows(zRes), scope);
+  }
+
   const rows = asRows(
     await db.execute(sql`
       SELECT id FROM amodiataires WHERE id = ${amodiataireId} AND user_id = ${Number(user.id)} LIMIT 1
@@ -241,6 +345,10 @@ router.get('/zones-options', async (req: Request, res: Response) => {
     if (!isAgentOrAdmin(user)) {
       return res.status(403).json({ message: 'Accès refusé' });
     }
+    const scope = await resolveAmodiataireGeoScope(user);
+    if (scope.missingDepartement) {
+      return res.json([]);
+    }
     const excludeOrOwnAmoId = Number(req.query.amodiataireId) || 0;
     const rows = asRows(
       await db.execute(sql`
@@ -269,7 +377,16 @@ router.get('/zones-options', async (req: Request, res: Response) => {
         ORDER BY z.region ASC NULLS LAST, z.departement ASC NULLS LAST, z.name ASC
       `)
     );
-    res.json(rows);
+    const scopedRows = rows.filter((z) => {
+      if (scope.level === 'region' && scope.region) {
+        return !z.region || normalizeStr(z.region) === normalizeStr(scope.region);
+      }
+      if (scope.level === 'departement' && scope.departement) {
+        return !z.departement || normalizeDeptStr(z.departement) === normalizeDeptStr(scope.departement);
+      }
+      return true;
+    });
+    res.json(scopedRows);
   } catch (err) {
     console.error('[GET /amodiataires/zones-options]', err);
     res.status(500).json({ message: 'Erreur chargement des zones amodiées' });
@@ -304,12 +421,92 @@ router.get('/me', async (req: Request, res: Response) => {
   }
 });
 
-// GET /api/amodiataires — liste avec résumé par amodiataire
+// PUT /api/amodiataires/me/profile — mise à jour sécurisée du profil personnel de l'amodiataire connecté
+router.put('/me/profile', upload.single('photo'), async (req: Request, res: Response) => {
+  try {
+    const user = getRequester(req);
+    if (!user?.id) return res.status(401).json({ message: 'Non authentifié' });
+
+    const amoRows = asRows(
+      await db.execute(sql`SELECT * FROM amodiataires WHERE user_id = ${Number(user.id)} LIMIT 1`)
+    );
+    const amo = amoRows[0];
+    if (!amo) {
+      return res.status(404).json({ message: 'Aucune fiche amodiataire associée à ce compte.' });
+    }
+
+    const body = req.body || {};
+    const nextPhone = body.phone !== undefined ? String(body.phone || '').trim() || null : amo.phone;
+    const nextEmail = body.email !== undefined ? String(body.email || '').trim() || null : amo.email;
+    const nextAddress = body.address !== undefined ? String(body.address || '').trim() || null : amo.address;
+    const nextCommune = body.commune !== undefined ? String(body.commune || '').trim() || null : amo.commune;
+    const nextCompanyName = body.companyName !== undefined ? String(body.companyName || '').trim() || null : amo.company_name;
+    const nextPhoto = req.file ? `/uploads/amodiataires/${req.file.filename}` : amo.photo;
+
+    await db.execute(sql`
+      UPDATE amodiataires
+      SET
+        phone = ${nextPhone},
+        email = ${nextEmail},
+        address = ${nextAddress},
+        commune = ${nextCommune},
+        company_name = ${nextCompanyName},
+        photo = ${nextPhoto},
+        updated_at = NOW()
+      WHERE id = ${Number(amo.id)}
+    `);
+
+    const nextPassword = typeof body.password === 'string' && body.password.trim().length > 0 ? body.password.trim() : null;
+    if (nextPassword) {
+      if (nextPassword.length < 6) {
+        return res.status(400).json({ message: 'Le mot de passe doit contenir au moins 6 caractères.' });
+      }
+      const hashed = await bcrypt.hash(nextPassword, 10);
+      await db.execute(sql`
+        UPDATE users
+        SET phone = ${nextPhone}, email = COALESCE(${nextEmail}, email), password = ${hashed}
+        WHERE id = ${Number(user.id)}
+      `);
+    } else {
+      await db.execute(sql`
+        UPDATE users
+        SET phone = ${nextPhone}, email = COALESCE(${nextEmail}, email)
+        WHERE id = ${Number(user.id)}
+      `);
+    }
+
+    const updated = asRows(
+      await db.execute(sql`
+        SELECT
+          id, user_id AS "userId", name, company_name AS "companyName",
+          phone, email, id_number AS "idNumber", photo,
+          region, departement, commune, address, notes,
+          is_active AS "isActive", created_at AS "createdAt"
+        FROM amodiataires
+        WHERE id = ${Number(amo.id)}
+        LIMIT 1
+      `)
+    );
+    res.json(updated[0]);
+  } catch (err) {
+    console.error('[PUT /amodiataires/me/profile]', err);
+    res.status(500).json({ message: 'Erreur lors de la mise à jour du profil amodiataire' });
+  }
+});
+
+// GET /api/amodiataires — liste avec résumé par amodiataire et filtrage géographique strict (Région -> Département)
 router.get('/', async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);
     const agentOrAdmin = isAgentOrAdmin(user);
     const { region, departement } = req.query as { region?: string; departement?: string };
+    const scope = await resolveAmodiataireGeoScope(user);
+
+    if (agentOrAdmin && scope.missingDepartement) {
+      return res.status(403).json({
+        message: "Département non défini pour cet agent de secteur. Contactez un administrateur.",
+      });
+    }
 
     const amoRows = asRows(
       await db.execute(sql`
@@ -332,24 +529,11 @@ router.get('/', async (req: Request, res: Response) => {
           a.created_at AS "createdAt"
         FROM amodiataires a
         LEFT JOIN users u ON u.id = a.user_id
-        ORDER BY a.name ASC
+        ORDER BY a.region ASC NULLS LAST, a.departement ASC NULLS LAST, a.name ASC
       `)
     );
 
-    const filteredAmos = amoRows.filter((a) => {
-      if (!agentOrAdmin) {
-        return Number(a.userId) === Number(user?.id);
-      }
-      if (region && region !== 'toutes' && normalizeStr(a.region) !== normalizeStr(region)) {
-        return false;
-      }
-      if (departement && departement !== 'tous' && normalizeStr(a.departement) !== normalizeStr(departement)) {
-        return false;
-      }
-      return true;
-    });
-
-    if (filteredAmos.length === 0) {
+    if (amoRows.length === 0) {
       return res.json([]);
     }
 
@@ -393,6 +577,35 @@ router.get('/', async (req: Request, res: Response) => {
     const pisteurs = asRows(pisteursRes);
     const habitats = asRows(habitatRes);
     const socios = asRows(socioRes);
+
+    const filteredAmos = amoRows.filter((a) => {
+      const amoId = Number(a.id);
+      const myZones = zones.filter((z) => Number(z.amodiataireId) === amoId);
+      if (!agentOrAdmin) {
+        return Number(a.userId) === Number(user?.id);
+      }
+      // 1) Portée géographique stricte du compte connecté (Agent régional -> Région, Responsable secteur -> Département)
+      if (!matchesGeoScope(a, myZones, scope)) {
+        return false;
+      }
+      // 2) Filtres de requête optionnels (Région / Département)
+      if (region && region !== 'toutes') {
+        const reqReg = normalizeStr(region);
+        const matchReg = normalizeStr(a.region) === reqReg || myZones.some((z) => normalizeStr(z.region) === reqReg);
+        if (!matchReg) return false;
+      }
+      if (departement && departement !== 'tous') {
+        const reqDept = normalizeDeptStr(departement);
+        const matchDept =
+          normalizeDeptStr(a.departement) === reqDept || myZones.some((z) => normalizeDeptStr(z.departement) === reqDept);
+        if (!matchDept) return false;
+      }
+      return true;
+    });
+
+    if (filteredAmos.length === 0) {
+      return res.json([]);
+    }
 
     const enriched = filteredAmos.map((amo) => {
       const amoId = Number(amo.id);

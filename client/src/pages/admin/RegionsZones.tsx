@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { apiRequest } from "@/lib/api";
 import { formatSenegalPhone } from "@/utils/phone";
 import { BarChart3, Check, Edit, Eye, FileSpreadsheet, FileText, Lightbulb, Link2, MapPin, Plus, Search, Trash2, Upload, Users, X } from "lucide-react";
@@ -19,6 +20,7 @@ import { useEffect, useMemo, useState } from "react";
 export default function RegionsZones() {
   const { toast } = useToast();
   const { user } = useAuth();
+  const { showExportCsv, canExportCsv, guardExportCsv } = useActionPolicy("zones");
   const [activeTab, setActiveTab] = useState("hunting-zones");
   const [searchQuery, setSearchQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
@@ -2433,6 +2435,11 @@ export default function RegionsZones() {
             <div className="relative w-full max-w-[420px]">
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-slate-400 h-4 w-4" />
               <Input
+                type="search"
+                name="zones-search-filter"
+                autoComplete="off"
+                data-lpignore="true"
+                data-form-type="other"
                 placeholder="Rechercher une région, une zone de chasse..."
                 className="pl-10 h-10 rounded-xl border-slate-300 bg-white/80 backdrop-blur-sm"
                 value={searchQuery}
@@ -2443,11 +2450,20 @@ export default function RegionsZones() {
               <Plus className="h-4 w-4" />
               Nouvelle Zone
             </Button>
-            <div className="flex items-center gap-2 ml-auto">
-              <Button variant="outline" size="sm" onClick={exportZonesToCSV} className="rounded-lg">
-                <FileSpreadsheet className="h-4 w-4 mr-1" /> Excel
-              </Button>
-            </div>
+            {showExportCsv && (
+              <div className="flex items-center gap-2 ml-auto">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!canExportCsv}
+                  title={!canExportCsv ? "Export Excel désactivé par le Super Administrateur" : "Exporter en Excel (CSV)"}
+                  onClick={() => guardExportCsv(exportZonesToCSV)}
+                  className="rounded-lg"
+                >
+                  <FileSpreadsheet className="h-4 w-4 mr-1" /> Excel
+                </Button>
+              </div>
+            )}
           </div>
 
           {/* Ligne 2: actions */}

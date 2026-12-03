@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { bulkDeleteActiveSessions, checkEmail, checkUsername, deleteActiveSession, getActiveSessions, getMe, heartbeat, login, logout, register, verifyPassword } from '../controllers/auth.controller.js';
+import { bulkDeleteActiveSessions, checkEmail, checkUsername, deleteActiveSession, getActiveSessions, getMe, getSessionClientConfig, heartbeat, login, logout, register, verifyPassword } from '../controllers/auth.controller.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
 const router = Router();
@@ -9,6 +9,7 @@ router.post('/login', login);
 router.post('/register', register);
 router.post('/logout', logout);
 router.get('/heartbeat', isAuthenticated, heartbeat);
+router.get('/session-config', isAuthenticated, getSessionClientConfig);
 router.get('/me', isAuthenticated, getMe);
 // Public checks for availability
 router.get('/check-username', checkUsername);

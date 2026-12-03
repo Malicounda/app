@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Database,
   Download,
+  Pencil,
   Play,
   Settings2,
   ShieldAlert,
@@ -58,6 +59,7 @@ interface DbSessionsHealthData {
     inactive: number;
     stale30d: number;
     purgable30d: number;
+    inactivityLockMs?: number;
   };
   httpSessions: {
     available: boolean;
@@ -195,7 +197,11 @@ function formatDurationCompact(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "-";
   if (ms % 86_400_000 === 0) return `${ms / 86_400_000}j`;
   if (ms % 3_600_000 === 0) return `${ms / 3_600_000}h`;
-  return `${Math.max(1, Math.round(ms / 60_000))}m`;
+  if (ms >= 60_000 && ms % 60_000 === 0) return `${ms / 60_000} min`;
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} s`;
+  const mins = Math.floor(ms / 60_000);
+  const secs = Math.round((ms % 60_000) / 1000);
+  return secs > 0 ? `${mins} min ${secs} s` : `${mins} min`;
 }
 
 export default function DbSessionsHealthTab() {
@@ -212,6 +218,9 @@ export default function DbSessionsHealthTab() {
   const [maxAgeValue, setMaxAgeValue] = useState<string>("30");
   const [maxAgeUnit, setMaxAgeUnit] = useState<"days" | "hours" | "minutes">("days");
   const [pruneMinutesInput, setPruneMinutesInput] = useState<string>("60");
+  const [inactivityDialogOpen, setInactivityDialogOpen] = useState(false);
+  const [inactivityValue, setInactivityValue] = useState<string>("4");
+  const [inactivityUnit, setInactivityUnit] = useState<"minutes" | "seconds">("minutes");
 
   const healthQuery = useQuery({
     queryKey: ["/api/v1/superadmin/api-center/db-sessions-health"],
@@ -506,8 +515,68 @@ export default function DbSessionsHealthTab() {
     },
   });
 
+  const openInactivityModal = () => {
+    const currentMs = health?.activeSessions.inactivityLockMs ?? 4 * 60_000;
+    if (currentMs >= 60_000 && currentMs % 60_000 === 0) {
+      setInactivityUnit("minutes");
+      setInactivityValue(String(currentMs / 60_000));
+    } else {
+      setInactivityUnit("seconds");
+      setInactivityValue(String(Math.max(30, Math.round(currentMs / 1000))));
+    }
+    setInactivityDialogOpen(true);
+  };
+
+  const inactivityMutation = useMutation({
+    mutationFn: async () => {
+      const numVal = Number(inactivityValue);
+      if (!Number.isFinite(numVal) || numVal <= 0) {
+        throw new Error("Veuillez saisir une durée valide supérieure à 0.");
+      }
+      const payload: Record<string, number> =
+        inactivityUnit === "minutes"
+          ? { inactivityLockMinutes: numVal }
+          : { inactivityLockSeconds: numVal };
+      return apiRequest<{
+        policy: { maxAgeMs: number; pruneIntervalMs: number; inactivityLockMs: number };
+        health: DbSessionsHealthData;
+      }>({
+        url: "/api/v1/superadmin/api-center/db-sessions-health/policy",
+        method: "PUT",
+        data: payload,
+      });
+    },
+    onSuccess: (res) => {
+      setInactivityDialogOpen(false);
+      const nextMs = res.policy?.inactivityLockMs;
+      if (typeof nextMs === "number" && Number.isFinite(nextMs) && nextMs > 0) {
+        try {
+          localStorage.setItem("scodi_inactivity_lock_ms", String(nextMs));
+        } catch {}
+        window.dispatchEvent(new CustomEvent("scodi:inactivity-lock-updated", { detail: nextMs }));
+      }
+      void queryClient.invalidateQueries({
+        queryKey: ["/api/v1/superadmin/api-center/db-sessions-health"],
+      });
+      toast({
+        title: "Durée d'inactivité mise à jour",
+        description: `Verrouillage automatique après ${formatDurationCompact(nextMs ?? 240_000)} d'inactivité.`,
+      });
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Erreur lors de la mise à jour",
+        description: err?.message || "Durée invalide (30 secondes à 120 minutes).",
+        variant: "destructive",
+      });
+    },
+  });
+
   const maxAgeLabel = health ? formatDurationCompact(health.httpSessions.maxAgeMs) : "30j";
-  const pruneLabel = health ? formatDurationCompact(health.httpSessions.pruneIntervalMs) : "60m";
+  const pruneLabel = health ? formatDurationCompact(health.httpSessions.pruneIntervalMs) : "60 min";
+  const inactivityLockLabel = formatDurationCompact(
+    health?.activeSessions.inactivityLockMs ?? 4 * 60_000
+  );
 
   return (
     <div className="space-y-4">
@@ -593,6 +662,25 @@ export default function DbSessionsHealthTab() {
               >
                 {health?.activeSessions.purgable30d ?? 0}
               </Badge>
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-dashed">
+              <span className="text-muted-foreground">Verrouillage auto (inactivité)</span>
+              <div className="flex items-center gap-1.5">
+                <Badge variant="outline" className="font-mono text-xs bg-sky-50 text-sky-800 border-sky-200">
+                  {inactivityLockLabel}
+                </Badge>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6 text-slate-500 hover:text-sky-700 hover:bg-sky-50"
+                  onClick={openInactivityModal}
+                  title="Modifier la durée d'inactivité avant verrouillage automatique"
+                  aria-label="Modifier la durée d'inactivité avant verrouillage automatique"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </Button>
+              </div>
             </div>
             <p className="text-xs text-muted-foreground pt-2 border-t">
               Cron : expiration logique (<code>expired_inactivity</code>) après {maxAgeLabel} d'inactivité,
@@ -1177,6 +1265,65 @@ export default function DbSessionsHealthTab() {
               disabled={policyMutation.isPending}
             >
               {policyMutation.isPending ? "Enregistrement..." : "Enregistrer"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog de configuration dynamique de la durée d'inactivité avant verrouillage */}
+      <Dialog open={inactivityDialogOpen} onOpenChange={setInactivityDialogOpen}>
+        <DialogContent className="sm:max-w-[440px]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Pencil className="h-4 w-4 text-sky-600" />
+              Durée d&apos;inactivité avant verrouillage
+            </DialogTitle>
+            <DialogDescription>
+              Définissez le délai d&apos;inactivité avant l&apos;affichage automatique de l&apos;écran de verrouillage.
+              Pris en compte dynamiquement par tous les postes connectés, sans redémarrage.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2 text-sm">
+            <div className="space-y-1.5">
+              <Label htmlFor="inactivity-lock-val">Durée avant verrouillage automatique</Label>
+              <div className="flex gap-2">
+                <Input
+                  id="inactivity-lock-val"
+                  type="number"
+                  min={inactivityUnit === "seconds" ? 30 : 1}
+                  max={inactivityUnit === "seconds" ? 7200 : 120}
+                  value={inactivityValue}
+                  onChange={(e) => setInactivityValue(e.target.value)}
+                />
+                <Select
+                  value={inactivityUnit}
+                  onValueChange={(v) => setInactivityUnit(v as "minutes" | "seconds")}
+                >
+                  <SelectTrigger className="w-[140px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="minutes">Minutes (1–120)</SelectItem>
+                    <SelectItem value="seconds">Secondes (30–7200)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Valeur par défaut : <strong>4 minutes</strong>. Plage autorisée : 30 secondes à 120 minutes.
+                Un compte à rebours s&apos;affiche automatiquement avant le verrouillage.
+              </p>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setInactivityDialogOpen(false)}>
+              Annuler
+            </Button>
+            <Button
+              onClick={() => inactivityMutation.mutate()}
+              disabled={inactivityMutation.isPending}
+              className="bg-sky-600 hover:bg-sky-700 text-white"
+            >
+              {inactivityMutation.isPending ? "Enregistrement..." : "Appliquer dynamiquement"}
             </Button>
           </DialogFooter>
         </DialogContent>

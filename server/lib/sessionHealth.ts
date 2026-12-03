@@ -1,8 +1,10 @@
 import { sql } from 'drizzle-orm';
 import { db } from '../db.js';
 import {
+  clampInactivityLockMs,
   clampPruneIntervalMs,
   clampSessionMaxAgeMs,
+  getSessionInactivityLockMs,
   getSessionMaxAgeMs,
   getSessionPruneIntervalMs,
   resetRuntimeSessionPolicyForTests,
@@ -51,6 +53,7 @@ export interface DbSessionsHealthSnapshotData {
     inactive: number;
     stale30d: number;
     purgable30d: number;
+    inactivityLockMs: number;
   };
   httpSessions: {
     available: boolean;
@@ -316,11 +319,13 @@ export function resetSessionHealthCacheForTests(): void {
 export async function loadPersistedSessionPolicy(force = false): Promise<{
   maxAgeMs: number;
   pruneIntervalMs: number;
+  inactivityLockMs: number;
 }> {
   if (sessionPolicyLoaded && !force) {
     return {
       maxAgeMs: getSessionMaxAgeMs(),
       pruneIntervalMs: getSessionPruneIntervalMs(),
+      inactivityLockMs: getSessionInactivityLockMs(),
     };
   }
   if (loadSessionPolicyPromise && !force) {
@@ -328,6 +333,7 @@ export async function loadPersistedSessionPolicy(force = false): Promise<{
     return {
       maxAgeMs: getSessionMaxAgeMs(),
       pruneIntervalMs: getSessionPruneIntervalMs(),
+      inactivityLockMs: getSessionInactivityLockMs(),
     };
   }
 
@@ -336,11 +342,12 @@ export async function loadPersistedSessionPolicy(force = false): Promise<{
       const res = await db.execute(sql`
         SELECT setting_key, setting_value
         FROM system_settings
-        WHERE setting_key IN ('session_max_age_ms', 'session_prune_interval_ms')
+        WHERE setting_key IN ('session_max_age_ms', 'session_prune_interval_ms', 'session_inactivity_lock_ms')
       `);
       const rows = extractRows(res);
       let loadedMaxAgeMs: number | undefined;
       let loadedPruneMs: number | undefined;
+      let loadedInactivityLockMs: number | undefined;
 
       for (const row of rows) {
         const key = String(row.setting_key ?? '');
@@ -348,12 +355,18 @@ export async function loadPersistedSessionPolicy(force = false): Promise<{
         if (!Number.isFinite(val) || val <= 0) continue;
         if (key === 'session_max_age_ms') loadedMaxAgeMs = val;
         if (key === 'session_prune_interval_ms') loadedPruneMs = val;
+        if (key === 'session_inactivity_lock_ms') loadedInactivityLockMs = val;
       }
 
-      if (loadedMaxAgeMs !== undefined || loadedPruneMs !== undefined) {
+      if (
+        loadedMaxAgeMs !== undefined ||
+        loadedPruneMs !== undefined ||
+        loadedInactivityLockMs !== undefined
+      ) {
         setRuntimeSessionPolicy({
           maxAgeMs: loadedMaxAgeMs,
           pruneIntervalMs: loadedPruneMs,
+          inactivityLockMs: loadedInactivityLockMs,
         });
       }
       sessionPolicyLoaded = true;
@@ -368,6 +381,7 @@ export async function loadPersistedSessionPolicy(force = false): Promise<{
   return {
     maxAgeMs: getSessionMaxAgeMs(),
     pruneIntervalMs: getSessionPruneIntervalMs(),
+    inactivityLockMs: getSessionInactivityLockMs(),
   };
 }
 
@@ -378,11 +392,15 @@ export interface SessionPolicyUpdateInput {
   maxAgeMinutes?: unknown;
   pruneIntervalMs?: unknown;
   pruneIntervalMinutes?: unknown;
+  inactivityLockMs?: unknown;
+  inactivityLockMinutes?: unknown;
+  inactivityLockSeconds?: unknown;
 }
 
 export async function savePersistedSessionPolicy(input: SessionPolicyUpdateInput): Promise<{
   maxAgeMs: number;
   pruneIntervalMs: number;
+  inactivityLockMs: number;
 }> {
   let nextMaxAgeMs: number | undefined;
   if (input.maxAgeMs !== undefined && Number.isFinite(Number(input.maxAgeMs)) && Number(input.maxAgeMs) > 0) {
@@ -406,7 +424,28 @@ export async function savePersistedSessionPolicy(input: SessionPolicyUpdateInput
     nextPruneMs = clampPruneIntervalMs(Number(input.pruneIntervalMinutes) * 60_000);
   }
 
-  if (nextMaxAgeMs === undefined && nextPruneMs === undefined) {
+  let nextInactivityLockMs: number | undefined;
+  if (
+    input.inactivityLockMs !== undefined &&
+    Number.isFinite(Number(input.inactivityLockMs)) &&
+    Number(input.inactivityLockMs) > 0
+  ) {
+    nextInactivityLockMs = clampInactivityLockMs(Number(input.inactivityLockMs));
+  } else if (
+    input.inactivityLockMinutes !== undefined &&
+    Number.isFinite(Number(input.inactivityLockMinutes)) &&
+    Number(input.inactivityLockMinutes) > 0
+  ) {
+    nextInactivityLockMs = clampInactivityLockMs(Number(input.inactivityLockMinutes) * 60_000);
+  } else if (
+    input.inactivityLockSeconds !== undefined &&
+    Number.isFinite(Number(input.inactivityLockSeconds)) &&
+    Number(input.inactivityLockSeconds) > 0
+  ) {
+    nextInactivityLockMs = clampInactivityLockMs(Number(input.inactivityLockSeconds) * 1_000);
+  }
+
+  if (nextMaxAgeMs === undefined && nextPruneMs === undefined && nextInactivityLockMs === undefined) {
     throw new Error('INVALID_SESSION_POLICY');
   }
 
@@ -439,10 +478,20 @@ export async function savePersistedSessionPolicy(input: SessionPolicyUpdateInput
     `);
   }
 
+  if (nextInactivityLockMs !== undefined) {
+    await db.execute(sql`
+      INSERT INTO system_settings (setting_key, setting_value, description)
+      VALUES ('session_inactivity_lock_ms', ${String(nextInactivityLockMs)}, 'Durée d''inactivité avant verrouillage automatique de session (ms)')
+      ON CONFLICT (setting_key)
+      DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = CURRENT_TIMESTAMP
+    `);
+  }
+
   sessionPolicyLoaded = true;
   return setRuntimeSessionPolicy({
     maxAgeMs: nextMaxAgeMs,
     pruneIntervalMs: nextPruneMs,
+    inactivityLockMs: nextInactivityLockMs,
   });
 }
 
@@ -624,6 +673,7 @@ export async function collectDbSessionsHealth(
       inactive: inactiveCount,
       stale30d,
       purgable30d,
+      inactivityLockMs: getSessionInactivityLockMs(),
     },
     httpSessions: {
       available: httpAvailable,

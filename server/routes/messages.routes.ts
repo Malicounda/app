@@ -187,7 +187,7 @@ router.get('/agents', isAuthenticated, async (req: Request, res: Response) => {
       return res.json(payload);
     }
 
-    const validUserRoles = ['admin', 'chasse', 'agent', 'sub-agent', 'super-admin', 'hunter', 'guide'];
+    const validUserRoles = ['admin', 'chasse', 'agent', 'sub-agent', 'super-admin', 'hunter', 'guide', 'hunting-guide', 'amodiataire'];
     const safeRoleParam = validUserRoles.includes(roleParam) ? roleParam : 'agent';
 
     const whereRole = roleParam === 'sector'

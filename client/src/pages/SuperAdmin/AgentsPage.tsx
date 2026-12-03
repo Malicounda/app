@@ -38,6 +38,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
+import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { usePagination } from "@/hooks/usePagination";
 import { departmentsByRegion, regionEnum } from "@/lib/constants";
 import { apiRequest } from "@/lib/queryClient";
@@ -191,6 +192,7 @@ export default function SuperAdminAgentsPage() {
   const qc = useQueryClient();
   const { toast } = useToast();
   const { user } = useAuth();
+  const { showExportCsv, canExportCsv, guardExportCsv } = useActionPolicy("agents");
 
   const { data: domainesData } = useQuery({
     queryKey: ["/api/domaines"],
@@ -1200,10 +1202,17 @@ export default function SuperAdminAgentsPage() {
                 <Button variant="outline" onClick={handleDownloadTemplate}>
                   Modèle CSV
                 </Button>
-                <Button variant="outline" onClick={handleExportCSV}>
-                  <Download className="mr-2 h-4 w-4" />
-                  Exporter
-                </Button>
+                {showExportCsv && (
+                  <Button
+                    variant="outline"
+                    disabled={!canExportCsv}
+                    title={!canExportCsv ? "Export désactivé par le Super Administrateur" : undefined}
+                    onClick={() => guardExportCsv(handleExportCSV)}
+                  >
+                    <Download className="mr-2 h-4 w-4" />
+                    Exporter
+                  </Button>
+                )}
                 <div className="relative">
                   <input
                     type="file"
