@@ -3,6 +3,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
+import { getApiBaseUrl } from "@/utils/environment";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -12,6 +13,7 @@ import {
   FileText,
   Globe,
   Headphones,
+  ImageOff,
   Info,
   Loader2,
   MapPin,
@@ -20,10 +22,60 @@ import {
   Search,
   Send,
   ShieldCheck,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+
+const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024; // 3 Mo
+const FILE_INPUT_ACCEPT =
+  "image/jpeg,image/png,image/webp,image/gif,application/pdf,.jpg,.jpeg,.png,.webp,.gif,.pdf";
+const ALLOWED_ATTACHMENT_EXT_RE = /\.(jpe?g|png|webp|gif|pdf)$/i;
+const ALLOWED_ATTACHMENT_MIMES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "application/pdf",
+]);
+
+function resolveMediaUrl(rawUrl?: string | null): string {
+  const s = String(rawUrl || "").trim();
+  if (!s) return "";
+  let normalized = s;
+  if (normalized.startsWith("/uploads/amodiataires/")) {
+    const file = normalized.slice("/uploads/amodiataires/".length);
+    normalized = `/api/amodiataires/files/${encodeURIComponent(file)}`;
+  } else if (normalized.startsWith("amodiataires/")) {
+    const file = normalized.slice("amodiataires/".length);
+    normalized = `/api/amodiataires/files/${encodeURIComponent(file)}`;
+  }
+
+  let fullUrl = normalized;
+  if (!/^https?:\/\//i.test(fullUrl) && fullUrl.startsWith("/api/")) {
+    const apiBase = getApiBaseUrl();
+    fullUrl = `${apiBase}${fullUrl.slice(4)}`;
+  }
+
+  if (typeof window !== "undefined" && (normalized.startsWith("/api/") || fullUrl.includes("/api/"))) {
+    const token = localStorage.getItem("token");
+    if (token && !fullUrl.includes("token=")) {
+      const sep = fullUrl.includes("?") ? "&" : "?";
+      fullUrl = `${fullUrl}${sep}token=${encodeURIComponent(token)}`;
+    }
+  }
+  return fullUrl;
+}
+
+function isAutoAttachmentCaption(content: string, attachments: ChatAttachment[]): boolean {
+  const trimmed = String(content || "").trim();
+  if (!trimmed || attachments.length === 0) return false;
+  if (trimmed === "Pièce jointe") return true;
+  const firstName = cleanName(attachments[0]?.name);
+  return trimmed === `📎 ${firstName}` || trimmed === `📎 ${attachments[0]?.name || ""}`;
+}
 
 interface ChatAttachment {
   name: string;
@@ -253,6 +305,8 @@ export default function AmodiataireWhatsAppChat({
   const [draft, setDraft] = useState("");
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
+  const [deletingMessageId, setDeletingMessageId] = useState<number | null>(null);
+  const [failedImageUrls, setFailedImageUrls] = useState<Record<string, boolean>>({});
   const [showMembersDialog, setShowMembersDialog] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<ChatAttachment | null>(null);
 
@@ -480,12 +534,76 @@ export default function AmodiataireWhatsAppChat({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
-    if (activeThread?.kind === "direct") {
-      setSelectedFiles([files[0]]);
-    } else {
-      setSelectedFiles((prev) => [...prev, ...files].slice(0, 5));
+
+    const validFiles: File[] = [];
+    const errors: string[] = [];
+
+    for (const file of files) {
+      const extOk = ALLOWED_ATTACHMENT_EXT_RE.test(file.name || "");
+      const mimeLower = String(file.type || "").toLowerCase().trim();
+      const mimeOk = !mimeLower || ALLOWED_ATTACHMENT_MIMES.has(mimeLower);
+      if (!extOk || !mimeOk) {
+        errors.push(
+          `« ${file.name} » refusé : seules les photos (JPG, PNG, WEBP, GIF) et les fichiers PDF sont acceptés.`
+        );
+        continue;
+      }
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        errors.push(`« ${file.name} » dépasse la taille maximale autorisée (3 Mo).`);
+        continue;
+      }
+      validFiles.push(file);
+    }
+
+    if (errors.length > 0) {
+      toast({
+        title: "Fichier non accepté",
+        description: errors[0],
+        variant: "destructive",
+      });
+    }
+
+    if (validFiles.length > 0) {
+      if (activeThread?.kind === "direct") {
+        setSelectedFiles([validFiles[0]]);
+      } else {
+        setSelectedFiles((prev) => [...prev, ...validFiles].slice(0, 5));
+      }
     }
     e.target.value = "";
+  };
+
+  const handleDeleteMessage = async (messageId: number) => {
+    if (!activeThread || deletingMessageId !== null) return;
+    setDeletingMessageId(messageId);
+    try {
+      const url =
+        activeThread.kind === "room"
+          ? `/api/amodiataires/chat/rooms/${encodeURIComponent(activeThread.roomKey)}/messages/${messageId}`
+          : `/api/amodiataires/chat/direct/${activeThread.peerId}/messages/${messageId}`;
+      const res = await authenticatedFetch(url, { method: "DELETE" });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err?.message || "Impossible de supprimer ce message.");
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: activeQueryKey }),
+        queryClient.invalidateQueries({ queryKey: ["/api/amodiataires/chat/bootstrap"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/messages/unread-count"] }),
+      ]);
+      toast({
+        title: "Message supprimé",
+        description: "Le message a été retiré de la conversation.",
+      });
+    } catch (err: any) {
+      toast({
+        title: "Suppression impossible",
+        description: err?.message || "Une erreur est survenue.",
+        variant: "destructive",
+      });
+    } finally {
+      setDeletingMessageId(null);
+    }
   };
 
   const openDirect = (contact: {
@@ -551,7 +669,7 @@ export default function AmodiataireWhatsAppChat({
               placeholder={
                 groupsOnly
                   ? "Filtrer les groupes..."
-                  : "Rechercher un groupe, guide, chasseur, agent..."
+                  : "Rechercher par nom, téléphone, zone..."
               }
               className="w-full h-9 pl-9 pr-8 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition-all"
             />
@@ -705,16 +823,18 @@ export default function AmodiataireWhatsAppChat({
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center justify-between gap-2 mt-0.5">
-                        <span className="text-xs text-slate-500 truncate">
-                          {conv?.lastMessage || contact.roleLabel}
-                        </span>
-                        {conv && conv.unreadCount > 0 && (
-                          <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold shrink-0">
-                            {conv.unreadCount}
+                      {(conv?.lastMessage || contact.roleLabel || (conv && conv.unreadCount > 0)) && (
+                        <div className="flex items-center justify-between gap-2 mt-0.5">
+                          <span className="text-xs text-slate-500 truncate">
+                            {conv?.lastMessage || contact.roleLabel}
                           </span>
-                        )}
-                      </div>
+                          {conv && conv.unreadCount > 0 && (
+                            <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold shrink-0">
+                              {conv.unreadCount}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </button>
                 );
@@ -749,7 +869,11 @@ export default function AmodiataireWhatsAppChat({
                     }`}
                   >
                     <Avatar className="h-11 w-11 border border-slate-200 shrink-0">
-                      <AvatarImage src={conv.photo || undefined} alt={conv.name} className="object-cover" />
+                      <AvatarImage
+                        src={resolveMediaUrl(conv.photo) || undefined}
+                        alt={conv.name}
+                        className="object-cover"
+                      />
                       <AvatarFallback className="bg-slate-100 text-slate-700 font-semibold text-xs">
                         {getInitials(conv.name)}
                       </AvatarFallback>
@@ -804,7 +928,11 @@ export default function AmodiataireWhatsAppChat({
                       }`}
                     >
                       <Avatar className="h-10 w-10 border border-emerald-200 shrink-0">
-                        <AvatarImage src={contact.photo || undefined} alt={contact.name} className="object-cover" />
+                        <AvatarImage
+                          src={resolveMediaUrl(contact.photo) || undefined}
+                          alt={contact.name}
+                          className="object-cover"
+                        />
                         <AvatarFallback className="bg-emerald-100 text-emerald-800 font-semibold text-xs">
                           {getInitials(contact.name)}
                         </AvatarFallback>
@@ -813,11 +941,18 @@ export default function AmodiataireWhatsAppChat({
                         <div className="text-sm font-semibold text-slate-900 truncate">
                           {contact.name}
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate">
-                          {contact.roleLabel}
-                          {contact.region ? ` • ${contact.region}` : ""}
-                          {contact.departement ? ` (${contact.departement})` : ""}
-                        </div>
+                        {(contact.roleLabel || contact.region || contact.departement) && (
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {[
+                              contact.roleLabel,
+                              contact.region
+                                ? `${contact.region}${contact.departement ? ` (${contact.departement})` : ""}`
+                                : contact.departement,
+                            ]
+                              .filter(Boolean)
+                              .join(" • ")}
+                          </div>
+                        )}
                       </div>
                     </button>
                   );
@@ -881,7 +1016,7 @@ export default function AmodiataireWhatsAppChat({
                 ) : (
                   <Avatar className="h-10 w-10 border border-slate-200 shrink-0">
                     <AvatarImage
-                      src={activeThread.photo || undefined}
+                      src={resolveMediaUrl(activeThread.photo) || undefined}
                       alt={activeThread.name}
                       className="object-cover"
                     />
@@ -897,17 +1032,21 @@ export default function AmodiataireWhatsAppChat({
                       ? activeRoomMeta?.title || "Groupe de discussion"
                       : activeThread.name}
                   </div>
-                  <div className="text-xs text-slate-500 truncate">
-                    {activeThread.kind === "room"
-                      ? activeRoomMeta?.subtitle || "Discussion de groupe"
-                      : [
-                          activeThread.roleLabel,
-                          activeThread.region,
-                          activeThread.departement,
-                        ]
-                          .filter(Boolean)
-                          .join(" • ")}
-                  </div>
+                  {(() => {
+                    const headerSub =
+                      activeThread.kind === "room"
+                        ? activeRoomMeta?.subtitle || "Discussion de groupe"
+                        : [
+                            activeThread.roleLabel,
+                            activeThread.region,
+                            activeThread.departement,
+                          ]
+                            .filter(Boolean)
+                            .join(" • ");
+                    return headerSub ? (
+                      <div className="text-xs text-slate-500 truncate">{headerSub}</div>
+                    ) : null;
+                  })()}
                 </div>
               </div>
 
@@ -990,17 +1129,35 @@ export default function AmodiataireWhatsAppChat({
                             <div className="space-y-1.5 mb-1.5">
                               {msg.attachments.map((att, aIdx) => {
                                 const displayName = cleanName(att.name);
+                                const mediaUrl = resolveMediaUrl(att.url);
+                                const imgFailed = Boolean(failedImageUrls[mediaUrl]);
                                 if (isImageAttachment(att)) {
+                                  if (imgFailed) {
+                                    return (
+                                      <button
+                                        key={`${att.url}-${aIdx}`}
+                                        type="button"
+                                        onClick={() => setPreviewAttachment(att)}
+                                        className="w-full flex items-center gap-2 rounded-lg bg-black/5 hover:bg-black/10 px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors"
+                                      >
+                                        <ImageOff className="h-4 w-4 text-slate-500 shrink-0" />
+                                        <span className="truncate">{displayName}</span>
+                                      </button>
+                                    );
+                                  }
                                   return (
                                     <button
                                       key={`${att.url}-${aIdx}`}
                                       type="button"
                                       onClick={() => setPreviewAttachment(att)}
-                                      className="block rounded-xl overflow-hidden border border-black/10 hover:opacity-95 transition-opacity"
+                                      className="block rounded-xl overflow-hidden border border-black/10 hover:opacity-95 transition-opacity bg-black/5"
                                     >
                                       <img
-                                        src={att.url}
+                                        src={mediaUrl}
                                         alt={displayName}
+                                        onError={() =>
+                                          setFailedImageUrls((prev) => ({ ...prev, [mediaUrl]: true }))
+                                        }
                                         className="max-h-56 max-w-full object-cover"
                                       />
                                     </button>
@@ -1021,13 +1178,29 @@ export default function AmodiataireWhatsAppChat({
                             </div>
                           )}
 
-                          {msg.content && (
+                          {msg.content && !isAutoAttachmentCaption(msg.content, msg.attachments || []) && (
                             <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap break-words">
                               {msg.content}
                             </p>
                           )}
 
-                          <div className="flex items-center justify-end gap-1 mt-1">
+                          <div className="flex items-center justify-end gap-1.5 mt-1">
+                            {isMine && (
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteMessage(msg.id)}
+                                disabled={deletingMessageId === msg.id}
+                                title="Supprimer ce message"
+                                aria-label="Supprimer ce message"
+                                className="inline-flex items-center justify-center p-0.5 rounded text-slate-400 hover:text-red-600 transition-colors disabled:opacity-40"
+                              >
+                                {deletingMessageId === msg.id ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <Trash2 className="h-3 w-3" />
+                                )}
+                              </button>
+                            )}
                             <span className="text-[10px] text-slate-500">{timeStr}</span>
                             {isMine && (
                               <CheckCheck
@@ -1078,6 +1251,7 @@ export default function AmodiataireWhatsAppChat({
               <input
                 ref={fileInputRef}
                 type="file"
+                accept={FILE_INPUT_ACCEPT}
                 multiple={activeThread.kind === "room"}
                 className="hidden"
                 onChange={handleFileChange}
@@ -1085,7 +1259,7 @@ export default function AmodiataireWhatsAppChat({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                title="Joindre un fichier ou une image"
+                title="Joindre une photo ou un PDF (max 3 Mo)"
                 className="inline-flex h-10 w-10 items-center justify-center rounded-full text-slate-600 hover:bg-slate-200/80 transition-colors shrink-0"
               >
                 <Paperclip className="h-5 w-5" />
@@ -1136,7 +1310,11 @@ export default function AmodiataireWhatsAppChat({
               <div key={m.id} className="py-2.5 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Avatar className="h-9 w-9 border border-slate-200 shrink-0">
-                    <AvatarImage src={m.photo || undefined} alt={m.name} className="object-cover" />
+                    <AvatarImage
+                      src={resolveMediaUrl(m.photo) || undefined}
+                      alt={m.name}
+                      className="object-cover"
+                    />
                     <AvatarFallback className="bg-emerald-50 text-emerald-800 text-xs font-semibold">
                       {getInitials(m.name)}
                     </AvatarFallback>
@@ -1191,19 +1369,36 @@ export default function AmodiataireWhatsAppChat({
             </DialogTitle>
           </DialogHeader>
 
-          {previewAttachment && previewKind === "image" && (
-            <div className="flex items-center justify-center bg-slate-50 rounded-xl border border-slate-100 p-1.5 overflow-hidden">
-              <img
-                src={previewAttachment.url}
-                alt={previewTitle}
-                className="max-w-[86vw] sm:max-w-[80vw] max-h-[72vh] w-auto h-auto object-contain rounded-lg"
-              />
-            </div>
-          )}
+          {previewAttachment && previewKind === "image" && (() => {
+            const mediaUrl = resolveMediaUrl(previewAttachment.url);
+            const imgFailed = Boolean(failedImageUrls[mediaUrl]);
+            return imgFailed ? (
+              <div className="flex flex-col items-center justify-center text-center py-8 px-6 rounded-xl bg-slate-50 border border-slate-200 space-y-2 min-w-[260px]">
+                <ImageOff className="h-9 w-9 text-slate-400" />
+                <p className="text-sm font-medium text-slate-700">Aperçu indisponible</p>
+                <p className="text-xs text-slate-500 break-all">{previewTitle}</p>
+              </div>
+            ) : (
+              <div className="flex items-center justify-center bg-slate-50 rounded-xl border border-slate-100 p-1.5 overflow-hidden">
+                <img
+                  src={mediaUrl}
+                  alt={previewTitle}
+                  onError={() =>
+                    setFailedImageUrls((prev) => ({ ...prev, [mediaUrl]: true }))
+                  }
+                  className="max-w-[86vw] sm:max-w-[80vw] max-h-[72vh] w-auto h-auto object-contain rounded-lg"
+                />
+              </div>
+            );
+          })()}
 
           {previewAttachment && previewKind === "pdf" && (
             <div className="flex-1 min-h-0 w-full rounded-xl border border-slate-200 overflow-hidden bg-slate-100">
-              <iframe src={previewAttachment.url} title={previewTitle} className="w-full h-full border-0" />
+              <iframe
+                src={resolveMediaUrl(previewAttachment.url)}
+                title={previewTitle}
+                className="w-full h-full border-0"
+              />
             </div>
           )}
 
@@ -1214,27 +1409,30 @@ export default function AmodiataireWhatsAppChat({
             </div>
           )}
 
-          {previewAttachment && (
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <a
-                href={previewAttachment.url}
-                download={previewTitle}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-3 py-1.5 text-xs font-semibold transition-colors"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Télécharger
-              </a>
-              <a
-                href={previewAttachment.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-3 py-1.5 text-xs font-medium transition-colors"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                Ouvrir
-              </a>
-            </div>
-          )}
+          {previewAttachment && (() => {
+            const mediaUrl = resolveMediaUrl(previewAttachment.url);
+            return (
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <a
+                  href={mediaUrl}
+                  download={previewTitle}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-3 py-1.5 text-xs font-semibold transition-colors"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Télécharger
+                </a>
+                <a
+                  href={mediaUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-3 py-1.5 text-xs font-medium transition-colors"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Ouvrir
+                </a>
+              </div>
+            );
+          })()}
         </DialogContent>
       </Dialog>
     </div>
