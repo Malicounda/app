@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
 import { decodeStoredBinary } from '../lib/binaryData.js';
+import { sendCachedBinary } from '../lib/httpMediaCache.js';
 import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
 
 const router = Router();
@@ -493,9 +494,13 @@ router.get('/guide/:guideId', async (req, res) => {
             SELECT r.nom
             FROM regions r
             WHERE COALESCE(de.lat, ha.lat) IS NOT NULL AND COALESCE(de.lon, ha.lon) IS NOT NULL
+              AND r.geom IS NOT NULL AND ST_SRID(r.geom) > 0
               AND ST_Intersects(
                 r.geom,
-                ST_Transform(ST_SetSRID(ST_Point(COALESCE(de.lon, ha.lon), COALESCE(de.lat, ha.lat)), 4326), ST_SRID(r.geom))
+                ST_Transform(
+                  ST_SetSRID(ST_Point(COALESCE(de.lon, ha.lon)::double precision, COALESCE(de.lat, ha.lat)::double precision), 4326),
+                  ST_SRID(r.geom)
+                )
               )
             LIMIT 1
           )
@@ -507,9 +512,13 @@ router.get('/guide/:guideId', async (req, res) => {
             SELECT d.nom
             FROM departements d
             WHERE COALESCE(de.lat, ha.lat) IS NOT NULL AND COALESCE(de.lon, ha.lon) IS NOT NULL
+              AND d.geom IS NOT NULL AND ST_SRID(d.geom) > 0
               AND ST_Intersects(
                 d.geom,
-                ST_Transform(ST_SetSRID(ST_Point(COALESCE(de.lon, ha.lon), COALESCE(de.lat, ha.lat)), 4326), ST_SRID(d.geom))
+                ST_Transform(
+                  ST_SetSRID(ST_Point(COALESCE(de.lon, ha.lon)::double precision, COALESCE(de.lat, ha.lat)::double precision), 4326),
+                  ST_SRID(d.geom)
+                )
               )
             LIMIT 1
           )
@@ -531,9 +540,8 @@ router.get('/guide/:guideId', async (req, res) => {
       LEFT JOIN hunting_activities ha ON ha.source_type = 'guide_declaration' AND ha.source_id = de.id
       LEFT JOIN especes e ON e.id::text = de.espece_id::text
       WHERE de.guide_id = ${resolvedGuideId}
-         OR (${guideUserId}::int IS NOT NULL AND de.guide_id = ${guideUserId})
-         OR (${guideUserId}::int IS NOT NULL AND de.guide_id IS NOT NULL AND de.user_id = ${guideUserId})
-         OR (de.guide_id IS NOT NULL AND de.user_id = ${currentUser.id})
+         ${guideUserId !== null ? sql`OR de.guide_id = ${guideUserId} OR (de.guide_id IS NOT NULL AND de.user_id = ${guideUserId})` : sql``}
+         OR (de.guide_id IS NOT NULL AND de.user_id = ${Number(currentUser.id)})
     `);
 
     const resultRows = Array.isArray(guideRows) ? guideRows : [];
@@ -638,13 +646,12 @@ router.get('/:id/photo', async (req, res) => {
       if (activityPhoto?.photo_data) {
         const binary = decodeStoredBinary(activityPhoto.photo_data);
         if (binary && binary.length > 0) {
-          const mime = String(activityPhoto.photo_mime || 'application/octet-stream');
-          res.setHeader('Content-Type', mime);
-          res.setHeader('Content-Length', String(binary.length));
-          if (activityPhoto.photo_name) {
-            res.setHeader('Content-Disposition', `inline; filename="${String(activityPhoto.photo_name)}"`);
-          }
-          return res.end(binary);
+          return sendCachedBinary(req, res, binary, {
+            mime: String(activityPhoto.photo_mime || 'image/jpeg'),
+            filename: activityPhoto.photo_name ? String(activityPhoto.photo_name) : null,
+            disposition: 'inline',
+            etagPrefix: `ha-${activityId}`,
+          });
         }
       }
     }
@@ -660,13 +667,12 @@ router.get('/:id/photo', async (req, res) => {
       if (declarationPhoto?.photo_data) {
         const binary = decodeStoredBinary(declarationPhoto.photo_data);
         if (binary && binary.length > 0) {
-          const mime = String(declarationPhoto.photo_mime || 'application/octet-stream');
-          res.setHeader('Content-Type', mime);
-          res.setHeader('Content-Length', String(binary.length));
-          if (declarationPhoto.photo_name) {
-            res.setHeader('Content-Disposition', `inline; filename="${String(declarationPhoto.photo_name)}"`);
-          }
-          return res.end(binary);
+          return sendCachedBinary(req, res, binary, {
+            mime: String(declarationPhoto.photo_mime || 'image/jpeg'),
+            filename: declarationPhoto.photo_name ? String(declarationPhoto.photo_name) : null,
+            disposition: 'inline',
+            etagPrefix: `de-${activityId}`,
+          });
         }
       }
     }
