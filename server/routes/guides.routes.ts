@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { db } from '../db.js';
 import { decodeStoredBinary } from '../lib/binaryData.js';
+import { sendCachedBinary } from '../lib/httpMediaCache.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
 
@@ -863,19 +864,13 @@ router.get('/:id/photo', isAuthenticated, async (req, res) => {
     };
 
     const mimeType = detectMimeType(Buffer.from(photoBuffer));
-    console.log(`📷 [GUIDES PHOTO] Type MIME détecté: ${mimeType}`);
+    const resolvedMime = mimeType === 'application/octet-stream' ? 'image/jpeg' : mimeType;
 
-    // Si le type n'est pas reconnu, essayer de servir quand même comme JPEG (cas fréquent)
-    if (mimeType === 'application/octet-stream') {
-      console.log(`🔄 [GUIDES PHOTO] Type inconnu, tentative avec image/jpeg`);
-      res.set('Content-Type', 'image/jpeg');
-    } else {
-      res.set('Content-Type', mimeType);
-    }
-
-    res.set('Cache-Control', 'public, max-age=3600'); // Cache 1 heure
-    res.send(Buffer.from(photoBuffer));
-    console.log(`🚀 [GUIDES PHOTO] Photo envoyée avec succès`);
+    return sendCachedBinary(req, res, Buffer.from(photoBuffer), {
+      mime: resolvedMime,
+      disposition: 'inline',
+      etagPrefix: `guide-${id}`,
+    });
   } catch (error) {
     console.error('❌ [GUIDES PHOTO] Erreur lors de la récupération de la photo du guide:', error);
     res.status(500).json({ message: 'Échec de la récupération de la photo' });

@@ -3,6 +3,7 @@ import { db } from '../db.js';
 import { sql } from 'drizzle-orm';
 import { markDocumentResubmitted } from '../services/hunterDossierVerification.js';
 import { decodeStoredBinary } from '../lib/binaryData.js';
+import { sendCachedBinary } from '../lib/httpMediaCache.js';
 
 type DocBaseName =
   | 'id_card'
@@ -187,14 +188,14 @@ export const downloadAttachment = async (req: Request, res: Response) => {
     }
 
     const inline = String(req.query.inline ?? '').toLowerCase();
-    if (record[`${base}_mime`]) {
-      res.setHeader('Content-Type', String(record[`${base}_mime`]));
-    }
     const safeName = String(record[`${base}_name`] ?? 'document');
     const disposition = (inline === '1' || inline === 'true') ? 'inline' : 'attachment';
-    res.setHeader('Content-Disposition', `${disposition}; filename="${safeName}"`);
-    res.setHeader('Content-Length', String(binary.length));
-    return res.end(binary);
+    return sendCachedBinary(req, res, binary, {
+      mime: record[`${base}_mime`] ? String(record[`${base}_mime`]) : 'application/octet-stream',
+      filename: safeName,
+      disposition,
+      etagPrefix: `att-${hunterIdNum}-${base}`,
+    });
   } catch (error) {
     console.error('Error downloading attachment:', error);
     return res.status(500).json({ message: 'Erreur lors du téléchargement de la pièce jointe' });

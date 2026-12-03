@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import crypto from 'crypto';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { decodeStoredBinary } from '../lib/binaryData.js';
+import { sendCachedBinary } from '../lib/httpMediaCache.js';
 import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
 import { TtlCache } from '../lib/ttlCache.js';
 
@@ -539,11 +540,12 @@ export const getHuntingReportPhoto = async (req: Request, res: Response) => {
     const binary = decodeStoredBinary(row.photo_data);
     if (!binary) return res.status(404).json({ error: 'Photo non trouvée' });
 
-    const mime = row.photo_mime || 'application/octet-stream';
-    res.setHeader('Content-Type', mime);
-    res.setHeader('Content-Length', String(binary.length));
-    if (row.photo_name) res.setHeader('Content-Disposition', `inline; filename="${row.photo_name}"`);
-    return res.end(binary);
+    return sendCachedBinary(req, res, binary, {
+      mime: row.photo_mime || 'image/jpeg',
+      filename: row.photo_name || null,
+      disposition: 'inline',
+      etagPrefix: `hr-${id}`,
+    });
   } catch (error) {
     console.error('Error fetching hunting report photo:', error);
     return res.status(500).json({ error: 'Failed to fetch photo' });
