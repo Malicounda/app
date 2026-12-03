@@ -1,4 +1,3 @@
-import MapComponent from '@/components/MapComponent';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -10,10 +9,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { apiRequest } from '@/lib/api';
-import { loadRegionsGeoJSON } from '@/lib/geoData';
+import { resolveApiUrl } from '@/utils/environment';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { format } from 'date-fns';
-import { fr } from 'date-fns/locale';
 import {
   ArrowLeft,
   Camera,
@@ -87,23 +84,24 @@ export default function HuntingReports() {
   const [, setLocation] = useLocation();
   const [selectedHunterId, setSelectedHunterId] = useState<number | null>(null);
 
-  // Vérifier si le chasseur a des permis actifs
-  const { data: hunterPermits = EMPTY_ARRAY } = useQuery({
+  // Vérifier si le chasseur a des permis actifs (source unique, sans doublon /permits/hunter/active)
+  const { data: hunterPermits = EMPTY_ARRAY, isLoading: permitsLoading } = useQuery<UserPermit[]>({
     queryKey: ['hunter-permits'],
     queryFn: async () => {
       if (user?.role !== 'hunter') return [];
       const response = await apiRequest('GET', '/api/permits/hunter/my-permits');
       const permits = Array.isArray(response) ? response : (response as any)?.data || [];
-      console.log('[HuntingReports] Permis récupérés:', permits);
       return permits;
     },
-    enabled: user?.role === 'hunter'
+    enabled: user?.role === 'hunter',
+    staleTime: 60_000,
   });
 
-  // Activités consolidées (déclarations+validées) du chasseur connecté (flux chasseur)
+  // Activités consolidées (déclarations+validées) du chasseur connecté — clé partagée avec HuntingActivities
   const { data: myActivities = EMPTY_ARRAY } = useQuery<any[]>({
-    queryKey: ['/api/hunting-activities/hunter', user?.hunterId],
+    queryKey: ['/api/hunting-activities', 'hunter', user?.hunterId],
     enabled: !isGuide && !!user?.hunterId,
+    staleTime: 30_000,
     queryFn: async () => {
       if (!user?.hunterId) return [];
       const res: any = await apiRequest('GET', `/api/hunting-activities/hunter/${user.hunterId}`);
@@ -115,12 +113,8 @@ export default function HuntingReports() {
   const hasActivePermits = Array.isArray(hunterPermits) && hunterPermits.some((permit: any) => {
     const isActive = permit.status === 'active';
     const isNotExpired = permit.expiryDate && new Date(permit.expiryDate) >= new Date();
-    const result = isActive && isNotExpired;
-    console.log(`[HuntingReports] Permis ${permit.permitNumber}: status=${permit.status}, expiryDate=${permit.expiryDate}, isActive=${isActive}, isNotExpired=${isNotExpired}, hasActivePermit=${result}`);
-    return result;
+    return isActive && isNotExpired;
   });
-
-  console.log('[HuntingReports] hasActivePermits:', hasActivePermits, 'Total permis:', Array.isArray(hunterPermits) ? hunterPermits.length : 0);
 
 
   const [showForm, setShowForm] = useState(typeof window !== 'undefined' && window.location.search.includes('new=true'));
@@ -145,13 +139,8 @@ export default function HuntingReports() {
   const [dialogGpsCoords, setDialogGpsCoords] = useState<string | null>(null);
   const [geolocationStatus, setGeolocationStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [allowedCategories, setAllowedCategories] = useState<Array<'water' | 'small' | 'large'>>([]);
-  const [permitCategories, setPermitCategories] = useState<PermitCategory[]>([]);
-  const [availableSpecies, setAvailableSpecies] = useState<Species[]>([]);
   const [remainingBySpeciesId, setRemainingBySpeciesId] = useState<Record<string | number, number | undefined>>({});
   const [paidBySpeciesId, setPaidBySpeciesId] = useState<Record<string | number, boolean>>({});
-  const [loadingSpecies, setLoadingSpecies] = useState(true);
-  const [regionsGeoJSON, setRegionsGeoJSON] = useState<any | null>(null);
-  const [regionStatuses, setRegionStatuses] = useState<any>({});
   // Espèce personnalisée
   const [isCustomSpecies, setIsCustomSpecies] = useState(false);
   const [customSpeciesName, setCustomSpeciesName] = useState('');
@@ -169,7 +158,7 @@ export default function HuntingReports() {
     return 'small';
   };
 
-  // Normaliser la source d'image d'une espèce (data URL, base64 + mime, ou URL relative/absolue)
+  // Normaliser la source d'image d'une espèce (URL cachable versionnée ou data URL rétrocompatible)
   const resolveSpeciesImage = useCallback((sp: DBSpecies): string | undefined => {
     try {
       const data = (sp?.photo_data ?? '').toString().trim();
@@ -186,98 +175,53 @@ export default function HuntingReports() {
 
       if (url) {
         if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) return url;
-        const path = url.startsWith('/') ? url : `/${url}`;
-        return `${window.location.origin}${path}`;
+        const token = typeof window !== 'undefined' ? (localStorage.getItem('token') || sessionStorage.getItem('token') || '') : '';
+        const sep = url.includes('?') ? '&' : '?';
+        const withToken = token && url.startsWith('/api/') && !url.includes('token=')
+          ? `${url}${sep}token=${encodeURIComponent(token)}`
+          : url;
+        return resolveApiUrl(withToken);
       }
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
     return undefined;
   }, []);
 
-  // Charger / actualiser dynamiquement les espèces chassables et leurs photos depuis le serveur
-  const loadHuntableSpecies = useCallback(async (silent: boolean = false) => {
-    try {
-      if (!silent) setLoadingSpecies(true);
-      const resp = await apiRequest<{ ok: boolean, data: DBSpecies[] }>('GET', '/api/settings/species/huntable');
+  // Chargement unique & caché des espèces chassables en mode léger (?includePhotos=false, ~3 Ko au lieu de 2+ Mo)
+  const { data: availableSpecies = EMPTY_ARRAY, isLoading: loadingSpecies } = useQuery<Species[]>({
+    queryKey: ['/api/settings/species/huntable', 'lite'],
+    queryFn: async () => {
+      const resp = await apiRequest<{ ok: boolean; data: DBSpecies[] }>('GET', '/api/settings/species/huntable?includePhotos=false');
+      if (!resp.ok || !resp.data) return [];
+      const serverResponse = resp.data as any;
+      const speciesData: DBSpecies[] = Array.isArray(serverResponse) ? serverResponse : (serverResponse?.data || []);
+      return speciesData.map((sp: DBSpecies) => ({
+        id: sp.id,
+        name: sp.nom,
+        scientificName: sp.nom_scientifique,
+        category: mapGroupeToCategory(sp.groupe),
+        groupe: sp.groupe,
+        emoji: '🦌',
+        image: resolveSpeciesImage(sp),
+        taxable: sp.taxable,
+        chassable: sp.chassable,
+      }));
+    },
+    staleTime: 5 * 60_000,
+    gcTime: 30 * 60_000,
+    refetchOnWindowFocus: false,
+  });
 
-      if (resp.ok && resp.data) {
-        const serverResponse = resp.data as any;
-        const speciesData = serverResponse?.data || [];
-
-        const huntableSpecies: Species[] = speciesData.map((sp: DBSpecies) => ({
-          id: sp.id,
-          name: sp.nom,
-          scientificName: sp.nom_scientifique,
-          category: mapGroupeToCategory(sp.groupe),
-          groupe: sp.groupe,
-          emoji: '🦌',
-          image: resolveSpeciesImage(sp),
-          taxable: sp.taxable,
-          chassable: sp.chassable,
-        }));
-
-        setAvailableSpecies(huntableSpecies);
-      } else if (!silent) {
-        console.warn('Espèces non chargées:', resp.error);
-        setAvailableSpecies([]);
-      }
-    } catch (err) {
-      console.error('Erreur chargement espèces:', err);
-      if (!silent) setAvailableSpecies([]);
-    } finally {
-      if (!silent) setLoadingSpecies(false);
-    }
-  }, [resolveSpeciesImage]);
-
-  useEffect(() => {
-    void loadHuntableSpecies(false);
-  }, [loadHuntableSpecies]);
-
-  // Actualiser automatiquement les espèces & photos à l'ouverture du formulaire, changement de permis ou reprise de focus
-  useEffect(() => {
-    if (!showForm) return;
-    void loadHuntableSpecies(true);
-    if (formData.permitNumber) {
-      void queryClient.invalidateQueries({ queryKey: ['/api/taxes/by-permit', formData.permitNumber] });
-    }
-    const handleFocus = () => {
-      void loadHuntableSpecies(true);
-    };
-    window.addEventListener('focus', handleFocus);
-    return () => window.removeEventListener('focus', handleFocus);
-  }, [showForm, formData.permitNumber, loadHuntableSpecies, queryClient]);
-
-  // Charger les catégories de permis depuis le backend
-  useEffect(() => {
-    (async () => {
-      try {
-        const resp = await apiRequest<PermitCategory[]>('GET', '/api/permit-categories?activeOnly=true');
-        if (resp.ok && resp.data) {
-          setPermitCategories(resp.data);
-          console.log('[HuntingReports] Catégories de permis chargées:', resp.data);
-        } else {
-          console.warn('Catégories de permis non chargées:', resp.error);
-        }
-      } catch (err) {
-        console.error('Erreur chargement catégories de permis:', err);
-      }
-    })();
-  }, []);
-
-  // Charger les statuts des régions depuis le backend (après init des états)
-  useEffect(() => {
-    (async () => {
-      try {
-        const resp = await apiRequest<Record<string, { status: 'open' | 'partial' | 'closed' | 'unknown'; color?: string }>>('GET', '/api/statuses/regions');
-        if (resp.ok) {
-          setRegionStatuses(resp.data || {});
-        } else {
-          console.warn('Statuts régions non chargés (Reports):', resp.error);
-        }
-      } catch (err) {
-        console.error('Erreur chargement statuts régions (Reports):', err);
-      }
-    })();
-  }, []);
+  // Catégories de permis actives (cachées 10 min via React Query)
+  const { data: permitCategories = EMPTY_ARRAY } = useQuery<PermitCategory[]>({
+    queryKey: ['/api/permit-categories', 'active'],
+    queryFn: async () => {
+      const resp = await apiRequest<PermitCategory[]>('GET', '/api/permit-categories?activeOnly=true');
+      return resp.ok && Array.isArray(resp.data) ? resp.data : [];
+    },
+    staleTime: 10 * 60_000,
+    gcTime: 30 * 60_000,
+    refetchOnWindowFocus: false,
+  });
   // Camera capture (pour espèce non listée)
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -388,47 +332,19 @@ export default function HuntingReports() {
     return na === nb || na.includes(nb) || nb.includes(na);
   };
 
-  // Charger les rapports (déclarations) de l'utilisateur pour calculer la consommation de taxes
-  const { data: reports = EMPTY_ARRAY, isLoading } = useQuery<any[]>({
-    queryKey: ['/api/hunting-reports', user?.id],
-    queryFn: async () => {
-      if (!user?.id) return [];
-      const response = await apiRequest<any[]>('GET', `/hunting-reports?userId=${user.id}`);
-      if (!response.ok) {
-        console.error('Erreur chargement rapports:', response.error);
-        return [];
-      }
-      return Array.isArray(response.data) ? response.data : [];
-    },
-    enabled: !!user?.id,
-  });
-
-  const { data: userPermits = EMPTY_ARRAY, isLoading: permitsLoading } = useQuery<UserPermit[]>({
-    queryKey: ['/api/permits/hunter/active', user?.id],
-    queryFn: async () => {
-      if (!user?.id) return [];
-      const res: any = await apiRequest('GET', '/api/permits/hunter/active');
-      const permits = Array.isArray(res) ? res : (res?.data ?? []);
-      console.log('[Reports] userPermits chargés:', permits);
-      return permits;
-    },
-    enabled: !!user && (user.role === 'hunter' || !!user.hunterId) && showForm && !isGuide,
-  });
-
-  // Flux guide: récupérer chasseurs associés puis leurs permis
+  // Flux guide: récupérer profil léger (?includePhoto=false), chasseurs associés puis leurs permis
   type GuideInfo = { id: number };
   type Assoc = { id: number; hunterId: number; hunter?: { firstName?: string; lastName?: string } };
   const { data: guideInfo, isLoading: loadingGuideInfo } = useQuery<GuideInfo | undefined>({
-    queryKey: ['/guides', user?.id],
+    queryKey: ['/api/guides', user?.id, 'lite'],
     queryFn: async () => {
       if (!isGuide || !user?.id) return undefined as any;
-      const res: any = await apiRequest('GET', `/api/guides/${user.id}`);
+      const res: any = await apiRequest('GET', `/api/guides/${user.id}?includePhoto=false`);
       return (res && res.id) ? (res as GuideInfo) : (res?.data as GuideInfo | undefined);
     },
     enabled: isGuide && !!user?.id,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
-    staleTime: 0,
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
   });
   const { data: associatedHunters = EMPTY_ARRAY, isLoading: loadingAssociatedHunters } = useQuery<Assoc[]>({
     queryKey: ['/guides', guideInfo?.id, 'hunters'],
@@ -437,18 +353,14 @@ export default function HuntingReports() {
       return Array.isArray(res) ? res : (res?.data ?? []);
     },
     enabled: isGuide && !!guideInfo?.id,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
-    refetchOnReconnect: true,
-    staleTime: 0,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   });
   const { data: permitsByHunter = EMPTY_OBJ, isLoading: loadingGuidePermits } = useQuery<Record<number, UserPermit[]>>({
     queryKey: ['/permits/by-hunters', associatedHunters.map(a => a.hunterId)],
     enabled: isGuide && associatedHunters.length > 0,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
-    refetchOnReconnect: true,
-    staleTime: 0,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
     queryFn: async () => {
       const entries = await Promise.all(
         associatedHunters.map(async (a) => {
@@ -466,37 +378,17 @@ export default function HuntingReports() {
     },
     placeholderData: {},
   });
-  // Flux guide: activités/déclarations du chasseur sélectionné (directes et par guides)
-  const [hunterActivities, setHunterActivities] = useState<any[]>([]);
-  const [hunterActivitiesLoading, setHunterActivitiesLoading] = useState(false);
-  const [hunterActivitiesVersion, setHunterActivitiesVersion] = useState(0);
-
-  useEffect(() => {
-    if (!isGuide || !selectedHunterId) {
-      setHunterActivities([]);
-      return;
-    }
-    let cancelled = false;
-    setHunterActivitiesLoading(true);
-    (async () => {
-      try {
-        console.log('[Guide] Chargement activités pour hunterId:', selectedHunterId);
-        const res: any = await apiRequest('GET', `/api/hunting-activities/hunter/${selectedHunterId}`);
-        const list = Array.isArray(res) ? res : (res?.data ?? []);
-        if (!cancelled) {
-          setHunterActivities(list);
-          console.log('[Guide] Activités récupérées:', list?.length ?? 0);
-        }
-      } catch (error) {
-        console.warn('[Guide] Échec chargement activités:', error);
-        if (!cancelled) setHunterActivities([]);
-      } finally {
-        if (!cancelled) setHunterActivitiesLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [isGuide, selectedHunterId, hunterActivitiesVersion]);
-  const nowTs = Date.now();
+  // Flux guide: activités/déclarations du chasseur sélectionné (cache unifié avec HuntingActivities)
+  const { data: hunterActivities = EMPTY_ARRAY } = useQuery<any[]>({
+    queryKey: ['/api/hunting-activities', 'hunter', selectedHunterId],
+    enabled: isGuide && !!selectedHunterId,
+    staleTime: 30_000,
+    queryFn: async () => {
+      if (!selectedHunterId) return [];
+      const res: any = await apiRequest('GET', `/api/hunting-activities/hunter/${selectedHunterId}`);
+      return Array.isArray(res) ? res : (res?.data ?? []);
+    },
+  });
   const getActiveForHunter = (hid: number) => {
     const list = (permitsByHunter as any)[hid] as UserPermit[] | undefined;
     return Array.isArray(list) ? list.filter(p => String(p.status || '').toLowerCase() === 'active') : [];
@@ -517,8 +409,12 @@ export default function HuntingReports() {
     if (isGuide) {
       return selectedHunterId ? getActiveForHunter(selectedHunterId) : [];
     }
-    return (userPermits || []).filter(p => String(p.status) === 'active');
-  }, [isGuide, selectedHunterId, userPermits, permitsByHunter]);
+    return (hunterPermits || []).filter((p: any) => {
+      const isActive = String(p.status || '').toLowerCase() === 'active';
+      const isNotExpired = !p.expiryDate || new Date(p.expiryDate) >= new Date();
+      return isActive && isNotExpired;
+    });
+  }, [isGuide, selectedHunterId, hunterPermits, permitsByHunter]);
 
   useEffect(() => {
     if (!isGuide) return;
@@ -705,7 +601,7 @@ export default function HuntingReports() {
         })();
       }
     }
-  }, [formData.permitNumber, activePermits, getCategoriesForPermitCategory, speciesIds, isGuide, selectedHunterId, reports, hunterActivities, myActivities, taxesList]);
+  }, [formData.permitNumber, activePermits, getCategoriesForPermitCategory, speciesIds, isGuide, selectedHunterId, hunterActivities, myActivities, taxesList]);
 
   useEffect(() => {
     if (allowedCategories.length > 0 && !allowedCategories.includes(selectedCategory)) {
@@ -713,70 +609,8 @@ export default function HuntingReports() {
     }
   }, [allowedCategories]);
 
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const geojsonData = await loadRegionsGeoJSON();
-        setRegionsGeoJSON(geojsonData);
-
-        if (geojsonData && geojsonData.features) {
-          const statuses = geojsonData.features.reduce((acc: any, feature: any) => {
-            if (feature.properties && feature.properties.nom) {
-              acc[feature.properties.nom] = feature.properties.statut_chasse;
-            }
-            return acc;
-          }, {});
-          setRegionStatuses(statuses);
-        }
-      } catch (e) {
-        console.error("Erreur chargement GeoJSON:", e);
-      }
-    })();
-  }, []);
-
-
-
-  const stats = useMemo(() => {
-    const getQty = (r: any) => {
-      const q = Number(r?.quantity ?? 1);
-      return Number.isFinite(q) && q > 0 ? q : 1;
-    };
-    const total = (reports || []).reduce((sum: number, r: any) => sum + getQty(r), 0);
-    const bySpecies: Record<string, number> = (reports || []).reduce((acc: Record<string, number>, r: any) => {
-      const id = r?.speciesId || 'unknown';
-      acc[id] = (acc[id] || 0) + getQty(r);
-      return acc;
-    }, {});
-    const byMonth: Record<string, number> = (reports || []).reduce((acc: Record<string, number>, r: any) => {
-      const month = format(new Date(r.date), 'MMMM', { locale: fr });
-      acc[month] = (acc[month] || 0) + getQty(r);
-      return acc;
-    }, {});
-    return { total, bySpecies, byMonth };
-  }, [reports]);
-
-  const alertsForMap = useMemo(() => {
-    return (reports || [])
-      .filter((r: any) => typeof r.lat === 'number' && typeof r.lon === 'number')
-      .map((r: any) => ({
-        id: r.id,
-        title: r.speciesName || availableSpecies.find(s => s.id === r.speciesId)?.name || (r.speciesId === 'custom' ? 'Espèce inconnue' : (r.speciesId || 'Prélèvement')),
-        message: r.location || 'Lieu de prélèvement',
-        nature: 'prélèvement',
-        region: null,
-        departement: null,
-        lat: r.lat,
-        lon: r.lon,
-        created_at: r.date,
-        sender: undefined,
-      }));
-  }, [reports]);
-
   const submitReportMutation = useMutation({
     mutationFn: async (data: any) => {
-      console.log('=== submitReportMutation.mutationFn ===');
-      console.log('Data à envoyer:', data);
       const resp = await apiRequest<any>('POST', '/hunting-reports', data);
       if (!resp?.ok) {
         const msg = (resp && (resp as any).error) ? (resp as any).error : 'Erreur lors de la soumission';
@@ -784,22 +618,16 @@ export default function HuntingReports() {
       }
       return resp;
     },
-    onSuccess: async (response) => {
-      console.log('✅ Succès mutation:', response);
-      // Invalider les rapports (chasseur) et activités (guide)
-      await queryClient.invalidateQueries({ queryKey: ['/api/hunting-reports', user?.id] });
-      await queryClient.invalidateQueries({ queryKey: ['/api/hunting-activities'] });
-      if (isGuide && selectedHunterId) {
-        await queryClient.invalidateQueries({ queryKey: ['/api/hunting-activities/hunter', selectedHunterId] });
-      } else if (!isGuide && user?.hunterId) {
-        await queryClient.invalidateQueries({ queryKey: ['/api/hunting-activities/hunter', user.hunterId] });
-      }
+    onSuccess: async () => {
+      // Invalider les clés unifiées (carnet + activités + taxes)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['/api/hunting-activities'] }),
+        formData.permitNumber
+          ? queryClient.invalidateQueries({ queryKey: ['/api/taxes/by-permit', formData.permitNumber] })
+          : Promise.resolve(),
+      ]);
       toast({ title: 'Déclaration soumise avec succès' });
       setShowForm(false);
-      // Forcer le recalcul immédiat des taxes restantes en réinitialisant le permitNumber
-      const currentPermit = formData.permitNumber;
-      setFormData(prev => ({ ...prev, permitNumber: '' }));
-      setTimeout(() => setFormData(prev => ({ ...prev, permitNumber: currentPermit })), 50);
     },
     onError: (error: any) => {
       console.error('❌ Erreur mutation:', error);
@@ -808,73 +636,40 @@ export default function HuntingReports() {
     },
   });
 
-  // Soumission immédiate au clic "Confirmer l'espèce"
-  const autoSubmitReport = async (payload: any, defaultImageUrl?: string) => {
-    console.log('=== autoSubmitReport appelée ===');
-    console.log('📦 Payload complet:', JSON.stringify(payload, null, 2));
-
-    // Construire le payload avec les bonnes informations selon le rôle
+  // Soumission immédiate au clic "Confirmer l'espèce" (ne re-téléverse plus la photo par défaut du catalogue)
+  const autoSubmitReport = async (payload: any) => {
     let basePayload: any = {
       ...payload,
       userId: user?.id,
       date: new Date().toISOString()
     };
 
-    // Si c'est un guide qui fait la déclaration pour un chasseur
     if (isGuide && selectedHunterId) {
       const resolvedGuideId = guideInfo?.id || user?.guideId || user?.id;
       basePayload = {
         ...basePayload,
-        hunterId: selectedHunterId,  // ID du chasseur pour qui on déclare
-        guideId: resolvedGuideId,    // ID du guide qui fait la déclaration
+        hunterId: selectedHunterId,
+        guideId: resolvedGuideId,
       };
-      console.log('🎯 Déclaration par guide pour chasseur:', { hunterId: selectedHunterId, guideId: resolvedGuideId });
     } else if (!isGuide) {
-      // Si c'est un chasseur qui fait sa propre déclaration
       basePayload = {
         ...basePayload,
-        hunterId: user?.hunterId || user?.id,  // ID du chasseur
-        guideId: null,                         // Pas de guide
+        hunterId: user?.hunterId || user?.id,
+        guideId: null,
       };
-      console.log('🏹 Déclaration directe par chasseur:', { hunterId: user?.hunterId || user?.id });
     }
 
-    console.log('📦 basePayload final:', JSON.stringify(basePayload, null, 2));
-    console.log('📷 photoFile présent:', !!photoFile);
-    console.log('🔢 Quantité dans payload:', basePayload.quantity);
-
-    // Fonction utilitaire pour envoyer via FormData avec un fichier photo
-    const sendWithPhoto = (file: File) => {
+    if (photoFile) {
       const fd = new FormData();
       Object.entries(basePayload).forEach(([k, v]) => {
         if (v !== undefined && v !== null) {
-          console.log(`FormData ajout: ${k} = ${v}`);
           fd.append(k, String(v));
         }
       });
-      fd.append('photo', file);
-      console.log('Envoi avec FormData et photo');
-      submitReportMutation.mutate(fd);
-    };
-
-    if (photoFile) {
-      sendWithPhoto(photoFile);
+      fd.append('photo', photoFile);
+      await submitReportMutation.mutateAsync(fd);
     } else {
-      // Si pas de photo fournie par l'utilisateur, essayer d'utiliser l'image par défaut de l'espèce
-      if (defaultImageUrl) {
-        try {
-          console.log('Téléchargement de la photo par défaut:', defaultImageUrl);
-          const res = await fetch(defaultImageUrl);
-          const blob = await res.blob();
-          const fallbackFile = new File([blob], 'species-default.jpg', { type: blob.type || 'image/jpeg' });
-          sendWithPhoto(fallbackFile);
-          return;
-        } catch (e) {
-          console.warn('Impossible de récupérer la photo par défaut, envoi sans photo.', e);
-        }
-      }
-      console.log('Envoi sans photo');
-      submitReportMutation.mutate(basePayload);
+      await submitReportMutation.mutateAsync(basePayload);
     }
   };
 
@@ -975,61 +770,55 @@ export default function HuntingReports() {
       }
     }
 
-    // Si espèce personnalisée, seule la photo est obligatoire (noms facultatifs)
-    if (isCustomSpecies) {
-      if (!photoFile) {
-        console.log('❌ Photo manquante');
-        toast({ title: 'Photo requise', description: 'Prenez une photo avec la caméra', variant: 'destructive' });
-        return;
+    try {
+      // Si espèce personnalisée, seule la photo est obligatoire (noms facultatifs)
+      if (isCustomSpecies) {
+        if (!photoFile) {
+          toast({ title: 'Photo requise', description: 'Prenez une photo avec la caméra', variant: 'destructive' });
+          return;
+        }
+        const payload = {
+          ...formData,
+          quantity: q,
+          sex,
+          speciesId: 'custom',
+          coordinates: freshCoords,
+          location: `GPS: ${freshCoords}`,
+          category: selectedSpecies?.category || selectedCategory,
+          nom_espece: customSpeciesName?.trim() ? customSpeciesName.trim() : undefined,
+          nom_scientifique: customScientificName?.trim() ? customScientificName.trim() : undefined,
+        };
+        await autoSubmitReport(payload);
+      } else {
+        if (!selectedSpecies) {
+          return;
+        }
+        const payload = {
+          ...formData,
+          quantity: q,
+          sex,
+          speciesId: selectedSpecies.id,
+          coordinates: freshCoords,
+          location: `GPS: ${freshCoords}`,
+          category: selectedSpecies.category,
+          nom_espece: selectedSpecies.name,
+          nom_scientifique: selectedSpecies.scientificName,
+        };
+        await autoSubmitReport(payload);
       }
-      const payload = {
-        ...formData,
-        quantity: q,
-        sex,
-        speciesId: 'custom',
-        coordinates: freshCoords,
-        location: `GPS: ${freshCoords}`,
-        category: selectedSpecies?.category || selectedCategory,
-        nom_espece: customSpeciesName?.trim() ? customSpeciesName.trim() : undefined,
-        nom_scientifique: customScientificName?.trim() ? customScientificName.trim() : undefined,
-      };
-      console.log('✅ Payload espèce personnalisée:', payload);
-      await autoSubmitReport(payload);
-    } else {
-      if (!selectedSpecies) {
-        console.log('❌ Espèce sélectionnée manquante');
-        return;
-      }
-      const payload = {
-        ...formData,
-        quantity: q,
-        sex,
-        speciesId: selectedSpecies.id,
-        coordinates: freshCoords,
-        location: `GPS: ${freshCoords}`,
-        category: selectedSpecies.category,
-        nom_espece: selectedSpecies.name,
-        nom_scientifique: selectedSpecies.scientificName,
-      };
-      console.log('✅ Payload espèce listée:', payload);
-      await autoSubmitReport(payload, selectedSpecies.image);
+
+      // Nettoyage et fermeture du dialogue uniquement après succès confirmé
+      setSelectedSpecies(null);
+      setIsCustomSpecies(false);
+      setCustomSpeciesName('');
+      setCustomScientificName('');
+      setPhotoFile(null);
+      setHasCaptured(false);
+      setCameraRequested(false);
+    } catch {
+      // L'erreur est déjà notifiée dans onError — on conserve la photo et la saisie pour réessayer
     }
-
-    // Nettoyage et fermeture du dialogue
-    setSelectedSpecies(null);
-    setIsCustomSpecies(false);
-    setCustomSpeciesName('');
-    setCustomScientificName('');
-    setPhotoFile(null);
   };
-
-  const StatsView = () => (
-    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 sm:gap-3 md:gap-4 mb-3 sm:mb-4 md:mb-6">
-      <Card className="p-2 sm:p-3"><CardHeader className="pb-1 sm:pb-2 p-2 sm:p-4"><CardTitle className="text-xs sm:text-sm font-medium">Total prélèvements</CardTitle></CardHeader><CardContent className="p-2 sm:p-4 pt-0"><div className="text-lg sm:text-xl md:text-2xl font-bold">{stats.total}</div></CardContent></Card>
-      <Card className="p-2 sm:p-3"><CardHeader className="pb-1 sm:pb-2 p-2 sm:p-4"><CardTitle className="text-xs sm:text-sm font-medium">Espèce la plus chassée</CardTitle></CardHeader><CardContent className="p-2 sm:p-4 pt-0"><div className="text-sm sm:text-base md:text-xl font-bold break-words">{Object.keys(stats.bySpecies).length > 0 ? availableSpecies.find(s => s.id === Object.keys(stats.bySpecies).sort((a, b) => stats.bySpecies[b] - stats.bySpecies[a])[0])?.name : 'Aucune'}</div></CardContent></Card>
-      <Card className="p-2 sm:p-3 sm:col-span-2 md:col-span-1"><CardHeader className="pb-1 sm:pb-2 p-2 sm:p-4"><CardTitle className="text-xs sm:text-sm font-medium">Mois le plus actif</CardTitle></CardHeader><CardContent className="p-2 sm:p-4 pt-0"><div className="text-lg sm:text-xl md:text-2xl font-bold">{Object.keys(stats.byMonth).length > 0 ? Object.keys(stats.byMonth).sort((a, b) => stats.byMonth[b] - stats.byMonth[a])[0] : 'Aucun'}</div></CardContent></Card>
-    </div>
-  );
 
   return (
     <div className="h-full w-full bg-stone-100 flex flex-col overflow-hidden">
@@ -1553,17 +1342,16 @@ export default function HuntingReports() {
                   <Button variant="outline" onClick={() => { setSelectedSpecies(null); setIsCustomSpecies(false); stopCamera(); setHasCaptured(false); setPhotoFile(null); setCameraRequested(false); setQuantityInput('1'); }} className="text-xs sm:text-sm">Annuler</Button>
                   <Button
                     onClick={() => {
-                      console.log('🔵 Bouton Confirmer cliqué!');
-                      console.log('État du bouton - dialogGpsCoords:', dialogGpsCoords);
-                      console.log('État du bouton - isCustomSpecies:', isCustomSpecies);
-                      console.log('État du bouton - hasCaptured:', hasCaptured);
-                      console.log('État du bouton - disabled:', !dialogGpsCoords || (isCustomSpecies && !hasCaptured));
-                      handleConfirmSpecies(formData.sex);
+                      void handleConfirmSpecies(formData.sex);
                     }}
-                    disabled={!dialogGpsCoords || (isCustomSpecies && !hasCaptured)}
+                    disabled={submitReportMutation.isPending || !dialogGpsCoords || (isCustomSpecies && !hasCaptured)}
                     className="text-xs sm:text-sm"
                   >
-                    {geolocationStatus === 'loading' ? 'Attente GPS...' : 'Confirmer l\'espèce'}
+                    {submitReportMutation.isPending
+                      ? 'Envoi en cours...'
+                      : geolocationStatus === 'loading'
+                        ? 'Attente GPS...'
+                        : "Confirmer l'espèce"}
                   </Button>
                 </div>
               </div>
