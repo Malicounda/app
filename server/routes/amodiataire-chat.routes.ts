@@ -21,12 +21,56 @@ if (!fs.existsSync(chatUploadsDir)) {
 
 const sanitizeFilename = (name: string) => name.replace(/[^A-Za-z0-9_.-]+/g, '_');
 
+const MAX_CHAT_FILE_SIZE_BYTES = 3 * 1024 * 1024; // 3 Mo max
+const ALLOWED_CHAT_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.pdf']);
+const ALLOWED_CHAT_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'application/pdf',
+]);
+
+function toAmodiataireFileUrl(raw: unknown): string | null {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s) return null;
+  if (s.startsWith('/uploads/amodiataires/')) {
+    return `/api/amodiataires/files/${encodeURIComponent(path.basename(s))}`;
+  }
+  if (s.startsWith('amodiataires/')) {
+    return `/api/amodiataires/files/${encodeURIComponent(path.basename(s))}`;
+  }
+  return s;
+}
+
+function unlinkLocalAmodiataireFile(rawPathOrUrl: unknown) {
+  const s = typeof rawPathOrUrl === 'string' ? rawPathOrUrl.trim() : '';
+  if (!s) return;
+  if (
+    !s.startsWith('/uploads/amodiataires/') &&
+    !s.startsWith('amodiataires/') &&
+    !s.startsWith('/api/amodiataires/files/')
+  ) {
+    return;
+  }
+  try {
+    const rawName = s.split('?')[0];
+    const base = path.basename(decodeURIComponent(rawName));
+    if (!base || base === '.' || base === '..') return;
+    const fullPath = path.join(chatUploadsDir, base);
+    if (fullPath.startsWith(chatUploadsDir) && fs.existsSync(fullPath)) {
+      fs.unlinkSync(fullPath);
+    }
+  } catch {}
+}
+
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, chatUploadsDir),
   filename: (_req, file, cb) => {
     const original = normalizeOriginalFilename(file.originalname || 'file');
-    const ext = path.extname(original) || '';
-    const base = path.basename(original, ext);
+    const ext = (path.extname(original) || '').toLowerCase();
+    const base = path.basename(original, path.extname(original) || '');
     const safeBase = sanitizeFilename(base).slice(0, 80) || 'doc';
     const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     cb(null, `${unique}-${safeBase}${ext}`);
@@ -35,8 +79,45 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 15 * 1024 * 1024 },
+  limits: { fileSize: MAX_CHAT_FILE_SIZE_BYTES, files: 5 },
+  fileFilter: (_req, file, cb) => {
+    const original = normalizeOriginalFilename(file.originalname || '');
+    const ext = path.extname(original).toLowerCase();
+    const mime = String(file.mimetype || '').toLowerCase().trim();
+    const extAllowed = ALLOWED_CHAT_EXTENSIONS.has(ext);
+    const mimeAllowed = !mime || mime === 'application/octet-stream' ? extAllowed : ALLOWED_CHAT_MIMES.has(mime);
+    if (!extAllowed || !mimeAllowed) {
+      const err: any = new Error(
+        'Type de fichier non autorisé. Seules les photos (JPG, PNG, WEBP, GIF) et les fichiers PDF (max 3 Mo) sont acceptés.'
+      );
+      err.code = 'INVALID_FILE_TYPE';
+      return cb(err);
+    }
+    cb(null, true);
+  },
 });
+
+function runChatUpload(mw: express.RequestHandler): express.RequestHandler {
+  return (req, res, next) => {
+    mw(req, res, (err: any) => {
+      if (!err) return next();
+      if (err instanceof multer.MulterError) {
+        if (err.code === 'LIMIT_FILE_SIZE') {
+          return res.status(413).json({
+            message: 'Fichier trop volumineux. La taille maximale autorisée est de 3 Mo.',
+          });
+        }
+        return res.status(400).json({
+          message: "Impossible d'envoyer ces fichiers (maximum 5 fichiers de 3 Mo chacun).",
+        });
+      }
+      if (err?.code === 'INVALID_FILE_TYPE') {
+        return res.status(400).json({ message: err.message });
+      }
+      return res.status(400).json({ message: err?.message || 'Erreur lors du téléversement du fichier.' });
+    });
+  };
+}
 
 function asRows(res: any): any[] {
   if (Array.isArray(res)) return res;
@@ -67,10 +148,114 @@ function roleToFrenchLabel(role: unknown, grade?: unknown, roleMetier?: unknown)
   if (r === 'amodiataire') return 'Amodiataire';
   if (r === 'hunting-guide') return 'Guide de chasse';
   if (r === 'hunter') return 'Chasseur';
-  if (r === 'admin') return 'Administration / Support';
-  if (r === 'agent') return grade ? `Agent Régional (${grade})` : 'Chef de Division Faune / Régional';
-  if (r === 'sub-agent') return grade ? `Responsable Secteur (${grade})` : 'Responsable Secteur / Département';
+  if (r === 'admin') return 'Administrateur de la Chasse';
+  if (r === 'agent') return grade ? `Agent Régional (${grade})` : 'Agent Régional';
+  if (r === 'sous-secteur') return grade ? `Agent Sous-Secteur (${grade})` : 'Agent Sous-Secteur';
+  if (r === 'sub-agent') return grade ? `Agent Secteur (${grade})` : 'Agent Secteur';
   return role ? String(role) : 'Utilisateur';
+}
+
+function isSousSecteurRow(u: {
+  role?: unknown;
+  serviceLocation?: unknown;
+  sousService?: unknown;
+  roleMetier?: unknown;
+}): boolean {
+  const roleStr = normalizeStr(u.role);
+  if (roleStr === 'sous-secteur' || roleStr === 'sous secteur') return true;
+  const fields = [u.serviceLocation, u.sousService, u.roleMetier].map((v) => normalizeStr(v));
+  return fields.some((f) => f.includes('sous-secteur') || f.includes('sous secteur'));
+}
+
+function isAgentLikeRole(role: unknown): boolean {
+  const r = String(role || '').toLowerCase().trim();
+  return [
+    'agent',
+    'sub-agent',
+    'sous-secteur',
+    'brigade',
+    'triage',
+    'poste-control',
+    'admin',
+  ].includes(r);
+}
+
+function formatAgentDisplayName(u: {
+  grade?: unknown;
+  agentPrenom?: unknown;
+  firstName?: unknown;
+  username?: unknown;
+}): string {
+  const grade = String(u.grade || '').trim();
+  const prenom = String(u.agentPrenom || u.firstName || '').trim();
+  if (grade && prenom) return `${grade} ${prenom}`;
+  if (prenom) return prenom;
+  if (grade) return grade;
+  return String(u.username || 'Agent').trim();
+}
+
+function resolveContactDisplay(
+  u: {
+    id?: unknown;
+    username?: unknown;
+    firstName?: unknown;
+    lastName?: unknown;
+    role?: unknown;
+    region?: unknown;
+    departement?: unknown;
+    serviceLocation?: unknown;
+    sousService?: unknown;
+    isSuperAdmin?: unknown;
+    amoName?: unknown;
+    grade?: unknown;
+    agentPrenom?: unknown;
+    roleMetier?: unknown;
+  },
+  viewerIsAmodiataire: boolean
+): {
+  name: string;
+  roleLabel: string;
+  region: string | null;
+  departement: string | null;
+} {
+  if (Boolean(u.isSuperAdmin)) {
+    return {
+      name: 'Support Technique',
+      roleLabel: '',
+      region: null,
+      departement: null,
+    };
+  }
+  if (viewerIsAmodiataire && isAgentLikeRole(u.role)) {
+    const r = String(u.role || '').toLowerCase();
+    let roleLabel = 'Agent';
+    if (isSousSecteurRow(u)) {
+      roleLabel = u.departement ? `Agent Sous-Secteur (${u.departement})` : 'Agent Sous-Secteur';
+    } else if (r === 'sub-agent') {
+      roleLabel = u.departement ? `Agent Secteur (${u.departement})` : 'Agent Secteur';
+    } else if (r === 'agent') {
+      roleLabel = u.region ? `Agent Régional (${u.region})` : 'Agent Régional';
+    } else if (r === 'admin') {
+      roleLabel = 'Administrateur de la Chasse';
+    } else {
+      roleLabel = roleToFrenchLabel(u.role, u.grade, u.roleMetier);
+    }
+    return {
+      name: formatAgentDisplayName(u),
+      roleLabel,
+      region: u.region ? String(u.region) : null,
+      departement: u.departement ? String(u.departement) : null,
+    };
+  }
+  return {
+    name:
+      (typeof u.amoName === 'string' && u.amoName.trim()) ||
+      `${u.firstName || ''} ${u.lastName || ''}`.trim() ||
+      String(u.username || `Utilisateur #${u.id || ''}`),
+    roleLabel: roleToFrenchLabel(u.role, u.grade, u.roleMetier),
+    region: u.region ? String(u.region) : null,
+    departement: u.departement ? String(u.departement) : null,
+  };
 }
 
 function normalizeAttachments(val: any): any[] {
@@ -82,11 +267,17 @@ function normalizeAttachments(val: any): any[] {
       if (Array.isArray(parsed)) arr = parsed;
     } catch {}
   }
-  return arr.map((item) =>
-    item && typeof item === 'object' && typeof item.name === 'string'
-      ? { ...item, name: normalizeOriginalFilename(item.name) }
-      : item
-  );
+  return arr.map((item) => {
+    if (!item || typeof item !== 'object') return item;
+    const next: any = { ...item };
+    if (typeof next.name === 'string') {
+      next.name = normalizeOriginalFilename(next.name);
+    }
+    if (typeof next.url === 'string') {
+      next.url = toAmodiataireFileUrl(next.url) || next.url;
+    }
+    return next;
+  });
 }
 
 interface ChatMember {
@@ -114,6 +305,8 @@ export async function resolveUserAmodiataireRooms(
   amodiataireRow: any | null;
   resolvedRegion: string | null;
   resolvedDepartement: string | null;
+  zoneRegions: string[];
+  zoneDepartements: string[];
 }> {
   await ensureAmodiatairesSchema();
   const roleLower = String(userRole || '').toLowerCase();
@@ -121,6 +314,8 @@ export async function resolveUserAmodiataireRooms(
   let amodiataireRow: any | null = null;
   let resolvedRegion: string | null = null;
   let resolvedDepartement: string | null = null;
+  const zoneRegionsSet = new Set<string>();
+  const zoneDepartementsSet = new Set<string>();
 
   if (roleLower === 'amodiataire') {
     const amoRows = asRows(
@@ -146,6 +341,21 @@ export async function resolveUserAmodiataireRooms(
         `)
       );
 
+      if (typeof amodiataireRow.region === 'string' && amodiataireRow.region.trim()) {
+        zoneRegionsSet.add(amodiataireRow.region.trim());
+      }
+      if (typeof amodiataireRow.departement === 'string' && amodiataireRow.departement.trim()) {
+        zoneDepartementsSet.add(amodiataireRow.departement.trim());
+      }
+      for (const z of myZones) {
+        if (typeof z.region === 'string' && z.region.trim()) {
+          zoneRegionsSet.add(z.region.trim());
+        }
+        if (typeof z.departement === 'string' && z.departement.trim()) {
+          zoneDepartementsSet.add(z.departement.trim());
+        }
+      }
+
       resolvedRegion =
         (typeof amodiataireRow.region === 'string' && amodiataireRow.region.trim()) ||
         myZones.find((z) => typeof z.region === 'string' && z.region.trim())?.region?.trim() ||
@@ -162,7 +372,7 @@ export async function resolveUserAmodiataireRooms(
         name: amodiataireRow.name || 'Amodiataire',
         role: 'amodiataire',
         roleLabel: 'Amodiataire',
-        photo: amodiataireRow.photo || null,
+        photo: toAmodiataireFileUrl(amodiataireRow.photo),
       });
 
       const zoneGuides = asRows(
@@ -241,7 +451,7 @@ export async function resolveUserAmodiataireRooms(
               name: a.companyName ? `${a.name} (${a.companyName})` : a.name,
               role: 'amodiataire',
               roleLabel: 'Amodiataire',
-              photo: a.photo || null,
+              photo: toAmodiataireFileUrl(a.photo),
             });
           }
         }
@@ -251,7 +461,7 @@ export async function resolveUserAmodiataireRooms(
             name: amodiataireRow.name || 'Amodiataire',
             role: 'amodiataire',
             roleLabel: 'Amodiataire',
-            photo: amodiataireRow.photo || null,
+            photo: toAmodiataireFileUrl(amodiataireRow.photo),
           });
         }
         rooms.push({
@@ -287,7 +497,7 @@ export async function resolveUserAmodiataireRooms(
           name: amo.name || 'Amodiataire',
           role: 'amodiataire',
           roleLabel: 'Amodiataire',
-          photo: amo.photo || null,
+          photo: toAmodiataireFileUrl(amo.photo),
         });
       }
       const peerGuides = asRows(
@@ -324,7 +534,14 @@ export async function resolveUserAmodiataireRooms(
     }
   }
 
-  return { rooms, amodiataireRow, resolvedRegion, resolvedDepartement };
+  return {
+    rooms,
+    amodiataireRow,
+    resolvedRegion,
+    resolvedDepartement,
+    zoneRegions: Array.from(zoneRegionsSet),
+    zoneDepartements: Array.from(zoneDepartementsSet),
+  };
 }
 
 export async function getUnreadAmodiataireGroupCount(userId: number, userRole: string): Promise<number> {
@@ -360,8 +577,15 @@ router.get('/bootstrap', async (req: Request, res: Response) => {
     const userId = Number(user?.id);
     if (!userId) return res.status(401).json({ message: 'Non authentifié' });
 
-    const { rooms, amodiataireRow, resolvedRegion, resolvedDepartement } =
-      await resolveUserAmodiataireRooms(userId, user.role);
+    const viewerIsAmodiataire = String(user.role || '').toLowerCase() === 'amodiataire';
+    const {
+      rooms,
+      amodiataireRow,
+      resolvedRegion,
+      resolvedDepartement,
+      zoneRegions,
+      zoneDepartements,
+    } = await resolveUserAmodiataireRooms(userId, user.role);
 
     // Enrichir chaque groupe avec dernier message + nombre de non-lus
     const enrichedRooms = await Promise.all(
@@ -399,7 +623,10 @@ router.get('/bootstrap', async (req: Request, res: Response) => {
       })
     );
 
-    // Contacts officiels épinglés (Support, Chef Division Faune / Région, Chef Secteur / Département)
+    // Contacts officiels épinglés :
+    // 1) Support Technique (SuperAdmin uniquement — sans nom personnel ni sous-titre)
+    // 2) Un SEUL agent territorial actif par ordre de proximité :
+    //    Sous-Secteur -> Secteur (Département) -> Agent Régional -> Administrateur de la Chasse (repli uniquement)
     const officialContacts: Array<{
       id: number;
       name: string;
@@ -413,116 +640,170 @@ router.get('/bootstrap', async (req: Request, res: Response) => {
       photo?: string | null;
     }> = [];
 
-    if (String(user.role || '').toLowerCase() === 'amodiataire') {
+    if (viewerIsAmodiataire) {
       const seenOfficialIds = new Set<number>([userId]);
 
-      // 1) Support SCoDi (SuperAdmin ou Admin actif)
+      // 1) Support Technique (SuperAdmin actif uniquement, affiché sobrement "Support Technique")
       const supportRows = asRows(
         await db.execute(sql`
-          SELECT id, username, first_name AS "firstName", last_name AS "lastName", role, phone, region, departement
-          FROM users
-          WHERE COALESCE(is_active, true) = true
-            AND (COALESCE(is_super_admin, false) = true OR LOWER(COALESCE(role::text, '')) = 'admin')
-            AND id <> ${userId}
-          ORDER BY COALESCE(is_super_admin, false) DESC, id ASC
-          LIMIT 2
+          SELECT u.id, u.username, u.role
+          FROM users u
+          WHERE COALESCE(u.is_active, true) = true
+            AND COALESCE(u.active, true) = true
+            AND COALESCE(u.is_suspended, false) = false
+            AND (
+              COALESCE(u.is_super_admin, false) = true
+              OR EXISTS (SELECT 1 FROM super_admins sa WHERE sa.user_id = u.id)
+            )
+            AND u.id <> ${userId}
+          ORDER BY COALESCE(u.is_super_admin, false) DESC, u.id ASC
+          LIMIT 1
         `)
       );
-      for (const s of supportRows) {
+      if (supportRows[0]) {
+        const s = supportRows[0];
         const sid = Number(s.id);
-        if (!Number.isFinite(sid) || seenOfficialIds.has(sid)) continue;
-        seenOfficialIds.add(sid);
-        const fullName = `${s.firstName || ''} ${s.lastName || ''}`.trim() || s.username;
-        officialContacts.push({
-          id: sid,
-          name: `Support SCoDi — ${fullName}`,
-          username: s.username,
-          role: s.role,
-          roleLabel: 'Support Technique',
-          category: 'support',
-          region: s.region || null,
-          departement: s.departement || null,
-          phone: s.phone || null,
-        });
-      }
-
-      // 2) Chef de Division Faune / Agent Régional de sa région
-      const regNorm = normalizeStr(resolvedRegion || user.region);
-      if (regNorm) {
-        const regionalRows = asRows(
-          await db.execute(sql`
-            SELECT
-              u.id, u.username, u.first_name AS "firstName", u.last_name AS "lastName",
-              u.role, u.phone, u.region, u.departement,
-              ag.grade, rm.label_fr AS "roleMetier"
-            FROM users u
-            LEFT JOIN agents ag ON ag.user_id = u.id
-            LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
-            WHERE COALESCE(u.is_active, true) = true
-              AND LOWER(COALESCE(u.role::text, '')) = 'agent'
-              AND u.id <> ${userId}
-            ORDER BY u.id ASC
-          `)
-        );
-        const matchedRegional = regionalRows.filter((r) => normalizeStr(r.region) === regNorm);
-        for (const r of matchedRegional.slice(0, 3)) {
-          const rid = Number(r.id);
-          if (!Number.isFinite(rid) || seenOfficialIds.has(rid)) continue;
-          seenOfficialIds.add(rid);
-          const fullName = `${r.firstName || ''} ${r.lastName || ''}`.trim() || r.username;
+        if (Number.isFinite(sid) && !seenOfficialIds.has(sid)) {
+          seenOfficialIds.add(sid);
           officialContacts.push({
-            id: rid,
-            name: fullName,
-            username: r.username,
-            role: r.role,
-            roleLabel: `Chef Division Faune / Région (${r.region || resolvedRegion})`,
-            category: 'regional',
-            region: r.region || resolvedRegion,
-            departement: r.departement || null,
-            phone: r.phone || null,
+            id: sid,
+            name: 'Support Technique',
+            username: s.username,
+            role: s.role,
+            roleLabel: '',
+            category: 'support',
+            region: null,
+            departement: null,
+            phone: null,
           });
         }
       }
 
-      // 3) Chef de Secteur / Département concerné
-      const deptNorm = normalizeDeptStr(resolvedDepartement || user.departement);
-      if (deptNorm) {
-        const sectorRows = asRows(
-          await db.execute(sql`
-            SELECT
-              u.id, u.username, u.first_name AS "firstName", u.last_name AS "lastName",
-              u.role, u.phone, u.region, u.departement,
-              ag.grade, rm.label_fr AS "roleMetier"
-            FROM users u
-            LEFT JOIN agents ag ON ag.user_id = u.id
-            LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
-            WHERE COALESCE(u.is_active, true) = true
-              AND LOWER(COALESCE(u.role::text, '')) = 'sub-agent'
-              AND u.id <> ${userId}
-            ORDER BY u.id ASC
-          `)
-        );
-        const matchedSector = sectorRows.filter(
-          (s) =>
-            normalizeDeptStr(s.departement) === deptNorm ||
-            normalizeDeptStr(s.departement).includes(deptNorm) ||
-            deptNorm.includes(normalizeDeptStr(s.departement))
-        );
-        for (const s of matchedSector.slice(0, 3)) {
-          const sid = Number(s.id);
-          if (!Number.isFinite(sid) || seenOfficialIds.has(sid)) continue;
-          seenOfficialIds.add(sid);
-          const fullName = `${s.firstName || ''} ${s.lastName || ''}`.trim() || s.username;
+      // 2) Un SEUL agent territorial actif selon la cascade :
+      //    Sous-Secteur > Secteur > Agent Régional > Administrateur de la Chasse (repli uniquement)
+      const targetRegions = new Set<string>(
+        [...zoneRegions, resolvedRegion, user.region]
+          .map((v) => normalizeStr(v))
+          .filter(Boolean)
+      );
+      const targetDepts = new Set<string>(
+        [...zoneDepartements, resolvedDepartement, user.departement]
+          .map((v) => normalizeDeptStr(v))
+          .filter(Boolean)
+      );
+
+      const matchesTargetDept = (raw: unknown): boolean => {
+        const val = normalizeDeptStr(raw);
+        if (!val || targetDepts.size === 0) return false;
+        for (const d of targetDepts) {
+          if (val === d || val.includes(d) || d.includes(val)) return true;
+        }
+        return false;
+      };
+
+      const matchesTargetRegion = (raw: unknown): boolean => {
+        const val = normalizeStr(raw);
+        if (!val || targetRegions.size === 0) return false;
+        return targetRegions.has(val);
+      };
+
+      const candidateAgents = asRows(
+        await db.execute(sql`
+          SELECT
+            u.id, u.username, u.first_name AS "firstName", u.last_name AS "lastName",
+            u.role, u.phone, u.region, u.departement, u.commune, u.arrondissement,
+            u.service_location AS "serviceLocation", u.sous_service AS "sousService",
+            ag.grade, ag.prenom AS "agentPrenom", rm.label_fr AS "roleMetier",
+            EXISTS (
+              SELECT 1 FROM user_domains ud
+              WHERE ud.user_id = u.id
+                AND UPPER(COALESCE(ud.domain, '')) = 'CHASSE'
+                AND COALESCE(ud.active, true) = true
+            ) AS "hasChasseDomain"
+          FROM users u
+          LEFT JOIN agents ag ON ag.user_id = u.id
+          LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
+          WHERE COALESCE(u.is_active, true) = true
+            AND COALESCE(u.active, true) = true
+            AND COALESCE(u.is_suspended, false) = false
+            AND COALESCE(u.is_super_admin, false) = false
+            AND NOT EXISTS (SELECT 1 FROM super_admins sa WHERE sa.user_id = u.id)
+            AND LOWER(COALESCE(u.role::text, '')) IN ('sous-secteur', 'sub-agent', 'agent', 'admin')
+            AND u.id <> ${userId}
+          ORDER BY u.id ASC
+        `)
+      );
+
+      // Niveau 1 : Agent Sous-Secteur actif dans la zone / département
+      const sousSecteurMatches = candidateAgents.filter(
+        (c) =>
+          isSousSecteurRow(c) &&
+          (matchesTargetDept(c.departement) ||
+            matchesTargetDept(c.commune) ||
+            matchesTargetDept(c.arrondissement) ||
+            (targetDepts.size === 0 && matchesTargetRegion(c.region)))
+      );
+
+      // Niveau 2 : Agent Secteur / Département actif dans le département
+      const secteurMatches = candidateAgents.filter(
+        (c) =>
+          normalizeStr(c.role) === 'sub-agent' &&
+          !isSousSecteurRow(c) &&
+          matchesTargetDept(c.departement)
+      );
+
+      // Niveau 3 : Agent Régional actif dans la région
+      const regionalMatches = candidateAgents.filter(
+        (c) => normalizeStr(c.role) === 'agent' && matchesTargetRegion(c.region)
+      );
+
+      // Niveau 4 (repli uniquement) : Administrateur de la Chasse actif
+      const adminChasseMatches = candidateAgents
+        .filter((c) => normalizeStr(c.role) === 'admin')
+        .sort((a, b) => Number(Boolean(b.hasChasseDomain)) - Number(Boolean(a.hasChasseDomain)));
+
+      let chosen: any = null;
+      let chosenCategory: 'departement' | 'regional' = 'departement';
+      let chosenRoleLabel = '';
+
+      if (sousSecteurMatches.length > 0) {
+        chosen = sousSecteurMatches[0];
+        chosenCategory = 'departement';
+        chosenRoleLabel = chosen.departement
+          ? `Agent Sous-Secteur (${chosen.departement})`
+          : 'Agent Sous-Secteur';
+      } else if (secteurMatches.length > 0) {
+        chosen = secteurMatches[0];
+        chosenCategory = 'departement';
+        chosenRoleLabel = chosen.departement
+          ? `Agent Secteur (${chosen.departement})`
+          : 'Agent Secteur';
+      } else if (regionalMatches.length > 0) {
+        chosen = regionalMatches[0];
+        chosenCategory = 'regional';
+        chosenRoleLabel = chosen.region
+          ? `Agent Régional (${chosen.region})`
+          : 'Agent Régional';
+      } else if (adminChasseMatches.length > 0) {
+        chosen = adminChasseMatches[0];
+        chosenCategory = 'regional';
+        chosenRoleLabel = 'Administrateur de la Chasse';
+      }
+
+      if (chosen) {
+        const cid = Number(chosen.id);
+        if (Number.isFinite(cid) && !seenOfficialIds.has(cid)) {
+          seenOfficialIds.add(cid);
           officialContacts.push({
-            id: sid,
-            name: fullName,
-            username: s.username,
-            role: s.role,
-            roleLabel: `Secteur / Département (${s.departement || resolvedDepartement})`,
-            category: 'departement',
-            region: s.region || resolvedRegion,
-            departement: s.departement || resolvedDepartement,
-            phone: s.phone || null,
+            id: cid,
+            name: formatAgentDisplayName(chosen),
+            username: chosen.username,
+            role: chosen.role,
+            roleLabel: chosenRoleLabel,
+            category: chosenCategory,
+            region: chosen.region || null,
+            departement: chosen.departement || null,
+            phone: chosen.phone || null,
           });
         }
       }
@@ -587,8 +868,13 @@ router.get('/bootstrap', async (req: Request, res: Response) => {
           SELECT
             u.id, u.username, u.first_name AS "firstName", u.last_name AS "lastName",
             u.role, u.phone, u.region, u.departement,
+            u.service_location AS "serviceLocation", u.sous_service AS "sousService",
+            (
+              COALESCE(u.is_super_admin, false) = true
+              OR EXISTS (SELECT 1 FROM super_admins sa WHERE sa.user_id = u.id)
+            ) AS "isSuperAdmin",
             a.name AS "amoName", a.company_name AS "amoCompany", a.photo AS "amoPhoto",
-            ag.grade, rm.label_fr AS "roleMetier"
+            ag.grade, ag.prenom AS "agentPrenom", rm.label_fr AS "roleMetier"
           FROM users u
           LEFT JOIN amodiataires a ON a.user_id = u.id
           LEFT JOIN agents ag ON ag.user_id = u.id
@@ -602,21 +888,17 @@ router.get('/bootstrap', async (req: Request, res: Response) => {
         .map((conv) => {
           const u = userById.get(conv.peerId);
           if (!u) return null;
-          const displayName =
-            u.amoName ||
-            `${u.firstName || ''} ${u.lastName || ''}`.trim() ||
-            u.username ||
-            `Utilisateur #${conv.peerId}`;
+          const display = resolveContactDisplay(u, viewerIsAmodiataire);
           return {
             peerId: conv.peerId,
-            name: displayName,
+            name: display.name,
             username: u.username,
             role: u.role,
-            roleLabel: roleToFrenchLabel(u.role, u.grade, u.roleMetier),
-            region: u.region || null,
-            departement: u.departement || null,
-            phone: u.phone || null,
-            photo: u.amoPhoto || null,
+            roleLabel: display.roleLabel,
+            region: display.region,
+            departement: display.departement,
+            phone: u.isSuperAdmin ? null : u.phone || null,
+            photo: u.isSuperAdmin ? null : toAmodiataireFileUrl(u.amoPhoto),
             lastMessage: conv.lastMessage,
             lastMessageAt: conv.lastMessageAt,
             unreadCount: conv.unreadCount,
@@ -657,29 +939,42 @@ router.get('/contacts/search', async (req: Request, res: Response) => {
     const userId = Number(user?.id);
     if (!userId) return res.status(401).json({ message: 'Non authentifié' });
 
+    const viewerIsAmodiataire = String(user.role || '').toLowerCase() === 'amodiataire';
     const q = String(req.query.q || '').trim();
     if (q.length < 2) {
       return res.json([]);
     }
     const likePattern = `%${q}%`;
+    const phoneDigits = q.replace(/[^\d+]/g, '');
+    const hasPhoneSearch = phoneDigits.length >= 2;
+    const phonePattern = hasPhoneSearch ? `%${phoneDigits}%` : '__NO_PHONE_MATCH__';
 
     const rows = asRows(
       await db.execute(sql`
         SELECT
           u.id, u.username, u.first_name AS "firstName", u.last_name AS "lastName",
           u.role, u.phone, u.region, u.departement,
+          u.service_location AS "serviceLocation", u.sous_service AS "sousService",
+          (
+            COALESCE(u.is_super_admin, false) = true
+            OR EXISTS (SELECT 1 FROM super_admins sa WHERE sa.user_id = u.id)
+          ) AS "isSuperAdmin",
           a.name AS "amoName", a.company_name AS "amoCompany", a.photo AS "amoPhoto",
-          ag.grade, rm.label_fr AS "roleMetier"
+          ag.grade, ag.prenom AS "agentPrenom", rm.label_fr AS "roleMetier"
         FROM users u
         LEFT JOIN amodiataires a ON a.user_id = u.id
         LEFT JOIN agents ag ON ag.user_id = u.id
         LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
         WHERE COALESCE(u.is_active, true) = true
+          AND COALESCE(u.active, true) = true
+          AND COALESCE(u.is_suspended, false) = false
           AND u.id <> ${userId}
           AND (
             LOWER(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')) LIKE LOWER(${likePattern})
+            OR LOWER(COALESCE(ag.grade, '') || ' ' || COALESCE(ag.prenom, COALESCE(u.first_name, ''))) LIKE LOWER(${likePattern})
             OR LOWER(COALESCE(u.username, '')) LIKE LOWER(${likePattern})
             OR LOWER(COALESCE(u.phone, '')) LIKE LOWER(${likePattern})
+            OR (${hasPhoneSearch} AND REGEXP_REPLACE(COALESCE(u.phone, ''), '[^0-9+]', '', 'g') LIKE ${phonePattern})
             OR LOWER(COALESCE(u.region, '')) LIKE LOWER(${likePattern})
             OR LOWER(COALESCE(u.departement, '')) LIKE LOWER(${likePattern})
             OR LOWER(COALESCE(a.name, '')) LIKE LOWER(${likePattern})
@@ -689,31 +984,31 @@ router.get('/contacts/search', async (req: Request, res: Response) => {
           CASE LOWER(COALESCE(u.role::text, ''))
             WHEN 'amodiataire' THEN 1
             WHEN 'hunting-guide' THEN 2
-            WHEN 'agent' THEN 3
+            WHEN 'sous-secteur' THEN 3
             WHEN 'sub-agent' THEN 4
-            WHEN 'admin' THEN 5
-            ELSE 6
+            WHEN 'agent' THEN 5
+            WHEN 'admin' THEN 6
+            ELSE 7
           END,
           u.first_name ASC NULLS LAST
         LIMIT 25
       `)
     );
 
-    const contacts = rows.map((u) => ({
-      id: Number(u.id),
-      name:
-        u.amoName ||
-        `${u.firstName || ''} ${u.lastName || ''}`.trim() ||
-        u.username ||
-        `Utilisateur #${u.id}`,
-      username: u.username,
-      role: u.role,
-      roleLabel: roleToFrenchLabel(u.role, u.grade, u.roleMetier),
-      region: u.region || null,
-      departement: u.departement || null,
-      phone: u.phone || null,
-      photo: u.amoPhoto || null,
-    }));
+    const contacts = rows.map((u) => {
+      const display = resolveContactDisplay(u, viewerIsAmodiataire);
+      return {
+        id: Number(u.id),
+        name: display.name,
+        username: u.username,
+        role: u.role,
+        roleLabel: display.roleLabel,
+        region: display.region,
+        departement: display.departement,
+        phone: u.isSuperAdmin ? null : u.phone || null,
+        photo: u.isSuperAdmin ? null : toAmodiataireFileUrl(u.amoPhoto),
+      };
+    });
 
     res.json(contacts);
   } catch (err) {
@@ -777,94 +1072,151 @@ router.get('/rooms/:roomKey/messages', async (req: Request, res: Response) => {
 });
 
 // POST /api/amodiataires/chat/rooms/:roomKey/messages
-router.post('/rooms/:roomKey/messages', upload.array('files', 5), async (req: Request, res: Response) => {
+router.post(
+  '/rooms/:roomKey/messages',
+  runChatUpload(upload.array('files', 5)),
+  async (req: Request, res: Response) => {
+    try {
+      const user = (req as any).user;
+      const userId = Number(user?.id);
+      if (!userId) return res.status(401).json({ message: 'Non authentifié' });
+
+      const roomKey = decodeURIComponent(String(req.params.roomKey || '').trim());
+      const { rooms, amodiataireRow } = await resolveUserAmodiataireRooms(userId, user.role);
+      const room = rooms.find((r) => r.roomKey === roomKey);
+      if (!room) {
+        return res.status(403).json({ message: 'Accès non autorisé à ce groupe de discussion.' });
+      }
+
+      const content = String(req.body?.content || '').trim();
+      const files = (req.files as Express.Multer.File[] | undefined) || [];
+      const attachments = files.map((f) => ({
+        name: normalizeOriginalFilename(f.originalname || f.filename),
+        filename: f.filename,
+        url: `/api/amodiataires/files/${encodeURIComponent(f.filename)}`,
+        mime: f.mimetype,
+        size: f.size,
+        uploadedAt: new Date().toISOString(),
+      }));
+
+      if (!content && attachments.length === 0) {
+        return res.status(400).json({ message: 'Veuillez écrire un message ou joindre un fichier.' });
+      }
+
+      const senderName =
+        amodiataireRow?.name ||
+        `${user.firstName || ''} ${user.lastName || ''}`.trim() ||
+        user.username ||
+        'Membre';
+
+      const inserted = asRows(
+        await db.execute(sql`
+          INSERT INTO amodiataire_group_messages (
+            room_key, room_type, room_label, sender_id, sender_name, sender_role, content, attachments
+          ) VALUES (
+            ${room.roomKey},
+            ${room.roomType},
+            ${room.title},
+            ${userId},
+            ${senderName},
+            ${String(user.role || 'amodiataire')},
+            ${content},
+            ${JSON.stringify(attachments)}::jsonb
+          )
+          RETURNING
+            id,
+            room_key AS "roomKey",
+            sender_id AS "senderId",
+            sender_name AS "senderName",
+            sender_role AS "senderRole",
+            content,
+            attachments,
+            created_at AS "createdAt"
+        `)
+      );
+
+      await db.execute(sql`
+        INSERT INTO amodiataire_group_reads (room_key, user_id, last_read_at)
+        VALUES (${roomKey}, ${userId}, NOW())
+        ON CONFLICT (room_key, user_id)
+        DO UPDATE SET last_read_at = NOW()
+      `);
+
+      const created = inserted[0];
+      const targetMemberIds = room.memberIds.filter((id) => id !== userId);
+      const notificationService = (req.app as any).notificationService;
+      if (notificationService && targetMemberIds.length > 0) {
+        notificationService
+          .broadcastToUsers(targetMemberIds, {
+            title: `${room.title} — ${senderName}`,
+            body: content || `📎 ${attachments[0]?.name || 'Pièce jointe'}`,
+            data: { type: 'AMODIATAIRE_GROUP_MESSAGE', roomKey: room.roomKey, messageId: created?.id },
+          })
+          .catch(() => {});
+      }
+
+      res.status(201).json({
+        ...created,
+        senderRoleLabel: roleToFrenchLabel(created?.senderRole),
+        attachments: normalizeAttachments(created?.attachments),
+      });
+    } catch (err) {
+      console.error('[POST /api/amodiataires/chat/rooms/:roomKey/messages]', err);
+      res.status(500).json({ message: "Erreur lors de l'envoi du message de groupe" });
+    }
+  }
+);
+
+// DELETE /api/amodiataires/chat/rooms/:roomKey/messages/:messageId
+router.delete('/rooms/:roomKey/messages/:messageId', async (req: Request, res: Response) => {
   try {
     const user = (req as any).user;
     const userId = Number(user?.id);
     if (!userId) return res.status(401).json({ message: 'Non authentifié' });
 
     const roomKey = decodeURIComponent(String(req.params.roomKey || '').trim());
-    const { rooms, amodiataireRow } = await resolveUserAmodiataireRooms(userId, user.role);
+    const messageId = Number(req.params.messageId);
+    if (!Number.isFinite(messageId) || messageId <= 0) {
+      return res.status(400).json({ message: 'Identifiant de message invalide.' });
+    }
+
+    const { rooms } = await resolveUserAmodiataireRooms(userId, user.role);
     const room = rooms.find((r) => r.roomKey === roomKey);
     if (!room) {
       return res.status(403).json({ message: 'Accès non autorisé à ce groupe de discussion.' });
     }
 
-    const content = String(req.body?.content || '').trim();
-    const files = (req.files as Express.Multer.File[] | undefined) || [];
-    const attachments = files.map((f) => ({
-      name: normalizeOriginalFilename(f.originalname || f.filename),
-      filename: f.filename,
-      url: `/uploads/amodiataires/${f.filename}`,
-      mime: f.mimetype,
-      size: f.size,
-      uploadedAt: new Date().toISOString(),
-    }));
-
-    if (!content && attachments.length === 0) {
-      return res.status(400).json({ message: 'Veuillez écrire un message ou joindre un fichier.' });
-    }
-
-    const senderName =
-      amodiataireRow?.name ||
-      `${user.firstName || ''} ${user.lastName || ''}`.trim() ||
-      user.username ||
-      'Membre';
-
-    const inserted = asRows(
+    const existingRows = asRows(
       await db.execute(sql`
-        INSERT INTO amodiataire_group_messages (
-          room_key, room_type, room_label, sender_id, sender_name, sender_role, content, attachments
-        ) VALUES (
-          ${room.roomKey},
-          ${room.roomType},
-          ${room.title},
-          ${userId},
-          ${senderName},
-          ${String(user.role || 'amodiataire')},
-          ${content},
-          ${JSON.stringify(attachments)}::jsonb
-        )
-        RETURNING
-          id,
-          room_key AS "roomKey",
-          sender_id AS "senderId",
-          sender_name AS "senderName",
-          sender_role AS "senderRole",
-          content,
-          attachments,
-          created_at AS "createdAt"
+        SELECT id, sender_id AS "senderId", attachments
+        FROM amodiataire_group_messages
+        WHERE id = ${messageId} AND room_key = ${roomKey}
+        LIMIT 1
       `)
     );
-
-    await db.execute(sql`
-      INSERT INTO amodiataire_group_reads (room_key, user_id, last_read_at)
-      VALUES (${roomKey}, ${userId}, NOW())
-      ON CONFLICT (room_key, user_id)
-      DO UPDATE SET last_read_at = NOW()
-    `);
-
-    const created = inserted[0];
-    const targetMemberIds = room.memberIds.filter((id) => id !== userId);
-    const notificationService = (req.app as any).notificationService;
-    if (notificationService && targetMemberIds.length > 0) {
-      notificationService
-        .broadcastToUsers(targetMemberIds, {
-          title: `${room.title} — ${senderName}`,
-          body: content || `📎 ${attachments[0]?.name || 'Pièce jointe'}`,
-          data: { type: 'AMODIATAIRE_GROUP_MESSAGE', roomKey: room.roomKey, messageId: created?.id },
-        })
-        .catch(() => {});
+    const msg = existingRows[0];
+    if (!msg) {
+      return res.status(404).json({ message: 'Message introuvable.' });
+    }
+    if (Number(msg.senderId) !== userId && !user?.isSuperAdmin) {
+      return res.status(403).json({ message: 'Vous ne pouvez supprimer que vos propres messages.' });
     }
 
-    res.status(201).json({
-      ...created,
-      senderRoleLabel: roleToFrenchLabel(created?.senderRole),
-      attachments: normalizeAttachments(created?.attachments),
-    });
+    await db.execute(sql`
+      DELETE FROM amodiataire_group_messages
+      WHERE id = ${messageId} AND room_key = ${roomKey}
+    `);
+
+    const atts = normalizeAttachments(msg.attachments);
+    for (const att of atts) {
+      unlinkLocalAmodiataireFile(att?.url);
+      if (att?.filename) unlinkLocalAmodiataireFile(`amodiataires/${att.filename}`);
+    }
+
+    res.json({ deleted: true, id: messageId });
   } catch (err) {
-    console.error('[POST /api/amodiataires/chat/rooms/:roomKey/messages]', err);
-    res.status(500).json({ message: "Erreur lors de l'envoi du message de groupe" });
+    console.error('[DELETE /api/amodiataires/chat/rooms/:roomKey/messages/:messageId]', err);
+    res.status(500).json({ message: 'Erreur lors de la suppression du message' });
   }
 });
 
@@ -875,6 +1227,7 @@ router.get('/direct/:peerUserId/messages', async (req: Request, res: Response) =
     const userId = Number(user?.id);
     if (!userId) return res.status(401).json({ message: 'Non authentifié' });
 
+    const viewerIsAmodiataire = String(user.role || '').toLowerCase() === 'amodiataire';
     const peerId = Number(req.params.peerUserId);
     if (!Number.isFinite(peerId) || peerId <= 0 || peerId === userId) {
       return res.status(400).json({ message: 'Destinataire invalide.' });
@@ -885,8 +1238,13 @@ router.get('/direct/:peerUserId/messages', async (req: Request, res: Response) =
         SELECT
           u.id, u.username, u.first_name AS "firstName", u.last_name AS "lastName",
           u.role, u.phone, u.region, u.departement,
+          u.service_location AS "serviceLocation", u.sous_service AS "sousService",
+          (
+            COALESCE(u.is_super_admin, false) = true
+            OR EXISTS (SELECT 1 FROM super_admins sa WHERE sa.user_id = u.id)
+          ) AS "isSuperAdmin",
           a.name AS "amoName", a.photo AS "amoPhoto",
-          ag.grade, rm.label_fr AS "roleMetier"
+          ag.grade, ag.prenom AS "agentPrenom", rm.label_fr AS "roleMetier"
         FROM users u
         LEFT JOIN amodiataires a ON a.user_id = u.id
         LEFT JOIN agents ag ON ag.user_id = u.id
@@ -931,33 +1289,32 @@ router.get('/direct/:peerUserId/messages', async (req: Request, res: Response) =
       `)
     );
 
-    const peerName =
-      peer.amoName ||
-      `${peer.firstName || ''} ${peer.lastName || ''}`.trim() ||
-      peer.username;
+    const peerDisplay = resolveContactDisplay(peer, viewerIsAmodiataire);
 
     res.json({
       peer: {
         id: peerId,
-        name: peerName,
+        name: peerDisplay.name,
         username: peer.username,
         role: peer.role,
-        roleLabel: roleToFrenchLabel(peer.role, peer.grade, peer.roleMetier),
-        region: peer.region || null,
-        departement: peer.departement || null,
-        phone: peer.phone || null,
-        photo: peer.amoPhoto || null,
+        roleLabel: peerDisplay.roleLabel,
+        region: peerDisplay.region,
+        departement: peerDisplay.departement,
+        phone: peer.isSuperAdmin ? null : peer.phone || null,
+        photo: peer.isSuperAdmin ? null : toAmodiataireFileUrl(peer.amoPhoto),
       },
       messages: msgRows.map((m) => {
-        const attachments = m.attachmentPath
+        const rawPath = typeof m.attachmentPath === 'string' ? m.attachmentPath.trim() : '';
+        const attachments = rawPath
           ? [
               {
                 name: normalizeOriginalFilename(m.attachmentName || 'Pièce jointe'),
-                url: m.attachmentPath.startsWith('/uploads/')
-                  ? m.attachmentPath
-                  : m.attachmentPath.startsWith('amodiataires/')
-                    ? `/uploads/${m.attachmentPath}`
-                    : `/api/messages/${m.id}/attachment`,
+                url:
+                  rawPath.startsWith('/uploads/amodiataires/') || rawPath.startsWith('amodiataires/')
+                    ? toAmodiataireFileUrl(rawPath) || `/api/messages/${m.id}/attachment`
+                    : rawPath.startsWith('/api/')
+                      ? rawPath
+                      : `/api/messages/${m.id}/attachment`,
                 mime: m.attachmentMime || undefined,
                 size: m.attachmentSize || undefined,
               },
@@ -980,106 +1337,156 @@ router.get('/direct/:peerUserId/messages', async (req: Request, res: Response) =
 });
 
 // POST /api/amodiataires/chat/direct/:peerUserId/messages
-router.post('/direct/:peerUserId/messages', upload.single('file'), async (req: Request, res: Response) => {
+router.post(
+  '/direct/:peerUserId/messages',
+  runChatUpload(upload.single('file')),
+  async (req: Request, res: Response) => {
+    try {
+      const user = (req as any).user;
+      const userId = Number(user?.id);
+      if (!userId) return res.status(401).json({ message: 'Non authentifié' });
+
+      const peerId = Number(req.params.peerUserId);
+      if (!Number.isFinite(peerId) || peerId <= 0 || peerId === userId) {
+        return res.status(400).json({ message: 'Destinataire invalide.' });
+      }
+
+      const content = String(req.body?.content || '').trim();
+      const file = req.file;
+      if (!content && !file) {
+        return res.status(400).json({ message: 'Veuillez écrire un message ou joindre un fichier.' });
+      }
+
+      const peerExists = asRows(
+        await db.execute(sql`SELECT id FROM users WHERE id = ${peerId} LIMIT 1`)
+      );
+      if (!peerExists[0]) {
+        return res.status(404).json({ message: 'Destinataire introuvable.' });
+      }
+
+      const domRows = asRows(
+        await db.execute(sql`SELECT id FROM domaines WHERE UPPER(nom_domaine) = 'CHASSE' LIMIT 1`)
+      );
+      const chasseDomaineId = domRows[0]?.id ? Number(domRows[0].id) : null;
+
+      const attachmentPath = file ? `amodiataires/${file.filename}` : null;
+      const attachmentName = file ? normalizeOriginalFilename(file.originalname || file.filename) : null;
+      const attachmentMime = file ? file.mimetype : null;
+      const attachmentSize = file ? file.size : null;
+
+      const inserted = asRows(
+        await db.execute(sql`
+          INSERT INTO messages (
+            sender_id, recipient_id, subject, content, type, is_read, domaine_id,
+            attachment_path, attachment_name, attachment_mime, attachment_size, created_at, updated_at
+          ) VALUES (
+            ${userId},
+            ${peerId},
+            NULL,
+            ${content || (attachmentName ? `📎 ${attachmentName}` : 'Pièce jointe')},
+            'standard',
+            FALSE,
+            ${chasseDomaineId},
+            ${attachmentPath},
+            ${attachmentName},
+            ${attachmentMime},
+            ${attachmentSize},
+            NOW(),
+            NOW()
+          )
+          RETURNING
+            id,
+            sender_id AS "senderId",
+            recipient_id AS "recipientId",
+            content,
+            attachment_path AS "attachmentPath",
+            attachment_name AS "attachmentName",
+            attachment_mime AS "attachmentMime",
+            attachment_size AS "attachmentSize",
+            is_read AS "isRead",
+            created_at AS "createdAt"
+        `)
+      );
+
+      const created = inserted[0];
+      const notificationService = (req.app as any).notificationService;
+      if (notificationService) {
+        notificationService
+          .broadcastToUsers([peerId], {
+            title: `Nouveau message de ${user.firstName || user.username || 'Amodiataire'}`,
+            body: content || `📎 ${attachmentName || 'Pièce jointe'}`,
+            data: { type: 'DIRECT_MESSAGE', messageId: created?.id, senderId: userId },
+          })
+          .catch(() => {});
+      }
+
+      res.status(201).json({
+        id: created.id,
+        senderId: Number(created.senderId),
+        content: created.content || '',
+        attachments: attachmentPath
+          ? [
+              {
+                name: attachmentName || 'Pièce jointe',
+                url: toAmodiataireFileUrl(attachmentPath) || `/api/messages/${created.id}/attachment`,
+                mime: attachmentMime || undefined,
+                size: attachmentSize || undefined,
+              },
+            ]
+          : [],
+        isRead: false,
+        createdAt: created.createdAt,
+      });
+    } catch (err) {
+      console.error('[POST /api/amodiataires/chat/direct/:peerUserId/messages]', err);
+      res.status(500).json({ message: "Erreur lors de l'envoi du message" });
+    }
+  }
+);
+
+// DELETE /api/amodiataires/chat/direct/:peerUserId/messages/:messageId
+router.delete('/direct/:peerUserId/messages/:messageId', async (req: Request, res: Response) => {
   try {
     const user = (req as any).user;
     const userId = Number(user?.id);
     if (!userId) return res.status(401).json({ message: 'Non authentifié' });
 
     const peerId = Number(req.params.peerUserId);
-    if (!Number.isFinite(peerId) || peerId <= 0 || peerId === userId) {
-      return res.status(400).json({ message: 'Destinataire invalide.' });
+    const messageId = Number(req.params.messageId);
+    if (!Number.isFinite(peerId) || peerId <= 0 || !Number.isFinite(messageId) || messageId <= 0) {
+      return res.status(400).json({ message: 'Paramètres invalides.' });
     }
 
-    const content = String(req.body?.content || '').trim();
-    const file = req.file;
-    if (!content && !file) {
-      return res.status(400).json({ message: 'Veuillez écrire un message ou joindre un fichier.' });
-    }
-
-    const peerExists = asRows(
-      await db.execute(sql`SELECT id FROM users WHERE id = ${peerId} LIMIT 1`)
-    );
-    if (!peerExists[0]) {
-      return res.status(404).json({ message: 'Destinataire introuvable.' });
-    }
-
-    const domRows = asRows(
-      await db.execute(sql`SELECT id FROM domaines WHERE UPPER(nom_domaine) = 'CHASSE' LIMIT 1`)
-    );
-    const chasseDomaineId = domRows[0]?.id ? Number(domRows[0].id) : null;
-
-    const attachmentPath = file ? `amodiataires/${file.filename}` : null;
-    const attachmentName = file ? normalizeOriginalFilename(file.originalname || file.filename) : null;
-    const attachmentMime = file ? file.mimetype : null;
-    const attachmentSize = file ? file.size : null;
-
-    const inserted = asRows(
+    const existingRows = asRows(
       await db.execute(sql`
-        INSERT INTO messages (
-          sender_id, recipient_id, subject, content, type, is_read, domaine_id,
-          attachment_path, attachment_name, attachment_mime, attachment_size, created_at, updated_at
-        ) VALUES (
-          ${userId},
-          ${peerId},
-          NULL,
-          ${content || (attachmentName ? `📎 ${attachmentName}` : 'Pièce jointe')},
-          'standard',
-          FALSE,
-          ${chasseDomaineId},
-          ${attachmentPath},
-          ${attachmentName},
-          ${attachmentMime},
-          ${attachmentSize},
-          NOW(),
-          NOW()
-        )
-        RETURNING
-          id,
-          sender_id AS "senderId",
-          recipient_id AS "recipientId",
-          content,
-          attachment_path AS "attachmentPath",
-          attachment_name AS "attachmentName",
-          attachment_mime AS "attachmentMime",
-          attachment_size AS "attachmentSize",
-          is_read AS "isRead",
-          created_at AS "createdAt"
+        SELECT id, sender_id AS "senderId", attachment_path AS "attachmentPath"
+        FROM messages
+        WHERE id = ${messageId}
+          AND sender_id = ${userId}
+          AND recipient_id = ${peerId}
+          AND deleted_at_sender IS NULL
+        LIMIT 1
       `)
     );
-
-    const created = inserted[0];
-    const notificationService = (req.app as any).notificationService;
-    if (notificationService) {
-      notificationService
-        .broadcastToUsers([peerId], {
-          title: `Nouveau message de ${user.firstName || user.username || 'Amodiataire'}`,
-          body: content || `📎 ${attachmentName || 'Pièce jointe'}`,
-          data: { type: 'DIRECT_MESSAGE', messageId: created?.id, senderId: userId },
-        })
-        .catch(() => {});
+    const msg = existingRows[0];
+    if (!msg) {
+      return res.status(404).json({ message: 'Message introuvable ou déjà supprimé.' });
     }
 
-    res.status(201).json({
-      id: created.id,
-      senderId: Number(created.senderId),
-      content: created.content || '',
-      attachments: attachmentPath
-        ? [
-            {
-              name: attachmentName || 'Pièce jointe',
-              url: `/uploads/${attachmentPath}`,
-              mime: attachmentMime || undefined,
-              size: attachmentSize || undefined,
-            },
-          ]
-        : [],
-      isRead: false,
-      createdAt: created.createdAt,
-    });
+    await db.execute(sql`
+      UPDATE messages
+      SET deleted_at = NOW(), deleted_at_sender = NOW(), updated_at = NOW()
+      WHERE id = ${messageId} AND sender_id = ${userId}
+    `);
+
+    if (msg.attachmentPath) {
+      unlinkLocalAmodiataireFile(msg.attachmentPath);
+    }
+
+    res.json({ deleted: true, id: messageId });
   } catch (err) {
-    console.error('[POST /api/amodiataires/chat/direct/:peerUserId/messages]', err);
-    res.status(500).json({ message: "Erreur lors de l'envoi du message" });
+    console.error('[DELETE /api/amodiataires/chat/direct/:peerUserId/messages/:messageId]', err);
+    res.status(500).json({ message: 'Erreur lors de la suppression du message' });
   }
 });
 

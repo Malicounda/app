@@ -130,11 +130,23 @@ async function createAndActivateChasseAmodiataireAccount(params: {
   return linkedUserId;
 }
 
+function toAmodiataireFileUrl(raw: unknown): string | null {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s) return null;
+  if (s.startsWith('/uploads/amodiataires/')) {
+    return `/api/amodiataires/files/${encodeURIComponent(path.basename(s))}`;
+  }
+  if (s.startsWith('amodiataires/')) {
+    return `/api/amodiataires/files/${encodeURIComponent(path.basename(s))}`;
+  }
+  return s;
+}
+
 function mapUploadedFiles(files: Express.Multer.File[] | undefined) {
   return (files || []).map((f) => ({
     name: normalizeOriginalFilename(f.originalname || f.filename),
     filename: f.filename,
-    url: `/uploads/amodiataires/${f.filename}`,
+    url: `/api/amodiataires/files/${encodeURIComponent(f.filename)}`,
     mime: f.mimetype,
     size: f.size,
     uploadedAt: new Date().toISOString(),
@@ -143,8 +155,15 @@ function mapUploadedFiles(files: Express.Multer.File[] | undefined) {
 
 function normalizeAttachmentList(arr: any[]): any[] {
   return arr.map((item) => {
-    if (item && typeof item === 'object' && typeof item.name === 'string') {
-      return { ...item, name: normalizeOriginalFilename(item.name) };
+    if (item && typeof item === 'object') {
+      const next: any = { ...item };
+      if (typeof next.name === 'string') {
+        next.name = normalizeOriginalFilename(next.name);
+      }
+      if (typeof next.url === 'string') {
+        next.url = toAmodiataireFileUrl(next.url) || next.url;
+      }
+      return next;
     }
     return item;
   });
@@ -300,6 +319,38 @@ router.use(isAuthenticated, async (_req, res, next) => {
 // Sous-routeur dédié à la messagerie WhatsApp Web (groupes zone/région + contacts officiels + recherche)
 router.use('/chat', amodiataireChatRoutes);
 
+// GET /api/amodiataires/files/:filename — service sécurisé des photos et pièces jointes (passe par /api/* sous Nginx)
+router.get('/files/:filename', (req: Request, res: Response) => {
+  try {
+    const rawName = decodeURIComponent(String(req.params.filename || '')).trim();
+    const safeName = path.basename(rawName);
+    if (!safeName || safeName !== rawName || safeName.includes('..') || safeName.includes('/') || safeName.includes('\\')) {
+      return res.status(400).json({ message: 'Nom de fichier invalide' });
+    }
+    const fullPath = path.join(amodiatairesUploadsDir, safeName);
+    if (!fs.existsSync(fullPath)) {
+      return res.status(404).json({ message: 'Fichier introuvable' });
+    }
+    const ext = path.extname(safeName).toLowerCase();
+    const mimeByExt: Record<string, string> = {
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.png': 'image/png',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+      '.svg': 'image/svg+xml',
+      '.pdf': 'application/pdf',
+    };
+    res.setHeader('Content-Type', mimeByExt[ext] || 'application/octet-stream');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.sendFile(fullPath);
+  } catch (err) {
+    console.error('[GET /api/amodiataires/files/:filename]', err);
+    return res.status(500).json({ message: 'Erreur lecture du fichier' });
+  }
+});
+
 // GET /api/amodiataires/locations — régions et départements depuis la base
 router.get('/locations', async (_req: Request, res: Response) => {
   try {
@@ -439,7 +490,7 @@ router.get('/me', async (req: Request, res: Response) => {
     if (!rows[0]) {
       return res.status(404).json({ message: 'Aucune fiche amodiataire associée à ce compte.' });
     }
-    res.json(rows[0]);
+    res.json({ ...rows[0], photo: toAmodiataireFileUrl(rows[0].photo) });
   } catch (err) {
     console.error('[GET /amodiataires/me]', err);
     res.status(500).json({ message: 'Erreur récupération profil amodiataire' });
@@ -1124,6 +1175,7 @@ router.get('/', async (req: Request, res: Response) => {
 
       return {
         ...amo,
+        photo: toAmodiataireFileUrl(amo.photo),
         zones: myZones,
         totalSuperficieHa: Math.round(totalSuperficieHa * 100) / 100,
         guidesCount: Math.max(guidesLinked, guidesDecl),
@@ -1543,10 +1595,11 @@ router.get('/:id/dashboard', async (req: Request, res: Response) => {
         phone: amo.phone,
         email: amo.email,
         idNumber: amo.id_number,
-        photo:
+        photo: toAmodiataireFileUrl(
           (typeof amo.photo === 'string' && amo.photo.trim() ? amo.photo.trim() : null) ||
           myZones.find((z) => typeof z.responsiblePhoto === 'string' && z.responsiblePhoto.trim())?.responsiblePhoto?.trim() ||
-          null,
+          null
+        ),
         region: amo.region,
         departement: amo.departement,
         commune: amo.commune,

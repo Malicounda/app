@@ -167,7 +167,7 @@ function buildAmodiataireAlertMatchCondition(
 
     return sql`(
         (
-            LOWER(COALESCE(u.role, '')) IN ('hunter', 'hunting-guide')
+            LOWER(COALESCE(u.role::text, '')) IN ('hunter', 'hunting-guide')
             AND (${senderMatch} OR ${spatialMatch})
         )
         OR n.user_id = ${amodiataireUserId}
