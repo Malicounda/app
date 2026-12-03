@@ -571,17 +571,6 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
             </Link>
 
             <Link
-              href="/amodiataires"
-              onClick={handleLinkClick}
-              className={location.startsWith('/amodiataire') ? activeLinkStyle : linkStyle}
-            >
-              <span className={iconWrapCls}>
-                <UserProfileIcon className={cn('text-purple-400', iconSize)} />
-              </span>
-              <span className={labelCls}>Amodiataires</span>
-            </Link>
-
-            <Link
               href="/changeprofil"
               onClick={handleLinkClick}
               className={location === '/changeprofil' ? activeLinkStyle : linkStyle}
