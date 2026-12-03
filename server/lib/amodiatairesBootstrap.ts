@@ -187,6 +187,35 @@ export async function ensureAmodiatairesSchema(): Promise<void> {
         CREATE INDEX IF NOT EXISTS idx_amo_socio_amo_id ON amodiataire_socio_investments (amodiataire_id);
       `);
 
+      // Messagerie de groupe style WhatsApp (Zone amodiée + Guides, et Amodiataires de la Région)
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS amodiataire_group_messages (
+          id SERIAL PRIMARY KEY,
+          room_key TEXT NOT NULL,
+          room_type VARCHAR(24) NOT NULL,
+          room_label TEXT NOT NULL,
+          sender_id INTEGER NOT NULL,
+          sender_name TEXT NOT NULL,
+          sender_role TEXT NOT NULL,
+          content TEXT NOT NULL,
+          attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        );
+      `);
+      await db.execute(sql`
+        CREATE INDEX IF NOT EXISTS idx_amo_grp_msg_room_created
+        ON amodiataire_group_messages (room_key, created_at DESC);
+      `);
+
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS amodiataire_group_reads (
+          room_key TEXT NOT NULL,
+          user_id INTEGER NOT NULL,
+          last_read_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (room_key, user_id)
+        );
+      `);
+
       // Synchronisation initiale idempotente : relier les zones amodiées existantes
       // qui ont un responsible_name mais pas encore d'amodiataire_id.
       const unlinkedZones = await db.execute(sql`

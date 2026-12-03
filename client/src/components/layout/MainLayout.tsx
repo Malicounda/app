@@ -15,6 +15,7 @@ import { Bell, MessageSquare, Map, User, LogOut, Home, CreditCard, FolderOpen, U
 import Header from "./Header";
 import Sidebar from "./Sidebar";
 import Navbar from "./Navbar";
+import AmodiataireNavBar from "./AmodiataireNavBar";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 
 interface MainLayoutProps {
@@ -61,15 +62,15 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
 
   const isSuperAdmin = (user as any)?.isSuperAdmin === true;
   const isChasseApkRuntime = typeof navigator !== 'undefined' && navigator.userAgent.includes('ChasseAPK');
-  const isAmodiataireApk = user?.role === 'amodiataire' && isChasseApkRuntime;
-  const isHunterOrGuide = user?.role === 'hunter' || user?.role === 'hunting-guide' || isAmodiataireApk;
+  const isHunterOrGuide = user?.role === 'hunter' || user?.role === 'hunting-guide';
   const isPilotagePage = location === '/pilotage' || location.endsWith('/pilotage');
   const isAlerteAgent = (typeof window !== 'undefined' && (localStorage.getItem('domain') || '').toUpperCase() === 'ALERTE') ||
     ((() => { const d = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase(); return d !== 'CHASSE' && d !== 'REBOISEMENT'; })() &&
       ((user as any)?.isDefaultRole || (user as any)?.isSupervisorRole));
   const chromeless = (isAlerteAgent || isHunterOrGuide) && !isSuperAdmin && !isPilotagePage;
   const hidePilotageChrome = isPilotagePage && !isSuperAdmin;
-  const hideSidebarAndNav = chromeless || hidePilotageChrome;
+  const hideAmodiataireChrome = user?.role === 'amodiataire' && !isSuperAdmin;
+  const hideSidebarAndNav = chromeless || hidePilotageChrome || hideAmodiataireChrome;
 
   const normalizedRole = (user?.role || '')
     .toLowerCase()
@@ -99,6 +100,12 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
       if (location !== loginTarget) {
         setLocation(loginTarget, { replace: true });
       }
+      return;
+    }
+
+    // L'APK Chasse est strictement réservé aux chasseurs et guides de chasse (pas aux amodiataires)
+    if (isChasseApkRuntime && user?.role === 'amodiataire') {
+      logout();
       return;
     }
 
@@ -254,8 +261,8 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
 
   return (
     <div className="w-full overflow-hidden flex flex-col" style={{ height: '100dvh' }}>
-      {/* Header */}
-      {!hideMinistryHeader && !chromeless && (
+      {/* Header (masqué pour l'amodiataire qui dispose de son propre entête unifié) */}
+      {!hideMinistryHeader && !chromeless && !hideAmodiataireChrome && (
         <Header hideMenuToggle={hideSidebarAndNav} isPilotage={isPilotagePage} />
       )}
 
@@ -292,7 +299,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
       )}
 
       {/* Spacer to compensate for fixed header with page title */}
-      {!hideMinistryHeader && !chromeless && (
+      {!hideMinistryHeader && !chromeless && !hideAmodiataireChrome && (
         <div style={{ height: 'var(--fixed-top)' }} className="shrink-0 flex items-center justify-center">
           {location === "/sector" && (
             <h2 className="text-responsive-2xl font-bold tracking-tight mt-3 text-green-800">Tableau de bord Agent Secteur</h2>
@@ -321,7 +328,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
       <div
         className={hideSidebarAndNav ? "flex flex-1 min-h-0 overflow-hidden" : "flex flex-1 min-h-0 overflow-hidden md:grid md:grid-cols-[auto,1fr]"}
         style={{ 
-          ...(!chromeless ? { height: 'calc(100dvh - var(--fixed-top, 56px))' } : {}),
+          ...(!chromeless && !hideAmodiataireChrome ? { height: 'calc(100dvh - var(--fixed-top, 56px))' } : { height: '100dvh' }),
           paddingTop: chromeless && (location !== '/sms' || isHunterOrGuide) ? 'calc(52px + env(safe-area-inset-top, 0px))' : undefined
         }}
       >
@@ -425,7 +432,10 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
 
         {/* Colonne droite (desktop): sticky nav + main */}
         <div className="min-w-0 min-h-0 w-full flex-1 flex flex-col overflow-hidden">
-          {/* Desktop Navigation Bar (masquée pour Alerte, SuperAdmin, Pilotage KPI et la Carte) */}
+          {/* Barre fine unifiée dédiée à l'espace Amodiataire (Desktop haut + Mobile bas) */}
+          {hideAmodiataireChrome && <AmodiataireNavBar smsChatOpen={smsChatOpen} />}
+
+          {/* Desktop Navigation Bar (masquée pour Alerte, SuperAdmin, Pilotage KPI, Amodiataire et la Carte) */}
           {!hideSidebarAndNav && !isSuperAdmin && !location?.startsWith('/map') && <Navbar />}
 
           {/* Main Section - responsive */}
@@ -433,15 +443,18 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
             ref={mainScrollRef}
             className={[
               "main-content flex-1 min-h-0 overflow-x-hidden transition-colors duration-200",
-              isChromelessViewportLocked
+              isChromelessViewportLocked || hideAmodiataireChrome
                 ? "overflow-hidden flex flex-col"
                 : "overflow-y-auto",
+              hideAmodiataireChrome && !smsChatOpen
+                ? "pb-14 sm:pb-0"
+                : "",
               location && location.startsWith('/map')
                 ? "bg-transparent"
                 : chromeless ? "bg-[#f8fafc]" : isSuperAdmin ? "bg-[#0b1326]" : "bg-[#e9edf3]",
             ].join(' ')}
             style={{
-              scrollbarGutter: isChromelessViewportLocked ? undefined : 'stable',
+              scrollbarGutter: (isChromelessViewportLocked || hideAmodiataireChrome) ? undefined : 'stable',
               WebkitOverflowScrolling: 'touch',
               overscrollBehaviorY: 'contain',
               touchAction: 'pan-x pan-y',
@@ -449,9 +462,15 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
           >
             {/* Contenu principal */}
             {location && location.startsWith('/map') ? (
-              <div className="container-responsive">
+              <div className={hideAmodiataireChrome ? "w-full h-full flex-1 min-h-0 relative overflow-hidden" : "container-responsive"}>
                 <Suspense fallback={<PageLoader />}>
                   {showRestrictedAccess ? restrictedContent : children}
+                </Suspense>
+              </div>
+            ) : hideAmodiataireChrome && location === '/sms' ? (
+              <div className="w-full h-full flex-1 min-h-0 relative overflow-hidden">
+                <Suspense fallback={<PageLoader />}>
+                  {children}
                 </Suspense>
               </div>
             ) : chromeless ? (
@@ -473,6 +492,12 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
               >
                 <Suspense fallback={<PageLoader />}>
                   {showRestrictedAccess ? restrictedContent : children}
+                </Suspense>
+              </div>
+            ) : hideAmodiataireChrome ? (
+              <div className="w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden px-3 sm:px-5 lg:px-6 py-3">
+                <Suspense fallback={<PageLoader />}>
+                  {children}
                 </Suspense>
               </div>
             ) : (
@@ -576,52 +601,6 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                   if (isProfileComplete) setLocation('/profile');
                 }} 
                 className={`flex flex-col items-center justify-center w-full h-full ${!isProfileComplete ? 'opacity-50 cursor-not-allowed text-slate-400' : location === '/profile' ? 'text-green-600' : 'text-slate-400'}`}
-              >
-                <User className="w-5 h-5 mb-1" />
-                <span className="text-[10px] font-bold">Profil</span>
-              </button>
-            </>
-          ) : user?.role === 'amodiataire' ? (
-            <>
-              {/* Amodiataire APK: Accueil | Alertes | Messagerie | Profil */}
-              <button
-                onClick={() => setLocation('/amodiataire')}
-                className={`flex flex-col items-center justify-center w-full h-full ${location.startsWith('/amodiataire') ? 'text-green-600' : 'text-slate-400'}`}
-              >
-                <Home className="w-5 h-5 mb-1" />
-                <span className="text-[10px] font-bold">Accueil</span>
-              </button>
-              <button
-                onClick={() => setLocation('/alerts')}
-                className={`flex flex-col items-center justify-center w-full h-full ${location === '/alerts' ? 'text-green-600' : 'text-slate-400'}`}
-              >
-                <div className="relative">
-                  <Bell className="w-5 h-5 mb-1" />
-                  {unread > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
-                      {unread > 99 ? '99+' : unread}
-                    </span>
-                  )}
-                </div>
-                <span className="text-[10px] font-bold">Alertes</span>
-              </button>
-              <button
-                onClick={() => setLocation('/sms')}
-                className={`flex flex-col items-center justify-center w-full h-full relative ${location === '/sms' ? 'text-green-600' : 'text-slate-400'}`}
-              >
-                <div className="relative">
-                  <MessageSquare className="w-5 h-5 mb-1" />
-                  {unreadMsg > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
-                      {unreadMsg > 99 ? '99+' : unreadMsg}
-                    </span>
-                  )}
-                </div>
-                <span className="text-[10px] font-bold">Messagerie</span>
-              </button>
-              <button
-                onClick={() => setLocation('/profile')}
-                className={`flex flex-col items-center justify-center w-full h-full ${location === '/profile' ? 'text-green-600' : 'text-slate-400'}`}
               >
                 <User className="w-5 h-5 mb-1" />
                 <span className="text-[10px] font-bold">Profil</span>

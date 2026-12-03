@@ -173,7 +173,7 @@ export default function PublicSiteLayout({ children, heroLeft, onLoginClick }: P
     if (onLoginClick) {
       onLoginClick();
     } else {
-      setLocation("/?showModules=1");
+      setLocation("/");
     }
   };
 

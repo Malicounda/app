@@ -135,6 +135,8 @@ export interface CleanupExecutionResult {
 let snapshotsTableEnsured = false;
 let ensureSnapshotsPromise: Promise<void> | null = null;
 let sessionPolicyLoaded = false;
+let sessionPolicyLoadedAt = 0;
+const SESSION_POLICY_CACHE_TTL_MS = 10_000; // Relecture DB max toutes les 10s (propagation multi-processus sans redémarrage)
 let loadSessionPolicyPromise: Promise<void> | null = null;
 
 function extractRows(result: unknown): Record<string, any>[] {
@@ -312,6 +314,7 @@ export function resetSessionHealthCacheForTests(): void {
   snapshotsTableEnsured = false;
   ensureSnapshotsPromise = null;
   sessionPolicyLoaded = false;
+  sessionPolicyLoadedAt = 0;
   loadSessionPolicyPromise = null;
   resetRuntimeSessionPolicyForTests();
 }
@@ -321,7 +324,8 @@ export async function loadPersistedSessionPolicy(force = false): Promise<{
   pruneIntervalMs: number;
   inactivityLockMs: number;
 }> {
-  if (sessionPolicyLoaded && !force) {
+  const isFresh = sessionPolicyLoaded && Date.now() - sessionPolicyLoadedAt < SESSION_POLICY_CACHE_TTL_MS;
+  if (isFresh && !force) {
     return {
       maxAgeMs: getSessionMaxAgeMs(),
       pruneIntervalMs: getSessionPruneIntervalMs(),
@@ -370,6 +374,7 @@ export async function loadPersistedSessionPolicy(force = false): Promise<{
         });
       }
       sessionPolicyLoaded = true;
+      sessionPolicyLoadedAt = Date.now();
     } catch {
       // Table system_settings peut être absente en tests unitaires ou au tout premier boot
     } finally {
@@ -488,6 +493,7 @@ export async function savePersistedSessionPolicy(input: SessionPolicyUpdateInput
   }
 
   sessionPolicyLoaded = true;
+  sessionPolicyLoadedAt = Date.now();
   return setRuntimeSessionPolicy({
     maxAgeMs: nextMaxAgeMs,
     pruneIntervalMs: nextPruneMs,

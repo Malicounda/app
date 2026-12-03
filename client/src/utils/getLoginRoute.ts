@@ -141,7 +141,7 @@ export function getLoginRouteFromList(
     }
   }
 
-  return "/?showModules=1";
+  return "/";
 }
 
 /**

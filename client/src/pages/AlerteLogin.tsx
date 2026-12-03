@@ -1,7 +1,7 @@
 import { resolveDomainLoginTarget, usePortalDomains } from "@/hooks/usePortalDomains";
 import { useDomainVisual } from "@/lib/domainIcons";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ArrowLeft, User, Bell, Info, Lock, Eye, EyeOff } from "lucide-react";
+import { User, Bell, Info, Lock, Eye, EyeOff, Mail } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useLocation } from "wouter";
@@ -43,7 +43,6 @@ const isApkMode = (): boolean => {
 export default function AlerteLogin() {
   const { login, isLoading, isAuthenticated, user } = useAuth();
   const {
-    canShowBackToModules,
     singleVisibleDomain,
     visibleDomaines,
     isLoading: isDomainsLoading,
@@ -191,19 +190,6 @@ export default function AlerteLogin() {
 
       <div className="w-full max-w-md bg-white/70 backdrop-blur rounded-2xl shadow-xl p-6">
 
-        {!isApk && (
-          <button
-            type="button"
-            onClick={() => setLocation("/")}
-            aria-label="Accueil"
-            title="Retour à l'accueil"
-            className="mb-3 inline-flex items-center justify-center rounded-xl border border-amber-700/30 bg-white/85 hover:bg-white p-2 text-amber-700 shadow-sm transition-colors"
-            style={loginTheme.primary ? { color: loginTheme.primary, borderColor: `${loginTheme.primary}40` } : {}}
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </button>
-        )}
-
         <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-amber-100 flex items-center justify-center">
           {logoUrl && !isApk ? (
             <img src={logoUrl} className="w-10 h-10" />
@@ -282,13 +268,22 @@ export default function AlerteLogin() {
         </Form>
       </div>
 
-      {/* Info button */}
-      <button
-        onClick={() => setShowLicense(true)}
-        className="absolute bottom-6 right-6 w-11 h-11 bg-white rounded-full shadow flex items-center justify-center"
-      >
-        <Info className="w-5 h-5" />
-      </button>
+      {/* Contact & Info en bas à droite */}
+      <div className="fixed bottom-4 right-4 z-[110] flex items-center gap-2.5">
+        <a
+          href="mailto:contact@syscodi.org"
+          className="inline-flex items-center gap-2 rounded-xl bg-slate-900/90 hover:bg-slate-900 text-white hover:text-emerald-300 border border-white/15 px-3.5 py-2 text-sm font-bold shadow-lg backdrop-blur-md transition-colors"
+        >
+          <Mail className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>contact@syscodi.org</span>
+        </a>
+        <button
+          onClick={() => setShowLicense(true)}
+          className="w-10 h-10 bg-white rounded-full shadow flex items-center justify-center"
+        >
+          <Info className="w-5 h-5" />
+        </button>
+      </div>
 
       <LicenseDialog
         isOpen={showLicense}

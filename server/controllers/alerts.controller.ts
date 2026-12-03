@@ -82,12 +82,121 @@ async function resolveRegionDeptFromCoords(lat: number, lon: number): Promise<{ 
   }
 }
 
+// Helper: résoudre le périmètre d'alertes d'un amodiataire (ses zones amodiées + ses guides & chasseurs associés)
+async function resolveAmodiataireAlertScope(amodiataireUserId: number): Promise<{
+    amoId: number | null;
+    linkedSenderUserIds: number[];
+}> {
+    const asArr = (res: any): any[] => (Array.isArray(res) ? res : res?.rows || []);
+    try {
+        const amoRows = asArr(
+            await db.execute(sql`
+                SELECT id FROM amodiataires WHERE user_id = ${amodiataireUserId} LIMIT 1
+            `)
+        );
+        const amoId = amoRows[0]?.id ? Number(amoRows[0].id) : null;
+        if (!amoId) return { amoId: null, linkedSenderUserIds: [] };
+
+        const senderIds = new Set<number>();
+
+        // 1) Guides rattachés aux zones amodiées de cet amodiataire
+        const guideRows = asArr(
+            await db.execute(sql`
+                SELECT DISTINCT hg.id AS "guideId", hg.user_id AS "userId"
+                FROM hunting_guides hg
+                LEFT JOIN zone_guides zg ON zg.guide_id = hg.id
+                JOIN zones z ON z.id = COALESCE(hg.zone_id, zg.zone_id)
+                WHERE z.amodiataire_id = ${amoId}
+            `)
+        );
+        const guideIds: number[] = [];
+        for (const g of guideRows) {
+            if (g.guideId != null) guideIds.push(Number(g.guideId));
+            if (g.userId != null) senderIds.add(Number(g.userId));
+        }
+
+        // 2) Chasseurs associés à ces guides
+        if (guideIds.length > 0) {
+            const guideIdsSql = sql.join(guideIds.map((id) => sql`${id}`), sql`, `);
+            const hunterRows = asArr(
+                await db.execute(sql`
+                    SELECT DISTINCT h.user_id AS "userId"
+                    FROM guide_hunter_associations gha
+                    JOIN hunters h ON h.id = gha.hunter_id
+                    WHERE gha.guide_id IN (${guideIdsSql})
+                      AND h.user_id IS NOT NULL
+                `)
+            );
+            for (const h of hunterRows) {
+                if (h.userId != null) senderIds.add(Number(h.userId));
+            }
+        }
+
+        return { amoId, linkedSenderUserIds: Array.from(senderIds).filter((id) => Number.isFinite(id) && id > 0) };
+    } catch (err) {
+        console.warn('[Alerts Controller] resolveAmodiataireAlertScope error:', err);
+        return { amoId: null, linkedSenderUserIds: [] };
+    }
+}
+
+// Helper: construire la condition SQL des alertes visibles pour un amodiataire (guides & chasseurs de sa zone)
+function buildAmodiataireAlertMatchCondition(
+    amodiataireUserId: number,
+    amoId: number | null,
+    linkedSenderUserIds: number[]
+) {
+    const senderMatch = linkedSenderUserIds.length > 0
+        ? sql`a.sender_id IN (${sql.join(linkedSenderUserIds.map((id) => sql`${id}`), sql`, `)})`
+        : sql`FALSE`;
+
+    const spatialMatch = amoId != null
+        ? sql`(
+            a.lat IS NOT NULL
+            AND a.lon IS NOT NULL
+            AND EXISTS (
+                SELECT 1 FROM zones z
+                WHERE z.amodiataire_id = ${amoId}
+                  AND z.geometry IS NOT NULL
+                  AND ST_Intersects(
+                      ST_Transform(ST_Force2D(z.geometry), 4326),
+                      ST_SetSRID(ST_MakePoint(a.lon, a.lat), 4326)
+                  )
+            )
+        )`
+        : sql`FALSE`;
+
+    return sql`(
+        (
+            LOWER(COALESCE(u.role, '')) IN ('hunter', 'hunting-guide')
+            AND (${senderMatch} OR ${spatialMatch})
+        )
+        OR n.user_id = ${amodiataireUserId}
+    )`;
+}
+
 // Compte des notifications non lues pour l'utilisateur authentifié
 export const getUnreadAlertsCount = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const authenticatedUser = req.user as unknown as AuthenticatedUser;
         if (!authenticatedUser || !authenticatedUser.id) {
             return res.status(403).json({ message: "Utilisateur non authentifié." });
+        }
+
+        if (String(authenticatedUser.role || '').toLowerCase() === 'amodiataire') {
+            const { amoId, linkedSenderUserIds } = await resolveAmodiataireAlertScope(authenticatedUser.id);
+            const matchCond = buildAmodiataireAlertMatchCondition(authenticatedUser.id, amoId, linkedSenderUserIds);
+            const rows: any = await db.execute(sql`
+                SELECT COUNT(DISTINCT a.id)::int AS count
+                FROM alerts a
+                LEFT JOIN users u ON u.id = a.sender_id
+                LEFT JOIN notifications n ON n.alert_id = a.id AND n.user_id = ${authenticatedUser.id}
+                WHERE ${matchCond}
+                  AND a.sender_id <> ${authenticatedUser.id}
+                  AND COALESCE(n.is_read, false) = false
+            `);
+            const list = Array.isArray(rows) ? rows : rows?.rows || [];
+            const count = Number(list[0]?.count || 0);
+            return res.status(200).json({ count });
         }
 
         // Utiliser Drizzle (db) pour compter, afin d'éviter des erreurs Prisma en dev si DATABASE_URL n'est pas alignée
@@ -1073,9 +1182,63 @@ export const createAlert = async (req: Request, res: Response, next: NextFunctio
             .from(users as any)
             .where(eq(users.role as any, 'admin'));
 
+        // 4) Amodiataires concernés si l'alerte émane d'un guide ou chasseur rattaché ou situé dans leur zone amodiée
+        let amodiataireRecipients: { id: number }[] = [];
+        const senderRoleLower = String(authenticatedUser.role || '').toLowerCase();
+        if (senderRoleLower === 'hunter' || senderRoleLower === 'hunting-guide') {
+            try {
+                const spatialCond =
+                    lat != null && lon != null && Number.isFinite(lat) && Number.isFinite(lon)
+                        ? sql`EXISTS (
+                            SELECT 1 FROM zones z
+                            WHERE z.amodiataire_id = a.id
+                              AND z.geometry IS NOT NULL
+                              AND ST_Intersects(
+                                  ST_Transform(ST_Force2D(z.geometry), 4326),
+                                  ST_SetSRID(ST_MakePoint(${lon}, ${lat}), 4326)
+                              )
+                        )`
+                        : sql`FALSE`;
+
+                const amoRecipientRows: any = await db.execute(sql`
+                    SELECT DISTINCT a.user_id AS id
+                    FROM amodiataires a
+                    WHERE a.user_id IS NOT NULL
+                      AND COALESCE(a.is_active, true) = true
+                      AND (
+                        ${spatialCond}
+                        OR EXISTS (
+                            SELECT 1
+                            FROM hunting_guides hg
+                            LEFT JOIN zone_guides zg ON zg.guide_id = hg.id
+                            JOIN zones z ON z.id = COALESCE(hg.zone_id, zg.zone_id)
+                            WHERE z.amodiataire_id = a.id
+                              AND hg.user_id = ${authenticatedUser.id}
+                        )
+                        OR EXISTS (
+                            SELECT 1
+                            FROM hunters h
+                            JOIN guide_hunter_associations gha ON gha.hunter_id = h.id
+                            JOIN hunting_guides hg ON hg.id = gha.guide_id
+                            LEFT JOIN zone_guides zg ON zg.guide_id = hg.id
+                            JOIN zones z ON z.id = COALESCE(hg.zone_id, zg.zone_id)
+                            WHERE z.amodiataire_id = a.id
+                              AND h.user_id = ${authenticatedUser.id}
+                        )
+                      )
+                `);
+                const list = Array.isArray(amoRecipientRows) ? amoRecipientRows : amoRecipientRows?.rows || [];
+                amodiataireRecipients = list
+                    .map((r: any) => ({ id: Number(r.id) }))
+                    .filter((r: { id: number }) => Number.isFinite(r.id) && r.id > 0);
+            } catch (amoRecipErr) {
+                console.warn('[Alerts Controller] Calcul destinataires amodiataires échoué:', amoRecipErr);
+            }
+        }
+
         // Fusionner, dedupliquer, et exclure l'emetteur
         const recipientMap = new Map<number, true>();
-        for (const r of [...regionalAgents, ...sectorAgents, ...supervisorUsers, ...defaultRoleUsers, ...admins]) {
+        for (const r of [...regionalAgents, ...sectorAgents, ...supervisorUsers, ...defaultRoleUsers, ...admins, ...amodiataireRecipients]) {
             if (r.id !== authenticatedUser.id) recipientMap.set(r.id, true);
         }
         const recipients = Array.from(recipientMap.keys()).map(id => ({ id }));
@@ -1329,22 +1492,58 @@ export const getReceivedAlerts = async (req: Request, res: Response, next: NextF
             : sql``;
 
         // Utiliser SQL brut pour les jointures complexes (pagination optionnelle)
-        const rawNotificationsFromDb: any[] = await db.execute(sql`
-            SELECT
-                n.id, n.user_id, n.alert_id, n.message, n.type, n.status, n.is_read, n.created_at,
-                a.id as alert_id_full, a.title, a.message as alert_message, a.nature, a.region, a.zone,
-                a.lat, a.lon, a.departement, a.commune, a.arrondissement, a.localite, a.sender_id, a.created_at as alert_created_at, a.updated_at as alert_updated_at, a.audio_path, a.image_path,
-                u.id as sender_id_full, u.username, u.first_name, u.last_name, u.phone as sender_phone, u.role, u.region as sender_region, u.departement as sender_departement,
-                ag.grade as sender_grade, rm.label_fr as sender_role_metier
-            FROM notifications n
-            LEFT JOIN alerts a ON n.alert_id = a.id
-            LEFT JOIN users u ON a.sender_id = u.id
-            LEFT JOIN agents ag ON ag.user_id = u.id
-            LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
-            WHERE n.user_id = ${authenticatedUser.id}
-            ORDER BY n.created_at DESC
-            ${limitClause}
-        ` as any);
+        let rawNotificationsFromDb: any[] = [];
+        if (String(authenticatedUser.role || '').toLowerCase() === 'amodiataire') {
+            const { amoId, linkedSenderUserIds } = await resolveAmodiataireAlertScope(authenticatedUser.id);
+            const matchCond = buildAmodiataireAlertMatchCondition(authenticatedUser.id, amoId, linkedSenderUserIds);
+            const amoRows: any = await db.execute(sql`
+                SELECT DISTINCT ON (a.id)
+                    COALESCE(n.id, -a.id) AS id,
+                    ${authenticatedUser.id}::int AS user_id,
+                    a.id AS alert_id,
+                    COALESCE(n.message, a.message) AS message,
+                    COALESCE(n.type, 'ALERT') AS type,
+                    COALESCE(n.status, CASE WHEN COALESCE(n.is_read, false) THEN 'READ' ELSE 'NON_LU' END) AS status,
+                    COALESCE(n.is_read, false) AS is_read,
+                    COALESCE(n.created_at, a.created_at) AS created_at,
+                    a.id as alert_id_full, a.title, a.message as alert_message, a.nature, a.region, a.zone,
+                    a.lat, a.lon, a.departement, a.commune, a.arrondissement, a.localite, a.sender_id, a.created_at as alert_created_at, a.updated_at as alert_updated_at, a.audio_path, a.image_path,
+                    u.id as sender_id_full, u.username, u.first_name, u.last_name, u.phone as sender_phone, u.role, u.region as sender_region, u.departement as sender_departement,
+                    ag.grade as sender_grade, rm.label_fr as sender_role_metier
+                FROM alerts a
+                LEFT JOIN users u ON a.sender_id = u.id
+                LEFT JOIN notifications n ON n.alert_id = a.id AND n.user_id = ${authenticatedUser.id}
+                LEFT JOIN agents ag ON ag.user_id = u.id
+                LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
+                WHERE ${matchCond}
+                  AND a.sender_id <> ${authenticatedUser.id}
+                ORDER BY a.id DESC, COALESCE(n.created_at, a.created_at) DESC
+            ` as any);
+            const list = Array.isArray(amoRows) ? amoRows : amoRows?.rows || [];
+            // Trier du plus récent au plus ancien puis appliquer la pagination éventuelle
+            list.sort((x: any, y: any) => new Date(y.created_at || 0).getTime() - new Date(x.created_at || 0).getTime());
+            rawNotificationsFromDb = pagination.limit !== null
+                ? list.slice(pagination.offset, pagination.offset + pagination.limit + 1)
+                : list;
+        } else {
+            const rows: any = await db.execute(sql`
+                SELECT
+                    n.id, n.user_id, n.alert_id, n.message, n.type, n.status, n.is_read, n.created_at,
+                    a.id as alert_id_full, a.title, a.message as alert_message, a.nature, a.region, a.zone,
+                    a.lat, a.lon, a.departement, a.commune, a.arrondissement, a.localite, a.sender_id, a.created_at as alert_created_at, a.updated_at as alert_updated_at, a.audio_path, a.image_path,
+                    u.id as sender_id_full, u.username, u.first_name, u.last_name, u.phone as sender_phone, u.role, u.region as sender_region, u.departement as sender_departement,
+                    ag.grade as sender_grade, rm.label_fr as sender_role_metier
+                FROM notifications n
+                LEFT JOIN alerts a ON n.alert_id = a.id
+                LEFT JOIN users u ON a.sender_id = u.id
+                LEFT JOIN agents ag ON ag.user_id = u.id
+                LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
+                WHERE n.user_id = ${authenticatedUser.id}
+                ORDER BY n.created_at DESC
+                ${limitClause}
+            ` as any);
+            rawNotificationsFromDb = Array.isArray(rows) ? rows : rows?.rows || [];
+        }
         const safeRawNotifications = Array.isArray(rawNotificationsFromDb) ? rawNotificationsFromDb : [];
         const hasMoreReceived = pagination.limit !== null && safeRawNotifications.length > pagination.limit;
         const notificationsFromDb = hasMoreReceived && pagination.limit !== null
@@ -1782,9 +1981,30 @@ export const markAsRead = async (req: Request, res: Response, next: NextFunction
             .returning();
 
         if (!updatedNotifications || updatedNotifications.length === 0) {
-            // Permettre aux cadres territoriaux / administrateurs de marquer l'alerte comme lue même sans notification individuelle
             const parsedAlertId = parseInt(alertId, 10);
             if (Number.isFinite(parsedAlertId)) {
+                // Pour un amodiataire consultant une alerte historique de sa zone sans notification préalable :
+                // créer une notification individuelle lue afin de préserver son état de lecture sans impacter les autres rôles
+                if (String(authenticatedUser.role || '').toLowerCase() === 'amodiataire') {
+                    const [inserted] = await db.insert(notifications as any).values({
+                        userId: authenticatedUser.id,
+                        alertId: parsedAlertId,
+                        message: 'Alerte consultée',
+                        isRead: true,
+                        type: 'ALERT',
+                        status: 'READ',
+                        createdAt: new Date(),
+                        updatedAt: new Date(),
+                    }).returning();
+                    return res.status(200).json({
+                        message: "Alerte marquée comme lue.",
+                        alertId: parsedAlertId,
+                        isRead: true,
+                        notification: inserted,
+                    });
+                }
+
+                // Permettre aux cadres territoriaux / administrateurs de marquer l'alerte comme lue même sans notification individuelle
                 const updatedAlerts = await db.update(alerts as any)
                     .set({ isRead: true, updatedAt: new Date() })
                     .where(eq(alerts.id as any, parsedAlertId))
@@ -1833,6 +2053,30 @@ export const markAllAsRead = async (req: Request, res: Response, next: NextFunct
                 eq(notifications.userId as any, authenticatedUser.id),
                 eq(notifications.isRead as any, false)
             ));
+
+        // Pour un amodiataire, marquer aussi comme lues les alertes historiques de sa zone sans ligne notifications préalable
+        if (String(authenticatedUser.role || '').toLowerCase() === 'amodiataire') {
+            const { amoId, linkedSenderUserIds } = await resolveAmodiataireAlertScope(authenticatedUser.id);
+            const matchCond = buildAmodiataireAlertMatchCondition(authenticatedUser.id, amoId, linkedSenderUserIds);
+            await db.execute(sql`
+                INSERT INTO notifications (user_id, alert_id, message, is_read, type, status, created_at, updated_at)
+                SELECT
+                    ${authenticatedUser.id},
+                    a.id,
+                    COALESCE(a.message, 'Alerte consultée'),
+                    true,
+                    'ALERT',
+                    'READ',
+                    NOW(),
+                    NOW()
+                FROM alerts a
+                LEFT JOIN users u ON u.id = a.sender_id
+                LEFT JOIN notifications n ON n.alert_id = a.id AND n.user_id = ${authenticatedUser.id}
+                WHERE ${matchCond}
+                  AND a.sender_id <> ${authenticatedUser.id}
+                  AND n.id IS NULL
+            `);
+        }
 
         res.status(200).json({ message: "Toutes les notifications ont été marquées comme lues." });
     } catch (error) {

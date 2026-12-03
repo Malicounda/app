@@ -624,16 +624,15 @@ function AlertsPage() {
   const isAdmin = user.role === 'admin';
   const isDefaultRole = !!(user as any)?.isDefaultRole;
   const isSupervisorRole = !!(user as any)?.isSupervisorRole;
-  // Lecture seule: admin ou rôle métier superviseur
-  const isReadOnlyUser = isAdmin || isSupervisorRole;
-  /** Superviseur / default domaine Alerte : nav basse fixe, pied de page collé */
-  const isAlertMobileChromeless = (isDefaultRole || isSupervisorRole) && isAlerteDomain;
+  // Lecture seule: admin, rôle métier superviseur ou amodiataire (consultation des alertes de sa zone)
   const isHunter = user.role === 'hunter';
   const isGuide = normalizedRole === 'hunting-guide' || normalizedRole.includes('guide');
   const isAmodiataire = normalizedRole === 'amodiataire';
-  const isAmodiataireApk = isAmodiataire && typeof navigator !== 'undefined' && navigator.userAgent.includes('ChasseAPK');
-  const isFieldChasseReporter = isHunter || isGuide || isAmodiataire;
-  const isChromelessChasseAlerts = isHunter || isGuide || isAmodiataireApk;
+  const isReadOnlyUser = isAdmin || isSupervisorRole || isAmodiataire;
+  /** Superviseur / default domaine Alerte : nav basse fixe, pied de page collé */
+  const isAlertMobileChromeless = (isDefaultRole || isSupervisorRole) && isAlerteDomain;
+  const isFieldChasseReporter = isHunter || isGuide;
+  const isChromelessChasseAlerts = isHunter || isGuide;
 
   const [showAlertForm, setShowAlertForm] = useState(true);
   const [alertNature, setAlertNature] = useState<"braconnage" | "trafic-bois" | "feux_de_brousse" | "autre">("braconnage");
@@ -1969,7 +1968,7 @@ function AlertsPage() {
   const showLeftColumn = canSendAlerts && !isAgentDedicatedListPage;
 
   return (
-    <div className={isChromelessChasseAlerts || isAlertMobileChromeless ? "fixed inset-0 flex flex-col overflow-hidden bg-slate-50" : `flex flex-col bg-transparent min-h-0`}>
+    <div className={isChromelessChasseAlerts || isAlertMobileChromeless ? "fixed inset-0 flex flex-col overflow-hidden bg-slate-50" : isAmodiataire ? "w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden bg-transparent" : `flex flex-col bg-transparent min-h-0`}>
       {(isChromelessChasseAlerts || isAlertMobileChromeless) && <AgentTopHeader />}
       <div className={
         isChromelessChasseAlerts
@@ -1978,9 +1977,11 @@ function AlertsPage() {
             : "flex-1 overflow-y-auto overflow-x-hidden no-scrollbar overscroll-contain pb-24")
           : isAlertMobileChromeless
             ? "flex-1 flex flex-col min-h-0 overflow-hidden pb-16"
-            : `w-full flex-1 flex flex-col min-h-0 justify-center px-2 sm:px-4 py-2 sm:py-3 lg:py-4`
+            : isAmodiataire
+              ? "w-full flex-1 flex flex-col min-h-0"
+              : `w-full flex-1 flex flex-col min-h-0 justify-center px-2 sm:px-4 py-2 sm:py-3 lg:py-4`
       }>
-        <div className={isFieldChasseReporter ? `w-full max-w-3xl flex flex-col flex-1 min-h-0 mx-auto px-2 sm:px-4 ${showHunterSentAlerts ? 'py-2 sm:py-3' : 'py-4'}` : `w-full flex flex-col flex-1 min-h-0 mx-auto`}>
+        <div className={isFieldChasseReporter && !isAmodiataire ? `w-full max-w-3xl flex flex-col flex-1 min-h-0 mx-auto px-2 sm:px-4 ${showHunterSentAlerts ? 'py-2 sm:py-3' : 'py-4'}` : `w-full flex flex-col flex-1 min-h-0 mx-auto`}>
           {/* Bouton Retour + Actions - Barre supérieure */}
           <div className="shrink-0 bg-white rounded-t-lg shadow-sm border border-b-0 border-gray-200 px-3 py-2 flex flex-wrap items-center gap-2 justify-between">
             {/* Fil d'Ariane lorsque Chasseur/Guide/Amodiataire ou Agent consulte les alertes envoyées, sinon Bouton Retour */}
@@ -2013,6 +2014,20 @@ function AlertsPage() {
                 <span className="font-bold text-slate-800 truncate">
                   {agentListView === 'outbox' ? 'Alertes envoyées' : 'Alertes reçues'}
                 </span>
+              </div>
+            ) : isAmodiataire ? (
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-amber-50 text-amber-700 border border-amber-200 shrink-0">
+                  <Bell className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-slate-900 truncate">
+                    Alertes de ma zone amodiée
+                  </div>
+                  <div className="text-xs text-slate-500 truncate">
+                    Signalements envoyés par vos guides et chasseurs dans votre zone ({alerts.length})
+                  </div>
+                </div>
               </div>
             ) : (
               <Button
@@ -2485,7 +2500,7 @@ function AlertsPage() {
                         : "bg-white rounded-b-lg lg:rounded-lg shadow-md border border-gray-200 flex flex-col min-h-0 flex-1"
                 }
               >
-                {!isAdmin && (
+                {!isAdmin && !isAmodiataire && (
                   <div className="shrink-0 px-4 py-3 border-b flex items-center justify-between bg-slate-50">
                     <div className="flex gap-2">
                       <button
@@ -2650,7 +2665,11 @@ function AlertsPage() {
                           <Card className="border-dashed border-gray-300 bg-gray-50 m-4">
                             <CardContent className="flex flex-col items-center justify-center py-8">
                               <Bell className="h-10 w-10 text-gray-400 mb-2" />
-                              <p className="text-gray-500 text-center">Aucune alerte reçue pour le moment.</p>
+                              <p className="text-gray-500 text-center">
+                                {isAmodiataire
+                                  ? "Aucune alerte signalée par vos guides ou chasseurs dans votre zone amodiée pour le moment."
+                                  : "Aucune alerte reçue pour le moment."}
+                              </p>
                             </CardContent>
                           </Card>
                         )

@@ -18,6 +18,7 @@ import {
   isExternalHunterOrGuideViewer,
 } from '../lib/messagingParticipants.js';
 import { storage } from '../storage.js';
+import { getUnreadAmodiataireGroupCount } from './amodiataire-chat.routes.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
 const router = Router();
@@ -1177,7 +1178,9 @@ router.get('/unread-count', isAuthenticated, async (req, res) => {
     }
 
     const counts = await storage.countUnreadMessages(userId, domaineId);
-    res.json({ ...counts, total: counts.individual + counts.group });
+    const amoGroupUnread = await getUnreadAmodiataireGroupCount(Number(userId), String((req as any)?.user?.role || ''));
+    const totalGroup = counts.group + amoGroupUnread;
+    res.json({ ...counts, group: totalGroup, total: counts.individual + totalGroup });
   } catch (error) {
     console.error('Erreur lors du comptage des messages non lus:', error);
     // Fallback robuste : on retourne 0 au lieu d'une erreur 500 pour ne pas casser l'UI

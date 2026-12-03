@@ -13,7 +13,7 @@ import { resolveDomainLoginTarget, usePortalDomains } from "@/hooks/usePortalDom
 import { toast } from "@/hooks/use-toast";
 import { getHomePage } from "@/utils/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Eye, EyeOff, Lock, User } from "lucide-react";
+import { Eye, EyeOff, Lock, Mail, User } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useLocation } from "wouter";
@@ -77,7 +77,7 @@ export default function SystemLogin() {
       } catch {
         // ignore
       }
-      setLocation("/?showModules=1", { replace: true });
+      setLocation("/", { replace: true });
     }
   }, [
     isAuthenticated,
@@ -228,8 +228,15 @@ export default function SystemLogin() {
         </div>
       </main>
 
-      <footer className="flex justify-end items-center pt-4 shrink-0 pointer-events-none select-none">
-        <div className="flex items-center gap-2 opacity-80">
+      <footer className="flex justify-end items-center gap-4 pt-4 shrink-0">
+        <a
+          href="mailto:contact@syscodi.org"
+          className="inline-flex items-center gap-2 rounded-xl bg-slate-900/90 hover:bg-slate-900 text-white hover:text-emerald-300 border border-white/15 px-3.5 py-2 text-sm font-bold shadow-md transition-colors"
+        >
+          <Mail className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>contact@syscodi.org</span>
+        </a>
+        <div className="flex items-center gap-2 opacity-80 pointer-events-none select-none">
           <span className="text-xs text-slate-400 font-medium">Powered by</span>
           <img
             src="/logo-scodi.png"

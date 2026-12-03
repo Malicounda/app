@@ -1,7 +1,7 @@
 import { resolveDomainLoginTarget, usePortalDomains } from "@/hooks/usePortalDomains";
 import { useDomainVisual } from "@/lib/domainIcons";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ArrowLeft, Eye, EyeOff, Lock, User } from "lucide-react";
+import { Eye, EyeOff, Lock, Mail, User } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useLocation } from "wouter";
@@ -30,7 +30,6 @@ const schema = z.object({
 export default function ReboisementLogin() {
   const { login, isLoading, isAuthenticated, user } = useAuth();
   const {
-    canShowBackToModules,
     singleVisibleDomain,
     visibleDomaines,
     isLoading: isDomainsLoading,
@@ -148,16 +147,6 @@ export default function ReboisementLogin() {
     <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-auto p-4 bg-cover bg-center bg-no-repeat"
       style={{ backgroundImage: loginTheme.bgImage ? `url("${loginTheme.bgImage}")` : "none", backgroundColor: loginTheme.bgColor || undefined, ...(loginTheme.bgImage || loginTheme.bgColor ? {} : { background: "linear-gradient(to bottom right, #f7fee7, #f0fdf4, #d1fae5)" }) }}>
       <div className="w-full max-w-md bg-white/70 backdrop-blur rounded-2xl shadow-xl p-6">
-        <button
-          type="button"
-          onClick={() => setLocation('/')}
-          aria-label="Accueil"
-          title="Retour à l'accueil"
-          className="mb-3 inline-flex items-center justify-center rounded-xl border border-green-700/30 bg-white/85 hover:bg-white p-2 text-green-700 hover:text-green-800 shadow-sm transition-colors"
-          style={loginTheme.primary ? { color: loginTheme.primary, borderColor: `${loginTheme.primary}40` } : {}}
-        >
-          <ArrowLeft className="w-4 h-4" />
-        </button>
         <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-green-100 flex items-center justify-center">
           {logoUrl ? (
             <img src={logoUrl} alt="Reboisement" className="w-10 h-10 object-contain" />
@@ -242,6 +231,15 @@ export default function ReboisementLogin() {
           </Form>
         </div>
       </div>
+
+      {/* Lien de contact en bas à droite */}
+      <a
+        href="mailto:contact@syscodi.org"
+        className="fixed bottom-4 right-4 z-[110] inline-flex items-center gap-2 rounded-xl bg-slate-900/90 hover:bg-slate-900 text-white hover:text-emerald-300 border border-white/15 px-3.5 py-2 text-sm font-bold shadow-lg backdrop-blur-md transition-colors"
+      >
+        <Mail className="w-4 h-4 text-emerald-400 shrink-0" />
+        <span>contact@syscodi.org</span>
+      </a>
     </div>
   );
 }

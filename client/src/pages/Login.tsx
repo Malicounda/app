@@ -1,7 +1,7 @@
 import { resolveDomainLoginTarget, usePortalDomains } from "@/hooks/usePortalDomains";
 import { useDomainVisual } from "@/lib/domainIcons";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ArrowLeft, Eye, EyeOff, Lock, User } from "lucide-react";
+import { Eye, EyeOff, Lock, Mail, User } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useLocation } from "wouter";
@@ -31,7 +31,6 @@ const loginSchema = z.object({
 export default function Login() {
   const { login, isLoading, isAuthenticated, user } = useAuth();
   const {
-    canShowBackToModules,
     isDomainRegistrationEnabled,
     singleVisibleDomain,
     visibleDomaines,
@@ -189,18 +188,6 @@ export default function Login() {
       style={{ backgroundImage: loginTheme.bgImage ? `url("${loginTheme.bgImage}")` : 'url("/login_bg_chasse.png")', backgroundColor: loginTheme.bgColor || undefined }}
     >
       <div className="w-full max-w-md bg-white/30 backdrop-blur-lg border-2 border-white/80 rounded-3xl shadow-2xl p-8 relative">
-        {typeof navigator !== 'undefined' && !navigator.userAgent.includes('ChasseAPK') && (
-          <button
-            type="button"
-            onClick={() => setLocation('/')}
-            aria-label="Accueil"
-            title="Retour à l'accueil"
-            className="mb-3 inline-flex items-center justify-center rounded-xl border border-emerald-700/30 bg-white/85 hover:bg-white p-2 text-green-700 hover:text-green-800 shadow-sm transition-colors"
-            style={loginTheme.primary ? { color: loginTheme.primary, borderColor: `${loginTheme.primary}40` } : {}}
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </button>
-        )}
         <div className="w-24 h-24 mx-auto mb-4 rounded-full flex items-center justify-center overflow-hidden border-2 border-green-100 shadow-sm bg-white">
           <img src="/login_icon_chasse.png" alt="Chasse" className="w-full h-full object-cover" />
         </div>
@@ -302,6 +289,15 @@ export default function Login() {
           </Form>
         </div>
       </div>
+
+      {/* Lien de contact en bas à droite */}
+      <a
+        href="mailto:contact@syscodi.org"
+        className="fixed bottom-4 right-4 z-[110] inline-flex items-center gap-2 rounded-xl bg-slate-900/90 hover:bg-slate-900 text-white hover:text-emerald-300 border border-white/15 px-3.5 py-2 text-sm font-bold shadow-lg backdrop-blur-md transition-colors"
+      >
+        <Mail className="w-4 h-4 text-emerald-400 shrink-0" />
+        <span>contact@syscodi.org</span>
+      </a>
     </div>
   );
 }
