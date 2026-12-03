@@ -121,7 +121,7 @@ router.get('/species/:id/photo', isAuthenticated, async (req, res) => {
         'Cache-Control',
         hasVersion
           ? 'private, max-age=2592000, immutable'
-          : 'private, max-age=86400, stale-while-revalidate=604800'
+          : 'private, no-cache'
       );
       res.removeHeader('Pragma');
       res.removeHeader('Expires');
