@@ -1872,25 +1872,54 @@ export function createOfflineFetch() {
 
       // Pour les requêtes de modification, les enregistrer pour synchronisation ultérieure
       if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && isApiRequest) {
-        console.log(`[Offline] Mise en queue: ${method} ${url}`);
-
         let body: Record<string, any> | null = null;
+        let hasBinaryPayload = false;
+
         if (init?.body) {
           if (typeof init.body === 'string') {
             try {
               body = JSON.parse(init.body);
             } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-              body = { raw: init.body  };
+              body = { raw: init.body };
             }
           } else if (init.body instanceof FormData) {
             const formData = init.body;
             const obj: Record<string, any> = {};
             formData.forEach((value: FormDataEntryValue, key: string) => {
-              obj[key] = value;
+              if (typeof Blob !== 'undefined' && value instanceof Blob) {
+                hasBinaryPayload = true;
+              } else {
+                obj[key] = value;
+              }
             });
             body = obj;
+          } else if (typeof Blob !== 'undefined' && init.body instanceof Blob) {
+            hasBinaryPayload = true;
           }
         }
+
+        // Ne JAMAIS sérialiser un FormData contenant un fichier/photo via JSON.stringify
+        // (JSON.stringify(File) produit {} et détruit silencieusement la photo tout en renvoyant un faux 202).
+        if (hasBinaryPayload) {
+          console.warn(`[Offline] Requête binaire non mise en queue JSON (${method} ${url}) : retour 503 pour préserver la photo.`);
+          return new Response(JSON.stringify({
+            ok: false,
+            offline: true,
+            binaryNotQueued: true,
+            error: "Connexion indisponible : l'envoi avec photo n'a pas pu aboutir. Votre photo est conservée, réessayez dès le retour du réseau.",
+            message: "Connexion indisponible : l'envoi avec photo n'a pas pu aboutir. Votre photo est conservée, réessayez dès le retour du réseau.",
+          }), {
+            status: 503,
+            statusText: 'Service Unavailable',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Offline': 'true',
+              'X-Offline-Binary-Rejected': 'true',
+            },
+          });
+        }
+
+        console.log(`[Offline] Mise en queue: ${method} ${url}`);
 
         try {
           await savePendingRequest(url, method, body);
