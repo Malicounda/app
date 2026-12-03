@@ -5,6 +5,9 @@ import crypto from 'crypto';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { decodeStoredBinary } from '../lib/binaryData.js';
 import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
+import { TtlCache } from '../lib/ttlCache.js';
+
+const staticLookupCache = new TtlCache<number | null>(10 * 60_000, 32);
 
 // Fonction pour vérifier si la quantité demandée ne dépasse pas les taxes restantes
 async function verifyTaxAvailability(
@@ -77,10 +80,6 @@ async function verifyTaxAvailability(
 
 export const createHuntingReport = async (req: Request, res: Response) => {
   try {
-    console.log('=== createHuntingReport appelée ===');
-    console.log('req.body:', req.body);
-    console.log('req.file:', req.file);
-
     // Try to resolve user id from auth or request body
     const authUser: any = (req as any).user || {};
     const userId = Number(authUser?.id);
@@ -157,32 +156,8 @@ export const createHuntingReport = async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Coordonnées GPS invalides' });
     }
 
-    // Déduire les zones administratives à partir des coordonnées
+    // Déduire les zones administratives à partir des coordonnées (scan communes debug supprimé)
     const { arrondissement, commune, departement, region } = await resolveAdministrativeAreas(lat, lon);
-
-    // Logging détaillé de la géolocalisation et vérification de distance à la commune la plus proche
-    try {
-      const point4326 = sql`ST_SetSRID(ST_MakePoint(${lon}::double precision, ${lat}::double precision), 4326)` as any;
-      const distRows: any[] = await db.execute(sql`
-        SELECT 
-          c.nom AS commune,
-          ST_Distance(c.geom, ST_Transform(${point4326}, ST_SRID(c.geom))) AS distance_m
-        FROM public.communes c
-        WHERE c.geom IS NOT NULL
-        ORDER BY ST_Distance(c.geom, ST_Transform(${point4326}, ST_SRID(c.geom))) ASC
-        LIMIT 1
-      ` as any);
-      const nearest = distRows?.[0];
-      const nearestCommune = nearest?.commune ?? null;
-      const nearestDist = Number(nearest?.distance_m ?? NaN);
-      console.log('[GPS] Resolved areas:', { arrondissement, commune, departement, region });
-      console.log('[GPS] Nearest commune check:', { nearestCommune, nearestDist_m: nearestDist });
-      if (Number.isFinite(nearestDist) && nearestDist > 15000) {
-        console.warn(`[GPS] Warning: point appears far from nearest commune (${nearestDist.toFixed(0)} m). Coordinates may be inaccurate.`);
-      }
-    } catch (e) {
-      console.warn('[GPS] Distance/nearest commune check failed:', e);
-    }
 
     // Optional photo from Multer (upload.single('photo'))
     const file = (req as any).file as Express.Multer.File | undefined;
@@ -308,14 +283,19 @@ export const createHuntingReport = async (req: Request, res: Response) => {
       }
     }
 
-    // Récupération du domaine CHASSE
-    let chasseDomainId: number | null = null;
-    try {
-      const dRows: any[] = await db.execute(sql`SELECT id FROM domaines WHERE nom_domaine = 'CHASSE' LIMIT 1` as any);
-      const dRow = Array.isArray(dRows) ? dRows[0] : (dRows as any)[0];
-      chasseDomainId = dRow?.id ?? null;
-    } catch (e) {
-      console.warn('⚠️ Erreur récupération domain_id CHASSE:', e);
+    // Récupération du domaine CHASSE (cache TTL 10 min)
+    let chasseDomainId: number | null = staticLookupCache.get('domain:CHASSE') ?? null;
+    if (chasseDomainId === null) {
+      try {
+        const dRows: any[] = await db.execute(sql`SELECT id FROM domaines WHERE nom_domaine = 'CHASSE' LIMIT 1` as any);
+        const dRow = Array.isArray(dRows) ? dRows[0] : (dRows as any)[0];
+        chasseDomainId = dRow?.id ?? null;
+        if (chasseDomainId !== null) {
+          staticLookupCache.set('domain:CHASSE', chasseDomainId);
+        }
+      } catch (e) {
+        console.warn('⚠️ Erreur récupération domain_id CHASSE:', e);
+      }
     }
 
     if (finalGuideId) {

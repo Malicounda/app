@@ -10,7 +10,7 @@ const router = Router();
 router.use(isAuthenticated, checkDomain('CHASSE'));
 
 // Récupérer toutes les activités de chasse selon les permissions
-router.get('/', isAuthenticated, async (req, res) => {
+router.get('/', async (req, res) => {
   try {
     const currentUser = req.user as any;
     const role = String(currentUser?.role || '').toLowerCase();
@@ -189,7 +189,7 @@ router.get('/', isAuthenticated, async (req, res) => {
 });
 
 // Récupérer toutes les activités de chasse d'un chasseur (déclarations + activités validées)
-router.get('/hunter/:hunterId', isAuthenticated, async (req, res) => {
+router.get('/hunter/:hunterId', async (req, res) => {
   try {
     const hunterId = Number(req.params.hunterId);
     
@@ -436,7 +436,7 @@ router.get('/hunter/:hunterId', isAuthenticated, async (req, res) => {
 });
 
 // Récupérer toutes les activités de chasse déclarées par un guide
-router.get('/guide/:guideId', isAuthenticated, async (req, res) => {
+router.get('/guide/:guideId', async (req, res) => {
   try {
     const rawGuideId = Number(req.params.guideId);
 
@@ -591,7 +591,7 @@ router.get('/guide/:guideId', isAuthenticated, async (req, res) => {
 });
 
 // Récupérer une activité spécifique avec sa photo
-router.get('/:id/photo', isAuthenticated, async (req, res) => {
+router.get('/:id/photo', async (req, res) => {
   try {
     const activityId = Number(req.params.id);
     const sourceType = req.query.source_type as string;
@@ -679,7 +679,7 @@ router.get('/:id/photo', isAuthenticated, async (req, res) => {
 });
 
 // Supprimer une activité de chasse
-router.delete('/:id', isAuthenticated, async (req, res) => {
+router.delete('/:id', async (req, res) => {
   try {
     const activityId = Number(req.params.id);
 
