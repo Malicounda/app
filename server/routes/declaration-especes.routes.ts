@@ -29,7 +29,9 @@ const router = Router();
 router.use(isAuthenticated, checkDomain('CHASSE'));
 
 // Récupérer les déclarations d'espèces faites par des guides pour un chasseur spécifique
-router.get('/guide-declarations/:hunterId', isAuthenticated, async (req, res) => {
+// Par défaut, conserve photo_data Base64 pour rétrocompatibilité des anciens APK.
+// Avec ?includePhotos=false, omet photo_data et renvoie has_photo + photo_url cachable.
+router.get('/guide-declarations/:hunterId', async (req, res) => {
   try {
     const hunterId = Number(req.params.hunterId);
 
@@ -37,84 +39,111 @@ router.get('/guide-declarations/:hunterId', isAuthenticated, async (req, res) =>
       return res.status(400).json({ message: 'ID de chasseur invalide' });
     }
 
-    console.log(`🔍 Recherche des déclarations pour chasseur ID: ${hunterId}`);
+    const includePhotos = String(req.query.includePhotos ?? 'true').toLowerCase() !== 'false';
 
-    // D'abord, vérifier s'il y a des déclarations avec guide_id pour ce chasseur
-    const checkResult = await db.execute(sql`
-      SELECT COUNT(*) as count
-      FROM declaration_especes
-      WHERE hunter_id = ${hunterId} AND guide_id IS NOT NULL
-    `);
-
-    const checkRow = Array.isArray(checkResult) ? checkResult[0] : checkResult;
-    console.log(`📊 Nombre de déclarations avec guide_id: ${checkRow?.count || 0}`);
-
-    // Requête SQL: ne retourner que les déclarations en attente (status NULL ou 'pending') faites par un guide
-    const result = await db.execute(sql`
-      SELECT
-        de.id,
-        de.user_id,
-        de.hunter_id,
-        de.guide_id,
-        de.permit_id,
-        de.permit_number,
-        de.category,
-        de.espece_id,
-        de.nom_espece,
-        de.nom_scientifique,
-        de.sexe,
-        de.quantity,
-        de.lat,
-        de.lon,
-        de.location,
-        de.photo_data,
-        de.photo_mime,
-        de.photo_name,
-        COALESCE(de.status, 'pending') as status,
-        de.reviewed_at,
-        de.review_notes,
-        de.created_at,
-        'Guide' as guideName
-      FROM declaration_especes de
-      WHERE de.hunter_id = ${hunterId}
-        AND de.guide_id IS NOT NULL
-        AND (de.status IS NULL OR de.status = 'pending')
-      ORDER BY de.created_at DESC
-    `);
+    // Requête SQL unique (suppression du SELECT COUNT(*) redondant)
+    const result = includePhotos
+      ? await db.execute(sql`
+          SELECT
+            de.id,
+            de.user_id,
+            de.hunter_id,
+            de.guide_id,
+            de.permit_id,
+            de.permit_number,
+            de.category,
+            de.espece_id,
+            de.nom_espece,
+            de.nom_scientifique,
+            de.sexe,
+            de.quantity,
+            de.lat,
+            de.lon,
+            de.location,
+            de.photo_data,
+            (de.photo_data IS NOT NULL) as has_photo,
+            de.photo_mime,
+            de.photo_name,
+            COALESCE(de.status, 'pending') as status,
+            de.reviewed_at,
+            de.review_notes,
+            de.created_at,
+            'Guide' as guideName
+          FROM declaration_especes de
+          WHERE de.hunter_id = ${hunterId}
+            AND de.guide_id IS NOT NULL
+            AND (de.status IS NULL OR de.status = 'pending')
+          ORDER BY de.created_at DESC
+        `)
+      : await db.execute(sql`
+          SELECT
+            de.id,
+            de.user_id,
+            de.hunter_id,
+            de.guide_id,
+            de.permit_id,
+            de.permit_number,
+            de.category,
+            de.espece_id,
+            de.nom_espece,
+            de.nom_scientifique,
+            de.sexe,
+            de.quantity,
+            de.lat,
+            de.lon,
+            de.location,
+            NULL::text as photo_data,
+            (de.photo_data IS NOT NULL) as has_photo,
+            de.photo_mime,
+            de.photo_name,
+            COALESCE(de.status, 'pending') as status,
+            de.reviewed_at,
+            de.review_notes,
+            de.created_at,
+            'Guide' as guideName
+          FROM declaration_especes de
+          WHERE de.hunter_id = ${hunterId}
+            AND de.guide_id IS NOT NULL
+            AND (de.status IS NULL OR de.status = 'pending')
+          ORDER BY de.created_at DESC
+        `);
 
     // Convertir le résultat en format attendu par le frontend
     const resultRows = Array.isArray(result) ? result : [];
-    const declarations = resultRows.map((row: any) => ({
-      id: row.id,
-      user_id: row.user_id,
-      hunter_id: row.hunter_id,
-      guide_id: row.guide_id,
-      guideName: row.guidename,
-      permit_id: row.permit_id,
-      permit_number: row.permit_number,
-      category: row.category,
-      espece_id: row.espece_id,
-      nom_espece: row.nom_espece,
-      nom_scientifique: row.nom_scientifique,
-      sexe: row.sexe,
-      quantity: row.quantity,
-      lat: row.lat ? parseFloat(row.lat) : null,
-      lon: row.lon ? parseFloat(row.lon) : null,
-      location: row.location,
-      photo_data: toBase64DataString(row.photo_data),
-      photo_mime: row.photo_mime,
-      photo_name: row.photo_name,
-      status: row.status || 'pending',
-      reviewed_at: row.reviewed_at,
-      review_notes: row.review_notes,
-      created_at: row.created_at,
-    }));
+    const declarations = resultRows.map((row: any) => {
+      const hasPhoto = Boolean(row.has_photo);
+      return {
+        id: row.id,
+        user_id: row.user_id,
+        hunter_id: row.hunter_id,
+        guide_id: row.guide_id,
+        guideName: row.guidename,
+        permit_id: row.permit_id,
+        permit_number: row.permit_number,
+        category: row.category,
+        espece_id: row.espece_id,
+        nom_espece: row.nom_espece,
+        nom_scientifique: row.nom_scientifique,
+        sexe: row.sexe,
+        quantity: row.quantity,
+        lat: row.lat ? parseFloat(row.lat) : null,
+        lon: row.lon ? parseFloat(row.lon) : null,
+        location: row.location,
+        has_photo: hasPhoto,
+        photo_url: hasPhoto ? `/api/hunting-reports/${row.id}/photo` : null,
+        photo_data: includePhotos ? toBase64DataString(row.photo_data) : null,
+        photo_mime: row.photo_mime,
+        photo_name: row.photo_name,
+        status: row.status || 'pending',
+        reviewed_at: row.reviewed_at,
+        review_notes: row.review_notes,
+        created_at: row.created_at,
+      };
+    });
 
-    console.log(`✅ Retour de ${declarations.length} déclarations`);
     res.json(declarations);
   } catch (error: any) {
     console.error('❌ Erreur lors de la récupération des déclarations du guide:', error);
-    console.error('Stack trace:', error?.stack);
     res.status(500).json({
       message: 'Échec de la récupération des déclarations',
       error: process.env.NODE_ENV === 'development' ? error?.message : undefined

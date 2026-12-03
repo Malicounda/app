@@ -1,6 +1,8 @@
+import crypto from 'crypto';
 import { sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { db } from '../db.js';
+import { decodeStoredBinary } from '../lib/binaryData.js';
 import { storage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
@@ -79,6 +81,8 @@ router.get('/species', isAuthenticated, async (req, res) => {
 });
 
 // Route légère pour récupérer uniquement la photo d'une espèce à la demande
+// ?format=raw renvoie l'image binaire directement (cachable via <img>, ETag + 304)
+// Sans ?format=raw, conserve le format JSON historique pour rétrocompatibilité APK
 router.get('/species/:id/photo', isAuthenticated, async (req, res) => {
   try {
     const idNum = Number(req.params.id);
@@ -87,7 +91,7 @@ router.get('/species/:id/photo', isAuthenticated, async (req, res) => {
     }
 
     const result = await db.execute(sql`
-      SELECT id, photo_url, photo_data, photo_mime, photo_name
+      SELECT id, photo_url, photo_data, photo_mime, photo_name, updated_at
       FROM especes
       WHERE id = ${idNum}
       LIMIT 1
@@ -98,8 +102,49 @@ router.get('/species/:id/photo', isAuthenticated, async (req, res) => {
       return res.status(404).json({ ok: false, error: 'Espèce introuvable' });
     }
 
-    res.setHeader('Cache-Control', 'private, max-age=300');
-    res.json({ ok: true, data: rows[0] });
+    const row = rows[0];
+    const wantsRaw = String(req.query.format || '').toLowerCase() === 'raw';
+
+    if (wantsRaw) {
+      if (!row.photo_data) {
+        return res.status(404).json({ ok: false, error: 'Photo introuvable' });
+      }
+      const binary = decodeStoredBinary(row.photo_data);
+      if (!binary || binary.length === 0) {
+        return res.status(404).json({ ok: false, error: 'Photo invalide' });
+      }
+
+      const etag = `"sp-${idNum}-${crypto.createHash('sha1').update(binary).digest('hex').slice(0, 16)}"`;
+      res.setHeader('ETag', etag);
+      const hasVersion = typeof req.query.v === 'string' && req.query.v.trim().length > 0;
+      res.setHeader(
+        'Cache-Control',
+        hasVersion
+          ? 'private, max-age=2592000, immutable'
+          : 'private, max-age=86400, stale-while-revalidate=604800'
+      );
+      res.removeHeader('Pragma');
+      res.removeHeader('Expires');
+      res.removeHeader('Surrogate-Control');
+
+      if (req.headers['if-none-match'] === etag) {
+        return res.status(304).end();
+      }
+
+      const mime = String(row.photo_mime || 'image/jpeg');
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Content-Length', String(binary.length));
+      if (row.photo_name) {
+        res.setHeader('Content-Disposition', `inline; filename="${String(row.photo_name)}"`);
+      }
+      return res.end(binary);
+    }
+
+    res.setHeader('Cache-Control', 'private, max-age=300, stale-while-revalidate=86400');
+    res.removeHeader('Pragma');
+    res.removeHeader('Expires');
+    res.removeHeader('Surrogate-Control');
+    res.json({ ok: true, data: row });
   } catch (error) {
     console.error('Error fetching species photo:', error);
     res.status(500).json({ ok: false, error: 'Erreur lors du chargement de la photo' });
@@ -346,29 +391,95 @@ router.delete('/hunting-taxes/:id', isAuthenticated, async (req, res) => {
   }
 });
 
-// Route pour récupérer les espèces chassables (pour HuntingActivities)
+// Route pour récupérer les espèces chassables (pour HuntingActivities / HuntingReports)
+// Par défaut, conserve photo_data pour rétrocompatibilité des anciens APK.
+// Avec ?includePhotos=false, omet photo_data (payload ~3 Ko au lieu de 2+ Mo) et fournit photo_url versionné cachable.
 router.get('/species/huntable', isAuthenticated, async (req, res) => {
   try {
-    const species = await db.execute(sql`
-      SELECT
-        e.id,
-        e.nom,
-        e.nom_scientifique,
-        e.groupe,
-        e.chassable,
-        e.taxable,
-        e.photo_url,
-        e.photo_data,
-        e.photo_mime,
-        e.photo_name,
-        COALESCE(te.prix_xof, 0) as taxe_prix
-      FROM especes e
-      LEFT JOIN taxe_especes te ON e.id = (CASE WHEN (te.espece_id::text ~ '^[0-9]+$') THEN te.espece_id::int ELSE NULL END) AND (te.taxable IS DISTINCT FROM FALSE)
-      WHERE e.chassable = true
-      ORDER BY e.groupe, e.nom ASC
-    `);
-    const huntable = Array.isArray(species) ? species : (species && Array.isArray((species as any).rows) ? (species as any).rows : []);
-    res.setHeader('Cache-Control', 'no-store');
+    const includePhotos = String(req.query.includePhotos ?? 'true').toLowerCase() !== 'false';
+
+    const species = includePhotos
+      ? await db.execute(sql`
+          SELECT
+            e.id,
+            e.nom,
+            e.nom_scientifique,
+            e.groupe,
+            e.chassable,
+            e.taxable,
+            e.photo_url,
+            e.photo_data,
+            e.photo_mime,
+            e.photo_name,
+            e.updated_at,
+            COALESCE(te.prix_xof, 0) as taxe_prix
+          FROM especes e
+          LEFT JOIN taxe_especes te ON e.id = (CASE WHEN (te.espece_id::text ~ '^[0-9]+$') THEN te.espece_id::int ELSE NULL END) AND (te.taxable IS DISTINCT FROM FALSE)
+          WHERE e.chassable = true
+          ORDER BY e.groupe, e.nom ASC
+        `)
+      : await db.execute(sql`
+          SELECT
+            e.id,
+            e.nom,
+            e.nom_scientifique,
+            e.groupe,
+            e.chassable,
+            e.taxable,
+            e.photo_url,
+            NULL::text as photo_data,
+            (e.photo_data IS NOT NULL AND e.photo_data <> '') as has_photo,
+            COALESCE(octet_length(e.photo_data), 0) as photo_size,
+            e.photo_mime,
+            e.photo_name,
+            e.updated_at,
+            COALESCE(te.prix_xof, 0) as taxe_prix
+          FROM especes e
+          LEFT JOIN taxe_especes te ON e.id = (CASE WHEN (te.espece_id::text ~ '^[0-9]+$') THEN te.espece_id::int ELSE NULL END) AND (te.taxable IS DISTINCT FROM FALSE)
+          WHERE e.chassable = true
+          ORDER BY e.groupe, e.nom ASC
+        `);
+
+    const rawRows = extractRows(species);
+    const huntable = includePhotos
+      ? rawRows
+      : rawRows.map((row: any) => {
+          const hasPhoto = Boolean(row.has_photo);
+          const ts = row.updated_at ? new Date(row.updated_at).getTime() : 0;
+          const ver = `${Number.isFinite(ts) ? ts : 0}-${Number(row.photo_size || 0)}`;
+          return {
+            id: row.id,
+            nom: row.nom,
+            nom_scientifique: row.nom_scientifique,
+            groupe: row.groupe,
+            chassable: row.chassable,
+            taxable: row.taxable,
+            has_photo: hasPhoto,
+            photo_url: hasPhoto
+              ? `/api/settings/species/${row.id}/photo?format=raw&v=${ver}`
+              : (row.photo_url || null),
+            photo_data: null,
+            photo_mime: row.photo_mime,
+            photo_name: row.photo_name,
+            taxe_prix: row.taxe_prix,
+          };
+        });
+
+    const fingerprint = rawRows
+      .map((r: any) => `${r.id}:${r.taxable ? 1 : 0}:${r.taxe_prix}:${r.updated_at || ''}:${r.photo_size ?? (r.photo_data ? r.photo_data.length : 0)}`)
+      .join('|');
+    const etag = `W/"huntable-${includePhotos ? 'full' : 'lite'}-${crypto.createHash('sha1').update(fingerprint).digest('hex').slice(0, 16)}"`;
+
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', 'private, max-age=300, stale-while-revalidate=86400');
+    res.removeHeader('Pragma');
+    res.removeHeader('Expires');
+    res.removeHeader('Surrogate-Control');
+
+    if (req.headers['if-none-match'] === etag) {
+      return res.status(304).end();
+    }
+
     res.json({ ok: true, data: huntable });
   } catch (error) {
     console.error('Error fetching huntable species:', error);

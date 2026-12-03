@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { resolveApiUrl } from "@/utils/environment";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
@@ -35,6 +36,8 @@ type GuideDeclaration = {
   lon?: number;
   location: string;
   photo_data?: any;
+  has_photo?: boolean;
+  photo_url?: string | null;
   photo_mime?: string;
   photo_name?: string;
   status: 'pending' | 'approved' | 'rejected';
@@ -86,10 +89,14 @@ export default function HuntingDeclarationsPage() {
     enabled: !!hunter?.id,
   });
 
-  // Récupérer les déclarations d'espèces faites par le guide pour ce chasseur
+  // Récupérer les déclarations d'espèces faites par le guide pour ce chasseur (mode léger sans Base64 inline)
   const { data: guideDeclarations = [], isLoading: isLoadingDeclarations } = useQuery<GuideDeclaration[]>({
     queryKey: ["/api/declaration-especes/guide-declarations", hunter?.id],
-    queryFn: () => apiRequest({ url: `/api/declaration-especes/guide-declarations/${hunter?.id}`, method: "GET" }),
+    queryFn: () =>
+      apiRequest({
+        url: `/api/declaration-especes/guide-declarations/${hunter?.id}?includePhotos=false`,
+        method: "GET",
+      }),
     enabled: !!hunter?.id,
   });
 
@@ -407,16 +414,32 @@ export default function HuntingDeclarationsPage() {
                       <div className="flex items-start gap-3">
                         {/* Vignette */}
                         <div className="w-14 h-14 rounded-md bg-gray-100 border flex items-center justify-center overflow-hidden flex-shrink-0">
-                          {declaration.photo_data ? (
-                            <img
-                              src={`data:${declaration.photo_mime};base64,${declaration.photo_data}`}
-                              alt={`Photo de ${declaration.nom_espece}`}
-                              className="w-full h-full object-cover cursor-zoom-in"
-                              onClick={() => setExpandedImage(`data:${declaration.photo_mime};base64,${declaration.photo_data}`)}
-                            />
-                          ) : (
-                            <span className="text-xl">🦌</span>
-                          )}
+                          {(() => {
+                            const token =
+                              typeof window !== "undefined"
+                                ? localStorage.getItem("token") || sessionStorage.getItem("token") || ""
+                                : "";
+                            const imgSrc = declaration.photo_data
+                              ? `data:${declaration.photo_mime || "image/jpeg"};base64,${declaration.photo_data}`
+                              : declaration.has_photo || declaration.photo_url
+                                ? resolveApiUrl(
+                                    `${declaration.photo_url || `/api/hunting-reports/${declaration.id}/photo`}${
+                                      token ? `?token=${encodeURIComponent(token)}` : ""
+                                    }`
+                                  )
+                                : null;
+                            return imgSrc ? (
+                              <img
+                                src={imgSrc}
+                                alt={`Photo de ${declaration.nom_espece}`}
+                                loading="lazy"
+                                className="w-full h-full object-cover cursor-zoom-in"
+                                onClick={() => setExpandedImage(imgSrc)}
+                              />
+                            ) : (
+                              <span className="text-xl">🦌</span>
+                            );
+                          })()}
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-2">

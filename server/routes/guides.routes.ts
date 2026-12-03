@@ -37,6 +37,11 @@ router.get('/', isAuthenticated, async (req, res) => {
     }
 
     // Utiliser SQL brut pour éviter les conflits de types Drizzle
+    const includePhoto = String(req.query.includePhoto ?? 'true').toLowerCase() !== 'false';
+    const photoSelect = includePhoto
+      ? sql`hg.photo, (hg.photo IS NOT NULL) AS "hasPhoto"`
+      : sql`NULL::text AS photo, (hg.photo IS NOT NULL) AS "hasPhoto"`;
+
     let rows: any[] = [];
     if (isRegionalAgent) {
       rows = await db.execute(sql`
@@ -48,7 +53,7 @@ router.get('/', isAuthenticated, async (req, res) => {
           hg.departement AS "zone",
           hg.region,
           hg.id_number AS "idNumber",
-          hg.photo,
+          ${photoSelect},
           hg.is_active AS "isActive",
           hg.created_at AS "createdAt",
           hg.user_id AS "userId",
@@ -70,7 +75,7 @@ router.get('/', isAuthenticated, async (req, res) => {
           hg.departement AS "zone",
           hg.region,
           hg.id_number AS "idNumber",
-          hg.photo,
+          ${photoSelect},
           hg.is_active AS "isActive",
           hg.created_at AS "createdAt",
           hg.user_id AS "userId",
@@ -93,7 +98,7 @@ router.get('/', isAuthenticated, async (req, res) => {
           hg.departement AS "zone",
           hg.region,
           hg.id_number AS "idNumber",
-          hg.photo,
+          ${photoSelect},
           hg.is_active AS "isActive",
           hg.created_at AS "createdAt",
           hg.user_id AS "userId",
@@ -106,7 +111,14 @@ router.get('/', isAuthenticated, async (req, res) => {
       ` as any) as any[];
     }
 
-    res.json(rows);
+    const mapped = includePhoto
+      ? rows
+      : rows.map((r: any) => ({
+          ...r,
+          photoUrl: r.hasPhoto ? `/api/guides/${r.id}/photo` : null,
+        }));
+
+    res.json(mapped);
   } catch (error) {
     console.error("Erreur lors de la récupération des guides:", error);
     res.status(500).json({ message: "Échec de la récupération des guides" });
@@ -114,12 +126,18 @@ router.get('/', isAuthenticated, async (req, res) => {
 });
 
 // Récupérer un guide spécifique par son ID (guide_id ou user_id)
+// ?includePhoto=false évite la lecture TOAST/Base64 (ex: 15 Mo) pour les écrans qui n'affichent pas la photo inline
 router.get('/:id', isAuthenticated, async (req, res) => {
   try {
     const id = Number(req.params.id);
     if (Number.isNaN(id)) {
       return res.status(400).json({ message: 'ID invalide' });
     }
+
+    const includePhoto = String(req.query.includePhoto ?? 'true').toLowerCase() !== 'false';
+    const photoSelect = includePhoto
+      ? sql`hg.photo, (hg.photo IS NOT NULL) AS "hasPhoto"`
+      : sql`NULL::text AS photo, (hg.photo IS NOT NULL) AS "hasPhoto"`;
 
     // Chercher d'abord par guide_id, puis par user_id
     const rows: any[] = await db.execute(sql`
@@ -131,7 +149,7 @@ router.get('/:id', isAuthenticated, async (req, res) => {
         hg.departement AS "zone",
         hg.region,
         hg.id_number AS "idNumber",
-        hg.photo,
+        ${photoSelect},
         hg.is_active AS "isActive",
         hg.created_at AS "createdAt",
         hg.user_id AS "userId",
@@ -148,7 +166,15 @@ router.get('/:id', isAuthenticated, async (req, res) => {
       return res.status(404).json({ message: 'Guide non trouvé' });
     }
 
-    res.json(rows[0]);
+    const guide = rows[0];
+    res.json(
+      includePhoto
+        ? guide
+        : {
+            ...guide,
+            photoUrl: guide.hasPhoto ? `/api/guides/${guide.id}/photo` : null,
+          }
+    );
   } catch (error) {
     console.error('Erreur lors de la récupération du guide:', error);
     res.status(500).json({ message: 'Échec de la récupération du guide' });
