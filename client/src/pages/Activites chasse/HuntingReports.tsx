@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { apiRequest } from '@/lib/api';
+import { compressVideoFrameToPhoto } from '@/lib/imageCompression';
 import { resolveApiUrl } from '@/utils/environment';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -72,6 +73,19 @@ type PermitCategory = {
   maxRenewals: number;
   isActive: boolean;
 };
+
+type GpsFix = {
+  lat: number;
+  lon: number;
+  coords: string;
+  accuracy: number | null;
+  capturedAt: number;
+  approximate: boolean;
+};
+
+const GPS_MAX_AGE_MS = 2 * 60 * 1000; // 2 minutes (dernier point connu réutilisable sans blocage)
+const GPS_APPROX_ACCURACY_M = 50;
+const GPS_APPROX_AGE_MS = 30 * 1000;
 
 const EMPTY_ARRAY: any[] = [];
 const EMPTY_OBJ: Record<string, any> = {};
@@ -137,6 +151,9 @@ export default function HuntingReports() {
   const [selectedSpecies, setSelectedSpecies] = useState<Species | null>(null);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [dialogGpsCoords, setDialogGpsCoords] = useState<string | null>(null);
+  const [gpsFix, setGpsFix] = useState<GpsFix | null>(null);
+  const lastKnownGpsRef = useRef<GpsFix | null>(null);
+  const gpsWatchIdRef = useRef<number | null>(null);
   const [geolocationStatus, setGeolocationStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [allowedCategories, setAllowedCategories] = useState<Array<'water' | 'small' | 'large'>>([]);
   const [remainingBySpeciesId, setRemainingBySpeciesId] = useState<Record<string | number, number | undefined>>({});
@@ -243,23 +260,48 @@ export default function HuntingReports() {
     setIsCameraOn(false);
   }, []);
 
+  const setPreviewObjectUrl = useCallback((nextUrl: string | null) => {
+    setCapturedDataUrl((prev) => {
+      if (prev && prev.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(prev);
+        } catch {}
+      }
+      return nextUrl;
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      setCapturedDataUrl((prev) => {
+        if (prev && prev.startsWith('blob:')) {
+          try {
+            URL.revokeObjectURL(prev);
+          } catch {}
+        }
+        return null;
+      });
+    };
+  }, []);
+
   const startCamera = useCallback(async () => {
     setCameraError(null);
     try {
-      console.log('Démarrage de la caméra...');
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
-      console.log('Stream obtenu:', stream);
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      });
       streamRef.current = stream;
       if (videoRef.current) {
-        console.log('Attribution du stream au video element...');
         videoRef.current.srcObject = stream;
 
-        // Attendre que les métadonnées soient chargées avant de jouer
         videoRef.current.onloadedmetadata = async () => {
-          console.log('Métadonnées vidéo chargées');
           try {
             await videoRef.current!.play();
-            console.log('Vidéo en cours de lecture');
             setIsCameraOn(true);
           } catch (playError) {
             console.error('Erreur lors de la lecture vidéo:', playError);
@@ -267,10 +309,8 @@ export default function HuntingReports() {
           }
         };
 
-        // Fallback si onloadedmetadata ne se déclenche pas
         setTimeout(() => {
           if (!isCameraOn && videoRef.current && videoRef.current.srcObject) {
-            console.log('Tentative de lecture vidéo (fallback)');
             videoRef.current.play().then(() => {
               setIsCameraOn(true);
             }).catch(console.error);
@@ -283,36 +323,31 @@ export default function HuntingReports() {
     }
   }, [isCameraOn]);
 
-  const capturePhoto = useCallback(() => {
+  // Capture unique avec redimensionnement 1280px max + WebP/JPEG 0.75 (sans double encodage toDataURL)
+  const capturePhoto = useCallback(async () => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video || !canvas) return;
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    canvas.toBlob((blob: Blob | null) => {
-      if (blob) {
-        const file = new File([blob], 'capture.jpg', { type: 'image/jpeg' });
-        setPhotoFile(file);
-        setHasCaptured(true);
-        try {
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-          setCapturedDataUrl(dataUrl);
-        } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
-        // On éteint la caméra après capture pour économiser la batterie
-        stopCamera();
-      }
-    }, 'image/jpeg', 0.9);
-  }, [stopCamera]);
+    const compressed = await compressVideoFrameToPhoto(video, canvas, {
+      maxDimension: 1280,
+      quality: 0.75,
+      filenameBase: 'capture',
+    });
+    if (compressed) {
+      setPhotoFile(compressed.file);
+      setHasCaptured(true);
+      setPreviewObjectUrl(compressed.previewUrl);
+      // On éteint la caméra après capture pour économiser la batterie
+      stopCamera();
+    }
+  }, [stopCamera, setPreviewObjectUrl]);
 
   const retakePhoto = useCallback(() => {
     setHasCaptured(false);
     setPhotoFile(null);
-    setCapturedDataUrl(null);
+    setPreviewObjectUrl(null);
     startCamera();
-  }, [startCamera]);
+  }, [startCamera, setPreviewObjectUrl]);
 
   // Démarrer automatiquement la caméra quand l'utilisateur choisit "espèce non listée"
   useEffect(() => {
@@ -673,81 +708,153 @@ export default function HuntingReports() {
     }
   };
 
-  const getDialogGeolocation = () => {
-    if (!navigator.geolocation) {
-      setGeolocationStatus('error');
-      return toast({ title: 'Géolocalisation non supportée', variant: 'destructive' });
-    }
-    setGeolocationStatus('loading');
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const coords = `${position.coords.latitude.toFixed(6)}, ${position.coords.longitude.toFixed(6)}`;
-        setDialogGpsCoords(coords);
-        setGeolocationStatus('success');
-        toast({ title: 'Position GPS capturée' });
+  const recordPosition = useCallback((position: GeolocationPosition): GpsFix => {
+    const lat = position.coords.latitude;
+    const lon = position.coords.longitude;
+    const accuracy = Number.isFinite(position.coords.accuracy) ? Math.round(position.coords.accuracy) : null;
+    const capturedAt = Number.isFinite(position.timestamp) && position.timestamp > 0 ? position.timestamp : Date.now();
+    const ageMs = Math.max(0, Date.now() - capturedAt);
+    const approximate = (accuracy !== null && accuracy > GPS_APPROX_ACCURACY_M) || ageMs > GPS_APPROX_AGE_MS;
+    const fix: GpsFix = {
+      lat,
+      lon,
+      coords: `${lat.toFixed(6)}, ${lon.toFixed(6)}`,
+      accuracy,
+      capturedAt,
+      approximate,
+    };
+    lastKnownGpsRef.current = fix;
+    setGpsFix(fix);
+    setDialogGpsCoords(fix.coords);
+    setGeolocationStatus('success');
+    return fix;
+  }, []);
+
+  // Pré-chauffage GPS non bloquant dès l'ouverture du formulaire de prélèvement
+  useEffect(() => {
+    if (!showForm || typeof navigator === 'undefined' || !navigator.geolocation) return;
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        recordPosition(pos);
       },
       () => {
-        setGeolocationStatus('error');
-        toast({ title: 'Erreur de géolocalisation', description: "Veuillez autoriser l'accès à votre position.", variant: 'destructive' });
-      }
+        // Silencieux en arrière-plan : ne jamais bloquer la saisie
+      },
+      { enableHighAccuracy: true, maximumAge: GPS_MAX_AGE_MS, timeout: 10000 }
     );
-  };
+    gpsWatchIdRef.current = watchId;
+    return () => {
+      if (gpsWatchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(gpsWatchIdRef.current);
+        gpsWatchIdRef.current = null;
+      }
+    };
+  }, [showForm, recordPosition]);
 
-  const handleSpeciesSelect = (species: Species) => {
-    setSelectedSpecies(species);
-    setDialogGpsCoords(null);
-    setGeolocationStatus('idle');
-    // Réinitialiser la saisie quantité à la valeur actuelle du formulaire
-    setQuantityInput(String(formData.quantity || 1));
-    getDialogGeolocation();
-  };
-
-  const handleConfirmSpecies = async (sex: 'Mâle' | 'Femelle' | 'Inconnu') => {
-    console.log('=== handleConfirmSpecies appelée ===');
-    
-    setGeolocationStatus('loading');
-    let freshCoords = dialogGpsCoords;
-    try {
-      freshCoords = await new Promise<string>((resolve, reject) => {
-        if (!navigator.geolocation) {
-          reject(new Error("La géolocalisation n'est pas supportée"));
-          return;
-        }
-        navigator.geolocation.getCurrentPosition(
-          (position) => resolve(`${position.coords.latitude}, ${position.coords.longitude}`),
-          (error) => reject(error),
-          { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
-        );
-      });
-      setDialogGpsCoords(freshCoords);
-      setGeolocationStatus('success');
-    } catch (err: any) {
-      console.error('❌ Erreur de rafraîchissement GPS:', err);
+  const getDialogGeolocation = useCallback((silent: boolean = false) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setGeolocationStatus('error');
-      toast({ title: 'Erreur GPS', description: err.message || 'Impossible de vérifier la position actuelle.', variant: 'destructive' });
+      if (!silent) toast({ title: 'Géolocalisation non supportée', variant: 'destructive' });
       return;
     }
 
-    console.log('Sex:', sex);
-    console.log('freshCoords:', freshCoords);
-    console.log('formData.permitNumber:', formData.permitNumber);
-    console.log('isCustomSpecies:', isCustomSpecies);
-    console.log('customSpeciesName:', customSpeciesName);
-    console.log('photoFile:', photoFile);
-    console.log('hasCaptured:', hasCaptured);
-    console.log('selectedSpecies:', selectedSpecies);
-    console.log('formData:', formData);
+    // Si un point récent (< 2 min) existe déjà, l'afficher immédiatement sans bloquer
+    const cached = lastKnownGpsRef.current;
+    if (cached && Date.now() - cached.capturedAt <= GPS_MAX_AGE_MS) {
+      const ageMs = Date.now() - cached.capturedAt;
+      const updatedFix: GpsFix = {
+        ...cached,
+        approximate: (cached.accuracy !== null && cached.accuracy > GPS_APPROX_ACCURACY_M) || ageMs > GPS_APPROX_AGE_MS,
+      };
+      setGpsFix(updatedFix);
+      setDialogGpsCoords(updatedFix.coords);
+      setGeolocationStatus('success');
+    } else {
+      setGeolocationStatus('loading');
+    }
 
+    // Rafraîchissement non bloquant en arrière-plan
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        recordPosition(position);
+        if (!silent) toast({ title: 'Position GPS capturée' });
+      },
+      () => {
+        if (!lastKnownGpsRef.current) {
+          setGeolocationStatus('error');
+          if (!silent) {
+            toast({
+              title: 'Erreur de géolocalisation',
+              description: "Veuillez autoriser l'accès à votre position.",
+              variant: 'destructive',
+            });
+          }
+        }
+      },
+      { enableHighAccuracy: true, timeout: 4000, maximumAge: GPS_MAX_AGE_MS }
+    );
+  }, [recordPosition, toast]);
+
+  const handleSpeciesSelect = (species: Species) => {
+    setSelectedSpecies(species);
+    setQuantityInput(String(formData.quantity || 1));
+    getDialogGeolocation(true);
+  };
+
+  const handleConfirmSpecies = async (sex: 'Mâle' | 'Femelle' | 'Inconnu') => {
+    // Règle validée : utiliser immédiatement le dernier point connu < 2 min (zéro attente bloquante).
+    // Si aucun point < 2 min n'existe encore, tenter un fix rapide 1,5s puis retomber sur le dernier point connu.
+    let activeFix: GpsFix | null = gpsFix || lastKnownGpsRef.current;
+    const isFreshEnough = activeFix && Date.now() - activeFix.capturedAt <= GPS_MAX_AGE_MS;
+
+    if (!isFreshEnough && typeof navigator !== 'undefined' && navigator.geolocation) {
+      setGeolocationStatus('loading');
+      try {
+        const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: false,
+            timeout: 1500,
+            maximumAge: GPS_MAX_AGE_MS,
+          });
+        });
+        activeFix = recordPosition(position);
+      } catch {
+        // Ne jamais bloquer si un dernier point connu existe (même > 2 min)
+        if (lastKnownGpsRef.current) {
+          activeFix = { ...lastKnownGpsRef.current, approximate: true };
+          setGpsFix(activeFix);
+          setDialogGpsCoords(activeFix.coords);
+          setGeolocationStatus('success');
+        } else {
+          setGeolocationStatus('error');
+        }
+      }
+    } else if (activeFix) {
+      const ageMs = Math.max(0, Date.now() - activeFix.capturedAt);
+      const isApprox =
+        (activeFix.accuracy !== null && activeFix.accuracy > GPS_APPROX_ACCURACY_M) ||
+        ageMs > GPS_APPROX_AGE_MS;
+      if (isApprox !== activeFix.approximate) {
+        activeFix = { ...activeFix, approximate: isApprox };
+        setGpsFix(activeFix);
+      }
+    }
+
+    const freshCoords = activeFix?.coords || dialogGpsCoords;
     if (!freshCoords) {
-      console.log('❌ GPS manquant');
       toast({ title: 'GPS requis', description: 'Autorisez la géolocalisation', variant: 'destructive' });
       return;
     }
     if (!formData.permitNumber) {
-      console.log('❌ Permis manquant');
       toast({ title: 'Permis requis', description: 'Sélectionnez votre permis actif', variant: 'destructive' });
       return;
     }
+    const gpsAccuracy = activeFix?.accuracy ?? null;
+    const gpsCapturedAt = activeFix ? new Date(activeFix.capturedAt).toISOString() : new Date().toISOString();
+    const gpsApproximate = Boolean(activeFix?.approximate);
+    const gpsAccuracySuffix = gpsAccuracy !== null ? ` (±${gpsAccuracy}m)` : '';
+    const locationLabel = `${gpsApproximate ? 'GPS approximatif' : 'GPS'}: ${freshCoords}${gpsAccuracySuffix}`;
+
     // Validation quantité (utiliser quantityInput pour prendre en compte la saisie en cours)
     const rawNum = parseInt((quantityInput || '').trim(), 10);
     const minQ = 1;
@@ -783,7 +890,10 @@ export default function HuntingReports() {
           sex,
           speciesId: 'custom',
           coordinates: freshCoords,
-          location: `GPS: ${freshCoords}`,
+          location: locationLabel,
+          gpsAccuracy,
+          gpsCapturedAt,
+          gpsApproximate,
           category: selectedSpecies?.category || selectedCategory,
           nom_espece: customSpeciesName?.trim() ? customSpeciesName.trim() : undefined,
           nom_scientifique: customScientificName?.trim() ? customScientificName.trim() : undefined,
@@ -799,7 +909,10 @@ export default function HuntingReports() {
           sex,
           speciesId: selectedSpecies.id,
           coordinates: freshCoords,
-          location: `GPS: ${freshCoords}`,
+          location: locationLabel,
+          gpsAccuracy,
+          gpsCapturedAt,
+          gpsApproximate,
           category: selectedSpecies.category,
           nom_espece: selectedSpecies.name,
           nom_scientifique: selectedSpecies.scientificName,
@@ -813,6 +926,7 @@ export default function HuntingReports() {
       setCustomSpeciesName('');
       setCustomScientificName('');
       setPhotoFile(null);
+      setPreviewObjectUrl(null);
       setHasCaptured(false);
       setCameraRequested(false);
     } catch {
@@ -996,7 +1110,7 @@ export default function HuntingReports() {
                             <TabsContent key={cat} value={cat}>
                               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-3 md:gap-4">
                                 {/* Carte pour ajouter une espèce non présente */}
-                                <Card className="cursor-pointer hover:shadow-lg transition-shadow duration-200 flex flex-col items-center text-center p-1.5 sm:p-2 bg-white border-dashed border-2 border-amber-300 hover:border-amber-500" onClick={() => { setIsCustomSpecies(true); setSelectedSpecies({ id: 'custom', name: 'Espèce non listée', category: cat as any, emoji: '🦌' }); setDialogGpsCoords(null); setGeolocationStatus('idle'); getDialogGeolocation(); }}>
+                                <Card className="cursor-pointer hover:shadow-lg transition-shadow duration-200 flex flex-col items-center text-center p-1.5 sm:p-2 bg-white border-dashed border-2 border-amber-300 hover:border-amber-500" onClick={() => { setIsCustomSpecies(true); setSelectedSpecies({ id: 'custom', name: 'Espèce non listée', category: cat as any, emoji: '🦌' }); getDialogGeolocation(true); }}>
                                   <div className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center rounded-md mb-1 sm:mb-2 bg-amber-50 text-xl sm:text-2xl md:text-3xl">➕</div>
                                   <CardTitle className="text-xs sm:text-sm font-semibold text-amber-900 break-words">Ajouter une espèce non listée</CardTitle>
                                 </Card>
@@ -1140,7 +1254,7 @@ export default function HuntingReports() {
                             )}
                             {/* Bouton pour annuler et revenir à l'image par défaut */}
                             <div className="absolute top-3 right-3">
-                              <Button type="button" variant="secondary" size="sm" onClick={() => { setCameraRequested(false); setHasCaptured(false); setCapturedDataUrl(null); stopCamera(); }}>
+                              <Button type="button" variant="secondary" size="sm" onClick={() => { setCameraRequested(false); setHasCaptured(false); setPreviewObjectUrl(null); stopCamera(); }}>
                                 Annuler
                               </Button>
                             </div>
@@ -1181,7 +1295,7 @@ export default function HuntingReports() {
                           variant="secondary"
                           size="icon"
                           className="absolute bottom-3 right-3 rounded-full shadow-md"
-                          onClick={() => { setHasCaptured(false); setCapturedDataUrl(null); setCameraRequested(true); startCamera(); }}
+                          onClick={() => { setHasCaptured(false); setPreviewObjectUrl(null); setCameraRequested(true); startCamera(); }}
                           title="Activer la caméra"
                         >
                           <Camera className="w-5 h-5" />
@@ -1267,18 +1381,38 @@ export default function HuntingReports() {
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:gap-4">
                     <div>
-                      <Label htmlFor="species-gps" className="text-xs sm:text-sm">GPS (lieu de prélèvement)</Label>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <Label htmlFor="species-gps" className="text-xs sm:text-sm">GPS (lieu de prélèvement)</Label>
+                        {gpsFix && (
+                          <span
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                              gpsFix.approximate
+                                ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                            }`}
+                          >
+                            {gpsFix.approximate ? 'GPS approximatif' : 'GPS précis'}
+                            {gpsFix.accuracy !== null ? ` (±${gpsFix.accuracy}m)` : ''}
+                          </span>
+                        )}
+                      </div>
                       <div className="flex items-center gap-2">
                         <Input
                           id="species-gps"
                           value={dialogGpsCoords || (geolocationStatus === 'loading' ? 'Acquisition...' : 'Erreur GPS')}
                           readOnly
-                          className={`w-full sm:max-w-[260px] text-xs sm:text-sm ${geolocationStatus === 'error' ? 'border-red-500' : 'border-emerald-300'} bg-emerald-50 text-emerald-700 font-semibold`}
+                          className={`w-full sm:max-w-[260px] text-xs sm:text-sm ${
+                            geolocationStatus === 'error'
+                              ? 'border-red-500'
+                              : gpsFix?.approximate
+                                ? 'border-amber-400 bg-amber-50 text-amber-800'
+                                : 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                          } font-semibold`}
                         />
                         <Button
                           variant="ghost"
                           size="icon"
-                          onClick={getDialogGeolocation}
+                          onClick={() => getDialogGeolocation(false)}
                           disabled={geolocationStatus === 'loading'}
                           className="flex-shrink-0"
                         >

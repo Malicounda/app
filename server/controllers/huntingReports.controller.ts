@@ -98,8 +98,30 @@ export const createHuntingReport = async (req: Request, res: Response) => {
     const category = req.body.category;
     const nom_espece = req.body.nom_espece;
     const nom_scientifique = req.body.nom_scientifique;
-    // Location: valeur par défaut basée sur les coordonnées si non fournie
-    const location = req.body.location || (coordinates ? `GPS: ${coordinates}` : null);
+    // Métadonnées GPS optionnelles (rétrocompatibles avec anciens APK)
+    const gpsAccuracyRaw = req.body.gpsAccuracy;
+    const gpsAccuracy = gpsAccuracyRaw != null && gpsAccuracyRaw !== '' ? Number(gpsAccuracyRaw) : null;
+    const gpsApproximate =
+      req.body.gpsApproximate === true ||
+      String(req.body.gpsApproximate || '').toLowerCase() === 'true';
+    const gpsCapturedAt =
+      typeof req.body.gpsCapturedAt === 'string' && req.body.gpsCapturedAt.trim()
+        ? req.body.gpsCapturedAt.trim()
+        : null;
+
+    // Location: valeur par défaut enrichie avec précision/indicateur approximatif si fournis
+    const accuracyTag =
+      gpsAccuracy != null && Number.isFinite(gpsAccuracy) ? ` (±${Math.round(gpsAccuracy)}m)` : '';
+    const capturedTag = gpsCapturedAt ? ` [${gpsCapturedAt}]` : '';
+    const defaultLocation = coordinates
+      ? `${gpsApproximate ? 'GPS approximatif' : 'GPS'}: ${coordinates}${accuracyTag}${capturedTag}`
+      : null;
+    const rawLocation = typeof req.body.location === 'string' && req.body.location.trim()
+      ? req.body.location.trim()
+      : null;
+    const location = rawLocation
+      ? (gpsCapturedAt && !rawLocation.includes('[') ? `${rawLocation}${capturedTag}` : rawLocation)
+      : defaultLocation;
     
     // Nouveaux champs pour gérer les déclarations par guides
     const hunterIdRaw = req.body.hunterId;
