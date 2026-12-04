@@ -56,6 +56,9 @@ jobs:
           cache: 'npm'
 
       - name: Install & build production artifacts
+        env:
+          VITE_OTA_BASE_URL: https://syscodi.org/ota
+          OTA_BASE_URL: https://syscodi.org/ota
         run: |
           npm ci
           npm run build:shared

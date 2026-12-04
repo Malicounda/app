@@ -178,7 +178,7 @@ function main() {
   const zipPath = path.join(bundlesDir, zipName);
   fs.writeFileSync(zipPath, zipBuffer);
 
-  const otaBaseUrl = (process.env.OTA_BASE_URL || process.env.VITE_OTA_BASE_URL || '/ota')
+  const otaBaseUrl = (process.env.OTA_BASE_URL || process.env.VITE_OTA_BASE_URL || 'https://syscodi.org/ota')
     .trim()
     .replace(/\/+$/, '');
 
