@@ -1,18 +1,23 @@
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
+import { useCarnetOffline } from '@/hooks/useCarnetOffline';
+import { SLOW_POLLING_FALLBACK_MS, useSocketConnected } from '@/hooks/use-notifications';
+import { LocalOutboxImage } from '@/components/carnet/LocalOutboxImage';
+import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
+import { CarnetHarvestStatusBadge, CarnetSyncBanner } from '@/components/carnet/CarnetSyncBanner';
 import { apiRequest } from '@/lib/api';
-import { useQuery } from '@tanstack/react-query';
+import { mergeActivitiesWithOutbox, mergeDeltaActivityLists } from '../../../../shared/carnetOfflineHelpers';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, isValid, parseISO } from 'date-fns';
-import { Eye, Feather, FileText } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Eye, Feather, FileText, X, ZoomIn } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'wouter';
-import { resolveApiUrl } from '@/utils/environment';
 
 // Types pour les activités de chasse
 interface HuntingSpecies {
@@ -95,10 +100,29 @@ export default function HuntingActivities() {
   const { user } = useAuth();
   const { toast } = useToast();
   const [, setLocation] = useLocation();
-  const token = typeof window !== 'undefined' ? (localStorage.getItem('token') || sessionStorage.getItem('token')) : '';
+  const queryClient = useQueryClient();
+  const carnetOffline = useCarnetOffline();
+  const socketConnected = useSocketConnected();
 
-  // Vérifier si le chasseur a des permis actifs (cache partagé avec HuntingReports)
-  const { data: hunterPermits = [] } = useQuery({
+  // Actualisation temps réel sur Capture 1 ("Mes Prélèvements") dès qu'un envoi se termine ou que le réseau revient
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onCarnetRefresh = () => {
+      void queryClient.invalidateQueries({ queryKey: ['/api/hunting-activities'] });
+      void queryClient.invalidateQueries({ queryKey: ['/api/taxes/by-permit'] });
+    };
+    window.addEventListener('carnet-synced-item', onCarnetRefresh);
+    window.addEventListener('carnet-socket-updated', onCarnetRefresh);
+    window.addEventListener('online', onCarnetRefresh);
+    return () => {
+      window.removeEventListener('carnet-synced-item', onCarnetRefresh);
+      window.removeEventListener('carnet-socket-updated', onCarnetRefresh);
+      window.removeEventListener('online', onCarnetRefresh);
+    };
+  }, [queryClient]);
+
+  // Vérifier si le chasseur a des permis actifs (cache partagé avec HuntingReports + snapshot offline)
+  const { data: queryHunterPermits = [] } = useQuery({
     queryKey: ['hunter-permits'],
     queryFn: async () => {
       if (user?.role !== 'hunter') return [];
@@ -107,11 +131,15 @@ export default function HuntingActivities() {
       return permits;
     },
     enabled: user?.role === 'hunter',
-    refetchOnMount: true,
+    refetchOnMount: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     staleTime: 60_000,
   });
+  const hunterPermits =
+    Array.isArray(queryHunterPermits) && queryHunterPermits.length > 0
+      ? queryHunterPermits
+      : (carnetOffline.snapshot?.role === 'hunter' ? carnetOffline.snapshot?.permits || [] : []);
 
   // Vérifier si le chasseur a des permis actifs (non expirés et non suspendus)
   const hasActivePermits = Array.isArray(hunterPermits) && hunterPermits.some((permit: any) => {
@@ -128,6 +156,8 @@ export default function HuntingActivities() {
   const [editReason, setEditReason] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [activeTab, setActiveTab] = useState('list');
+  const [openConflictsModal, setOpenConflictsModal] = useState(false);
+  const [zoomPhoto, setZoomPhoto] = useState<{ src?: string; localPhotoId?: string; alt: string } | null>(null);
   // Pagination (5 éléments par page)
   const [page, setPage] = useState(1);
   const pageSize = 5;
@@ -157,25 +187,47 @@ export default function HuntingActivities() {
   const queryId = isGuide ? (user?.guideId || guideProfile?.id || user?.id) : user?.hunterId;
   const endpointPath = isGuide ? 'guide' : 'hunter';
 
-  // Récupérer les activités de chasse unifiées (clé unifiée avec HuntingReports)
-  const { data: unifiedActivities = [], isLoading: activitiesLoading } = useQuery({
+  // Helper unifié d'URL photo (zéro JWT dans URL, partagé carte <-> modale + cache vignettes 50 Mo)
+  const getActivityPhotoUrl = (activity: HuntingActivity) => {
+    if (!activity.photoAvailable || !activity.reportId) return '';
+    return `/api/hunting-activities/${activity.reportId}/photo?source_type=${encodeURIComponent(
+      (activity as any).source_type || ''
+    )}&status=${encodeURIComponent(activity.status || '')}&is_validated=${
+      activity.type === 'validated' ? 'true' : 'false'
+    }`;
+  };
+
+  // Récupérer les activités de chasse unifiées (lecture instantanée depuis snapshot local + delta / fallback)
+  const { data: unifiedActivities = [] } = useQuery({
     queryKey: ['/api/hunting-activities', endpointPath, queryId],
     queryFn: async () => {
       if (!queryId) return [];
-      const response = await apiRequest<UnifiedActivity[]>('GET', `/api/hunting-activities/${endpointPath}/${queryId}`);
+      const response = await apiRequest<UnifiedActivity[]>('GET', `/api/hunting-activities/${endpointPath}/${queryId}?limit=20`);
       const data = Array.isArray(response) ? response : (response as any)?.data || [];
       return data as UnifiedActivity[];
     },
     enabled: !!queryId,
-    refetchOnMount: true,
+    // Lecture locale instantanée via IndexedDB (carnetOffline) ; éviter un refetch bloquant à chaque ouverture d'onglet
+    refetchOnMount: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
-    staleTime: 30_000,
-    refetchInterval: 60_000,
+    staleTime: 120_000,
+    // Événementiel via Socket.IO ('carnet:updated') ; fallback lent 120s uniquement si WebSocket coupée
+    refetchInterval: !!queryId && !socketConnected ? SLOW_POLLING_FALLBACK_MS : false,
+    refetchIntervalInBackground: false,
   });
 
+  // Fusion instantanée sans spinner : snapshot carnet_cache + delta query + outbox locale
+  const consolidatedRawActivities = useMemo(() => {
+    const serverActivitiesMerged = mergeDeltaActivityLists(
+      (carnetOffline.snapshot?.activities as UnifiedActivity[]) || [],
+      Array.isArray(unifiedActivities) ? unifiedActivities : []
+    );
+    return mergeActivitiesWithOutbox(serverActivitiesMerged, carnetOffline.outboxItems);
+  }, [carnetOffline.snapshot?.activities, unifiedActivities, carnetOffline.outboxItems]);
+
   // Convertir les activités unifiées au format attendu par l'interface
-  const activities: HuntingActivity[] = unifiedActivities.map((activity: UnifiedActivity) => {
+  const activities: HuntingActivity[] = useMemo(() => consolidatedRawActivities.map((activity: any) => {
     let calculatedType: 'validated' | 'pending' | 'rejected' | 'direct' = 'direct';
     if (activity.is_validated_activity || activity.status === 'approved') {
       calculatedType = 'validated';
@@ -184,7 +236,6 @@ export default function HuntingActivities() {
     } else if (activity.status === 'pending' || activity.status === null) {
       calculatedType = 'pending';
     }
-    console.log(`[HuntingActivities] Mapping activity id=${activity.id}, source_type=${activity.source_type}, status=${activity.status}, calculatedType=${calculatedType}`);
 
     // Nettoyer les éventuels libellés génériques issus de couches SIG
     const cleanTerritoryLabel = (val?: string | null) => {
@@ -243,13 +294,19 @@ export default function HuntingActivities() {
       status: activity.status,
       coordinates: activity.lat && activity.lon ? `${activity.lat}, ${activity.lon}` : undefined,
       type: calculatedType,
-      photoAvailable: !!activity.photo_data,
+      photoAvailable: Boolean(activity.photo_data || activity.has_photo || activity.photoAvailable),
       reportId: activity.is_validated_activity ? (activity as any).id : activity.source_id,
       activityNumber: activity.activity_number,
       source_type: activity.source_type,
       review_notes: (activity as any).review_notes,
-    };
-  });
+      isOptimistic: Boolean(activity.isOptimistic),
+      clientId: activity.clientId,
+      syncStatus: activity.syncStatus,
+      uploadProgress: activity.uploadProgress,
+      syncError: activity.syncError,
+      localPhotoId: activity.localPhotoId,
+    } as HuntingActivity & Record<string, any>;
+  }), [consolidatedRawActivities]);
 
   // Ancien chargement direct des déclarations supprimé: on s'appuie uniquement sur l'endpoint unifié
 
@@ -285,28 +342,36 @@ export default function HuntingActivities() {
     return isValid(d) ? format(d, fmt) : '-';
   };
 
-  // Utiliser uniquement les activités unifiées (validées + en attente)
-  const allActivities = [...activities].sort((a: any, b: any) => safeTime(b.date) - safeTime(a.date));
-
-  // Fonction pour filtrer les activités
-  const filteredActivities = allActivities.filter((activity) => {
-    return (
+  // Filtrage + tri optimisé : les prélèvements locaux/en cours d'envoi restent toujours épinglés en tête de page 1
+  const filteredActivities = useMemo(() => {
+    return activities.filter((activity) => (
       (filters.region === '' || (activity.region && activity.region.toLowerCase().includes(filters.region.toLowerCase()))) &&
       (filters.date === '' || activity.date.includes(filters.date)) &&
       (filters.species === '' || (Array.isArray(activity.species) && activity.species.some((s: HuntingSpecies) => s.name.toLowerCase().includes(filters.species.toLowerCase()))))
-    );
-  });
+    ));
+  }, [activities, filters.region, filters.date, filters.species]);
 
-  // Tri et pagination (calculés après les filtres et après les états page/pageSize)
-  const sortedActivities = filteredActivities
-    .slice()
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  const sortedActivities = useMemo(() => {
+    return filteredActivities
+      .slice()
+      .sort((a: any, b: any) => {
+        const aOpt = a.isOptimistic ? 1 : 0;
+        const bOpt = b.isOptimistic ? 1 : 0;
+        if (aOpt !== bOpt) return bOpt - aOpt;
+        const tb = safeTime(b.date) || new Date(b.date).getTime() || 0;
+        const ta = safeTime(a.date) || new Date(a.date).getTime() || 0;
+        return tb - ta;
+      });
+  }, [filteredActivities]);
   const totalItems = sortedActivities.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
   const currentPage = Math.min(page, totalPages);
   const startIndex = (currentPage - 1) * pageSize;
   const endIndex = Math.min(startIndex + pageSize, totalItems);
-  const paginatedActivities = sortedActivities.slice(startIndex, endIndex);
+  const paginatedActivities = useMemo(
+    () => sortedActivities.slice(startIndex, endIndex),
+    [sortedActivities, startIndex, endIndex]
+  );
 
   // Revenir à la page 1 quand les filtres changent
   useEffect(() => {
@@ -426,6 +491,14 @@ export default function HuntingActivities() {
               </TabsList>
             </Tabs>
           </div>
+          <CarnetSyncBanner
+            pendingItems={carnetOffline.pendingItems}
+            conflictItems={carnetOffline.conflictItems}
+            quotaReport={carnetOffline.quotaReport}
+            permits={hunterPermits}
+            externalOpenConflicts={openConflictsModal}
+            onExternalConflictsClose={() => setOpenConflictsModal(false)}
+          />
           {!showForm ? (
             <div className="relative flex-1 flex flex-col min-h-0">
               {/* Pages du carnet */}
@@ -502,23 +575,33 @@ export default function HuntingActivities() {
                                   {sortedActivities.length - (startIndex + index)}
                                 </div>
 
-                                {/* Badge pour indiquer le type d'activité */}
+                                {/* Badge pour indiquer le statut sync / validation */}
                                 <div className="absolute -right-2 -top-2">
-                                  {activity.type === 'validated' ? (
+                                  {(activity as any).isOptimistic ? (
+                                    <CarnetHarvestStatusBadge
+                                      syncStatus={(activity as any).syncStatus}
+                                      uploadProgress={(activity as any).uploadProgress}
+                                      onResolveClick={
+                                        (activity as any).syncStatus === 'conflict'
+                                          ? () => setOpenConflictsModal(true)
+                                          : undefined
+                                      }
+                                    />
+                                  ) : activity.type === 'validated' ? (
                                     <Badge className="bg-green-600 text-white border-green-700">
-                                      ✓ Validée
+                                      ✓ Envoyé · Validée
                                     </Badge>
                                   ) : activity.type === 'rejected' ? (
                                     <Badge variant="destructive" className="bg-red-600">
                                       ✗ Rejetée
                                     </Badge>
                                   ) : activity.type === 'pending' ? (
-                                    <Badge variant="outline" className="bg-amber-100 text-amber-800 border-amber-300">
-                                      ⏳ En attente
+                                    <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-300">
+                                      ✓ Envoyé (en attente validation)
                                     </Badge>
                                   ) : (
-                                    <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-300">
-                                      📝 Déclaration directe
+                                    <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-300">
+                                      ✓ Envoyé
                                     </Badge>
                                   )}
                                 </div>
@@ -552,17 +635,17 @@ export default function HuntingActivities() {
                                       </div>
                                     ) : null}
                                     <div className="flex flex-col items-center">
-                                      {activity.photoAvailable && activity.reportId ? (
-                                        <img
-                                          src={resolveApiUrl(`/api/hunting-activities/${activity.reportId}/photo?source_type=${(activity as any).source_type || ''}&status=${activity.status || ''}&is_validated=${activity.type === 'validated' ? 'true' : 'false'}${token ? `&token=${token}` : ''}`)}
+                                      {(activity as any).localPhotoId ? (
+                                        <LocalOutboxImage
+                                          localPhotoId={(activity as any).localPhotoId}
                                           alt={activity.species[0]?.name && activity.species[0].name !== 'null' ? `Photo: ${activity.species[0].name}` : "Photo de l'espèce déclarée"}
-                                          loading="lazy"
-                                          decoding="async"
                                           className="w-24 h-24 object-cover rounded-md border-2 border-amber-300 bg-white shadow-sm mb-2"
-                                          onError={(e) => {
-                                            (e.target as HTMLImageElement).src = '/fallback-image-url.png';
-                                            (e.target as HTMLImageElement).style.display = 'none';
-                                          }}
+                                        />
+                                      ) : activity.photoAvailable && activity.reportId ? (
+                                        <AuthenticatedImage
+                                          src={getActivityPhotoUrl(activity)}
+                                          alt={activity.species[0]?.name && activity.species[0].name !== 'null' ? `Photo: ${activity.species[0].name}` : "Photo de l'espèce déclarée"}
+                                          className="w-24 h-24 object-cover rounded-md border-2 border-amber-300 bg-white shadow-sm mb-2"
                                         />
                                       ) : null}
                                       <div className="w-full">
@@ -588,32 +671,47 @@ export default function HuntingActivities() {
                                 </div>
                               </div>
                             ))}
-                            {/* Pagination Controls */}
-                            {totalItems > pageSize && (
-                              <div className="flex items-center justify-end pt-2">
-                                <div className="flex gap-2">
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                                    disabled={currentPage === 1}
-                                    className="bg-amber-100 border-amber-300 text-amber-800 hover:bg-amber-200"
-                                  >
-                                    Précédent
-                                  </Button>
-                                  <span className="px-2 text-sm text-amber-800">
-                                    Page {currentPage} / {totalPages}
-                                  </span>
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                                    disabled={currentPage >= totalPages}
-                                    className="bg-amber-100 border-amber-300 text-amber-800 hover:bg-amber-200"
-                                  >
-                                    Suivant
-                                  </Button>
+                            {/* Pagination Controls + Curseur historique */}
+                            {(totalItems > pageSize || carnetOffline.hasMore) && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                                <div>
+                                  {carnetOffline.hasMore && (
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => void carnetOffline.loadMoreHistory()}
+                                      disabled={carnetOffline.isLoadingMore}
+                                      className="bg-white border-amber-300 text-amber-800 hover:bg-amber-100"
+                                    >
+                                      {carnetOffline.isLoadingMore ? 'Chargement...' : "Charger plus d'historique"}
+                                    </Button>
+                                  )}
                                 </div>
+                                {totalItems > pageSize && (
+                                  <div className="flex gap-2">
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                                      disabled={currentPage === 1}
+                                      className="bg-amber-100 border-amber-300 text-amber-800 hover:bg-amber-200"
+                                    >
+                                      Précédent
+                                    </Button>
+                                    <span className="px-2 text-sm text-amber-800">
+                                      Page {currentPage} / {totalPages}
+                                    </span>
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                                      disabled={currentPage >= totalPages}
+                                      className="bg-amber-100 border-amber-300 text-amber-800 hover:bg-amber-200"
+                                    >
+                                      Suivant
+                                    </Button>
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>
@@ -763,222 +861,275 @@ export default function HuntingActivities() {
           )}
         </div>
       </div>
-      {/* Global Dialog for Activity Details */}
-      <Dialog open={selectedActivityIndex !== null} onOpenChange={(open) => !open && setSelectedActivityIndex(null)}>
+      {/* Global Dialog for Activity Details — layout mobile fluide, sans Dialog imbriqué */}
+      <Dialog
+        open={selectedActivityIndex !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setZoomPhoto(null);
+            setSelectedActivityIndex(null);
+          }
+        }}
+      >
         {selectedActivityIndex !== null && sortedActivities[selectedActivityIndex] && (
           (() => {
-            const activity = sortedActivities[selectedActivityIndex];
+            const activity = sortedActivities[selectedActivityIndex] as HuntingActivity & Record<string, any>;
+            const primarySpecies = Array.isArray(activity.species) && activity.species.length > 0 ? activity.species[0] : null;
+            const speciesName = primarySpecies?.name && primarySpecies.name !== 'null' ? primarySpecies.name : 'Espèce inconnue';
+            const speciesCount = typeof primarySpecies?.count === 'number' ? primarySpecies.count : 1;
+            const hasLocalPhoto = Boolean(activity.localPhotoId);
+            const serverPhotoUrl = !hasLocalPhoto && activity.photoAvailable && activity.reportId ? getActivityPhotoUrl(activity) : '';
             return (
-              <DialogContent className="top-auto bottom-0 left-0 right-0 translate-x-0 translate-y-0 w-full max-w-full rounded-t-2xl rounded-b-none max-h-[92dvh] sm:top-[50%] sm:bottom-auto sm:left-[50%] sm:right-auto sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[calc(100vw-2rem)] sm:max-w-2xl sm:rounded-2xl sm:max-h-[88dvh] flex flex-col overflow-hidden p-0 gap-0 border-0 bg-stone-100 shadow-2xl">
-                <div className="bg-amber-100 py-2.5 px-3 sm:py-3 sm:px-5 border-b border-amber-200 shrink-0">
-                  <DialogHeader className="space-y-0.5">
-                    <DialogTitle className="font-serif text-lg sm:text-2xl text-amber-900 text-center">Détails du prélèvement</DialogTitle>
-                    <DialogDescription className="text-center text-amber-700 font-medium text-xs sm:text-sm flex items-center justify-center gap-2 flex-wrap">
-                      <span>📅 {safeFormatDate(activity.date)}</span>
-                      {sortedActivities.length > 1 && (
-                        <span className="inline-flex items-center rounded-full bg-amber-200/70 px-2 py-0.5 text-[10px] sm:text-xs font-semibold text-amber-900">
-                          {selectedActivityIndex + 1} / {sortedActivities.length}
-                        </span>
-                      )}
+              <DialogContent className="top-auto bottom-0 left-0 right-0 translate-x-0 translate-y-0 w-full max-w-full rounded-t-2xl rounded-b-none h-[88dvh] max-h-[88dvh] sm:top-[50%] sm:bottom-auto sm:left-[50%] sm:right-auto sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[calc(100vw-2rem)] sm:max-w-xl sm:rounded-2xl sm:h-auto sm:max-h-[88dvh] flex flex-col overflow-hidden p-0 gap-0 border-0 bg-stone-50 shadow-2xl">
+                {/* En-tête compacte : Espèce + Date + Compteur + Statut visibles sans scroller */}
+                <div className="bg-gradient-to-r from-amber-100 via-amber-50 to-amber-100 px-4 pt-3 pb-2.5 border-b border-amber-200/80 shrink-0">
+                  <div className="w-10 h-1 rounded-full bg-amber-300/90 mx-auto mb-2 sm:hidden" />
+                  <DialogHeader className="space-y-1 text-left">
+                    <div className="flex items-start justify-between gap-2 pr-6">
+                      <div className="min-w-0">
+                        <DialogTitle className="font-serif text-lg sm:text-xl text-amber-950 leading-tight truncate">
+                          {speciesName}
+                        </DialogTitle>
+                        {primarySpecies?.scientificName && (
+                          <p className="text-xs text-stone-500 italic truncate mt-0.5">
+                            {primarySpecies.scientificName}
+                          </p>
+                        )}
+                      </div>
+                      <span className="shrink-0 bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs px-2.5 py-0.5 rounded-full font-bold">
+                        Qté : {speciesCount}
+                      </span>
+                    </div>
+                    <DialogDescription asChild>
+                      <div className="flex items-center flex-wrap gap-1.5 pt-1 text-xs text-amber-800">
+                        <span className="font-medium">📅 {safeFormatDate(activity.date, 'dd/MM/yyyy • HH:mm')}</span>
+                        {primarySpecies?.sex && primarySpecies.sex !== 'null' && (
+                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                            primarySpecies.sex === 'Mâle' ? 'bg-blue-100 text-blue-800' :
+                            primarySpecies.sex === 'Femelle' ? 'bg-pink-100 text-pink-800' :
+                            'bg-stone-200 text-stone-700'
+                          }`}>
+                            {primarySpecies.sex}
+                          </span>
+                        )}
+                        {sortedActivities.length > 1 && (
+                          <span className="inline-flex items-center rounded-full bg-amber-200/80 px-2 py-0.5 text-[11px] font-semibold text-amber-950">
+                            {selectedActivityIndex + 1} / {sortedActivities.length}
+                          </span>
+                        )}
+                        {activity.isOptimistic && (
+                          <CarnetHarvestStatusBadge
+                            syncStatus={activity.syncStatus}
+                            uploadProgress={activity.uploadProgress}
+                          />
+                        )}
+                      </div>
                     </DialogDescription>
                   </DialogHeader>
                 </div>
-                
-                <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden subtle-scrollbar p-2.5 sm:p-4 flex flex-col gap-2.5 sm:gap-3">
-                  
-                  {/* Section Localisation & Chasseur */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
-                    {/* Carte Localisation */}
-                    <div className="bg-white p-3 rounded-xl shadow-sm border border-stone-200 flex flex-col justify-between">
-                      <h4 className="font-semibold text-amber-800 mb-2 flex items-center gap-1.5 text-sm">
-                        <span className="bg-amber-100 p-1 rounded text-xs">📍</span> Localisation
-                      </h4>
-                      <div className="space-y-1.5 text-xs sm:text-sm text-stone-700">
-                        {activity.region && (
-                          <p className="flex justify-between gap-2 border-b border-stone-100 pb-1">
-                            <span className="font-medium text-stone-500 shrink-0">Région</span>
-                            <span className="text-right font-medium text-stone-800 break-words">{activity.region}</span>
-                          </p>
-                        )}
-                        {activity.departement && (
-                          <p className="flex justify-between gap-2 border-b border-stone-100 pb-1">
-                            <span className="font-medium text-stone-500 shrink-0">Départ.</span>
-                            <span className="text-right font-medium text-stone-800 break-words">{activity.departement}</span>
-                          </p>
-                        )}
-                        {!activity.region && !activity.departement && activity.zone && !(typeof activity.zone === 'string' && activity.zone.toUpperCase().includes('GPS')) && (
-                          <p className="flex justify-between gap-2 border-b border-stone-100 pb-1">
-                            <span className="font-medium text-stone-500 shrink-0">Zone</span>
-                            <span className="text-right break-words">{activity.zone}</span>
-                          </p>
-                        )}
-                        {activity.arrondissement && (
-                          <p className="flex justify-between gap-2 border-b border-stone-100 pb-1">
-                            <span className="font-medium text-stone-500 shrink-0">Arrond.</span>
-                            <span className="text-right break-words">{activity.arrondissement}</span>
-                          </p>
-                        )}
-                        {activity.commune && (
-                          <p className="flex justify-between gap-2 border-b border-stone-100 pb-1">
-                            <span className="font-medium text-stone-500 shrink-0">Commune</span>
-                            <span className="text-right break-words">{activity.commune}</span>
-                          </p>
-                        )}
-                        {activity.coordinates && (
-                          <div className="flex flex-col pt-1">
-                            <span className="font-medium text-stone-500 text-[11px] mb-1">Coordonnées GPS</span>
-                            <span className="font-mono text-blue-700 bg-blue-50 px-2 py-1 rounded-md text-center text-[11px] border border-blue-100 break-all">
-                              {activity.coordinates}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
 
-                    {/* Carte Chasseur & Permis */}
-                    {(((activity as any).hunterName) || activity.permitNumber) && (
-                      <div className="bg-white p-3 rounded-xl shadow-sm border border-stone-200 flex flex-col">
-                        <h4 className="font-semibold text-amber-800 mb-2 flex items-center gap-1.5 text-sm">
-                          <span className="bg-amber-100 p-1 rounded text-xs">👤</span> Acteur
-                        </h4>
-                        <div className="space-y-1.5 text-xs sm:text-sm text-stone-700">
-                          {((activity as any).hunterName) && (
-                            <p className="flex justify-between gap-2 border-b border-stone-100 pb-1">
-                              <span className="font-medium text-stone-500 shrink-0">Chasseur</span>
-                              <span className="font-semibold text-stone-800 text-right break-words">{(activity as any).hunterName}</span>
-                            </p>
-                          )}
-                          {activity.permitNumber && (
-                            <p className="flex justify-between items-center gap-2 pb-0.5">
-                              <span className="font-medium text-stone-500 shrink-0">Permis N°</span>
-                              <span className="font-mono text-amber-800 font-bold bg-amber-50 border border-amber-200/70 px-1.5 py-0.5 rounded text-right text-[11px] sm:text-xs">{activity.permitNumber}</span>
-                            </p>
-                          )}
+                {/* Contenu scrollable fluide (overscroll-contain) */}
+                <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain subtle-scrollbar px-3.5 py-3 space-y-2.5">
+                  {/* Bloc Photo compact en haut (tap pour agrandir sans Dialog imbriqué) */}
+                  {hasLocalPhoto ? (
+                    <button
+                      type="button"
+                      onClick={() => setZoomPhoto({ localPhotoId: activity.localPhotoId, alt: `Photo: ${speciesName}` })}
+                      className="relative w-full rounded-xl overflow-hidden border border-stone-200 bg-stone-900 shadow-sm block text-left group"
+                    >
+                      <LocalOutboxImage
+                        localPhotoId={activity.localPhotoId}
+                        alt={`Photo: ${speciesName}`}
+                        className="w-full max-h-56 object-cover"
+                      />
+                      <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/65 text-white text-[11px] font-medium px-2.5 py-1">
+                        <ZoomIn className="w-3.5 h-3.5" /> Agrandir
+                      </span>
+                      <span className="absolute bottom-2 left-2 rounded-full bg-amber-100/95 text-amber-900 text-[10px] font-semibold px-2 py-0.5">
+                        Photo locale hors-ligne
+                      </span>
+                    </button>
+                  ) : serverPhotoUrl ? (
+                    <button
+                      type="button"
+                      onClick={() => setZoomPhoto({ src: serverPhotoUrl, alt: `Photo: ${speciesName}` })}
+                      className="relative w-full rounded-xl overflow-hidden border border-stone-200 bg-stone-900 shadow-sm block text-left group"
+                    >
+                      <AuthenticatedImage
+                        src={serverPhotoUrl}
+                        alt={`Photo: ${speciesName}`}
+                        className="w-full max-h-56 object-cover"
+                      />
+                      <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/65 text-white text-[11px] font-medium px-2.5 py-1">
+                        <ZoomIn className="w-3.5 h-3.5" /> Agrandir
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="w-full py-2.5 px-3 bg-stone-100 rounded-xl border border-dashed border-stone-300 text-stone-500 text-xs text-center">
+                      Aucune photo jointe à ce prélèvement
+                    </div>
+                  )}
+
+                  {/* Bloc Acteur & Permis compact */}
+                  {(activity.hunterName || activity.permitNumber || activity.activityNumber) && (
+                    <div className="bg-white px-3.5 py-2.5 rounded-xl border border-stone-200/90 shadow-xs space-y-1.5 text-xs sm:text-sm">
+                      <h4 className="font-semibold text-amber-900 flex items-center gap-1.5 text-xs uppercase tracking-wide">
+                        <span>👤</span> Acteur & Permis
+                      </h4>
+                      {activity.hunterName && (
+                        <div className="flex justify-between items-center gap-2 border-t border-stone-100 pt-1.5">
+                          <span className="text-stone-500">Chasseur</span>
+                          <span className="font-semibold text-stone-800 text-right break-words">{activity.hunterName}</span>
                         </div>
-                      </div>
-                    )}
-                  </div>
+                      )}
+                      {activity.permitNumber && (
+                        <div className="flex justify-between items-center gap-2 border-t border-stone-100 pt-1.5">
+                          <span className="text-stone-500">Permis N°</span>
+                          <span className="font-mono text-amber-900 font-bold bg-amber-50 border border-amber-200 px-2 py-0.5 rounded text-xs">
+                            {activity.permitNumber}
+                          </span>
+                        </div>
+                      )}
+                      {activity.activityNumber && (
+                        <div className="flex justify-between items-center gap-2 border-t border-stone-100 pt-1.5">
+                          <span className="text-stone-500">Référence</span>
+                          <span className="font-mono text-stone-700 text-xs">{activity.activityNumber}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-                  {/* Carte Espèce & Photo */}
-                  <div className="bg-white rounded-xl shadow-sm border border-stone-200 overflow-hidden">
-                    <div className="px-3 py-2.5 border-b border-stone-100 bg-stone-50/70">
-                      <h4 className="font-semibold text-amber-800 flex justify-between items-center text-sm sm:text-base">
-                        <span className="flex items-center gap-1.5">
-                          <span className="bg-amber-100 p-1 rounded text-xs">🎯</span>
-                          Détails Espèce
-                        </span>
-                        <span className="bg-emerald-100 text-emerald-800 text-xs px-2.5 py-0.5 rounded-full font-bold">
-                          Qté: {Array.isArray(activity.species) && activity.species.length > 0 && typeof activity.species[0].count === 'number' ? activity.species[0].count : 1}
-                        </span>
+                  {/* Bloc Localisation & GPS compact */}
+                  {(activity.region || activity.departement || activity.arrondissement || activity.commune || activity.coordinates || activity.zone) && (
+                    <div className="bg-white px-3.5 py-2.5 rounded-xl border border-stone-200/90 shadow-xs space-y-1.5 text-xs sm:text-sm">
+                      <h4 className="font-semibold text-amber-900 flex items-center gap-1.5 text-xs uppercase tracking-wide">
+                        <span>📍</span> Localisation
                       </h4>
+                      {activity.region && (
+                        <div className="flex justify-between gap-2 border-t border-stone-100 pt-1.5">
+                          <span className="text-stone-500 shrink-0">Région</span>
+                          <span className="text-right font-medium text-stone-800 break-words">{activity.region}</span>
+                        </div>
+                      )}
+                      {activity.departement && (
+                        <div className="flex justify-between gap-2 border-t border-stone-100 pt-1.5">
+                          <span className="text-stone-500 shrink-0">Département</span>
+                          <span className="text-right font-medium text-stone-800 break-words">{activity.departement}</span>
+                        </div>
+                      )}
+                      {activity.arrondissement && (
+                        <div className="flex justify-between gap-2 border-t border-stone-100 pt-1.5">
+                          <span className="text-stone-500 shrink-0">Arrondissement</span>
+                          <span className="text-right text-stone-800 break-words">{activity.arrondissement}</span>
+                        </div>
+                      )}
+                      {activity.commune && (
+                        <div className="flex justify-between gap-2 border-t border-stone-100 pt-1.5">
+                          <span className="text-stone-500 shrink-0">Commune</span>
+                          <span className="text-right text-stone-800 break-words">{activity.commune}</span>
+                        </div>
+                      )}
+                      {!activity.region && !activity.departement && activity.zone && !(typeof activity.zone === 'string' && activity.zone.toUpperCase().includes('GPS')) && (
+                        <div className="flex justify-between gap-2 border-t border-stone-100 pt-1.5">
+                          <span className="text-stone-500 shrink-0">Zone</span>
+                          <span className="text-right text-stone-800 break-words">{activity.zone}</span>
+                        </div>
+                      )}
+                      {activity.coordinates && (
+                        <div className="flex items-center justify-between gap-2 border-t border-stone-100 pt-1.5">
+                          <span className="text-stone-500 shrink-0">GPS</span>
+                          <span className="font-mono text-blue-700 bg-blue-50 px-2 py-0.5 rounded text-[11px] border border-blue-100 break-all">
+                            {activity.coordinates}
+                          </span>
+                        </div>
+                      )}
                     </div>
-                    
-                    <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 items-center">
-                      <div className="text-center sm:text-left space-y-1.5">
-                        {Array.isArray(activity.species) && activity.species.length > 0 && activity.species[0].name && activity.species[0].name !== 'null' ? (
-                          <div className="flex flex-col">
-                            <span className="text-lg sm:text-2xl font-serif text-stone-800 font-bold leading-snug">{activity.species[0].name}</span>
-                            {activity.species[0].scientificName && (
-                              <span className="text-stone-500 italic mt-0.5 text-xs sm:text-sm">
-                                {activity.species[0].scientificName.split(' ').map((part: string, idx: number) => (
-                                  <span key={idx}>{part} </span>
-                                ))}
-                              </span>
-                            )}
-                            {activity.species[0].sex && activity.species[0].sex !== 'null' && (
-                              <div className="mt-2 inline-block">
-                                <span className={`px-2.5 py-0.5 rounded-md text-xs font-semibold ${
-                                  activity.species[0].sex === 'Mâle' ? 'bg-blue-100 text-blue-800' :
-                                  activity.species[0].sex === 'Femelle' ? 'bg-pink-100 text-pink-800' :
-                                  'bg-stone-200 text-stone-700'
-                                }`}>
-                                  Sexe: {activity.species[0].sex}
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-lg sm:text-2xl font-serif text-stone-800 font-bold">Espèce inconnue</span>
-                        )}
-                      </div>
+                  )}
 
-                      <div className="flex justify-center sm:justify-end">
-                        {(activity.photoAvailable && activity.reportId) ? (
-                          <div className="relative group rounded-xl overflow-hidden shadow-md border border-stone-800/80 w-full max-w-[13rem] sm:w-48 bg-stone-900">
-                            <Dialog>
-                              <DialogTrigger asChild>
-                                <div className="relative cursor-zoom-in">
-                                  <img
-                                    src={resolveApiUrl(`/api/hunting-activities/${activity.reportId}/photo${token ? `?token=${token}` : ''}`)}
-                                    alt={activity.species[0]?.name && activity.species[0].name !== 'null' ? `Photo: ${activity.species[0].name}` : "Photo de l'espèce déclarée"}
-                                    className="w-full aspect-[4/3] object-cover transition-transform duration-300 group-hover:scale-105"
-                                  />
-                                  <div className="bg-white/90 py-1 px-2 border-t border-stone-200">
-                                    <p className="text-stone-900 text-[11px] font-bold text-center">
-                                      Heure: {safeFormatDate(activity.date, 'HH:mm')}
-                                    </p>
-                                  </div>
-                                </div>
-                              </DialogTrigger>
-                              <DialogContent className="w-[calc(100vw-1rem)] max-w-4xl p-1 bg-transparent border-none shadow-none transition-all duration-300 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-95 data-[state=closed]:zoom-out-95">
-                                <DialogTitle className="sr-only">Photo du prélèvement</DialogTitle>
-                                <DialogDescription className="sr-only">Vue agrandie de la photo du prélèvement</DialogDescription>
-                                <img
-                                  src={resolveApiUrl(`/api/hunting-activities/${activity.reportId}/photo${token ? `?token=${token}` : ''}`)}
-                                  alt={activity.species[0]?.name && activity.species[0].name !== 'null' ? `Photo: ${activity.species[0].name}` : "Photo de l'espèce déclarée"}
-                                  className="w-full h-auto max-h-[85dvh] object-contain rounded-xl bg-black/50 backdrop-blur-sm"
-                                />
-                              </DialogContent>
-                            </Dialog>
-                          </div>
-                        ) : (
-                          <div className="w-full h-24 sm:w-40 sm:h-32 bg-stone-100 rounded-xl flex items-center justify-center border border-dashed border-stone-300 text-stone-400 text-xs">
-                            Aucune photo
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Notes section if present */}
+                  {/* Notes éventuelles */}
                   {activity.notes && (
-                    <div className="bg-amber-50 p-3 rounded-xl border border-amber-200 text-amber-900 shadow-sm text-xs sm:text-sm">
-                      <h4 className="font-semibold mb-1 flex items-center gap-1.5 text-xs sm:text-sm">
-                        <span className="bg-amber-200 p-0.5 rounded">📝</span> Notes
-                      </h4>
+                    <div className="bg-amber-50 px-3.5 py-2.5 rounded-xl border border-amber-200 text-amber-900 text-xs sm:text-sm">
+                      <h4 className="font-semibold mb-1 text-xs uppercase tracking-wide">📝 Notes</h4>
                       <p className="italic text-amber-800">{activity.notes}</p>
                     </div>
                   )}
-                  
+
+                  {/* Erreur sync éventuelle sur brouillon local */}
+                  {activity.isOptimistic && activity.syncError && (
+                    <div className="bg-red-50 px-3.5 py-2 rounded-xl border border-red-200 text-red-800 text-xs">
+                      <strong>Statut synchronisation :</strong> {activity.syncError}
+                    </div>
+                  )}
                 </div>
 
-                <div className="bg-stone-200/80 backdrop-blur-sm px-3 py-2.5 sm:px-4 sm:py-3 pb-safe border-t border-stone-300/70 grid grid-cols-3 sm:flex sm:flex-row sm:justify-between items-center gap-2 shrink-0">
+                {/* Pied de page fixe : navigation fluide entre prélèvements */}
+                <div className="bg-white px-3.5 py-2.5 pb-safe border-t border-stone-200 grid grid-cols-3 gap-2 shrink-0">
                   <Button
                     variant="outline"
-                    className="w-full sm:w-auto border-amber-300 text-amber-800 bg-white hover:bg-amber-50 text-xs sm:text-sm h-9 px-2 sm:px-4"
-                    onClick={() => setSelectedActivityIndex(Math.max(0, selectedActivityIndex - 1))}
+                    className="w-full border-amber-300 text-amber-900 bg-amber-50/60 hover:bg-amber-100 text-xs sm:text-sm h-10 px-2"
+                    onClick={() => {
+                      setZoomPhoto(null);
+                      setSelectedActivityIndex(Math.max(0, selectedActivityIndex - 1));
+                    }}
                     disabled={selectedActivityIndex === 0}
                   >
                     ← Précédent
                   </Button>
-                  
                   <Button
                     variant="outline"
-                    className="w-full sm:w-auto border-amber-300 text-amber-800 bg-white hover:bg-amber-50 text-xs sm:text-sm h-9 px-2 sm:px-4"
-                    onClick={() => setSelectedActivityIndex(Math.min(sortedActivities.length - 1, selectedActivityIndex + 1))}
+                    className="w-full border-amber-300 text-amber-900 bg-amber-50/60 hover:bg-amber-100 text-xs sm:text-sm h-10 px-2"
+                    onClick={() => {
+                      setZoomPhoto(null);
+                      setSelectedActivityIndex(Math.min(sortedActivities.length - 1, selectedActivityIndex + 1));
+                    }}
                     disabled={selectedActivityIndex === sortedActivities.length - 1}
                   >
                     Suivant →
                   </Button>
-                  
                   <Button
                     variant="default"
-                    className="w-full sm:w-auto bg-stone-700 hover:bg-stone-800 text-white text-xs sm:text-sm h-9 px-2 sm:px-5"
-                    onClick={() => setSelectedActivityIndex(null)}
+                    className="w-full bg-stone-800 hover:bg-stone-900 text-white text-xs sm:text-sm h-10 px-2"
+                    onClick={() => {
+                      setZoomPhoto(null);
+                      setSelectedActivityIndex(null);
+                    }}
                   >
                     Fermer
                   </Button>
                 </div>
+
+                {/* Visionneuse photo plein écran intégrée (zéro Dialog imbriqué => zéro blocage tactile) */}
+                {zoomPhoto && (
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setZoomPhoto(null)}
+                    onKeyDown={(e) => { if (e.key === 'Escape' || e.key === 'Enter') setZoomPhoto(null); }}
+                    className="absolute inset-0 z-50 bg-black/90 flex flex-col items-center justify-center p-3"
+                  >
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); setZoomPhoto(null); }}
+                      aria-label="Fermer l'aperçu photo"
+                      className="absolute top-3 right-3 h-9 w-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                    {zoomPhoto.localPhotoId ? (
+                      <LocalOutboxImage
+                        localPhotoId={zoomPhoto.localPhotoId}
+                        alt={zoomPhoto.alt}
+                        className="max-w-full max-h-[78dvh] object-contain rounded-lg"
+                      />
+                    ) : zoomPhoto.src ? (
+                      <AuthenticatedImage
+                        src={zoomPhoto.src}
+                        alt={zoomPhoto.alt}
+                        className="max-w-full max-h-[78dvh] object-contain rounded-lg"
+                      />
+                    ) : null}
+                  </div>
+                )}
               </DialogContent>
             );
           })()

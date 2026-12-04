@@ -5,6 +5,9 @@
 # ==============================================================================
 set -euo pipefail
 umask 077
+if [ "$(id -u)" -eq 0 ] && [ -z "${PGPASSFILE:-}" ] && [ -f /root/.pgpass ]; then
+  export PGPASSFILE="/root/.pgpass"
+fi
 
 BACKUP_ROOT="${BACKUP_ROOT:-/var/backups/scodi}"
 PG_DATABASE="${PG_DATABASE:-scodi_prod}"

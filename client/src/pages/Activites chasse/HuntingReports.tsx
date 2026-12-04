@@ -8,10 +8,14 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
+import { useCarnetOffline } from '@/hooks/useCarnetOffline';
 import { apiRequest } from '@/lib/api';
+import { enqueueHarvestOptimistic } from '@/lib/carnetOutboxEnqueue';
 import { compressVideoFrameToPhoto } from '@/lib/imageCompression';
-import { resolveApiUrl } from '@/utils/environment';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
+import { CarnetSyncBanner } from '@/components/carnet/CarnetSyncBanner';
+import { mergeActivitiesWithOutbox, stripTokenQueryParam } from '../../../../shared/carnetOfflineHelpers';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   Camera,
@@ -97,9 +101,27 @@ export default function HuntingReports() {
   const isGuide = user?.role === 'hunting-guide';
   const [, setLocation] = useLocation();
   const [selectedHunterId, setSelectedHunterId] = useState<number | null>(null);
+  const carnetOffline = useCarnetOffline();
 
-  // Vérifier si le chasseur a des permis actifs (source unique, sans doublon /permits/hunter/active)
-  const { data: hunterPermits = EMPTY_ARRAY, isLoading: permitsLoading } = useQuery<UserPermit[]>({
+  // Actualiser immédiatement les quotas/activités quand un prélèvement se synchronise en arrière-plan
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onSynced = () => {
+      void queryClient.invalidateQueries({ queryKey: ['/api/hunting-activities'] });
+      void queryClient.invalidateQueries({ queryKey: ['/api/taxes/by-permit'] });
+    };
+    window.addEventListener('carnet-synced-item', onSynced);
+    window.addEventListener('carnet-socket-updated', onSynced);
+    window.addEventListener('online', onSynced);
+    return () => {
+      window.removeEventListener('carnet-synced-item', onSynced);
+      window.removeEventListener('carnet-socket-updated', onSynced);
+      window.removeEventListener('online', onSynced);
+    };
+  }, [queryClient]);
+
+  // Vérifier si le chasseur a des permis actifs (snapshot local immédiat + rafraîchissement en arrière-plan)
+  const { data: queryHunterPermits = EMPTY_ARRAY, isLoading: permitsQueryLoading } = useQuery<UserPermit[]>({
     queryKey: ['hunter-permits'],
     queryFn: async () => {
       if (user?.role !== 'hunter') return [];
@@ -110,18 +132,32 @@ export default function HuntingReports() {
     enabled: user?.role === 'hunter',
     staleTime: 60_000,
   });
+  const hunterPermits =
+    Array.isArray(queryHunterPermits) && queryHunterPermits.length > 0
+      ? queryHunterPermits
+      : carnetOffline.snapshot?.role === 'hunter'
+      ? (carnetOffline.snapshot?.permits as UserPermit[]) || EMPTY_ARRAY
+      : EMPTY_ARRAY;
+  const permitsLoading = permitsQueryLoading && hunterPermits.length === 0;
 
-  // Activités consolidées (déclarations+validées) du chasseur connecté — clé partagée avec HuntingActivities
-  const { data: myActivities = EMPTY_ARRAY } = useQuery<any[]>({
+  // Activités consolidées (déclarations+validées) du chasseur connecté — fusionnées avec l'outbox locale
+  const { data: queryMyActivities = EMPTY_ARRAY } = useQuery<any[]>({
     queryKey: ['/api/hunting-activities', 'hunter', user?.hunterId],
     enabled: !isGuide && !!user?.hunterId,
     staleTime: 30_000,
     queryFn: async () => {
       if (!user?.hunterId) return [];
-      const res: any = await apiRequest('GET', `/api/hunting-activities/hunter/${user.hunterId}`);
+      const res: any = await apiRequest('GET', `/api/hunting-activities/hunter/${user.hunterId}?limit=20`);
       return Array.isArray(res) ? res : (res?.data ?? []);
     },
   });
+  const myActivities = useMemo(() => {
+    const base =
+      Array.isArray(queryMyActivities) && queryMyActivities.length > 0
+        ? queryMyActivities
+        : carnetOffline.snapshot?.activities || EMPTY_ARRAY;
+    return mergeActivitiesWithOutbox(base, carnetOffline.outboxItems);
+  }, [queryMyActivities, carnetOffline.snapshot?.activities, carnetOffline.outboxItems]);
 
   // Vérifier si le chasseur a des permis actifs (non expirés et non suspendus)
   const hasActivePermits = Array.isArray(hunterPermits) && hunterPermits.some((permit: any) => {
@@ -191,20 +227,14 @@ export default function HuntingReports() {
       }
 
       if (url) {
-        if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) return url;
-        const token = typeof window !== 'undefined' ? (localStorage.getItem('token') || sessionStorage.getItem('token') || '') : '';
-        const sep = url.includes('?') ? '&' : '?';
-        const withToken = token && url.startsWith('/api/') && !url.includes('token=')
-          ? `${url}${sep}token=${encodeURIComponent(token)}`
-          : url;
-        return resolveApiUrl(withToken);
+        return stripTokenQueryParam(url);
       }
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
     return undefined;
   }, []);
 
-  // Chargement unique & caché des espèces chassables en mode léger (?includePhotos=false, ~3 Ko au lieu de 2+ Mo)
-  const { data: availableSpecies = EMPTY_ARRAY, isLoading: loadingSpecies } = useQuery<Species[]>({
+  // Chargement unique & caché des espèces chassables en mode léger (fallback immédiat snapshot local)
+  const { data: querySpecies = EMPTY_ARRAY, isLoading: loadingSpeciesQuery } = useQuery<Species[]>({
     queryKey: ['/api/settings/species/huntable', 'lite'],
     queryFn: async () => {
       const resp = await apiRequest<{ ok: boolean; data: DBSpecies[] }>('GET', '/api/settings/species/huntable?includePhotos=false');
@@ -227,9 +257,25 @@ export default function HuntingReports() {
     gcTime: 30 * 60_000,
     refetchOnWindowFocus: false,
   });
+  const availableSpecies = useMemo<Species[]>(() => {
+    if (Array.isArray(querySpecies) && querySpecies.length > 0) return querySpecies;
+    const rawCached = carnetOffline.snapshot?.species || [];
+    return rawCached.map((sp: DBSpecies) => ({
+      id: sp.id,
+      name: sp.nom,
+      scientificName: sp.nom_scientifique,
+      category: mapGroupeToCategory(sp.groupe),
+      groupe: sp.groupe,
+      emoji: '🦌',
+      image: resolveSpeciesImage(sp),
+      taxable: sp.taxable,
+      chassable: sp.chassable,
+    }));
+  }, [querySpecies, carnetOffline.snapshot?.species, resolveSpeciesImage]);
+  const loadingSpecies = loadingSpeciesQuery && availableSpecies.length === 0;
 
-  // Catégories de permis actives (cachées 10 min via React Query)
-  const { data: permitCategories = EMPTY_ARRAY } = useQuery<PermitCategory[]>({
+  // Catégories de permis actives (cachées 10 min via React Query + snapshot local)
+  const { data: queryPermitCategories = EMPTY_ARRAY } = useQuery<PermitCategory[]>({
     queryKey: ['/api/permit-categories', 'active'],
     queryFn: async () => {
       const resp = await apiRequest<PermitCategory[]>('GET', '/api/permit-categories?activeOnly=true');
@@ -239,6 +285,10 @@ export default function HuntingReports() {
     gcTime: 30 * 60_000,
     refetchOnWindowFocus: false,
   });
+  const permitCategories =
+    Array.isArray(queryPermitCategories) && queryPermitCategories.length > 0
+      ? queryPermitCategories
+      : ((carnetOffline.snapshot?.permitCategories as PermitCategory[]) || EMPTY_ARRAY);
   // Camera capture (pour espèce non listée)
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -381,7 +431,7 @@ export default function HuntingReports() {
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
   });
-  const { data: associatedHunters = EMPTY_ARRAY, isLoading: loadingAssociatedHunters } = useQuery<Assoc[]>({
+  const { data: queryAssociatedHunters = EMPTY_ARRAY, isLoading: loadingAssociatedQuery } = useQuery<Assoc[]>({
     queryKey: ['/guides', guideInfo?.id, 'hunters'],
     queryFn: async () => {
       const res: any = await apiRequest('GET', `/api/guides/${guideInfo?.id}/hunters`);
@@ -391,7 +441,13 @@ export default function HuntingReports() {
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   });
-  const { data: permitsByHunter = EMPTY_OBJ, isLoading: loadingGuidePermits } = useQuery<Record<number, UserPermit[]>>({
+  const associatedHunters =
+    Array.isArray(queryAssociatedHunters) && queryAssociatedHunters.length > 0
+      ? queryAssociatedHunters
+      : ((carnetOffline.snapshot?.associatedHunters as Assoc[]) || EMPTY_ARRAY);
+  const loadingAssociatedHunters = loadingAssociatedQuery && associatedHunters.length === 0;
+
+  const { data: queryPermitsByHunter = EMPTY_OBJ, isLoading: loadingGuidePermitsQuery } = useQuery<Record<number, UserPermit[]>>({
     queryKey: ['/permits/by-hunters', associatedHunters.map(a => a.hunterId)],
     enabled: isGuide && associatedHunters.length > 0,
     staleTime: 60_000,
@@ -413,17 +469,33 @@ export default function HuntingReports() {
     },
     placeholderData: {},
   });
-  // Flux guide: activités/déclarations du chasseur sélectionné (cache unifié avec HuntingActivities)
-  const { data: hunterActivities = EMPTY_ARRAY } = useQuery<any[]>({
+  const permitsByHunter =
+    queryPermitsByHunter && Object.keys(queryPermitsByHunter).length > 0
+      ? queryPermitsByHunter
+      : ((carnetOffline.snapshot?.permitsByHunter as Record<number, UserPermit[]>) || EMPTY_OBJ);
+  const loadingGuidePermits = loadingGuidePermitsQuery && Object.keys(permitsByHunter).length === 0;
+
+  // Flux guide: activités/déclarations du chasseur sélectionné (cache unifié + outbox locale)
+  const { data: queryHunterActivities = EMPTY_ARRAY } = useQuery<any[]>({
     queryKey: ['/api/hunting-activities', 'hunter', selectedHunterId],
     enabled: isGuide && !!selectedHunterId,
     staleTime: 30_000,
     queryFn: async () => {
       if (!selectedHunterId) return [];
-      const res: any = await apiRequest('GET', `/api/hunting-activities/hunter/${selectedHunterId}`);
+      const res: any = await apiRequest('GET', `/api/hunting-activities/hunter/${selectedHunterId}?limit=20`);
       return Array.isArray(res) ? res : (res?.data ?? []);
     },
   });
+  const hunterActivities = useMemo(() => {
+    const base =
+      Array.isArray(queryHunterActivities) && queryHunterActivities.length > 0
+        ? queryHunterActivities
+        : (carnetOffline.snapshot?.activities || []).filter((a: any) => Number(a.hunter_id) === Number(selectedHunterId));
+    return mergeActivitiesWithOutbox(
+      base,
+      carnetOffline.outboxItems.filter((item) => !selectedHunterId || item.hunterId === selectedHunterId)
+    );
+  }, [queryHunterActivities, carnetOffline.snapshot?.activities, carnetOffline.outboxItems, selectedHunterId]);
   const getActiveForHunter = (hid: number) => {
     const list = (permitsByHunter as any)[hid] as UserPermit[] | undefined;
     return Array.isArray(list) ? list.filter(p => String(p.status || '').toLowerCase() === 'active') : [];
@@ -532,8 +604,8 @@ export default function HuntingReports() {
   // Stabiliser les IDs d'espèces pour éviter les re-renders en boucle
   const speciesIds = useMemo(() => availableSpecies.map(s => s.id).join(','), [availableSpecies]);
 
-  // Taxes du permis couramment sélectionné (cache via React Query)
-  const { data: taxesList = EMPTY_ARRAY } = useQuery<any[]>({
+  // Taxes du permis couramment sélectionné (cache via React Query + snapshot local)
+  const { data: queryTaxesList = EMPTY_ARRAY } = useQuery<any[]>({
     queryKey: ['/api/taxes/by-permit', formData.permitNumber],
     enabled: !!formData.permitNumber,
     queryFn: async () => {
@@ -547,6 +619,12 @@ export default function HuntingReports() {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
+  const taxesList = useMemo(() => {
+    if (Array.isArray(queryTaxesList) && queryTaxesList.length > 0) return queryTaxesList;
+    return (carnetOffline.snapshot?.taxes || []).filter(
+      (t: any) => !formData.permitNumber || t.permitNumber === formData.permitNumber
+    );
+  }, [queryTaxesList, carnetOffline.snapshot?.taxes, formData.permitNumber]);
 
   useEffect(() => {
     if (formData.permitNumber) {
@@ -644,67 +722,53 @@ export default function HuntingReports() {
     }
   }, [allowedCategories]);
 
-  const submitReportMutation = useMutation({
-    mutationFn: async (data: any) => {
-      const resp = await apiRequest<any>('POST', '/hunting-reports', data);
-      if (!resp?.ok) {
-        const msg = (resp && (resp as any).error) ? (resp as any).error : 'Erreur lors de la soumission';
-        throw new Error(msg);
-      }
-      return resp;
-    },
-    onSuccess: async () => {
-      // Invalider les clés unifiées (carnet + activités + taxes)
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['/api/hunting-activities'] }),
-        formData.permitNumber
-          ? queryClient.invalidateQueries({ queryKey: ['/api/taxes/by-permit', formData.permitNumber] })
-          : Promise.resolve(),
-      ]);
-      toast({ title: 'Déclaration soumise avec succès' });
-      setShowForm(false);
-    },
-    onError: (error: any) => {
-      console.error('❌ Erreur mutation:', error);
-      const desc = String(error?.message || 'Conflit: vérifiez quotas/taxes et validité du permis');
-      toast({ title: 'Erreur', description: desc, variant: 'destructive' });
-    },
-  });
+  const [isEnqueuing, setIsEnqueuing] = useState(false);
 
-  // Soumission immédiate au clic "Confirmer l'espèce" (ne re-téléverse plus la photo par défaut du catalogue)
+  // Enregistrement optimiste (< 200 ms, zéro appel réseau bloquant) :
+  // stocke la photo compressée + tâche dans IndexedDB (ne détruit jamais photo/saisie avant confirmation serveur)
   const autoSubmitReport = async (payload: any) => {
-    let basePayload: any = {
-      ...payload,
-      userId: user?.id,
-      date: new Date().toISOString()
-    };
+    setIsEnqueuing(true);
+    try {
+      const role: 'hunter' | 'hunting-guide' = isGuide ? 'hunting-guide' : 'hunter';
+      const resolvedGuideId = isGuide ? (guideInfo?.id || user?.guideId || user?.id || null) : null;
+      const resolvedHunterId = isGuide
+        ? selectedHunterId
+        : (user?.hunterId || user?.id || null);
 
-    if (isGuide && selectedHunterId) {
-      const resolvedGuideId = guideInfo?.id || user?.guideId || user?.id;
-      basePayload = {
-        ...basePayload,
-        hunterId: selectedHunterId,
+      const basePayload: Record<string, any> = {
+        ...payload,
+        userId: user?.id,
+        hunterId: resolvedHunterId,
         guideId: resolvedGuideId,
+        date: new Date().toISOString(),
       };
-    } else if (!isGuide) {
-      basePayload = {
-        ...basePayload,
-        hunterId: user?.hunterId || user?.id,
-        guideId: null,
-      };
-    }
 
-    if (photoFile) {
-      const fd = new FormData();
-      Object.entries(basePayload).forEach(([k, v]) => {
-        if (v !== undefined && v !== null) {
-          fd.append(k, String(v));
-        }
+      const { item, durationMs } = await enqueueHarvestOptimistic({
+        userId: Number(user?.id || 0),
+        role,
+        hunterId: resolvedHunterId ? Number(resolvedHunterId) : null,
+        guideId: resolvedGuideId ? Number(resolvedGuideId) : null,
+        payload: basePayload,
+        photoFile: photoFile || null,
       });
-      fd.append('photo', photoFile);
-      await submitReportMutation.mutateAsync(fd);
-    } else {
-      await submitReportMutation.mutateAsync(basePayload);
+
+      toast({
+        title: `Prélèvement enregistré (${durationMs} ms)`,
+        description:
+          typeof navigator !== 'undefined' && !navigator.onLine
+            ? `En attente dans « Mes Prélèvements » (vous pouvez continuer à déclarer ici).`
+            : 'Synchronisation en arrière-plan — vous pouvez continuer à déclarer ici.',
+      });
+    } catch (error: any) {
+      console.error('❌ Enregistrement local optimiste impossible:', error);
+      toast({
+        title: 'Erreur stockage local',
+        description: String(error?.message || 'Impossible de sauvegarder localement, votre saisie et photo sont conservées.'),
+        variant: 'destructive',
+      });
+      throw error;
+    } finally {
+      setIsEnqueuing(false);
     }
   };
 
@@ -920,11 +984,14 @@ export default function HuntingReports() {
         await autoSubmitReport(payload);
       }
 
-      // Nettoyage et fermeture du dialogue uniquement après succès confirmé
+      // Nettoyage et fermeture uniquement de la modale d'espèce pour enchaîner sans quitter la déclaration
       setSelectedSpecies(null);
       setIsCustomSpecies(false);
+      setShowCustomName(false);
       setCustomSpeciesName('');
       setCustomScientificName('');
+      setQuantityInput('1');
+      setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Mâle' }));
       setPhotoFile(null);
       setPreviewObjectUrl(null);
       setHasCaptured(false);
@@ -951,6 +1018,14 @@ export default function HuntingReports() {
             </TabsList>
           </Tabs>
         </div>
+
+        <CarnetSyncBanner
+          pendingItems={carnetOffline.pendingItems}
+          conflictItems={carnetOffline.conflictItems}
+          quotaReport={carnetOffline.quotaReport}
+          permits={activePermits}
+          onOpenCarnetList={() => setLocation('/hunting-activities')}
+        />
 
         {!showForm ? (
           <div className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
@@ -984,7 +1059,7 @@ export default function HuntingReports() {
                 <div className="absolute left-0 top-0 bottom-0 w-4 sm:w-8 bg-gradient-to-r from-emerald-900 to-emerald-800 shadow-inner">
                   <div className="flex flex-col justify-evenly h-full px-0.5 sm:px-1">{[...Array(8)].map((_, i) => (<div key={i} className="w-1.5 h-1.5 sm:w-2 sm:h-2 bg-yellow-600 rounded-full shadow-inner mx-auto"></div>))}</div>
                 </div>
-                <div className="ml-5 sm:ml-10 md:ml-12 pb-2 flex-1 min-h-0 overflow-y-auto subtle-scrollbar pr-1">
+                <div className="ml-5 sm:ml-10 md:ml-12 pb-2 flex-1 min-h-0 overflow-y-auto subtle-scrollbar pr-1 space-y-3">
                   <div className="bg-white p-3 sm:p-4 md:p-6 rounded-lg shadow-md">
                     <h2 className="text-base sm:text-lg md:text-xl font-bold text-amber-900 mb-3 sm:mb-4">Informations importantes</h2>
                     <div className="space-y-3 sm:space-y-4">
@@ -1020,7 +1095,25 @@ export default function HuntingReports() {
           </div>
         ) : (
           <div className="bg-emerald-50/70 rounded-lg shadow-xl p-3 sm:p-4 md:p-8 relative flex-1 flex flex-col min-h-0">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center mb-4 sm:mb-6 gap-2 sm:gap-0 shrink-0"><Button variant="ghost" onClick={() => setShowForm(false)} className="sm:mr-4 bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs sm:text-sm"><ArrowLeft className="mr-1 sm:mr-2 h-3 w-3 sm:h-4 sm:w-4" />Retour au carnet</Button><h1 className="text-xs sm:text-sm md:text-base font-bold text-amber-900 font-serif">📝 Nouvelle déclaration d'abattage</h1></div>
+            <div className="flex flex-wrap items-center justify-between mb-4 sm:mb-6 gap-2 shrink-0">
+              <div className="flex items-center gap-2">
+                <Button variant="ghost" onClick={() => setShowForm(false)} className="bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs sm:text-sm">
+                  <ArrowLeft className="mr-1 sm:mr-2 h-3 w-3 sm:h-4 sm:w-4" />Retour au carnet
+                </Button>
+                <h1 className="text-xs sm:text-sm md:text-base font-bold text-amber-900 font-serif">📝 Nouvelle déclaration d'abattage</h1>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setLocation('/hunting-activities')}
+                className="bg-white border-amber-300 text-amber-900 hover:bg-amber-100 text-xs"
+              >
+                <FileText className="mr-1.5 h-3.5 w-3.5" />
+                Mes Prélèvements
+                {carnetOffline.pendingCount > 0 ? ` (${carnetOffline.pendingCount})` : ''}
+              </Button>
+            </div>
             <form onSubmit={(e) => e.preventDefault()} className="space-y-4 sm:space-y-6 md:space-y-8 flex-1 overflow-y-auto subtle-scrollbar pr-2 pb-2">
               <Card>
                 {!isGuide && (
@@ -1147,26 +1240,23 @@ export default function HuntingReports() {
                                         }}
                                       >
                                         {s.image ? (
-                                          <img
+                                          <AuthenticatedImage
                                             src={s.image}
                                             alt={s.name}
-                                            decoding="async"
-                                            onError={(e) => {
-                                              const img = e.currentTarget as HTMLImageElement;
-                                              img.style.display = 'none';
-                                              const fallback = img.nextElementSibling as HTMLElement | null;
-                                              if (fallback) fallback.style.display = 'flex';
-                                            }}
                                             className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 object-cover rounded-md mb-1 sm:mb-2 border border-amber-200/80 bg-white"
+                                            fallback={
+                                              <div className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 rounded-md mb-1 sm:mb-2 border border-amber-200/80 bg-amber-100/70 flex flex-col items-center justify-center text-amber-800">
+                                                <span className="text-2xl sm:text-3xl leading-none">{s.emoji || '🦌'}</span>
+                                                <span className="text-[10px] text-amber-700 mt-1">Sans photo</span>
+                                              </div>
+                                            }
                                           />
-                                        ) : null}
-                                        <div
-                                          className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 rounded-md mb-1 sm:mb-2 border border-amber-200/80 bg-amber-100/70 flex-col items-center justify-center text-amber-800"
-                                          style={{ display: s.image ? 'none' : 'flex' }}
-                                        >
-                                          <span className="text-2xl sm:text-3xl leading-none">{s.emoji || '🦌'}</span>
-                                          <span className="text-[10px] text-amber-700 mt-1">Sans photo</span>
-                                        </div>
+                                        ) : (
+                                          <div className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 rounded-md mb-1 sm:mb-2 border border-amber-200/80 bg-amber-100/70 flex flex-col items-center justify-center text-amber-800">
+                                            <span className="text-2xl sm:text-3xl leading-none">{s.emoji || '🦌'}</span>
+                                            <span className="text-[10px] text-amber-700 mt-1">Sans photo</span>
+                                          </div>
+                                        )}
                                         <CardTitle className="text-xs sm:text-sm font-semibold text-amber-900 break-words">{s.name}</CardTitle>
                                         {isTaxable && !paidBySpeciesId[s.id] && (
                                           <div className="mt-1 text-[10px] px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-semibold">
@@ -1284,7 +1374,7 @@ export default function HuntingReports() {
                       </div>
                     ) : (
                       <>
-                        <img
+                        <AuthenticatedImage
                           src={selectedSpecies.image}
                           alt={selectedSpecies.name}
                           className="w-full max-w-full h-56 object-contain rounded-lg mx-auto border-2 border-emerald-200 p-1 bg-white"
@@ -1478,11 +1568,11 @@ export default function HuntingReports() {
                     onClick={() => {
                       void handleConfirmSpecies(formData.sex);
                     }}
-                    disabled={submitReportMutation.isPending || !dialogGpsCoords || (isCustomSpecies && !hasCaptured)}
+                    disabled={isEnqueuing || !dialogGpsCoords || (isCustomSpecies && !hasCaptured)}
                     className="text-xs sm:text-sm"
                   >
-                    {submitReportMutation.isPending
-                      ? 'Envoi en cours...'
+                    {isEnqueuing
+                      ? 'Enregistrement...'
                       : geolocationStatus === 'loading'
                         ? 'Attente GPS...'
                         : "Confirmer l'espèce"}

@@ -23,6 +23,34 @@ const OLD_CHANNEL_IDS = ['alerte_messages', 'alerte_messages_v2', 'alerte_messag
 
 const isInAlerteApk = isCapacitorNative;
 
+export const SLOW_POLLING_FALLBACK_MS = 120_000;
+
+let globalSocketConnected = false;
+const socketStateListeners = new Set<(connected: boolean) => void>();
+
+function setGlobalSocketConnected(connected: boolean) {
+  if (globalSocketConnected === connected) return;
+  globalSocketConnected = connected;
+  socketStateListeners.forEach((fn) => {
+    try {
+      fn(connected);
+    } catch {}
+  });
+}
+
+/** Retourne true tant que la WebSocket Socket.IO temps réel est connectée. */
+export function useSocketConnected(): boolean {
+  const [connected, setConnected] = useState(globalSocketConnected);
+  useEffect(() => {
+    socketStateListeners.add(setConnected);
+    setConnected(globalSocketConnected);
+    return () => {
+      socketStateListeners.delete(setConnected);
+    };
+  }, []);
+  return connected;
+}
+
 function getSocketServerUrl(): string {
   const api = getApiBaseUrl();
   return api.replace(/\/api\/?$/, '');
@@ -242,10 +270,38 @@ export function useNotifications(enabled = true, userId?: number | null) {
 
       socket.on('connect', () => {
         console.log('[Socket.io] Connecté à', socketUrl);
+        setGlobalSocketConnected(true);
         const uid = Number(userId);
         if (socket && Number.isFinite(uid) && uid > 0) {
           socket.emit('authenticate', uid);
         }
+      });
+
+      socket.on('disconnect', () => {
+        setGlobalSocketConnected(false);
+      });
+
+      socket.on('unread:updated', (payload?: { scope?: string }) => {
+        if (!payload?.scope || payload.scope === 'alerts') {
+          queryClient.invalidateQueries({ queryKey: ['unread-alerts-count'] });
+          queryClient.invalidateQueries({ queryKey: ['alerts-unread-count'] });
+          queryClient.invalidateQueries({ queryKey: ['unread-notifications-count'] });
+        }
+        if (!payload?.scope || payload.scope === 'messages') {
+          queryClient.invalidateQueries({ queryKey: ['unread-messages-count'] });
+          queryClient.invalidateQueries({ queryKey: ['messages-unread-count'] });
+          queryClient.invalidateQueries({ queryKey: ['messages-unread-count-main'] });
+          queryClient.invalidateQueries({ queryKey: ['messages-unread-count-alerte'] });
+          queryClient.invalidateQueries({ queryKey: ['messages-unread-count-supervisor-home'] });
+          queryClient.invalidateQueries({ queryKey: ['messages-unread-count-launcher-badge'] });
+        }
+        window.dispatchEvent(new CustomEvent('launcher-badge-refresh'));
+      });
+
+      socket.on('carnet:updated', (payload?: any) => {
+        queryClient.invalidateQueries({ queryKey: ['/api/hunting-activities'] });
+        queryClient.invalidateQueries({ queryKey: ['/api/taxes/by-permit'] });
+        window.dispatchEvent(new CustomEvent('carnet-socket-updated', { detail: payload }));
       });
 
       socket.on('notification', (payload: { title?: string; body?: string; data?: { type?: string } }) => {
@@ -333,6 +389,7 @@ export function useNotifications(enabled = true, userId?: number | null) {
       });
 
       socket.on('connect_error', (err) => {
+        setGlobalSocketConnected(false);
         console.warn('[Socket.io] Erreur connexion:', err.message);
         if (err?.message === 'SESSION_REPLACED' || err?.message === 'SESSION_REVOKED') {
           try {
@@ -357,6 +414,7 @@ export function useNotifications(enabled = true, userId?: number | null) {
     return () => {
       cancelled = true;
       window.clearTimeout(connectTimer);
+      setGlobalSocketConnected(false);
       socket?.disconnect();
       socketRef.current = null;
     };

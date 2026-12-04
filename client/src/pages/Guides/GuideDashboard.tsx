@@ -83,8 +83,8 @@ export default function GuideDashboard() {
   // Données réelles: guide connecté puis ses chasseurs associés
   const isHuntingGuide = user?.role === "hunting-guide";
   const { data: guideInfo } = useQuery<{ id: number } | undefined>({
-    queryKey: ["/api/guides", user?.id],
-    queryFn: () => apiRequest({ url: `/api/guides/${user?.id}`, method: "GET" }),
+    queryKey: ["/api/guides", user?.id, "lite"],
+    queryFn: () => apiRequest({ url: `/api/guides/${user?.id}?includePhoto=false`, method: "GET" }),
     enabled: !!user?.id && isHuntingGuide,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,

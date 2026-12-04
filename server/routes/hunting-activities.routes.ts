@@ -6,6 +6,7 @@ import { checkDomain } from './middlewares/domain.middleware.js';
 import { decodeStoredBinary } from '../lib/binaryData.js';
 import { sendCachedBinary } from '../lib/httpMediaCache.js';
 import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
+import { applyCursorPagination } from '../../shared/carnetOfflineHelpers.js';
 
 const router = Router();
 router.use(isAuthenticated, checkDomain('CHASSE'));
@@ -424,6 +425,17 @@ router.get('/hunter/:hunterId', async (req, res) => {
     // Trier par date (plus récent en premier)
     allActivities.sort((a, b) => new Date(b.created_at || b.hunting_date).getTime() - new Date(a.created_at || a.hunting_date).getTime());
 
+    const rawLimit = req.query.limit ? Number(req.query.limit) : null;
+    const rawCursor = typeof req.query.cursor === 'string' ? req.query.cursor : null;
+    const paginatedFlag = String(req.query.paginated || '').toLowerCase() === 'true';
+
+    if ((rawLimit && Number.isFinite(rawLimit)) || rawCursor || paginatedFlag) {
+      const page = applyCursorPagination(allActivities, rawLimit || 20, rawCursor);
+      res.setHeader('X-Next-Cursor', page.nextCursor || '');
+      res.setHeader('X-Has-More', page.hasMore ? 'true' : 'false');
+      return res.json(paginatedFlag ? page : page.items);
+    }
+
     console.log(`✅ Retour de ${allActivities.length} activités (validated + pending)`);
     
     res.json(allActivities);
@@ -586,6 +598,17 @@ router.get('/guide/:guideId', async (req, res) => {
 
     // Trier par date
     activities.sort((a, b) => new Date(b.created_at || new Date()).getTime() - new Date(a.created_at || new Date()).getTime());
+
+    const rawLimit = req.query.limit ? Number(req.query.limit) : null;
+    const rawCursor = typeof req.query.cursor === 'string' ? req.query.cursor : null;
+    const paginatedFlag = String(req.query.paginated || '').toLowerCase() === 'true';
+
+    if ((rawLimit && Number.isFinite(rawLimit)) || rawCursor || paginatedFlag) {
+      const page = applyCursorPagination(activities, rawLimit || 20, rawCursor);
+      res.setHeader('X-Next-Cursor', page.nextCursor || '');
+      res.setHeader('X-Has-More', page.hasMore ? 'true' : 'false');
+      return res.json(paginatedFlag ? page : page.items);
+    }
 
     console.log(`✅ Retour de ${activities.length} activités pour le guide ${resolvedGuideId}`);
     res.json(activities);

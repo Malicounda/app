@@ -21,6 +21,7 @@ import {
   hydrateOpaqueRouteMapFromPreferences,
   setOpaqueRouteMap,
 } from "@/lib/opaqueRouter";
+import { getPendingHarvestCount, wipeCarnetOfflineData } from "@/lib/carnetOfflineDb";
 import type { SessionRouteMap } from "@shared/opaqueRoutes";
 
 /* =========================
@@ -99,6 +100,7 @@ interface AuthContextType {
   ) => Promise<void>;
 
   logout: () => Promise<void>;
+  forceLogout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   error: string | null;
 }
@@ -113,6 +115,7 @@ const defaultContext: AuthContextType = {
   lastSuccessfulAuthSync: null,
   login: async () => { },
   logout: async () => { },
+  forceLogout: async () => { },
   refreshUser: async () => { },
   error: null,
 };
@@ -306,6 +309,17 @@ export function AuthProvider({
         localStorage.setItem("scodi_last_activity_at", String(Date.now()));
       } catch {}
 
+      // Changement de compte sur le même appareil : purger les données carnet et pièces sensibles du compte précédent
+      try {
+        const prevSessionStr = await getPreference(SESSION_KEY);
+        if (prevSessionStr) {
+          const prevUser = JSON.parse(prevSessionStr);
+          if (prevUser?.id && Number(prevUser.id) !== Number(response.user.id)) {
+            await wipeCarnetOfflineData();
+          }
+        }
+      } catch {}
+
       setUser(response.user);
       setIsAuthenticated(true);
       setAuthInitialized(true);
@@ -317,6 +331,11 @@ export function AuthProvider({
           if (import.meta.env.DEV) console.warn('[AuthContext] syncPendingRequests background run error:', err);
         });
       }).catch(() => {});
+
+      // Reprendre l'outbox carnet si elle était en pause sur 401
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('carnet-auth-resumed'));
+      }
 
       // S'abonner aux notifications push silencieusement
       subscribePush().catch(err => console.warn('Erreur push auth:', err));
@@ -355,11 +374,30 @@ export function AuthProvider({
   };
 
   /* ========================= */
-  const logout = async () => {
+  const performLogout = async (force: boolean) => {
     if (isLoggingOutRef.current) return;
+
+    // Bloquer et avertir si des prélèvements hors-ligne ne sont pas encore synchronisés
+    if (!force) {
+      try {
+        const pendingCount = await getPendingHarvestCount();
+        if (pendingCount > 0) {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('carnet-logout-blocked', { detail: { pendingCount } })
+            );
+          }
+          return;
+        }
+      } catch {}
+    }
+
     isLoggingOutRef.current = true;
 
     try {
+      // Vider les tables locales du carnet et le cache /api/attachments des documents sensibles
+      await wipeCarnetOfflineData().catch(() => {});
+
       // Résoudre la route exacte selon l'état des domaines (1 domaine visible => sa page login)
       // AVANT de vider le cache React Query et la session locale.
       const targetRoute = await resolveLogoutRedirectRoute().catch(() => getLoginRoute());
@@ -406,6 +444,9 @@ export function AuthProvider({
       isLoggingOutRef.current = false;
     }
   };
+
+  const logout = () => performLogout(false);
+  const forceLogout = () => performLogout(true);
 
   /* ========================= */
   React.useEffect(() => {
@@ -540,6 +581,7 @@ export function AuthProvider({
         lastSuccessfulAuthSync,
         login,
         logout,
+        forceLogout,
         refreshUser,
         error,
       }}

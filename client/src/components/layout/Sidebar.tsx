@@ -30,6 +30,7 @@ import {
 import { useAuth } from '@/contexts/AuthContext';
 import { apiRequest } from '@/lib/api';
 import { useUnreadNotificationsCount } from '@/lib/hooks/useUnreadNotifications';
+import { SLOW_POLLING_FALLBACK_MS, useSocketConnected } from '@/hooks/use-notifications';
 import { cn } from '@/lib/utils';
 import { getUserSubType, isUserSuperAdmin } from '@/utils/navigation';
 import { useQuery } from '@tanstack/react-query';
@@ -163,15 +164,16 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
 
   const iconWrapCls = cn('w-6 shrink-0 flex items-center justify-center', iconGap);
 
-  // Unread alerts count (polling)
+  // Unread alerts count (événementiel Socket.IO + fallback lent)
   const { data: unreadData } = useUnreadNotificationsCount();
+  const socketConnected = useSocketConnected();
   const unread = unreadData?.count ?? 0;
   const unreadDisplay = unread > 99 ? '99+' : unread;
 
   // Détecter le domaine actif pour la messagerie
   const currentDomaineId = location.startsWith('/reboisement') || location.startsWith('/reforestation') ? 33 : 1;
 
-  // Unread internal messages count (polling from unread-count endpoint)
+  // Unread internal messages count (événementiel Socket.IO + fallback 120 s si WebSocket coupée)
   const { data: unreadMsgCount } = useQuery({
     queryKey: ['messages-unread-count', isSuperAdminNav ? 'superadmin' : currentDomaineId],
     queryFn: async () => {
@@ -184,14 +186,14 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
       }
     },
     enabled: !!user,
-    refetchInterval: 30_000,
+    refetchInterval: !!user && !socketConnected ? SLOW_POLLING_FALLBACK_MS : false,
     refetchIntervalInBackground: false,
-    staleTime: 15_000,
+    staleTime: 60_000,
   });
   const unreadMsg = unreadMsgCount?.total ?? 0;
   const unreadMsgDisplay = unreadMsg > 99 ? '99+' : unreadMsg;
 
-  // Count pending permit requests for admin/agents
+  // Count pending permit requests for admin/agents (fallback 120 s si WebSocket coupée)
   const { data: pendingRequestsCount = 0 } = useQuery({
     queryKey: ['pending-permit-requests-count'],
     queryFn: async () => {
@@ -201,7 +203,9 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
       return data.filter((r: any) => r.status === 'pending').length;
     },
     enabled: !!user && !isSuperAdminNav && (user.role === 'admin' || user.role === 'agent' || user.role === 'sub-agent') && isOnline,
-    refetchInterval: 30_000,
+    refetchInterval: !!user && !socketConnected ? SLOW_POLLING_FALLBACK_MS : false,
+    refetchIntervalInBackground: false,
+    staleTime: 60_000,
   });
 
   // Vérifier si le chasseur a des permis actifs

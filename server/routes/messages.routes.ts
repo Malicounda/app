@@ -18,6 +18,7 @@ import {
   isExternalHunterOrGuideViewer,
 } from '../lib/messagingParticipants.js';
 import { storage } from '../storage.js';
+import { emitSocketEventToUser } from '../lib/socketEvents.js';
 import { getUnreadAmodiataireGroupCount } from './amodiataire-chat.routes.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
@@ -1030,6 +1031,7 @@ router.patch('/:id/read', isAuthenticated, async (req: Request, res: Response) =
     }
 
     const updatedMessage = await storage.markMessageAsRead(messageId);
+    emitSocketEventToUser((req as any).app, userId, 'unread:updated', { scope: 'messages' });
     res.json(updatedMessage);
   } catch (error) {
     console.error("Erreur lors de la mise à jour du message:", error);
@@ -1130,6 +1132,7 @@ router.patch('/group/:id/read', isAuthenticated, async (req, res) => {
     const messageId = Number(req.params.id);
     if (!userId) return res.status(401).json({ message: 'Non authentifié' });
     const result = await storage.markGroupMessageAsRead(messageId, userId);
+    emitSocketEventToUser((req as any).app, userId, 'unread:updated', { scope: 'messages' });
     res.json(result);
   } catch (error) {
     console.error('Erreur lors de la mise à jour du statut lu du message de groupe:', error);

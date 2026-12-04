@@ -6,7 +6,7 @@ import path from 'path';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { uploadAttachment, downloadAttachment, deleteAttachment, getAttachmentsStatus } from '../controllers/hunterAttachments.controller.js';
 import { getUploadsDir } from '../lib/uploadsPath.js';
-import { persistMessageAttachment } from '../lib/messageAttachmentStorage.js';
+import { persistMessageAttachment, readMessageAttachment } from '../lib/messageAttachmentStorage.js';
 
 const router = express.Router();
 
@@ -14,6 +14,47 @@ const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
 router.use(isAuthenticated);
+
+// Statut des chunks déjà reçus pour reprise au morceau exact
+router.get('/attachments/chunk/status', async (req, res) => {
+  try {
+    const uploadId = typeof req.query.uploadId === 'string' ? req.query.uploadId.trim() : '';
+    if (!uploadId || !/^[a-zA-Z0-9_-]{8,128}$/.test(uploadId)) {
+      return res.status(400).json({ message: 'Identifiant uploadId invalide' });
+    }
+
+    const existing = await readMessageAttachment(uploadId).catch(() => null);
+    if (existing && existing.size > 0) {
+      return res.json({
+        uploadId,
+        finalized: true,
+        key: uploadId,
+        uploadedChunks: [],
+      });
+    }
+
+    const uploadsDir = getUploadsDir();
+    const baseChunksDir = path.resolve(uploadsDir, 'temp-chunks');
+    const tempDir = path.resolve(baseChunksDir, uploadId);
+    if (!tempDir.startsWith(baseChunksDir + path.sep) || !fs.existsSync(tempDir)) {
+      return res.json({ uploadId, finalized: false, uploadedChunks: [] });
+    }
+
+    const files = fs.readdirSync(tempDir);
+    const uploadedChunks = files
+      .map((name) => {
+        const m = /^chunk-(\d+)$/.exec(name);
+        return m ? Number(m[1]) : -1;
+      })
+      .filter((idx) => idx >= 0)
+      .sort((a, b) => a - b);
+
+    return res.json({ uploadId, finalized: false, uploadedChunks });
+  } catch (err) {
+    console.error('[GET /attachments/chunk/status] Erreur:', err);
+    return res.status(500).json({ message: 'Erreur lors de la vérification des chunks' });
+  }
+});
 
 // Upload d'un chunk pour l'architecture offline-first
 router.post('/attachments/chunk', upload.single('chunk'), async (req, res) => {

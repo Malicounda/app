@@ -31,6 +31,8 @@ import { lazyWithRetry as lazy } from "@/utils/lazyWithRetry";
 import { PwaUpdatePrompt } from "@/components/ui/PwaUpdatePrompt";
 import { OtaUpdatePrompt } from "@/components/ui/OtaUpdatePrompt";
 import { initOtaUpdater } from "@/lib/otaUpdater";
+import { startHarvestOutboxWorker } from "@/lib/harvestOutboxWorker";
+import { LogoutPendingGuardDialog } from "@/components/carnet/LogoutPendingGuardDialog";
 import { SplashScreen } from "@/components/ui/SplashScreen";
 import PageLoader from "@/components/ui/PageLoader";
 import NetworkStatusBanner from "@/components/ui/NetworkStatusBanner";
@@ -1371,6 +1373,9 @@ function AppContent() {
       }
     }
 
+    // Démarrer le worker outbox 2 étapes du carnet (online, premier plan, retry backoff)
+    startHarvestOutboxWorker();
+
     // Attendre que l'application soit complètement montée
     const timer = setTimeout(() => {
       if (typeof window.hideSplashScreen === 'function') {
@@ -1391,6 +1396,7 @@ function AppContent() {
       <Toaster />
       <OtaUpdatePrompt />
       <AppErrorDialog />
+      <LogoutPendingGuardDialog />
       <DebugInfo />
     </>
   );

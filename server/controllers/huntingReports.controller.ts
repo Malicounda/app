@@ -5,6 +5,9 @@ import crypto from 'crypto';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { decodeStoredBinary } from '../lib/binaryData.js';
 import { sendCachedBinary } from '../lib/httpMediaCache.js';
+import { readMessageAttachment } from '../lib/messageAttachmentStorage.js';
+import { generateUniqueActivityNumber } from '../lib/activityNumber.js';
+import { emitCarnetUpdated } from '../lib/socketEvents.js';
 import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
 import { TtlCache } from '../lib/ttlCache.js';
 
@@ -160,8 +163,13 @@ export const createHuntingReport = async (req: Request, res: Response) => {
     // Déduire les zones administratives à partir des coordonnées (scan communes debug supprimé)
     const { arrondissement, commune, departement, region } = await resolveAdministrativeAreas(lat, lon);
 
-    // Optional photo from Multer (upload.single('photo'))
+    // Optional photo from Multer (multipart rétrocompatible anciennes APK) OU photoStorageKey (JSON outbox Étape 5)
     const file = (req as any).file as Express.Multer.File | undefined;
+    const photoStorageKeyRaw =
+      typeof req.body.photoStorageKey === 'string' ? req.body.photoStorageKey.trim() : '';
+    const expectedPhotoSha256 =
+      typeof req.body.photoSha256 === 'string' ? req.body.photoSha256.trim().toLowerCase() : '';
+
     let photo_data: string | null = null;
     let photo_mime: string | null = null;
     let photo_name: string | null = null;
@@ -176,6 +184,40 @@ export const createHuntingReport = async (req: Request, res: Response) => {
       } catch (_) {
         photo_checksum = null;
       }
+    } else if (photoStorageKeyRaw) {
+      if (!/^[a-zA-Z0-9_-]{8,128}$/.test(photoStorageKeyRaw)) {
+        return res.status(422).json({
+          error: 'Clé photoStorageKey invalide',
+          code: 'invalidPhotoStorageKey',
+        });
+      }
+      const storedAttachment = await readMessageAttachment(photoStorageKeyRaw);
+      if (!storedAttachment || !storedAttachment.buffer || storedAttachment.buffer.length === 0) {
+        return res.status(422).json({
+          error: 'Photo pré-téléversée introuvable sur le serveur',
+          code: 'photoStorageKeyMissing',
+        });
+      }
+      const actualSha256 = crypto
+        .createHash('sha256')
+        .update(storedAttachment.buffer)
+        .digest('hex');
+      if (expectedPhotoSha256 && actualSha256 !== expectedPhotoSha256) {
+        return res.status(422).json({
+          error: 'Intégrité SHA-256 de la photo non conforme',
+          code: 'photoSha256Mismatch',
+        });
+      }
+      photo_data = storedAttachment.buffer.toString('base64');
+      photo_mime =
+        typeof req.body.photoMime === 'string' && req.body.photoMime.trim()
+          ? req.body.photoMime.trim()
+          : 'image/webp';
+      photo_name =
+        typeof req.body.photoName === 'string' && req.body.photoName.trim()
+          ? req.body.photoName.trim()
+          : `${photoStorageKeyRaw}.webp`;
+      photo_checksum = actualSha256;
     }
 
     // Resolve hunter_id et guide_id selon le contexte (guide ou chasseur direct)
@@ -222,19 +264,31 @@ export const createHuntingReport = async (req: Request, res: Response) => {
       console.log(`🏹 Déclaration directe par chasseur (hunterId: ${finalHunterId})`);
     }
 
-    // Resolve permit_id and enforce validity if declared by a guide (association réelle)
+    // Resolve permit_id and enforce validity
     const permitRows: any[] = await db.execute(
       sql`SELECT id, status, expiry_date FROM permits WHERE permit_number = ${permitNumber} LIMIT 1` as any
     );
     const permit = Array.isArray(permitRows) ? permitRows[0] : (permitRows as any)[0];
     const permitId = permit?.id ?? null;
+
+    if (permit) {
+      const pStatus = String(permit.status || '').toLowerCase();
+      const todayIsoDate = new Date().toISOString().slice(0, 10);
+      const pExpiryIso = permit.expiry_date ? new Date(permit.expiry_date).toISOString().slice(0, 10) : null;
+      const isExpired = Boolean(pExpiryIso && pExpiryIso < todayIsoDate);
+
+      if (pStatus !== 'active' || isExpired) {
+        return res.status(409).json({
+          error: isExpired
+            ? 'Conflit : le permis sélectionné est expiré.'
+            : 'Conflit : le permis sélectionné est suspendu ou inactif.',
+          code: isExpired ? 'permitExpired' : 'permitInactive',
+        });
+      }
+    }
+
     if (finalGuideId) {
-      // Un guide ne peut pas utiliser un permis suspendu ou expiré
-      const pStatus = String(permit?.status || '').toLowerCase();
-      const pExpiryRaw = permit?.expiry_date ?? null;
-      const pExpiry = pExpiryRaw ? new Date(pExpiryRaw) : null;
-      const isExpired = pExpiry ? pExpiry < new Date() : true;
-      // Vérifier l'épuisement via metadata
+      // Un guide ne peut pas utiliser un permis inexistant ou épuisé (>= 2 renouvellements)
       let renewalCount = 0;
       try {
         const metaRows: any[] = await db.execute(sql`SELECT metadata FROM permits WHERE id = ${permitId} LIMIT 1` as any);
@@ -245,9 +299,10 @@ export const createHuntingReport = async (req: Request, res: Response) => {
         else if (m && typeof m.renewalCount === 'number') renewalCount = m.renewalCount;
       } catch {}
       const isExhausted = renewalCount >= 2;
-      if (!permitId || pStatus !== 'active' || isExpired || isExhausted) {
+      if (!permitId || isExhausted) {
         return res.status(409).json({
-          error: "Déclaration refusée: le permis est suspendu, expiré, épuisé (>=2 renouvellements) ou introuvable pour une déclaration par guide."
+          error: "Déclaration refusée: le permis est épuisé (>=2 renouvellements) ou introuvable pour une déclaration par guide.",
+          code: 'permitInvalidOrExhausted',
         });
       }
     }
@@ -322,22 +377,20 @@ export const createHuntingReport = async (req: Request, res: Response) => {
 
       const result: any[] = await db.execute(insertQuery as any);
       const row = Array.isArray(result) ? result[0] : (result as any)[0];
+      void emitCarnetUpdated((req as any).app, {
+        userId,
+        hunterId: finalHunterId,
+        guideId: finalGuideId,
+        action: 'created',
+        activityId: row?.id ?? null,
+      });
       return res.status(201).json({ ok: true, id: row?.id, created_at: row?.created_at });
     } else {
       // Cas CHASSEUR (déclaration directe): on n'insère PAS dans declaration_especes, 
       // on crée directement une activité validée dans hunting_activities
       try {
-        // Générer un numéro d'activité unique pour l'année courante
-        const year = new Date().getFullYear();
-        const countRows: any[] = await db.execute(sql`
-          SELECT COUNT(*) as count
-          FROM hunting_activities
-          WHERE hunter_id = ${finalHunterId}
-            AND EXTRACT(YEAR FROM created_at) = ${year}
-        ` as any);
-        const count = Number((Array.isArray(countRows) ? countRows[0] : (countRows as any)[0])?.count || 0);
-        const nextNumber = (count + 1).toString().padStart(3, '0');
-        const activityNumber = `H${finalHunterId}-${year}-${nextNumber}`;
+        // Générer un numéro d'activité atomique via SEQUENCE PostgreSQL (zéro race condition)
+        const activityNumber = await generateUniqueActivityNumber(Number(finalHunterId));
 
         const insertAct = sql`
           INSERT INTO hunting_activities (
@@ -359,7 +412,19 @@ export const createHuntingReport = async (req: Request, res: Response) => {
 
         const actRes: any[] = await db.execute(insertAct);
         const actRow = Array.isArray(actRes) ? actRes[0] : (actRes as any)[0];
-        return res.status(201).json({ ok: true, id: actRow?.id, created_at: actRow?.created_at });
+        void emitCarnetUpdated((req as any).app, {
+          userId,
+          hunterId: finalHunterId,
+          guideId: null,
+          action: 'created',
+          activityId: actRow?.id ?? null,
+        });
+        return res.status(201).json({
+          ok: true,
+          id: actRow?.id,
+          activityNumber,
+          created_at: actRow?.created_at,
+        });
       } catch (e) {
         console.error('❌ Erreur lors de la création de hunting_activities pour déclaration directe:', e);
         return res.status(500).json({ error: 'Failed to create direct hunting activity' });

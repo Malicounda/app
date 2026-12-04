@@ -30,6 +30,7 @@ import hunterDocumentsRoutes from './hunterDocuments.routes.js';
 import hunterRoutes from './hunters.routes.js';
 import huntingActivitiesRoutes from './hunting-activities.routes.js';
 import huntingReportsRoutes from './huntingReports.routes.js';
+import carnetRoutes from './carnet.routes.js';
 import infractionsRoutes from './infractions.routes.js';
 import localitesRoutes from './localites.routes.js';
 import messageRoutes from './messages.routes.js';
@@ -130,7 +131,8 @@ export function createApiRouter(): Router {
   // Routes pour les catégories de permis et leurs tarifs
   api.use('/permit-categories', permitCategoriesRoutes);
 
-  // Routes pour les rapports d'abattage, guides et activités de chasse
+  // Routes pour les rapports d'abattage, guides, carnet et activités de chasse
+  api.use('/carnet', carnetRoutes);
   api.use('/hunting-reports', huntingReportsRoutes);
   api.use('/guides', guideRoutes);
   api.use('/guide-hunter-associations', guideHunterAssociationsRoutes);

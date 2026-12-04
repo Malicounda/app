@@ -2,6 +2,7 @@ import PageLoader from "@/components/ui/PageLoader";
 import { useAuth } from "@/contexts/AuthContext";
 import { useStats } from "@/lib/hooks/useStats";
 import { useUnreadNotificationsCount } from "@/lib/hooks/useUnreadNotifications";
+import { SLOW_POLLING_FALLBACK_MS, useSocketConnected } from "@/hooks/use-notifications";
 import '@/styles/darkSuperAdmin.css';
 import '@/styles/pageFrame.css';
 import '@/styles/superAdminTheme.css';
@@ -27,6 +28,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
   const { stats } = useStats();
   const [location, setLocation] = useLocation();
   const { user, isAuthenticated, logout, authInitialized, serverUnavailable } = useAuth();
+  const socketConnected = useSocketConnected();
   const { data: unreadData } = useUnreadNotificationsCount();
   const unread = unreadData?.count ?? 0;
 
@@ -40,7 +42,9 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
       } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  return { total: 0  }; }
     },
     enabled: !!user,
-    refetchInterval: 15_000,
+    refetchInterval: !!user && !socketConnected ? SLOW_POLLING_FALLBACK_MS : false,
+    refetchIntervalInBackground: false,
+    staleTime: 60_000,
   });
   const unreadMsg = unreadMsgCount?.total ?? 0;
 

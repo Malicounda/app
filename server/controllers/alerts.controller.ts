@@ -8,6 +8,7 @@ import { alertMatchesSupervisorZone, supervisorReceivesAlert } from '../lib/aler
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
 import { parsePaginationParams, setPaginationHeaders } from '../lib/pagination.js';
+import { emitSocketEventToUser } from '../lib/socketEvents.js';
 const DEBUG_LOGS = process.env.DEBUG_GEO === '1';
 
 // Enum pour les rôles utilisateur (équivalent Prisma)
@@ -2030,6 +2031,8 @@ export const markAsRead = async (req: Request, res: Response, next: NextFunction
         // Option complète : refetch la notification avec l'alerte et son sender.
 
         // Pour la simplicité, renvoyons la notification mise à jour. Le client devra peut-être rafraîchir.
+        emitSocketEventToUser((req as any).app, authenticatedUser.id, 'unread:updated', { scope: 'alerts' });
+
         res.status(200).json({
             message: 'Notification marquée comme lue.',
             notification: updatedNotification // Contient les champs de la notification, mais pas l'objet 'alert' imbriqué avec 'sender'
@@ -2077,6 +2080,8 @@ export const markAllAsRead = async (req: Request, res: Response, next: NextFunct
                   AND n.id IS NULL
             `);
         }
+
+        emitSocketEventToUser((req as any).app, authenticatedUser.id, 'unread:updated', { scope: 'alerts' });
 
         res.status(200).json({ message: "Toutes les notifications ont été marquées comme lues." });
     } catch (error) {

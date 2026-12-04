@@ -1,5 +1,6 @@
 import { useAuth } from "@/contexts/AuthContext";
 import { useUnreadNotificationsCount } from "@/lib/hooks/useUnreadNotifications";
+import { SLOW_POLLING_FALLBACK_MS, useSocketConnected } from "@/hooks/use-notifications";
 import { useQuery } from "@tanstack/react-query";
 import AlerteDomainActionCard from "@/components/alerte/AlerteDomainActionCard";
 import { Bell, MessageSquare, User as UserIcon } from "lucide-react";
@@ -130,6 +131,7 @@ export default function AgentTopHeader() {
   }, []);
   const { data: unreadData } = useUnreadNotificationsCount();
   const unread = unreadData?.count ?? 0;
+  const socketConnected = useSocketConnected();
 
   const { data: unreadMsgCount } = useQuery({
     queryKey: ["messages-unread-count-alerte"],
@@ -141,9 +143,9 @@ export default function AgentTopHeader() {
       } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  return { total: 0  }; }
     },
     enabled: !!user,
-    refetchInterval: 30_000,
+    refetchInterval: !!user && !socketConnected ? SLOW_POLLING_FALLBACK_MS : false,
     refetchIntervalInBackground: false,
-    staleTime: 15_000,
+    staleTime: 60_000,
   });
   const unreadMsg = unreadMsgCount?.total ?? 0;
 

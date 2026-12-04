@@ -2,28 +2,10 @@ import { sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { db } from '../db.js';
 import { toBase64DataString } from '../lib/binaryData.js';
+import { generateUniqueActivityNumber } from '../lib/activityNumber.js';
+import { emitCarnetUpdated } from '../lib/socketEvents.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
-
-// Fonction pour générer un numéro d'activité unique
-async function generateActivityNumber(hunterId: number): Promise<string> {
-  const year = new Date().getFullYear();
-
-  // Compter les activités existantes pour ce chasseur cette année
-  const countResult = await db.execute(sql`
-    SELECT COUNT(*) as count
-    FROM hunting_activities
-    WHERE hunter_id = ${hunterId}
-      AND EXTRACT(YEAR FROM created_at) = ${year}
-  `);
-
-  const countRow = Array.isArray(countResult) ? countResult[0] : countResult;
-  const count = Number(countRow?.count || 0);
-  const nextNumber = count + 1;
-
-  // Format: H{hunterId}-{year}-{number} (ex: H14-2025-001)
-  return `H${hunterId}-${year}-${nextNumber.toString().padStart(3, '0')}`;
-}
 
 const router = Router();
 router.use(isAuthenticated, checkDomain('CHASSE'));
@@ -204,8 +186,8 @@ router.post('/:declarationId/review', async (req, res) => {
       console.log(`📋 Données de la déclaration:`, declaration);
 
       if (declaration) {
-        // Générer un numéro d'activité unique
-        const activityNumber = await generateActivityNumber(Number(declaration.hunter_id));
+        // Générer un numéro d'activité atomique via SEQUENCE PostgreSQL
+        const activityNumber = await generateUniqueActivityNumber(Number(declaration.hunter_id));
         console.log(`🔢 Numéro d'activité généré: ${activityNumber}`);
 
         const insertResult = await db.execute(sql`
@@ -234,6 +216,15 @@ router.post('/:declarationId/review', async (req, res) => {
     if (resultArray.length === 0) {
       return res.status(404).json({ message: 'Déclaration non trouvée' });
     }
+
+    const updatedDecl = resultArray[0];
+    void emitCarnetUpdated((req as any).app, {
+      hunterId: updatedDecl?.hunter_id ?? null,
+      guideId: updatedDecl?.guide_id ?? null,
+      userId: updatedDecl?.user_id ?? null,
+      action: action === 'approve' ? 'approved' : 'rejected',
+      activityId: declarationId,
+    });
 
     res.json({
       message: `Déclaration ${action === 'approve' ? 'approuvée' : 'rejetée'} avec succès`,

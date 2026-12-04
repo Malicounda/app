@@ -4,7 +4,8 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { resolveApiUrl } from "@/utils/environment";
+import { AuthenticatedImage } from "@/components/carnet/AuthenticatedImage";
+import { stripTokenQueryParam } from "../../../../shared/carnetOfflineHelpers";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
@@ -415,24 +416,17 @@ export default function HuntingDeclarationsPage() {
                         {/* Vignette */}
                         <div className="w-14 h-14 rounded-md bg-gray-100 border flex items-center justify-center overflow-hidden flex-shrink-0">
                           {(() => {
-                            const token =
-                              typeof window !== "undefined"
-                                ? localStorage.getItem("token") || sessionStorage.getItem("token") || ""
-                                : "";
                             const imgSrc = declaration.photo_data
                               ? `data:${declaration.photo_mime || "image/jpeg"};base64,${declaration.photo_data}`
                               : declaration.has_photo || declaration.photo_url
-                                ? resolveApiUrl(
-                                    `${declaration.photo_url || `/api/hunting-reports/${declaration.id}/photo`}${
-                                      token ? `?token=${encodeURIComponent(token)}` : ""
-                                    }`
+                                ? stripTokenQueryParam(
+                                    declaration.photo_url || `/api/hunting-reports/${declaration.id}/photo`
                                   )
                                 : null;
                             return imgSrc ? (
-                              <img
+                              <AuthenticatedImage
                                 src={imgSrc}
                                 alt={`Photo de ${declaration.nom_espece}`}
-                                loading="lazy"
                                 className="w-full h-full object-cover cursor-zoom-in"
                                 onClick={() => setExpandedImage(imgSrc)}
                               />
@@ -525,7 +519,7 @@ export default function HuntingDeclarationsPage() {
             onClick={() => setExpandedImage(null)}
           >
             <div className="relative max-w-4xl max-h-full">
-              <img
+              <AuthenticatedImage
                 src={expandedImage}
                 alt="Photo agrandie"
                 className="max-w-full max-h-screen object-contain rounded-lg"

@@ -1,4 +1,5 @@
 // Utilitaires pour la PWA et le mode hors ligne
+import { isOutboxManagedRequest } from '../../../shared/harvestPhotoTransfer';
 
 // Fonction d'initialisation des fonctionnalités PWA
 export function initPWA() {
@@ -141,7 +142,7 @@ export function setupConnectivityListeners(onlineCallback: () => void, offlineCa
 
 // Base de données IndexedDB pour le stockage local
 const DB_NAME = 'permis-chasse-offline-db';
-const DB_VERSION = 6; // v6: Ajout store conflicts pour gestion des rejets serveur (CQRS)
+const DB_VERSION = 7; // v7: Ajout stores carnet_cache, harvest_outbox, harvest_photos (Lot 2 offline-first)
 
 // Durée maximale de validité du cache (24 heures)
 const CACHE_MAX_AGE = 24 * 60 * 60 * 1000;
@@ -228,6 +229,34 @@ const STORES_CONFIG = [
       { name: 'timestamp', keyPath: 'createdAt', options: { unique: false } },
       { name: 'priority', keyPath: 'priority', options: { unique: false } },
       { name: 'status', keyPath: 'status', options: { unique: false } }
+    ]
+  },
+  // Lot 2 — Carnet Offline-First (migration non destructive v6 -> v7)
+  {
+    name: 'carnet_cache',
+    keyPath: 'key',
+    indexes: [
+      { name: 'userId', keyPath: 'userId', options: { unique: false } },
+      { name: 'updatedAt', keyPath: 'updatedAt', options: { unique: false } }
+    ]
+  },
+  {
+    name: 'harvest_outbox',
+    keyPath: 'clientId',
+    indexes: [
+      { name: 'userId', keyPath: 'userId', options: { unique: false } },
+      { name: 'status', keyPath: 'status', options: { unique: false } },
+      { name: 'createdAt', keyPath: 'createdAt', options: { unique: false } },
+      { name: 'nextRetryAt', keyPath: 'nextRetryAt', options: { unique: false } }
+    ]
+  },
+  {
+    name: 'harvest_photos',
+    keyPath: 'id',
+    indexes: [
+      { name: 'clientId', keyPath: 'clientId', options: { unique: false } },
+      { name: 'kind', keyPath: 'kind', options: { unique: false } },
+      { name: 'lastAccessedAt', keyPath: 'lastAccessedAt', options: { unique: false } }
     ]
   }
 ] as const;
@@ -1872,6 +1901,13 @@ export function createOfflineFetch() {
 
       // Pour les requêtes de modification, les enregistrer pour synchronisation ultérieure
       if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && isApiRequest) {
+        // Les routes gérées par l'outbox dédiée (carnet, upload chunked) ne doivent JAMAIS
+        // passer par la file générique JSON (ni sérialiser de FormData) : on propage l'erreur réseau
+        // afin que le worker outbox gère la persistance binaire et le backoff exponentiel.
+        if (isOutboxManagedRequest(url, init?.headers)) {
+          throw error;
+        }
+
         let body: Record<string, any> | null = null;
         let hasBinaryPayload = false;
 

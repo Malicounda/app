@@ -426,8 +426,6 @@ export default function HunterDashboard() {
     }
   };
 
-  const [isProfileComplete, setIsProfileComplete] = useState<boolean>(true);
-  const [completionStatusLoading, setCompletionStatusLoading] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<'home' | 'permits' | 'documents'>('home');
   const [permitsSubTab, setPermitsSubTab] = useState<'permits' | 'taxes'>('permits');
   const [showFabMenu, setShowFabMenu] = useState(false);
@@ -452,46 +450,31 @@ export default function HunterDashboard() {
     };
   }, [hunterPhotoUrl]);
 
-  // Vérifier la complétion du profil chasseur via l'API
-  useEffect(() => {
-    const checkCompletionStatus = async () => {
-      if (!user || user.role !== 'hunter') {
-        setShowCompletionModal(false);
-        setCompletionStatusLoading(false);
-        return;
-      }
-
+  // Vérifier la complétion du profil chasseur via React Query mis en cache (zéro rechargement au changement d'onglet)
+  const { data: profileCompleteData, isLoading: completionStatusLoading } = useQuery({
+    queryKey: ['hunter-completion-status', user?.id],
+    enabled: Boolean(user && user.role === 'hunter'),
+    queryFn: async () => {
       try {
         const response = await apiRequest<{
           hasHunterProfile: boolean;
           isComplete: boolean;
-          missingFields: string[];
-          details: {
-            nationality: string | null;
-            category: string | null;
-            dateOfBirth: string | null;
-            age: number | null;
-          };
         }>('GET', '/api/hunters/me/completion-status');
-
         if (response && response.ok && response.data) {
-          const isComplete = response.data.hasHunterProfile && response.data.isComplete;
-          setIsProfileComplete(isComplete);
-        } else {
-          // Fallback: si pas de réponse, on considère incomplet par sécurité
-          setIsProfileComplete(false);
+          return Boolean(response.data.hasHunterProfile && response.data.isComplete);
         }
+        return false;
       } catch (error) {
         console.error('Erreur lors de la vérification du statut de complétion:', error);
-        // Fallback: pas de modal en cas d'erreur
-        setShowCompletionModal(false);
-      } finally {
-        setCompletionStatusLoading(false);
+        return true;
       }
-    };
-
-    checkCompletionStatus();
-  }, [user]);
+    },
+    staleTime: 5 * 60_000,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: true,
+  });
+  const isProfileComplete = user?.role === 'hunter' ? (profileCompleteData ?? true) : true;
 
   // Signaler au Header de masquer/afficher les boutons selon l'état du modal
   useEffect(() => {
@@ -531,15 +514,14 @@ export default function HunterDashboard() {
         return [] as HunterPermit[];
       }
       const permits = Array.isArray(response) ? response : (response as any)?.data || [];
-      console.log('[Dashboard] Permis traités:', permits);
       return permits;
     },
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     placeholderData: keepPreviousData,
     refetchIntervalInBackground: false,
-    staleTime: 5_000,
+    staleTime: 5 * 60_000,
   });
 
   // Récupération des documents
@@ -556,12 +538,12 @@ export default function HunterDashboard() {
       }
       return Array.isArray(response) ? response : (response as any)?.data || [];
     },
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     placeholderData: keepPreviousData,
     refetchIntervalInBackground: false,
-    staleTime: 5_000,
+    staleTime: 5 * 60_000,
   });
 
   // Vérification de l'association avec un guide
@@ -574,8 +556,10 @@ export default function HunterDashboard() {
       }
       return { hasActiveGuide: false };
     },
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: true,
+    staleTime: 5 * 60_000,
   });
 
   // Statut de vérification / validation du dossier par l'administration (tenant compte de la campagne)
@@ -607,9 +591,10 @@ export default function HunterDashboard() {
         expiredForNewCampaign: false,
       };
     },
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
-    staleTime: 5_000,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: true,
+    staleTime: 5 * 60_000,
   });
 
   // Taxes d'abattage payées par le chasseur (liées à ses permis)
@@ -626,8 +611,10 @@ export default function HunterDashboard() {
         return [];
       }
     },
-    refetchOnMount: 'always',
-    staleTime: 15_000,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: true,
+    staleTime: 5 * 60_000,
   });
 
   // Filtrage des permis par statut (utilisant les statuts calculés côté serveur)
@@ -835,7 +822,7 @@ export default function HunterDashboard() {
       }>
         
         {activeTab === 'home' && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex flex-col justify-center gap-2.5 my-auto">
+          <div className="flex flex-col justify-center gap-2.5 my-auto">
             {/* Logo and Title */}
             <div className="flex flex-col items-center gap-1 pb-0.5 pt-0.5">
               <img
@@ -1036,7 +1023,7 @@ export default function HunterDashboard() {
                 )}
               </div>
             </div>
-          </motion.div>
+          </div>
         )}
 
         {activeTab === 'permits' && (

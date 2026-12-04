@@ -53,7 +53,21 @@ run_psql_postgres() {
 }
 
 echo "=== 1. Sauvegarde PostgreSQL préalable obligatoire (${PG_DATABASE}) ==="
-run_sudo env PG_DATABASE="${PG_DATABASE}" /opt/scodi/ops/scodi-pg-backup.sh
+if [ "${TARGET_DB_ARG}" = "production" ]; then
+  run_sudo /opt/scodi/ops/scodi-pg-backup.sh
+else
+  STAGING_BKP_DIR="/var/backups/scodi-bench"
+  mkdir -p "${STAGING_BKP_DIR}"
+  chmod 700 "${STAGING_BKP_DIR}"
+  STAGING_DUMP="${STAGING_BKP_DIR}/${PG_DATABASE}-$(date -u +%Y%m%dT%H%M%SZ).dump"
+  runuser -u postgres -- pg_dump --format=custom --compress=9 "${PG_DATABASE}" > "${STAGING_DUMP}"
+  chmod 600 "${STAGING_DUMP}"
+  pg_restore --list "${STAGING_DUMP}" >/dev/null
+  test -s "${STAGING_DUMP}"
+  find "${STAGING_BKP_DIR}" -maxdepth 1 -type f -name "${PG_DATABASE}-*.dump" -printf '%T@ %p\n' 2>/dev/null \
+    | sort -rn | tail -n +4 | cut -d' ' -f2- | xargs -r rm -f
+  echo "✅ Sauvegarde staging isolée validée : ${STAGING_DUMP}"
+fi
 
 if [ "${VERIFY_ONLY}" = "true" ]; then
   echo "=== 2. Mode VERIFY_ONLY=true : aucune modification SQL appliquée ==="

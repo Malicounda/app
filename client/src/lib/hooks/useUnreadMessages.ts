@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
+import { SLOW_POLLING_FALLBACK_MS, useSocketConnected } from "@/hooks/use-notifications";
 
 interface UnreadMessagesCounts {
   individual: number;
@@ -11,6 +12,7 @@ interface UnreadMessagesCounts {
 export function useUnreadMessagesCount() {
   const isOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
   const { isAuthenticated } = useAuth();
+  const socketConnected = useSocketConnected();
 
   return useQuery<UnreadMessagesCounts, Error>({
     queryKey: ["unread-messages-count", isAuthenticated],
@@ -23,7 +25,8 @@ export function useUnreadMessagesCount() {
     },
     enabled: isOnline && isAuthenticated,
     retry: false,
-    refetchInterval: isOnline && isAuthenticated ? 15000 : false,
+    // Événementiel via Socket.IO ; fallback lent (120 s) uniquement si WebSocket coupée
+    refetchInterval: isOnline && isAuthenticated && !socketConnected ? SLOW_POLLING_FALLBACK_MS : false,
     refetchOnWindowFocus: isOnline && isAuthenticated,
     staleTime: 60_000,
     gcTime: 5 * 60_000,
