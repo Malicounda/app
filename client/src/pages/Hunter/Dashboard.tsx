@@ -884,7 +884,7 @@ export default function HunterDashboard() {
                             <Lock className="h-3 w-3" />
                           </span>
                         )}
-                        <div className={`h-11 w-11 sm:h-12 sm:w-12 rounded-2xl flex items-center justify-center shadow-lg transition-shadow
+                        <div className={`h-12 w-12 rounded-2xl flex items-center justify-center shadow-lg transition-shadow
                           ${canAccessDemande
                             ? 'bg-gradient-to-br from-emerald-400 to-green-600 shadow-emerald-500/25 group-hover:shadow-emerald-500/40'
                             : 'bg-slate-400 shadow-slate-500/20'}`}
@@ -934,12 +934,15 @@ export default function HunterDashboard() {
                             <Lock className="h-3 w-3" />
                           </span>
                         )}
-                        <div className={`h-12 w-12 rounded-2xl flex items-center justify-center shadow-lg transition-shadow
-                          ${canAccessReports
-                            ? 'bg-gradient-to-br from-amber-400 to-orange-500 shadow-amber-500/25 group-hover:shadow-amber-500/40'
-                            : 'bg-slate-400 shadow-slate-500/20'}`}
-                        >
-                          <Crosshair className="h-6 w-6 text-white" strokeWidth={2} />
+                        <div className="h-12 w-12 flex items-center justify-center shrink-0">
+                          <img
+                            src="/assets/icons/hunter/prelevement.png"
+                            alt="Prélèvement"
+                            width={48}
+                            height={48}
+                            decoding="async"
+                            className="h-12 w-12 object-contain drop-shadow-sm select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
+                          />
                         </div>
                         <div>
                           <span className="block text-xs font-bold text-slate-800 leading-tight">Prélèvement</span>
@@ -965,12 +968,15 @@ export default function HunterDashboard() {
                       <Lock className="h-3 w-3" />
                     </span>
                   )}
-                  <div className={`h-12 w-12 rounded-2xl flex items-center justify-center shadow-lg transition-shadow
-                    ${isProfileComplete && activePermits.length > 0
-                      ? 'bg-gradient-to-br from-blue-400 to-indigo-500 shadow-blue-500/25 group-hover:shadow-blue-500/40'
-                      : 'bg-slate-400 shadow-slate-500/20'}`}
-                  >
-                    <CreditCard className="h-6 w-6 text-white" strokeWidth={2} />
+                  <div className="h-12 w-12 flex items-center justify-center shrink-0">
+                    <img
+                      src="/assets/icons/hunter/mes-permis.png"
+                      alt="Mes permis"
+                      width={48}
+                      height={48}
+                      decoding="async"
+                      className="h-12 w-12 object-contain drop-shadow-sm select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
+                    />
                   </div>
                   <div>
                     <span className="block text-xs font-bold text-slate-800 leading-tight">Mes permis</span>
@@ -990,8 +996,15 @@ export default function HunterDashboard() {
                   }}
                   className="group relative flex flex-col items-center gap-2.5 rounded-2xl border border-violet-100 bg-gradient-to-br from-violet-50 to-purple-50 p-4 text-center transition-all duration-200 hover:shadow-md hover:shadow-violet-500/10 hover:border-violet-200 active:bg-violet-100 cursor-pointer"
                 >
-                  <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-violet-400 to-purple-600 flex items-center justify-center shadow-lg shadow-violet-500/25 group-hover:shadow-violet-500/40 transition-shadow">
-                    <BookOpen className="h-6 w-6 text-white" strokeWidth={2} />
+                  <div className="h-12 w-12 flex items-center justify-center shrink-0">
+                    <img
+                      src="/assets/icons/hunter/documents.png"
+                      alt="Documents"
+                      width={48}
+                      height={48}
+                      decoding="async"
+                      className="h-12 w-12 object-contain drop-shadow-sm select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
+                    />
                   </div>
                   <div>
                     <span className="block text-xs font-bold text-slate-800 leading-tight">Documents</span>
