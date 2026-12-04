@@ -68,7 +68,7 @@ jobs:
           SHORT_SHA="$(git rev-parse --short HEAD)"
           TAG="$(date -u +%Y%m%dT%H%M%SZ)-${SHORT_SHA}"
           mkdir -p /tmp/release_pkg/client /tmp/release_pkg/server
-          cp -a package.json package-lock.json tsconfig.json dist shared deploy migrations scripts /tmp/release_pkg/
+          cp -a package.json package-lock.json tsconfig.json dist shared docs deploy migrations scripts /tmp/release_pkg/
           cp -a client/dist /tmp/release_pkg/client/
           cp -a client/package.json /tmp/release_pkg/client/
           cp -a server/package.json /tmp/release_pkg/server/
