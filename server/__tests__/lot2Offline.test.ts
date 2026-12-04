@@ -409,6 +409,12 @@ describe('Lot 2 — Étape 3 : Ouverture instantanée, bootstrap/sync ETag 304, 
     // Utilisé sur la carte ET partagé dans la modale détail (aperçu + visionneuse plein écran)
     expect(getPhotoMatches.length).toBeGreaterThanOrEqual(2);
     expect(activitiesSrc).toContain('serverPhotoUrl');
+
+    // CORS serveur : autoriser X-Outbox-Managed, If-None-Match et exposer ETag pour les APK Capacitor (Origin: https://localhost)
+    const serverIndexSrc = fs.readFileSync(path.join(process.cwd(), 'server', 'index.ts'), 'utf8');
+    expect(serverIndexSrc).toContain('X-Outbox-Managed');
+    expect(serverIndexSrc).toContain('If-None-Match');
+    expect(serverIndexSrc).toContain("'ETag'");
   });
 });
 

@@ -114,8 +114,15 @@ const corsOptions: cors.CorsOptions = {
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'Cache-Control', 'Pragma', 'X-Domain', 'X-Idempotency-Key', 'x-idempotency-key', 'X-API-Key', 'x-api-key', 'X-User-Token', 'x-user-token'],
-  exposedHeaders: ['set-cookie', 'Authorization', 'X-Idempotency-Replayed', 'X-API-Version'],
+  allowedHeaders: [
+    'Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin',
+    'Cache-Control', 'Pragma', 'X-Domain',
+    'X-Idempotency-Key', 'x-idempotency-key',
+    'X-Outbox-Managed', 'x-outbox-managed',
+    'If-None-Match', 'If-Match', 'X-Resource-Version',
+    'X-API-Key', 'x-api-key', 'X-User-Token', 'x-user-token',
+  ],
+  exposedHeaders: ['set-cookie', 'Authorization', 'ETag', 'X-Idempotency-Replayed', 'X-API-Version'],
   optionsSuccessStatus: 200, // Pour les navigateurs plus anciens
   maxAge: 600 // Durée de mise en cache des pré-vérifications CORS (en secondes)
 };
