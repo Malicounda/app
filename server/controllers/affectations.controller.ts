@@ -3,6 +3,7 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { affectations, agents, domaines, rolesMetier, userDomains, users } from '../../shared/schema.js';
 import { db } from '../db.js';
+import { invalidateUserDomainsCache } from '../lib/userDomainsCache.js';
 import {
   inferLevelAndZoneFromAgent,
   inferUserLocationFromAffectation,
@@ -288,11 +289,14 @@ export async function deleteAffectation(req: Request, res: Response) {
           );
       }
 
-      return row;
+      return { row, userId: agentRow?.userId ? Number(agentRow.userId) : undefined };
     });
 
     if (!deleted) return res.status(404).json({ message: 'Affectation non trouvée' });
-    return res.json({ success: true, deleted });
+    if (deleted.userId) {
+      invalidateUserDomainsCache(deleted.userId);
+    }
+    return res.json({ success: true, deleted: deleted.row });
   } catch (e: any) {
     console.error('Erreur deleteAffectation:', e);
     return res.status(500).json({ message: e?.message || 'Erreur lors de la suppression' });

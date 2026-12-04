@@ -13,7 +13,7 @@ fi
 
 BACKUP_DIR="$1"
 TARGET_DB="${2:-scodi_restore_test}"
-PG_HOST="${PG_HOST:-127.0.0.1}"
+PG_HOST="${PG_HOST:-local}"
 PG_PORT="${PG_PORT:-5432}"
 PG_ADMIN_USER="${PG_ADMIN_USER:-postgres}"
 
@@ -28,6 +28,22 @@ if [ ! -d "${BACKUP_DIR}" ] || [ ! -f "${BACKUP_DIR}/SHA256SUMS" ]; then
   exit 1
 fi
 
+run_psql() {
+  if [ "${PG_HOST}" = "local" ] || [ -z "${PG_HOST}" ]; then
+    sudo -u "${PG_ADMIN_USER}" psql -p "${PG_PORT}" "$@"
+  else
+    psql -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_ADMIN_USER}" "$@"
+  fi
+}
+
+run_pg_restore() {
+  if [ "${PG_HOST}" = "local" ] || [ -z "${PG_HOST}" ]; then
+    sudo -u "${PG_ADMIN_USER}" pg_restore -p "${PG_PORT}" "$@"
+  else
+    pg_restore -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_ADMIN_USER}" "$@"
+  fi
+}
+
 echo "=== 1. Vérification des sommes SHA-256 ==="
 (cd "${BACKUP_DIR}" && sha256sum -c SHA256SUMS)
 
@@ -41,7 +57,10 @@ echo "=== 2. Vérification de l'intégrité du dump ==="
 pg_restore --list "${DUMP_FILE}" >/dev/null
 
 RESTORE_UPLOADS_TMP="$(mktemp -d /tmp/scodi_uploads_restore_XXXXXX)"
-trap 'rm -rf "${RESTORE_UPLOADS_TMP}"' EXIT
+RESTORE_DUMP_TMP="$(mktemp /tmp/scodi_dump_restore_XXXXXX.dump)"
+trap 'rm -rf "${RESTORE_UPLOADS_TMP}" "${RESTORE_DUMP_TMP}"' EXIT
+cp "${DUMP_FILE}" "${RESTORE_DUMP_TMP}"
+chmod 644 "${RESTORE_DUMP_TMP}"
 
 if [ -f "${BACKUP_DIR}/uploads.tar.gz" ]; then
   echo "=== 3. Vérification et extraction de test des pièces jointes ==="
@@ -50,7 +69,7 @@ if [ -f "${BACKUP_DIR}/uploads.tar.gz" ]; then
 fi
 
 echo "=== 4. Clôture des sessions éventuelles et recréation isolée de ${TARGET_DB} ==="
-psql -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_ADMIN_USER}" -d postgres -v ON_ERROR_STOP=1 \
+run_psql -d postgres -v ON_ERROR_STOP=1 \
   -v target_db="${TARGET_DB}" <<'SQL'
 SELECT pg_terminate_backend(pid)
 FROM pg_stat_activity
@@ -58,17 +77,19 @@ WHERE datname = :'target_db'
   AND datname <> 'scodi_prod'
   AND pid <> pg_backend_pid();
 SQL
-psql -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_ADMIN_USER}" -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"${TARGET_DB}\";"
-psql -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_ADMIN_USER}" -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${TARGET_DB}\" ENCODING 'UTF8';"
-psql -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_ADMIN_USER}" -d "${TARGET_DB}" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS unaccent;"
+run_psql -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"${TARGET_DB}\";"
+run_psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${TARGET_DB}\" ENCODING 'UTF8';"
+run_psql -d "${TARGET_DB}" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS unaccent;"
 
-pg_restore -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_ADMIN_USER}" -d "${TARGET_DB}" --no-owner --no-privileges --exit-on-error "${DUMP_FILE}"
+run_pg_restore -d "${TARGET_DB}" --no-owner --no-privileges --exit-on-error "${RESTORE_DUMP_TMP}"
 
 echo "=== 5. Contrôle SQL et cohérence des pièces jointes ==="
-psql -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_ADMIN_USER}" -d "${TARGET_DB}" -v ON_ERROR_STOP=1 <<'SQL'
+run_psql -d "${TARGET_DB}" -v ON_ERROR_STOP=1 <<'SQL'
 SELECT extname, extversion FROM pg_extension WHERE extname IN ('postgis', 'unaccent');
 SELECT count(*)::int AS users_count FROM users;
 SELECT count(*)::int AS super_admins_count FROM super_admins;
+SELECT count(*)::int AS permits_count FROM permits;
+SELECT count(*)::int AS hunters_count FROM hunters;
 SELECT count(*)::int AS idempotency_keys_count FROM idempotency_keys;
 SELECT count(*)::int AS telemetry_events_count FROM api_telemetry_events;
 SELECT count(*)::int AS attachment_blobs_count FROM message_attachment_blobs;

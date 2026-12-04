@@ -94,7 +94,7 @@ await jest.unstable_mockModule('../lib/resolveAdminAreas.js', () => ({
 
 const { getJwtSecret } = await import('../lib/securitySecrets.js');
 const { isAuthenticated } = await import('../routes/middlewares/auth.middleware.js');
-const { checkDomain } = await import('../routes/middlewares/domain.middleware.js');
+const { checkDomain, invalidateUserDomainsCache } = await import('../routes/middlewares/domain.middleware.js');
 const { parsePaginationParams } = await import('../lib/pagination.js');
 const { shouldCompressInNode } = await import('../lib/productionConfig.js');
 const { hashPassword, comparePassword, getPasswordHashProviderName } = await import('../lib/passwordHash.js');
@@ -192,6 +192,7 @@ describe('SYSCoDi Mission P0 — Corrections Performance, Anti-N+1 & Sécurité'
 
   beforeEach(() => {
     jest.clearAllMocks();
+    invalidateUserDomainsCache();
     mockUserDomains.clear();
     mockSuperAdmins.clear();
     mockUserDomains.set(10, [
@@ -215,8 +216,9 @@ describe('SYSCoDi Mission P0 — Corrections Performance, Anti-N+1 & Sécurité'
     expect(mockGetUserDomainsByUserId).toHaveBeenCalledTimes(1);
     expect(mockGetUserDomainsByUserId).toHaveBeenCalledWith(10, { skipSuperAdminCheck: true });
 
-    // Révocation immédiate au tour suivant : aucune fenêtre de cache périmé
+    // Révocation immédiate au tour suivant : l'invalidation du cache TTL reflète aussitôt la révocation
     mockUserDomains.set(10, [{ domain: 'CHASSE', active: true, role: 'agent' }]);
+    invalidateUserDomainsCache(10);
     const revoked = await injectRequest(app, {
       method: 'GET',
       url: '/api/reboisement/ping',

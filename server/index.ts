@@ -239,6 +239,19 @@ app.get(['/api/health', '/api/v1/health'], (_req: Request, res: Response) => {
   res.status(200).json({ status: 'ok', uptime: process.uptime() });
 });
 
+// ── Readiness probe (vérifie la connectivité PostgreSQL pour déploiement CI/CD) ──
+app.get(['/api/health/ready', '/api/v1/health/ready'], async (_req: Request, res: Response) => {
+  try {
+    await Promise.race([
+      db.execute(sql`SELECT 1`),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('DB readiness timeout')), 2000)),
+    ]);
+    return res.status(200).json({ status: 'ok', db: 'ok', uptime: process.uptime() });
+  } catch {
+    return res.status(503).json({ status: 'degraded', db: 'error', uptime: process.uptime() });
+  }
+});
+
 // ── Limitation de requêtes (protection anti-bruteforce et anti-scraping) ──
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
@@ -278,7 +291,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
       : rawPath === '/api/v1'
         ? '/api'
         : rawPath;
-    if (p === '/api/health') return true;
+    if (p === '/api/health' || p === '/api/health/ready') return true;
     // Auth publiques
     if (p === '/api/auth/login' || p === '/api/auth/register' || p === '/api/auth/verify-password') return true;
     // Public username/email availability checks

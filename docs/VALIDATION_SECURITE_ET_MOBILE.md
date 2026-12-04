@@ -69,7 +69,7 @@ Conformément à la décision du projet, la validation doit être réalisée sé
 | Géolocalisation + envoi signalement alerte avec média | [ ] | Upload accepté par Nginx (`50M`) et persisté côté VPS |
 | Mode hors ligne puis reprise réseau | [ ] | Synchronisation fiable via `Idempotency-Key` |
 | Vérification manifest OTA (`/ota/manifest.json`) | [ ] | Réponse `Cache-Control: no-store`, sans application involontaire |
-| Non-régression anciens APK déjà installés | [ ] | Tant que Render est actif, les anciennes versions continuent de fonctionner |
+| Non-régression APK migrés vers OVHcloud | [ ] | Toutes les requêtes ciblent `https://syscodi.org` (ancien backend Render décommissionné) |
 
 ### 2.3 Application Android/iOS `SN Chasse` (`com.eforets.chasse`)
 
@@ -97,8 +97,8 @@ Cette section consigne de manière transparente les risques identifiés durant l
    - `_journal.json` incomplet, doublons de préfixes (`0003`, `0046`), fichiers SQLite historiques (`0027`, `0028`, `0047`) et anciennes migrations de seed (`0053`, `0054`) — maîtrisés uniquement si la procédure hybride de `docs/POSTGRESQL_MIGRATIONS_RUNBOOK.md` est suivie strictement.
 4. **Cookies et CORS en WebView Capacitor :**
    - Selon la configuration `server.androidScheme` / origine WebView (`http://localhost` ou `capacitor://localhost`), le partage de cookies avec `SameSite=Lax` peut varier ; le recours au Bearer JWT reste déterminant et `CORS_ORIGIN` doit inclure les origines WebView autorisées si les requêtes proviennent de la WebView native.
-5. **Cohérence OTA et versions mobiles déjà déployées :**
-   - Les anciennes applications mobiles pointant vers `malicounda-api.onrender.com` / `eforets.pages.dev` dépendent du maintien actif de Render et Cloudflare Pages jusqu'à migration complète du parc mobile (`docs/MIGRATION_OVH_CONTINUITE_MOBILE.md`).
+5. **Cohérence OTA et versions mobiles :**
+   - L'ancien backend Render (`malicounda-api.onrender.com`) et l'ancienne base Supabase ayant été décommissionnés le `2026-12-04`, les terminaux doivent utiliser les versions pointant vers `https://syscodi.org` (`docs/MIGRATION_OVH_CONTINUITE_MOBILE.md`).
 6. **Référence cron manquante (`scripts/auto-approve-declarations.ts`) :**
    - `server/index.ts` planifie une tâche cron référençant `scripts/auto-approve-declarations.ts`, fichier absent du dépôt actuel ; à vérifier dans les logs au démarrage et à corriger/nettoyer dans un lot applicatif ultérieur.
 7. **Vulnérabilités npm reportées au suivi (Lot 6D2) :**

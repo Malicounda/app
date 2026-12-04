@@ -1,7 +1,6 @@
 # SCODI — Runbook d'infrastructure VPS (Indépendant du fournisseur)
 
-> **Statut :** Lot 6D4 — Préparation documentaire et artefacts de déploiement.  
-> **Important :** Ce document ne présume aucun fournisseur VPS déjà sélectionné (OVH, Scaleway, Hetzner, etc.). Aucune opération sur serveur distant, aucune coupure de Render (`malicounda-api.onrender.com`) ou Cloudflare Pages (`eforets.pages.dev`) et aucune modification DNS ne doivent être réalisées sans autorisation explicite (Lot 6D5+).
+> **Statut :** Infrastructure OVHcloud active (`https://syscodi.org`). Les anciens services Render et Supabase ont été décommissionnés définitivement le `2026-12-04`.
 
 ---
 

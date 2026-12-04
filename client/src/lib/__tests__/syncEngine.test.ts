@@ -48,12 +48,16 @@ vi.spyOn(DatabaseManager, 'getDB').mockResolvedValue(mockDb as any);
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
 
-// Mock global navigator
-(global as any).navigator = {
-  onLine: true,
-  userAgent: 'node',
-  getBattery: vi.fn().mockResolvedValue({ level: 1 }),
-};
+// Mock global navigator (Node 22 exposes globalThis.navigator as a getter-only property)
+Object.defineProperty(globalThis, 'navigator', {
+  value: {
+    onLine: true,
+    userAgent: 'node',
+    getBattery: vi.fn().mockResolvedValue({ level: 1 }),
+  },
+  configurable: true,
+  writable: true,
+});
 
 describe('SyncEngine Production Hardening Tests', () => {
   beforeEach(() => {
