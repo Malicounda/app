@@ -26,6 +26,7 @@ const yaml = require('js-yaml') as { load: (input: string) => unknown };
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_OPENAPI_PATH = path.resolve(__dirname, '..', '..', 'docs', 'openapi.yaml');
+const DIST_OPENAPI_PATH = path.resolve(__dirname, '..', '..', '..', 'docs', 'openapi.yaml');
 
 const OPTIMISTIC_LOCK_SIGNATURES = new Set([
   'PUT /hunters/{id}',
@@ -72,8 +73,14 @@ function maskIdentifier(value: unknown): string {
 }
 
 export function resolveOpenApiPath(): string {
-  const cwdPath = path.resolve(process.cwd(), 'docs', 'openapi.yaml');
-  if (fs.existsSync(cwdPath)) return cwdPath;
+  const candidates = [
+    path.resolve(process.cwd(), 'docs', 'openapi.yaml'),
+    DIST_OPENAPI_PATH,
+    DEFAULT_OPENAPI_PATH,
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
   return DEFAULT_OPENAPI_PATH;
 }
 
