@@ -20,6 +20,11 @@ on:
         required: false
         default: false
         type: boolean
+      confirm_production:
+        description: 'Pour Production (si verify_only=false) : taper exactement MIGRATE-PRODUCTION'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -44,7 +49,14 @@ jobs:
       - name: Validate migration file path (allowlist, forbid seed 03 / paths outside migrations & deploy/sql)
         env:
           MIG_FILE: ${{ inputs.migration_file }}
+          TARGET_ENV: ${{ inputs.target_environment }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+          CONFIRM_PROD: ${{ inputs.confirm_production }}
         run: |
+          if [ "$TARGET_ENV" = "Production" ] && [ "$VERIFY_ONLY" != "true" ] && [ "$CONFIRM_PROD" != "MIGRATE-PRODUCTION" ]; then
+            echo "❌ Confirmation explicite requise : saisir MIGRATE-PRODUCTION dans confirm_production."
+            exit 2
+          fi
           if [[ ! "$MIG_FILE" =~ ^(migrations/[0-9]{4}_[a-zA-Z0-9_]+\.sql|deploy/sql/0[4-9]_[a-zA-Z0-9_]+\.sql)$ ]]; then
             echo "❌ Chemin SQL refusé par la politique de sécurité : $MIG_FILE"
             exit 2

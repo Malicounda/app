@@ -1,0 +1,47 @@
+title = "SCoDi Gitleaks Configuration (transparent, strict allowlist for proven non-secrets only)"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Proven SQL permit category key literals (not API keys)"
+paths = [
+  '''^deploy/sql/03_seed_reference_data\.sql$''',
+  '''^migrations/0025_add_waterfowl_two_weeks\.sql$''',
+]
+regexes = [
+  '''pc\.key\s*=\s*'touriste-2-semaines-gibier-eau'''',
+]
+
+[[allowlists]]
+description = "Documented X-API-Key placeholder examples (scodi_live_VOTRE_*)"
+paths = [
+  '''^Cle API_use/GUIDE_UTILISATION_CLES_API\.md$''',
+  '''^client/src/components/superadmin/PartnerApiControlTab\.tsx$''',
+]
+regexes = [
+  '''scodi_live_VOTRE_[A-Z0-9_]+''',
+  '''VOTRE_JWT_UTILISATEUR''',
+]
+
+[[allowlists]]
+description = "Non-secret status text variable PKEY_INFO in bench verification script"
+paths = [
+  '''^performance-audit/sandbox-bench/verify-bench-isolation\.sh$''',
+]
+regexes = [
+  '''PKEY_INFO="partner_keys=NON APPLICABLE''',
+]
+
+[[allowlists]]
+description = "Recharts chart dataKey prop and Jest idempotency test fixture header"
+paths = [
+  '''^client/src/pages/SuperAdmin/ApiCenterPage\.tsx$''',
+  '''^server/__tests__/apiTelemetry\.test\.ts$''',
+]
+
+[[allowlists]]
+description = "Firebase Android public client config (required in APK; restrict API key by package + SHA-1 in GCP Console)"
+paths = [
+  '''^android/app/google-services\.json$''',
+]
