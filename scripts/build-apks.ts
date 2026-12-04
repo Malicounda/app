@@ -68,7 +68,7 @@ export const OTA_BUILTIN_BUNDLE_ID = '${bundleId}';
 export const OTA_BUILTIN_VERSION = '${versionName}';
 export const OTA_BASE_URL =
   ((import.meta as any).env?.VITE_OTA_BASE_URL as string | undefined)?.trim().replace(/\\/+$/, '') ||
-  '';
+  'https://syscodi.org/ota';
 `,
     'utf8'
   );

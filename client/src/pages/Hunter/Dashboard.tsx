@@ -463,10 +463,11 @@ export default function HunterDashboard() {
         if (response && response.ok && response.data) {
           return Boolean(response.data.hasHunterProfile && response.data.isComplete);
         }
-        return false;
+        // Si erreur réseau / hors-ligne : ne pas verrouiller à tort un chasseur déjà inscrit
+        return Boolean(user?.hunterId);
       } catch (error) {
         console.error('Erreur lors de la vérification du statut de complétion:', error);
-        return true;
+        return Boolean(user?.hunterId);
       }
     },
     staleTime: 5 * 60_000,

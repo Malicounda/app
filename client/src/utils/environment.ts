@@ -60,22 +60,30 @@ export const isMobile = async (): Promise<boolean> => {
 
 export const getEnvironment = async (): Promise<'android' | 'desktop' | 'web'> => 'web';
 
+// URL API HTTPS canonique utilisée par défaut par les APK/IPA Capacitor (WebView locale https://localhost)
+const CAPACITOR_DEFAULT_API_URL = 'https://syscodi.org/api';
+
 // Centralized robust dynamic API Base URL resolver
 export const getApiBaseUrl = (): string => {
+  const nativeApp = isCapacitorNative();
+
   // 1. Prioritize explicit environment variables FIRST
   const rawEnv = (import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL) as string | undefined;
 
   if (rawEnv) {
     const trimmed = rawEnv.trim().replace(/\/+$/, "");
-    if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("/")) {
+    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+      return trimmed.endsWith("/api") ? trimmed : `${trimmed}/api`;
+    }
+    // En Capacitor natif (https://localhost), ne jamais utiliser un chemin relatif '/api' qui résoudrait sur localhost
+    if (trimmed.startsWith("/") && !nativeApp) {
       return trimmed.endsWith("/api") ? trimmed : `${trimmed}/api`;
     }
   }
 
-  // 2. APK / IPA Capacitor : doit être configuré via VITE_API_BASE_URL (URL HTTPS du serveur cible)
-  if (isCapacitorNative()) {
-    console.error('[Environment] VITE_API_BASE_URL non défini pour l’application native Capacitor.');
-    return '/api';
+  // 2. APK / IPA Capacitor : toujours cibler l'API HTTPS absolue (indispensable pour les bundles OTA)
+  if (nativeApp) {
+    return CAPACITOR_DEFAULT_API_URL;
   }
 
   // 3. Web / PWA : architecture cible même origine (/api)
