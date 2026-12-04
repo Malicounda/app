@@ -4,6 +4,7 @@ import { and, count, desc, eq, getTableColumns, gte, inArray, lt, or, sql, isNul
 import { sql as sqlRaw } from 'drizzle-orm/sql';
 import jwt from "jsonwebtoken";
 import { getJwtSecret } from "./lib/securitySecrets.js";
+import { invalidateUserDomainsCache } from "./lib/userDomainsCache.js";
 import {
     affectations,
     agents,
@@ -619,6 +620,7 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
                 SELECT 1 FROM user_domains WHERE user_id = ${userId} AND domain = 'CHASSE'
               )
             `);
+            invalidateUserDomainsCache(userId);
             console.log(`Successfully ensured user ${userId} is assigned to CHASSE domain`);
           } catch (domainErr) {
             console.error(`Error ensuring user ${userId} domain assignment during hunter mapping:`, domainErr);
@@ -857,6 +859,7 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
           console.log(`Suppression des userDomains de l'utilisateur ${id}`);
           await db.delete(userDomains)
             .where(eq(userDomains.userId, id));
+          invalidateUserDomainsCache(id);
         } catch (err) {
           console.log(`Erreur lors de la suppression des userDomains:`, err);
         }
@@ -3178,6 +3181,9 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
     async createUserDomain(data: InsertUserDomain): Promise<UserDomain> {
       try {
         const result = await db.insert(userDomains).values(data).returning();
+        if (result[0]?.userId) {
+          invalidateUserDomainsCache(Number(result[0].userId));
+        }
         return result[0];
       } catch (error) {
         const anyErr = error as any;
@@ -3205,6 +3211,9 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
     async updateUserDomain(id: number, data: Partial<InsertUserDomain>): Promise<UserDomain | undefined> {
       try {
         const result = await db.update(userDomains).set(data).where(eq(userDomains.id, id)).returning();
+        if (result[0]?.userId) {
+          invalidateUserDomainsCache(Number(result[0].userId));
+        }
         return result[0];
       } catch (error) {
         console.error(`Erreur lors de la mise à jour de l'affectation domaine ${id}:`, error);
@@ -3216,6 +3225,9 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
     async deleteUserDomain(id: number): Promise<boolean> {
       try {
         const result = await db.delete(userDomains).where(eq(userDomains.id, id)).returning();
+        if (result[0]?.userId) {
+          invalidateUserDomainsCache(Number(result[0].userId));
+        }
         return result.length > 0;
       } catch (error) {
         console.error(`Erreur lors de la suppression de l'affectation domaine ${id}:`, error);
