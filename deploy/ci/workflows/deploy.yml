@@ -133,11 +133,9 @@ jobs:
           fi
 
   deploy-production:
-    name: Deploy Production (manual approval + backup + 5xx auto-rollback)
+    name: Deploy Production (manual workflow_dispatch + approval + backup + 5xx auto-rollback)
     needs: [build-release-artifact, deploy-staging]
-    if: >-
-      github.event_name == 'workflow_run' ||
-      inputs.deploy_target == 'production-pipeline'
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_target == 'production-pipeline'
     runs-on: ubuntu-latest
     environment:
       name: Production

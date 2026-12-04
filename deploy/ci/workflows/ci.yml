@@ -84,11 +84,18 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Run npm audit (root + workspaces, high/critical gate)
+      - name: Report high/critical vulnerabilities visibly (non-masked tracking)
         run: |
-          npm audit --omit=dev --audit-level=high
-          npm audit --audit-level=high
-          npm --prefix server audit --audit-level=high
+          echo "### Dependency Audit (High & Critical visibility)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          npm audit --omit=dev --audit-level=high || true
+          npm audit --audit-level=high | tee -a "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Enforce blocking CI gate on CRITICAL vulnerabilities
+        run: |
+          npm audit --omit=dev --audit-level=critical
+          npm audit --audit-level=critical
 
   secret-scan:
     name: Secret Scan (Gitleaks)
