@@ -265,8 +265,8 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
 
   return (
     <div className="w-full overflow-hidden flex flex-col" style={{ height: '100dvh' }}>
-      {/* Header (masqué pour l'amodiataire qui dispose de son propre entête unifié) */}
-      {!hideMinistryHeader && !chromeless && !hideAmodiataireChrome && (
+      {/* Header (masqué pour l'amodiataire et le pilotage territorial qui disposent de leur propre entête vert unifié) */}
+      {!hideMinistryHeader && !chromeless && !hideAmodiataireChrome && !hidePilotageChrome && (
         <Header hideMenuToggle={hideSidebarAndNav} isPilotage={isPilotagePage} />
       )}
 
@@ -303,7 +303,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
       )}
 
       {/* Spacer to compensate for fixed header with page title */}
-      {!hideMinistryHeader && !chromeless && !hideAmodiataireChrome && (
+      {!hideMinistryHeader && !chromeless && !hideAmodiataireChrome && !hidePilotageChrome && (
         <div style={{ height: 'var(--fixed-top)' }} className="shrink-0 flex items-center justify-center">
           {location === "/sector" && (
             <h2 className="text-responsive-2xl font-bold tracking-tight mt-3 text-green-800">Tableau de bord Agent Secteur</h2>
@@ -332,7 +332,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
       <div
         className={hideSidebarAndNav ? "flex flex-1 min-h-0 overflow-hidden" : "flex flex-1 min-h-0 overflow-hidden md:grid md:grid-cols-[auto,1fr]"}
         style={{ 
-          ...(!chromeless && !hideAmodiataireChrome ? { height: 'calc(100dvh - var(--fixed-top, 56px))' } : { height: '100dvh' }),
+          ...(!chromeless && !hideAmodiataireChrome && !hidePilotageChrome ? { height: 'calc(100dvh - var(--fixed-top, 56px))' } : { height: '100dvh' }),
           paddingTop: chromeless && (location !== '/sms' || isHunterOrGuide) ? 'calc(52px + env(safe-area-inset-top, 0px))' : undefined
         }}
       >
@@ -500,6 +500,12 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
               </div>
             ) : hideAmodiataireChrome ? (
               <div className="w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden px-3 sm:px-5 lg:px-6 py-3">
+                <Suspense fallback={<PageLoader />}>
+                  {children}
+                </Suspense>
+              </div>
+            ) : hidePilotageChrome ? (
+              <div className="w-full min-h-full flex flex-col">
                 <Suspense fallback={<PageLoader />}>
                   {children}
                 </Suspense>

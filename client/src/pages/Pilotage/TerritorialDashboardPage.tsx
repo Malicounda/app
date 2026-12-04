@@ -8,7 +8,7 @@ import { useToast } from "@/hooks/use-toast";
 import { exportMultiSheetExcel } from "@/lib/excelWorkbook";
 import { apiRequest } from "@/lib/queryClient";
 import { getUserSubType } from "@/utils/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -18,8 +18,11 @@ import {
   FileSpreadsheet,
   Globe,
   Loader2,
+  LogOut,
   Map as MapIcon,
   MessageSquare,
+  RefreshCw,
+  User,
 } from "lucide-react";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
@@ -116,15 +119,41 @@ const matchBuiltInDomain = (v: unknown): "CHASSE" | "REBOISEMENT" | "ALERTE" | n
 };
 
 export default function TerritorialDashboardPage() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
+  const queryClient = useQueryClient();
   const { toast } = useToast();
   const [, setLocation] = useLocation();
   const [activeTab, setActiveTab] = useState<TabKey>("chasse");
   const [chasseSubTab, setChasseSubTab] = useState<ChasseSubTab>("synthese");
   const [showMapOverlay, setShowMapOverlay] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [smsReplyTarget, setSmsReplyTarget] = useState<{ identifier: string; label: string } | null>(null);
   const [liveUnreadSmsCount, setLiveUnreadSmsCount] = useState<number | null>(null);
   const { showExportCsv: showPilotageExport, canExportCsv: canPilotageExport, guardExportCsv: guardPilotageExport } = useActionPolicy("pilotage");
+
+  const isSuperAdmin = (user as any)?.isSuperAdmin === true;
+  const displayUserName = `${user?.firstName ?? ""} ${typeof user?.lastName === "string" ? user.lastName.toUpperCase() : ""}`.trim();
+
+  const handleRefreshAll = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await queryClient.refetchQueries();
+      window.dispatchEvent(new CustomEvent("refresh-map-data"));
+      toast({
+        title: "Actualisation réussie",
+        description: "Toutes les données ont été mises à jour.",
+      });
+    } catch {
+      toast({
+        title: "Erreur d'actualisation",
+        description: "Impossible de mettre à jour les données.",
+        variant: "destructive",
+      });
+    } finally {
+      setRefreshing(false);
+    }
+  }, [queryClient, refreshing, toast]);
 
   const embeddedExportFnRef = useRef<(() => Promise<void> | void) | null>(null);
   const registerEmbeddedExport = useCallback((fn: (() => Promise<void> | void) | null) => {
@@ -542,31 +571,135 @@ export default function TerritorialDashboardPage() {
     });
   });
 
+  const renderTopInstitutionalRow = () => (
+    <div className="w-full px-3 sm:px-5 lg:px-6 py-2 flex items-center justify-between gap-2 sm:gap-4 relative">
+      {/* Gauche : Drapeau du Sénégal + Identité institutionnelle */}
+      <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink">
+        <img
+          src="/assets/Flag_of_Senegal.svg"
+          alt="Drapeau du Sénégal"
+          width={28}
+          height={19}
+          className="w-7 h-[19px] object-cover rounded-[2px] shadow-xs shrink-0"
+          draggable={false}
+        />
+        <div className="leading-tight min-w-0">
+          <p className="uppercase text-[9px] sm:text-xs font-bold tracking-tight text-white truncate">
+            République du Sénégal
+          </p>
+          <p className="uppercase text-[7px] sm:text-[9.5px] text-emerald-100/95 truncate">
+            Ministère de l&apos;Environnement et de la Transition Écologique
+          </p>
+          <p className="uppercase text-[8.5px] text-emerald-100/80 hidden lg:block truncate">
+            Direction des Eaux et Forêts, Chasse et Conservation des Sols
+          </p>
+        </div>
+      </div>
+
+      {/* Centre : Badge PILOTAGE TERRITORIAL / Tableau de bord KPI (conservé de Capture 2) */}
+      <div className="hidden md:flex items-center justify-center pointer-events-none shrink-0">
+        <div className="flex items-center gap-2.5 px-3.5 py-1 rounded-full bg-white/95 border border-emerald-200/90 text-emerald-950 shadow-sm">
+          <div className="w-7 h-7 rounded-full bg-emerald-100 flex items-center justify-center shrink-0">
+            <img
+              src="/assets/logoprojets/Sans fond_Scodi/android-chrome-512x512.png"
+              alt="Logo SCoDi"
+              className="h-5 w-5 object-contain"
+              draggable={false}
+            />
+          </div>
+          <div className="leading-tight text-left">
+            <div className="font-extrabold text-[11px] sm:text-xs tracking-wide uppercase text-emerald-950">
+              Pilotage Territorial
+            </div>
+            <div className="text-[9.5px] sm:text-[10px] font-semibold text-emerald-700">
+              Tableau de bord KPI
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Droite : Actualiser + Utilisateur + Déconnexion (style Amodiataire harmonisé) */}
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={handleRefreshAll}
+          disabled={refreshing}
+          title="Actualiser les données"
+          aria-label="Actualiser les données"
+          className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg border border-white/25 bg-white hover:bg-emerald-50 text-[#005a1e] text-xs font-semibold shadow-xs transition-colors disabled:opacity-60"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+          <span className="hidden lg:inline">Actualiser</span>
+        </button>
+
+        {displayUserName && (
+          <div className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg bg-white/15 border border-white/25 text-white text-xs font-semibold whitespace-nowrap">
+            <User className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-hidden />
+            <span>{displayUserName}</span>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => logout()}
+          title="Déconnexion"
+          aria-label="Déconnexion"
+          className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3.5 rounded-lg bg-red-500 hover:bg-red-600 active:scale-[0.98] text-white text-xs font-semibold shadow-xs transition-all"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Déconnexion</span>
+        </button>
+      </div>
+    </div>
+  );
+
   if (isLoading || isLoadingDomains) {
     return (
-      <div className="w-full min-h-[70vh] flex flex-col items-center justify-center gap-4 text-emerald-800">
-        <Loader2 className="h-10 w-10 animate-spin text-emerald-600" />
-        <p className="text-base font-medium">Chargement de votre tableau de bord territorial…</p>
+      <div className="w-full min-h-full flex flex-col">
+        {!isSuperAdmin && (
+          <header
+            id="app-header"
+            className="sticky top-0 z-[95] w-full bg-gradient-to-r from-[#005a1e] via-[#006b24] to-[#005a1e] text-white border-b border-emerald-950/40 shadow-sm"
+            style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
+          >
+            {renderTopInstitutionalRow()}
+          </header>
+        )}
+        <div className="w-full flex-1 min-h-[70vh] flex flex-col items-center justify-center gap-4 text-emerald-800">
+          <Loader2 className="h-10 w-10 animate-spin text-emerald-600" />
+          <p className="text-base font-medium">Chargement de votre tableau de bord territorial…</p>
+        </div>
       </div>
     );
   }
 
   if (error || !data || !scope) {
     return (
-      <div className="w-full py-16 px-4">
-        <div className="mx-auto max-w-xl">
-          <Card className="border-amber-200 bg-amber-50/50 shadow-sm">
-            <CardContent className="p-8 text-center space-y-4">
-              <AlertTriangle className="h-12 w-12 text-amber-600 mx-auto" />
-              <h2 className="text-xl font-bold text-gray-900">Pilotage territorial indisponible</h2>
-              <p className="text-base text-gray-600">
-                {(error as any)?.message || "Votre rôle métier n'a pas encore de portée KPI configurée."}
-              </p>
-              <Button variant="outline" size="lg" onClick={() => refetch()}>
-                Réessayer
-              </Button>
-            </CardContent>
-          </Card>
+      <div className="w-full min-h-full flex flex-col">
+        {!isSuperAdmin && (
+          <header
+            id="app-header"
+            className="sticky top-0 z-[95] w-full bg-gradient-to-r from-[#005a1e] via-[#006b24] to-[#005a1e] text-white border-b border-emerald-950/40 shadow-sm"
+            style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
+          >
+            {renderTopInstitutionalRow()}
+          </header>
+        )}
+        <div className="w-full py-16 px-4">
+          <div className="mx-auto max-w-xl">
+            <Card className="border-amber-200 bg-amber-50/50 shadow-sm">
+              <CardContent className="p-8 text-center space-y-4">
+                <AlertTriangle className="h-12 w-12 text-amber-600 mx-auto" />
+                <h2 className="text-xl font-bold text-gray-900">Pilotage territorial indisponible</h2>
+                <p className="text-base text-gray-600">
+                  {(error as any)?.message || "Votre rôle métier n'a pas encore de portée KPI configurée."}
+                </p>
+                <Button variant="outline" size="lg" onClick={() => refetch()}>
+                  Réessayer
+                </Button>
+              </CardContent>
+            </Card>
+          </div>
         </div>
       </div>
     );
@@ -581,158 +714,152 @@ export default function TerritorialDashboardPage() {
     .join(" — ");
 
   return (
-    <div className="w-full min-h-[calc(100dvh-5.5rem)] flex flex-col space-y-5 sm:space-y-6 py-3 sm:py-4 pb-10">
-      {/* Bandeau de posture territoriale + Barre d'onglets collée — Un seul bloc exécutif vert clair */}
-      <section className="w-full rounded-2xl border border-emerald-300/80 overflow-hidden shadow-sm bg-white">
-        <div className="bg-gradient-to-r from-emerald-100/95 via-green-50 to-teal-50 text-emerald-950 p-5 sm:p-6">
-          <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
-            <div className="space-y-2 min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white border-0 gap-1.5 px-3 py-1 text-xs sm:text-sm font-semibold shadow-xs">
-                  <Globe className="h-4 w-4" />
-                  {scope.levelLabel}
-                </Badge>
-                {scope.roleMetierLabel && (
-                  <Badge className="bg-white text-emerald-900 border border-emerald-300 hover:bg-emerald-50 px-3 py-1 text-xs sm:text-sm font-semibold shadow-xs">
-                    {scope.roleMetierLabel}
-                  </Badge>
-                )}
-                {responsibleIdentity && (
-                  <Badge className="bg-emerald-50 text-emerald-950 border border-emerald-300 hover:bg-emerald-100 px-3 py-1 text-xs sm:text-sm font-bold shadow-xs">
-                    {resolvedGrade ? `${resolvedGrade} ` : ""}
-                    {scope.fullName}
-                    {resolvedMatricule ? ` · ${resolvedMatricule}` : ""}
-                  </Badge>
-                )}
+    <div className="w-full min-h-full flex flex-col pb-10">
+      {/* Entête UNIQUE verte institutionnelle (harmonisée Amodiataire) : identité + KPI pill + périmètre + tous les boutons de navigation */}
+      <header
+        id={!isSuperAdmin ? "app-header" : undefined}
+        aria-label="Entête unifiée Pilotage Territorial"
+        className={`${
+          !isSuperAdmin
+            ? "sticky top-0 z-[95] w-full"
+            : "w-full rounded-2xl overflow-hidden mb-4"
+        } bg-gradient-to-r from-[#005a1e] via-[#006b24] to-[#005a1e] text-white border-b border-emerald-950/40 shadow-md`}
+        style={!isSuperAdmin ? { paddingTop: "env(safe-area-inset-top, 0px)" } : undefined}
+      >
+        {!isSuperAdmin && renderTopInstitutionalRow()}
+
+        {/* Rangée unifiée intégrée : Badges de périmètre à gauche + Tous les boutons de navigation réunis à droite */}
+        <div className="w-full border-t border-white/15 bg-black/15 px-3 sm:px-5 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-2.5">
+          {/* Gauche : Périmètre & identité territoriale */}
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+            <Badge className="bg-emerald-950/55 hover:bg-emerald-950/70 text-white border border-white/25 gap-1.5 px-2.5 py-1 text-[11px] sm:text-xs font-semibold shadow-xs">
+              <Globe className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+              <span>{scope.levelLabel}</span>
+            </Badge>
+            {scope.roleMetierLabel && (
+              <Badge className="bg-white/15 hover:bg-white/20 text-white border border-white/25 px-2.5 py-1 text-[11px] sm:text-xs font-semibold">
+                {scope.roleMetierLabel}
+              </Badge>
+            )}
+            {responsibleIdentity && (
+              <Badge className="bg-white/10 hover:bg-white/15 text-emerald-50 border border-white/20 px-2.5 py-1 text-[11px] sm:text-xs font-semibold">
+                {resolvedGrade ? `${resolvedGrade} ` : ""}
+                {scope.fullName}
+                {resolvedMatricule ? ` · ${resolvedMatricule}` : ""}
+              </Badge>
+            )}
+            {reachableOperationalDomains.length > 0 && !isSuperAdmin && (
+              <div className="flex flex-wrap items-center gap-1.5 pl-1 border-l border-white/20">
+                {reachableOperationalDomains.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => handleOpenOperationalDomain(d)}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/15 hover:bg-white hover:text-[#005a1e] border border-white/25 px-2.5 py-0.5 text-[11px] font-semibold text-white transition-colors"
+                  >
+                    <span>Gérer {d}</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                ))}
               </div>
-              <h1 className="!text-emerald-950 !text-2xl sm:!text-3xl !font-extrabold tracking-tight flex items-center gap-2 flex-wrap">
-                <span>Pilotage Territorial</span>
-                <span className="text-emerald-700 font-semibold">— {scope.territoryDisplay}</span>
-              </h1>
-              <p className="text-sm sm:text-base text-emerald-900/80 font-medium">
-                Situation consolidée des domaines autorisés sur votre périmètre.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              <Button
-                type="button"
-                variant="outline"
-                size="default"
-                onClick={() => setActiveTab((prev) => (prev === "inbox-alerts" ? (availableTabs[0]?.key ?? "chasse") : "inbox-alerts"))}
-                className={`h-10 gap-2 font-semibold shadow-xs px-4 transition-all ${
-                  activeTab === "inbox-alerts"
-                    ? "bg-amber-600 hover:bg-amber-700 text-white border-amber-600"
-                    : "bg-white hover:bg-amber-50 text-emerald-950 border-emerald-300"
-                }`}
-              >
-                <Bell className={`h-4 w-4 ${activeTab === "inbox-alerts" ? "text-white" : "text-amber-600"}`} />
-                <span>Alertes</span>
-                {(alerte?.unreadAlerts ?? 0) > 0 && (
-                  <span className="ml-0.5 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-red-600 text-white text-[11px] font-bold">
-                    {alerte!.unreadAlerts}
-                  </span>
-                )}
-              </Button>
-
-              <Button
-                type="button"
-                variant="outline"
-                size="default"
-                onClick={() => {
-                  setSmsReplyTarget(null);
-                  setActiveTab((prev) => (prev === "sms" ? (availableTabs[0]?.key ?? "chasse") : "sms"));
-                }}
-                className={`h-10 gap-2 font-semibold shadow-xs px-4 transition-all ${
-                  activeTab === "sms"
-                    ? "bg-emerald-700 hover:bg-emerald-800 text-white border-emerald-700"
-                    : "bg-white hover:bg-emerald-50 text-emerald-950 border-emerald-300"
-                }`}
-              >
-                <MessageSquare className={`h-4 w-4 ${activeTab === "sms" ? "text-white" : "text-emerald-700"}`} />
-                <span>SMS</span>
-                {unreadSmsCount > 0 && (
-                  <span className="ml-0.5 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-600 text-white text-[11px] font-bold">
-                    {unreadSmsCount}
-                  </span>
-                )}
-              </Button>
-
-              {showPilotageExport && (
-                <Button
-                  type="button"
-                  size="default"
-                  disabled={!canPilotageExport}
-                  title={!canPilotageExport ? "Export désactivé par l'administrateur" : undefined}
-                  onClick={handleExportExcel}
-                  className="h-10 gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-xs px-5"
-                >
-                  <Download className="h-4 w-4" />
-                  <span>Exporter Excel</span>
-                </Button>
-              )}
-            </div>
+            )}
           </div>
 
-          {/* Bascule rapide vers les domaines opérationnels affectés (si l'agent cumule des fonctions) */}
-          {reachableOperationalDomains.length > 0 && !(user as any)?.isSuperAdmin && (
-            <div className="mt-4 pt-3.5 border-t border-emerald-200 flex flex-wrap items-center gap-2.5 text-sm">
-              <span className="text-emerald-900/80 font-semibold">Mes espaces opérationnels :</span>
-              {reachableOperationalDomains.map((d) => (
+          {/* Droite : Barre unique regroupant les onglets domaines + Alertes + SMS + Carte dynamique + Export */}
+          <nav aria-label="Navigation Pilotage Territorial" className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {availableTabs.map((t) => {
+              const isActive = activeTab === t.key;
+              return (
                 <button
-                  key={d}
+                  key={t.key}
                   type="button"
-                  onClick={() => handleOpenOperationalDomain(d)}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-white hover:bg-emerald-600 hover:text-white border border-emerald-300 px-3.5 py-1.5 text-sm font-semibold text-emerald-900 transition-colors shadow-xs"
+                  onClick={() => setActiveTab(t.key)}
+                  aria-current={isActive ? "page" : undefined}
+                  className={`relative inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-semibold whitespace-nowrap transition-all ${
+                    isActive
+                      ? "bg-white text-[#005a1e] shadow-sm ring-1 ring-amber-300/80"
+                      : "bg-white/10 hover:bg-white/20 text-white border border-white/20"
+                  }`}
                 >
-                  <span>Gérer {d}</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <span>{t.label}</span>
                 </button>
-              ))}
-            </div>
-          )}
-        </div>
+              );
+            })}
 
-        {/* Barre d'onglets collée directement au bandeau du haut + Bouton Carte plein écran */}
-        <div className="w-full flex flex-wrap items-center justify-between gap-2 border-t border-emerald-200 bg-white px-4 sm:px-6 py-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            {availableTabs.map((t) => (
+            <button
+              type="button"
+              onClick={() => setActiveTab((prev) => (prev === "inbox-alerts" ? (availableTabs[0]?.key ?? "chasse") : "inbox-alerts"))}
+              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-semibold whitespace-nowrap transition-all ${
+                activeTab === "inbox-alerts"
+                  ? "bg-amber-500 hover:bg-amber-600 text-white shadow-sm ring-1 ring-amber-200"
+                  : "bg-white/10 hover:bg-white/20 text-white border border-white/20"
+              }`}
+            >
+              <Bell className={`h-3.5 w-3.5 ${activeTab === "inbox-alerts" ? "text-white" : "text-amber-300"}`} />
+              <span>Alertes</span>
+              {(alerte?.unreadAlerts ?? 0) > 0 && (
+                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold leading-none">
+                  {alerte!.unreadAlerts}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSmsReplyTarget(null);
+                setActiveTab((prev) => (prev === "sms" ? (availableTabs[0]?.key ?? "chasse") : "sms"));
+              }}
+              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-semibold whitespace-nowrap transition-all ${
+                activeTab === "sms"
+                  ? "bg-white text-[#005a1e] shadow-sm ring-1 ring-amber-300/80"
+                  : "bg-white/10 hover:bg-white/20 text-white border border-white/20"
+              }`}
+            >
+              <MessageSquare className={`h-3.5 w-3.5 ${activeTab === "sms" ? "text-[#005a1e]" : "text-emerald-200"}`} />
+              <span>SMS</span>
+              {unreadSmsCount > 0 && (
+                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-none">
+                  {unreadSmsCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowMapOverlay(true)}
+              className="inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-semibold whitespace-nowrap bg-white/15 hover:bg-white hover:text-[#005a1e] text-white border border-white/25 transition-all shadow-xs"
+            >
+              <MapIcon className="h-3.5 w-3.5" />
+              <span>Carte dynamique</span>
+            </button>
+
+            {showPilotageExport && (
               <button
-                key={t.key}
                 type="button"
-                onClick={() => setActiveTab(t.key)}
-                className={`rounded-lg px-5 py-2 text-sm sm:text-base font-semibold transition-all ${
-                  activeTab === t.key
-                    ? "bg-emerald-600 text-white shadow-sm"
-                    : "text-emerald-900/75 hover:bg-emerald-50 hover:text-emerald-950"
-                }`}
+                disabled={!canPilotageExport}
+                title={!canPilotageExport ? "Export désactivé par l'administrateur" : undefined}
+                onClick={handleExportExcel}
+                className="inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-semibold whitespace-nowrap bg-amber-400 hover:bg-amber-300 text-[#053816] transition-all shadow-xs disabled:opacity-50"
               >
-                {t.label}
+                <Download className="h-3.5 w-3.5" />
+                <span>Exporter Excel</span>
               </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowMapOverlay(true)}
-            className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm sm:text-base font-semibold bg-emerald-50 hover:bg-emerald-600 text-emerald-900 hover:text-white border border-emerald-300 transition-all shadow-xs"
-          >
-            <MapIcon className="h-4 w-4" />
-            <span>Carte dynamique</span>
-          </button>
+            )}
+          </nav>
         </div>
 
-        {/* Sous-onglets analytiques Chasse collés directement sous "Situation Chasse" */}
+        {/* Sous-onglets analytiques Chasse collés directement sous la barre de navigation */}
         {activeTab === "chasse" && chasse && (
-          <div className="w-full overflow-x-auto border-t border-emerald-100 bg-emerald-50/40 px-4 sm:px-6 py-2">
+          <div className="w-full overflow-x-auto border-t border-emerald-200/80 bg-white text-slate-800 px-3 sm:px-5 lg:px-6 py-1.5">
             <div className="inline-flex items-center gap-1.5 min-w-max">
               {(
                 [
                   {
                     key: "synthese" as ChasseSubTab,
                     label: "Synthèse KPI",
-                    idle: "text-emerald-800 hover:bg-white",
-                    active: "bg-white text-emerald-950 shadow-xs ring-1 ring-emerald-300",
+                    idle: "text-emerald-800 hover:bg-emerald-50",
+                    active: "bg-emerald-600 text-white shadow-xs",
                   },
                   {
                     key: "regions" as ChasseSubTab,
@@ -793,7 +920,10 @@ export default function TerritorialDashboardPage() {
             </div>
           </div>
         )}
-      </section>
+      </header>
+
+      {/* Contenu principal centré sous l'entête unifiée */}
+      <div className="w-full max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 pt-4 space-y-5 flex-1">
 
       {/* État vide si aucun domaine actif configuré */}
       {availableTabs.length === 0 && (
@@ -1032,6 +1162,7 @@ export default function TerritorialDashboardPage() {
           />
         </div>
       )}
+      </div>
 
       {/* ══════════════════ CARTE DYNAMIQUE PLEIN ÉCRAN (avec barre d'onglets de retour KPI) ══════════════════ */}
       {showMapOverlay && (

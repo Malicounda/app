@@ -638,8 +638,13 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
     } else if (mod.key === 'taxes') {
       rawRows = extractRows(await db.execute(sql`
         SELECT
-          id, tax_number AS "taxNumber", animal_type AS "animalType",
-          quantity, amount, location, issue_date AS "issueDate"
+          id,
+          tax_number AS "taxNumber",
+          animal_type AS "animalType",
+          quantity,
+          amount,
+          COALESCE(external_hunter_region, issuer_service_snapshot) AS location,
+          issue_date AS "issueDate"
         FROM taxes
         ${hunterUserScope ? sql`WHERE hunter_id = ${hunterUserScope}` : sql``}
         ORDER BY id DESC
@@ -647,28 +652,62 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
       `));
     } else if (mod.key === 'alerts') {
       rawRows = extractRows(await db.execute(sql`
-        SELECT id, type, title, severity, status, region, departement, commune, latitude, longitude, created_at AS "createdAt"
+        SELECT
+          id,
+          nature AS type,
+          title,
+          NULL::text AS severity,
+          CASE WHEN is_read THEN 'read' ELSE 'unread' END AS status,
+          region,
+          departement,
+          commune,
+          lat AS latitude,
+          lon AS longitude,
+          created_at AS "createdAt"
         FROM alerts
         ORDER BY id DESC
         LIMIT ${limit} OFFSET ${offset}
       `));
     } else if (mod.key === 'infractions') {
       rawRows = extractRows(await db.execute(sql`
-        SELECT id, numero_pv AS "numeroPv", nature_infraction AS "natureInfraction", statut, region, departement, amende, date_infraction AS "dateInfraction"
-        FROM infractions
-        ORDER BY id DESC
+        SELECT
+          i.id,
+          pv.numero_pv AS "numeroPv",
+          i.nature AS "natureInfraction",
+          CASE WHEN i.numero_quittance IS NOT NULL THEN 'payee' ELSE 'en_cours' END AS statut,
+          l.region,
+          l.departement,
+          i.montant_chiffre AS amende,
+          i.date_infraction AS "dateInfraction"
+        FROM infractions i
+        LEFT JOIN lieux l ON l.id = i.lieu_id
+        LEFT JOIN proces_verbaux pv ON pv.infraction_id = i.id
+        ORDER BY i.id DESC
         LIMIT ${limit} OFFSET ${offset}
       `));
     } else if (mod.key === 'reboisement') {
       rawRows = extractRows(await db.execute(sql`
-        SELECT id, title, essence, nombre_plants AS "nombrePlants", superficie_ha AS "superficieHa", region, departement, status, created_at AS "createdAt"
-        FROM reboisement_reports
+        SELECT
+          id,
+          CONCAT(period, ' - ', level) AS title,
+          NULL::text AS essence,
+          NULL::integer AS "nombrePlants",
+          NULL::numeric AS "superficieHa",
+          region,
+          departement,
+          status,
+          created_at AS "createdAt"
+        FROM reforestation_reports
         ORDER BY id DESC
         LIMIT ${limit} OFFSET ${offset}
       `));
     } else if (mod.key === 'territories') {
       rawRows = extractRows(await db.execute(sql`
-        SELECT id, code, nom, status
+        SELECT
+          id,
+          code,
+          nom,
+          statut_chasse AS status
         FROM regions
         ORDER BY nom ASC
         LIMIT ${limit} OFFSET ${offset}

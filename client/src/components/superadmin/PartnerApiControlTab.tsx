@@ -254,26 +254,26 @@ function PinExportSection(props: {
   onDownload: () => void;
 }) {
   return (
-    <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3.5 space-y-3">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900">
+    <div className="min-w-0 w-full rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 sm:p-3.5 space-y-3">
+      <div className="flex items-center justify-between gap-2 flex-wrap min-w-0">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900 min-w-0">
           <Lock className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
-          <span>{props.title}</span>
+          <span className="break-words">{props.title}</span>
         </div>
         <Badge
           variant={props.pinEnabled ? "default" : "secondary"}
-          className={props.pinEnabled ? "bg-emerald-600 text-[10px]" : "text-[10px]"}
+          className={props.pinEnabled ? "bg-emerald-600 text-[10px] shrink-0" : "text-[10px] shrink-0"}
         >
           PIN enregistré : {props.pinEnabled ? "Activé" : "Désactivé"}
         </Badge>
       </div>
 
       {props.description && (
-        <p className="text-[11px] text-muted-foreground leading-relaxed">{props.description}</p>
+        <p className="text-[11px] text-muted-foreground leading-relaxed break-words">{props.description}</p>
       )}
 
-      <div className="space-y-1">
-        <Label htmlFor={props.inputId} className="text-xs">
+      <div className="space-y-1 min-w-0">
+        <Label htmlFor={props.inputId} className="text-xs block">
           Code PIN numérique (4 chiffres ou plus)
         </Label>
         <div className="relative">
@@ -283,7 +283,7 @@ function PinExportSection(props: {
             inputMode="numeric"
             pattern="[0-9]*"
             placeholder="Ex: 2468 ou 123456"
-            className="pr-10 bg-white"
+            className="w-full pr-10 bg-white"
             value={props.pin}
             onChange={(e) => props.onPinChange(e.target.value.replace(/\D/g, ""))}
           />
@@ -298,32 +298,33 @@ function PinExportSection(props: {
           </button>
         </div>
         {props.pinError && (
-          <p className="text-[11px] text-red-600 font-medium">{props.pinError}</p>
+          <p className="text-[11px] text-red-600 font-medium break-words">{props.pinError}</p>
         )}
       </div>
 
-      <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200/70 bg-white/80 px-3 py-2">
-        <div className="min-w-0">
+      <div className="flex items-center justify-between gap-2.5 rounded-lg border border-emerald-200/70 bg-white/80 px-3 py-2 min-w-0">
+        <div className="min-w-0 flex-1">
           <div className="text-xs font-medium text-slate-800">Enregistrer le code PIN</div>
-          <div className="text-[11px] text-muted-foreground">
+          <div className="text-[11px] text-muted-foreground break-words">
             {props.pinEnabled
               ? "Activé : conservé dans le coffre pour consultation ultérieure."
               : "Désactivé : non mémorisé côté serveur."}
           </div>
         </div>
         <Switch
+          className="shrink-0"
           checked={props.pinEnabled}
           disabled={props.savingPin}
           onCheckedChange={props.onTogglePinEnabled}
         />
       </div>
 
-      <div className="flex flex-col sm:flex-row gap-2">
+      <div className="flex flex-col gap-2 min-w-0">
         {props.pinEnabled && props.onSavePinOnly && (
           <Button
             type="button"
             variant="outline"
-            className="sm:w-auto bg-white"
+            className="w-full bg-white whitespace-normal text-center leading-snug h-auto py-2"
             disabled={props.savingPin || props.pin.length < 4}
             onClick={props.onSavePinOnly}
           >
@@ -331,7 +332,7 @@ function PinExportSection(props: {
               "Enregistrement..."
             ) : props.pinSavedNotice ? (
               <>
-                <Check className="h-4 w-4 mr-1.5 text-emerald-600" />
+                <Check className="h-4 w-4 mr-1.5 text-emerald-600 shrink-0" />
                 PIN enregistré
               </>
             ) : (
@@ -341,12 +342,12 @@ function PinExportSection(props: {
         )}
         <Button
           type="button"
-          className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white"
+          className="w-full bg-emerald-600 hover:bg-emerald-700 text-white whitespace-normal text-center leading-snug h-auto py-2"
           disabled={props.downloading || props.pin.length < 4}
           onClick={props.onDownload}
         >
-          <Download className="h-4 w-4 mr-2" />
-          {props.downloading ? "Chiffrement..." : props.downloadButtonLabel}
+          <Download className="h-4 w-4 mr-2 shrink-0" />
+          <span>{props.downloading ? "Chiffrement..." : props.downloadButtonLabel}</span>
         </Button>
       </div>
     </div>
@@ -1974,18 +1975,18 @@ export default function PartnerApiControlTab() {
 
       {/* Dialog : Affichage UNIQUE de la clé secrète générée */}
       <Dialog open={!!revealedKey} onOpenChange={(o) => !o && setRevealedKey(null)}>
-        <DialogContent className="w-[calc(100vw-1rem)] max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-emerald-700">
-              <CheckCircle2 className="h-5 w-5" />
-              Clé API prête à transmettre
+        <DialogContent className="flex flex-col w-[calc(100vw-1.5rem)] max-w-lg max-h-[90dvh] overflow-y-auto overflow-x-hidden p-4 sm:p-6 rounded-2xl">
+          <DialogHeader className="min-w-0 pr-6 text-left">
+            <DialogTitle className="flex items-center gap-2 text-emerald-700 leading-snug">
+              <CheckCircle2 className="h-5 w-5 shrink-0" />
+              <span>Clé API prête à transmettre</span>
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="break-words">
               Copiez ou téléchargez en JSON chiffré cette clé pour <strong>{revealedKey?.appName}</strong> ({revealedKey?.label}). Vous pourrez également la retrouver depuis <strong>Durée / Clé</strong>.
             </DialogDescription>
           </DialogHeader>
           {revealedKey && (
-            <div className="space-y-4 py-2">
+            <div className="min-w-0 space-y-4 py-2">
               <div className="p-3 rounded-lg bg-slate-900 text-emerald-300 font-mono text-xs break-all select-all">
                 {revealedKey.plaintextKey}
               </div>
@@ -2044,26 +2045,26 @@ export default function PartnerApiControlTab() {
               />
             </div>
           )}
-          <DialogFooter>
-            <Button onClick={() => setRevealedKey(null)}>Fermer</Button>
+          <DialogFooter className="w-full pt-1">
+            <Button className="w-full sm:w-auto" onClick={() => setRevealedKey(null)}>Fermer</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Dialog : Gérer la durée, copier ou re-télécharger une clé existante */}
       <Dialog open={!!keyToEditExpiry} onOpenChange={(o) => !o && setKeyToEditExpiry(null)}>
-        <DialogContent className="w-[calc(100vw-1rem)] max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <KeyRound className="h-5 w-5 text-emerald-600" />
-              Gérer la clé : {keyToEditExpiry?.label}
+        <DialogContent className="flex flex-col w-[calc(100vw-1.5rem)] max-w-lg max-h-[90dvh] overflow-y-auto overflow-x-hidden p-4 sm:p-6 rounded-2xl">
+          <DialogHeader className="min-w-0 pr-6 text-left">
+            <DialogTitle className="flex items-center gap-2 leading-snug">
+              <KeyRound className="h-5 w-5 text-emerald-600 shrink-0" />
+              <span className="break-words">Gérer la clé : {keyToEditExpiry?.label}</span>
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="break-words">
               Application <strong>{keyToEditExpiry?.appName}</strong> (<code className="text-xs">{keyToEditExpiry?.keyPrefix}••••••••</code>). Modifiez sa validité ou récupérez la clé pour la copier / re-télécharger.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 py-2">
+          <div className="min-w-0 space-y-4 py-2">
             {/* Section 1 : Validité & Expiration */}
             <div className="rounded-xl border p-3.5 space-y-3">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
