@@ -1,20 +1,12 @@
 import { NextFunction, Request, Response } from 'express';
 import { storage } from '../../storage.js';
-import { TtlCache } from '../../lib/ttlCache.js';
+import { invalidateUserDomainsCache, userDomainsCache } from '../../lib/userDomainsCache.js';
 import {
   pilotageCoversDomains,
   resolveUserTerritorialPilotage,
 } from '../../lib/territorialPilotage.js';
 
-const userDomainsCache = new TtlCache<any[]>(2 * 60_000, 5000);
-
-export function invalidateUserDomainsCache(userId?: number): void {
-  if (typeof userId === 'number' && Number.isFinite(userId)) {
-    userDomainsCache.delete(String(userId));
-  } else {
-    userDomainsCache.clear();
-  }
-}
+export { invalidateUserDomainsCache };
 
 interface CheckDomainOptions {
   domain?: string;
