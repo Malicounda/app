@@ -1,0 +1,106 @@
+name: DB — Controlled SQL Migration (backup + manual approval)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: 'Environnement cible (Staging ou Production)'
+        required: true
+        type: choice
+        options:
+          - Staging
+          - Production
+      migration_file:
+        description: 'Chemin relatif SQL autorisé (ex: migrations/0084_xxx.sql)'
+        required: true
+        type: string
+      verify_only:
+        description: 'Vérifier uniquement (sauvegarde + 02_verify_schema.sql, sans appliquer)'
+        required: false
+        default: false
+        type: boolean
+      confirm_production:
+        description: 'Pour Production (si verify_only=false) : taper exactement MIGRATE-PRODUCTION'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-migrate-${{ inputs.target_environment }}
+  cancel-in-progress: false
+
+jobs:
+  sql-migration:
+    name: SQL Migration (${{ inputs.target_environment }})
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target_environment }}
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Validate migration file path (allowlist, forbid seed 03 / paths outside migrations & deploy/sql)
+        env:
+          MIG_FILE: ${{ inputs.migration_file }}
+          TARGET_ENV: ${{ inputs.target_environment }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+          CONFIRM_PROD: ${{ inputs.confirm_production }}
+        run: |
+          if [ "$TARGET_ENV" = "Production" ] && [ "$VERIFY_ONLY" != "true" ] && [ "$CONFIRM_PROD" != "MIGRATE-PRODUCTION" ]; then
+            echo "❌ Confirmation explicite requise : saisir MIGRATE-PRODUCTION dans confirm_production."
+            exit 2
+          fi
+          if [[ ! "$MIG_FILE" =~ ^(migrations/[0-9]{4}_[a-zA-Z0-9_]+\.sql|deploy/sql/0[4-9]_[a-zA-Z0-9_]+\.sql)$ ]]; then
+            echo "❌ Chemin SQL refusé par la politique de sécurité : $MIG_FILE"
+            exit 2
+          fi
+          test -f "$MIG_FILE"
+          sha256sum "$MIG_FILE" > /tmp/migration.sha256
+
+      - name: Configure SSH key (limited scodi-deploy user)
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "${{ secrets.VPS_SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "${{ secrets.VPS_SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Upload migration & execute backup + controlled migration + schema verification
+        env:
+          MIG_FILE: ${{ inputs.migration_file }}
+          TARGET_ENV: ${{ inputs.target_environment }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+        run: |
+          TARGET_KEY="production"
+          if [ "$TARGET_ENV" = "Staging" ]; then
+            TARGET_KEY="staging"
+          fi
+          VERIFY_FLAG="false"
+          if [ "$VERIFY_ONLY" = "true" ]; then
+            VERIFY_FLAG="true"
+          fi
+          REMOTE_FILE="/tmp/scodi_mig_$(basename "$MIG_FILE")"
+          scp -i ~/.ssh/deploy_key -P "${{ secrets.VPS_SSH_PORT || 22 }}" \
+            "$MIG_FILE" deploy/sql/02_verify_schema.sql \
+            "${{ secrets.VPS_DEPLOY_USER }}@${{ secrets.VPS_HOST }}:/tmp/"
+          ssh -i ~/.ssh/deploy_key -p "${{ secrets.VPS_SSH_PORT || 22 }}" \
+            "${{ secrets.VPS_DEPLOY_USER }}@${{ secrets.VPS_HOST }}" \
+            "mv /tmp/$(basename "$MIG_FILE") ${REMOTE_FILE} && sudo -n /opt/scodi/ops/run-sql-migration.sh ${TARGET_KEY} ${REMOTE_FILE} /tmp/02_verify_schema.sql ${VERIFY_FLAG}"
+
+      - name: Notify SQL Migration result
+        if: always()
+        env:
+          WEBHOOK_URL: ${{ secrets.DEPLOY_NOTIFY_WEBHOOK_URL }}
+        run: |
+          MSG="[SCoDi DB Migration][${{ inputs.target_environment }}] file=${{ inputs.migration_file }} verify_only=${{ inputs.verify_only }} status=${{ job.status }}"
+          echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$WEBHOOK_URL" ]; then
+            curl -fsS -X POST -H "Content-Type: application/json" \
+              -d "{\"text\":\"${MSG}\"}" "$WEBHOOK_URL" || true
+          fi
