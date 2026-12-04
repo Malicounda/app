@@ -84,12 +84,11 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Install lockfile metadata & run npm audit (high/critical gate)
+      - name: Run npm audit (root + workspaces, high/critical gate)
         run: |
-          npm ci --package-lock-only || true
+          npm audit --omit=dev --audit-level=high
           npm audit --audit-level=high
-          npm --prefix server audit --audit-level=high || true
-          npm --prefix client audit --audit-level=high || true
+          npm --prefix server audit --audit-level=high
 
   secret-scan:
     name: Secret Scan (Gitleaks)
