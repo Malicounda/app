@@ -2,7 +2,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -19,10 +18,16 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   Camera,
+  Check,
   Crosshair,
   FileText,
   Loader,
-  Navigation
+  MapPin,
+  Minus,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  X
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
@@ -866,6 +871,16 @@ export default function HuntingReports() {
   };
 
   const handleConfirmSpecies = async (sex: 'Mâle' | 'Femelle' | 'Inconnu') => {
+    // Garde-fou strict : si la caméra est active/demandée, obliger la capture (ou fermeture caméra) avant de confirmer
+    if ((cameraRequested || isCameraOn) && !hasCaptured) {
+      toast({
+        title: 'Capture photo en attente',
+        description: 'Appuyez sur le déclencheur pour capturer la photo, ou fermez la caméra avant de confirmer.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
     // Règle validée : utiliser immédiatement le dernier point connu < 2 min (zéro attente bloquante).
     // Si aucun point < 2 min n'existe encore, tenter un fix rapide 1,5s puis retomber sur le dernier point connu.
     let activeFix: GpsFix | null = gpsFix || lastKnownGpsRef.current;
@@ -1282,306 +1297,419 @@ export default function HuntingReports() {
             </form>
           </div>
         )}
-        {selectedSpecies && (
-          <div className="fixed inset-0 z-[9999] flex items-center justify-center p-2 sm:p-4">
-            {/* Overlay semi-transparent */}
-            <div
-              className="absolute inset-0 bg-black bg-opacity-50 z-[10000]"
-              onClick={() => {
-                setSelectedSpecies(null);
-                setIsCustomSpecies(false);
-                stopCamera();
-                setHasCaptured(false);
-                setPhotoFile(null);
-                setCameraRequested(false);
-              }}
-            />
-            {/* Contenu de la modal */}
-            <div className="relative z-[10001] bg-white rounded-lg shadow-xl max-w-[520px] w-full max-h-[90vh] overflow-y-auto">
-              <div className="p-3 sm:p-4 md:p-6">
-                <div className="mb-3 sm:mb-4">
-                  <h2 className="text-base sm:text-lg font-semibold">{isCustomSpecies ? 'Ajouter une espèce non listée' : selectedSpecies.name}</h2>
-                  {!isCustomSpecies && (
-                    <p className="text-xs sm:text-sm text-gray-600 mt-1">
-                      <em>{selectedSpecies.scientificName}</em>{selectedSpecies.habitat ? ` - ${selectedSpecies.habitat}` : ''}
-                    </p>
-                  )}
+        {selectedSpecies && (() => {
+          const isCameraPendingCapture = (cameraRequested || isCameraOn) && !hasCaptured;
+          const isTaxableSpecies = !isCustomSpecies && selectedSpecies ? ((selectedSpecies as any).taxable !== false) : false;
+          const maxQuantity = isTaxableSpecies ? (remainingBySpeciesId[selectedSpecies.id] ?? Infinity) : Infinity;
+          const currentQtyNum = (() => {
+            const parsed = parseInt((quantityInput || '').trim(), 10);
+            return Number.isFinite(parsed) && parsed >= 1 ? parsed : 1;
+          })();
+          const setClampedQuantity = (nextVal: number) => {
+            const clamped = Math.max(1, Math.min(Number.isFinite(maxQuantity) ? (maxQuantity as number) : Infinity, nextVal));
+            setQuantityInput(String(clamped));
+            setFormData((prev) => ({ ...prev, quantity: clamped }));
+          };
+          const closeSpeciesModal = () => {
+            setSelectedSpecies(null);
+            setIsCustomSpecies(false);
+            setShowCustomName(false);
+            setCustomSpeciesName('');
+            setCustomScientificName('');
+            stopCamera();
+            setHasCaptured(false);
+            setPhotoFile(null);
+            setPreviewObjectUrl(null);
+            setCameraRequested(false);
+            setQuantityInput('1');
+            setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Mâle' }));
+          };
+          const isConfirmDisabled =
+            isEnqueuing ||
+            !dialogGpsCoords ||
+            (isCustomSpecies && !hasCaptured) ||
+            isCameraPendingCapture;
+          const showGpsRefresh = geolocationStatus === 'error' || !dialogGpsCoords || Boolean(gpsFix?.approximate);
+          const showCameraStage = isCustomSpecies || cameraRequested || isCameraOn || hasCaptured;
+
+          return (
+            <div className="fixed inset-0 z-[9999] flex items-end sm:items-center justify-center p-0 sm:p-4">
+              {/* Overlay semi-transparent */}
+              <div
+                className="absolute inset-0 bg-black/55 backdrop-blur-[1px] z-[10000]"
+                onClick={closeSpeciesModal}
+              />
+
+              {/* Modale mobile-first compacte avec en-tête et pied fixes */}
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={isCustomSpecies ? 'Ajouter une espèce non listée' : selectedSpecies.name}
+                className="relative z-[10001] bg-white w-full sm:max-w-[460px] rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden"
+              >
+                {/* En-tête fixe */}
+                <div className="shrink-0 px-4 pt-3 pb-2.5 border-b border-stone-200/90 bg-gradient-to-r from-emerald-50/80 via-white to-amber-50/50 flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-tight truncate">
+                      {isCustomSpecies ? 'Espèce non listée' : selectedSpecies.name}
+                    </h2>
+                    {!isCustomSpecies && (selectedSpecies.scientificName || selectedSpecies.habitat) && (
+                      <p className="text-xs text-slate-500 mt-0.5 truncate">
+                        <em>{selectedSpecies.scientificName}</em>
+                        {selectedSpecies.habitat ? ` · ${selectedSpecies.habitat}` : ''}
+                      </p>
+                    )}
+                    {isCustomSpecies && (
+                      <p className="text-xs text-amber-700 font-medium mt-0.5">
+                        Photo caméra obligatoire
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closeSpeciesModal}
+                    aria-label="Fermer"
+                    className="h-8 w-8 rounded-full flex items-center justify-center text-slate-500 hover:bg-stone-100 hover:text-slate-800 transition-colors shrink-0"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
                 </div>
-                {!isCustomSpecies && (
-                  <div className="my-4 text-center relative">
-                    {/* Si la caméra est demandée/active ou qu'une photo a été capturée, on remplace l'image par le flux/aperçu */}
-                    {cameraRequested || isCameraOn || hasCaptured ? (
-                      <div className="space-y-3">
-                        {!hasCaptured ? (
-                          <div className="relative">
-                            <video
-                              ref={videoRef}
-                              className="w-full rounded-lg border-2 border-amber-300 max-h-80 object-cover bg-black"
-                              playsInline
-                              muted
-                              autoPlay
-                              style={{ display: 'block' }}
-                            />
-                            {!isCameraOn && (
-                              <div className="w-full h-64 rounded-lg border-2 border-dashed border-amber-300 bg-amber-50 flex flex-col items-center justify-center text-amber-700">
-                                <div className="text-center">
-                                  <div className="text-lg mb-2">📷 Caméra en cours d'activation...</div>
-                                  <div className="text-sm">Autorisez l'accès à la caméra</div>
-                                  <button type="button" className="mt-2 underline hover:no-underline" onClick={startCamera}>Réessayer</button>
-                                </div>
-                              </div>
-                            )}
-                            {isCameraOn && (
-                              <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2">
-                                <Button
-                                  className="bg-white hover:bg-gray-100 text-black border-2 border-gray-300 rounded-full w-16 h-16 p-0 shadow-lg"
-                                  onClick={capturePhoto}
-                                  type="button"
-                                >
-                                  📸
-                                </Button>
-                              </div>
-                            )}
-                            {/* Bouton pour annuler et revenir à l'image par défaut */}
-                            <div className="absolute top-3 right-3">
-                              <Button type="button" variant="secondary" size="sm" onClick={() => { setCameraRequested(false); setHasCaptured(false); setPreviewObjectUrl(null); stopCamera(); }}>
-                                Annuler
-                              </Button>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="relative">
-                            <img
-                              src={capturedDataUrl || ''}
-                              alt="Photo capturée"
-                              className="w-full rounded-lg border-2 border-green-300 max-h-80 object-contain bg-black"
-                            />
-                            <div className="absolute top-2 right-2 bg-green-600 text-white px-2 py-1 rounded text-sm">
-                              ✓ Capturée
-                            </div>
-                            <div className="absolute bottom-3 left-3">
-                              <Button
-                                variant="outline"
-                                onClick={retakePhoto}
-                                className="border-amber-600 text-amber-600 hover:bg-amber-50"
-                              >
-                                🔄 Reprendre
-                              </Button>
-                            </div>
-                          </div>
-                        )}
-                        <canvas ref={canvasRef} className="hidden" />
+
+                {/* Corps scrollable fluide */}
+                <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-3 space-y-3">
+                  {/* Zone Photo / Caméra unifiée */}
+                  <div className="relative">
+                    {cameraError && (
+                      <div className="mb-2 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-700 flex items-center justify-between gap-2">
+                        <span>{cameraError}</span>
+                        <button
+                          type="button"
+                          onClick={startCamera}
+                          className="font-semibold underline shrink-0"
+                        >
+                          Réessayer
+                        </button>
                       </div>
+                    )}
+
+                    {showCameraStage ? (
+                      !hasCaptured ? (
+                        <div className="relative rounded-xl overflow-hidden bg-stone-950 border-2 border-amber-400 shadow-inner">
+                          <video
+                            ref={videoRef}
+                            className="w-full h-56 sm:h-64 object-cover bg-black"
+                            playsInline
+                            muted
+                            autoPlay
+                            style={{ display: isCameraOn ? 'block' : 'none' }}
+                          />
+                          {!isCameraOn && (
+                            <div className="w-full h-56 sm:h-64 bg-amber-50 flex flex-col items-center justify-center text-amber-800 px-4 text-center">
+                              <Camera className="h-8 w-8 mb-2 text-amber-600 animate-pulse" />
+                              <div className="text-sm font-semibold">Activation de la caméra...</div>
+                              <div className="text-xs text-amber-700 mt-0.5">Autorisez l&apos;accès pour photographier le prélèvement</div>
+                              <button
+                                type="button"
+                                className="mt-2.5 text-xs font-semibold text-amber-900 underline"
+                                onClick={startCamera}
+                              >
+                                Réessayer
+                              </button>
+                            </div>
+                          )}
+
+                          {/* Bandeau d'instruction discret */}
+                          {isCameraOn && (
+                            <div className="absolute top-2.5 left-2.5 rounded-full bg-black/60 backdrop-blur-xs px-2.5 py-1 text-[11px] font-medium text-white">
+                              Appuyez sur le déclencheur
+                            </div>
+                          )}
+
+                          {/* Bouton fermer caméra (espèce listée uniquement) */}
+                          {!isCustomSpecies && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCameraRequested(false);
+                                setHasCaptured(false);
+                                setPreviewObjectUrl(null);
+                                stopCamera();
+                              }}
+                              className="absolute top-2.5 right-2.5 rounded-full bg-white/90 hover:bg-white text-slate-800 px-2.5 py-1 text-[11px] font-semibold shadow-sm transition-colors"
+                            >
+                              Fermer caméra
+                            </button>
+                          )}
+
+                          {/* Déclencheur circulaire natif */}
+                          {isCameraOn && (
+                            <div className="absolute bottom-3 left-1/2 -translate-x-1/2">
+                              <button
+                                type="button"
+                                onClick={capturePhoto}
+                                aria-label="Prendre la photo"
+                                className="h-14 w-14 rounded-full bg-white/25 backdrop-blur-xs p-1 border-2 border-white shadow-lg flex items-center justify-center active:scale-90 transition-transform"
+                              >
+                                <span className="h-full w-full rounded-full bg-white flex items-center justify-center text-slate-900">
+                                  <Camera className="h-5 w-5" />
+                                </span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="relative rounded-xl overflow-hidden bg-stone-950 border-2 border-emerald-500 shadow-sm">
+                          <img
+                            src={capturedDataUrl || ''}
+                            alt="Photo capturée"
+                            className="w-full h-56 sm:h-64 object-contain bg-stone-950"
+                          />
+                          <div className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white px-2.5 py-1 text-xs font-semibold shadow">
+                            <Check className="h-3.5 w-3.5" />
+                            Capturée
+                          </div>
+                          <button
+                            type="button"
+                            onClick={retakePhoto}
+                            className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-white/95 hover:bg-white text-amber-800 border border-amber-300 px-3 py-1.5 text-xs font-semibold shadow-sm transition-colors"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            Reprendre
+                          </button>
+                        </div>
+                      )
                     ) : (
-                      <>
+                      <div className="relative rounded-xl overflow-hidden border border-emerald-200 bg-stone-50">
                         <AuthenticatedImage
                           src={selectedSpecies.image}
                           alt={selectedSpecies.name}
-                          className="w-full max-w-full h-56 object-contain rounded-lg mx-auto border-2 border-emerald-200 p-1 bg-white"
+                          className="w-full h-44 sm:h-52 object-contain mx-auto p-2 bg-white"
                         />
-                        {/* Bouton icône appareil photo pour activer la caméra */}
-                        <Button
+                        <button
                           type="button"
-                          variant="secondary"
-                          size="icon"
-                          className="absolute bottom-3 right-3 rounded-full shadow-md"
-                          onClick={() => { setHasCaptured(false); setPreviewObjectUrl(null); setCameraRequested(true); startCamera(); }}
-                          title="Activer la caméra"
+                          onClick={() => {
+                            setHasCaptured(false);
+                            setPreviewObjectUrl(null);
+                            setCameraRequested(true);
+                            startCamera();
+                          }}
+                          className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#0b3d2e] hover:bg-emerald-900 text-white px-3.5 py-2 text-xs font-semibold shadow-md active:scale-95 transition-all"
                         >
-                          <Camera className="w-5 h-5" />
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                )}
-                <div className="space-y-3 sm:space-y-4">
-                  {/* Pour espèce non listée: placer la prise de photo tout en haut */}
-                  {isCustomSpecies && (
-                    <div>
-                      <Label className="text-xs sm:text-sm">Photo (obligatoire, prise avec la caméra)</Label>
-                      {cameraError && <p className="text-xs sm:text-sm text-red-600">{cameraError}</p>}
-                      <div className="space-y-3">
-                        {!hasCaptured ? (
-                          // Mode aperçu caméra en direct
-                          <div className="relative">
-                            <video
-                              ref={videoRef}
-                              className="w-full rounded-lg border-2 border-amber-300 max-h-80 object-cover bg-black"
-                              playsInline
-                              muted
-                              autoPlay
-                              style={{ display: isCameraOn ? 'block' : 'none' }}
-                            />
-                            {!isCameraOn && (
-                              <div className="w-full h-64 rounded-lg border-2 border-dashed border-amber-300 bg-amber-50 flex flex-col items-center justify-center text-amber-700">
-                                <div className="text-center">
-                                  <div className="text-lg mb-2">📷 Caméra en cours d'activation...</div>
-                                  <div className="text-sm">Autorisez l'accès à la caméra</div>
-                                  <button type="button" className="mt-2 underline hover:no-underline" onClick={startCamera}>Réessayer</button>
-                                </div>
-                              </div>
-                            )}
-                            {isCameraOn && (
-                              <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2">
-                                <Button
-                                  className="bg-white hover:bg-gray-100 text-black border-2 border-gray-300 rounded-full w-16 h-16 p-0 shadow-lg"
-                                  onClick={capturePhoto}
-                                  type="button"
-                                >
-                                  📸
-                                </Button>
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          // Mode aperçu de la photo capturée
-                          <div className="space-y-3">
-                            <div className="relative">
-                              <img
-                                src={capturedDataUrl || ''}
-                                alt="Photo capturée"
-                                className="w-full rounded-lg border-2 border-green-300 max-h-80 object-contain bg-black"
-                              />
-                              <div className="absolute top-2 right-2 bg-green-600 text-white px-2 py-1 rounded text-sm">
-                                ✓ Capturée
-                              </div>
-                            </div>
-                            <div className="flex gap-3 justify-center">
-                              <Button
-                                variant="outline"
-                                onClick={retakePhoto}
-                                className="border-amber-600 text-amber-600 hover:bg-amber-50"
-                              >
-                                🔄 Reprendre
-                              </Button>
-                            </div>
-                          </div>
-                        )}
-                        <canvas ref={canvasRef} className="hidden" />
+                          <Camera className="h-4 w-4" />
+                          Prendre une photo
+                        </button>
                       </div>
-                    </div>
-                  )}
-                  <div>
-                    <Label className="text-xs sm:text-sm">Sexe de l'animal</Label>
-                    <RadioGroup defaultValue="Mâle" className="flex flex-col sm:flex-row gap-2 sm:gap-4" onValueChange={(v) => setFormData({ ...formData, sex: v as any })}>
-                      <div className="flex items-center space-x-2"><RadioGroupItem value="Mâle" id="sex-male" /><Label htmlFor="sex-male" className="text-xs sm:text-sm">Mâle</Label></div>
-                      <div className="flex items-center space-x-2"><RadioGroupItem value="Femelle" id="sex-female" /><Label htmlFor="sex-female" className="text-xs sm:text-sm">Femelle</Label></div>
-                      <div className="flex items-center space-x-2"><RadioGroupItem value="Inconnu" id="sex-unknown" /><Label htmlFor="sex-unknown" className="text-xs sm:text-sm">Inconnu</Label></div>
-                    </RadioGroup>
+                    )}
+                    <canvas ref={canvasRef} className="hidden" />
                   </div>
-                  <div className="grid grid-cols-1 gap-3 sm:gap-4">
-                    <div>
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <Label htmlFor="species-gps" className="text-xs sm:text-sm">GPS (lieu de prélèvement)</Label>
-                        {gpsFix && (
-                          <span
-                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                              gpsFix.approximate
-                                ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                                : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+
+                  {/* Sexe de l'animal — sélecteur segmenté horizontal */}
+                  <div>
+                    <Label className="text-xs font-semibold text-slate-700 mb-1.5 block">Sexe de l&apos;animal</Label>
+                    <div
+                      role="radiogroup"
+                      aria-label="Sexe de l'animal"
+                      className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-stone-100 border border-stone-200"
+                    >
+                      {(['Mâle', 'Femelle', 'Inconnu'] as const).map((option) => {
+                        const selected = formData.sex === option;
+                        return (
+                          <button
+                            key={option}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() => setFormData({ ...formData, sex: option })}
+                            className={`py-2 px-2 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
+                              selected
+                                ? 'bg-white text-emerald-900 shadow-xs ring-1 ring-emerald-500/40'
+                                : 'text-slate-600 hover:text-slate-900'
                             }`}
                           >
-                            {gpsFix.approximate ? 'GPS approximatif' : 'GPS précis'}
-                            {gpsFix.accuracy !== null ? ` (±${gpsFix.accuracy}m)` : ''}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Input
-                          id="species-gps"
-                          value={dialogGpsCoords || (geolocationStatus === 'loading' ? 'Acquisition...' : 'Erreur GPS')}
-                          readOnly
-                          className={`w-full sm:max-w-[260px] text-xs sm:text-sm ${
-                            geolocationStatus === 'error'
-                              ? 'border-red-500'
-                              : gpsFix?.approximate
-                                ? 'border-amber-400 bg-amber-50 text-amber-800'
-                                : 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                          } font-semibold`}
-                        />
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => getDialogGeolocation(false)}
-                          disabled={geolocationStatus === 'loading'}
-                          className="flex-shrink-0"
-                        >
-                          {geolocationStatus === 'loading' ? (
-                            <Loader className="h-3 w-3 sm:h-4 sm:w-4 animate-spin" />
-                          ) : (
-                            <Navigation className="h-3 w-3 sm:h-4 sm:w-4" />
-                          )}
-                        </Button>
-                      </div>
+                            {option}
+                          </button>
+                        );
+                      })}
                     </div>
+                  </div>
+
+                  {/* Quantité — stepper ergonomique tactile */}
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50/80 px-3 py-2">
                     <div>
-                      <Label htmlFor="species-quantity" className="text-xs sm:text-sm">Quantité</Label>
+                      <Label htmlFor="species-quantity" className="text-xs font-semibold text-slate-700 block">
+                        Quantité
+                      </Label>
+                      {Number.isFinite(maxQuantity) && (
+                        <span className="text-[11px] text-slate-500">
+                          Max autorisé : {maxQuantity}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-label="Diminuer la quantité"
+                        disabled={currentQtyNum <= 1}
+                        onClick={() => setClampedQuantity(currentQtyNum - 1)}
+                        className="h-9 w-9 rounded-lg border border-stone-300 bg-white flex items-center justify-center text-slate-700 hover:bg-stone-100 disabled:opacity-40 active:scale-95 transition-all"
+                      >
+                        <Minus className="h-4 w-4" />
+                      </button>
                       <Input
                         id="species-quantity"
                         type="number"
+                        inputMode="numeric"
                         min={1}
                         step={1}
                         required
                         value={quantityInput}
-                        onChange={(e) => {
-                          console.log('🔵 Quantité changée:', e.target.value);
-                          setQuantityInput(e.target.value);
-                        }}
-                        onBlur={() => {
-                          const rawNum = parseInt((quantityInput || '').trim(), 10);
-                          const min = 1;
-                          // Pour espèces non taxables, pas de limite max
-                          const isTaxable = selectedSpecies ? ((selectedSpecies as any).taxable !== false) : true;
-                          const max = (selectedSpecies && isTaxable) ? (remainingBySpeciesId[selectedSpecies.id] ?? Infinity) : Infinity;
-                          const valid = Number.isFinite(rawNum) ? rawNum : 1;
-                          const clamped = Math.max(min, Math.min(Number.isFinite(max) ? (max as number) : Infinity, valid));
-                          console.log('🔵 Quantité validée:', { rawNum, min, max, valid, clamped, isTaxable });
-                          setQuantityInput(String(clamped));
-                          setFormData({ ...formData, quantity: clamped });
-                        }}
-                        className="w-20 sm:max-w-[120px] bg-emerald-50 border-emerald-300 text-black font-bold text-base sm:text-lg text-center"
+                        onChange={(e) => setQuantityInput(e.target.value)}
+                        onBlur={() => setClampedQuantity(parseInt((quantityInput || '').trim(), 10) || 1)}
+                        className="w-14 h-9 bg-emerald-50 border-emerald-300 text-slate-900 font-bold text-base text-center px-1"
                       />
+                      <button
+                        type="button"
+                        aria-label="Augmenter la quantité"
+                        disabled={Number.isFinite(maxQuantity) && currentQtyNum >= (maxQuantity as number)}
+                        onClick={() => setClampedQuantity(currentQtyNum + 1)}
+                        className="h-9 w-9 rounded-lg border border-stone-300 bg-white flex items-center justify-center text-slate-700 hover:bg-stone-100 disabled:opacity-40 active:scale-95 transition-all"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
                     </div>
-                    {isCustomSpecies && (
-                      <>
-                        <div className="flex items-center justify-between p-2 rounded border border-amber-200 bg-amber-50">
-                          <Label htmlFor="toggle-custom-name" className="m-0 text-xs sm:text-sm">Renseigner le nom (facultatif)</Label>
-                          <Switch id="toggle-custom-name" checked={showCustomName} onCheckedChange={setShowCustomName} />
-                        </div>
-                        {showCustomName && (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 mt-3">
-                            <div>
-                              <Input id="custom-name" value={customSpeciesName} onChange={(e) => setCustomSpeciesName(e.target.value)} placeholder="Ex: Espèce observée" className="text-xs sm:text-sm" />
-                            </div>
-                            <div>
-                              <Input id="custom-sci" value={customScientificName} onChange={(e) => setCustomScientificName(e.target.value)} placeholder="Nom scientifique (facultatif)" className="text-xs sm:text-sm" />
-                            </div>
-                          </div>
-                        )}
-                      </>
-                    )}
                   </div>
+
+                  {/* Position GPS — compacte 1 bloc, sans bouton flèche ambigu */}
+                  <div
+                    className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${
+                      geolocationStatus === 'error'
+                        ? 'border-red-300 bg-red-50/70'
+                        : gpsFix?.approximate
+                          ? 'border-amber-300 bg-amber-50/70'
+                          : 'border-emerald-200 bg-emerald-50/70'
+                    }`}
+                  >
+                    <div className="min-w-0 flex items-center gap-2">
+                      <MapPin
+                        className={`h-4 w-4 shrink-0 ${
+                          geolocationStatus === 'error'
+                            ? 'text-red-600'
+                            : gpsFix?.approximate
+                              ? 'text-amber-700'
+                              : 'text-emerald-700'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-medium text-slate-500 leading-none">
+                          Lieu de prélèvement (GPS)
+                        </div>
+                        <div
+                          className={`text-xs font-mono font-semibold truncate mt-1 ${
+                            geolocationStatus === 'error'
+                              ? 'text-red-700'
+                              : gpsFix?.approximate
+                                ? 'text-amber-900'
+                                : 'text-emerald-900'
+                          }`}
+                        >
+                          {dialogGpsCoords || (geolocationStatus === 'loading' ? 'Acquisition GPS...' : 'Position indisponible')}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {gpsFix && (
+                        <span
+                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                            gpsFix.approximate
+                              ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                              : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                          }`}
+                        >
+                          {gpsFix.approximate ? 'Approx.' : 'Précis'}
+                          {gpsFix.accuracy !== null ? ` ±${gpsFix.accuracy}m` : ''}
+                        </span>
+                      )}
+                      {showGpsRefresh && (
+                        <button
+                          type="button"
+                          onClick={() => getDialogGeolocation(false)}
+                          disabled={geolocationStatus === 'loading'}
+                          title="Actualiser la position GPS"
+                          className="inline-flex items-center gap-1 rounded-lg bg-white border border-stone-300 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-stone-50 disabled:opacity-50"
+                        >
+                          {geolocationStatus === 'loading' ? (
+                            <Loader className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Nom facultatif pour espèce non listée */}
+                  {isCustomSpecies && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between px-3 py-2 rounded-xl border border-amber-200 bg-amber-50/70">
+                        <Label htmlFor="toggle-custom-name" className="m-0 text-xs font-medium text-amber-950">
+                          Renseigner le nom (facultatif)
+                        </Label>
+                        <Switch id="toggle-custom-name" checked={showCustomName} onCheckedChange={setShowCustomName} />
+                      </div>
+                      {showCustomName && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <Input
+                            id="custom-name"
+                            value={customSpeciesName}
+                            onChange={(e) => setCustomSpeciesName(e.target.value)}
+                            placeholder="Ex: Espèce observée"
+                            className="text-xs h-9"
+                          />
+                          <Input
+                            id="custom-sci"
+                            value={customScientificName}
+                            onChange={(e) => setCustomScientificName(e.target.value)}
+                            placeholder="Nom scientifique (facultatif)"
+                            className="text-xs h-9"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <div className="flex flex-col sm:flex-row justify-end gap-2 sm:gap-3 p-3 sm:p-4 md:p-6 border-t">
-                  <Button variant="outline" onClick={() => { setSelectedSpecies(null); setIsCustomSpecies(false); stopCamera(); setHasCaptured(false); setPhotoFile(null); setCameraRequested(false); setQuantityInput('1'); }} className="text-xs sm:text-sm">Annuler</Button>
+
+                {/* Pied fixe toujours visible sans scroller */}
+                <div className="shrink-0 px-4 py-3 border-t border-stone-200 bg-white grid grid-cols-2 gap-2.5">
                   <Button
+                    type="button"
+                    variant="outline"
+                    onClick={closeSpeciesModal}
+                    className="h-11 rounded-xl text-sm font-semibold border-stone-300 text-slate-700"
+                  >
+                    Annuler
+                  </Button>
+                  <Button
+                    type="button"
                     onClick={() => {
                       void handleConfirmSpecies(formData.sex);
                     }}
-                    disabled={isEnqueuing || !dialogGpsCoords || (isCustomSpecies && !hasCaptured)}
-                    className="text-xs sm:text-sm"
+                    disabled={isConfirmDisabled}
+                    className="h-11 rounded-xl text-sm font-semibold bg-[#0b3d2e] hover:bg-emerald-900 text-white disabled:bg-slate-200 disabled:text-slate-500 disabled:opacity-100"
                   >
                     {isEnqueuing
                       ? 'Enregistrement...'
-                      : geolocationStatus === 'loading'
-                        ? 'Attente GPS...'
-                        : "Confirmer l'espèce"}
+                      : isCameraPendingCapture || (isCustomSpecies && !hasCaptured)
+                        ? 'Capturez la photo'
+                        : geolocationStatus === 'loading' && !dialogGpsCoords
+                          ? 'Attente GPS...'
+                          : "Confirmer l'espèce"}
                   </Button>
                 </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   </div>

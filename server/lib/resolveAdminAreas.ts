@@ -119,6 +119,24 @@ export async function resolveAdministrativeAreas(lat: number, lon: number): Prom
     }
   }
 
+  // 3b) Fallback spatial direct sur regions.geom si region reste vide (ex: departements.region_id NULL)
+  if (!regionName) {
+    try {
+      const regSpatial: any[] = await db.execute(sql`
+        SELECT r.nom AS region
+        FROM public.regions r
+        WHERE r.geom IS NOT NULL AND ST_Contains(r.geom, ST_Transform(${point4326}, ST_SRID(r.geom)))
+        ORDER BY ST_Area(r.geom) ASC
+        LIMIT 1
+      ` as any);
+      if (regSpatial && regSpatial[0]?.region) {
+        regionName = String(regSpatial[0].region).trim() || null;
+      }
+    } catch (_) {
+      // si regions.geom est indisponible
+    }
+  }
+
   // 4) Trouver la commune la plus proche si non trouvée via localité
   if (!commune) {
     try {
@@ -170,12 +188,18 @@ export async function resolveAdministrativeAreas(lat: number, lon: number): Prom
     }
   }
 
+  const cleanGeoText = (val: string | null): string | null => {
+    if (!val) return null;
+    const cleaned = val.replace(/[\r\n]+\S*$/g, '').trim();
+    return cleaned || null;
+  };
+
   return {
-    arrondissement,
-    commune,
-    departement: departementName,
-    region: regionName,
-    localite,
+    arrondissement: cleanGeoText(arrondissement),
+    commune: cleanGeoText(commune),
+    departement: cleanGeoText(departementName),
+    region: cleanGeoText(regionName),
+    localite: cleanGeoText(localite),
   };
 }
 

@@ -197,6 +197,46 @@ export default function HuntingActivities() {
     }`;
   };
 
+  // Index des photos catalogue d'espèces (secours hors-ligne/en-ligne si espèce listée déclarée sans photo caméra)
+  const speciesPhotoIndex = useMemo(() => {
+    const byId = new Map<string, string>();
+    const byName = new Map<string, string>();
+    const normalizeKey = (v?: string | null) =>
+      String(v || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[’']/g, "'")
+        .trim();
+
+    const list = Array.isArray(carnetOffline.snapshot?.species) ? carnetOffline.snapshot.species : [];
+    for (const sp of list as any[]) {
+      const url = typeof sp?.photo_url === 'string' && sp.photo_url.trim() ? sp.photo_url.trim() : '';
+      if (!url) continue;
+      if (sp?.id != null) byId.set(String(sp.id), url);
+      const n = normalizeKey(sp?.nom || sp?.name);
+      if (n) byName.set(n, url);
+    }
+    return { byId, byName, normalizeKey };
+  }, [carnetOffline.snapshot?.species]);
+
+  const getSpeciesCatalogPhotoUrl = (activity: HuntingActivity): string => {
+    const primary = Array.isArray(activity.species) && activity.species.length > 0 ? activity.species[0] : null;
+    if (!primary) return '';
+    const spId = String(primary.id || '').trim();
+    if (spId && spId !== 'custom' && speciesPhotoIndex.byId.has(spId)) {
+      return speciesPhotoIndex.byId.get(spId) || '';
+    }
+    const normName = speciesPhotoIndex.normalizeKey(primary.name);
+    if (normName && speciesPhotoIndex.byName.has(normName)) {
+      return speciesPhotoIndex.byName.get(normName) || '';
+    }
+    if (/^\d+$/.test(spId)) {
+      return `/api/settings/species/${spId}/photo?format=raw`;
+    }
+    return '';
+  };
+
   // Récupérer les activités de chasse unifiées (lecture instantanée depuis snapshot local + delta / fallback)
   const { data: unifiedActivities = [] } = useQuery({
     queryKey: ['/api/hunting-activities', endpointPath, queryId],
@@ -619,10 +659,7 @@ export default function HuntingActivities() {
                                   </div>
 
                                   <div className="order-3 sm:order-2 flex flex-col items-center flex-1 w-full mt-2 sm:mt-0 text-center">
-                                    <h4 className="font-semibold text-amber-800 font-serif mb-1">🎯 Espèces prélevées : {(() => {
-                                      const name = Array.isArray(activity.species) && activity.species.length > 0 ? activity.species[0]?.name : null;
-                                      return (!name || name === 'null') ? 'Espèce inconnue' : name;
-                                    })()}</h4>
+                                    <h4 className="font-semibold text-amber-800 font-serif mb-1">🎯 Espèces prélevées</h4>
                                     {(activity as any).hunterName || activity.permitNumber ? (
                                       <div className="text-[12px] text-amber-700 mb-3">
                                         {((activity as any).hunterName) && (
@@ -635,19 +672,42 @@ export default function HuntingActivities() {
                                       </div>
                                     ) : null}
                                     <div className="flex flex-col items-center">
-                                      {(activity as any).localPhotoId ? (
-                                        <LocalOutboxImage
-                                          localPhotoId={(activity as any).localPhotoId}
-                                          alt={activity.species[0]?.name && activity.species[0].name !== 'null' ? `Photo: ${activity.species[0].name}` : "Photo de l'espèce déclarée"}
-                                          className="w-24 h-24 object-cover rounded-md border-2 border-amber-300 bg-white shadow-sm mb-2"
-                                        />
-                                      ) : activity.photoAvailable && activity.reportId ? (
-                                        <AuthenticatedImage
-                                          src={getActivityPhotoUrl(activity)}
-                                          alt={activity.species[0]?.name && activity.species[0].name !== 'null' ? `Photo: ${activity.species[0].name}` : "Photo de l'espèce déclarée"}
-                                          className="w-24 h-24 object-cover rounded-md border-2 border-amber-300 bg-white shadow-sm mb-2"
-                                        />
-                                      ) : null}
+                                      {(() => {
+                                        const altText =
+                                          activity.species[0]?.name && activity.species[0].name !== 'null'
+                                            ? `Photo: ${activity.species[0].name}`
+                                            : "Photo de l'espèce déclarée";
+                                        if ((activity as any).localPhotoId) {
+                                          return (
+                                            <LocalOutboxImage
+                                              localPhotoId={(activity as any).localPhotoId}
+                                              alt={altText}
+                                              className="w-24 h-24 object-cover rounded-md border-2 border-amber-300 bg-white shadow-sm mb-2"
+                                            />
+                                          );
+                                        }
+                                        if (activity.photoAvailable && activity.reportId) {
+                                          return (
+                                            <AuthenticatedImage
+                                              src={getActivityPhotoUrl(activity)}
+                                              alt={altText}
+                                              className="w-24 h-24 object-cover rounded-md border-2 border-amber-300 bg-white shadow-sm mb-2"
+                                            />
+                                          );
+                                        }
+                                        const catalogPhotoUrl = getSpeciesCatalogPhotoUrl(activity);
+                                        if (catalogPhotoUrl) {
+                                          return (
+                                            <AuthenticatedImage
+                                              src={catalogPhotoUrl}
+                                              alt={altText}
+                                              className="w-24 h-24 object-cover rounded-md border-2 border-amber-300 bg-white shadow-sm mb-2"
+                                              fallback={null}
+                                            />
+                                          );
+                                        }
+                                        return null;
+                                      })()}
                                       <div className="w-full">
                                         {(Array.isArray(activity.species) ? activity.species : []).map((species: HuntingSpecies) => (
                                           <div key={species.id}>
@@ -879,6 +939,7 @@ export default function HuntingActivities() {
             const speciesCount = typeof primarySpecies?.count === 'number' ? primarySpecies.count : 1;
             const hasLocalPhoto = Boolean(activity.localPhotoId);
             const serverPhotoUrl = !hasLocalPhoto && activity.photoAvailable && activity.reportId ? getActivityPhotoUrl(activity) : '';
+            const catalogPhotoUrl = !hasLocalPhoto && !serverPhotoUrl ? getSpeciesCatalogPhotoUrl(activity) : '';
             return (
               <DialogContent className="top-auto bottom-0 left-0 right-0 translate-x-0 translate-y-0 w-full max-w-full rounded-t-2xl rounded-b-none h-[88dvh] max-h-[88dvh] sm:top-[50%] sm:bottom-auto sm:left-[50%] sm:right-auto sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[calc(100vw-2rem)] sm:max-w-xl sm:rounded-2xl sm:h-auto sm:max-h-[88dvh] flex flex-col overflow-hidden p-0 gap-0 border-0 bg-stone-50 shadow-2xl">
                 {/* En-tête compacte : Espèce + Date + Compteur + Statut visibles sans scroller */}
@@ -960,6 +1021,29 @@ export default function HuntingActivities() {
                         alt={`Photo: ${speciesName}`}
                         className="w-full max-h-56 object-cover"
                       />
+                      <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/65 text-white text-[11px] font-medium px-2.5 py-1">
+                        <ZoomIn className="w-3.5 h-3.5" /> Agrandir
+                      </span>
+                    </button>
+                  ) : catalogPhotoUrl ? (
+                    <button
+                      type="button"
+                      onClick={() => setZoomPhoto({ src: catalogPhotoUrl, alt: `Photo catalogue: ${speciesName}` })}
+                      className="relative w-full rounded-xl overflow-hidden border border-stone-200 bg-white shadow-sm block text-left group"
+                    >
+                      <AuthenticatedImage
+                        src={catalogPhotoUrl}
+                        alt={`Photo catalogue: ${speciesName}`}
+                        className="w-full max-h-56 object-contain bg-stone-50"
+                        fallback={
+                          <div className="w-full py-2.5 px-3 bg-stone-100 rounded-xl border border-dashed border-stone-300 text-stone-500 text-xs text-center">
+                            Aucune photo jointe à ce prélèvement
+                          </div>
+                        }
+                      />
+                      <span className="absolute bottom-2 left-2 rounded-full bg-stone-900/70 text-white text-[10px] font-medium px-2.5 py-0.5">
+                        Illustration catalogue
+                      </span>
                       <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/65 text-white text-[11px] font-medium px-2.5 py-1">
                         <ZoomIn className="w-3.5 h-3.5" /> Agrandir
                       </span>

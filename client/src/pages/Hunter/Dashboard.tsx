@@ -894,27 +894,32 @@ export default function HunterDashboard() {
                         <div>
                           <span className="block text-xs font-bold text-slate-800 leading-tight">Demande</span>
                           <span className="block text-[10px] font-medium text-slate-500 mt-0.5">de permis</span>
-                          {!canAccessDemande && (
-                            <span className={`mt-1 inline-block rounded-full px-1.5 py-0.5 text-[9px] font-semibold leading-tight ${
-                              dossierStatus?.status === 'rejected'
-                                ? 'bg-red-100 text-red-700'
-                                : !isCampaignOpen || !isProfileComplete
-                                  ? 'bg-slate-200 text-slate-700'
-                                  : 'bg-amber-100 text-amber-800'
-                            }`}>
-                              {!isProfileComplete
-                                ? 'Profil à compléter'
-                                : !isCampaignOpen
-                                  ? 'Campagne clôturée'
-                                  : dossierStatus?.status === 'rejected'
-                                    ? 'Pièces à corriger'
-                                    : dossierStatus?.expiredForNewCampaign
-                                      ? 'Validation requise'
-                                      : documentsArr.length === 0
-                                        ? 'Déposez vos pièces'
-                                        : 'En attente de validation'}
-                            </span>
-                          )}
+                          {(() => {
+                            if (canAccessDemande) return null;
+                            const badgeText = !isProfileComplete
+                              ? 'Profil à compléter'
+                              : !isCampaignOpen
+                                ? 'Campagne clôturée'
+                                : dossierStatus?.status === 'rejected'
+                                  ? 'Pièces à corriger'
+                                  : dossierStatus?.expiredForNewCampaign
+                                    ? 'Validation requise'
+                                    : documentsArr.length === 0
+                                      ? 'Déposez vos pièces'
+                                      : null;
+                            if (!badgeText) return null;
+                            return (
+                              <span className={`mt-1 inline-block rounded-full px-1.5 py-0.5 text-[9px] font-semibold leading-tight ${
+                                dossierStatus?.status === 'rejected'
+                                  ? 'bg-red-100 text-red-700'
+                                  : !isCampaignOpen || !isProfileComplete
+                                    ? 'bg-slate-200 text-slate-700'
+                                    : 'bg-amber-100 text-amber-800'
+                              }`}>
+                                {badgeText}
+                              </span>
+                            );
+                          })()}
                         </div>
                       </motion.button>
 
@@ -924,7 +929,7 @@ export default function HunterDashboard() {
                         onClick={() => {
                           if (canAccessReports) setLocation('/hunting-reports');
                         }}
-                        className={`group relative flex flex-col items-center gap-2.5 rounded-2xl border p-4 text-center transition-all duration-200
+                        className={`group relative flex flex-col items-center justify-center gap-2 rounded-2xl border p-4 text-center transition-all duration-200
                           ${canAccessReports
                             ? 'border-amber-100 bg-gradient-to-br from-amber-50 to-orange-50 hover:shadow-md hover:shadow-amber-500/10 hover:border-amber-200 active:bg-amber-100 cursor-pointer'
                             : 'border-slate-200 bg-slate-100 opacity-65 cursor-not-allowed grayscale'}`}
@@ -934,19 +939,18 @@ export default function HunterDashboard() {
                             <Lock className="h-3 w-3" />
                           </span>
                         )}
-                        <div className="h-12 w-12 flex items-center justify-center shrink-0">
+                        <div className="h-14 w-14 sm:h-16 sm:w-16 flex items-center justify-center shrink-0">
                           <img
                             src="/assets/icons/hunter/prelevement.png"
                             alt="Prélèvement"
-                            width={48}
-                            height={48}
+                            width={64}
+                            height={64}
                             decoding="async"
-                            className="h-12 w-12 object-contain drop-shadow-sm select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
+                            className="h-14 w-14 sm:h-16 sm:w-16 object-contain drop-shadow-sm select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
                           />
                         </div>
                         <div>
                           <span className="block text-xs font-bold text-slate-800 leading-tight">Prélèvement</span>
-                          <span className="block text-[10px] font-medium text-slate-500 mt-0.5">nouveau rapport</span>
                         </div>
                       </motion.button>
 
@@ -1021,10 +1025,10 @@ export default function HunterDashboard() {
                   <motion.button
                     whileTap={{ scale: 0.96 }}
                     onClick={() => setLocation('/hunting-declarations')}
-                    className="col-span-2 group relative flex items-center justify-between gap-3.5 rounded-2xl border border-teal-100 bg-gradient-to-r from-teal-50 to-emerald-50 p-4 text-left transition-all duration-200 hover:shadow-md hover:shadow-teal-500/10 hover:border-teal-200 active:bg-teal-100"
+                    className="col-span-2 group relative flex items-center justify-between gap-3.5 rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-50 to-sky-50 p-4 text-left transition-all duration-200 hover:shadow-md hover:shadow-blue-500/10 hover:border-blue-200 active:bg-blue-100"
                   >
                     <div className="flex items-center gap-3">
-                      <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-teal-400 to-emerald-600 flex items-center justify-center shadow-lg shadow-teal-500/25 group-hover:shadow-teal-500/40 transition-shadow flex-shrink-0">
+                      <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center shadow-lg shadow-blue-500/25 group-hover:shadow-blue-500/40 transition-shadow flex-shrink-0">
                         <Users className="h-6 w-6 text-white" strokeWidth={2} />
                       </div>
                       <div>
@@ -1032,7 +1036,7 @@ export default function HunterDashboard() {
                         <span className="block text-[10px] font-medium text-slate-500 mt-0.5">Valider/invalider et association</span>
                       </div>
                     </div>
-                    <ChevronRight className="h-5 w-5 text-teal-600 transition-transform group-hover:translate-x-1" strokeWidth={2.5} />
+                    <ChevronRight className="h-5 w-5 text-blue-600 transition-transform group-hover:translate-x-1" strokeWidth={2.5} />
                   </motion.button>
                 )}
               </div>
