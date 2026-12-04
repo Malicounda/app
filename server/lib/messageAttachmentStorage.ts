@@ -7,25 +7,6 @@ import { getUploadsDir, resolveAttachmentFilePath } from './uploadsPath.js';
 
 export { normalizeOriginalFilename } from './filenameEncoding.js';
 
-const BUCKET = 'message-attachments';
-
-type SupabaseConfig = { url: string; key: string };
-
-function deriveSupabaseUrl(): string | null {
-  const raw = (process.env.SUPABASE_URL || '').trim();
-  if (raw) return raw.replace(/\/+$/, '');
-  const db = process.env.DATABASE_URL || '';
-  const m = db.match(/postgres\.([^:@/]+)/);
-  return m ? `https://${m[1]}.supabase.co` : null;
-}
-
-function getSupabaseConfig(): SupabaseConfig | null {
-  const url = deriveSupabaseUrl();
-  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  if (!url || !key) return null;
-  return { url, key };
-}
-
 export function guessMimeFromFilename(filename: string, fallback?: string): string {
   if (fallback && fallback !== 'application/octet-stream') return fallback;
   const ext = path.extname(filename).replace(/^\./, '').toLowerCase();
@@ -101,57 +82,8 @@ async function readAttachmentBlob(storageKey: string): Promise<AttachmentReadRes
 
 export function logAttachmentStorageStatus(): void {
   const dir = getUploadsDir();
-  const supabase = getSupabaseConfig();
   void ensureAttachmentBlobsTable().catch(() => {});
-  console.log(
-    `[attachments] stockage: disque=${dir} | PostgreSQL BYTEA=oui` +
-      (supabase ? ` | Supabase Storage=${supabase.url}/storage/v1/object/${BUCKET}` : ' | Supabase Storage=off (SUPABASE_SERVICE_ROLE_KEY)')
-  );
-}
-
-async function ensureSupabaseBucket(cfg: SupabaseConfig): Promise<void> {
-  try {
-    const res = await fetch(`${cfg.url}/storage/v1/bucket`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${cfg.key}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ id: BUCKET, name: BUCKET, public: false }),
-    });
-    if (res.ok || res.status === 409) return;
-    const text = await res.text().catch(() => '');
-    console.warn('[attachments] création bucket Supabase:', res.status, text.slice(0, 200));
-  } catch (e) {
-    console.warn('[attachments] ensureSupabaseBucket:', e);
-  }
-}
-
-async function uploadToSupabase(cfg: SupabaseConfig, storageKey: string, buffer: Buffer, mime: string): Promise<void> {
-  await ensureSupabaseBucket(cfg);
-  const url = `${cfg.url}/storage/v1/object/${BUCKET}/${storageKey}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${cfg.key}`,
-      'Content-Type': mime,
-      'x-upsert': 'true',
-    },
-    body: buffer,
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`Supabase upload ${res.status}: ${text.slice(0, 300)}`);
-  }
-}
-
-async function downloadFromSupabase(cfg: SupabaseConfig, storageKey: string): Promise<Buffer | null> {
-  const url = `${cfg.url}/storage/v1/object/${BUCKET}/${storageKey}`;
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${cfg.key}` },
-  });
-  if (!res.ok) return null;
-  return Buffer.from(await res.arrayBuffer());
+  console.log(`[attachments] stockage: disque=${dir} | PostgreSQL BYTEA=oui`);
 }
 
 export type PersistedAttachment = {
@@ -181,7 +113,7 @@ async function fileExistsAsync(filePath: string): Promise<boolean> {
   }
 }
 
-/** Enregistre une PJ sur disque (async non bloquant) + PostgreSQL (+ Supabase si configuré). */
+/** Enregistre une PJ sur disque (async non bloquant) + PostgreSQL BYTEA. */
 export async function persistMessageAttachment(opts: {
   buffer: Buffer;
   originalName: string;
@@ -207,21 +139,12 @@ export async function persistMessageAttachment(opts: {
     throw new Error('Impossible de sauvegarder la pièce jointe');
   }
 
-  const supabase = getSupabaseConfig();
-  if (supabase) {
-    try {
-      await uploadToSupabase(supabase, key, opts.buffer, mime);
-    } catch (e) {
-      console.error('[attachments] échec upload Supabase Storage (copie PostgreSQL OK):', e);
-    }
-  }
-
   return { key, name, mime, size: opts.buffer.length };
 }
 
 export type AttachmentReadResult = { buffer: Buffer; size: number };
 
-/** Lit une PJ (async non bloquant) : disque → PostgreSQL BYTEA → Supabase Storage ; cache disque si trouvé en cloud. */
+/** Lit une PJ (async non bloquant) : disque → PostgreSQL BYTEA (avec cache disque local si besoin). */
 export async function readMessageAttachment(storageKey: string): Promise<AttachmentReadResult | null> {
   const localPath = resolveAttachmentFilePath(storageKey);
   if (await fileExistsAsync(localPath)) {
@@ -253,27 +176,5 @@ export async function readMessageAttachment(storageKey: string): Promise<Attachm
     console.warn('[attachments] lecture PostgreSQL:', e);
   }
 
-  const supabase = getSupabaseConfig();
-  if (!supabase) return null;
-
-  const buffer = await downloadFromSupabase(supabase, storageKey);
-  if (!buffer?.length) return null;
-
-  if (!syncedBlobKeys.has(storageKey)) {
-    markBlobSynced(storageKey);
-    void saveAttachmentBlob(storageKey, buffer, guessMimeFromFilename(storageKey)).catch(() => {
-      syncedBlobKeys.delete(storageKey);
-    });
-  }
-
-  try {
-    const cachePath = path.join(getUploadsDir(), path.basename(storageKey));
-    if (!(await fileExistsAsync(cachePath))) {
-      await fsp.writeFile(cachePath, buffer);
-    }
-  } catch (e) {
-    console.warn('[attachments] cache local après Supabase:', e);
-  }
-
-  return { buffer, size: buffer.length };
+  return null;
 }
