@@ -12,7 +12,7 @@ VERIFY_SQL="${3:-/opt/scodi/current/deploy/sql/02_verify_schema.sql}"
 VERIFY_ONLY="${4:-false}"
 
 case "${TARGET_DB_ARG}" in
-  staging) PG_DATABASE="scodi_staging" ;;
+  staging) PG_DATABASE="scodi_bench" ;;
   production) PG_DATABASE="scodi_prod" ;;
   *)
     echo "❌ Environnement cible refusé : ${TARGET_DB_ARG} (attendu: staging | production)" >&2
@@ -44,6 +44,14 @@ run_sudo() {
   fi
 }
 
+run_psql_postgres() {
+  if [ "$(id -u)" -eq 0 ]; then
+    runuser -u postgres -- psql "$@"
+  else
+    sudo -n -u postgres psql "$@"
+  fi
+}
+
 echo "=== 1. Sauvegarde PostgreSQL préalable obligatoire (${PG_DATABASE}) ==="
 run_sudo env PG_DATABASE="${PG_DATABASE}" /opt/scodi/ops/scodi-pg-backup.sh
 
@@ -51,10 +59,10 @@ if [ "${VERIFY_ONLY}" = "true" ]; then
   echo "=== 2. Mode VERIFY_ONLY=true : aucune modification SQL appliquée ==="
 else
   echo "=== 2. Application contrôlée de $(basename "${MIGRATION_SQL}") sur ${PG_DATABASE} ==="
-  run_sudo -u postgres psql -d "${PG_DATABASE}" -v ON_ERROR_STOP=1 -f "${MIGRATION_SQL}"
+  run_psql_postgres -d "${PG_DATABASE}" -v ON_ERROR_STOP=1 -f "${MIGRATION_SQL}"
 fi
 
 echo "=== 3. Vérification post-migration via $(basename "${VERIFY_SQL}") ==="
-run_sudo -u postgres psql -d "${PG_DATABASE}" -v ON_ERROR_STOP=1 -f "${VERIFY_SQL}"
+run_psql_postgres -d "${PG_DATABASE}" -v ON_ERROR_STOP=1 -f "${VERIFY_SQL}"
 
 echo "✅ Migration et contrôle schéma terminés sur ${PG_DATABASE}."

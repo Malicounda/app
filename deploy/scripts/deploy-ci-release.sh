@@ -18,17 +18,21 @@ if [ "${ACTION}" = "deploy-artifact-target" ]; then
   ACTION="deploy-artifact"
   if [ "${TARGET_OR_PATH}" = "staging" ]; then
     BASE_DIR="/opt/scodi-bench"
+    UPLOADS_DIR="/var/lib/scodi-bench/uploads"
     SERVICE_NAME="scodi-bench"
-    HEALTH_URL="http://127.0.0.1:3001/api/v1/health/ready"
-    FALLBACK_HEALTH_URL="http://127.0.0.1:3001/api/v1/health"
+    HEALTH_URL="http://127.0.0.1:3001/api/v1/health"
+    FALLBACK_HEALTH_URL=""
     PRE_DEPLOY_BACKUP="false"
+    WINDOW_SECONDS="${WINDOW_SECONDS:-30}"
     NGINX_ACCESS_LOG="/var/log/nginx/scodi-staging.access.log"
   elif [ "${TARGET_OR_PATH}" = "production" ]; then
     BASE_DIR="/opt/scodi"
+    UPLOADS_DIR="/var/lib/scodi/uploads"
     SERVICE_NAME="scodi-api"
-    HEALTH_URL="http://127.0.0.1:3000/api/v1/health/ready"
-    FALLBACK_HEALTH_URL="http://127.0.0.1:3000/api/v1/health"
+    HEALTH_URL="http://127.0.0.1:3000/api/v1/health"
+    FALLBACK_HEALTH_URL=""
     PRE_DEPLOY_BACKUP="true"
+    WINDOW_SECONDS="${WINDOW_SECONDS:-60}"
     NGINX_ACCESS_LOG="/var/log/nginx/access.log"
   else
     echo "❌ Cible invalide : ${TARGET_OR_PATH} (attendu: staging | production)" >&2
@@ -43,10 +47,10 @@ RELEASES_DIR="${BASE_DIR}/releases"
 CURRENT_LINK="${BASE_DIR}/current"
 APP_USER="${APP_USER:-scodi}"
 APP_GROUP="${APP_GROUP:-scodi}"
-UPLOADS_DIR="${STORAGE_PATH:-/var/lib/scodi/uploads}"
+UPLOADS_DIR="${UPLOADS_DIR:-${STORAGE_PATH:-/var/lib/scodi/uploads}}"
 SERVICE_NAME="${SERVICE_NAME:-scodi-api}"
-HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3000/api/v1/health/ready}"
-FALLBACK_HEALTH_URL="${FALLBACK_HEALTH_URL:-http://127.0.0.1:3000/api/v1/health}"
+HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3000/api/v1/health}"
+FALLBACK_HEALTH_URL="${FALLBACK_HEALTH_URL:-}"
 KEEP_RELEASES="${KEEP_RELEASES:-5}"
 PRE_DEPLOY_BACKUP="${PRE_DEPLOY_BACKUP:-true}"
 WATCH_5XX="${WATCH_5XX:-true}"
@@ -149,16 +153,28 @@ BASENAME_TAG="${BASENAME_TAG#scodi-release-}"
 RELEASE_DIR="${RELEASES_DIR}/${BASENAME_TAG}"
 
 echo "=== 3. Extraction release versionnée : ${RELEASE_DIR} ==="
-mkdir -p "${RELEASE_DIR}"
+mkdir -p "${RELEASES_DIR}" "${RELEASE_DIR}"
+if [ "$(id -u)" -eq 0 ]; then
+  chown "${APP_USER}:${APP_GROUP}" "${RELEASES_DIR}"
+  chmod 750 "${RELEASES_DIR}"
+fi
 tar -xzf "${ARTIFACT_PATH}" -C "${RELEASE_DIR}"
 mkdir -p "${RELEASE_DIR}/logs" "${UPLOADS_DIR}"
 
-# Préserver ou installer les dépendances production sans casser la release active
+if [ "$(id -u)" -eq 0 ]; then
+  chown -R "${APP_USER}:${APP_GROUP}" "${RELEASE_DIR}"
+fi
+
+# Préserver ou installer les dépendances production sous APP_USER (jamais root)
 if [ -d "${RELEASE_DIR}/node_modules" ]; then
   echo "Dependances node_modules déjà incluses dans l'artefact."
 else
-  echo "Installation npm ci --omit=dev dans ${RELEASE_DIR}..."
-  (cd "${RELEASE_DIR}" && npm ci --omit=dev --ignore-scripts=false)
+  echo "Installation npm ci --omit=dev dans ${RELEASE_DIR} sous ${APP_USER}..."
+  if [ "$(id -u)" -eq 0 ]; then
+    runuser -u "${APP_USER}" -- bash -lc "cd '${RELEASE_DIR}' && npm ci --omit=dev --ignore-scripts=false"
+  else
+    (cd "${RELEASE_DIR}" && npm ci --omit=dev --ignore-scripts=false)
+  fi
 fi
 
 rm -rf "${RELEASE_DIR}/uploads"
