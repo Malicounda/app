@@ -125,7 +125,7 @@ Ce rollback rebascule atomiquement `/opt/scodi/current` vers la release `N-1`, r
 3. Vérifier d'abord le dump ciblé sur `scodi_restore_test` via `scodi-pg-restore.sh`.
 4. Documenter la fenêtre de perte de données éventuelle (RPO depuis le dernier dump + WAL le cas échéant) et exécuter la restauration contrôlée sur une nouvelle base ou après maintenance administrateur PostgreSQL documentée.
 
-### 6.3 Prérequis bascule DNS et retour arrière réseau (Lot 6D5+)
+### 6.3 Architecture de production cible (OVHcloud)
 
-- Ne couper ni Render (`https://malicounda-api.onrender.com/api`) ni Cloudflare Pages (`https://eforets.pages.dev`) lors de la bascule.
-- Abaisser le TTL DNS (ex. 300 s) au moins 24 h avant la bascule finale pour permettre un retour arrière rapide vers l'infrastructure précédente si nécessaire.
+- La production s'exécute exclusivement sur le VPS OVHcloud (`https://syscodi.org`, `/opt/scodi/current`, base locale `scodi_prod`).
+- Les anciens environnements Render et Supabase ont été décommissionnés définitivement le `2026-12-04`.

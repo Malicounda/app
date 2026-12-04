@@ -7,7 +7,7 @@ const queryClient = postgres(process.env.DATABASE_URL!);
 const db = drizzle(queryClient);
 
 async function main() {
-  console.log("Testing connection to Supabase...");
+  console.log("Testing connection to PostgreSQL...");
   try {
     const result = await queryClient`SELECT version()`;
     console.log("Connected successfully!");

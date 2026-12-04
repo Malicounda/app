@@ -36,6 +36,11 @@ lerna-debug.log*
 .env
 .env.local
 .env.*.local
+server/.env
+server/.env.development
+server/.env.production
+db-config.json
+server/db-config.json
 
 # Local development
 .cache/
@@ -59,8 +64,12 @@ temp_new/
 ssl/
 scratch/
 
-# SQL dumps (trop lourds pour Git)
+# SQL dumps (trop lourds pour Git) — conserver les migrations et scripts SQL versionnés
 *.sql
+!migrations/**/*.sql
+!deploy/sql/*.sql
+!scripts/**/*.sql
+!server/scripts/**/*.sql
 
 # Python cache
 __pycache__/
