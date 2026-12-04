@@ -1,0 +1,110 @@
+# INACTIF VOLONTAIREMENT — Ne déplacer vers .github/workflows/ci.yml qu'après validation explicite.
+name: CI — Build, Tests & Security
+
+on:
+  push:
+    branches:
+      - main
+      - 'chore/**'
+      - 'feat/**'
+      - 'fix/**'
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  security-events: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-and-tests:
+    name: TypeScript, Builds, Tests & OpenAPI
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies (locked)
+        run: npm ci
+
+      - name: Build shared types
+        run: npm run build:shared
+
+      - name: Type-check root TypeScript
+        run: npm run check
+
+      - name: Type-check client TypeScript
+        working-directory: client
+        run: npm run type-check
+
+      - name: Validate OpenAPI spec
+        run: npm run openapi:validate
+
+      - name: Run backend unit & integration tests (Jest)
+        env:
+          NODE_ENV: test
+          JWT_SECRET: ci-test-jwt-secret-not-for-prod-use-only
+          SESSION_SECRET: ci-test-session-secret-not-for-prod-use-only
+        run: npm test
+
+      - name: Run frontend unit tests (Vitest)
+        working-directory: client
+        run: npm test
+
+      - name: Build server bundle
+        run: npm run build:server
+
+      - name: Build client production bundle
+        run: npm run build:client
+
+  dependency-audit:
+    name: Dependency Audit (npm audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install lockfile metadata & run npm audit (high/critical gate)
+        run: |
+          npm ci --package-lock-only || true
+          npm audit --audit-level=high
+          npm --prefix server audit --audit-level=high || true
+          npm --prefix client audit --audit-level=high || true
+
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_SUMMARY: 'true'
+          GITLEAKS_ENABLE_COMMENTS: 'false'
