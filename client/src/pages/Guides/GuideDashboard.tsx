@@ -200,10 +200,17 @@ export default function GuideDashboard() {
                 <motion.button
                   whileTap={{ scale: 0.96 }}
                   onClick={() => setShowAssociateModal(true)}
-                  className="group relative flex flex-col items-center gap-2.5 rounded-2xl border border-emerald-100 bg-gradient-to-br from-emerald-50 to-green-50 p-4 text-center transition-all duration-200 hover:shadow-md hover:shadow-emerald-500/10 hover:border-emerald-200 active:bg-emerald-100"
+                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl border border-emerald-100 bg-gradient-to-br from-emerald-50 to-green-50 p-4 text-center transition-all duration-200 hover:shadow-md hover:shadow-emerald-500/10 hover:border-emerald-200 active:bg-emerald-100"
                 >
-                  <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-emerald-400 to-green-600 flex items-center justify-center shadow-lg shadow-emerald-500/25 group-hover:shadow-emerald-500/40 transition-shadow">
-                    <UserPlus className="h-6 w-6 text-white" strokeWidth={2} />
+                  <div className="h-14 w-14 flex items-center justify-center shrink-0">
+                    <img
+                      src="/assets/icons/guide/associer-chasseur.png"
+                      alt="Associer un chasseur"
+                      width={56}
+                      height={56}
+                      decoding="async"
+                      className="h-14 w-14 object-contain drop-shadow-sm select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
+                    />
                   </div>
                   <div>
                     <span className="block text-xs font-bold text-slate-800 leading-tight">Associer</span>
@@ -211,29 +218,42 @@ export default function GuideDashboard() {
                   </div>
                 </motion.button>
 
-                {/* Nouveau prélèvement */}
+                {/* Prélèvement */}
                 <motion.button
                   whileTap={{ scale: 0.96 }}
                   onClick={() => setLocation('/hunting-reports')}
-                  className="group relative flex flex-col items-center gap-2.5 rounded-2xl border border-amber-100 bg-gradient-to-br from-amber-50 to-orange-50 p-4 text-center transition-all duration-200 hover:shadow-md hover:shadow-amber-500/10 hover:border-amber-200 active:bg-amber-100"
+                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl border border-amber-100 bg-gradient-to-br from-amber-50 to-orange-50 p-4 text-center transition-all duration-200 hover:shadow-md hover:shadow-amber-500/10 hover:border-amber-200 active:bg-amber-100"
                 >
-                  <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center shadow-lg shadow-amber-500/25 group-hover:shadow-amber-500/40 transition-shadow">
-                    <Crosshair className="h-6 w-6 text-white" strokeWidth={2} />
+                  <div className="h-14 w-14 sm:h-16 sm:w-16 flex items-center justify-center shrink-0">
+                    <img
+                      src="/assets/icons/hunter/prelevement.png"
+                      alt="Prélèvement"
+                      width={64}
+                      height={64}
+                      decoding="async"
+                      className="h-14 w-14 sm:h-16 sm:w-16 object-contain drop-shadow-sm select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
+                    />
                   </div>
                   <div>
                     <span className="block text-xs font-bold text-slate-800 leading-tight">Prélèvement</span>
-                    <span className="block text-[10px] font-medium text-slate-500 mt-0.5">nouveau rapport</span>
                   </div>
                 </motion.button>
 
-                {/* Chasseurs associés */}
+                {/* Mes chasseurs */}
                 <motion.button
                   whileTap={{ scale: 0.96 }}
                   onClick={() => setLocation('/guides/associate-hunters')}
-                  className="group relative flex flex-col items-center gap-2.5 rounded-2xl border border-blue-100 bg-gradient-to-br from-blue-50 to-indigo-50 p-4 text-center transition-all duration-200 hover:shadow-md hover:shadow-blue-500/10 hover:border-blue-200 active:bg-blue-100"
+                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl border border-blue-100 bg-gradient-to-br from-blue-50 to-indigo-50 p-4 text-center transition-all duration-200 hover:shadow-md hover:shadow-blue-500/10 hover:border-blue-200 active:bg-blue-100"
                 >
-                  <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-blue-400 to-indigo-500 flex items-center justify-center shadow-lg shadow-blue-500/25 group-hover:shadow-blue-500/40 transition-shadow">
-                    <Users className="h-6 w-6 text-white" strokeWidth={2} />
+                  <div className="h-14 w-14 flex items-center justify-center shrink-0">
+                    <img
+                      src="/assets/icons/guide/mes-chasseurs.png"
+                      alt="Mes chasseurs"
+                      width={56}
+                      height={56}
+                      decoding="async"
+                      className="h-14 w-14 object-contain drop-shadow-sm select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
+                    />
                   </div>
                   <div>
                     <span className="block text-xs font-bold text-slate-800 leading-tight">Mes chasseurs</span>
@@ -241,18 +261,25 @@ export default function GuideDashboard() {
                   </div>
                 </motion.button>
 
-                {/* Déclarations & Rapports */}
+                {/* Déclarations & taxes */}
                 <motion.button
                   whileTap={{ scale: 0.96 }}
                   onClick={() => { setActiveTab('declarations'); setLocation('/guide/declarations'); }}
-                  className="group relative flex flex-col items-center gap-2.5 rounded-2xl border border-violet-100 bg-gradient-to-br from-violet-50 to-purple-50 p-4 text-center transition-all duration-200 hover:shadow-md hover:shadow-violet-500/10 hover:border-violet-200 active:bg-violet-100"
+                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl border border-violet-100 bg-gradient-to-br from-violet-50 to-purple-50 p-4 text-center transition-all duration-200 hover:shadow-md hover:shadow-violet-500/10 hover:border-violet-200 active:bg-violet-100"
                 >
-                  <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-violet-400 to-purple-600 flex items-center justify-center shadow-lg shadow-violet-500/25 group-hover:shadow-violet-500/40 transition-shadow">
-                    <BookOpen className="h-6 w-6 text-white" strokeWidth={2} />
+                  <div className="h-14 flex items-center justify-center shrink-0 px-1">
+                    <img
+                      src="/assets/icons/guide/declarations-taxes.png"
+                      alt="Déclarations taxes"
+                      width={116}
+                      height={52}
+                      decoding="async"
+                      className="h-[52px] w-auto max-w-[120px] object-contain rounded-lg shadow-sm ring-1 ring-black/5 select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
+                    />
                   </div>
                   <div>
                     <span className="block text-xs font-bold text-slate-800 leading-tight">Déclarations</span>
-                    <span className="block text-[10px] font-medium text-slate-500 mt-0.5">taxes & rapports</span>
+                    <span className="block text-[10px] font-medium text-slate-500 mt-0.5">taxes</span>
                   </div>
                 </motion.button>
               </div>

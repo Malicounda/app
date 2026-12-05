@@ -447,7 +447,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
             ref={mainScrollRef}
             className={[
               "main-content flex-1 min-h-0 overflow-x-hidden transition-colors duration-200",
-              isChromelessViewportLocked || hideAmodiataireChrome
+              isChromelessViewportLocked || hideAmodiataireChrome || hidePilotageChrome
                 ? "overflow-hidden flex flex-col"
                 : "overflow-y-auto",
               hideAmodiataireChrome && !smsChatOpen
@@ -458,7 +458,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                 : chromeless ? "bg-[#f8fafc]" : isSuperAdmin ? "bg-[#0b1326]" : "bg-[#e9edf3]",
             ].join(' ')}
             style={{
-              scrollbarGutter: (isChromelessViewportLocked || hideAmodiataireChrome) ? undefined : 'stable',
+              scrollbarGutter: (isChromelessViewportLocked || hideAmodiataireChrome || hidePilotageChrome) ? undefined : 'stable',
               WebkitOverflowScrolling: 'touch',
               overscrollBehaviorY: 'contain',
               touchAction: 'pan-x pan-y',
@@ -505,7 +505,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                 </Suspense>
               </div>
             ) : hidePilotageChrome ? (
-              <div className="w-full min-h-full flex flex-col">
+              <div className="w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden">
                 <Suspense fallback={<PageLoader />}>
                   {children}
                 </Suspense>

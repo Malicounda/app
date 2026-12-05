@@ -72,6 +72,8 @@ interface ZoneTypeOption {
 interface LayerTableManagerPanelProps {
   zoneTypes: ZoneTypeOption[];
   protectedZoneTypes: ZoneTypeOption[];
+  fixedTable?: string;
+  refreshKey?: number;
 }
 
 const TABLE_OPTIONS = [
@@ -100,6 +102,11 @@ const TABLE_OPTIONS = [
     value: "arrondissements",
     label: "Arrondissements",
     icon: <FaMapMarkedAlt className="w-4 h-4 text-purple-600" />,
+  },
+  {
+    value: "localites",
+    label: "Localités de Référence",
+    icon: <FaMapMarkedAlt className="w-4 h-4 text-emerald-700" />,
   },
   {
     value: "eco_geographie_zones",
@@ -163,11 +170,13 @@ function formatCellValue(value: any, col: LayerColumnMeta): string {
 export default function LayerTableManagerPanel({
   zoneTypes,
   protectedZoneTypes,
+  fixedTable,
+  refreshKey,
 }: LayerTableManagerPanelProps) {
   const { toast } = useToast();
 
   // Table sélectionnée et données
-  const [selectedTable, setSelectedTable] = useState<string>("");
+  const [selectedTable, setSelectedTable] = useState<string>(fixedTable || "");
   const [tableMeta, setTableMeta] = useState<{
     label: string;
     primaryKey: string;
@@ -230,9 +239,10 @@ export default function LayerTableManagerPanel({
       if (!tableName) return;
       setLoading(true);
       try {
+        const queryLimit = tableName === "localites" ? "?limit=20000" : "";
         const res = await apiRequest<TableLoadResponse>(
           "GET",
-          `/api/settings/layer-tables/${encodeURIComponent(tableName)}`
+          `/api/settings/layer-tables/${encodeURIComponent(tableName)}${queryLimit}`
         );
         if (!res.ok || !res.data?.ok) {
           throw new Error(res.error || res.data?.error || "Impossible de charger la table");
@@ -265,6 +275,12 @@ export default function LayerTableManagerPanel({
     },
     [toast]
   );
+
+  useEffect(() => {
+    if (!fixedTable) return;
+    setSelectedTable(fixedTable);
+    void loadTable(fixedTable);
+  }, [fixedTable, refreshKey, loadTable]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -629,10 +645,14 @@ export default function LayerTableManagerPanel({
             <div>
               <CardTitle className="text-lg flex items-center gap-2">
                 <Table2 className="h-5 w-5 text-slate-700" />
-                Explorateur et Éditeur de Tables
+                {fixedTable
+                  ? `Table complète : ${tableMeta?.label || TABLE_OPTIONS.find((t) => t.value === fixedTable)?.label || fixedTable}`
+                  : "Explorateur et Éditeur de Tables"}
               </CardTitle>
               <CardDescription>
-                Sélectionnez une table source pour charger ses colonnes et lignes depuis PostgreSQL
+                {fixedTable
+                  ? "Consultez toutes les colonnes, modifiez en ligne, supprimez par élément ou par sélection, ou videz complètement le tableau."
+                  : "Sélectionnez une table source pour charger ses colonnes et lignes depuis PostgreSQL"}
               </CardDescription>
             </div>
             {selectedTable && (
@@ -666,7 +686,8 @@ export default function LayerTableManagerPanel({
         </CardHeader>
 
         <CardContent className="space-y-4">
-          {/* Sélecteur de table + filtre type éventuel */}
+          {/* Sélecteur de table + filtre type éventuel (masqué si fixedTable est imposé) */}
+          {!fixedTable && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <Label className="text-sm font-semibold">Table source</Label>
@@ -716,6 +737,7 @@ export default function LayerTableManagerPanel({
               </div>
             )}
           </div>
+          )}
 
           {/* Barre d'outils une fois la table chargée */}
           {selectedTable && (

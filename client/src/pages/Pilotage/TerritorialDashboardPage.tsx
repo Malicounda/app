@@ -11,7 +11,6 @@ import { getUserSubType } from "@/utils/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
-  ArrowLeft,
   ArrowRight,
   Bell,
   Download,
@@ -85,7 +84,7 @@ interface TerritorialOverviewResponse {
   extraDomains?: Array<{ codeSlug: string; nomDomaine: string; agentsCount: number }>;
 }
 
-type TabKey = "chasse" | "reboisement" | "alerte" | "inbox-alerts" | "sms" | `extra:${string}`;
+type TabKey = "chasse" | "reboisement" | "alerte" | "inbox-alerts" | "sms" | "map" | `extra:${string}`;
 type ChasseSubTab = "synthese" | "regions" | "categories" | "especes" | "infractions" | "alertes" | "recette" | "armes";
 
 const NATURE_LABELS: Record<string, string> = {
@@ -125,7 +124,6 @@ export default function TerritorialDashboardPage() {
   const [, setLocation] = useLocation();
   const [activeTab, setActiveTab] = useState<TabKey>("chasse");
   const [chasseSubTab, setChasseSubTab] = useState<ChasseSubTab>("synthese");
-  const [showMapOverlay, setShowMapOverlay] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [smsReplyTarget, setSmsReplyTarget] = useState<{ identifier: string; label: string } | null>(null);
   const [liveUnreadSmsCount, setLiveUnreadSmsCount] = useState<number | null>(null);
@@ -159,15 +157,6 @@ export default function TerritorialDashboardPage() {
   const registerEmbeddedExport = useCallback((fn: (() => Promise<void> | void) | null) => {
     embeddedExportFnRef.current = fn;
   }, []);
-
-  useEffect(() => {
-    if (!showMapOverlay) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setShowMapOverlay(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showMapOverlay]);
 
   const { data, isLoading, error, refetch } = useQuery<TerritorialOverviewResponse>({
     queryKey: ["/api/territorial-kpi/overview"],
@@ -714,14 +703,14 @@ export default function TerritorialDashboardPage() {
     .join(" — ");
 
   return (
-    <div className="w-full min-h-full flex flex-col pb-10">
+    <div className={`w-full flex flex-col ${!isSuperAdmin ? "h-full flex-1 min-h-0 overflow-hidden" : "min-h-full pb-10"}`}>
       {/* Entête UNIQUE verte institutionnelle (harmonisée Amodiataire) : identité + KPI pill + périmètre + tous les boutons de navigation */}
       <header
         id={!isSuperAdmin ? "app-header" : undefined}
         aria-label="Entête unifiée Pilotage Territorial"
         className={`${
           !isSuperAdmin
-            ? "sticky top-0 z-[95] w-full"
+            ? "shrink-0 z-[95] w-full"
             : "w-full rounded-2xl overflow-hidden mb-4"
         } bg-gradient-to-r from-[#005a1e] via-[#006b24] to-[#005a1e] text-white border-b border-emerald-950/40 shadow-md`}
         style={!isSuperAdmin ? { paddingTop: "env(safe-area-inset-top, 0px)" } : undefined}
@@ -732,8 +721,7 @@ export default function TerritorialDashboardPage() {
         <div className="w-full border-t border-white/15 bg-black/15 px-3 sm:px-5 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-2.5">
           {/* Gauche : Périmètre & identité territoriale */}
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
-            <Badge className="bg-emerald-950/55 hover:bg-emerald-950/70 text-white border border-white/25 gap-1.5 px-2.5 py-1 text-[11px] sm:text-xs font-semibold shadow-xs">
-              <Globe className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+            <Badge className="bg-emerald-950/55 hover:bg-emerald-950/70 text-white border border-white/25 px-2.5 py-1 text-[11px] sm:text-xs font-semibold shadow-xs">
               <span>{scope.levelLabel}</span>
             </Badge>
             {scope.roleMetierLabel && (
@@ -827,8 +815,13 @@ export default function TerritorialDashboardPage() {
 
             <button
               type="button"
-              onClick={() => setShowMapOverlay(true)}
-              className="inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-semibold whitespace-nowrap bg-white/15 hover:bg-white hover:text-[#005a1e] text-white border border-white/25 transition-all shadow-xs"
+              onClick={() => setActiveTab((prev) => (prev === "map" ? (availableTabs[0]?.key ?? "chasse") : "map"))}
+              aria-current={activeTab === "map" ? "page" : undefined}
+              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-semibold whitespace-nowrap transition-all ${
+                activeTab === "map"
+                  ? "bg-white text-[#005a1e] shadow-sm ring-1 ring-amber-300/80"
+                  : "bg-white/10 hover:bg-white/20 text-white border border-white/20"
+              }`}
             >
               <MapIcon className="h-3.5 w-3.5" />
               <span>Carte dynamique</span>
@@ -922,8 +915,36 @@ export default function TerritorialDashboardPage() {
         )}
       </header>
 
-      {/* Contenu principal centré sous l'entête unifiée */}
-      <div className="w-full max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 pt-4 space-y-5 flex-1">
+      {/* Contenu principal : en mode SMS ou Carte dynamique, collé bord à bord sous l'entête sans marge ni scrollbar globale */}
+      {activeTab === "sms" ? (
+        <div className="w-full flex-1 min-h-0 flex flex-col overflow-hidden">
+          <PilotageSmsPanel
+            scope={{
+              level: scope.level,
+              region: scope.region,
+              departement: scope.departement,
+              territoryDisplay: scope.territoryDisplay,
+            }}
+            initialRecipient={smsReplyTarget}
+            onUnreadCountChange={setLiveUnreadSmsCount}
+          />
+        </div>
+      ) : activeTab === "map" ? (
+        <div className="pilotage-map-embed w-full flex-1 min-h-[480px] relative overflow-hidden bg-white">
+          <Suspense
+            fallback={
+              <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-emerald-800">
+                <Loader2 className="h-9 w-9 animate-spin text-emerald-600" />
+                <p className="text-sm font-medium">Ouverture de la carte dynamique…</p>
+              </div>
+            }
+          >
+            <LazyMapPage />
+          </Suspense>
+        </div>
+      ) : (
+      <div className="w-full flex-1 min-h-0 overflow-y-auto overscroll-contain">
+      <div className="w-full max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 pt-4 pb-10 space-y-5">
 
       {/* État vide si aucun domaine actif configuré */}
       {availableTabs.length === 0 && (
@@ -1147,55 +1168,8 @@ export default function TerritorialDashboardPage() {
         </div>
       )}
 
-      {/* ══════════════════ MESSAGERIE SMS (HIÉRARCHIE + ÉQUIPE SUPPORT) ══════════════════ */}
-      {activeTab === "sms" && (
-        <div className="w-full space-y-4">
-          <PilotageSmsPanel
-            scope={{
-              level: scope.level,
-              region: scope.region,
-              departement: scope.departement,
-              territoryDisplay: scope.territoryDisplay,
-            }}
-            initialRecipient={smsReplyTarget}
-            onUnreadCountChange={setLiveUnreadSmsCount}
-          />
-        </div>
-      )}
       </div>
-
-      {/* ══════════════════ CARTE DYNAMIQUE PLEIN ÉCRAN (avec barre d'onglets de retour KPI) ══════════════════ */}
-      {showMapOverlay && (
-        <div
-          className="fixed inset-x-0 bottom-0 z-[150] bg-white"
-          style={{ top: "var(--fixed-top, 56px)" }}
-        >
-          {/* Bouton flottant unique pour revenir instantanément aux KPI */}
-          <div
-            className="fixed left-1/2 -translate-x-1/2 z-[1200] flex items-center justify-center rounded-full bg-white/95 backdrop-blur-md border-2 border-emerald-400 shadow-xl p-1"
-            style={{ top: "calc(var(--fixed-top, 56px) + 10px)" }}
-          >
-            <button
-              type="button"
-              onClick={() => setShowMapOverlay(false)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-1.5 text-xs sm:text-sm font-bold shadow-xs transition-colors"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              <span>Retour aux KPI</span>
-            </button>
-          </div>
-
-          <Suspense
-            fallback={
-              <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-emerald-800">
-                <Loader2 className="h-9 w-9 animate-spin text-emerald-600" />
-                <p className="text-sm font-medium">Ouverture de la carte dynamique…</p>
-              </div>
-            }
-          >
-            <LazyMapPage />
-          </Suspense>
-        </div>
+      </div>
       )}
     </div>
   );

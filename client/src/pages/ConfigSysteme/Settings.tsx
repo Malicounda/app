@@ -2493,6 +2493,7 @@ export default function Settings() {
   const [localitesLimit] = useState<number>(10);
   const [localitesSearch, setLocalitesSearch] = useState<string>('');
   const [localitesLoading, setLocalitesLoading] = useState<boolean>(false);
+  const [localitesRefreshKey, setLocalitesRefreshKey] = useState<number>(0);
 
   // Filtres actifs
   const [locFilterRegion, setLocFilterRegion] = useState<string>('all');
@@ -2553,6 +2554,7 @@ export default function Settings() {
 
   // Charger les localités avec pagination & filtres
   const loadLocalitesList = useCallback(async () => {
+    setLocalitesRefreshKey((prev) => prev + 1);
     setLocalitesLoading(true);
     try {
       let query = `?page=${localitesPage}&limit=${localitesLimit}`;
@@ -6510,187 +6512,13 @@ export default function Settings() {
               </div>
             </CardHeader>
             <CardContent className="space-y-6">
-              {/* Barre de Recherche et de Filtrage */}
-              <div className="bg-white/80 backdrop-blur-sm p-4 rounded-xl border border-green-100 shadow-sm space-y-3">
-                <div className="flex flex-col md:flex-row items-center gap-3">
-                  <div className="relative w-full md:flex-1">
-                    <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      placeholder="Rechercher une localité par son nom..."
-                      className="pl-9"
-                      value={localitesSearch}
-                      onChange={(e) => {
-                        setLocalitesSearch(e.target.value);
-                        setLocalitesPage(1);
-                      }}
-                    />
-                  </div>
-                  <Button variant="secondary" onClick={() => {
-                    setLocalitesSearch('');
-                    setLocFilterRegion('all');
-                    setLocFilterDept('all');
-                    setLocFilterCommune('all');
-                    setLocFilterArr('all');
-                    setLocalitesPage(1);
-                  }}>
-                    Réinitialiser les filtres
-                  </Button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 pt-2">
-                  <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">Région</Label>
-                    <Select value={locFilterRegion} onValueChange={(val) => { setLocFilterRegion(val); setLocalitesPage(1); }}>
-                      <SelectTrigger className="bg-white"><SelectValue placeholder="Toutes" /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">Toutes</SelectItem>
-                        {localitesDistinctFilters.regions?.map(r => <SelectItem key={r} value={r}>{r}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">Département</Label>
-                    <Select value={locFilterDept} onValueChange={(val) => { setLocFilterDept(val); setLocalitesPage(1); }}>
-                      <SelectTrigger className="bg-white"><SelectValue placeholder="Tous" /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">Tous</SelectItem>
-                        {localitesDistinctFilters.departements?.map(d => <SelectItem key={d} value={d}>{d}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">Arrondissement</Label>
-                    <Select value={locFilterArr} onValueChange={(val) => { setLocFilterArr(val); setLocalitesPage(1); }}>
-                      <SelectTrigger className="bg-white"><SelectValue placeholder="Tous" /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">Tous</SelectItem>
-                        {localitesDistinctFilters.arrondissements?.map(a => <SelectItem key={a} value={a}>{a}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">Commune</Label>
-                    <Select value={locFilterCommune} onValueChange={(val) => { setLocFilterCommune(val); setLocalitesPage(1); }}>
-                      <SelectTrigger className="bg-white"><SelectValue placeholder="Toutes" /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">Toutes</SelectItem>
-                        {localitesDistinctFilters.communes?.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-              </div>
-
-              {/* Tableau principal des localités */}
-              <div className="bg-white rounded-xl border border-green-100 shadow-sm overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="min-w-full">
-                    <thead className="bg-green-600/10">
-                      <tr>
-                        <th className="px-4 py-3 text-left text-xs font-semibold text-green-900 uppercase tracking-wider">Localité</th>
-                        <th className="px-4 py-3 text-left text-xs font-semibold text-green-900 uppercase tracking-wider">Région</th>
-                        <th className="px-4 py-3 text-left text-xs font-semibold text-green-900 uppercase tracking-wider">Département</th>
-                        <th className="px-4 py-3 text-left text-xs font-semibold text-green-900 uppercase tracking-wider">Arrondissement</th>
-                        <th className="px-4 py-3 text-left text-xs font-semibold text-green-900 uppercase tracking-wider">Commune</th>
-                        <th className="px-4 py-3 text-left text-xs font-semibold text-green-900 uppercase tracking-wider">Coordonnées</th>
-                        <th className="px-4 py-3 text-right text-xs font-semibold text-green-900 uppercase tracking-wider">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="bg-white">
-                      {localitesLoading ? (
-                        <tr>
-                          <td colSpan={7} className="px-4 py-8 text-center text-muted-foreground">
-                            <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2 text-green-700" />
-                            Chargement des localités en cours...
-                          </td>
-                        </tr>
-                      ) : localitesList.length === 0 ? (
-                        <tr>
-                          <td colSpan={7} className="px-4 py-8 text-center text-muted-foreground">
-                            Aucune localité trouvée correspondant aux critères de recherche.
-                          </td>
-                        </tr>
-                      ) : (
-                        localitesList.map((row) => (
-                          <tr key={row.id} className="bg-white hover:bg-gray-50 transition-colors">
-                            <td className="px-4 py-3 font-medium text-gray-900">{row.nom}</td>
-                            <td className="px-4 py-3 text-sm text-gray-600">{row.region || <span className="text-gray-400 italic">Non détecté</span>}</td>
-                            <td className="px-4 py-3 text-sm text-gray-600">{row.departement || <span className="text-gray-400 italic">Non détecté</span>}</td>
-                            <td className="px-4 py-3 text-sm text-gray-600">{row.arrondissement || <span className="text-gray-400 italic">Non détecté</span>}</td>
-                            <td className="px-4 py-3 text-sm text-gray-600">{row.commune || <span className="text-gray-400 italic">Non détecté</span>}</td>
-                            <td className="px-4 py-3 text-xs font-mono text-gray-500">{row.latitude}, {row.longitude}</td>
-                            <td className="px-4 py-3 text-right text-sm">
-                              <div className="flex justify-end gap-2">
-                                <Button variant="ghost" size="icon" className="h-8 w-8 text-orange-600 hover:text-orange-700 hover:bg-orange-50" onClick={() => {
-                                  setLocaliteFormMode('edit');
-                                  setCurrentLocalite({
-                                    id: row.id,
-                                    nom: row.nom,
-                                    latitude: String(row.latitude),
-                                    longitude: String(row.longitude)
-                                  });
-                                  setLocaliteFormOpen(true);
-                                }}>
-                                  <Edit className="h-4 w-4" />
-                                </Button>
-                                <AlertDialog>
-                                  <AlertDialogTrigger asChild>
-                                    <Button variant="ghost" size="icon" className="h-8 w-8 text-red-600 hover:text-red-700 hover:bg-red-50">
-                                      <Trash2 className="h-4 w-4" />
-                                    </Button>
-                                  </AlertDialogTrigger>
-                                  <AlertDialogContent>
-                                    <AlertDialogHeader>
-                                      <AlertDialogTitle>Confirmer la suppression</AlertDialogTitle>
-                                      <AlertDialogDescription>
-                                        Êtes-vous sûr de vouloir supprimer la localité « {row.nom} » ? Cette action est irréversible.
-                                      </AlertDialogDescription>
-                                    </AlertDialogHeader>
-                                    <AlertDialogFooter>
-                                      <AlertDialogCancel>Annuler</AlertDialogCancel>
-                                      <AlertDialogAction className="bg-red-600 hover:bg-red-700" onClick={() => handleDeleteLocalite(row.id)}>Supprimer</AlertDialogAction>
-                                    </AlertDialogFooter>
-                                  </AlertDialogContent>
-                                </AlertDialog>
-                              </div>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Pagination */}
-                {localitesTotal > localitesLimit && (
-                  <div className="bg-green-50/10 px-4 py-3 border-t border-gray-100 flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
-                    <div className="text-sm text-gray-600">
-                      Affichage de <span className="font-semibold">{Math.min((localitesPage - 1) * localitesLimit + 1, localitesTotal)}</span> à <span className="font-semibold">{Math.min(localitesPage * localitesLimit, localitesTotal)}</span> sur <span className="font-semibold">{localitesTotal}</span> localités
-                    </div>
-                    <div className="flex gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={localitesPage <= 1 || localitesLoading}
-                        onClick={() => setLocalitesPage(prev => prev - 1)}
-                      >
-                        Précédent
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={localitesPage * localitesLimit >= localitesTotal || localitesLoading}
-                        onClick={() => setLocalitesPage(prev => prev + 1)}
-                      >
-                        Suivant
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </div>
+              {/* Explorateur & Éditeur complet identique à « Régions et Shp » : colonnes complètes, édition, suppression par élément/sélection et vidage complet */}
+              <LayerTableManagerPanel
+                zoneTypes={zoneTypes}
+                protectedZoneTypes={protectedZoneTypes}
+                fixedTable="localites"
+                refreshKey={localitesRefreshKey}
+              />
             </CardContent>
           </Card>
           

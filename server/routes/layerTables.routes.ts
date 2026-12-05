@@ -12,6 +12,7 @@ const ALLOWED_TABLES = {
   departements: { label: 'Départements', pkFallback: 'id' },
   communes: { label: 'Communes', pkFallback: 'id' },
   arrondissements: { label: 'Arrondissements', pkFallback: 'id' },
+  localites: { label: 'Localités de Référence', pkFallback: 'id' },
   eco_geographie_zones: { label: 'Zones Éco-Géographiques', pkFallback: 'ogc_fid' },
   protected_zones: { label: 'Zones Protégées', pkFallback: 'id' },
   zones: { label: "Zones d'Exploitation (Chasse)", pkFallback: 'id' },
@@ -265,7 +266,7 @@ router.get('/:table', async (req: Request, res: Response) => {
     );
     const totalCount = Number(countRows[0]?.cnt ?? 0);
 
-    const limit = Math.min(Math.max(Number(req.query.limit) || 5000, 1), 5000);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 5000, 1), 20000);
     const rows = extractRows(
       await db.execute(sql`
         SELECT ${sql.join(selectExprs, sql`, `)}

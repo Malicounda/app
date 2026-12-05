@@ -729,57 +729,64 @@ export default function PilotageSmsPanel({
   const isLoading = loadingInbox && loadingSent && conversations.length === 0;
 
   return (
-    <div className="w-full rounded-2xl border border-emerald-200/90 bg-white shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[calc(100vh-14rem)] min-h-[560px]">
-      {/* ══════════════════ COLONNE GAUCHE : LISTE DES CONVERSATIONS ══════════════════ */}
+    <div className="w-full h-full flex-1 min-h-0 flex overflow-hidden bg-white">
+      {/* ══════════════════ COLONNE GAUCHE : LISTE WHATSAPP WEB (IDENTIQUE AMODIATAIRE) ══════════════════ */}
       <aside
-        className={`lg:col-span-4 border-r border-slate-200 flex flex-col bg-white overflow-hidden ${
-          mobileShowRight ? "hidden lg:flex" : "flex"
-        }`}
+        className={`${
+          mobileShowRight ? "hidden md:flex" : "flex"
+        } w-full md:w-[340px] lg:w-[385px] shrink-0 flex-col border-r border-slate-200 bg-white h-full min-h-0 overflow-hidden`}
       >
-        {/* En-tête vert foncé identique à la messagerie chasseurs/guides */}
-        <div className="bg-[#114b26] text-white px-4 py-3.5 shrink-0 flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="text-base font-bold leading-tight truncate">Messages</h2>
-            <p className="text-[11px] text-emerald-100/90 truncate">{scope.territoryDisplay}</p>
+        {/* Entête colonne gauche clair + badge territoire + recherche (design identique AmodiataireWhatsAppChat) */}
+        <div className="shrink-0 p-3 space-y-2.5 border-b border-slate-200/80 bg-[#f8fafc]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="text-base font-bold text-slate-900 tracking-tight truncate">Messagerie</h2>
+              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/80 truncate max-w-[140px]">
+                {scope.territoryDisplay}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => void refreshAll()}
+                title="Actualiser"
+                className="h-8 w-8 rounded-lg hover:bg-slate-200/70 text-slate-600 flex items-center justify-center transition-colors"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingInbox || loadingSent ? "animate-spin" : ""}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRightMode("new");
+                  setNewTab("individual");
+                  setContactSearch("");
+                  setMobileShowRight(true);
+                }}
+                title="Nouvelle discussion"
+                className="h-8 px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold flex items-center gap-1 shadow-2xs transition-colors"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Nouveau</span>
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => void refreshAll()}
-              title="Actualiser"
-              className="h-8 w-8 rounded-full hover:bg-white/15 flex items-center justify-center transition-colors"
-            >
-              <RefreshCw className={`h-4 w-4 ${loadingInbox || loadingSent ? "animate-spin" : ""}`} />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setRightMode("new");
-                setNewTab("individual");
-                setContactSearch("");
-                setMobileShowRight(true);
-              }}
-              title="Nouvelle discussion"
-              className="h-8 px-3 rounded-full bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-bold flex items-center gap-1 shadow-xs transition-colors"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Nouveau</span>
-            </button>
-          </div>
-        </div>
 
-        {/* Barre de recherche */}
-        <div className="px-3 py-2.5 border-b border-slate-100 shrink-0 space-y-2">
-          <div className="flex items-center gap-2 bg-slate-100 rounded-full px-3.5 py-2">
-            <Search className="h-4 w-4 text-slate-400 shrink-0" />
+          {/* Barre de recherche universelle */}
+          <div className="relative">
+            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               value={listQuery}
               onChange={(e) => setListQuery(e.target.value)}
               placeholder="Rechercher une conversation…"
-              className="bg-transparent outline-none text-sm w-full text-slate-800 placeholder:text-slate-400"
+              className="w-full h-9 pl-9 pr-8 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition-all"
             />
             {listQuery && (
-              <button type="button" onClick={() => setListQuery("")} className="text-slate-400 hover:text-slate-600">
+              <button
+                type="button"
+                onClick={() => setListQuery("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                aria-label="Effacer"
+              >
                 <X className="h-3.5 w-3.5" />
               </button>
             )}
@@ -790,24 +797,24 @@ export default function PilotageSmsPanel({
             <button
               type="button"
               onClick={() => openChatWithContact(supportContact)}
-              className="w-full flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100/80 px-3 py-2 text-left transition-colors"
+              className="w-full flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-white hover:bg-emerald-50/70 px-3 py-2 text-left transition-colors shadow-2xs"
             >
-              <div className="h-8 w-8 rounded-full bg-[#114b26] text-white flex items-center justify-center shrink-0">
+              <div className="h-9 w-9 rounded-full bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
                 <Headphones className="h-4 w-4" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="text-xs font-bold text-emerald-950 truncate">Équipe Support</div>
-                <div className="text-[11px] text-emerald-700 truncate">Contacter le Support Technique</div>
+                <div className="text-xs font-bold text-slate-900 truncate">Équipe Support</div>
+                <div className="text-[11px] text-slate-500 truncate">Contacter le Support Technique</div>
               </div>
-              <Badge className="bg-emerald-600 hover:bg-emerald-600 text-white border-0 text-[10px] px-2 py-0.5 shrink-0">
+              <Badge className="bg-emerald-700 hover:bg-emerald-700 text-white border-0 text-[10px] px-2 py-0.5 shrink-0">
                 Support
               </Badge>
             </button>
           )}
         </div>
 
-        {/* Liste des discussions */}
-        <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+        {/* Liste scrollable interne des discussions */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-100">
           {isLoading ? (
             <div className="py-12 flex items-center justify-center gap-2 text-emerald-700 text-sm">
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -876,16 +883,20 @@ export default function PilotageSmsPanel({
         </div>
       </aside>
 
-      {/* ══════════════════ COLONNE DROITE : FIL CHAT OU NOUVELLE DISCUSSION ══════════════════ */}
-      <main
-        className={`lg:col-span-8 flex flex-col bg-slate-50 overflow-hidden ${
-          mobileShowRight ? "flex" : "hidden lg:flex"
-        }`}
+      {/* ══════════════════ COLONNE DROITE : FIL CHAT WHATSAPP WEB (IDENTIQUE AMODIATAIRE) ══════════════════ */}
+      <section
+        className={`${
+          mobileShowRight ? "flex" : "hidden md:flex"
+        } flex-1 flex-col min-w-0 h-full min-h-0 bg-[#efeae2] relative overflow-hidden`}
+        style={{
+          backgroundImage: "radial-gradient(rgba(15, 23, 42, 0.045) 1px, transparent 1px)",
+          backgroundSize: "18px 18px",
+        }}
       >
         {rightMode === "new" ? (
           /* ── VUE NOUVELLE DISCUSSION / ENVOI GROUPÉ ── */
-          <div className="flex flex-col h-full bg-white">
-            <div className="bg-[#114b26] text-white px-4 py-3.5 shrink-0 flex items-center justify-between gap-3">
+          <div className="flex flex-col h-full min-h-0 bg-white">
+            <div className="shrink-0 h-14 px-4 bg-[#f0f2f5] border-b border-slate-200/90 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
@@ -893,19 +904,19 @@ export default function PilotageSmsPanel({
                     setRightMode("chat");
                     setMobileShowRight(false);
                   }}
-                  className="h-8 w-8 rounded-full hover:bg-white/15 flex items-center justify-center transition-colors"
+                  className="h-8 w-8 rounded-full hover:bg-slate-200/80 text-slate-700 flex items-center justify-center transition-colors"
                 >
-                  <ArrowLeft className="h-5 w-5" />
+                  <ArrowLeft className="h-4 w-4" />
                 </button>
-                <span className="text-base font-bold">Nouvelle discussion</span>
+                <span className="text-sm sm:text-base font-bold text-slate-900">Nouvelle discussion</span>
               </div>
 
-              <div className="inline-flex rounded-full bg-white/15 p-0.5 text-xs">
+              <div className="inline-flex rounded-full bg-white border border-slate-200 p-0.5 text-xs shadow-2xs">
                 <button
                   type="button"
                   onClick={() => setNewTab("individual")}
                   className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold transition-colors ${
-                    newTab === "individual" ? "bg-white text-[#114b26]" : "text-white/90 hover:text-white"
+                    newTab === "individual" ? "bg-emerald-700 text-white" : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   <UserIcon className="h-3.5 w-3.5" />
@@ -915,7 +926,7 @@ export default function PilotageSmsPanel({
                   type="button"
                   onClick={() => setNewTab("group")}
                   className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold transition-colors ${
-                    newTab === "group" ? "bg-white text-[#114b26]" : "text-white/90 hover:text-white"
+                    newTab === "group" ? "bg-emerald-700 text-white" : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   <Users className="h-3.5 w-3.5" />
@@ -1081,14 +1092,14 @@ export default function PilotageSmsPanel({
             )}
           </div>
         ) : !selectedConversation ? (
-          /* ── ÉTAT D'ACCUEIL QUAND AUCUNE DISCUSSION N'EST SÉLECTIONNÉE ── */
-          <div className="flex-1 flex flex-col items-center justify-center text-center p-8 space-y-4">
-            <div className="h-16 w-16 rounded-full bg-emerald-100 text-[#114b26] flex items-center justify-center">
+          /* ── ÉTAT D'ACCUEIL QUAND AUCUNE DISCUSSION N'EST SÉLECTIONNÉE (STYLE AMODIATAIRE) ── */
+          <div className="flex-1 flex flex-col items-center justify-center text-center px-6 bg-[#f8fafc] space-y-4">
+            <div className="h-16 w-16 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 shadow-xs">
               <MessageSquare className="h-8 w-8" />
             </div>
-            <div className="space-y-1 max-w-md">
-              <h3 className="text-base font-bold text-slate-900">Messagerie instantanée SCODI</h3>
-              <p className="text-sm text-slate-500">
+            <div className="space-y-1.5 max-w-md">
+              <h3 className="text-lg font-bold text-slate-800">Messagerie Pilotage Territorial</h3>
+              <p className="text-sm text-slate-500 leading-relaxed">
                 Sélectionnez une discussion à gauche, démarrez un nouvel échange avec un agent de votre périmètre ou contactez directement l&apos;Équipe Support.
               </p>
             </div>
@@ -1100,7 +1111,7 @@ export default function PilotageSmsPanel({
                   setNewTab("individual");
                   setMobileShowRight(true);
                 }}
-                className="bg-green-700 hover:bg-green-800 text-white gap-2"
+                className="bg-emerald-700 hover:bg-emerald-800 text-white gap-2"
               >
                 <Plus className="h-4 w-4" />
                 <span>Nouvelle discussion</span>
@@ -1110,7 +1121,7 @@ export default function PilotageSmsPanel({
                   type="button"
                   variant="outline"
                   onClick={() => openChatWithContact(supportContact)}
-                  className="border-emerald-300 text-emerald-900 hover:bg-emerald-50 gap-2"
+                  className="border-emerald-300 text-emerald-900 hover:bg-emerald-50 gap-2 bg-white"
                 >
                   <Headphones className="h-4 w-4" />
                   <span>Écrire à l&apos;Équipe Support</span>
@@ -1119,28 +1130,29 @@ export default function PilotageSmsPanel({
             </div>
           </div>
         ) : (
-          /* ── FIL DE DISCUSSION ACTIF (STYLE CHAT CHASSEURS / GUIDES) ── */
+          /* ── FIL DE DISCUSSION ACTIF (STYLE WHATSAPP WEB IDENTIQUE AMODIATAIRE) ── */
           <>
-            <div className="bg-[#114b26] text-white px-4 py-3 shrink-0 flex items-center justify-between gap-3">
+            <div className="shrink-0 h-14 px-3 sm:px-4 bg-[#f0f2f5] border-b border-slate-200/90 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => setMobileShowRight(false)}
-                  className="lg:hidden h-8 w-8 rounded-full hover:bg-white/15 flex items-center justify-center"
+                  className="md:hidden inline-flex h-8 w-8 items-center justify-center rounded-full hover:bg-slate-200/70 text-slate-700 shrink-0"
+                  aria-label="Retour à la liste"
                 >
-                  <ArrowLeft className="h-5 w-5" />
+                  <ArrowLeft className="h-4 w-4" />
                 </button>
                 {selectedConversation.isSupport ? (
-                  <div className="h-9 w-9 rounded-full bg-white/15 text-white flex items-center justify-center shrink-0">
+                  <div className="h-10 w-10 rounded-full bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
                     <Headphones className="h-5 w-5" />
                   </div>
                 ) : (
-                  <ContactAvatar size="sm" variant="header" isGroup={selectedConversation.isGroup} />
+                  <ContactAvatar size="sm" isGroup={selectedConversation.isGroup} />
                 )}
                 <div className="min-w-0">
-                  <div className="text-sm font-bold truncate">{selectedConversation.contactName}</div>
+                  <div className="text-sm font-bold text-slate-900 truncate">{selectedConversation.contactName}</div>
                   {selectedConversation.contactSubtitle && (
-                    <div className="text-[11px] text-emerald-100/90 truncate">
+                    <div className="text-xs text-slate-500 truncate">
                       {selectedConversation.contactSubtitle}
                     </div>
                   )}
@@ -1153,19 +1165,21 @@ export default function PilotageSmsPanel({
                   disabled={deletingConv}
                   onClick={() => handleDeleteConversation(selectedConversation)}
                   title="Supprimer la discussion"
-                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-red-100 hover:bg-red-600/80 hover:text-white transition-colors shrink-0 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white hover:bg-red-50 border border-slate-200 hover:border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-600 transition-colors shrink-0 shadow-2xs disabled:opacity-50"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">{deletingConv ? "Suppression…" : "Supprimer"}</span>
                 </button>
               )}
             </div>
 
-            {/* Bulles de messages */}
-            <div className="flex-1 overflow-y-auto px-4 py-4 space-y-2.5 bg-slate-50">
+            {/* Flux de messages scrollable interne sur fond WhatsApp Web */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-6 lg:px-10 py-4 space-y-2">
               {selectedConversation.messages.length === 0 ? (
-                <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                  Commencez votre échange avec {selectedConversation.contactName} ci-dessous.
+                <div className="flex justify-center py-10">
+                  <div className="rounded-xl bg-white/90 border border-slate-200/80 px-4 py-3 text-xs text-slate-600 shadow-2xs max-w-md text-center">
+                    Commencez votre échange avec {selectedConversation.contactName} ci-dessous.
+                  </div>
                 </div>
               ) : (
                 selectedConversation.messages.map((m) => {
@@ -1193,33 +1207,33 @@ export default function PilotageSmsPanel({
                     !(hasAttachment && /^\[?pi[èe]ce jointe\]?$/i.test(m.content.trim()));
 
                   return m.isSent ? (
-                    <div key={m.uniqueKey} className="flex flex-col items-end max-w-[82%] ml-auto">
-                      <div className="bg-green-600 text-white rounded-2xl rounded-tr-sm px-3.5 py-2 text-sm shadow-xs flex flex-col gap-1">
-                        {showText && <span className="whitespace-pre-wrap break-words">{m.content}</span>}
+                    <div key={m.uniqueKey} className="flex justify-end">
+                      <div className="max-w-[85%] sm:max-w-[70%] lg:max-w-[60%] bg-[#d9fdd3] border border-emerald-200/80 text-slate-900 rounded-2xl rounded-tr-sm px-3.5 py-2 text-sm shadow-2xs flex flex-col gap-1">
+                        {showText && <span className="whitespace-pre-wrap break-words leading-relaxed">{m.content}</span>}
                         {hasAttachment && attachmentUrl && (
                           <ChatAttachmentBlock
                             url={attachmentUrl}
                             name={attachmentName}
                             mime={attachmentMime}
                             size={m.rawMsgObj?.attachmentSize}
-                            variant="sent"
+                            variant="received"
                             onOpen={openAttachment}
                           />
                         )}
-                        <div className="flex items-center justify-end gap-1 text-[10px] text-green-100/90 mt-0.5">
+                        <div className="flex items-center justify-end gap-1 text-[10px] text-slate-500 mt-0.5">
                           <span>{formatBubbleTime(m.time)}</span>
                           {m.isRead ? (
-                            <CheckCheck className="h-3.5 w-3.5 text-sky-200" />
+                            <CheckCheck className="h-3.5 w-3.5 text-sky-600" />
                           ) : (
-                            <Check className="h-3.5 w-3.5 text-green-200" />
+                            <Check className="h-3.5 w-3.5 text-slate-400" />
                           )}
                         </div>
                       </div>
                     </div>
                   ) : (
-                    <div key={m.uniqueKey} className="flex flex-col items-start max-w-[82%] mr-auto">
-                      <div className="bg-white border border-slate-200 text-slate-800 rounded-2xl rounded-tl-sm px-3.5 py-2 text-sm shadow-xs flex flex-col gap-1">
-                        {showText && <span className="whitespace-pre-wrap break-words">{m.content}</span>}
+                    <div key={m.uniqueKey} className="flex justify-start">
+                      <div className="max-w-[85%] sm:max-w-[70%] lg:max-w-[60%] bg-white border border-slate-200/70 text-slate-900 rounded-2xl rounded-tl-sm px-3.5 py-2 text-sm shadow-2xs flex flex-col gap-1">
+                        {showText && <span className="whitespace-pre-wrap break-words leading-relaxed">{m.content}</span>}
                         {hasAttachment && attachmentUrl && (
                           <ChatAttachmentBlock
                             url={attachmentUrl}
@@ -1241,10 +1255,10 @@ export default function PilotageSmsPanel({
               <div ref={chatEndRef} />
             </div>
 
-            {/* Barre de saisie en bas */}
-            <div className="border-t border-slate-200 bg-white px-3 py-2.5 shrink-0 space-y-2">
+            {/* Barre de saisie en bas (style WhatsApp Web Amodiataire) */}
+            <div className="border-t border-slate-200/90 bg-[#f0f2f5] px-3 sm:px-4 py-2.5 shrink-0 space-y-2">
               {draftAttachment && (
-                <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs text-emerald-900">
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-white border border-emerald-200 px-3 py-1.5 text-xs text-emerald-900 shadow-2xs">
                   <span className="truncate font-medium">📎 {draftAttachment.name}</span>
                   <button
                     type="button"
@@ -1252,7 +1266,7 @@ export default function PilotageSmsPanel({
                       setDraftAttachment(null);
                       if (fileInputRef.current) fileInputRef.current.value = "";
                     }}
-                    className="text-emerald-700 hover:text-red-600"
+                    className="text-slate-500 hover:text-red-600"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -1270,7 +1284,7 @@ export default function PilotageSmsPanel({
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   title="Joindre un fichier (max 5 Mo)"
-                  className="h-10 w-10 rounded-full border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center justify-center shrink-0 transition-colors"
+                  className="h-10 w-10 rounded-full bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center justify-center shrink-0 transition-colors shadow-2xs"
                 >
                   <Paperclip className="h-4 w-4" />
                 </button>
@@ -1284,13 +1298,13 @@ export default function PilotageSmsPanel({
                     }
                   }}
                   placeholder={`Écrire un message à ${selectedConversation.contactName}…`}
-                  className="flex-1 h-10 rounded-full bg-slate-100 px-4 text-sm text-slate-800 placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-emerald-500"
+                  className="flex-1 h-10 rounded-xl bg-white border border-slate-200 px-4 text-sm text-slate-800 placeholder:text-slate-400 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
                 />
                 <button
                   type="button"
                   disabled={sending || (!draftText.trim() && !draftAttachment)}
                   onClick={() => void handleSendInChat()}
-                  className="h-10 w-10 rounded-full bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white flex items-center justify-center shrink-0 shadow-xs transition-colors"
+                  className="h-10 w-10 rounded-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white flex items-center justify-center shrink-0 shadow-xs transition-colors"
                 >
                   {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                 </button>
@@ -1298,7 +1312,7 @@ export default function PilotageSmsPanel({
             </div>
           </>
         )}
-      </main>
+      </section>
 
       <MessageAttachmentViewer payload={preview} onClose={() => setPreview(null)} />
     </div>

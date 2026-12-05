@@ -935,3 +935,20 @@ html, body {
   pointer-events: auto;
 }
 
+/* Mode intégré dans un onglet (ex: Pilotage Territorial) sans superposition sur l'en-tête */
+.pilotage-map-embed .map-page-container {
+  position: relative !important;
+  inset: auto !important;
+  margin-left: 0 !important;
+  margin-top: 0 !important;
+  padding-top: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.pilotage-map-embed .map-controls-container {
+  position: absolute !important;
+  top: 8px !important;
+  z-index: 400 !important;
+}
+

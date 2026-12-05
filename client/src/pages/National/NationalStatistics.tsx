@@ -5600,14 +5600,15 @@ export default function NationalStatistics({
                                   outerRadius={105}
                                   fill="#8884d8"
                                   dataKey="value"
-                                  label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
+                                  label={({ name, value, percent }) =>
+                                    value > 0 ? `${name}: ${(percent * 100).toFixed(0)}%` : ''
+                                  }
                                 >
                                   {expirationData.map((entry, index) => (
                                     <Cell key={`cell-${index}`} fill={entry.color} />
                                   ))}
                                 </Pie>
                                 <Tooltip />
-                                <Legend />
                               </PieChart>
                             </ResponsiveContainer>
                           </CardContent>

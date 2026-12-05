@@ -142,7 +142,8 @@ router.get('/', isAuthenticated, isAdmin, async (req, res) => {
     const dataQuery = await db.execute(sql`
       SELECT 
         id, nom, region, departement, commune, arrondissement, 
-        latitude::text as latitude, longitude::text as longitude,
+        COALESCE(latitude, CASE WHEN geom IS NOT NULL THEN ST_Y(geom) ELSE NULL END)::text as latitude,
+        COALESCE(longitude, CASE WHEN geom IS NOT NULL THEN ST_X(geom) ELSE NULL END)::text as longitude,
         created_at
       FROM localites
       ${whereClause}
