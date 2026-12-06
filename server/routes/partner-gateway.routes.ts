@@ -875,7 +875,9 @@ router.get('/billing/status', async (req: Request, res: Response) => {
 
     const plansWithCheckout = plans.map((plan) => ({
       ...plan,
-      checkoutOptions: methods.map((m) => getPaymentProviderAdapter(m.provider).buildCheckout(m, plan.code)),
+      checkoutOptions: methods.map((m) =>
+        getPaymentProviderAdapter(m.provider).buildCheckout(m, plan.code, plan.amountXof)
+      ),
     }));
 
     const paymentMethodsSummary = methods.map((m) =>

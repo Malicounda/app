@@ -113,6 +113,21 @@ function formatDateTime(v?: string | null): string {
   return d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
 }
 
+function buildAutoWavePlanUrl(baseUrl: string, amountXof: number): string | null {
+  const trimmed = (baseUrl || "").trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const u = new URL(trimmed);
+    const isWave = u.hostname.toLowerCase() === "wave.com" || u.hostname.toLowerCase().endsWith(".wave.com");
+    if ((isWave || u.searchParams.has("amount")) && amountXof > 0) {
+      u.searchParams.set("amount", String(Math.round(amountXof)));
+    }
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
 interface MethodDraft {
   displayName: string;
   isEnabled: boolean;
@@ -807,31 +822,70 @@ export default function PartnerApiBillingSection(props: {
 
                 {/* Liens programmés par formule (optionnel) */}
                 {plans.length > 0 && (
-                  <div className="rounded-lg border bg-slate-50/60 p-3 space-y-2">
-                    <div className="text-xs font-medium text-slate-700">
-                      Liens programmés spécifiques par formule (optionnel)
+                  <div className="rounded-lg border bg-slate-50/60 p-3 space-y-2.5">
+                    <div>
+                      <div className="text-xs font-medium text-slate-700">
+                        {isPispi
+                          ? "Liens spécifiques par formule (optionnel — URL https://...)"
+                          : "Liens Wave par formule (générés automatiquement avec ?amount=...)"}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground mt-0.5">
+                        {isPispi
+                          ? "Laissez vide pour utiliser le lien générique ou l'Alias PI-SPI. Les montants FCFA se modifient dans « Tarifs des abonnements » ci-dessous."
+                          : "Laissez vide : le montant FCFA de chaque formule est injecté automatiquement dans votre lien Wave (?amount=...). Modifiez les prix dans « Tarifs des abonnements » ci-dessous."}
+                      </p>
                     </div>
-                    <div className="space-y-2">
-                      {plans.map((plan) => (
-                        <div key={plan.code} className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 items-center">
-                          <div className="text-[11px] text-muted-foreground">
-                            <span className="font-medium text-foreground">{plan.name}</span> ({formatXof(plan.amountXof)})
+                    <div className="space-y-2.5">
+                      {plans.map((plan) => {
+                        const overrideUrl = (draft.planPaymentUrls[plan.code] || "").trim();
+                        const autoWaveUrl = !isPispi ? buildAutoWavePlanUrl(draft.defaultPaymentUrl, plan.amountXof) : null;
+                        const effectivePreview = overrideUrl || autoWaveUrl;
+                        return (
+                          <div key={plan.code} className="space-y-1">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 items-center">
+                              <div className="text-[11px] text-muted-foreground">
+                                <span className="font-medium text-foreground">{plan.name}</span> ({formatXof(plan.amountXof)})
+                              </div>
+                              <div className="sm:col-span-2 flex gap-1.5">
+                                <Input
+                                  className="h-8 text-xs bg-white"
+                                  value={draft.planPaymentUrls[plan.code] || ""}
+                                  onChange={(e) =>
+                                    updateDraft({
+                                      planPaymentUrls: {
+                                        ...draft.planPaymentUrls,
+                                        [plan.code]: e.target.value,
+                                      },
+                                    })
+                                  }
+                                  placeholder={
+                                    !isPispi && autoWaveUrl
+                                      ? `Auto (?amount=${plan.amountXof}) — ou coller https://...`
+                                      : "Vide = lien générique (coller uniquement une URL https://...)"
+                                  }
+                                />
+                                {effectivePreview && /^https?:\/\//i.test(effectivePreview) && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-8 shrink-0 bg-white"
+                                    onClick={() => window.open(effectivePreview, "_blank", "noopener,noreferrer")}
+                                    title={`Tester : ${effectivePreview}`}
+                                  >
+                                    <ExternalLink className="h-3.5 w-3.5" />
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                            {!overrideUrl && autoWaveUrl && (
+                              <div className="text-[10px] text-emerald-700 font-mono truncate pl-0.5" title={autoWaveUrl}>
+                                Lien auto actif : {autoWaveUrl}
+                              </div>
+                            )}
                           </div>
-                          <Input
-                            className="sm:col-span-2 h-8 text-xs bg-white"
-                            value={draft.planPaymentUrls[plan.code] || ""}
-                            onChange={(e) =>
-                              updateDraft({
-                                planPaymentUrls: {
-                                  ...draft.planPaymentUrls,
-                                  [plan.code]: e.target.value,
-                                },
-                              })
-                            }
-                            placeholder="Vide = utilise le lien générique"
-                          />
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}

@@ -58,7 +58,7 @@ export interface PartnerCheckoutOption {
  */
 export interface PaymentProviderAdapter {
   readonly provider: PaymentProviderCode;
-  buildCheckout(method: PaymentMethodRecord, planCode?: string): PartnerCheckoutOption;
+  buildCheckout(method: PaymentMethodRecord, planCode?: string, planAmountXof?: number): PartnerCheckoutOption;
 }
 
 function extractRows(res: unknown): Record<string, any>[] {
@@ -168,19 +168,48 @@ export function evaluateKeyBillingAccess(
 }
 
 /**
+ * Injecte ou met à jour le paramètre ?amount=<montant> sur un lien marchand Wave
+ * (ex: https://pay.wave.com/m/M_sn_xxx/c/sn/ -> https://pay.wave.com/m/M_sn_xxx/c/sn/?amount=25000).
+ */
+export function applyWaveAmountToUrl(rawUrl: string, amountXof?: number): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed || amountXof === undefined || !Number.isFinite(amountXof) || amountXof <= 0) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const isWaveHost = parsed.hostname.toLowerCase() === 'wave.com' || parsed.hostname.toLowerCase().endsWith('.wave.com');
+    if (isWaveHost || parsed.searchParams.has('amount')) {
+      parsed.searchParams.set('amount', String(Math.round(amountXof)));
+      return parsed.toString();
+    }
+    return trimmed;
+  } catch {
+    return trimmed;
+  }
+}
+
+/**
  * Résout le lien de paiement effectif pour une formule donnée :
- * priorité au lien programmé spécifique à la formule, puis repli sur le lien marchand générique.
+ * 1) priorité au lien programmé spécifique à la formule s'il est renseigné ;
+ * 2) sinon repli sur le lien marchand générique, avec injection automatique
+ *    de ?amount=<tarif_formule> pour Wave (pay.wave.com).
  */
 export function resolveCheckoutForPlan(
   method: PaymentMethodRecord,
-  planCode?: string
+  planCode?: string,
+  planAmountXof?: number
 ): PartnerCheckoutOption {
   const specificUrl =
     planCode && method.planPaymentUrls && typeof method.planPaymentUrls[planCode] === 'string'
       ? method.planPaymentUrls[planCode].trim()
       : '';
   const fallbackUrl = (method.defaultPaymentUrl || '').trim();
-  const effectiveUrl = specificUrl || fallbackUrl || null;
+  const computedFallback =
+    fallbackUrl && method.provider === 'wave' && planAmountXof !== undefined
+      ? applyWaveAmountToUrl(fallbackUrl, planAmountXof)
+      : fallbackUrl;
+  const effectiveUrl = specificUrl || computedFallback || null;
   const alias = (method.paymentAlias || '').trim() || null;
   const versionTag = method.qrUpdatedAt ? `?v=${encodeURIComponent(String(new Date(method.qrUpdatedAt).getTime()))}` : '';
 
@@ -199,8 +228,8 @@ export function resolveCheckoutForPlan(
 
 class ManualLinkOrAliasProviderAdapter implements PaymentProviderAdapter {
   constructor(public readonly provider: PaymentProviderCode) {}
-  buildCheckout(method: PaymentMethodRecord, planCode?: string): PartnerCheckoutOption {
-    return resolveCheckoutForPlan(method, planCode);
+  buildCheckout(method: PaymentMethodRecord, planCode?: string, planAmountXof?: number): PartnerCheckoutOption {
+    return resolveCheckoutForPlan(method, planCode, planAmountXof);
   }
 }
 

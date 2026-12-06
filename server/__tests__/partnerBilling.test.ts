@@ -9,6 +9,7 @@ await jest.unstable_mockModule('../db.js', () => ({
 }));
 
 const {
+  applyWaveAmountToUrl,
   computeExtendedExpiry,
   evaluateKeyBillingAccess,
   getPaymentProviderAdapter,
@@ -148,8 +149,15 @@ describe('Partner API Billing — core logic (Wave & PI-SPI)', () => {
       expect(checkout3m.hasQrImage).toBe(true);
       expect(checkout3m.qrImageUrl).toContain('/api/partner/v1/billing/qr/wave?v=');
 
-      const checkoutAnnual = adapter.buildCheckout(waveMethod, 'annual_12m');
-      expect(checkoutAnnual.paymentUrl).toBe('https://pay.wave.com/m/SCODI_GENERIC');
+      const checkoutAnnual = adapter.buildCheckout(waveMethod, 'annual_12m', 85000);
+      expect(checkoutAnnual.paymentUrl).toBe('https://pay.wave.com/m/SCODI_GENERIC?amount=85000');
+
+      expect(
+        applyWaveAmountToUrl('https://pay.wave.com/m/M_sn_cnvACVk69Fme/c/sn/?amount=500', 25000)
+      ).toBe('https://pay.wave.com/m/M_sn_cnvACVk69Fme/c/sn/?amount=25000');
+      expect(
+        applyWaveAmountToUrl('https://pay.wave.com/m/M_sn_cnvACVk69Fme/c/sn/', 85000)
+      ).toBe('https://pay.wave.com/m/M_sn_cnvACVk69Fme/c/sn/?amount=85000');
     });
 
     it('expose correctement l Alias PI-SPI et le QR code même sans lien HTTP', () => {
