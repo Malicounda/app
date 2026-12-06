@@ -565,11 +565,23 @@ router.get('/admin/overview', isAuthenticated, async (req, res) => {
       agentsCountQuery = db.select({ count: count() }).from(users).where(or(eq(users.role, 'agent'), eq(users.role, 'sub-agent')));
     }
 
+    const amodiatairesCountQuery = db
+      .execute(sql`SELECT COUNT(*)::int AS count FROM amodiataires`)
+      .then((r: any) => {
+        const rows = Array.isArray(r) ? r : (r?.rows || []);
+        return Number(rows[0]?.count || 0);
+      })
+      .catch(async () => {
+        const fallback = await db.select({ count: count() }).from(users).where(eq(users.role, 'amodiataire'));
+        return Number(fallback[0]?.count || 0);
+      });
+
     // Comptes globaux
     const [
       agentsCountRes,
       guidesCountRes,
       huntersCountRes,
+      amodiatairesCount,
       alertsCount,
       permitsByCategory,
       huntersByCategory,
@@ -578,6 +590,7 @@ router.get('/admin/overview', isAuthenticated, async (req, res) => {
       agentsCountQuery,
       db.select({ count: count() }).from(users).where(eq(users.role, 'hunting-guide')),
       db.select({ count: count() }).from(hunters),
+      amodiatairesCountQuery,
       db.select({ count: count() }).from(alerts),
       // Permis par catégorie avec cumul montant
       db
@@ -616,12 +629,30 @@ router.get('/admin/overview', isAuthenticated, async (req, res) => {
         .limit(10),
     ]);
 
+    let coutumiersCount = 0;
+    let residentsCount = 0;
+    let touristesCount = 0;
+    for (const h of huntersByCategory || []) {
+      const cat = String((h as any)?.category || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+      const cnt = Number((h as any)?.count || 0);
+      if (cat.includes('coutum')) coutumiersCount += cnt;
+      else if (cat.includes('tourist')) touristesCount += cnt;
+      else if (cat.includes('resid')) residentsCount += cnt;
+    }
+
     const response = {
       domain: domainHeader || null,
       counts: {
         agents: agentsCountRes[0]?.count || 0,
         guides: guidesCountRes[0]?.count || 0,
         hunters: huntersCountRes[0]?.count || 0,
+        coutumiers: coutumiersCount,
+        residents: residentsCount,
+        touristes: touristesCount,
+        amodiataires: amodiatairesCount,
         alerts: alertsCount[0]?.count || 0,
       },
       permitsByCategory: (permitsByCategory || []).map((p: any) => ({

@@ -498,10 +498,13 @@ const AdminDashboard = () => {
 <body>
   <h1>SYSCoDi - Rapport Tableau de bord Chasse</h1>
   <p>Périmètre : ${regionLabel} · Généré le ${new Date().toLocaleString("fr-FR")}</p>
-  <div class="kpis">
-    <div class="kpi"><div class="lbl">Agents du domaine</div><div class="val">${adminOverview?.counts?.agents ?? 0}</div></div>
-    <div class="kpi"><div class="lbl">Guides de chasse</div><div class="val">${adminOverview?.counts?.guides ?? 0}</div></div>
-    <div class="kpi"><div class="lbl">Chasseurs</div><div class="val" style="color:#15803d;">${adminOverview?.counts?.hunters ?? 0}</div></div>
+  <div class="kpis" style="grid-template-columns: repeat(8, 1fr);">
+    <div class="kpi"><div class="lbl">Agents</div><div class="val">${adminOverview?.counts?.agents ?? 0}</div></div>
+    <div class="kpi"><div class="lbl">Coutumiers</div><div class="val" style="color:#15803d;">${adminOverview?.counts?.coutumiers ?? 0}</div></div>
+    <div class="kpi"><div class="lbl">Résidents</div><div class="val" style="color:#15803d;">${adminOverview?.counts?.residents ?? 0}</div></div>
+    <div class="kpi"><div class="lbl">Touristes</div><div class="val" style="color:#15803d;">${adminOverview?.counts?.touristes ?? 0}</div></div>
+    <div class="kpi"><div class="lbl">Amodiataires</div><div class="val" style="color:#15803d;">${adminOverview?.counts?.amodiataires ?? 0}</div></div>
+    <div class="kpi"><div class="lbl">Guides</div><div class="val" style="color:#15803d;">${adminOverview?.counts?.guides ?? 0}</div></div>
     <div class="kpi"><div class="lbl">Contrevenants</div><div class="val" style="color:#b45309;">${contrevenantsCount}</div></div>
     <div class="kpi"><div class="lbl">Alertes</div><div class="val" style="color:#b91c1c;">${adminOverview?.counts?.alerts ?? 0}</div></div>
   </div>
@@ -583,9 +586,9 @@ const AdminDashboard = () => {
     <div ref={rootRef} className="flex flex-col w-full p-3 sm:p-5 space-y-4 sm:space-y-5">
       {campaignBannerNode}
 
-      {/* Bandeau KPI unifié 5 colonnes (épuré sans sous-textes superflus) */}
+      {/* Bandeau KPI unifié : Agents | Bloc fusionné (Coutumiers, Résidents, Touristes, Amodiataires, Guides) | Contrevenants | Alertes */}
       <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs overflow-hidden">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr_2.6fr_1fr_1fr] divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80">
           <div className="flex flex-col items-center justify-center py-4 sm:py-5 px-3 text-center">
             <span className="text-xs sm:text-sm font-semibold text-slate-700">
               Agents du domaine :
@@ -595,22 +598,28 @@ const AdminDashboard = () => {
             </span>
           </div>
 
-          <div className="flex flex-col items-center justify-center py-4 sm:py-5 px-3 text-center">
-            <span className="text-xs sm:text-sm font-semibold text-slate-700">
-              Guides de chasse :
-            </span>
-            <span className="mt-1.5 text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">
-              {loadingOverview ? "..." : adminOverview?.counts?.guides ?? 0}
-            </span>
-          </div>
-
-          <div className="flex flex-col items-center justify-center py-4 sm:py-5 px-3 text-center bg-emerald-50/75 border-y-2 lg:border-y-2 border-emerald-700">
-            <span className="text-xs sm:text-sm font-semibold text-slate-800">
-              Chasseurs :
-            </span>
-            <span className="mt-1.5 text-2xl sm:text-3xl font-extrabold text-emerald-700 tabular-nums">
-              {loadingOverview ? "..." : adminOverview?.counts?.hunters ?? 0}
-            </span>
+          <div className="bg-emerald-50/75 border-y-2 border-emerald-700 px-3 sm:px-4 py-3.5 sm:py-4 flex items-center">
+            <div className="w-full grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-1 divide-y sm:divide-y-0 sm:divide-x divide-emerald-200/80">
+              {[
+                { label: "Coutumiers", value: adminOverview?.counts?.coutumiers ?? 0 },
+                { label: "Résidents", value: adminOverview?.counts?.residents ?? 0 },
+                { label: "Touristes", value: adminOverview?.counts?.touristes ?? 0 },
+                { label: "Amodiataires", value: adminOverview?.counts?.amodiataires ?? 0 },
+                { label: "Guides", value: adminOverview?.counts?.guides ?? 0 },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className="flex flex-col items-center justify-center pt-1.5 sm:pt-0 px-1.5 text-center"
+                >
+                  <span className="text-[11px] sm:text-xs font-semibold text-slate-800 whitespace-nowrap">
+                    {item.label} :
+                  </span>
+                  <span className="mt-1 text-xl sm:text-2xl font-extrabold text-emerald-700 tabular-nums">
+                    {loadingOverview ? "..." : item.value}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
 
           <div className="flex flex-col items-center justify-center py-4 sm:py-5 px-3 text-center">
@@ -622,7 +631,7 @@ const AdminDashboard = () => {
             </span>
           </div>
 
-          <div className="col-span-2 sm:col-span-1 flex flex-col items-center justify-center py-4 sm:py-5 px-3 text-center">
+          <div className="flex flex-col items-center justify-center py-4 sm:py-5 px-3 text-center">
             <span className="text-xs sm:text-sm font-semibold text-slate-700">
               Alertes :
             </span>
