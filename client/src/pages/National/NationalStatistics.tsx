@@ -4772,7 +4772,7 @@ export default function NationalStatistics({
               </Card>
             </TabsContent>
             <TabsContent value="categories" className="space-y-4">
-              {isSubZoneMode ? (
+              {Boolean(territorialScope) ? (
                   <div className="space-y-4">
                     {(() => {
                       const fluxRows = territorialScope?.monthlyFlux || [];
@@ -4788,9 +4788,17 @@ export default function NationalStatistics({
                         (best, r) => (r.permitsTotal > (best?.permitsTotal ?? 0) ? r : best),
                         null
                       );
-                      const pieEntries = subZoneStatsRows
-                        .filter((z) => z.activePermits > 0)
-                        .map((z) => ({ key: z.zone, name: z.zone, value: z.activePermits }));
+                      const pieEntries = isSubZoneMode
+                        ? subZoneStatsRows
+                            .filter((z) => z.activePermits > 0)
+                            .map((z) => ({ key: z.zone, name: z.zone, value: z.activePermits }))
+                        : (permitsPivotTable.rows.length > 0
+                            ? permitsPivotTable.rows
+                                .filter((r) => r.total > 0)
+                                .map((r) => ({ key: r.regionKey, name: r.regionLabel, value: r.total }))
+                            : (territorialScope?.subZoneBreakdown ?? [])
+                                .filter((z) => z.activePermits > 0)
+                                .map((z) => ({ key: z.zone, name: z.zone, value: z.activePermits })));
                       const pieTotal = pieEntries.reduce((s, e) => s + e.value, 0) || 1;
 
                       return (
@@ -4798,7 +4806,9 @@ export default function NationalStatistics({
                           <CardHeader className="pb-3">
                             <CardTitle>Flux mensuel des Chasseurs enregistrés &amp; Permis délivrés</CardTitle>
                             <p className="text-xs text-muted-foreground mt-0.5">
-                              Suivi mensuel par catégorie de chasseur et comparaison avec les permis délivrés par {geoUnitLower}
+                              {isSubZoneMode
+                                ? `Suivi mensuel par catégorie de chasseur et comparaison avec les permis délivrés par ${geoUnitLower}`
+                                : `Vue nationale — suivi mensuel par catégorie de chasseur et comparaison avec les permis délivrés par ${geoUnitLower}`}
                             </p>
                           </CardHeader>
                           <CardContent className="space-y-5">
