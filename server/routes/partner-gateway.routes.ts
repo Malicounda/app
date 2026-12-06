@@ -984,6 +984,36 @@ router.post('/billing/proofs', async (req: Request, res: Response) => {
       return res.status(400).json({ code: 'PROVIDER_DISABLED', message: 'Ce moyen de paiement est momentanément désactivé.' });
     }
 
+    // Empêcher l'envoi d'une deuxième demande tant qu'une preuve est déjà en attente de validation sur cette clé
+    const existingPendingRows = extractRows(await db.execute(sql`
+      SELECT id FROM api_partner_payments
+      WHERE key_id = ${ctx.keyId} AND status = 'pending_review'
+      LIMIT 1
+    `));
+    if (existingPendingRows.length > 0) {
+      return res.status(409).json({
+        code: 'PENDING_PAYMENT_EXISTS',
+        message: 'Une preuve de paiement est déjà en attente de validation pour cette clé.',
+      });
+    }
+
+    // Vérification explicite anti-réutilisation de référence Wave / PI-SPI (avant même la contrainte UNIQUE SQL)
+    if (transactionRef) {
+      const dupRows = extractRows(await db.execute(sql`
+        SELECT id FROM api_partner_payments
+        WHERE provider = ${provider}
+          AND LOWER(BTRIM(transaction_ref)) = LOWER(BTRIM(${transactionRef}))
+          AND status IN ('pending_review', 'approved')
+        LIMIT 1
+      `));
+      if (dupRows.length > 0) {
+        return res.status(409).json({
+          code: 'DUPLICATE_TRANSACTION_REF',
+          message: 'Cette référence de transaction a déjà été utilisée.',
+        });
+      }
+    }
+
     const inserted = extractRows(await db.execute(sql`
       INSERT INTO api_partner_payments (
         key_id, app_id, plan_code, plan_name, duration_months,
@@ -1030,10 +1060,10 @@ router.post('/billing/proofs', async (req: Request, res: Response) => {
       },
     });
   } catch (error: any) {
-    if (error?.code === '23505') {
+    if (error?.code === '23505' || error?.cause?.code === '23505') {
       return res.status(409).json({
         code: 'DUPLICATE_TRANSACTION_REF',
-        message: 'Cette référence de transaction a déjà été soumise ou validée.',
+        message: 'Cette référence de transaction a déjà été utilisée.',
       });
     }
     console.error('[Partner Billing] submit proof error:', error);

@@ -1413,8 +1413,8 @@ router.post('/billing/payments/manual', async (req: Request, res: Response) => {
       ...result,
     });
   } catch (error: any) {
-    if (error?.code === '23505') {
-      return res.status(409).json({ message: 'Cette référence de transaction existe déjà.' });
+    if (error?.code === '23505' || error?.cause?.code === '23505') {
+      return res.status(409).json({ message: 'Cette référence de transaction a déjà été utilisée.' });
     }
     console.error('[Partner API Billing] manual payment error:', error);
     res.status(500).json({ message: "Erreur lors de l'enregistrement du paiement manuel" });
