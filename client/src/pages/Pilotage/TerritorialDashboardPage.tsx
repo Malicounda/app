@@ -255,12 +255,24 @@ export default function TerritorialDashboardPage() {
   }, [liveUnreadSmsCount, smsInboxPreview]);
 
   // Sélectionner automatiquement le premier onglet de domaine disponible
+  // sans écraser les onglets dédiés (Alertes, SMS, Carte dynamique)
   useEffect(() => {
-    if (activeTab === "inbox-alerts" || activeTab === "sms") return;
+    if (activeTab === "inbox-alerts" || activeTab === "sms" || activeTab === "map") return;
     if (availableTabs.length > 0 && !availableTabs.some((t) => t.key === activeTab)) {
       setActiveTab(availableTabs[0].key);
     }
   }, [availableTabs, activeTab]);
+
+  // Recalculer la taille Leaflet dès l'ouverture de l'onglet Carte dynamique
+  useEffect(() => {
+    if (activeTab !== "map") return;
+    const t1 = window.setTimeout(() => window.dispatchEvent(new Event("resize")), 120);
+    const t2 = window.setTimeout(() => window.dispatchEvent(new Event("resize")), 450);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [activeTab]);
 
   const reachableOperationalDomains = useMemo(() => {
     const raw = scope?.operationalDomains ?? [];
@@ -776,7 +788,8 @@ export default function TerritorialDashboardPage() {
 
             <button
               type="button"
-              onClick={() => setActiveTab((prev) => (prev === "inbox-alerts" ? (availableTabs[0]?.key ?? "chasse") : "inbox-alerts"))}
+              onClick={() => setActiveTab("inbox-alerts")}
+              aria-current={activeTab === "inbox-alerts" ? "page" : undefined}
               className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-semibold whitespace-nowrap transition-all ${
                 activeTab === "inbox-alerts"
                   ? "bg-amber-500 hover:bg-amber-600 text-white shadow-sm ring-1 ring-amber-200"
@@ -796,8 +809,9 @@ export default function TerritorialDashboardPage() {
               type="button"
               onClick={() => {
                 setSmsReplyTarget(null);
-                setActiveTab((prev) => (prev === "sms" ? (availableTabs[0]?.key ?? "chasse") : "sms"));
+                setActiveTab("sms");
               }}
+              aria-current={activeTab === "sms" ? "page" : undefined}
               className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-semibold whitespace-nowrap transition-all ${
                 activeTab === "sms"
                   ? "bg-white text-[#005a1e] shadow-sm ring-1 ring-amber-300/80"
@@ -815,7 +829,7 @@ export default function TerritorialDashboardPage() {
 
             <button
               type="button"
-              onClick={() => setActiveTab((prev) => (prev === "map" ? (availableTabs[0]?.key ?? "chasse") : "map"))}
+              onClick={() => setActiveTab("map")}
               aria-current={activeTab === "map" ? "page" : undefined}
               className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-semibold whitespace-nowrap transition-all ${
                 activeTab === "map"
@@ -930,7 +944,13 @@ export default function TerritorialDashboardPage() {
           />
         </div>
       ) : activeTab === "map" ? (
-        <div className="pilotage-map-embed w-full flex-1 min-h-[480px] relative overflow-hidden bg-white">
+        <div
+          className={`pilotage-map-embed w-full relative overflow-hidden bg-white ${
+            !isSuperAdmin
+              ? "flex-1 min-h-0 h-full"
+              : "h-[calc(100vh-180px)] min-h-[540px] rounded-xl border border-emerald-200"
+          }`}
+        >
           <Suspense
             fallback={
               <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-emerald-800">

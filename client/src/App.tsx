@@ -370,6 +370,29 @@ function Router() {
     );
   }
 
+  // Empêcher tout flash 404 sur les routes protégées ou anciennes URLs opaques (/c/<uuid>)
+  // lors d'une déconnexion ou d'une réouverture du navigateur après expiration de session.
+  if (!isAuthenticated) {
+    return <Redirect to={getLoginRoute()} replace />;
+  }
+
+  if (
+    normalizedLocation === OPAQUE_BLOCKED_INTERNAL_PATH ||
+    normalizedLocation.startsWith('/c/')
+  ) {
+    const safeHome = isUserSuperAdmin(user)
+      ? '/superadmin/agents'
+      : getHomePage(
+          user.role,
+          user.type,
+          (user as any)?.isSuperAdmin,
+          (user as any)?.isDefaultRole,
+          (user as any)?.isSupervisorRole,
+          user
+        );
+    return <Redirect to={safeHome} replace />;
+  }
+
   // Routes Reboisement rendues dans un layout dédié (sans MainLayout CHASSE)
   if (normalizedLocation.startsWith('/reboisement')) {
     return (

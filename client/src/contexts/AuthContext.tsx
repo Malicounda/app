@@ -360,7 +360,7 @@ export function AuthProvider({
         );
       }
 
-      setLocation(homePage);
+      setLocation(homePage, { replace: true });
     } catch (err: any) {
       if (import.meta.env.DEV) console.error("[AuthContext] Erreur détaillée backend:", err);
       if (err.response) {
@@ -393,6 +393,7 @@ export function AuthProvider({
     }
 
     isLoggingOutRef.current = true;
+    setIsLoading(true);
 
     try {
       // Vider les tables locales du carnet et le cache /api/attachments des documents sensibles
@@ -426,6 +427,9 @@ export function AuthProvider({
         window.clearTimeout(timerId);
       }
 
+      // Basculer sur la route publique AVANT de vider la table d'itinéraires opaques (/c/<uuid>)
+      // pour empêcher tout flash 404 intermédiaire dans Wouter.
+      setLocation(targetRoute, { replace: true });
       await clearSession();
       await afterLogoutClearAll();
 
@@ -442,6 +446,7 @@ export function AuthProvider({
       }
     } finally {
       isLoggingOutRef.current = false;
+      setIsLoading(false);
     }
   };
 
@@ -534,10 +539,20 @@ export function AuthProvider({
       debounceTimer = setTimeout(async () => {
         if (isLoggingOutRef.current) return;
         isLoggingOutRef.current = true;
+        setIsLoading(true);
         try {
           if (import.meta.env.DEV) console.log("[AuthContext] Session expirée détectée → logout propre");
 
           const targetRoute = await resolveLogoutRedirectRoute().catch(() => getLoginRoute());
+
+          // Stocker un titre et un message explicites pour les afficher sur la page de login
+          try {
+            localStorage.setItem("sessionExpiredTitle", expiredTitle);
+            localStorage.setItem("sessionExpiredMessage", expiredMessage);
+          } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
+
+          // Rediriger sur la page publique AVANT de purger la routeMap opaque (/c/...) pour éviter tout flash 404
+          setLocation(targetRoute, { replace: true });
 
           // Nettoyer le token et la session (sans toucher à la file d'attente hors-ligne pendingSync)
           try {
@@ -546,18 +561,12 @@ export function AuthProvider({
           await clearSession();
           await afterLogoutClearAll();
 
-          // Stocker un titre et un message explicites pour les afficher sur la page de login
-          try {
-            localStorage.setItem("sessionExpiredTitle", expiredTitle);
-            localStorage.setItem("sessionExpiredMessage", expiredMessage);
-          } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-
-          // Rediriger vers la page de login appropriée avant de réinitialiser l'état React
-          setLocation(targetRoute, { replace: true });
           setUser(null);
           setIsAuthenticated(false);
+          setLocation(targetRoute, { replace: true });
         } finally {
           isLoggingOutRef.current = false;
+          setIsLoading(false);
         }
       }, 300);
     };
