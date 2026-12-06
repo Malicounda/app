@@ -14,6 +14,15 @@ import {
   resolveEffectiveFields,
   type SuperAdminAppRestrictions,
 } from '../lib/partnerApiControl.js';
+import {
+  ensurePartnerBillingTables,
+  evaluateKeyBillingAccess,
+  getPaymentProviderAdapter,
+  listPartnerPlans,
+  listPaymentMethods,
+  validateBase64Image,
+  type PaymentProviderCode,
+} from '../lib/partnerBilling.js';
 
 const router = Router();
 
@@ -141,9 +150,13 @@ async function logPartnerAccess(entry: {
   }
 }
 
-async function authenticatePartnerKey(req: Request, res: Response) {
+async function authenticatePartnerKey(
+  req: Request,
+  res: Response,
+  options?: { allowExpiredForBilling?: boolean }
+) {
   const startedAt = Date.now();
-  await ensurePartnerApiTables();
+  await ensurePartnerBillingTables();
   const policy = await getPartnerSecurityPolicy();
   const ip = getClientIp(req);
 
@@ -171,9 +184,14 @@ async function authenticatePartnerKey(req: Request, res: Response) {
   const rows = extractRows(await db.execute(sql`
     SELECT
       k.id AS key_id,
+      k.label AS key_label,
       k.key_prefix,
       k.status AS key_status,
       k.expires_at,
+      k.billing_mode,
+      k.subscription_status,
+      k.current_plan_code,
+      k.last_paid_at,
       a.id AS app_id,
       a.name AS app_name,
       a.slug AS app_slug,
@@ -228,24 +246,6 @@ async function authenticatePartnerKey(req: Request, res: Response) {
     return null;
   }
 
-  if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) {
-    await logPartnerAccess({
-      appId,
-      appName: String(row.app_name),
-      keyId,
-      keyPrefix,
-      method: req.method,
-      path: req.originalUrl,
-      statusCode: 401,
-      allowed: false,
-      denialReason: 'Clé API expirée',
-      ipAddress: ip,
-      durationMs: Date.now() - startedAt,
-    });
-    res.status(401).json({ code: 'EXPIRED_API_KEY', message: 'Cette clé API a expiré' });
-    return null;
-  }
-
   if (row.app_status !== 'active') {
     await logPartnerAccess({
       appId,
@@ -261,6 +261,39 @@ async function authenticatePartnerKey(req: Request, res: Response) {
       durationMs: Date.now() - startedAt,
     });
     res.status(403).json({ code: 'APP_SUSPENDED', message: "L'application associée est suspendue" });
+    return null;
+  }
+
+  const billingAccess = evaluateKeyBillingAccess({
+    status: row.key_status,
+    billingMode: row.billing_mode,
+    subscriptionStatus: row.subscription_status,
+    expiresAt: row.expires_at,
+  });
+
+  if (!options?.allowExpiredForBilling && !billingAccess.allowed) {
+    const httpStatus = billingAccess.httpStatus || 401;
+    await logPartnerAccess({
+      appId,
+      appName: String(row.app_name),
+      keyId,
+      keyPrefix,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: httpStatus,
+      allowed: false,
+      denialReason: billingAccess.message || 'Clé API expirée ou abonnement requis',
+      ipAddress: ip,
+      durationMs: Date.now() - startedAt,
+    });
+    res.status(httpStatus).json({
+      code: billingAccess.code || 'EXPIRED_API_KEY',
+      message: billingAccess.message || 'Cette clé API a expiré',
+      billingMode: String(row.billing_mode || 'exempt'),
+      subscriptionStatus: String(row.subscription_status || 'active'),
+      expiresAt: row.expires_at,
+      billingStatusEndpoint: '/api/partner/v1/billing/status',
+    });
     return null;
   }
 
@@ -302,7 +335,14 @@ async function authenticatePartnerKey(req: Request, res: Response) {
     appSlug: String(row.app_slug),
     clientType: String(row.client_type || 'partner'),
     keyId,
+    keyLabel: String(row.key_label || ''),
     keyPrefix,
+    billingMode: (String(row.billing_mode || 'exempt') === 'paid' ? 'paid' : 'exempt') as 'exempt' | 'paid',
+    subscriptionStatus: String(row.subscription_status || 'active'),
+    currentPlanCode: row.current_plan_code ? String(row.current_plan_code) : null,
+    expiresAt: row.expires_at ? new Date(row.expires_at).toISOString() : null,
+    lastPaidAt: row.last_paid_at ? new Date(row.last_paid_at).toISOString() : null,
+    canAccessData: billingAccess.allowed,
     requireUserContext: Boolean(row.require_user_context) || policy.enforceUserIntersection,
     allowedDomains: parseJsonValue<string[]>(row.allowed_domains, []).map((d) => String(d).toUpperCase()),
     permissions: parseJsonValue<Record<string, { read: boolean; fields: string[] }>>(row.permissions, {}),
@@ -778,6 +818,237 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
     });
     res.status(500).json({ code: 'PARTNER_QUERY_ERROR', message: 'Erreur lors de la lecture des données' });
   }
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// ABONNEMENTS & PAIEMENTS PARTENAIRES (Wave & PI-SPI : lien, alias, carte QR)
+// Accessibles avec la même X-API-Key même si la clé est expirée (sauf révoquée)
+// ════════════════════════════════════════════════════════════════════════════
+
+// Image QR publique Wave ou PI-SPI (pour affichage direct <img src="..."> sur le portail partenaire)
+router.get('/billing/qr/:provider', async (req: Request, res: Response) => {
+  try {
+    await ensurePartnerBillingTables();
+    const provider = String(req.params.provider || '').trim().toLowerCase();
+    if (provider !== 'wave' && provider !== 'pispi') {
+      return res.status(404).json({ code: 'UNKNOWN_PROVIDER', message: 'Moyen de paiement inconnu' });
+    }
+    const rows = extractRows(await db.execute(sql`
+      SELECT qr_image_data, qr_image_mime, is_enabled
+      FROM api_payment_methods
+      WHERE provider = ${provider}
+      LIMIT 1
+    `));
+    if (rows.length === 0 || !rows[0].qr_image_data) {
+      return res.status(404).json({ code: 'QR_NOT_CONFIGURED', message: 'Aucune carte QR configurée pour ce moyen de paiement' });
+    }
+    const buf = Buffer.from(String(rows[0].qr_image_data), 'base64');
+    res.setHeader('Content-Type', String(rows[0].qr_image_mime || 'image/png'));
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.send(buf);
+  } catch (error) {
+    console.error('[Partner Billing] qr image error:', error);
+    res.status(500).json({ code: 'QR_READ_ERROR', message: 'Impossible de charger la carte QR' });
+  }
+});
+
+// Statut d'abonnement de la clé + formules actives + moyens de paiement Wave/PI-SPI (liens, alias, QR)
+router.get('/billing/status', async (req: Request, res: Response) => {
+  const ctx = await authenticatePartnerKey(req, res, { allowExpiredForBilling: true });
+  if (!ctx) return;
+
+  try {
+    const [plans, methods, recentRows] = await Promise.all([
+      listPartnerPlans(true),
+      listPaymentMethods(true),
+      db.execute(sql`
+        SELECT
+          id, plan_code, plan_name, duration_months, provider, verification_mode,
+          expected_amount_xof, paid_amount_xof, currency, transaction_ref,
+          sender_account, status, rejection_reason,
+          applied_expires_from, applied_expires_to, created_at, reviewed_at
+        FROM api_partner_payments
+        WHERE key_id = ${ctx.keyId}
+        ORDER BY created_at DESC, id DESC
+        LIMIT 10
+      `),
+    ]);
+
+    const plansWithCheckout = plans.map((plan) => ({
+      ...plan,
+      checkoutOptions: methods.map((m) => getPaymentProviderAdapter(m.provider).buildCheckout(m, plan.code)),
+    }));
+
+    const paymentMethodsSummary = methods.map((m) =>
+      getPaymentProviderAdapter(m.provider).buildCheckout(m)
+    );
+
+    const isExpired = Boolean(ctx.expiresAt && new Date(ctx.expiresAt).getTime() <= Date.now());
+
+    res.json({
+      key: {
+        id: ctx.keyId,
+        appId: ctx.appId,
+        appName: ctx.appName,
+        label: ctx.keyLabel,
+        keyPrefix: ctx.keyPrefix,
+        billingMode: ctx.billingMode,
+        subscriptionStatus: ctx.subscriptionStatus,
+        currentPlanCode: ctx.currentPlanCode,
+        expiresAt: ctx.expiresAt,
+        isExpired,
+        lastPaidAt: ctx.lastPaidAt,
+        canAccessData: ctx.canAccessData,
+      },
+      plans: plansWithCheckout,
+      paymentMethods: paymentMethodsSummary,
+      recentPayments: extractRows(recentRows).map((r) => ({
+        id: Number(r.id),
+        planCode: String(r.plan_code),
+        planName: String(r.plan_name),
+        durationMonths: Number(r.duration_months),
+        provider: String(r.provider),
+        verificationMode: String(r.verification_mode),
+        expectedAmountXof: Number(r.expected_amount_xof),
+        paidAmountXof: r.paid_amount_xof != null ? Number(r.paid_amount_xof) : null,
+        currency: String(r.currency || 'XOF'),
+        transactionRef: r.transaction_ref ? String(r.transaction_ref) : null,
+        senderAccount: r.sender_account ? String(r.sender_account) : null,
+        status: String(r.status),
+        rejectionReason: r.rejection_reason ? String(r.rejection_reason) : null,
+        appliedExpiresFrom: r.applied_expires_from,
+        appliedExpiresTo: r.applied_expires_to,
+        createdAt: r.created_at,
+        reviewedAt: r.reviewed_at,
+      })),
+    });
+  } catch (error) {
+    console.error('[Partner Billing] status error:', error);
+    res.status(500).json({ code: 'BILLING_STATUS_ERROR', message: "Impossible de charger le statut d'abonnement" });
+  }
+});
+
+// Soumission d'une preuve / référence de transaction Wave ou PI-SPI par le portail partenaire
+router.post('/billing/proofs', async (req: Request, res: Response) => {
+  const ctx = await authenticatePartnerKey(req, res, { allowExpiredForBilling: true });
+  if (!ctx) return;
+
+  try {
+    const body = req.body || {};
+    const planCode = String(body.planCode || '').trim();
+    const providerRaw = String(body.provider || '').trim().toLowerCase();
+    const transactionRef = String(body.transactionRef || '').trim();
+    const senderAccount = String(body.senderAccount || '').trim();
+    const partnerNote = String(body.note || body.partnerNote || '').trim();
+
+    if (providerRaw !== 'wave' && providerRaw !== 'pispi') {
+      return res.status(400).json({ code: 'INVALID_PROVIDER', message: "Moyen de paiement invalide (choisir 'wave' ou 'pispi')." });
+    }
+    const provider = providerRaw as PaymentProviderCode;
+
+    if (!planCode) {
+      return res.status(400).json({ code: 'PLAN_REQUIRED', message: "Veuillez choisir une formule d'abonnement." });
+    }
+
+    let proofImageData: string | null = null;
+    let proofImageMime: string | null = null;
+    if (body.proofImageBase64) {
+      try {
+        const validated = validateBase64Image(body.proofImageBase64, body.proofImageMime, 4 * 1024 * 1024);
+        proofImageData = validated.base64;
+        proofImageMime = validated.mime;
+      } catch (imgErr: any) {
+        return res.status(400).json({ code: 'INVALID_PROOF_IMAGE', message: imgErr?.message || 'Capture invalide' });
+      }
+    }
+
+    if (!transactionRef && !proofImageData) {
+      return res.status(400).json({
+        code: 'PROOF_REQUIRED',
+        message: 'Veuillez renseigner la référence de transaction (ID) et/ou joindre une capture du reçu.',
+      });
+    }
+
+    const planRows = extractRows(await db.execute(sql`
+      SELECT * FROM api_partner_plans WHERE code = ${planCode} AND is_active = TRUE LIMIT 1
+    `));
+    if (planRows.length === 0) {
+      return res.status(404).json({ code: 'PLAN_NOT_FOUND', message: "Formule d'abonnement introuvable ou inactive." });
+    }
+    const plan = planRows[0];
+
+    const methodRows = extractRows(await db.execute(sql`
+      SELECT * FROM api_payment_methods WHERE provider = ${provider} AND is_enabled = TRUE LIMIT 1
+    `));
+    if (methodRows.length === 0) {
+      return res.status(400).json({ code: 'PROVIDER_DISABLED', message: 'Ce moyen de paiement est momentanément désactivé.' });
+    }
+
+    const inserted = extractRows(await db.execute(sql`
+      INSERT INTO api_partner_payments (
+        key_id, app_id, plan_code, plan_name, duration_months,
+        provider, verification_mode, expected_amount_xof, currency,
+        transaction_ref, sender_account, proof_image_data, proof_image_mime,
+        partner_note, status, created_at, updated_at
+      ) VALUES (
+        ${ctx.keyId},
+        ${ctx.appId},
+        ${String(plan.code)},
+        ${String(plan.name)},
+        ${Number(plan.duration_months)},
+        ${provider},
+        'manual_proof',
+        ${Number(plan.amount_xof)},
+        ${String(plan.currency || 'XOF')},
+        ${transactionRef || null},
+        ${senderAccount || null},
+        ${proofImageData},
+        ${proofImageMime},
+        ${partnerNote || null},
+        'pending_review',
+        NOW(),
+        NOW()
+      )
+      RETURNING id, plan_code, plan_name, duration_months, provider, expected_amount_xof, currency, transaction_ref, status, created_at
+    `));
+
+    const created = inserted[0];
+    res.status(201).json({
+      ok: true,
+      message: 'Preuve de paiement enregistrée. Votre même clé API sera prolongée dès validation par l’administration.',
+      payment: {
+        id: Number(created.id),
+        planCode: String(created.plan_code),
+        planName: String(created.plan_name),
+        durationMonths: Number(created.duration_months),
+        provider: String(created.provider),
+        expectedAmountXof: Number(created.expected_amount_xof),
+        currency: String(created.currency || 'XOF'),
+        transactionRef: created.transaction_ref ? String(created.transaction_ref) : null,
+        status: String(created.status),
+        createdAt: created.created_at,
+      },
+    });
+  } catch (error: any) {
+    if (error?.code === '23505') {
+      return res.status(409).json({
+        code: 'DUPLICATE_TRANSACTION_REF',
+        message: 'Cette référence de transaction a déjà été soumise ou validée.',
+      });
+    }
+    console.error('[Partner Billing] submit proof error:', error);
+    res.status(500).json({ code: 'PROOF_SUBMIT_ERROR', message: 'Erreur lors de la soumission de la preuve de paiement' });
+  }
+});
+
+// Point d'extension prêt pour future validation automatique via webhook Wave / PI-SPI / Agrégateur
+router.post('/webhooks/payments/:provider', async (req: Request, res: Response) => {
+  const provider = String(req.params.provider || '').trim().toLowerCase();
+  return res.status(501).json({
+    code: 'WEBHOOK_NOT_ENABLED',
+    provider,
+    message: 'Validation automatique par webhook non encore activée (mode lien/alias + validation manuelle actif).',
+  });
 });
 
 function startedAtSafe(ts: number): number {

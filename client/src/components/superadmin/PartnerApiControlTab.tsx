@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  CreditCard,
   Database,
   Download,
   Eye,
@@ -40,6 +41,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import PartnerApiBillingSection from "./PartnerApiBillingSection";
 
 type SubSection =
   | "overview"
@@ -47,6 +49,7 @@ type SubSection =
   | "apps"
   | "permissions"
   | "keys"
+  | "billing"
   | "logs"
   | "docs"
   | "security";
@@ -103,6 +106,10 @@ interface PartnerKeyItem {
   label: string;
   keyPrefix: string;
   status: "active" | "revoked";
+  billingMode?: "exempt" | "paid";
+  subscriptionStatus?: "active" | "pending_payment" | "expired" | "suspended";
+  currentPlanCode?: string | null;
+  lastPaidAt?: string | null;
   isExpired: boolean;
   expiresAt: string | null;
   lastUsedAt: string | null;
@@ -151,6 +158,7 @@ const SUB_SECTIONS: { id: SubSection; label: string; icon: any }[] = [
   { id: "apps", label: "Applications clientes", icon: AppWindow },
   { id: "permissions", label: "Autorisations & permissions", icon: Layers },
   { id: "keys", label: "Clés et authentification", icon: KeyRound },
+  { id: "billing", label: "Abonnements & Paiements", icon: CreditCard },
   { id: "logs", label: "Journal des accès", icon: ScrollText },
   { id: "docs", label: "Documentation API", icon: BookOpen },
   { id: "security", label: "Configuration & sécurité", icon: Settings2 },
@@ -378,6 +386,10 @@ export default function PartnerApiControlTab() {
   const [newKeyAppId, setNewKeyAppId] = useState<string>("");
   const [newKeyLabel, setNewKeyLabel] = useState("");
   const [newKeyTtlDays, setNewKeyTtlDays] = useState("90");
+  const [newKeyBillingMode, setNewKeyBillingMode] = useState<"exempt" | "paid">("exempt");
+  const [newKeySubStatus, setNewKeySubStatus] = useState<"active" | "pending_payment">("pending_payment");
+  const [manageBillingMode, setManageBillingMode] = useState<"exempt" | "paid">("exempt");
+  const [manageSubStatus, setManageSubStatus] = useState<"active" | "pending_payment" | "expired" | "suspended">("active");
   const [revealedKey, setRevealedKey] = useState<{ keyId: number; label: string; appName: string; keyPrefix: string; plaintextKey: string } | null>(null);
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [downloadPin, setDownloadPin] = useState("");
@@ -424,6 +436,11 @@ export default function PartnerApiControlTab() {
       activeKeys: number;
       revokedKeys: number;
       expiredKeys: number;
+      paidKeys?: number;
+      exemptKeys?: number;
+      pendingPaymentsCount?: number;
+      approvedPaymentsCount?: number;
+      totalRevenueXof?: number;
       calls24h: number;
       allowed24h: number;
       denied24h: number;
@@ -592,11 +609,15 @@ export default function PartnerApiControlTab() {
           appId: Number(newKeyAppId),
           label: newKeyLabel.trim() || "Clé API Partenaire",
           expiresInDays: newKeyTtlDays === "never" ? null : Number(newKeyTtlDays || 90),
+          billingMode: newKeyBillingMode,
+          subscriptionStatus: newKeyBillingMode === "paid" ? newKeySubStatus : "active",
         },
       }),
     onSuccess: async (res) => {
       setCreateKeyOpen(false);
       setNewKeyLabel("");
+      setNewKeyBillingMode("exempt");
+      setNewKeySubStatus("pending_payment");
       setRevealedKey({
         keyId: res.key.id,
         label: res.key.label,
@@ -614,6 +635,32 @@ export default function PartnerApiControlTab() {
     },
     onError: (err: any) => {
       toast({ title: "Erreur", description: err?.message || "Impossible de générer la clé API", variant: "destructive" });
+    },
+  });
+
+  const updateKeyBillingMutation = useMutation({
+    mutationFn: (payload: {
+      keyId: number;
+      billingMode: "exempt" | "paid";
+      subscriptionStatus: "active" | "pending_payment" | "expired" | "suspended";
+    }) =>
+      apiRequest({
+        url: `/api/superadmin/api-center/partners/keys/${payload.keyId}/billing`,
+        method: "PATCH",
+        data: {
+          billingMode: payload.billingMode,
+          subscriptionStatus: payload.subscriptionStatus,
+        },
+      }),
+    onSuccess: async () => {
+      toast({
+        title: "Facturation mise à jour",
+        description: "Le statut payant / gratuit de la clé a été enregistré.",
+      });
+      await invalidateAllPartner();
+    },
+    onError: (err: any) => {
+      toast({ title: "Erreur", description: err?.message || "Mise à jour facturation impossible", variant: "destructive" });
     },
   });
 
@@ -946,6 +993,7 @@ export default function PartnerApiControlTab() {
             {SUB_SECTIONS.map((item) => {
               const Icon = item.icon;
               const active = section === item.id;
+              const pendingBadge = item.id === "billing" ? (stats?.pendingPaymentsCount ?? 0) : 0;
               return (
                 <button
                   key={item.id}
@@ -959,6 +1007,15 @@ export default function PartnerApiControlTab() {
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
                   <span>{item.label}</span>
+                  {pendingBadge > 0 && (
+                    <span
+                      className={`ml-0.5 inline-flex items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                        active ? "bg-white text-emerald-700" : "bg-amber-500 text-white"
+                      }`}
+                    >
+                      {pendingBadge}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -984,8 +1041,18 @@ export default function PartnerApiControlTab() {
                 <CardDescription>Clés API actives</CardDescription>
                 <CardTitle className="text-2xl text-emerald-700">{stats?.activeKeys ?? 0}</CardTitle>
               </CardHeader>
-              <CardContent className="text-xs text-muted-foreground">
-                {stats?.revokedKeys ?? 0} révoquée(s) • {stats?.expiredKeys ?? 0} expirée(s)
+              <CardContent className="text-xs text-muted-foreground space-y-1">
+                <div>{stats?.revokedKeys ?? 0} révoquée(s) • {stats?.expiredKeys ?? 0} expirée(s)</div>
+                <div>{stats?.paidKeys ?? 0} payante(s) • {stats?.exemptKeys ?? 0} gratuite(s)</div>
+                {(stats?.pendingPaymentsCount ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSection("billing")}
+                    className="text-amber-700 font-semibold hover:underline"
+                  >
+                    {stats?.pendingPaymentsCount} paiement(s) en attente →
+                  </button>
+                )}
               </CardContent>
             </Card>
             <Card>
@@ -1528,6 +1595,7 @@ export default function PartnerApiControlTab() {
                   <TableHead>Libellé</TableHead>
                   <TableHead>Application</TableHead>
                   <TableHead>Préfixe</TableHead>
+                  <TableHead>Facturation</TableHead>
                   <TableHead>Statut</TableHead>
                   <TableHead>Expiration</TableHead>
                   <TableHead>Dernier usage</TableHead>
@@ -1544,10 +1612,32 @@ export default function PartnerApiControlTab() {
                     </TableCell>
                     <TableCell className="font-mono text-xs">{k.keyPrefix}••••••••</TableCell>
                     <TableCell>
+                      {k.billingMode === "paid" ? (
+                        <div className="flex flex-col gap-1 items-start">
+                          <Badge className="bg-amber-600 hover:bg-amber-600 text-white text-[10px]">Payante</Badge>
+                          <span className="text-[10px] text-muted-foreground">
+                            {k.subscriptionStatus === "active"
+                              ? "Abonnement actif"
+                              : k.subscriptionStatus === "pending_payment"
+                              ? "En attente paiement"
+                              : k.subscriptionStatus === "suspended"
+                              ? "Suspendue"
+                              : "Expirée"}
+                          </span>
+                        </div>
+                      ) : (
+                        <Badge variant="outline" className="text-[10px] border-emerald-300 text-emerald-700 bg-emerald-50">
+                          Gratuite
+                        </Badge>
+                      )}
+                    </TableCell>
+                    <TableCell>
                       {k.status === "revoked" ? (
                         <Badge variant="destructive">Révoquée</Badge>
                       ) : k.isExpired ? (
                         <Badge variant="secondary">Expirée</Badge>
+                      ) : k.billingMode === "paid" && k.subscriptionStatus !== "active" ? (
+                        <Badge className="bg-amber-500 hover:bg-amber-500 text-white">Paiement requis</Badge>
                       ) : (
                         <Badge className="bg-emerald-600">Active</Badge>
                       )}
@@ -1565,6 +1655,8 @@ export default function PartnerApiControlTab() {
                               variant="outline"
                               onClick={() => {
                                 setKeyToEditExpiry(k);
+                                setManageBillingMode(k.billingMode === "paid" ? "paid" : "exempt");
+                                setManageSubStatus((k.subscriptionStatus as any) || "active");
                                 setManageSecretState({
                                   loading: false,
                                   available: false,
@@ -1616,7 +1708,7 @@ export default function PartnerApiControlTab() {
                 ))}
                 {keys.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={7} className="text-center text-muted-foreground py-8">
+                    <TableCell colSpan={8} className="text-center text-muted-foreground py-8">
                       Aucune clé API générée pour les applications partenaires.
                     </TableCell>
                   </TableRow>
@@ -1625,6 +1717,14 @@ export default function PartnerApiControlTab() {
             </Table>
           </CardContent>
         </Card>
+      )}
+
+      {/* 5b. ABONNEMENTS & PAIEMENTS (WAVE & PI-SPI) */}
+      {section === "billing" && (
+        <PartnerApiBillingSection
+          keys={keys}
+          onRefreshGlobal={invalidateAllPartner}
+        />
       )}
 
       {/* 6. JOURNAL DES ACCÈS */}
@@ -1754,6 +1854,25 @@ export default function PartnerApiControlTab() {
                 <code className="bg-muted px-1 rounded">alerts</code>, <code className="bg-muted px-1 rounded">infractions</code>,{" "}
                 <code className="bg-muted px-1 rounded">reboisement</code>, <code className="bg-muted px-1 rounded">territories</code>.
               </p>
+            </div>
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50/35 p-3.5 space-y-2">
+              <div className="font-semibold text-emerald-900">4. Abonnement & renouvellement (Wave / PI-SPI) sur la même clé</div>
+              <p className="text-muted-foreground text-xs">
+                Si une clé payante est expirée ou en attente de règlement, les appels <code className="bg-muted px-1 rounded">/data/*</code> retournent{" "}
+                <code className="bg-muted px-1 rounded">HTTP 402</code> (<code className="bg-muted px-1 rounded">SUBSCRIPTION_EXPIRED</code> /{" "}
+                <code className="bg-muted px-1 rounded">SUBSCRIPTION_PAYMENT_REQUIRED</code>). Les endpoints de facturation restent accessibles avec la même clé :
+              </p>
+              <pre className="p-3 rounded-lg bg-slate-900 text-slate-100 overflow-x-auto text-xs">
+{`# 1) Lire le statut d'abonnement, les tarifs (3 mois / Annuel), liens Wave, Alias PI-SPI et URL des cartes QR :
+curl -s -H "X-API-Key: scodi_live_VOTRE_CLE" \\
+  https://syscodi.org/api/partner/v1/billing/status
+
+# 2) Soumettre une preuve de paiement (ID transaction et/ou capture base64) :
+curl -s -X POST -H "X-API-Key: scodi_live_VOTRE_CLE" \\
+  -H "Content-Type: application/json" \\
+  -d '{"planCode":"quarterly_3m","provider":"wave","transactionRef":"TXN-123456"}' \\
+  https://syscodi.org/api/partner/v1/billing/proofs`}
+              </pre>
             </div>
           </CardContent>
         </Card>
@@ -1959,6 +2078,34 @@ export default function PartnerApiControlTab() {
                 </SelectContent>
               </Select>
             </div>
+            <div className="rounded-lg border p-3 space-y-2.5 bg-slate-50/60">
+              <div className="space-y-1">
+                <Label className="text-xs font-medium">Mode de facturation de cette clé</Label>
+                <Select value={newKeyBillingMode} onValueChange={(v: any) => setNewKeyBillingMode(v)}>
+                  <SelectTrigger className="bg-white">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="exempt">Gratuite (exemptée de paiement)</SelectItem>
+                    <SelectItem value="paid">Payante (abonnement Wave / PI-SPI requis)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {newKeyBillingMode === "paid" && (
+                <div className="space-y-1">
+                  <Label className="text-xs">État initial de l'abonnement</Label>
+                  <Select value={newKeySubStatus} onValueChange={(v: any) => setNewKeySubStatus(v)}>
+                    <SelectTrigger className="bg-white">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="pending_payment">En attente de paiement (bloqué jusqu'à validation)</SelectItem>
+                      <SelectItem value="active">Actif immédiatement (déjà réglé / période d'essai)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+            </div>
           </div>
           <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
             <Button variant="outline" onClick={() => setCreateKeyOpen(false)}>Annuler</Button>
@@ -2109,6 +2256,66 @@ export default function PartnerApiControlTab() {
                 }}
               >
                 Enregistrer la durée
+              </Button>
+            </div>
+
+            {/* Section 1b : Facturation (Payante / Gratuite) */}
+            <div className="rounded-xl border border-amber-200 bg-amber-50/35 p-3.5 space-y-3">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
+                <CreditCard className="h-3.5 w-3.5 text-amber-700" />
+                <span>Mode de facturation (Payante / Gratuite)</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label className="text-[11px]">Régime de la clé</Label>
+                  <Select
+                    value={manageBillingMode}
+                    onValueChange={(v: "exempt" | "paid") => {
+                      setManageBillingMode(v);
+                      if (v === "exempt") setManageSubStatus("active");
+                    }}
+                  >
+                    <SelectTrigger className="bg-white h-9 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="exempt">Gratuite (exemptée)</SelectItem>
+                      <SelectItem value="paid">Payante (abonnement)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                {manageBillingMode === "paid" && (
+                  <div className="space-y-1">
+                    <Label className="text-[11px]">Statut d'abonnement</Label>
+                    <Select value={manageSubStatus} onValueChange={(v: any) => setManageSubStatus(v)}>
+                      <SelectTrigger className="bg-white h-9 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="active">Actif</SelectItem>
+                        <SelectItem value="pending_payment">En attente paiement</SelectItem>
+                        <SelectItem value="expired">Expiré</SelectItem>
+                        <SelectItem value="suspended">Suspendu</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full bg-white border-amber-300 text-amber-900 hover:bg-amber-100/50"
+                disabled={updateKeyBillingMutation.isPending || !keyToEditExpiry}
+                onClick={() =>
+                  keyToEditExpiry &&
+                  updateKeyBillingMutation.mutate({
+                    keyId: keyToEditExpiry.id,
+                    billingMode: manageBillingMode,
+                    subscriptionStatus: manageBillingMode === "exempt" ? "active" : manageSubStatus,
+                  })
+                }
+              >
+                Enregistrer le régime de facturation
               </Button>
             </div>
 

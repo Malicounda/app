@@ -1,0 +1,1226 @@
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  CreditCard,
+  ExternalLink,
+  Image as ImageIcon,
+  Plus,
+  QrCode,
+  RefreshCw,
+  Save,
+  Trash2,
+  Upload,
+  XCircle,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest } from "@/lib/queryClient";
+
+export interface PartnerPlanItem {
+  id: number;
+  code: string;
+  name: string;
+  description: string;
+  durationMonths: number;
+  amountXof: number;
+  currency: string;
+  isActive: boolean;
+  sortOrder: number;
+  updatedAt: string | null;
+}
+
+export interface PaymentMethodItem {
+  id: number;
+  provider: "wave" | "pispi";
+  displayName: string;
+  isEnabled: boolean;
+  defaultPaymentUrl: string;
+  planPaymentUrls: Record<string, string>;
+  paymentAlias: string;
+  aliasLabel: string;
+  instructions: string;
+  hasQrImage: boolean;
+  qrImageMime: string | null;
+  qrUpdatedAt: string | null;
+  apiMode: "manual" | "webhook";
+  updatedAt: string | null;
+}
+
+export interface PartnerPaymentItem {
+  id: number;
+  keyId: number;
+  keyLabel: string;
+  keyPrefix: string;
+  keyStatus: string;
+  billingMode: string;
+  subscriptionStatus: string;
+  keyExpiresAt: string | null;
+  appId: number;
+  appName: string;
+  appOrganization: string;
+  planCode: string;
+  planName: string;
+  durationMonths: number;
+  provider: "wave" | "pispi" | string;
+  verificationMode: string;
+  expectedAmountXof: number;
+  paidAmountXof: number | null;
+  currency: string;
+  transactionRef: string | null;
+  senderAccount: string | null;
+  partnerNote: string | null;
+  hasProofImage: boolean;
+  proofImageMime: string | null;
+  status: "pending_review" | "approved" | "rejected";
+  reviewedAt: string | null;
+  rejectionReason: string | null;
+  appliedExpiresFrom: string | null;
+  appliedExpiresTo: string | null;
+  createdAt: string;
+}
+
+interface KeySummary {
+  id: number;
+  appName: string;
+  label: string;
+  keyPrefix: string;
+  status: "active" | "revoked";
+  billingMode?: "exempt" | "paid";
+  subscriptionStatus?: string;
+  expiresAt: string | null;
+}
+
+function formatXof(amount: number): string {
+  return `${Math.round(amount).toLocaleString("fr-FR")} FCFA`;
+}
+
+function formatDateTime(v?: string | null): string {
+  if (!v) return "—";
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return String(v);
+  return d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
+}
+
+interface MethodDraft {
+  displayName: string;
+  isEnabled: boolean;
+  defaultPaymentUrl: string;
+  planPaymentUrls: Record<string, string>;
+  paymentAlias: string;
+  aliasLabel: string;
+  instructions: string;
+  pendingQrDataUrl: string | null;
+  pendingQrMime: string | null;
+  removeQrImage: boolean;
+}
+
+function toMethodDraft(m: PaymentMethodItem): MethodDraft {
+  return {
+    displayName: m.displayName,
+    isEnabled: m.isEnabled,
+    defaultPaymentUrl: m.defaultPaymentUrl || "",
+    planPaymentUrls: { ...(m.planPaymentUrls || {}) },
+    paymentAlias: m.paymentAlias || "",
+    aliasLabel: m.aliasLabel || (m.provider === "pispi" ? "Alias PI-SPI" : ""),
+    instructions: m.instructions || "",
+    pendingQrDataUrl: null,
+    pendingQrMime: null,
+    removeQrImage: false,
+  };
+}
+
+export default function PartnerApiBillingSection(props: {
+  keys: KeySummary[];
+  onRefreshGlobal: () => Promise<void>;
+}) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<"pending_review" | "approved" | "rejected" | "all">("pending_review");
+  const [planDrafts, setPlanDrafts] = useState<Record<string, { name: string; description: string; durationMonths: string; amountXof: string; isActive: boolean }>>({});
+  const [methodDrafts, setMethodDrafts] = useState<Record<string, MethodDraft>>({});
+  const [copiedAliasProvider, setCopiedAliasProvider] = useState<string | null>(null);
+
+  // Modale nouvelle formule
+  const [newPlanOpen, setNewPlanOpen] = useState(false);
+  const [newPlanName, setNewPlanName] = useState("");
+  const [newPlanDesc, setNewPlanDesc] = useState("");
+  const [newPlanDuration, setNewPlanDuration] = useState("6");
+  const [newPlanAmount, setNewPlanAmount] = useState("45000");
+
+  // Modale paiement manuel admin
+  const [manualPayOpen, setManualPayOpen] = useState(false);
+  const [manualKeyId, setManualKeyId] = useState("");
+  const [manualPlanCode, setManualPlanCode] = useState("quarterly_3m");
+  const [manualProvider, setManualProvider] = useState<"wave" | "pispi">("wave");
+  const [manualTxRef, setManualTxRef] = useState("");
+  const [manualSender, setManualSender] = useState("");
+  const [manualAmount, setManualAmount] = useState("");
+  const [manualNote, setManualNote] = useState("");
+
+  // Modale preuve image
+  const [proofModal, setProofModal] = useState<{
+    loading: boolean;
+    paymentId: number;
+    provider?: string;
+    transactionRef?: string | null;
+    dataUrl?: string;
+    error?: string;
+  } | null>(null);
+
+  // Modale rejet paiement
+  const [rejectTarget, setRejectTarget] = useState<PartnerPaymentItem | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+
+  const plansQuery = useQuery<{ plans: PartnerPlanItem[] }>({
+    queryKey: ["/api/superadmin/api-center/partners/billing/plans"],
+    queryFn: () => apiRequest({ url: "/api/superadmin/api-center/partners/billing/plans", method: "GET" }),
+  });
+
+  const methodsQuery = useQuery<{ methods: PaymentMethodItem[] }>({
+    queryKey: ["/api/superadmin/api-center/partners/billing/methods"],
+    queryFn: () => apiRequest({ url: "/api/superadmin/api-center/partners/billing/methods", method: "GET" }),
+  });
+
+  const paymentsQuery = useQuery<{
+    counts: { all: number; pending_review: number; approved: number; rejected: number };
+    payments: PartnerPaymentItem[];
+  }>({
+    queryKey: ["/api/superadmin/api-center/partners/billing/payments", paymentStatusFilter],
+    queryFn: () =>
+      apiRequest({
+        url: `/api/superadmin/api-center/partners/billing/payments?status=${encodeURIComponent(paymentStatusFilter)}`,
+        method: "GET",
+      }),
+  });
+
+  const plans = plansQuery.data?.plans ?? [];
+  const methods = methodsQuery.data?.methods ?? [];
+  const payments = paymentsQuery.data?.payments ?? [];
+  const paymentCounts = paymentsQuery.data?.counts ?? { all: 0, pending_review: 0, approved: 0, rejected: 0 };
+  const activeKeys = props.keys.filter((k) => k.status === "active");
+
+  useEffect(() => {
+    if (plans.length > 0) {
+      setPlanDrafts((prev) => {
+        const next = { ...prev };
+        for (const p of plans) {
+          if (!next[p.code]) {
+            next[p.code] = {
+              name: p.name,
+              description: p.description || "",
+              durationMonths: String(p.durationMonths),
+              amountXof: String(p.amountXof),
+              isActive: p.isActive,
+            };
+          }
+        }
+        return next;
+      });
+    }
+  }, [plans]);
+
+  useEffect(() => {
+    if (methods.length > 0) {
+      setMethodDrafts((prev) => {
+        const next = { ...prev };
+        for (const m of methods) {
+          if (!next[m.provider]) {
+            next[m.provider] = toMethodDraft(m);
+          }
+        }
+        return next;
+      });
+    }
+  }, [methods]);
+
+  const invalidateBilling = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["/api/superadmin/api-center/partners/billing/plans"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/superadmin/api-center/partners/billing/methods"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/superadmin/api-center/partners/billing/payments"] }),
+      props.onRefreshGlobal(),
+    ]);
+  };
+
+  const updatePlanMutation = useMutation({
+    mutationFn: (payload: { code: string; name: string; description: string; durationMonths: number; amountXof: number; isActive: boolean }) =>
+      apiRequest<{ plan: PartnerPlanItem }>({
+        url: `/api/superadmin/api-center/partners/billing/plans/${encodeURIComponent(payload.code)}`,
+        method: "PUT",
+        data: payload,
+      }),
+    onSuccess: async (res) => {
+      setPlanDrafts((prev) => ({
+        ...prev,
+        [res.plan.code]: {
+          name: res.plan.name,
+          description: res.plan.description || "",
+          durationMonths: String(res.plan.durationMonths),
+          amountXof: String(res.plan.amountXof),
+          isActive: res.plan.isActive,
+        },
+      }));
+      toast({ title: "Tarif enregistré", description: `${res.plan.name} : ${formatXof(res.plan.amountXof)}` });
+      await invalidateBilling();
+    },
+    onError: (err: any) => {
+      toast({ title: "Erreur", description: err?.message || "Impossible de mettre à jour le tarif", variant: "destructive" });
+    },
+  });
+
+  const createPlanMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ plan: PartnerPlanItem }>({
+        url: "/api/superadmin/api-center/partners/billing/plans",
+        method: "POST",
+        data: {
+          name: newPlanName.trim(),
+          description: newPlanDesc.trim(),
+          durationMonths: Number(newPlanDuration),
+          amountXof: Number(newPlanAmount),
+          isActive: true,
+        },
+      }),
+    onSuccess: async (res) => {
+      toast({ title: "Formule créée", description: `${res.plan.name} (${formatXof(res.plan.amountXof)}) ajoutée.` });
+      setNewPlanOpen(false);
+      setNewPlanName("");
+      setNewPlanDesc("");
+      setNewPlanDuration("6");
+      setNewPlanAmount("45000");
+      await invalidateBilling();
+    },
+    onError: (err: any) => {
+      toast({ title: "Erreur", description: err?.message || "Impossible de créer la formule", variant: "destructive" });
+    },
+  });
+
+  const saveMethodMutation = useMutation({
+    mutationFn: (payload: { provider: "wave" | "pispi"; draft: MethodDraft }) =>
+      apiRequest<{ method: PaymentMethodItem }>({
+        url: `/api/superadmin/api-center/partners/billing/methods/${payload.provider}`,
+        method: "PUT",
+        data: {
+          displayName: payload.draft.displayName.trim(),
+          isEnabled: payload.draft.isEnabled,
+          defaultPaymentUrl: payload.draft.defaultPaymentUrl.trim(),
+          planPaymentUrls: payload.draft.planPaymentUrls,
+          paymentAlias: payload.draft.paymentAlias.trim(),
+          aliasLabel: payload.draft.aliasLabel.trim(),
+          instructions: payload.draft.instructions.trim(),
+          qrImageData: payload.draft.pendingQrDataUrl || undefined,
+          qrImageMime: payload.draft.pendingQrMime || undefined,
+          removeQrImage: payload.draft.removeQrImage || undefined,
+        },
+      }),
+    onSuccess: async (res) => {
+      setMethodDrafts((prev) => ({
+        ...prev,
+        [res.method.provider]: toMethodDraft(res.method),
+      }));
+      toast({
+        title: `${res.method.displayName} enregistré`,
+        description: "Les liens, alias et carte QR sont immédiatement actifs pour les partenaires.",
+      });
+      await invalidateBilling();
+    },
+    onError: (err: any) => {
+      toast({ title: "Erreur", description: err?.message || "Impossible d'enregistrer le moyen de paiement", variant: "destructive" });
+    },
+  });
+
+  const approvePaymentMutation = useMutation({
+    mutationFn: (paymentId: number) =>
+      apiRequest<{ ok: boolean; appliedExpiresTo: string }>({
+        url: `/api/superadmin/api-center/partners/billing/payments/${paymentId}/approve`,
+        method: "POST",
+        data: {},
+      }),
+    onSuccess: async (res) => {
+      toast({
+        title: "Paiement validé — même clé prolongée",
+        description: `Nouvelle expiration : ${formatDateTime(res.appliedExpiresTo)}`,
+      });
+      await invalidateBilling();
+    },
+    onError: (err: any) => {
+      toast({ title: "Erreur validation", description: err?.message || "Validation impossible", variant: "destructive" });
+    },
+  });
+
+  const rejectPaymentMutation = useMutation({
+    mutationFn: (payload: { paymentId: number; reason: string }) =>
+      apiRequest({
+        url: `/api/superadmin/api-center/partners/billing/payments/${payload.paymentId}/reject`,
+        method: "POST",
+        data: { reason: payload.reason },
+      }),
+    onSuccess: async () => {
+      toast({ title: "Paiement rejeté", description: "La demande a été rejetée avec motif." });
+      setRejectTarget(null);
+      setRejectReason("");
+      await invalidateBilling();
+    },
+    onError: (err: any) => {
+      toast({ title: "Erreur rejet", description: err?.message || "Rejet impossible", variant: "destructive" });
+    },
+  });
+
+  const manualPaymentMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ ok: boolean; appliedExpiresTo: string }>({
+        url: "/api/superadmin/api-center/partners/billing/payments/manual",
+        method: "POST",
+        data: {
+          keyId: Number(manualKeyId),
+          planCode: manualPlanCode,
+          provider: manualProvider,
+          transactionRef: manualTxRef.trim() || undefined,
+          senderAccount: manualSender.trim() || undefined,
+          paidAmountXof: manualAmount.trim() ? Number(manualAmount) : undefined,
+          note: manualNote.trim() || undefined,
+        },
+      }),
+    onSuccess: async (res) => {
+      toast({
+        title: "Paiement enregistré & clé prolongée",
+        description: `Même clé API conservée — valide jusqu'au ${formatDateTime(res.appliedExpiresTo)}`,
+      });
+      setManualPayOpen(false);
+      setManualTxRef("");
+      setManualSender("");
+      setManualAmount("");
+      setManualNote("");
+      await invalidateBilling();
+    },
+    onError: (err: any) => {
+      toast({ title: "Erreur", description: err?.message || "Enregistrement impossible", variant: "destructive" });
+    },
+  });
+
+  const handleQrFileSelected = (provider: "wave" | "pispi", file: File | null) => {
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/jpg", "image/webp"].includes(file.type.toLowerCase())) {
+      toast({
+        title: "Format non supporté",
+        description: "Choisissez une image PNG, JPEG ou WebP de votre carte QR.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      toast({
+        title: "Fichier trop volumineux",
+        description: "La taille maximale autorisée pour la carte QR est de 4 Mo.",
+        variant: "destructive",
+      });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : "";
+      if (!dataUrl) return;
+      setMethodDrafts((prev) => {
+        const base = prev[provider] || toMethodDraft(methods.find((m) => m.provider === provider)!);
+        return {
+          ...prev,
+          [provider]: {
+            ...base,
+            pendingQrDataUrl: dataUrl,
+            pendingQrMime: file.type,
+            removeQrImage: false,
+          },
+        };
+      });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleOpenProofModal = async (payment: PartnerPaymentItem) => {
+    setProofModal({ loading: true, paymentId: payment.id, provider: payment.provider, transactionRef: payment.transactionRef });
+    try {
+      const res = await apiRequest<{ dataUrl: string; provider: string; transactionRef: string | null }>({
+        url: `/api/superadmin/api-center/partners/billing/payments/${payment.id}/proof`,
+        method: "GET",
+      });
+      setProofModal({
+        loading: false,
+        paymentId: payment.id,
+        provider: res.provider,
+        transactionRef: res.transactionRef,
+        dataUrl: res.dataUrl,
+      });
+    } catch (err: any) {
+      setProofModal({
+        loading: false,
+        paymentId: payment.id,
+        error: err?.message || "Impossible de charger la capture de paiement.",
+      });
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* 1. FILE DE VALIDATION DES PAIEMENTS */}
+      <Card>
+        <CardHeader>
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div>
+              <CardTitle className="text-base flex items-center gap-2">
+                <CreditCard className="h-4 w-4 text-emerald-600" />
+                File de validation des paiements partenaires
+              </CardTitle>
+              <CardDescription>
+                Validez une preuve Wave ou PI-SPI pour prolonger automatiquement la <strong>même clé API</strong> (sans régénération).
+              </CardDescription>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => invalidateBilling()}
+              >
+                <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                Actualiser
+              </Button>
+              <Button
+                size="sm"
+                className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                disabled={activeKeys.length === 0 || plans.length === 0}
+                onClick={() => {
+                  if (!manualKeyId && activeKeys[0]) setManualKeyId(String(activeKeys[0].id));
+                  if (plans[0]) setManualPlanCode(plans[0].code);
+                  setManualPayOpen(true);
+                }}
+              >
+                <Plus className="h-3.5 w-3.5 mr-1.5" />
+                Enregistrer un paiement manuel
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5 pt-2">
+            {(
+              [
+                { id: "pending_review", label: "En attente", count: paymentCounts.pending_review },
+                { id: "approved", label: "Validés", count: paymentCounts.approved },
+                { id: "rejected", label: "Rejetés", count: paymentCounts.rejected },
+                { id: "all", label: "Tous", count: paymentCounts.all },
+              ] as const
+            ).map((tab) => {
+              const active = paymentStatusFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setPaymentStatusFilter(tab.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                    active
+                      ? "bg-emerald-600 text-white border-emerald-600"
+                      : "bg-muted/40 text-muted-foreground border-transparent hover:bg-muted"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <Badge
+                    variant={active ? "secondary" : "outline"}
+                    className={`text-[10px] px-1.5 py-0 ${
+                      tab.id === "pending_review" && tab.count > 0 && !active
+                        ? "bg-amber-100 text-amber-800 border-amber-300"
+                        : ""
+                    }`}
+                  >
+                    {tab.count}
+                  </Badge>
+                </button>
+              );
+            })}
+          </div>
+        </CardHeader>
+
+        <CardContent className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Date</TableHead>
+                <TableHead>Application / Clé API</TableHead>
+                <TableHead>Formule & Montant</TableHead>
+                <TableHead>Moyen</TableHead>
+                <TableHead>Référence / Preuve</TableHead>
+                <TableHead>Statut & Prolongation</TableHead>
+                <TableHead className="text-right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {payments.map((p) => (
+                <TableRow key={p.id}>
+                  <TableCell className="text-xs whitespace-nowrap">{formatDateTime(p.createdAt)}</TableCell>
+                  <TableCell className="text-xs">
+                    <div className="font-medium">{p.appName}</div>
+                    <div className="text-muted-foreground">
+                      {p.keyLabel} • <span className="font-mono">{p.keyPrefix}•••</span>
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-xs">
+                    <div className="font-medium">{p.planName}</div>
+                    <div className="text-emerald-700 font-semibold">
+                      {formatXof(p.paidAmountXof ?? p.expectedAmountXof)}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <Badge
+                      variant="outline"
+                      className={
+                        p.provider === "wave"
+                          ? "bg-sky-50 text-sky-800 border-sky-200"
+                          : "bg-indigo-50 text-indigo-800 border-indigo-200"
+                      }
+                    >
+                      {p.provider === "wave" ? "Wave" : "PI-SPI"}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-xs max-w-[240px]">
+                    {p.transactionRef && (
+                      <div className="font-mono text-[11px] break-all">Réf: {p.transactionRef}</div>
+                    )}
+                    {p.senderAccount && (
+                      <div className="text-[11px] text-muted-foreground">Compte: {p.senderAccount}</div>
+                    )}
+                    {p.partnerNote && (
+                      <div className="text-[11px] text-muted-foreground italic break-words">{p.partnerNote}</div>
+                    )}
+                    {p.hasProofImage && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="mt-1 h-7 text-[11px]"
+                        onClick={() => handleOpenProofModal(p)}
+                      >
+                        <ImageIcon className="h-3 w-3 mr-1" />
+                        Voir la capture
+                      </Button>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-xs">
+                    {p.status === "pending_review" && (
+                      <Badge className="bg-amber-500 hover:bg-amber-500 text-white">En attente</Badge>
+                    )}
+                    {p.status === "approved" && (
+                      <div className="space-y-0.5">
+                        <Badge className="bg-emerald-600">Validé</Badge>
+                        {p.appliedExpiresTo && (
+                          <div className="text-[11px] text-emerald-700">
+                            Valide jusqu'au {formatDateTime(p.appliedExpiresTo)}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {p.status === "rejected" && (
+                      <div className="space-y-0.5">
+                        <Badge variant="destructive">Rejeté</Badge>
+                        {p.rejectionReason && (
+                          <div className="text-[11px] text-red-600 break-words">{p.rejectionReason}</div>
+                        )}
+                      </div>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {p.status === "pending_review" ? (
+                      <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                        <Button
+                          size="sm"
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white h-8"
+                          disabled={approvePaymentMutation.isPending}
+                          onClick={() => approvePaymentMutation.mutate(p.id)}
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
+                          Valider & prolonger
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="text-red-600 border-red-200 hover:bg-red-50 h-8"
+                          onClick={() => {
+                            setRejectTarget(p);
+                            setRejectReason("");
+                          }}
+                        >
+                          <XCircle className="h-3.5 w-3.5 mr-1" />
+                          Rejeter
+                        </Button>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-muted-foreground">
+                        {p.reviewedAt ? formatDateTime(p.reviewedAt) : "Traité"}
+                      </span>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+              {payments.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={7} className="text-center text-muted-foreground py-8 text-xs sm:text-sm">
+                    Aucun paiement dans cette catégorie pour le moment.
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+
+      {/* 2. MOYENS DE PAIEMENT : WAVE & PI-SPI (SANS API OFFICIELLE REQUISE) */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        {methods.map((m) => {
+          const draft = methodDrafts[m.provider] ?? toMethodDraft(m);
+          const isPispi = m.provider === "pispi";
+          const serverQrUrl =
+            m.hasQrImage && !draft.removeQrImage
+              ? `/api/partner/v1/billing/qr/${m.provider}${m.qrUpdatedAt ? `?v=${new Date(m.qrUpdatedAt).getTime()}` : ""}`
+              : null;
+          const previewQrSrc = draft.pendingQrDataUrl || serverQrUrl;
+
+          const updateDraft = (patch: Partial<MethodDraft>) => {
+            setMethodDrafts((prev) => ({
+              ...prev,
+              [m.provider]: { ...(prev[m.provider] ?? toMethodDraft(m)), ...patch },
+            }));
+          };
+
+          return (
+            <Card key={m.provider} className={isPispi ? "border-indigo-200/80" : "border-sky-200/80"}>
+              <CardHeader className="pb-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <QrCode className={`h-4 w-4 ${isPispi ? "text-indigo-600" : "text-sky-600"}`} />
+                      <span>{isPispi ? "PI-SPI (Paiement Instantané UEMOA)" : "Wave (Lien marchand & Carte QR)"}</span>
+                    </CardTitle>
+                    <CardDescription className="mt-1">
+                      {isPispi
+                        ? "Configurez votre Alias PI-SPI, votre QR code et (optionnel) un lien de paiement sans dépendre d'une API bancaire."
+                        : "Configurez votre lien marchand générique Wave, des liens par formule (optionnel) et la photo de votre carte QR Wave."}
+                    </CardDescription>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Label className="text-xs">{draft.isEnabled ? "Actif" : "Masqué"}</Label>
+                    <Switch
+                      checked={draft.isEnabled}
+                      onCheckedChange={(v) => updateDraft({ isEnabled: v })}
+                    />
+                  </div>
+                </div>
+              </CardHeader>
+
+              <CardContent className="space-y-4">
+                {/* Alias PI-SPI (prioritaire pour PI-SPI, optionnel pour Wave) */}
+                {isPispi && (
+                  <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-2.5">
+                    <div className="text-xs font-semibold text-indigo-900">
+                      Alias PI-SPI UEMOA (utilisable immédiatement sans API)
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-[11px]">Libellé affiché</Label>
+                        <Input
+                          className="bg-white h-9 text-xs"
+                          value={draft.aliasLabel}
+                          onChange={(e) => updateDraft({ aliasLabel: e.target.value })}
+                          placeholder="Alias PI-SPI"
+                        />
+                      </div>
+                      <div className="sm:col-span-2 space-y-1">
+                        <Label className="text-[11px]">Votre Alias PI-SPI (ex: numéro, SHID ou alias marchand)</Label>
+                        <div className="flex gap-1.5">
+                          <Input
+                            className="bg-white h-9 text-xs font-mono"
+                            value={draft.paymentAlias}
+                            onChange={(e) => updateDraft({ paymentAlias: e.target.value })}
+                            placeholder="Ex: SN-DEFCCS-SCODI ou +221 77 ..."
+                          />
+                          {draft.paymentAlias.trim() && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-9 shrink-0 bg-white"
+                              onClick={async () => {
+                                await navigator.clipboard.writeText(draft.paymentAlias.trim());
+                                setCopiedAliasProvider(m.provider);
+                                setTimeout(() => setCopiedAliasProvider(null), 1800);
+                              }}
+                            >
+                              {copiedAliasProvider === m.provider ? (
+                                <Check className="h-3.5 w-3.5 text-emerald-600" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" />
+                              )}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Lien marchand générique */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">
+                    {isPispi ? "Lien de paiement PI-SPI générique (optionnel)" : "Lien marchand générique Wave (https://...)"}
+                  </Label>
+                  <div className="flex gap-1.5">
+                    <Input
+                      className="text-xs"
+                      value={draft.defaultPaymentUrl}
+                      onChange={(e) => updateDraft({ defaultPaymentUrl: e.target.value })}
+                      placeholder={isPispi ? "https://..." : "https://pay.wave.com/m/VOTRE_MARCHAND/..."}
+                    />
+                    {draft.defaultPaymentUrl.trim() && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="shrink-0"
+                        onClick={() => window.open(draft.defaultPaymentUrl.trim(), "_blank", "noopener,noreferrer")}
+                        title="Tester le lien"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Utilisé par défaut pour toutes les formules (le partenaire saisit le montant indiqué ci-dessous si aucun lien spécifique n'est défini).
+                  </p>
+                </div>
+
+                {/* Liens programmés par formule (optionnel) */}
+                {plans.length > 0 && (
+                  <div className="rounded-lg border bg-slate-50/60 p-3 space-y-2">
+                    <div className="text-xs font-medium text-slate-700">
+                      Liens programmés spécifiques par formule (optionnel)
+                    </div>
+                    <div className="space-y-2">
+                      {plans.map((plan) => (
+                        <div key={plan.code} className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 items-center">
+                          <div className="text-[11px] text-muted-foreground">
+                            <span className="font-medium text-foreground">{plan.name}</span> ({formatXof(plan.amountXof)})
+                          </div>
+                          <Input
+                            className="sm:col-span-2 h-8 text-xs bg-white"
+                            value={draft.planPaymentUrls[plan.code] || ""}
+                            onChange={(e) =>
+                              updateDraft({
+                                planPaymentUrls: {
+                                  ...draft.planPaymentUrls,
+                                  [plan.code]: e.target.value,
+                                },
+                              })
+                            }
+                            placeholder="Vide = utilise le lien générique"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Carte QR (Upload + aperçu) */}
+                <div className="rounded-xl border p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="text-xs font-semibold flex items-center gap-1.5">
+                      <QrCode className="h-3.5 w-3.5 text-emerald-600" />
+                      Image / photo de votre carte QR ({isPispi ? "PI-SPI" : "Wave"})
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border bg-white hover:bg-slate-50 text-xs font-medium cursor-pointer">
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>{previewQrSrc ? "Changer l'image" : "Importer la carte QR"}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0] ?? null;
+                            handleQrFileSelected(m.provider, f);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      {previewQrSrc && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 text-red-600 hover:bg-red-50"
+                          onClick={() =>
+                            updateDraft({
+                              pendingQrDataUrl: null,
+                              pendingQrMime: null,
+                              removeQrImage: true,
+                            })
+                          }
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  {previewQrSrc ? (
+                    <div className="flex flex-col sm:flex-row items-center gap-3 bg-slate-50 rounded-lg p-2.5 border">
+                      <img
+                        src={previewQrSrc}
+                        alt={`Carte QR ${m.displayName}`}
+                        className="w-36 h-36 object-contain rounded-lg border bg-white p-1 shrink-0"
+                      />
+                      <div className="text-[11px] text-muted-foreground space-y-1">
+                        <div className="font-medium text-foreground">
+                          {draft.pendingQrDataUrl
+                            ? "Nouvelle image prête — cliquez sur Enregistrer pour publier."
+                            : "Carte QR actuellement visible sur le portail partenaire."}
+                        </div>
+                        <div>
+                          URL publique de la carte :{" "}
+                          <code className="bg-muted px-1 rounded">/api/partner/v1/billing/qr/{m.provider}</code>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-center py-4 rounded-lg border border-dashed text-xs text-muted-foreground">
+                      Aucune image QR importée. Importez la photo/capture de votre carte {isPispi ? "PI-SPI" : "Wave"} (PNG, JPEG ou WebP, max 4 Mo).
+                    </div>
+                  )}
+                </div>
+
+                {/* Instructions */}
+                <div className="space-y-1">
+                  <Label className="text-xs font-medium">Instructions affichées au partenaire</Label>
+                  <Textarea
+                    rows={2}
+                    className="text-xs"
+                    value={draft.instructions}
+                    onChange={(e) => updateDraft({ instructions: e.target.value })}
+                  />
+                </div>
+
+                <div className="flex justify-end">
+                  <Button
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                    disabled={saveMethodMutation.isPending}
+                    onClick={() => saveMethodMutation.mutate({ provider: m.provider, draft })}
+                  >
+                    <Save className="h-3.5 w-3.5 mr-1.5" />
+                    Enregistrer {isPispi ? "PI-SPI" : "Wave"}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          );
+        })}
+      </div>
+
+      {/* 3. TARIFS DES ABONNEMENTS (MODIFIABLES) */}
+      <Card>
+        <CardHeader>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base">Tarifs des abonnements API (FCFA)</CardTitle>
+              <CardDescription>
+                Modifiez librement les montants et durées (ex : 3 mois, Annuel). Les changements s'appliquent aux prochains renouvellements.
+              </CardDescription>
+            </div>
+            <Button size="sm" variant="outline" onClick={() => setNewPlanOpen(true)}>
+              <Plus className="h-3.5 w-3.5 mr-1.5" />
+              Ajouter une formule
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {plans.map((p) => {
+            const d = planDrafts[p.code] ?? {
+              name: p.name,
+              description: p.description || "",
+              durationMonths: String(p.durationMonths),
+              amountXof: String(p.amountXof),
+              isActive: p.isActive,
+            };
+            const setField = (patch: Partial<typeof d>) =>
+              setPlanDrafts((prev) => ({ ...prev, [p.code]: { ...d, ...patch } }));
+
+            return (
+              <div key={p.code} className="rounded-xl border p-3.5 space-y-3 bg-slate-50/40">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                  <div className="md:col-span-4 space-y-1">
+                    <Label className="text-[11px]">
+                      Nom de la formule (<code className="text-[10px]">{p.code}</code>)
+                    </Label>
+                    <Input
+                      className="bg-white h-9 text-xs"
+                      value={d.name}
+                      onChange={(e) => setField({ name: e.target.value })}
+                    />
+                  </div>
+                  <div className="md:col-span-2 space-y-1">
+                    <Label className="text-[11px]">Durée (mois)</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={120}
+                      className="bg-white h-9 text-xs"
+                      value={d.durationMonths}
+                      onChange={(e) => setField({ durationMonths: e.target.value })}
+                    />
+                  </div>
+                  <div className="md:col-span-3 space-y-1">
+                    <Label className="text-[11px]">Montant (FCFA / XOF)</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      step={500}
+                      className="bg-white h-9 text-xs font-semibold"
+                      value={d.amountXof}
+                      onChange={(e) => setField({ amountXof: e.target.value })}
+                    />
+                  </div>
+                  <div className="md:col-span-3 flex items-center justify-between md:justify-end gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Switch checked={d.isActive} onCheckedChange={(v) => setField({ isActive: v })} />
+                      <span className="text-xs text-muted-foreground">{d.isActive ? "Active" : "Inactive"}</span>
+                    </div>
+                    <Button
+                      size="sm"
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white h-9"
+                      disabled={updatePlanMutation.isPending}
+                      onClick={() =>
+                        updatePlanMutation.mutate({
+                          code: p.code,
+                          name: d.name.trim(),
+                          description: d.description.trim(),
+                          durationMonths: Number(d.durationMonths),
+                          amountXof: Number(d.amountXof),
+                          isActive: d.isActive,
+                        })
+                      }
+                    >
+                      <Save className="h-3.5 w-3.5 mr-1" />
+                      Enregistrer
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </CardContent>
+      </Card>
+
+      {/* Dialog : Nouvelle formule */}
+      <Dialog open={newPlanOpen} onOpenChange={setNewPlanOpen}>
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle>Nouvelle formule d'abonnement</DialogTitle>
+            <DialogDescription>Créez une durée et un tarif personnalisés en FCFA.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-1">
+              <Label className="text-xs">Nom de la formule *</Label>
+              <Input value={newPlanName} onChange={(e) => setNewPlanName(e.target.value)} placeholder="Ex: Semestriel (6 mois)" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs">Durée (mois) *</Label>
+                <Input type="number" min={1} max={120} value={newPlanDuration} onChange={(e) => setNewPlanDuration(e.target.value)} />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Montant (FCFA) *</Label>
+                <Input type="number" min={0} step={500} value={newPlanAmount} onChange={(e) => setNewPlanAmount(e.target.value)} />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Description</Label>
+              <Input value={newPlanDesc} onChange={(e) => setNewPlanDesc(e.target.value)} placeholder="Accès API partenaire 6 mois" />
+            </div>
+          </div>
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+            <Button variant="outline" onClick={() => setNewPlanOpen(false)}>Annuler</Button>
+            <Button
+              className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              disabled={!newPlanName.trim() || createPlanMutation.isPending}
+              onClick={() => createPlanMutation.mutate()}
+            >
+              Créer la formule
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog : Enregistrer un paiement manuel & prolonger la même clé */}
+      <Dialog open={manualPayOpen} onOpenChange={setManualPayOpen}>
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl">
+          <DialogHeader>
+            <DialogTitle>Enregistrer un paiement manuel</DialogTitle>
+            <DialogDescription>
+              Valide immédiatement le paiement Wave ou PI-SPI et prolonge la <strong>même clé API</strong> sans la changer.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-1">
+              <Label className="text-xs">Clé API à prolonger *</Label>
+              <Select value={manualKeyId} onValueChange={setManualKeyId}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Sélectionner une clé" />
+                </SelectTrigger>
+                <SelectContent>
+                  {activeKeys.map((k) => (
+                    <SelectItem key={k.id} value={String(k.id)}>
+                      {k.appName} — {k.label} ({k.keyPrefix}•••)
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs">Formule *</Label>
+                <Select value={manualPlanCode} onValueChange={setManualPlanCode}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {plans.map((p) => (
+                      <SelectItem key={p.code} value={p.code}>
+                        {p.name} ({formatXof(p.amountXof)})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Moyen de paiement *</Label>
+                <Select value={manualProvider} onValueChange={(v: any) => setManualProvider(v)}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="wave">Wave</SelectItem>
+                    <SelectItem value="pispi">PI-SPI UEMOA</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs">ID / Référence transaction</Label>
+                <Input value={manualTxRef} onChange={(e) => setManualTxRef(e.target.value)} placeholder="Ex: TXN-WAVE-..." />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Montant reçu (FCFA)</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  value={manualAmount}
+                  onChange={(e) => setManualAmount(e.target.value)}
+                  placeholder="Tarif par défaut"
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Numéro / Compte émetteur (optionnel)</Label>
+              <Input value={manualSender} onChange={(e) => setManualSender(e.target.value)} placeholder="Ex: +221 77 ..." />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Note interne (optionnel)</Label>
+              <Textarea rows={2} value={manualNote} onChange={(e) => setManualNote(e.target.value)} placeholder="Reçu confirmé sur Wave / PI-SPI..." />
+            </div>
+          </div>
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+            <Button variant="outline" onClick={() => setManualPayOpen(false)}>Annuler</Button>
+            <Button
+              className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              disabled={!manualKeyId || !manualPlanCode || manualPaymentMutation.isPending}
+              onClick={() => manualPaymentMutation.mutate()}
+            >
+              Valider & prolonger la clé
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog : Aperçu capture justificative */}
+      <Dialog open={!!proofModal} onOpenChange={(o) => !o && setProofModal(null)}>
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl">
+          <DialogHeader>
+            <DialogTitle>Justificatif de paiement #{proofModal?.paymentId}</DialogTitle>
+            <DialogDescription>
+              {proofModal?.provider ? `${proofModal.provider.toUpperCase()}` : ""}
+              {proofModal?.transactionRef ? ` — Réf: ${proofModal.transactionRef}` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="py-2">
+            {proofModal?.loading && (
+              <div className="text-center py-10 text-sm text-muted-foreground">Chargement de la capture...</div>
+            )}
+            {proofModal?.error && (
+              <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg p-3">{proofModal.error}</div>
+            )}
+            {proofModal?.dataUrl && (
+              <img
+                src={proofModal.dataUrl}
+                alt="Preuve de paiement"
+                className="w-full max-h-[65dvh] object-contain rounded-lg border bg-slate-50"
+              />
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setProofModal(null)}>Fermer</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog : Rejeter un paiement */}
+      <Dialog open={!!rejectTarget} onOpenChange={(o) => !o && setRejectTarget(null)}>
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-red-600">Rejeter la preuve de paiement</DialogTitle>
+            <DialogDescription>
+              Demande #{rejectTarget?.id} pour <strong>{rejectTarget?.appName}</strong> ({rejectTarget?.planName}). Indiquez le motif afin que le partenaire puisse soumettre une preuve valide.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label className="text-xs">Motif du rejet *</Label>
+            <Textarea
+              rows={3}
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder="Ex: Référence introuvable sur le relevé Wave, ou montant incomplet..."
+            />
+          </div>
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+            <Button variant="outline" onClick={() => setRejectTarget(null)}>Annuler</Button>
+            <Button
+              variant="destructive"
+              disabled={!rejectReason.trim() || rejectPaymentMutation.isPending}
+              onClick={() =>
+                rejectTarget &&
+                rejectPaymentMutation.mutate({ paymentId: rejectTarget.id, reason: rejectReason.trim() })
+              }
+            >
+              Confirmer le rejet
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

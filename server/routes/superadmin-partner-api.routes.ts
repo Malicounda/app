@@ -14,6 +14,19 @@ import {
   savePartnerSecurityPolicy,
   slugifyAppName,
 } from '../lib/partnerApiControl.js';
+import {
+  approvePartnerPaymentAndExtendKey,
+  ensurePartnerBillingTables,
+  listPartnerPlans,
+  listPaymentMethods,
+  mapPaymentMethodRow,
+  mapPlanRow,
+  normalizePaymentUrl,
+  validateBase64Image,
+  type PartnerBillingMode,
+  type PartnerSubscriptionStatus,
+  type PaymentProviderCode,
+} from '../lib/partnerBilling.js';
 
 const router = Router();
 
@@ -52,10 +65,10 @@ function mapAppRow(r: any) {
 // 1. Vue d'ensemble des API partenaires
 router.get('/overview', async (req: Request, res: Response) => {
   try {
-    await ensurePartnerApiTables();
+    await ensurePartnerBillingTables();
     const policy = await getPartnerSecurityPolicy();
 
-    const [appsAgg, keysAgg, logsAgg, recentBlocked] = await Promise.all([
+    const [appsAgg, keysAgg, logsAgg, recentBlocked, billingAgg] = await Promise.all([
       db.execute(sql`
         SELECT
           COUNT(*)::int AS total_apps,
@@ -67,7 +80,9 @@ router.get('/overview', async (req: Request, res: Response) => {
           COUNT(*)::int AS total_keys,
           COUNT(*) FILTER (WHERE status = 'active' AND (expires_at IS NULL OR expires_at > NOW()))::int AS active_keys,
           COUNT(*) FILTER (WHERE status = 'revoked')::int AS revoked_keys,
-          COUNT(*) FILTER (WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at <= NOW())::int AS expired_keys
+          COUNT(*) FILTER (WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at <= NOW())::int AS expired_keys,
+          COUNT(*) FILTER (WHERE billing_mode = 'paid' AND status = 'active')::int AS paid_keys,
+          COUNT(*) FILTER (WHERE billing_mode <> 'paid' AND status = 'active')::int AS exempt_keys
         FROM api_partner_keys
       `),
       db.execute(sql`
@@ -86,11 +101,19 @@ router.get('/overview', async (req: Request, res: Response) => {
         ORDER BY hits DESC
         LIMIT 6
       `),
+      db.execute(sql`
+        SELECT
+          COUNT(*) FILTER (WHERE status = 'pending_review')::int AS pending_payments,
+          COUNT(*) FILTER (WHERE status = 'approved')::int AS approved_payments,
+          COALESCE(SUM(paid_amount_xof) FILTER (WHERE status = 'approved'), 0)::bigint AS total_revenue_xof
+        FROM api_partner_payments
+      `),
     ]);
 
     const a = extractRows(appsAgg)[0] || {};
     const k = extractRows(keysAgg)[0] || {};
     const l = extractRows(logsAgg)[0] || {};
+    const b = extractRows(billingAgg)[0] || {};
 
     res.json({
       stats: {
@@ -100,6 +123,11 @@ router.get('/overview', async (req: Request, res: Response) => {
         activeKeys: Number(k.active_keys || 0),
         revokedKeys: Number(k.revoked_keys || 0),
         expiredKeys: Number(k.expired_keys || 0),
+        paidKeys: Number(k.paid_keys || 0),
+        exemptKeys: Number(k.exempt_keys || 0),
+        pendingPaymentsCount: Number(b.pending_payments || 0),
+        approvedPaymentsCount: Number(b.approved_payments || 0),
+        totalRevenueXof: Number(b.total_revenue_xof || 0),
         calls24h: Number(l.calls_24h || 0),
         allowed24h: Number(l.allowed_24h || 0),
         denied24h: Number(l.denied_24h || 0),
@@ -326,7 +354,7 @@ router.delete('/apps/:id', async (req: Request, res: Response) => {
 // 7. Liste des clés API (sans jamais renvoyer le hash ou secret complet)
 router.get('/keys', async (req: Request, res: Response) => {
   try {
-    await ensurePartnerApiTables();
+    await ensurePartnerBillingTables();
     const appIdFilter = Number(req.query.appId || 0);
 
     const rows = Number.isInteger(appIdFilter) && appIdFilter > 0
@@ -354,6 +382,10 @@ router.get('/keys', async (req: Request, res: Response) => {
         label: String(r.label || ''),
         keyPrefix: String(r.key_prefix || ''),
         status: String(r.status || 'active'),
+        billingMode: String(r.billing_mode || 'exempt') === 'paid' ? 'paid' : 'exempt',
+        subscriptionStatus: String(r.subscription_status || 'active'),
+        currentPlanCode: r.current_plan_code ? String(r.current_plan_code) : null,
+        lastPaidAt: r.last_paid_at || null,
         isExpired: Boolean(r.expires_at && new Date(r.expires_at).getTime() <= Date.now()),
         expiresAt: r.expires_at,
         lastUsedAt: r.last_used_at,
@@ -375,9 +407,9 @@ router.get('/keys', async (req: Request, res: Response) => {
 // 8. Générer une nouvelle clé API (le secret complet est retourné UNE seule fois)
 router.post('/keys', async (req: Request, res: Response) => {
   try {
-    await ensurePartnerApiTables();
+    await ensurePartnerBillingTables();
     const userId = Number((req as any).user?.id || 0) || null;
-    const { appId, label, expiresInDays } = req.body || {};
+    const { appId, label, expiresInDays, billingMode, subscriptionStatus, currentPlanCode } = req.body || {};
 
     const parsedAppId = Number(appId);
     if (!Number.isInteger(parsedAppId) || parsedAppId <= 0) {
@@ -389,6 +421,16 @@ router.post('/keys', async (req: Request, res: Response) => {
     if (appRows.length === 0) {
       return res.status(404).json({ message: 'Application introuvable' });
     }
+
+    const cleanBillingMode: PartnerBillingMode = String(billingMode || 'exempt') === 'paid' ? 'paid' : 'exempt';
+    const validSubStatuses = new Set<PartnerSubscriptionStatus>(['active', 'pending_payment', 'expired', 'suspended']);
+    const cleanSubscriptionStatus: PartnerSubscriptionStatus =
+      cleanBillingMode === 'exempt'
+        ? 'active'
+        : (validSubStatuses.has(String(subscriptionStatus) as PartnerSubscriptionStatus)
+            ? (String(subscriptionStatus) as PartnerSubscriptionStatus)
+            : 'pending_payment');
+    const cleanPlanCode = currentPlanCode ? String(currentPlanCode).trim() || null : null;
 
     const policy = await getPartnerSecurityPolicy();
     const ttlDaysRaw = expiresInDays === null || expiresInDays === '' ? null : Number(expiresInDays ?? policy.defaultKeyTtlDays);
@@ -402,7 +444,9 @@ router.post('/keys', async (req: Request, res: Response) => {
 
     const inserted = await db.execute(sql`
       INSERT INTO api_partner_keys (
-        app_id, label, key_prefix, key_hash, key_encrypted, status, expires_at, created_by, created_at
+        app_id, label, key_prefix, key_hash, key_encrypted, status,
+        billing_mode, subscription_status, current_plan_code,
+        expires_at, created_by, created_at
       ) VALUES (
         ${parsedAppId},
         ${cleanLabel},
@@ -410,6 +454,9 @@ router.post('/keys', async (req: Request, res: Response) => {
         ${keyHash},
         ${keyEncrypted},
         'active',
+        ${cleanBillingMode},
+        ${cleanSubscriptionStatus},
+        ${cleanPlanCode},
         ${expiresAt ? expiresAt.toISOString() : null},
         ${userId},
         NOW()
@@ -426,6 +473,9 @@ router.post('/keys', async (req: Request, res: Response) => {
         label: String(r.label),
         keyPrefix: String(r.key_prefix),
         status: String(r.status),
+        billingMode: String(r.billing_mode || 'exempt'),
+        subscriptionStatus: String(r.subscription_status || 'active'),
+        currentPlanCode: r.current_plan_code ? String(r.current_plan_code) : null,
         expiresAt: r.expires_at,
         canReveal: true,
         createdAt: r.created_at,
@@ -435,6 +485,79 @@ router.post('/keys', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('[Partner API Center] create key error:', error);
     res.status(500).json({ message: 'Erreur lors de la génération de la clé API' });
+  }
+});
+
+// 8d. Basculer une clé entre Gratuite (exemptée) et Payante (abonnement requis)
+router.patch('/keys/:id/billing', async (req: Request, res: Response) => {
+  try {
+    await ensurePartnerBillingTables();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'ID clé invalide' });
+    }
+
+    const existingRows = extractRows(await db.execute(sql`
+      SELECT id, status, billing_mode, subscription_status, current_plan_code, expires_at
+      FROM api_partner_keys
+      WHERE id = ${id}
+      LIMIT 1
+    `));
+    if (existingRows.length === 0) {
+      return res.status(404).json({ message: 'Clé API introuvable' });
+    }
+    const cur = existingRows[0];
+    if (cur.status === 'revoked') {
+      return res.status(400).json({ message: "Impossible de modifier la facturation d'une clé révoquée." });
+    }
+
+    const body = req.body || {};
+    const nextBillingMode: PartnerBillingMode =
+      body.billingMode !== undefined
+        ? (String(body.billingMode) === 'paid' ? 'paid' : 'exempt')
+        : (String(cur.billing_mode || 'exempt') === 'paid' ? 'paid' : 'exempt');
+
+    const validSubStatuses = new Set<PartnerSubscriptionStatus>(['active', 'pending_payment', 'expired', 'suspended']);
+    let nextSubStatus: PartnerSubscriptionStatus;
+    if (body.subscriptionStatus !== undefined && validSubStatuses.has(String(body.subscriptionStatus) as PartnerSubscriptionStatus)) {
+      nextSubStatus = String(body.subscriptionStatus) as PartnerSubscriptionStatus;
+    } else if (nextBillingMode === 'exempt') {
+      nextSubStatus = 'active';
+    } else {
+      const hasFutureExpiry = Boolean(cur.expires_at && new Date(cur.expires_at).getTime() > Date.now());
+      nextSubStatus = hasFutureExpiry ? 'active' : 'pending_payment';
+    }
+
+    const nextPlanCode =
+      body.currentPlanCode !== undefined
+        ? (body.currentPlanCode ? String(body.currentPlanCode).trim() : null)
+        : (cur.current_plan_code ? String(cur.current_plan_code) : null);
+
+    const updated = extractRows(await db.execute(sql`
+      UPDATE api_partner_keys
+      SET
+        billing_mode = ${nextBillingMode},
+        subscription_status = ${nextSubStatus},
+        current_plan_code = ${nextPlanCode}
+      WHERE id = ${id}
+      RETURNING id, billing_mode, subscription_status, current_plan_code, expires_at, last_paid_at
+    `));
+
+    const u = updated[0];
+    res.json({
+      ok: true,
+      key: {
+        id: Number(u.id),
+        billingMode: String(u.billing_mode),
+        subscriptionStatus: String(u.subscription_status),
+        currentPlanCode: u.current_plan_code ? String(u.current_plan_code) : null,
+        expiresAt: u.expires_at,
+        lastPaidAt: u.last_paid_at,
+      },
+    });
+  } catch (error) {
+    console.error('[Partner API Center] update key billing error:', error);
+    res.status(500).json({ message: 'Erreur lors de la mise à jour du mode de facturation de la clé' });
   }
 });
 
@@ -745,6 +868,556 @@ router.put('/policy', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('[Partner API Center] put policy error:', error);
     res.status(500).json({ message: 'Erreur lors de la sauvegarde de la politique de sécurité' });
+  }
+});
+
+// ============================================================================
+// 12. ABONNEMENTS & PAIEMENTS PARTENAIRES (WAVE & PI-SPI UEMOA)
+// ============================================================================
+
+// 12a. Liste des formules tarifaires (3 mois, Annuel, etc.)
+router.get('/billing/plans', async (_req: Request, res: Response) => {
+  try {
+    const plans = await listPartnerPlans(false);
+    res.json({ plans });
+  } catch (error) {
+    console.error('[Partner API Billing] list plans error:', error);
+    res.status(500).json({ message: "Erreur lors du chargement des formules d'abonnement" });
+  }
+});
+
+// 12b. Créer une nouvelle formule d'abonnement
+router.post('/billing/plans', async (req: Request, res: Response) => {
+  try {
+    await ensurePartnerBillingTables();
+    const body = req.body || {};
+    const name = String(body.name || '').trim();
+    const durationMonths = Math.trunc(Number(body.durationMonths));
+    const amountXof = Math.trunc(Number(body.amountXof));
+    const description = String(body.description || '').trim();
+    const isActive = body.isActive !== false;
+
+    if (!name) {
+      return res.status(400).json({ message: 'Le nom de la formule est requis' });
+    }
+    if (!Number.isFinite(durationMonths) || durationMonths < 1 || durationMonths > 120) {
+      return res.status(400).json({ message: 'La durée doit être comprise entre 1 et 120 mois' });
+    }
+    if (!Number.isFinite(amountXof) || amountXof < 0) {
+      return res.status(400).json({ message: 'Le montant FCFA doit être un nombre positif' });
+    }
+
+    const rawCode = String(body.code || '').trim() || slugifyAppName(name).replace(/-/g, '_');
+    const code = rawCode.toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 48);
+    if (!code) {
+      return res.status(400).json({ message: 'Code de formule invalide' });
+    }
+
+    const exists = extractRows(await db.execute(sql`SELECT id FROM api_partner_plans WHERE code = ${code} LIMIT 1`));
+    if (exists.length > 0) {
+      return res.status(409).json({ message: `Une formule avec le code "${code}" existe déjà` });
+    }
+
+    const maxSortRows = extractRows(await db.execute(sql`SELECT COALESCE(MAX(sort_order), 0)::int AS max_sort FROM api_partner_plans`));
+    const nextSort = Number(maxSortRows[0]?.max_sort || 0) + 1;
+
+    const inserted = await db.execute(sql`
+      INSERT INTO api_partner_plans (code, name, description, duration_months, amount_xof, currency, is_active, sort_order, created_at, updated_at)
+      VALUES (${code}, ${name}, ${description}, ${durationMonths}, ${amountXof}, 'XOF', ${isActive}, ${nextSort}, NOW(), NOW())
+      RETURNING *
+    `);
+
+    res.status(201).json({ plan: mapPlanRow(extractRows(inserted)[0]) });
+  } catch (error) {
+    console.error('[Partner API Billing] create plan error:', error);
+    res.status(500).json({ message: 'Erreur lors de la création de la formule' });
+  }
+});
+
+// 12c. Modifier le tarif, la durée ou l'état d'une formule existante
+router.put('/billing/plans/:code', async (req: Request, res: Response) => {
+  try {
+    await ensurePartnerBillingTables();
+    const code = String(req.params.code || '').trim();
+    const existingRows = extractRows(await db.execute(sql`SELECT * FROM api_partner_plans WHERE code = ${code} LIMIT 1`));
+    if (existingRows.length === 0) {
+      return res.status(404).json({ message: 'Formule introuvable' });
+    }
+    const cur = existingRows[0];
+    const body = req.body || {};
+
+    const nextName = body.name !== undefined ? String(body.name).trim() : String(cur.name);
+    if (!nextName) {
+      return res.status(400).json({ message: 'Le nom de la formule est requis' });
+    }
+    const nextDesc = body.description !== undefined ? String(body.description).trim() : String(cur.description || '');
+    const nextDuration =
+      body.durationMonths !== undefined ? Math.trunc(Number(body.durationMonths)) : Number(cur.duration_months);
+    if (!Number.isFinite(nextDuration) || nextDuration < 1 || nextDuration > 120) {
+      return res.status(400).json({ message: 'La durée doit être comprise entre 1 et 120 mois' });
+    }
+    const nextAmount = body.amountXof !== undefined ? Math.trunc(Number(body.amountXof)) : Number(cur.amount_xof);
+    if (!Number.isFinite(nextAmount) || nextAmount < 0) {
+      return res.status(400).json({ message: 'Le montant FCFA doit être positif' });
+    }
+    const nextActive = body.isActive !== undefined ? Boolean(body.isActive) : Boolean(cur.is_active);
+
+    const updated = await db.execute(sql`
+      UPDATE api_partner_plans
+      SET
+        name = ${nextName},
+        description = ${nextDesc},
+        duration_months = ${nextDuration},
+        amount_xof = ${nextAmount},
+        is_active = ${nextActive},
+        updated_at = NOW()
+      WHERE code = ${code}
+      RETURNING *
+    `);
+
+    res.json({ plan: mapPlanRow(extractRows(updated)[0]) });
+  } catch (error) {
+    console.error('[Partner API Billing] update plan error:', error);
+    res.status(500).json({ message: 'Erreur lors de la mise à jour de la formule' });
+  }
+});
+
+// 12d. Moyens de paiement configurés (Wave & PI-SPI)
+router.get('/billing/methods', async (_req: Request, res: Response) => {
+  try {
+    const methods = await listPaymentMethods(false);
+    res.json({ methods });
+  } catch (error) {
+    console.error('[Partner API Billing] list methods error:', error);
+    res.status(500).json({ message: 'Erreur lors du chargement des moyens de paiement' });
+  }
+});
+
+// 12e. Configurer Wave ou PI-SPI (lien générique, liens par formule, alias PI-SPI, carte QR, instructions)
+router.put('/billing/methods/:provider', async (req: Request, res: Response) => {
+  try {
+    await ensurePartnerBillingTables();
+    const rawProvider = String(req.params.provider || '').trim().toLowerCase();
+    if (rawProvider !== 'wave' && rawProvider !== 'pispi') {
+      return res.status(400).json({ message: 'Fournisseur invalide (wave ou pispi)' });
+    }
+    const provider = rawProvider as PaymentProviderCode;
+    const userId = Number((req as any).user?.id || 0) || null;
+
+    const existingRows = extractRows(await db.execute(sql`SELECT * FROM api_payment_methods WHERE provider = ${provider} LIMIT 1`));
+    if (existingRows.length === 0) {
+      return res.status(404).json({ message: 'Moyen de paiement introuvable' });
+    }
+    const cur = existingRows[0];
+    const body = req.body || {};
+
+    const nextDisplayName =
+      body.displayName !== undefined ? String(body.displayName).trim() || String(cur.display_name) : String(cur.display_name);
+    const nextEnabled = body.isEnabled !== undefined ? Boolean(body.isEnabled) : Boolean(cur.is_enabled);
+    const nextInstructions = body.instructions !== undefined ? String(body.instructions || '').trim() : String(cur.instructions || '');
+    const nextAlias = body.paymentAlias !== undefined ? String(body.paymentAlias || '').trim() : String(cur.payment_alias || '');
+    const nextAliasLabel = body.aliasLabel !== undefined ? String(body.aliasLabel || '').trim() : String(cur.alias_label || '');
+
+    let nextDefaultUrl = cur.default_payment_url ? String(cur.default_payment_url) : '';
+    if (body.defaultPaymentUrl !== undefined) {
+      try {
+        nextDefaultUrl = normalizePaymentUrl(body.defaultPaymentUrl);
+      } catch (e: any) {
+        return res.status(400).json({ message: e?.message || 'Lien générique invalide' });
+      }
+    }
+
+    let nextPlanUrls = parseJsonValue<Record<string, string>>(cur.plan_payment_urls, {});
+    if (body.planPaymentUrls && typeof body.planPaymentUrls === 'object' && !Array.isArray(body.planPaymentUrls)) {
+      const cleaned: Record<string, string> = {};
+      for (const [planCode, rawUrl] of Object.entries(body.planPaymentUrls)) {
+        const cleanCode = String(planCode || '').trim();
+        if (!cleanCode) continue;
+        const val = String(rawUrl || '').trim();
+        if (!val) continue;
+        try {
+          cleaned[cleanCode] = normalizePaymentUrl(val);
+        } catch (e: any) {
+          return res.status(400).json({ message: `Lien invalide pour la formule "${cleanCode}" : ${e?.message}` });
+        }
+      }
+      nextPlanUrls = cleaned;
+    }
+
+    let nextQrData: string | null = cur.qr_image_data ? String(cur.qr_image_data) : null;
+    let nextQrMime: string | null = cur.qr_image_mime ? String(cur.qr_image_mime) : null;
+    let qrTouched = false;
+
+    if (body.removeQrImage === true) {
+      nextQrData = null;
+      nextQrMime = null;
+      qrTouched = true;
+    } else if (body.qrImageData) {
+      try {
+        const validated = validateBase64Image(body.qrImageData, body.qrImageMime);
+        nextQrData = validated.base64;
+        nextQrMime = validated.mime;
+        qrTouched = true;
+      } catch (e: any) {
+        return res.status(400).json({ message: e?.message || 'Image QR invalide' });
+      }
+    }
+
+    const updated = qrTouched
+      ? await db.execute(sql`
+          UPDATE api_payment_methods
+          SET
+            display_name = ${nextDisplayName},
+            is_enabled = ${nextEnabled},
+            default_payment_url = ${nextDefaultUrl || null},
+            plan_payment_urls = ${JSON.stringify(nextPlanUrls)}::jsonb,
+            payment_alias = ${nextAlias || null},
+            alias_label = ${nextAliasLabel || null},
+            instructions = ${nextInstructions},
+            qr_image_data = ${nextQrData},
+            qr_image_mime = ${nextQrMime},
+            qr_updated_at = ${nextQrData ? new Date().toISOString() : null},
+            updated_by = ${userId},
+            updated_at = NOW()
+          WHERE provider = ${provider}
+          RETURNING *
+        `)
+      : await db.execute(sql`
+          UPDATE api_payment_methods
+          SET
+            display_name = ${nextDisplayName},
+            is_enabled = ${nextEnabled},
+            default_payment_url = ${nextDefaultUrl || null},
+            plan_payment_urls = ${JSON.stringify(nextPlanUrls)}::jsonb,
+            payment_alias = ${nextAlias || null},
+            alias_label = ${nextAliasLabel || null},
+            instructions = ${nextInstructions},
+            updated_by = ${userId},
+            updated_at = NOW()
+          WHERE provider = ${provider}
+          RETURNING *
+        `);
+
+    res.json({ method: mapPaymentMethodRow(extractRows(updated)[0]) });
+  } catch (error) {
+    console.error('[Partner API Billing] update method error:', error);
+    res.status(500).json({ message: 'Erreur lors de la sauvegarde du moyen de paiement' });
+  }
+});
+
+// 12f. File de validation et historique des paiements partenaires
+router.get('/billing/payments', async (req: Request, res: Response) => {
+  try {
+    await ensurePartnerBillingTables();
+    const statusParam = String(req.query.status || 'all').trim().toLowerCase();
+    const limit = Math.max(10, Math.min(200, Number(req.query.limit || 100)));
+
+    const whereClause =
+      statusParam === 'pending_review' || statusParam === 'approved' || statusParam === 'rejected'
+        ? sql`p.status = ${statusParam}`
+        : sql`1 = 1`;
+
+    const [rowsRes, countsRes] = await Promise.all([
+      db.execute(sql`
+        SELECT
+          p.id, p.key_id, p.app_id, p.plan_code, p.plan_name, p.duration_months,
+          p.provider, p.verification_mode, p.expected_amount_xof, p.paid_amount_xof,
+          p.currency, p.transaction_ref, p.sender_account, p.partner_note,
+          p.status, p.reviewed_by, p.reviewed_at, p.rejection_reason,
+          p.applied_expires_from, p.applied_expires_to, p.created_at, p.updated_at,
+          (p.proof_image_data IS NOT NULL AND LENGTH(p.proof_image_data) > 0) AS has_proof_image,
+          p.proof_image_mime,
+          k.label AS key_label, k.key_prefix, k.status AS key_status,
+          k.billing_mode, k.subscription_status, k.expires_at AS key_expires_at,
+          a.name AS app_name, a.organization AS app_organization
+        FROM api_partner_payments p
+        INNER JOIN api_partner_keys k ON k.id = p.key_id
+        INNER JOIN api_partner_apps a ON a.id = p.app_id
+        WHERE ${whereClause}
+        ORDER BY
+          CASE WHEN p.status = 'pending_review' THEN 0 ELSE 1 END ASC,
+          p.created_at DESC,
+          p.id DESC
+        LIMIT ${limit}
+      `),
+      db.execute(sql`
+        SELECT
+          COUNT(*)::int AS total,
+          COUNT(*) FILTER (WHERE status = 'pending_review')::int AS pending_review,
+          COUNT(*) FILTER (WHERE status = 'approved')::int AS approved,
+          COUNT(*) FILTER (WHERE status = 'rejected')::int AS rejected
+        FROM api_partner_payments
+      `),
+    ]);
+
+    const c = extractRows(countsRes)[0] || {};
+    res.json({
+      counts: {
+        all: Number(c.total || 0),
+        pending_review: Number(c.pending_review || 0),
+        approved: Number(c.approved || 0),
+        rejected: Number(c.rejected || 0),
+      },
+      payments: extractRows(rowsRes).map((r) => ({
+        id: Number(r.id),
+        keyId: Number(r.key_id),
+        keyLabel: String(r.key_label || ''),
+        keyPrefix: String(r.key_prefix || ''),
+        keyStatus: String(r.key_status || 'active'),
+        billingMode: String(r.billing_mode || 'exempt'),
+        subscriptionStatus: String(r.subscription_status || 'active'),
+        keyExpiresAt: r.key_expires_at || null,
+        appId: Number(r.app_id),
+        appName: String(r.app_name || ''),
+        appOrganization: r.app_organization ? String(r.app_organization) : '',
+        planCode: String(r.plan_code),
+        planName: String(r.plan_name),
+        durationMonths: Number(r.duration_months),
+        provider: String(r.provider),
+        verificationMode: String(r.verification_mode || 'manual_proof'),
+        expectedAmountXof: Number(r.expected_amount_xof || 0),
+        paidAmountXof: r.paid_amount_xof != null ? Number(r.paid_amount_xof) : null,
+        currency: String(r.currency || 'XOF'),
+        transactionRef: r.transaction_ref ? String(r.transaction_ref) : null,
+        senderAccount: r.sender_account ? String(r.sender_account) : null,
+        partnerNote: r.partner_note ? String(r.partner_note) : null,
+        hasProofImage: Boolean(r.has_proof_image),
+        proofImageMime: r.proof_image_mime ? String(r.proof_image_mime) : null,
+        status: String(r.status),
+        reviewedBy: r.reviewed_by != null ? Number(r.reviewed_by) : null,
+        reviewedAt: r.reviewed_at || null,
+        rejectionReason: r.rejection_reason ? String(r.rejection_reason) : null,
+        appliedExpiresFrom: r.applied_expires_from || null,
+        appliedExpiresTo: r.applied_expires_to || null,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      })),
+    });
+  } catch (error) {
+    console.error('[Partner API Billing] list payments error:', error);
+    res.status(500).json({ message: 'Erreur lors du chargement des paiements partenaires' });
+  }
+});
+
+// 12g. Récupérer l'image justificative (capture Wave / PI-SPI) d'un paiement
+router.get('/billing/payments/:id/proof', async (req: Request, res: Response) => {
+  try {
+    await ensurePartnerBillingTables();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'ID paiement invalide' });
+    }
+    const rows = extractRows(await db.execute(sql`
+      SELECT id, proof_image_data, proof_image_mime, transaction_ref, provider
+      FROM api_partner_payments
+      WHERE id = ${id}
+      LIMIT 1
+    `));
+    if (rows.length === 0) {
+      return res.status(404).json({ message: 'Paiement introuvable' });
+    }
+    const r = rows[0];
+    if (!r.proof_image_data) {
+      return res.status(404).json({ message: 'Aucune capture jointe à ce paiement' });
+    }
+    const mime = String(r.proof_image_mime || 'image/png');
+    res.json({
+      id: Number(r.id),
+      provider: String(r.provider),
+      transactionRef: r.transaction_ref ? String(r.transaction_ref) : null,
+      mime,
+      dataUrl: `data:${mime};base64,${String(r.proof_image_data)}`,
+    });
+  } catch (error) {
+    console.error('[Partner API Billing] get payment proof error:', error);
+    res.status(500).json({ message: 'Erreur lors du chargement de la capture de paiement' });
+  }
+});
+
+// 12h. Valider un paiement en attente et prolonger la MÊME clé API
+router.post('/billing/payments/:id/approve', async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'ID paiement invalide' });
+    }
+    const userId = Number((req as any).user?.id || 0) || null;
+    const paidAmountRaw = req.body?.paidAmountXof;
+    const paidAmountXof =
+      paidAmountRaw !== undefined && paidAmountRaw !== null && paidAmountRaw !== ''
+        ? Math.max(0, Math.trunc(Number(paidAmountRaw)))
+        : undefined;
+
+    const result = await approvePartnerPaymentAndExtendKey({
+      paymentId: id,
+      reviewerUserId: userId,
+      paidAmountXof,
+    });
+
+    res.json({
+      ok: true,
+      message: 'Paiement validé et durée de la clé prolongée (même clé conservée).',
+      ...result,
+    });
+  } catch (error: any) {
+    const msg = String(error?.message || '');
+    if (msg === 'PAYMENT_NOT_FOUND') return res.status(404).json({ message: 'Paiement introuvable' });
+    if (msg === 'PAYMENT_ALREADY_APPROVED') return res.status(409).json({ message: 'Ce paiement a déjà été validé' });
+    if (msg === 'PAYMENT_ALREADY_REJECTED') return res.status(409).json({ message: 'Ce paiement a déjà été rejeté' });
+    if (msg === 'KEY_NOT_FOUND') return res.status(404).json({ message: 'Clé API associée introuvable' });
+    if (msg === 'KEY_REVOKED') return res.status(400).json({ message: 'Impossible de prolonger une clé révoquée' });
+    console.error('[Partner API Billing] approve payment error:', error);
+    res.status(500).json({ message: 'Erreur lors de la validation du paiement' });
+  }
+});
+
+// 12i. Rejeter une preuve de paiement avec motif obligatoire
+router.post('/billing/payments/:id/reject', async (req: Request, res: Response) => {
+  try {
+    await ensurePartnerBillingTables();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'ID paiement invalide' });
+    }
+    const reason = String(req.body?.reason || '').trim();
+    if (!reason) {
+      return res.status(400).json({ message: 'Veuillez indiquer le motif du rejet' });
+    }
+    const userId = Number((req as any).user?.id || 0) || null;
+
+    const existingRows = extractRows(await db.execute(sql`SELECT id, status FROM api_partner_payments WHERE id = ${id} LIMIT 1`));
+    if (existingRows.length === 0) {
+      return res.status(404).json({ message: 'Paiement introuvable' });
+    }
+    if (existingRows[0].status !== 'pending_review') {
+      return res.status(409).json({ message: 'Seul un paiement en attente peut être rejeté' });
+    }
+
+    await db.execute(sql`
+      UPDATE api_partner_payments
+      SET
+        status = 'rejected',
+        rejection_reason = ${reason},
+        reviewed_by = ${userId},
+        reviewed_at = NOW(),
+        updated_at = NOW()
+      WHERE id = ${id}
+    `);
+
+    res.json({ ok: true, id, status: 'rejected', rejectionReason: reason });
+  } catch (error) {
+    console.error('[Partner API Billing] reject payment error:', error);
+    res.status(500).json({ message: 'Erreur lors du rejet du paiement' });
+  }
+});
+
+// 12j. Enregistrer et valider directement un paiement manuel (Wave ou PI-SPI) depuis l'admin
+router.post('/billing/payments/manual', async (req: Request, res: Response) => {
+  try {
+    await ensurePartnerBillingTables();
+    const userId = Number((req as any).user?.id || 0) || null;
+    const body = req.body || {};
+
+    const keyId = Number(body.keyId);
+    const planCode = String(body.planCode || '').trim();
+    const provider = String(body.provider || '').trim().toLowerCase();
+    const transactionRef = String(body.transactionRef || '').trim();
+    const senderAccount = String(body.senderAccount || '').trim();
+    const partnerNote = String(body.note || '').trim();
+
+    if (!Number.isInteger(keyId) || keyId <= 0) {
+      return res.status(400).json({ message: 'Sélectionnez une clé API valide' });
+    }
+    if (provider !== 'wave' && provider !== 'pispi') {
+      return res.status(400).json({ message: 'Moyen de paiement invalide (wave ou pispi)' });
+    }
+    if (!planCode) {
+      return res.status(400).json({ message: "Sélectionnez une formule d'abonnement" });
+    }
+
+    const keyRows = extractRows(await db.execute(sql`
+      SELECT id, app_id, status FROM api_partner_keys WHERE id = ${keyId} LIMIT 1
+    `));
+    if (keyRows.length === 0) {
+      return res.status(404).json({ message: 'Clé API introuvable' });
+    }
+    if (keyRows[0].status === 'revoked') {
+      return res.status(400).json({ message: 'Impossible de prolonger une clé révoquée' });
+    }
+
+    const planRows = extractRows(await db.execute(sql`
+      SELECT * FROM api_partner_plans WHERE code = ${planCode} LIMIT 1
+    `));
+    if (planRows.length === 0) {
+      return res.status(404).json({ message: 'Formule introuvable' });
+    }
+    const plan = planRows[0];
+
+    const paidAmountXof =
+      body.paidAmountXof !== undefined && body.paidAmountXof !== null && body.paidAmountXof !== ''
+        ? Math.max(0, Math.trunc(Number(body.paidAmountXof)))
+        : Number(plan.amount_xof);
+
+    if (transactionRef) {
+      const dupRows = extractRows(await db.execute(sql`
+        SELECT id FROM api_partner_payments
+        WHERE provider = ${provider}
+          AND LOWER(BTRIM(transaction_ref)) = LOWER(BTRIM(${transactionRef}))
+          AND status IN ('pending_review', 'approved')
+        LIMIT 1
+      `));
+      if (dupRows.length > 0) {
+        return res.status(409).json({
+          message: 'Cette référence de transaction est déjà associée à un paiement existant.',
+        });
+      }
+    }
+
+    const inserted = await db.execute(sql`
+      INSERT INTO api_partner_payments (
+        key_id, app_id, plan_code, plan_name, duration_months,
+        provider, verification_mode, expected_amount_xof, paid_amount_xof, currency,
+        transaction_ref, sender_account, partner_note, status, created_at, updated_at
+      ) VALUES (
+        ${keyId},
+        ${Number(keyRows[0].app_id)},
+        ${String(plan.code)},
+        ${String(plan.name)},
+        ${Number(plan.duration_months)},
+        ${provider},
+        'admin_manual',
+        ${Number(plan.amount_xof)},
+        ${paidAmountXof},
+        ${String(plan.currency || 'XOF')},
+        ${transactionRef || null},
+        ${senderAccount || null},
+        ${partnerNote || 'Paiement enregistré directement par le SuperAdmin'},
+        'pending_review',
+        NOW(),
+        NOW()
+      )
+      RETURNING id
+    `);
+
+    const paymentId = Number(extractRows(inserted)[0].id);
+    const result = await approvePartnerPaymentAndExtendKey({
+      paymentId,
+      reviewerUserId: userId,
+      paidAmountXof,
+      verificationMode: 'admin_manual',
+    });
+
+    res.status(201).json({
+      ok: true,
+      message: 'Paiement enregistré et clé API prolongée (même clé conservée).',
+      ...result,
+    });
+  } catch (error: any) {
+    if (error?.code === '23505') {
+      return res.status(409).json({ message: 'Cette référence de transaction existe déjà.' });
+    }
+    console.error('[Partner API Billing] manual payment error:', error);
+    res.status(500).json({ message: "Erreur lors de l'enregistrement du paiement manuel" });
   }
 });
 
