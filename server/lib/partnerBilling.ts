@@ -256,9 +256,27 @@ export function validateBase64Image(
 let billingInitPromise: Promise<void> | null = null;
 
 export async function ensurePartnerBillingTables(): Promise<void> {
-  await ensurePartnerApiTables();
   if (!billingInitPromise) {
     billingInitPromise = (async () => {
+      // Fast-path : si la migration SQL 0086 a déjà créé les tables et colonnes,
+      // on évite tout DDL runtime (ALTER/CREATE INDEX) inutile ou restreint par ownership.
+      const probe = extractRows(
+        await db.execute(sql`
+          SELECT
+            to_regclass('public.api_partner_plans') AS plans_tbl,
+            to_regclass('public.api_payment_methods') AS methods_tbl,
+            to_regclass('public.api_partner_payments') AS payments_tbl,
+            EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'api_partner_keys' AND column_name = 'billing_mode'
+            ) AS has_billing_col
+        `)
+      )[0];
+      if (probe?.plans_tbl && probe?.methods_tbl && probe?.payments_tbl && probe?.has_billing_col) {
+        return;
+      }
+
+      await ensurePartnerApiTables();
       await db.execute(sql`
         ALTER TABLE api_partner_keys
           ADD COLUMN IF NOT EXISTS billing_mode TEXT NOT NULL DEFAULT 'exempt',

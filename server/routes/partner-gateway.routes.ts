@@ -854,10 +854,9 @@ router.get('/billing/qr/:provider', async (req: Request, res: Response) => {
 
 // Statut d'abonnement de la clé + formules actives + moyens de paiement Wave/PI-SPI (liens, alias, QR)
 router.get('/billing/status', async (req: Request, res: Response) => {
-  const ctx = await authenticatePartnerKey(req, res, { allowExpiredForBilling: true });
-  if (!ctx) return;
-
   try {
+    const ctx = await authenticatePartnerKey(req, res, { allowExpiredForBilling: true });
+    if (!ctx) return;
     const [plans, methods, recentRows] = await Promise.all([
       listPartnerPlans(true),
       listPaymentMethods(true),
@@ -930,10 +929,9 @@ router.get('/billing/status', async (req: Request, res: Response) => {
 
 // Soumission d'une preuve / référence de transaction Wave ou PI-SPI par le portail partenaire
 router.post('/billing/proofs', async (req: Request, res: Response) => {
-  const ctx = await authenticatePartnerKey(req, res, { allowExpiredForBilling: true });
-  if (!ctx) return;
-
   try {
+    const ctx = await authenticatePartnerKey(req, res, { allowExpiredForBilling: true });
+    if (!ctx) return;
     const body = req.body || {};
     const planCode = String(body.planCode || '').trim();
     const providerRaw = String(body.provider || '').trim().toLowerCase();
