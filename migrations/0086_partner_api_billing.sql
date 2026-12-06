@@ -9,6 +9,45 @@
 
 BEGIN;
 
+-- 0. S'assurer que les tables socles api_partner_apps / api_partner_keys existent
+--    (idempotent : sans effet si déjà initialisées par le serveur)
+CREATE TABLE IF NOT EXISTS public.api_partner_apps (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE,
+  client_type TEXT NOT NULL DEFAULT 'partner',
+  organization TEXT,
+  description TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  require_user_context BOOLEAN NOT NULL DEFAULT FALSE,
+  rate_limit_per_min INTEGER NOT NULL DEFAULT 120,
+  allowed_domains JSONB NOT NULL DEFAULT '[]'::jsonb,
+  permissions JSONB NOT NULL DEFAULT '{}'::jsonb,
+  superadmin_restrictions JSONB NOT NULL DEFAULT '{"blockedFields": ["idNumber", "phone", "email", "address", "password"], "readOnly": true}'::jsonb,
+  created_by INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.api_partner_keys (
+  id SERIAL PRIMARY KEY,
+  app_id INTEGER NOT NULL REFERENCES public.api_partner_apps(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  key_prefix TEXT NOT NULL,
+  key_hash TEXT NOT NULL UNIQUE,
+  key_encrypted TEXT,
+  pin_encrypted TEXT,
+  pin_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  status TEXT NOT NULL DEFAULT 'active',
+  expires_at TIMESTAMPTZ,
+  last_used_at TIMESTAMPTZ,
+  last_used_ip TEXT,
+  revoked_at TIMESTAMPTZ,
+  revoked_reason TEXT,
+  created_by INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- 1. Extension de api_partner_keys : mode de facturation par clé + statut d'abonnement
 ALTER TABLE public.api_partner_keys
   ADD COLUMN IF NOT EXISTS billing_mode TEXT NOT NULL DEFAULT 'exempt',
