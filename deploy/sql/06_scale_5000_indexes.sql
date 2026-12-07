@@ -41,6 +41,10 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_alerts_sender_created
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_role_region
   ON public.users (role, region);
 
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_active_sessions_user_active
+  ON public.active_sessions (user_id)
+  WHERE is_active = true;
+
 -- Journalisation & quotas API Partenaire
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_partner_access_logs_key_created
   ON public.api_partner_access_logs (key_id, created_at DESC);

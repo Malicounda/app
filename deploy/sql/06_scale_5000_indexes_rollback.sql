@@ -12,4 +12,5 @@ DROP INDEX CONCURRENTLY IF EXISTS public.idx_notifications_user_read_created;
 DROP INDEX CONCURRENTLY IF EXISTS public.idx_alerts_region_created;
 DROP INDEX CONCURRENTLY IF EXISTS public.idx_alerts_sender_created;
 DROP INDEX CONCURRENTLY IF EXISTS public.idx_users_role_region;
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_active_sessions_user_active;
 DROP INDEX CONCURRENTLY IF EXISTS public.idx_partner_access_logs_key_created;

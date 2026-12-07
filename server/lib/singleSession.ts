@@ -373,44 +373,56 @@ export async function activateSingleUserSession(params: {
     setCachedSessionRouteMap(newSid, routeMap);
   }
 
-  // Synchroniser immédiatement Redis avant même la fin des écritures secondaires
+  // Synchroniser immédiatement Redis en parallèle avant les écritures PostgreSQL
   // afin que les instances API 2 et API 3 reconnaissent `newSid` dès la milliseconde suivante.
-  await writeActiveSidToRedis(userId, newSid);
-  if (routeMap) {
-    await writeRouteMapToRedis(newSid, routeMap);
+  const redisConfigured = isRedisConfigured();
+  if (redisConfigured) {
+    await Promise.all([
+      writeActiveSidToRedis(userId, newSid),
+      routeMap ? writeRouteMapToRedis(newSid, routeMap) : Promise.resolve(),
+    ]);
   }
 
-  try {
-    await pg.query('UPDATE users SET active_session_id = $1 WHERE id = $2', [newSid, userId]);
-  } catch (err) {
-    console.error('[SingleSession] Erreur mise à jour users.active_session_id:', err);
-  }
+  // Exécuter les mises à jour PostgreSQL en parallèle (et ne pas scanner la table PG `session`
+  // quand les sessions Express résident dans Redis).
+  const pgTasks: Promise<unknown>[] = [
+    pg
+      .query('UPDATE users SET active_session_id = $1 WHERE id = $2', [newSid, userId])
+      .catch((err) => {
+        console.error('[SingleSession] Erreur mise à jour users.active_session_id:', err);
+      }),
+    pg
+      .query(
+        `UPDATE active_sessions
+         SET is_active = false,
+             blocked_reason = 'replaced_by_new_login',
+             last_activity = NOW()
+         WHERE user_id = $1
+           AND is_active = true
+           AND session_token <> $2`,
+        [userId, newSid]
+      )
+      .catch((err) => {
+        console.warn('[SingleSession] Erreur fermeture anciennes active_sessions:', err);
+      }),
+  ];
 
-  try {
-    await pg.query(
-      `UPDATE active_sessions
-       SET is_active = false,
-           blocked_reason = 'replaced_by_new_login',
-           last_activity = NOW()
-       WHERE user_id = $1
-         AND is_active = true
-         AND session_token <> $2`,
-      [userId, newSid]
+  if (!redisConfigured) {
+    pgTasks.push(
+      pg
+        .query(
+          `DELETE FROM session
+           WHERE (sess::jsonb -> 'user' ->> 'id') = $1
+             AND COALESCE(sess::jsonb -> 'user' ->> 'sid', sid) <> $2`,
+          [String(userId), newSid]
+        )
+        .catch(() => {
+          // Table `session` peut ne pas exister encore (premier démarrage ou tests)
+        })
     );
-  } catch (err) {
-    console.warn('[SingleSession] Erreur fermeture anciennes active_sessions:', err);
   }
 
-  try {
-    await pg.query(
-      `DELETE FROM session
-       WHERE (sess::jsonb -> 'user' ->> 'id') = $1
-         AND COALESCE(sess::jsonb -> 'user' ->> 'sid', sid) <> $2`,
-      [String(userId), newSid]
-    );
-  } catch {
-    // Table `session` peut ne pas exister encore (premier démarrage ou tests)
-  }
+  await Promise.all(pgTasks);
 }
 
 /**

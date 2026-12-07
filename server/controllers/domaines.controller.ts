@@ -3,9 +3,11 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { affectations, domaines, exportActionRules, userDomains } from '../../shared/schema.js';
 import { db, pg } from '../db.js';
+import { TtlCache } from '../lib/ttlCache.js';
 
 let visibilityColumnPromise: Promise<void> | null = null;
 let exportRulesTablePromise: Promise<void> | null = null;
+const visibleActiveDomainesCache = new TtlCache<number>(30_000, 4);
 
 /** Assure de façon idempotente la présence de la table `export_action_rules`. */
 export async function ensureExportActionRulesTable(): Promise<void> {
@@ -188,6 +190,7 @@ export const createDomaine = async (req: Request, res: Response) => {
     };
 
     const created = await db.insert(domaines).values(values).returning();
+    visibleActiveDomainesCache.clear();
     return res.status(201).json(created[0]);
   } catch (err) {
     console.error('[domaines.create] failed', err);
@@ -239,6 +242,7 @@ export const updateDomaine = async (req: Request, res: Response) => {
 
     const updated = await db.update(domaines).set(patch).where(eq(domaines.id, id)).returning();
     if (!updated[0]) return res.status(404).json({ message: 'Domaine introuvable' });
+    visibleActiveDomainesCache.clear();
     return res.json(updated[0]);
   } catch (err) {
     console.error('[domaines.update] failed', err);
@@ -263,6 +267,7 @@ export const setDomaineActive = async (req: Request, res: Response) => {
 
     const updated = await db.update(domaines).set(patch as any).where(eq(domaines.id, id)).returning();
     if (!updated[0]) return res.status(404).json({ message: 'Domaine introuvable' });
+    visibleActiveDomainesCache.clear();
     return res.json(updated[0]);
   } catch (err) {
     console.error('[domaines.setActive] failed', err);
@@ -294,6 +299,7 @@ export const setDomaineVisible = async (req: Request, res: Response) => {
       .set({ isVisible } as any)
       .where(eq(domaines.id, id))
       .returning();
+    visibleActiveDomainesCache.clear();
     return res.json(updated[0]);
   } catch (err) {
     console.error('[domaines.setVisible] failed', err);
@@ -301,14 +307,18 @@ export const setDomaineVisible = async (req: Request, res: Response) => {
   }
 };
 
-/** Compte le nombre de domaines actuellement actifs et visibles à la connexion. */
+/** Compte le nombre de domaines actuellement actifs et visibles à la connexion (cache 30s). */
 export async function countVisibleActiveDomaines(): Promise<number> {
+  const cached = visibleActiveDomainesCache.get('count');
+  if (cached !== undefined) return cached;
   await ensureDomaineVisibilityColumn();
   const [{ value }] = await db
     .select({ value: count() })
     .from(domaines)
     .where(and(eq(domaines.isActive, true), eq(domaines.isVisible, true)));
-  return Number(value || 0);
+  const total = Number(value || 0);
+  visibleActiveDomainesCache.set('count', total);
+  return total;
 }
 
 const canonicalDomainFamily = (name?: string | null, slug?: string | null): string => {
@@ -418,6 +428,7 @@ export const deleteDomaine = async (req: Request, res: Response) => {
 
     const deleted = await db.delete(domaines).where(eq(domaines.id, id)).returning();
     if (!deleted?.[0]) return res.status(404).json({ message: 'Domaine introuvable' });
+    visibleActiveDomainesCache.clear();
     return res.json(deleted[0]);
   } catch (err: any) {
     console.error('[domaines.delete] failed', err);

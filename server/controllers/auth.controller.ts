@@ -116,7 +116,7 @@ export const login = async (req: Request, res: Response) => {
             return res.status(401).json({ message: "Connexion impossible" });
         } else {
             console.log('[LOGIN] Utilisateur trouvé:', user.username);
-         // Vérifier si l'utilisateur a un rôle métier par défaut ou superviseur
+         // Vérifier si l'utilisateur a un rôle métier par défaut ou superviseur (inutile pour un compte chasseur pur)
         let skipPassword = false;
         let userRoleMetierCode: string | null = null;
         let userRoleMetierLabel: string | null = null;
@@ -124,44 +124,53 @@ export const login = async (req: Request, res: Response) => {
         let isDefaultRole = false;
         let territorialScope: string | null = null;
         let pilotageDomains: string[] = [];
+        let agentGrade: any = null;
+        let agentGenre: any = null;
 
-        try {
-            await ensureRolesMetierPilotageColumns();
-            const agentRows = await db
-                .select({
-                    roleMetierId: agents.roleMetierId,
-                    roleMetierCode: rolesMetier.code,
-                    roleMetierLabel: rolesMetier.labelFr,
-                    roleMetierIsDefault: rolesMetier.isDefault,
-                    roleMetierIsSupervisor: rolesMetier.isSupervisor,
-                    territorialScope: rolesMetier.territorialScope,
-                    pilotageDomains: rolesMetier.pilotageDomains,
-                })
-                .from(agents)
-                .leftJoin(rolesMetier, eq(agents.roleMetierId as any, rolesMetier.id as any))
-                .where(eq(agents.userId as any, (user as any).id as any))
-                .limit(1);
+        const baseRoleLower = String((user as any).role || '').toLowerCase();
+        if (baseRoleLower !== 'hunter') {
+            try {
+                await ensureRolesMetierPilotageColumns();
+                const agentRows = await db
+                    .select({
+                        roleMetierId: agents.roleMetierId,
+                        grade: agents.grade,
+                        genre: agents.genre,
+                        roleMetierCode: rolesMetier.code,
+                        roleMetierLabel: rolesMetier.labelFr,
+                        roleMetierIsDefault: rolesMetier.isDefault,
+                        roleMetierIsSupervisor: rolesMetier.isSupervisor,
+                        territorialScope: rolesMetier.territorialScope,
+                        pilotageDomains: rolesMetier.pilotageDomains,
+                    })
+                    .from(agents)
+                    .leftJoin(rolesMetier, eq(agents.roleMetierId as any, rolesMetier.id as any))
+                    .where(eq(agents.userId as any, (user as any).id as any))
+                    .limit(1);
 
-            if (agentRows.length > 0) {
-                userRoleMetierCode = agentRows[0].roleMetierCode ?? null;
-                userRoleMetierLabel = agentRows[0].roleMetierLabel ?? null;
-                isDefaultRole = agentRows[0].roleMetierIsDefault ?? false;
-                isSupervisorRole = agentRows[0].roleMetierIsSupervisor ?? false;
-                territorialScope = (agentRows[0] as any).territorialScope ?? null;
-                pilotageDomains = Array.isArray((agentRows[0] as any).pilotageDomains)
-                    ? (agentRows[0] as any).pilotageDomains
-                    : [];
+                if (agentRows.length > 0) {
+                    agentGrade = agentRows[0].grade ?? null;
+                    agentGenre = agentRows[0].genre ?? null;
+                    userRoleMetierCode = agentRows[0].roleMetierCode ?? null;
+                    userRoleMetierLabel = agentRows[0].roleMetierLabel ?? null;
+                    isDefaultRole = agentRows[0].roleMetierIsDefault ?? false;
+                    isSupervisorRole = agentRows[0].roleMetierIsSupervisor ?? false;
+                    territorialScope = (agentRows[0] as any).territorialScope ?? null;
+                    pilotageDomains = Array.isArray((agentRows[0] as any).pilotageDomains)
+                        ? (agentRows[0] as any).pilotageDomains
+                        : [];
 
-                // Les rôles de pilotage KPI multi-domaines et l'accès SYSTEM exigent TOUJOURS un mot de passe
-                const passwordEmpty = !password || String(password).trim() === '';
+                    // Les rôles de pilotage KPI multi-domaines et l'accès SYSTEM exigent TOUJOURS un mot de passe
+                    const passwordEmpty = !password || String(password).trim() === '';
 
-                if (passwordEmpty && !isAlerteLogin && !isSystemLogin && isSupervisorRole && !territorialScope) {
-                    skipPassword = true;
-                    console.log('[LOGIN] Connexion sans mot de passe autorisée (superviseur hors ALERTE) pour:', user.username);
+                    if (passwordEmpty && !isAlerteLogin && !isSystemLogin && isSupervisorRole && !territorialScope) {
+                        skipPassword = true;
+                        console.log('[LOGIN] Connexion sans mot de passe autorisée (superviseur hors ALERTE) pour:', user.username);
+                    }
                 }
+            } catch (err) {
+                console.warn('[LOGIN] Erreur vérification rôle métier:', err);
             }
-        } catch (err) {
-            console.warn('[LOGIN] Erreur vérification rôle métier:', err);
         }
 
         // --- Diagnostic détaillé pour le mot de passe ---
@@ -233,80 +242,78 @@ export const login = async (req: Request, res: Response) => {
             }
         }
 
-        const isSuperAdmin = await storage.isSuperAdmin(user.id);
+        // Paralléliser les vérifications indépendantes (super-admin, domaines actifs visibles en cache, domaines utilisateur)
+        const needDomainLookup = Boolean(
+            currentDomain && !skipPassword && !isDefaultRole && !isSupervisorRole && !territorialScope
+        );
+        let domainsLookupError: any = null;
+        const [isSuperAdmin, visibleActiveCount, userDomainsList] = await Promise.all([
+            storage.isSuperAdmin(user.id),
+            isSystemLogin ? Promise.resolve(-1) : countVisibleActiveDomaines().catch(() => -1),
+            needDomainLookup
+                ? storage.getUserDomainsByUserId(user.id, { skipSuperAdminCheck: true }).catch((e) => {
+                      domainsLookupError = e;
+                      return null;
+                  })
+                : Promise.resolve(null),
+        ]);
 
         // Mesure de sécurité :
         // 1) L'accès neutre SYSTEM (/connexion) est réservé exclusivement au Super-Administrateur.
         // 2) Lorsque 0 domaine actif n'est marqué visible, seul le Super-Administrateur peut se connecter.
         if (!isSuperAdmin) {
             if (isSystemLogin) {
-                try {
-                    await storage.createHistory({
-                        userId: user.id,
-                        operation: 'login_failed',
-                        entityType: 'auth',
-                        entityId: user.id,
-                        details: `Tentative d'accès SYSTEM refusée pour ${user.username} (non Super-Admin)`,
-                    });
-                } catch { }
+                void storage.createHistory({
+                    userId: user.id,
+                    operation: 'login_failed',
+                    entityType: 'auth',
+                    entityId: user.id,
+                    details: `Tentative d'accès SYSTEM refusée pour ${user.username} (non Super-Admin)`,
+                }).catch(() => {});
                 return res.status(401).json({
                     message: "Connexion impossible",
                 });
             }
 
-            const visibleActiveCount = await countVisibleActiveDomaines().catch(() => -1);
             if (visibleActiveCount === 0) {
-                try {
-                    await storage.createHistory({
-                        userId: user.id,
-                        operation: 'login_failed',
-                        entityType: 'auth',
-                        entityId: user.id,
-                        details: `Connexion refusée pour ${user.username} : aucun domaine actif et visible`,
-                    });
-                } catch { }
+                void storage.createHistory({
+                    userId: user.id,
+                    operation: 'login_failed',
+                    entityType: 'auth',
+                    entityId: user.id,
+                    details: `Connexion refusée pour ${user.username} : aucun domaine actif et visible`,
+                }).catch(() => {});
                 return res.status(401).json({
                     message: "Connexion impossible",
                 });
             }
         }
 
-        // currentDomain is already defined above
-
-        if (currentDomain && !isSuperAdmin && !skipPassword && !isDefaultRole && !isSupervisorRole && !territorialScope) {
-            const normalized = currentDomain.toUpperCase().trim();
-            try {
-                const domains = await storage.getUserDomainsByUserId(user.id);
-                const match = Array.isArray(domains) ? domains.find((d: any) => String(d?.domain || '').toUpperCase() === normalized) : undefined;
-                if (!match) {
-                    console.warn(`[LOGIN] Domaine non autorisé (${normalized}) pour ${user.username}`);
-                    return res.status(401).json({ message: "Connexion impossible" });
-                }
-                if ((match as any).active === false) {
-                    console.warn(`[LOGIN] Domaine inactif (${normalized}) pour ${user.username}`);
-                    return res.status(401).json({ message: "Connexion impossible" });
-                }
-
-                // Si un rôle spécifique est défini pour ce domaine, on l'utilise
-                if ((match as any).role) {
-                    (user as any).role = (match as any).role;
-                }
-            } catch (e) {
+        if (needDomainLookup && !isSuperAdmin) {
+            if (domainsLookupError) {
                 return res.status(500).json({ message: "Erreur serveur lors de la vérification du domaine" });
             }
+            const normalized = currentDomain.toUpperCase().trim();
+            const match = Array.isArray(userDomainsList)
+                ? userDomainsList.find((d: any) => String(d?.domain || '').toUpperCase() === normalized)
+                : undefined;
+            if (!match) {
+                console.warn(`[LOGIN] Domaine non autorisé (${normalized}) pour ${user.username}`);
+                return res.status(401).json({ message: "Connexion impossible" });
+            }
+            if ((match as any).active === false) {
+                console.warn(`[LOGIN] Domaine inactif (${normalized}) pour ${user.username}`);
+                return res.status(401).json({ message: "Connexion impossible" });
+            }
+
+            // Si un rôle spécifique est défini pour ce domaine, on l'utilise
+            if ((match as any).role) {
+                (user as any).role = (match as any).role;
+            }
         }
 
-        // Mettre à jour last_login au moment de la connexion
-        try {
-            await storage.updateUser(user.id, { lastLogin: new Date() } as any);
-            // recharger l'utilisateur pour récupérer le lastLogin mis à jour
-            const refreshed = await storage.getUser(user.id);
-            if (refreshed) {
-                user = refreshed as any;
-            }
-        } catch (e) {
-            console.warn('[LOGIN] Impossible de mettre à jour lastLogin pour', user.username, e);
-        }
+        const loginTime = new Date();
+        (user as any).lastLogin = loginTime;
 
         // Normaliser le rôle (ex: "sub_agent" -> "sub-agent") pour un comportement cohérent
         const normalizedRole = String((user as any).role || '')
@@ -371,92 +378,87 @@ export const login = async (req: Request, res: Response) => {
             isDefaultRole,
             isSupervisorRole,
             createdAt: user.createdAt,
-            lastLogin: (user as any).lastLogin ?? null,
+            lastLogin: loginTime,
             isActive: user.isActive
         } as any;
-        console.log('[LOGIN] Session créée pour:', user.username, req.session.user);
 
-        // Activer exclusivement cette session et expulser toute ancienne session (HTTP, JWT, Socket.IO)
-        try {
-            await activateSingleUserSession({
+        // Paralléliser les écritures indépendantes : last_login, activation session unique (Redis+PG), insertion active_sessions
+        const loginIp = req.headers['x-forwarded-for']?.toString().split(',')[0] || req.socket?.remoteAddress || '-';
+        const userAgent = req.headers['user-agent'] || 'Unknown';
+        const lat = (req.body as any)?.lat ? parseFloat((req.body as any).lat) : null;
+        const lon = (req.body as any)?.lon ? parseFloat((req.body as any).lon) : null;
+        const domain = currentDomain || 'SYSTEM';
+        const routeMapJson = JSON.stringify(sessionRouteMap);
+
+        await Promise.all([
+            storage.updateUser(user.id, { lastLogin: loginTime } as any).catch((e) => {
+                console.warn('[LOGIN] Impossible de mettre à jour lastLogin pour', user.username, e);
+            }),
+            activateSingleUserSession({
                 userId: user.id,
                 newSid: sessionToken,
                 routeMap: sessionRouteMap,
-            });
-            disconnectReplacedUserSockets(
-                (req.app as any)?.io,
-                (req.app as any)?.userSockets,
-                user.id,
-                sessionToken,
-                {
-                    code: 'SESSION_REPLACED',
-                    reason: 'replaced_by_new_login',
-                    message:
-                        "Vous avez été déconnecté car votre compte vient d'être ouvert sur un autre appareil ou navigateur.",
-                }
-            );
-        } catch (singleErr) {
-            console.error('[LOGIN] Erreur activation session unique:', singleErr);
-        }
-
-        // Historique : connexion réussie
-        try {
-            const loginIp = req.headers['x-forwarded-for']?.toString().split(',')[0] || req.socket?.remoteAddress || '-';
-            const userAgent = req.headers['user-agent'] || 'Unknown';
-            
-            await storage.createHistory({
-                userId: user.id,
-                operation: 'login',
-                entityType: 'auth',
-                entityId: user.id,
-                details: `Connexion réussie - Utilisateur: ${user.username} - IP: ${loginIp}`,
-            });
-
-            // Insérer dans active_sessions
-            const lat = (req.body as any)?.lat ? parseFloat((req.body as any).lat) : null;
-            const lon = (req.body as any)?.lon ? parseFloat((req.body as any).lon) : null;
-            const domain = currentDomain || 'SYSTEM';
-
-            try {
-                const routeMapJson = JSON.stringify(sessionRouteMap);
-                await db.execute(sql`
-                    INSERT INTO active_sessions (
-                        user_id, session_token, ip_address, user_agent,
-                        device_info, lat, lon, domain, is_active, route_map, created_at, last_activity
-                    ) VALUES (
-                        ${user.id}, ${sessionToken}, ${loginIp}, ${userAgent},
-                        ${userAgent}, ${lat !== null && !isNaN(lat) ? lat : null}, ${lon !== null && !isNaN(lon) ? lon : null},
-                        ${domain}, true, ${routeMapJson}::jsonb, NOW(), NOW()
-                    )
-                    ON CONFLICT (session_token) DO UPDATE SET
-                        user_id = EXCLUDED.user_id,
-                        ip_address = EXCLUDED.ip_address,
-                        user_agent = EXCLUDED.user_agent,
-                        device_info = EXCLUDED.device_info,
-                        lat = EXCLUDED.lat,
-                        lon = EXCLUDED.lon,
-                        domain = EXCLUDED.domain,
-                        is_active = true,
-                        blocked_reason = NULL,
-                        route_map = EXCLUDED.route_map,
-                        last_activity = NOW()
-                `);
-            } catch (insertErr) {
+            }).catch((singleErr) => {
+                console.error('[LOGIN] Erreur activation session unique:', singleErr);
+            }),
+            db.execute(sql`
+                INSERT INTO active_sessions (
+                    user_id, session_token, ip_address, user_agent,
+                    device_info, lat, lon, domain, is_active, route_map, created_at, last_activity
+                ) VALUES (
+                    ${user.id}, ${sessionToken}, ${loginIp}, ${userAgent},
+                    ${userAgent}, ${lat !== null && !isNaN(lat) ? lat : null}, ${lon !== null && !isNaN(lon) ? lon : null},
+                    ${domain}, true, ${routeMapJson}::jsonb, NOW(), NOW()
+                )
+                ON CONFLICT (session_token) DO UPDATE SET
+                    user_id = EXCLUDED.user_id,
+                    ip_address = EXCLUDED.ip_address,
+                    user_agent = EXCLUDED.user_agent,
+                    device_info = EXCLUDED.device_info,
+                    lat = EXCLUDED.lat,
+                    lon = EXCLUDED.lon,
+                    domain = EXCLUDED.domain,
+                    is_active = true,
+                    blocked_reason = NULL,
+                    route_map = EXCLUDED.route_map,
+                    last_activity = NOW()
+            `).catch((insertErr) => {
                 console.error("[LOGIN] Erreur lors de l'insertion dans active_sessions:", insertErr);
+            }),
+        ]);
+
+        disconnectReplacedUserSockets(
+            (req.app as any)?.io,
+            (req.app as any)?.userSockets,
+            user.id,
+            sessionToken,
+            {
+                code: 'SESSION_REPLACED',
+                reason: 'replaced_by_new_login',
+                message:
+                    "Vous avez été déconnecté car votre compte vient d'être ouvert sur un autre appareil ou navigateur.",
             }
-        } catch (e) {
-            console.error("[LOGIN] Erreur lors de l'enregistrement dans active_sessions:", e);
-        }
+        );
+
+        // Journalisation d'audit non bloquante
+        void storage.createHistory({
+            userId: user.id,
+            operation: 'login',
+            entityType: 'auth',
+            entityId: user.id,
+            details: `Connexion réussie - Utilisateur: ${user.username} - IP: ${loginIp}`,
+        }).catch((e) => {
+            console.warn("[LOGIN] Erreur lors de l'enregistrement de l'historique de connexion:", e);
+        });
 
         if (req.session?.cookie) {
             req.session.cookie.maxAge = getSessionMaxAgeMs();
         }
-        req.session.save(async (err) => {
+        req.session.save((err) => {
             if (err) {
                 console.error('[LOGIN] Erreur lors de la sauvegarde de la session:', err);
                 return res.status(500).json({ message: "Erreur lors de la sauvegarde de la session" });
             }
-            console.log('[LOGIN] Session sauvegardée avec succès pour:', user.username);
             // Générer un token JWT pour les appels API côté client
             try {
                 // Inclure hunterId et sid dans le token pour la session unique
@@ -469,58 +471,16 @@ export const login = async (req: Request, res: Response) => {
                     sid: sessionToken,
                 };
 
-                // Ajouter hunterId si l'utilisateur est un chasseur
                 if ((user as any).hunterId) {
                     tokenPayload.hunterId = (user as any).hunterId;
-                    console.log('[LOGIN] Token JWT avec hunterId:', (user as any).hunterId);
                 }
                 if (resolvedGuideId) {
                     tokenPayload.guideId = resolvedGuideId;
                 }
 
                 const token = storage.generateAuthToken(tokenPayload);
-                let grade: any = null;
-                let genre: any = null;
-                try {
-                    const rows = await db
-                        .select({
-                            grade: agents.grade,
-                            genre: agents.genre,
-                            roleMetierCode: rolesMetier.code,
-                            roleMetierLabel: rolesMetier.labelFr,
-                        })
-                        .from(agents)
-                        .leftJoin(rolesMetier, eq(agents.roleMetierId as any, rolesMetier.id as any))
-                        .where(eq(agents.userId as any, (user as any).id as any))
-                        .limit(1);
-                    grade = rows?.[0]?.grade ?? null;
-                    genre = rows?.[0]?.genre ?? null;
-                    const roleMetierCode = rows?.[0]?.roleMetierCode ?? null;
-                    const roleMetierLabel = rows?.[0]?.roleMetierLabel ?? null;
-                    const { password, activeSessionId: _activeSessionId, ...safeUser } = user as any;
-                    res.json({
-                        message: "Connexion réussie",
-                        user: {
-                            ...safeUser,
-                            guideId: resolvedGuideId ?? safeUser.guideId ?? null,
-                            isSuperAdmin,
-                            isDefaultRole,
-                            isSupervisorRole,
-                            grade,
-                            genre,
-                            roleMetierCode,
-                            roleMetierLabel,
-                            territorialScope,
-                            pilotageDomains,
-                        },
-                        token,
-                        routeMap: sessionRouteMap,
-                    });
-                    return;
-                } catch { }
-                // Renvoyer l'objet utilisateur + flag superadmin et le token
-                const { password, activeSessionId: _asi2, ...safeUser } = user as any;
-                res.json({
+                const { password: _pwd, activeSessionId: _activeSessionId, ...safeUser } = user as any;
+                return res.json({
                     message: "Connexion réussie",
                     user: {
                         ...safeUser,
@@ -528,8 +488,10 @@ export const login = async (req: Request, res: Response) => {
                         isSuperAdmin,
                         isDefaultRole,
                         isSupervisorRole,
-                        grade,
-                        genre,
+                        grade: agentGrade,
+                        genre: agentGenre,
+                        roleMetierCode: userRoleMetierCode,
+                        roleMetierLabel: userRoleMetierLabel,
                         territorialScope,
                         pilotageDomains,
                     },
@@ -538,14 +500,13 @@ export const login = async (req: Request, res: Response) => {
                 });
             } catch (tokErr) {
                 console.warn('[LOGIN] Impossible de générer le token JWT, on renvoie sans token:', tokErr);
-                const { password, activeSessionId: _asi3, ...safeUser } = user as any;
-                res.json({
+                const { password: _pwd3, activeSessionId: _asi3, ...safeUser } = user as any;
+                return res.json({
                     message: "Connexion réussie",
                     user: { ...safeUser, isSuperAdmin, isDefaultRole, isSupervisorRole },
                     routeMap: sessionRouteMap,
                 });
             }
-            console.log('[LOGIN] Réponse envoyée pour:', user.username);
         });
     }
 } catch (error) {

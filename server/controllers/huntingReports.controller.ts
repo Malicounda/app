@@ -13,6 +13,36 @@ import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
 import { TtlCache } from '../lib/ttlCache.js';
 
 const staticLookupCache = new TtlCache<number | null>(10 * 60_000, 32);
+const speciesTaxableCache = new TtlCache<boolean>(5 * 60_000, 500);
+
+async function resolveChasseDomainId(): Promise<number | null> {
+  const cached = staticLookupCache.get('domain:CHASSE');
+  if (cached !== undefined) return cached;
+  try {
+    const dRows: any[] = await db.execute(sql`SELECT id FROM domaines WHERE nom_domaine = 'CHASSE' LIMIT 1` as any);
+    const dRow = Array.isArray(dRows) ? dRows[0] : (dRows as any)[0];
+    const chasseDomainId = dRow?.id ?? null;
+    if (chasseDomainId !== null) {
+      staticLookupCache.set('domain:CHASSE', chasseDomainId);
+    }
+    return chasseDomainId;
+  } catch (e) {
+    console.warn('⚠️ Erreur récupération domain_id CHASSE:', e);
+    return null;
+  }
+}
+
+async function resolveSpeciesTaxable(speciesId: string): Promise<boolean> {
+  const cached = speciesTaxableCache.get(speciesId);
+  if (cached !== undefined) return cached;
+  const speciesRows: any[] = await db.execute(sql`
+    SELECT taxable FROM especes WHERE id = ${speciesId} LIMIT 1
+  ` as any);
+  const species = Array.isArray(speciesRows) ? speciesRows[0] : (speciesRows as any)[0];
+  const isTaxable = species?.taxable !== false;
+  speciesTaxableCache.set(speciesId, isTaxable);
+  return isTaxable;
+}
 
 // Fonction pour vérifier si la quantité demandée ne dépasse pas les taxes restantes
 async function verifyTaxAvailability(
@@ -23,20 +53,20 @@ async function verifyTaxAvailability(
   hunterId: number
 ): Promise<{ allowed: boolean; available: number; error?: string }> {
   try {
-    // Récupérer toutes les taxes achetées pour ce permis avec animalType qui correspond à l'espèce
-    const taxesRows: any[] = await db.execute(sql`
-      SELECT animal_type, quantity FROM taxes WHERE permit_id = ${permitId}
-    `);
-
-    // Récupérer toutes les déclarations/activités déjà faites pour cette espèce sur ce permis (incluant guides et chasseur direct)
-    const usedRows: any[] = await db.execute(sql`
-      SELECT COALESCE(quantity, 1) as qty FROM declaration_especes
-      WHERE permit_id = ${permitId} AND espece_id = ${speciesId}
-        AND (status IN ('approved', 'pending') OR status IS NULL)
-      UNION ALL
-      SELECT COALESCE(quantity, 1) as qty FROM hunting_activities
-      WHERE permit_id = ${permitId} AND species_id = ${speciesId}
-    `);
+    // Exécuter les deux requêtes indépendantes en parallèle (taxes achetées + consommées)
+    const [taxesRows, usedRows]: [any[], any[]] = await Promise.all([
+      db.execute(sql`
+        SELECT animal_type, quantity FROM taxes WHERE permit_id = ${permitId}
+      `),
+      db.execute(sql`
+        SELECT COALESCE(quantity, 1) as qty FROM declaration_especes
+        WHERE permit_id = ${permitId} AND espece_id = ${speciesId}
+          AND (status IN ('approved', 'pending') OR status IS NULL)
+        UNION ALL
+        SELECT COALESCE(quantity, 1) as qty FROM hunting_activities
+        WHERE permit_id = ${permitId} AND species_id = ${speciesId}
+      `),
+    ]);
 
     // Fonction de normalisation pour matcher animalType et nom d'espèce
     const normalize = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').trim();
@@ -161,9 +191,6 @@ export const createHuntingReport = async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Coordonnées GPS invalides' });
     }
 
-    // Déduire les zones administratives à partir des coordonnées (scan communes debug supprimé)
-    const { arrondissement, commune, departement, region } = await resolveAdministrativeAreas(lat, lon);
-
     // Optional photo from Multer (multipart rétrocompatible anciennes APK) OU photoStorageKey (JSON outbox Étape 5)
     const file = (req as any).file as Express.Multer.File | undefined;
     const photoStorageKeyRaw =
@@ -171,87 +198,18 @@ export const createHuntingReport = async (req: Request, res: Response) => {
     const expectedPhotoSha256 =
       typeof req.body.photoSha256 === 'string' ? req.body.photoSha256.trim().toLowerCase() : '';
 
-    let photo_data: string | null = null;
-    let photo_mime: string | null = null;
-    let photo_name: string | null = null;
-    let photo_checksum: string | null = null;
-
-    if (file && file.buffer) {
-      photo_mime = file.mimetype || null;
-      photo_name = file.originalname || null;
-      const stored = await storeBinaryMedia(file.buffer, {
-        namespace: 'harvests',
-        mime: photo_mime,
-        originalName: photo_name,
+    if (!file?.buffer && photoStorageKeyRaw && !/^[a-zA-Z0-9_-]{8,128}$/.test(photoStorageKeyRaw)) {
+      return res.status(422).json({
+        error: 'Clé photoStorageKey invalide',
+        code: 'invalidPhotoStorageKey',
       });
-      photo_data = stored.storedValue;
-      photo_checksum = stored.sha256;
-      if (stored.backend === 's3' && stored.key) {
-        void enqueueBackgroundJob('media:audit-s3', {
-          table: 'hunting_reports',
-          recordId: null,
-          s3Key: stored.key,
-          expectedSha256: stored.sha256,
-        });
-      }
-    } else if (photoStorageKeyRaw) {
-      if (!/^[a-zA-Z0-9_-]{8,128}$/.test(photoStorageKeyRaw)) {
-        return res.status(422).json({
-          error: 'Clé photoStorageKey invalide',
-          code: 'invalidPhotoStorageKey',
-        });
-      }
-      const storedAttachment = await readMessageAttachment(photoStorageKeyRaw);
-      if (!storedAttachment || !storedAttachment.buffer || storedAttachment.buffer.length === 0) {
-        return res.status(422).json({
-          error: 'Photo pré-téléversée introuvable sur le serveur',
-          code: 'photoStorageKeyMissing',
-        });
-      }
-      const actualSha256 = crypto
-        .createHash('sha256')
-        .update(storedAttachment.buffer)
-        .digest('hex');
-      if (expectedPhotoSha256 && actualSha256 !== expectedPhotoSha256) {
-        return res.status(422).json({
-          error: 'Intégrité SHA-256 de la photo non conforme',
-          code: 'photoSha256Mismatch',
-        });
-      }
-      photo_mime =
-        typeof req.body.photoMime === 'string' && req.body.photoMime.trim()
-          ? req.body.photoMime.trim()
-          : 'image/webp';
-      photo_name =
-        typeof req.body.photoName === 'string' && req.body.photoName.trim()
-          ? req.body.photoName.trim()
-          : `${photoStorageKeyRaw}.webp`;
-      const stored = await storeBinaryMedia(storedAttachment.buffer, {
-        namespace: 'harvests',
-        mime: photo_mime,
-        originalName: photo_name,
-      });
-      photo_data = stored.storedValue;
-      photo_checksum = actualSha256;
-      if (stored.backend === 's3' && stored.key) {
-        void enqueueBackgroundJob('media:audit-s3', {
-          table: 'hunting_reports',
-          recordId: null,
-          s3Key: stored.key,
-          expectedSha256: actualSha256,
-        });
-      }
     }
 
-    // Resolve hunter_id et guide_id selon le contexte (guide ou chasseur direct)
-    let finalHunterId: number | null = null;
-    let finalGuideId: number | null = null;
-    
-    // La distinction se fait sur guideId, pas hunterId (car le frontend envoie toujours hunterId)
-    console.log('🔍 Vérification guideId:', { guideId, truthyCheck: !!guideId, condition: guideId ? 'GUIDE' : 'CHASSEUR' });
-    
-    if (guideId) {
-      // Résoudre l'ID canonique dans hunting_guides (accepte hunting_guides.id ou users.id)
+    // Exécuter en parallèle les lectures indépendantes (PostGIS + permis + espèce + domaine + guide + pièce jointe)
+    const finalHunterId: number | null = hunterId || null;
+
+    const resolveGuideTask = async (): Promise<number | null> => {
+      if (!guideId) return null;
       let resolvedGuideId = guideId;
       try {
         const gRows: any[] = await db.execute(sql`
@@ -262,35 +220,44 @@ export const createHuntingReport = async (req: Request, res: Response) => {
         }
       } catch {}
 
-      // Cas GUIDE: guideId est fourni (cas d'un guide qui déclare pour un chasseur)
-      finalHunterId = hunterId || null;
-      finalGuideId = resolvedGuideId;
-      
-      // Vérifier l'association active guide ↔ chasseur
       const associationRows: any[] = await db.execute(sql`
         SELECT guide_id 
         FROM guide_hunter_associations 
-        WHERE hunter_id = ${finalHunterId} AND guide_id = ${finalGuideId} AND is_active = true 
+        WHERE hunter_id = ${finalHunterId} AND guide_id = ${resolvedGuideId} AND is_active = true 
         LIMIT 1
       ` as any);
       const association = Array.isArray(associationRows) ? associationRows[0] : (associationRows as any)[0];
-      
       if (!association) {
-        console.warn(`⚠️ Aucune association active trouvée entre guide ${finalGuideId} et chasseur ${finalHunterId}`);
+        console.warn(`⚠️ Aucune association active trouvée entre guide ${resolvedGuideId} et chasseur ${finalHunterId}`);
       }
-      
-      console.log(`🎯 Déclaration par guide (guide_id: ${finalGuideId}) pour chasseur (${finalHunterId})`);
-    } else {
-      // Cas CHASSEUR: pas de guideId (déclaration directe)
-      finalHunterId = hunterId || null;
-      finalGuideId = null;
-      console.log(`🏹 Déclaration directe par chasseur (hunterId: ${finalHunterId})`);
-    }
+      return resolvedGuideId;
+    };
 
-    // Resolve permit_id and enforce validity
-    const permitRows: any[] = await db.execute(
-      sql`SELECT id, status, expiry_date FROM permits WHERE permit_number = ${permitNumber} LIMIT 1` as any
-    );
+    const [
+      adminAreas,
+      permitRows,
+      chasseDomainId,
+      isSpeciesTaxable,
+      finalGuideId,
+      preloadedAttachment,
+    ] = await Promise.all([
+      resolveAdministrativeAreas(lat, lon),
+      db.execute(
+        sql`SELECT id, status, expiry_date, metadata FROM permits WHERE permit_number = ${permitNumber} LIMIT 1` as any
+      ) as Promise<any[]>,
+      resolveChasseDomainId(),
+      speciesId !== 'custom' && finalHunterId
+        ? resolveSpeciesTaxable(String(speciesId))
+        : Promise.resolve(false),
+      resolveGuideTask(),
+      !file?.buffer && photoStorageKeyRaw
+        ? readMessageAttachment(photoStorageKeyRaw)
+        : Promise.resolve(null),
+    ]);
+
+    const { arrondissement, commune, departement, region } = adminAreas;
+
+    // Vérifier la validité du permis (avant tout upload média S3 pour éviter les objets orphelins)
     const permit = Array.isArray(permitRows) ? permitRows[0] : (permitRows as any)[0];
     const permitId = permit?.id ?? null;
 
@@ -314,9 +281,7 @@ export const createHuntingReport = async (req: Request, res: Response) => {
       // Un guide ne peut pas utiliser un permis inexistant ou épuisé (>= 2 renouvellements)
       let renewalCount = 0;
       try {
-        const metaRows: any[] = await db.execute(sql`SELECT metadata FROM permits WHERE id = ${permitId} LIMIT 1` as any);
-        const meta = Array.isArray(metaRows) ? metaRows[0]?.metadata : (metaRows as any)[0]?.metadata;
-        let m = meta;
+        let m = permit?.metadata;
         if (typeof m === 'string') m = JSON.parse(m);
         if (m && Array.isArray(m.renewals)) renewalCount = m.renewals.length;
         else if (m && typeof m.renewalCount === 'number') renewalCount = m.renewalCount;
@@ -330,54 +295,84 @@ export const createHuntingReport = async (req: Request, res: Response) => {
       }
     }
 
+    // Valider la photo pré-téléversée (SHA-256) avant écriture
+    let photoBufferToStore: Buffer | null = null;
+    let photo_mime: string | null = null;
+    let photo_name: string | null = null;
+    let precomputedSha256: string | null = null;
+
+    if (file && file.buffer) {
+      photoBufferToStore = file.buffer;
+      photo_mime = file.mimetype || null;
+      photo_name = file.originalname || null;
+    } else if (photoStorageKeyRaw) {
+      if (!preloadedAttachment || !preloadedAttachment.buffer || preloadedAttachment.buffer.length === 0) {
+        return res.status(422).json({
+          error: 'Photo pré-téléversée introuvable sur le serveur',
+          code: 'photoStorageKeyMissing',
+        });
+      }
+      const actualSha256 = crypto
+        .createHash('sha256')
+        .update(preloadedAttachment.buffer)
+        .digest('hex');
+      if (expectedPhotoSha256 && actualSha256 !== expectedPhotoSha256) {
+        return res.status(422).json({
+          error: 'Intégrité SHA-256 de la photo non conforme',
+          code: 'photoSha256Mismatch',
+        });
+      }
+      photoBufferToStore = preloadedAttachment.buffer;
+      precomputedSha256 = actualSha256;
+      photo_mime =
+        typeof req.body.photoMime === 'string' && req.body.photoMime.trim()
+          ? req.body.photoMime.trim()
+          : 'image/webp';
+      photo_name =
+        typeof req.body.photoName === 'string' && req.body.photoName.trim()
+          ? req.body.photoName.trim()
+          : `${photoStorageKeyRaw}.webp`;
+    }
+
     // Vérifier que la quantité ne dépasse pas les taxes disponibles (pour les espèces listées ET taxables)
-    if (speciesId !== 'custom' && permitId && finalHunterId) {
-      // Vérifier si l'espèce est taxable
-      const speciesRows: any[] = await db.execute(sql`
-        SELECT taxable FROM especes WHERE id = ${speciesId} LIMIT 1
-      ` as any);
-      const species = Array.isArray(speciesRows) ? speciesRows[0] : (speciesRows as any)[0];
-      const isTaxable = species?.taxable !== false;
+    if (speciesId !== 'custom' && permitId && finalHunterId && isSpeciesTaxable) {
+      const taxCheck = await verifyTaxAvailability(
+        permitId,
+        speciesId,
+        nom_espece,
+        quantity,
+        finalHunterId
+      );
 
-      console.log(`[Tax Check] Espèce ${nom_espece} (${speciesId}): taxable=${isTaxable}`);
-
-      // Vérifier les taxes seulement si l'espèce est taxable
-      if (isTaxable) {
-        const taxCheck = await verifyTaxAvailability(
-          permitId,
-          speciesId,
-          nom_espece,
-          quantity,
-          finalHunterId
-        );
-
-        if (!taxCheck.allowed) {
-          return res.status(409).json({
-            error: taxCheck.error,
-            available: taxCheck.available
-          });
-        }
-      } else {
-        console.log(`[Tax Check] Espèce non taxable - pas de vérification de taxes`);
+      if (!taxCheck.allowed) {
+        return res.status(409).json({
+          error: taxCheck.error,
+          available: taxCheck.available
+        });
       }
     }
 
-    // Récupération du domaine CHASSE (cache TTL 10 min)
-    let chasseDomainId: number | null = staticLookupCache.get('domain:CHASSE') ?? null;
-    if (chasseDomainId === null) {
-      try {
-        const dRows: any[] = await db.execute(sql`SELECT id FROM domaines WHERE nom_domaine = 'CHASSE' LIMIT 1` as any);
-        const dRow = Array.isArray(dRows) ? dRows[0] : (dRows as any)[0];
-        chasseDomainId = dRow?.id ?? null;
-        if (chasseDomainId !== null) {
-          staticLookupCache.set('domain:CHASSE', chasseDomainId);
-        }
-      } catch (e) {
-        console.warn('⚠️ Erreur récupération domain_id CHASSE:', e);
+    const persistPhoto = async (): Promise<{ photo_data: string | null; photo_checksum: string | null }> => {
+      if (!photoBufferToStore) return { photo_data: null, photo_checksum: null };
+      const stored = await storeBinaryMedia(photoBufferToStore, {
+        namespace: 'harvests',
+        mime: photo_mime,
+        originalName: photo_name,
+      });
+      const checksum = precomputedSha256 ?? stored.sha256;
+      if (stored.backend === 's3' && stored.key) {
+        void enqueueBackgroundJob('media:audit-s3', {
+          table: 'hunting_reports',
+          recordId: null,
+          s3Key: stored.key,
+          expectedSha256: checksum,
+        });
       }
-    }
+      return { photo_data: stored.storedValue, photo_checksum: checksum };
+    };
 
     if (finalGuideId) {
+      const { photo_data, photo_checksum } = await persistPhoto();
       // Cas GUIDE: on crée une déclaration en attente dans declaration_especes
       const insertQuery = sql`
         INSERT INTO declaration_especes (
@@ -412,8 +407,11 @@ export const createHuntingReport = async (req: Request, res: Response) => {
       // Cas CHASSEUR (déclaration directe): on n'insère PAS dans declaration_especes, 
       // on crée directement une activité validée dans hunting_activities
       try {
-        // Générer un numéro d'activité atomique via SEQUENCE PostgreSQL (zéro race condition)
-        const activityNumber = await generateUniqueActivityNumber(Number(finalHunterId));
+        // Exécuter le stockage photo S3 et la séquence PostgreSQL en parallèle avant l'INSERT atomique
+        const [{ photo_data }, activityNumber] = await Promise.all([
+          persistPhoto(),
+          generateUniqueActivityNumber(Number(finalHunterId)),
+        ]);
 
         const insertAct = sql`
           INSERT INTO hunting_activities (

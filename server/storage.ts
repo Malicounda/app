@@ -700,79 +700,107 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
         candidates.push(u);
       };
 
-      // 1. Exact username first (avoids phone/id collisions when username is digits/phone)
-      pushCandidate(await this.getUserByUsername(value));
+      const isPhoneLike = /^[+]?\d[\d\s\-\.]{4,}$/.test(value);
 
-      // 1b. Normalized digits username (ex: "77 247 65 95" -> username "772476595")
-      if (/^[+]?\d[\d\s\-\.]{4,}$/.test(value)) {
-        const phoneNorm = value.replace(/[\s\-\.]/g, '');
-        if (phoneNorm && phoneNorm !== value) {
-          pushCandidate(await this.getUserByUsername(phoneNorm));
-        }
+      // 1. Exact username first (fast-path: pour les identifiants non-téléphone, username est unique -> retour immédiat)
+      const exactUser = await this.getUserByUsername(value);
+      pushCandidate(exactUser);
+      if (exactUser && !isPhoneLike) {
+        return candidates;
       }
 
-      // 2. Email address
+      // 2. Email address (unique -> retour immédiat si trouvé)
       if (value.includes('@')) {
-        pushCandidate(await this.getUserByEmail(value));
-      }
-
-      // 3. Matricule (users.matricule or agents.matricule_sol)
-      pushCandidate(await this.getUserByMatricule(value));
-
-      // 4. Hunter ID number (CNI/Passeport)
-      const hunterByIdNum = await this.getHunterByIdNumber(value);
-      if ((hunterByIdNum as any)?.id) {
-        pushCandidate(await this.getUserByHunterId((hunterByIdNum as any).id));
-      }
-
-      // 5. Hunting Guide ID number
-      try {
-        const guideRes = await db.execute(sqlRaw`
-          SELECT u.id FROM hunting_guides hg
-          INNER JOIN users u ON hg.user_id = u.id
-          WHERE hg.id_number = ${value}
-          LIMIT 5
-        `);
-        if (Array.isArray(guideRes)) {
-          for (const row of guideRes as any[]) {
-            if (row?.id) pushCandidate(await this.getUser(Number(row.id)));
-          }
+        const emailUser = await this.getUserByEmail(value);
+        pushCandidate(emailUser);
+        if (emailUser) {
+          return candidates;
         }
-      } catch (err) {
-        console.warn('[storage.findUserCandidatesByIdentifier] guide lookup failed, continuing', err);
       }
 
-      // 6. Phone lookup (hunter phone + normalized users.phone, collecting all candidates if shared)
-      if (/^[+]?\d[\d\s\-\.]{4,}$/.test(value)) {
-        const phoneNorm = value.replace(/[\s\-\.]/g, '');
-        const hunter = await this.getHunterByPhone(value);
-        if ((hunter as any)?.id) {
-          pushCandidate(await this.getUserByHunterId((hunter as any).id));
-        }
-        try {
-          const normRes = await db.execute(sqlRaw`
-            SELECT id FROM users
-            WHERE replace(replace(replace(coalesce(phone,''), ' ', ''), '-', ''), '.', '') = ${phoneNorm}
-            ORDER BY CASE WHEN role = 'hunter' THEN 0 ELSE 1 END, id ASC
-            LIMIT 10
-          `);
-          if (Array.isArray(normRes)) {
-            for (const row of normRes as any[]) {
-              if (row?.id) pushCandidate(await this.getUser(Number(row.id)));
+      // 3-7. Lookups secondaires en parallèle tout en conservant strictement l'ordre de priorité
+      const phoneNorm = isPhoneLike ? value.replace(/[\s\-\.]/g, '') : '';
+      const isPureDigits = /^\d+$/.test(value);
+      const numericId = isPureDigits ? Number(value) : NaN;
+      const validNumericId =
+        isPureDigits && Number.isSafeInteger(numericId) && numericId > 0 && numericId <= 2147483647
+          ? numericId
+          : null;
+
+      const [
+        normUsernameUser,
+        matriculeUser,
+        hunterByIdNum,
+        guideUsers,
+        phoneUsers,
+        numericIdUser,
+      ] = await Promise.all([
+        isPhoneLike && phoneNorm && phoneNorm !== value
+          ? this.getUserByUsername(phoneNorm)
+          : Promise.resolve(undefined),
+        this.getUserByMatricule(value),
+        this.getHunterByIdNumber(value).then((h) =>
+          (h as any)?.id ? this.getUserByHunterId((h as any).id) : undefined
+        ),
+        (async () => {
+          const found: User[] = [];
+          try {
+            const guideRes = await db.execute(sqlRaw`
+              SELECT u.id FROM hunting_guides hg
+              INNER JOIN users u ON hg.user_id = u.id
+              WHERE hg.id_number = ${value}
+              LIMIT 5
+            `);
+            if (Array.isArray(guideRes)) {
+              for (const row of guideRes as any[]) {
+                if (row?.id) {
+                  const u = await this.getUser(Number(row.id));
+                  if (u) found.push(u);
+                }
+              }
             }
+          } catch (err) {
+            console.warn('[storage.findUserCandidatesByIdentifier] guide lookup failed, continuing', err);
           }
-        } catch (err) {
-          console.warn('[storage.findUserCandidatesByIdentifier] phone lookup failed, continuing', err);
-        }
-      }
+          return found;
+        })(),
+        (async () => {
+          if (!isPhoneLike) return [] as User[];
+          const found: User[] = [];
+          const hunter = await this.getHunterByPhone(value);
+          if ((hunter as any)?.id) {
+            const u = await this.getUserByHunterId((hunter as any).id);
+            if (u) found.push(u);
+          }
+          try {
+            const normRes = await db.execute(sqlRaw`
+              SELECT id FROM users
+              WHERE replace(replace(replace(coalesce(phone,''), ' ', ''), '-', ''), '.', '') = ${phoneNorm}
+              ORDER BY CASE WHEN role = 'hunter' THEN 0 ELSE 1 END, id ASC
+              LIMIT 10
+            `);
+            if (Array.isArray(normRes)) {
+              for (const row of normRes as any[]) {
+                if (row?.id) {
+                  const u = await this.getUser(Number(row.id));
+                  if (u) found.push(u);
+                }
+              }
+            }
+          } catch (err) {
+            console.warn('[storage.findUserCandidatesByIdentifier] phone lookup failed, continuing', err);
+          }
+          return found;
+        })(),
+        validNumericId !== null ? this.getUser(validNumericId) : Promise.resolve(undefined),
+      ]);
 
-      // 7. Numeric user ID fallback (int4 range only)
-      if (/^\d+$/.test(value)) {
-        const id = Number(value);
-        if (Number.isSafeInteger(id) && id > 0 && id <= 2147483647) {
-          pushCandidate(await this.getUser(id));
-        }
-      }
+      pushCandidate(normUsernameUser);
+      pushCandidate(matriculeUser);
+      pushCandidate(hunterByIdNum);
+      for (const u of guideUsers) pushCandidate(u);
+      for (const u of phoneUsers) pushCandidate(u);
+      pushCandidate(numericIdUser);
 
       return candidates;
     }
