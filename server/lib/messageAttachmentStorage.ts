@@ -4,6 +4,18 @@ import path from 'path';
 import { pg } from '../db.js';
 import { normalizeOriginalFilename } from './filenameEncoding.js';
 import { getUploadsDir, resolveAttachmentFilePath } from './uploadsPath.js';
+import {
+  getObjectBuffer,
+  getObjectStorageConfig,
+  isObjectStorageConfigured,
+  putObjectBuffer,
+} from './objectStorage.js';
+
+function toAttachmentS3Key(storageKey: string): string {
+  const prefix = getObjectStorageConfig()?.keyPrefix || 'scodi';
+  const cleanKey = path.basename(storageKey.replace(/\\/g, '/'));
+  return `${prefix}/attachments/${cleanKey}`;
+}
 
 export { normalizeOriginalFilename } from './filenameEncoding.js';
 
@@ -83,7 +95,9 @@ async function readAttachmentBlob(storageKey: string): Promise<AttachmentReadRes
 export function logAttachmentStorageStatus(): void {
   const dir = getUploadsDir();
   void ensureAttachmentBlobsTable().catch(() => {});
-  console.log(`[attachments] stockage: disque=${dir} | PostgreSQL BYTEA=oui`);
+  const s3Cfg = getObjectStorageConfig();
+  const s3Label = s3Cfg ? `oui (bucket=${s3Cfg.bucket})` : 'non (fallback PG/disque)';
+  console.log(`[attachments] stockage: S3=${s3Label} | disque=${dir} | PostgreSQL BYTEA=double-lecture`);
 }
 
 export type PersistedAttachment = {
@@ -113,7 +127,7 @@ async function fileExistsAsync(filePath: string): Promise<boolean> {
   }
 }
 
-/** Enregistre une PJ sur disque (async non bloquant) + PostgreSQL BYTEA. */
+/** Enregistre une PJ : S3 prioritaire si configuré, sinon disque + PostgreSQL BYTEA. */
 export async function persistMessageAttachment(opts: {
   buffer: Buffer;
   originalName: string;
@@ -123,6 +137,18 @@ export async function persistMessageAttachment(opts: {
   const name = normalizeOriginalFilename(opts.originalName);
   const mime = guessMimeFromFilename(name, opts.mimeType);
   const key = opts.storageKey || buildSafeAttachmentKey(name);
+
+  if (isObjectStorageConfigured()) {
+    try {
+      await putObjectBuffer(toAttachmentS3Key(key), opts.buffer, mime, {
+        originalName: name.slice(0, 120),
+      });
+      return { key, name, mime, size: opts.buffer.length };
+    } catch (e) {
+      console.warn('[attachments] écriture S3 échouée, fallback disque/PostgreSQL:', e);
+    }
+  }
+
   const uploadsDir = getUploadsDir();
   const localPath = path.join(uploadsDir, key);
   try {
@@ -144,12 +170,19 @@ export async function persistMessageAttachment(opts: {
 
 export type AttachmentReadResult = { buffer: Buffer; size: number };
 
-/** Lit une PJ (async non bloquant) : disque → PostgreSQL BYTEA (avec cache disque local si besoin). */
+/** Lit une PJ (double lecture sans coupure) : S3 (si actif) → disque → PostgreSQL BYTEA. */
 export async function readMessageAttachment(storageKey: string): Promise<AttachmentReadResult | null> {
+  if (isObjectStorageConfigured()) {
+    const fromS3 = await getObjectBuffer(toAttachmentS3Key(storageKey));
+    if (fromS3 && fromS3.length > 0) {
+      return { buffer: fromS3, size: fromS3.length };
+    }
+  }
+
   const localPath = resolveAttachmentFilePath(storageKey);
   if (await fileExistsAsync(localPath)) {
     const buffer = await fsp.readFile(localPath);
-    if (!syncedBlobKeys.has(storageKey)) {
+    if (!isObjectStorageConfigured() && !syncedBlobKeys.has(storageKey)) {
       markBlobSynced(storageKey);
       void saveAttachmentBlob(storageKey, buffer, guessMimeFromFilename(storageKey)).catch(() => {
         syncedBlobKeys.delete(storageKey);
@@ -162,13 +195,15 @@ export async function readMessageAttachment(storageKey: string): Promise<Attachm
     const fromDb = await readAttachmentBlob(storageKey);
     if (fromDb) {
       markBlobSynced(storageKey);
-      try {
-        const cachePath = path.join(getUploadsDir(), path.basename(storageKey));
-        if (!(await fileExistsAsync(cachePath))) {
-          await fsp.writeFile(cachePath, fromDb.buffer);
+      if (!isObjectStorageConfigured()) {
+        try {
+          const cachePath = path.join(getUploadsDir(), path.basename(storageKey));
+          if (!(await fileExistsAsync(cachePath))) {
+            await fsp.writeFile(cachePath, fromDb.buffer);
+          }
+        } catch {
+          /* ignore */
         }
-      } catch {
-        /* ignore */
       }
       return fromDb;
     }

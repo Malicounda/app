@@ -25,6 +25,7 @@
   },
   "include": [
     "index.ts",
+    "worker.ts",
     "db.ts",
     "config.ts",
     "sessionConfig.ts",

@@ -1,0 +1,49 @@
+# ==============================================================================
+# SCODI Scale 5000+ — Unité systemd multi-instances : scodi-api@.service
+# Activation de 3 instances Express sur VPS OVH 8 vCPU / 24 Go RAM :
+#   sudo cp deploy/systemd/scodi-api@.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now scodi-api@3001 scodi-api@3002 scodi-api@3003
+# ==============================================================================
+
+[Unit]
+Description=SCODI API Backend Instance (Port %i)
+Documentation=https://github.com/Malicounda/app
+After=network-online.target postgresql.service redis-server.service pgbouncer.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=scodi
+Group=scodi
+WorkingDirectory=/opt/scodi/current
+EnvironmentFile=/etc/scodi/scodi.env
+Environment=PORT=%i
+Environment=HOST=127.0.0.1
+ExecStart=/usr/bin/node /opt/scodi/current/dist/server/index.js
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+
+# Capacité connexions simultanées (5 000+ WebSockets + HTTP)
+LimitNOFILE=65535
+
+# Durcissement système
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+ReadWritePaths=/var/lib/scodi/uploads /opt/scodi/current/logs
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=scodi-api-%i
+
+[Install]
+WantedBy=multi-user.target

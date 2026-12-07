@@ -35,10 +35,21 @@ import { log } from './utils/logger.js';
 import { ensurePortAvailable } from './utils/portGuard.js';
 import { CustomPGStore } from './utils/sessionStore.js';
 import {
+  attachSocketRedisAdapter,
   bindSocketHandlers,
   createSocketAuthMiddleware,
   onlyForSessionHandshake,
 } from './lib/socketAuth.js';
+import {
+  acquireDistributedLock,
+  closeRedisConnections,
+  createExpressRateLimitStore,
+  createSessionStore,
+  pingRedis,
+} from './lib/redisClient.js';
+import { isObjectStorageConfigured } from './lib/objectStorage.js';
+import { closeBackgroundQueues } from './lib/jobQueue.js';
+import { handleMetricsRequest, metricsMiddleware } from './lib/metrics.js';
 
 // Configuration des chemins de fichiers pour les modules ES
 const __filename = fileURLToPath(import.meta.url);
@@ -72,6 +83,7 @@ import { globalEncodingFixer } from './routes/middlewares/global-encoding.middle
 const app: Express = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
+app.use(metricsMiddleware);
 
 // En-têtes de sécurité HTTP niveau audit (HSTS, X-Content-Type-Options, X-Frame-Options, Referrer-Policy...)
 app.use(
@@ -211,13 +223,24 @@ if (isProd) {
   }
 }
 
+const fallbackSessionStore = process.env.DATABASE_URL
+  ? new CustomPGStore()
+  : new session.MemoryStore();
+const { store: resolvedSessionStore, type: resolvedSessionStoreType } =
+  createSessionStore(fallbackSessionStore);
+
+log(
+  `🔐 Session store actif: ${resolvedSessionStoreType === 'redis' ? 'Redis (connect-redis v8 / ioredis)' : process.env.DATABASE_URL ? 'PostgreSQL (CustomPGStore)' : 'MemoryStore'}`,
+  'config'
+);
+
 const sessionConfig: session.SessionOptions = {
   name: 'connect.sid',
   secret: getSessionSecret(),
   resave: false,
   saveUninitialized: false,
   // rolling: false évite un INSERT/UPDATE PostgreSQL sur chaque requête ;
-  // express-session appelle CustomPGStore.touch() (throttlé à 5 min) pour maintenir la session active.
+  // express-session appelle CustomPGStore.touch() (throttlé à 5 min) ou Redis TTL.
   rolling: false,
   cookie: {
     httpOnly: isProd, // httpOnly activé en prod
@@ -229,11 +252,7 @@ const sessionConfig: session.SessionOptions = {
     // Ne pas spécifier de domaine pour permettre l'utilisation avec localhost et IP
     domain: undefined
   },
-  store: process.env.REDIS_URL
-    ? new (require('connect-redis')(session))({ url: process.env.REDIS_URL })
-    : process.env.DATABASE_URL
-      ? new CustomPGStore()
-      : new session.MemoryStore()
+  store: resolvedSessionStore
 };
 
 // Initialiser le middleware de session AVANT les routes (réutilisé pour Socket.io sur handshake cookie)
@@ -246,25 +265,50 @@ app.get(['/api/health', '/api/v1/health'], (_req: Request, res: Response) => {
   res.status(200).json({ status: 'ok', uptime: process.uptime() });
 });
 
-// ── Readiness probe (vérifie la connectivité PostgreSQL pour déploiement CI/CD) ──
+// ── Métriques Prometheus / JSON (accès restreint localhost ou METRICS_TOKEN) ──
+app.get(['/api/metrics', '/api/v1/metrics'], handleMetricsRequest);
+
+// ── Readiness probe (vérifie PostgreSQL + Redis optionnel pour CI/CD & LB) ──
 app.get(['/api/health/ready', '/api/v1/health/ready'], async (_req: Request, res: Response) => {
-  try {
-    await Promise.race([
-      db.execute(sql`SELECT 1`),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('DB readiness timeout')), 2000)),
-    ]);
-    return res.status(200).json({ status: 'ok', db: 'ok', uptime: process.uptime() });
-  } catch {
-    return res.status(503).json({ status: 'degraded', db: 'error', uptime: process.uptime() });
+  const [dbOk, redisHealth] = await Promise.all([
+    Promise.race([
+      db.execute(sql`SELECT 1`).then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000)),
+    ]).catch(() => false),
+    pingRedis(1500),
+  ]);
+
+  const storageMode = isObjectStorageConfigured() ? 's3' : 'pg_local';
+  if (!dbOk) {
+    return res.status(503).json({
+      status: 'degraded',
+      db: 'error',
+      redis: redisHealth.status,
+      storage: storageMode,
+      uptime: process.uptime(),
+    });
   }
+
+  return res.status(200).json({
+    status: redisHealth.ok ? 'ok' : 'degraded',
+    db: 'ok',
+    redis: redisHealth.status,
+    storage: storageMode,
+    uptime: process.uptime(),
+  });
 });
 
-// ── Limitation de requêtes (protection anti-bruteforce et anti-scraping) ──
+// ── Limitation de requêtes (protection anti-bruteforce et anti-scraping, partagée via Redis si actif) ──
+const authRateStore = createExpressRateLimitStore('auth');
+const apiRateStore = createExpressRateLimitStore('api');
+
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 20, // 20 tentatives par IP sur 15 min
   standardHeaders: true,
   legacyHeaders: false,
+  passOnStoreError: true,
+  ...(authRateStore ? { store: authRateStore } : {}),
   message: { message: 'Trop de tentatives. Veuillez réessayer dans 15 minutes.' },
 });
 
@@ -273,6 +317,8 @@ const apiLimiter = rateLimit({
   max: 300, // 300 requêtes par IP par minute
   standardHeaders: true,
   legacyHeaders: false,
+  passOnStoreError: true,
+  ...(apiRateStore ? { store: apiRateStore } : {}),
   message: { message: 'Trop de requêtes. Veuillez patienter un instant.' },
 });
 
@@ -565,11 +611,13 @@ const startServer = async (): Promise<HttpServer> => {
 
     // Stockage des sockets actifs par userId (isolation stricte anti-IDOR + plafond par utilisateur)
     const userSockets = new Map<number, string[]>();
+    const socketAdapterInfo = attachSocketRedisAdapter(io, userSockets);
     bindSocketHandlers(io, userSockets);
 
     // Attacher io à l'app pour y accéder dans les contrôleurs
     (app as any).io = io;
     (app as any).userSockets = userSockets;
+    (app as any).socketDistributed = socketAdapterInfo.enabled;
 
     // Initialiser le service de notification
     const { NotificationService } = await import('./services/notification.service.js');
@@ -687,72 +735,83 @@ const startServer = async (): Promise<HttpServer> => {
       log(`🌐 Accessible via réseau sur http://${HOST}:${PORT}`, 'server');
       log(`🌍 Environnement: ${process.env.NODE_ENV || 'development'}`, 'server');
 
-      // Démarrer le cron job pour l'auto-validation des déclarations
-      // Exécuter toutes les 30 minutes
-      cron.schedule('*/30 * * * *', async () => {
-        log('⏰ Exécution de l\'auto-validation des déclarations...', 'cron');
-        try {
-          // Import dynamique via chemin absolu pour éviter la résolution TypeScript hors rootDir
-          const absPath = path.resolve(process.cwd(), 'scripts/auto-approve-declarations.ts');
-          if (!fs.existsSync(absPath)) {
-            log(`⚠️ Script cron introuvable: ${absPath} (auto-validation désactivée)`, 'cron');
+      // Démarrer le cron job pour l'auto-validation des déclarations (verrou distribué Redis anti-doublon)
+      // Exécuter toutes les 30 minutes (désactivable sur instances secondaires via ENABLE_CRON=false)
+      if (process.env.ENABLE_CRON !== 'false') {
+        cron.schedule('*/30 * * * *', async () => {
+          const lock = await acquireDistributedLock('cron:maintenance-30m', 120_000);
+          if (!lock.acquired) {
+            log('⏭️ [cron] Cycle déjà pris en charge par une autre instance API', 'cron');
             return;
           }
-          const fileUrl = new URL('file://' + absPath.replace(/\\/g, '/'));
-          // @ts-ignore - import dynamique hors périmètre TS (évite l'analyse rootDir/include)
-          const mod = await (Function('u', 'return import(u)') as any)(fileUrl.href);
-          const fn = (mod as any).autoApproveDeclarations as (() => Promise<void>) | undefined;
-          if (typeof fn === 'function') {
-            await fn();
-          } else {
-            log('⚠️ autoApproveDeclarations introuvable dans le module', 'cron');
+          log('⏰ Exécution de l\'auto-validation des déclarations...', 'cron');
+          try {
+            // Import dynamique via chemin absolu pour éviter la résolution TypeScript hors rootDir
+            const absPath = path.resolve(process.cwd(), 'scripts/auto-approve-declarations.ts');
+            if (!fs.existsSync(absPath)) {
+              log(`⚠️ Script cron introuvable: ${absPath} (auto-validation désactivée)`, 'cron');
+            } else {
+              const fileUrl = new URL('file://' + absPath.replace(/\\/g, '/'));
+              // @ts-ignore - import dynamique hors périmètre TS (évite l'analyse rootDir/include)
+              const mod = await (Function('u', 'return import(u)') as any)(fileUrl.href);
+              const fn = (mod as any).autoApproveDeclarations as (() => Promise<void>) | undefined;
+              if (typeof fn === 'function') {
+                await fn();
+              } else {
+                log('⚠️ autoApproveDeclarations introuvable dans le module', 'cron');
+              }
+            }
+          } catch (error) {
+            log('❌ Erreur lors de l\'auto-validation:', 'cron');
+            console.error(error);
           }
-        } catch (error) {
-          log('❌ Erreur lors de l\'auto-validation:', 'cron');
-          console.error(error);
-        }
-        try {
-          const { PgIdempotencyStore } = await import('./routes/middlewares/idempotency.middleware.js');
-          const purged = await new PgIdempotencyStore().purgeAllExpired();
-          if (purged > 0) {
-            log(`🧹 [idempotency] ${purged} clé(s) expirée(s) (>72h) purgée(s)`, 'cron');
+          try {
+            const { PgIdempotencyStore } = await import('./routes/middlewares/idempotency.middleware.js');
+            const purged = await new PgIdempotencyStore().purgeAllExpired();
+            if (purged > 0) {
+              log(`🧹 [idempotency] ${purged} clé(s) expirée(s) (>72h) purgée(s)`, 'cron');
+            }
+          } catch (purgeErr) {
+            log('⚠️ [idempotency] Échec purge des clés expirées', 'cron');
           }
-        } catch (purgeErr) {
-          log('⚠️ [idempotency] Échec purge des clés expirées', 'cron');
-        }
-        try {
-          const {
-            expireInactiveActiveSessions,
-            purgeStaleInactiveActiveSessions,
-            maybeCaptureAutoCampaignSnapshots,
-          } = await import('./lib/sessionHealth.js');
-          const expiredSessions = await expireInactiveActiveSessions();
-          if (expiredSessions > 0) {
-            log(`🔒 [sessions] ${expiredSessions} session(s) active(s) expirée(s) par inactivité`, 'cron');
+          try {
+            const {
+              expireInactiveActiveSessions,
+              purgeStaleInactiveActiveSessions,
+              maybeCaptureAutoCampaignSnapshots,
+            } = await import('./lib/sessionHealth.js');
+            const expiredSessions = await expireInactiveActiveSessions();
+            if (expiredSessions > 0) {
+              log(`🔒 [sessions] ${expiredSessions} session(s) active(s) expirée(s) par inactivité`, 'cron');
+            }
+            const purgedSessions = await purgeStaleInactiveActiveSessions();
+            if (purgedSessions > 0) {
+              log(`🧹 [sessions] ${purgedSessions} session(s) inactive(s) (>30j) purgée(s)`, 'cron');
+            }
+            const autoSummary = await maybeCaptureAutoCampaignSnapshots();
+            if (autoSummary.beforeCampaignIds.length > 0) {
+              log(
+                `📸 [campaign-health] Instantané auto "before" enregistré (campagne(s): ${autoSummary.beforeCampaignIds.join(', ')})`,
+                'cron'
+              );
+            }
+            if (autoSummary.afterCampaignIds.length > 0) {
+              log(
+                `📸 [campaign-health] Instantané auto "after" enregistré (campagne(s): ${autoSummary.afterCampaignIds.join(', ')})`,
+                'cron'
+              );
+            }
+          } catch {
+            log('⚠️ [sessions] Échec maintenance sessions/instantané campagne', 'cron');
+          } finally {
+            await lock.release();
           }
-          const purgedSessions = await purgeStaleInactiveActiveSessions();
-          if (purgedSessions > 0) {
-            log(`🧹 [sessions] ${purgedSessions} session(s) inactive(s) (>30j) purgée(s)`, 'cron');
-          }
-          const autoSummary = await maybeCaptureAutoCampaignSnapshots();
-          if (autoSummary.beforeCampaignIds.length > 0) {
-            log(
-              `📸 [campaign-health] Instantané auto "before" enregistré (campagne(s): ${autoSummary.beforeCampaignIds.join(', ')})`,
-              'cron'
-            );
-          }
-          if (autoSummary.afterCampaignIds.length > 0) {
-            log(
-              `📸 [campaign-health] Instantané auto "after" enregistré (campagne(s): ${autoSummary.afterCampaignIds.join(', ')})`,
-              'cron'
-            );
-          }
-        } catch {
-          log('⚠️ [sessions] Échec maintenance sessions/instantané campagne', 'cron');
-        }
-      });
+        });
 
-      log('⏰ Cron job d\'auto-validation configuré (toutes les 30 minutes)', 'cron');
+        log('⏰ Cron job d\'auto-validation configuré (toutes les 30 minutes, verrou distribué actif)', 'cron');
+      } else {
+        log('ℹ️ Cron job désactivé sur cette instance (ENABLE_CRON=false)', 'cron');
+      }
     });
 
     // Gestion propre de l'arrêt du serveur
@@ -763,13 +822,15 @@ const startServer = async (): Promise<HttpServer> => {
       server.close(async () => {
         log('✅ Serveur arrêté', 'server');
 
-        // Fermer la connexion à la base de données
+        // Fermer proprement les files BullMQ, Redis et la base de données
         try {
+          await closeBackgroundQueues();
+          await closeRedisConnections();
           if (typeof (storage as any).shutdown === 'function') {
             await (storage as any).shutdown();
           }
           await sqlClient.end({ timeout: 5 });
-          log('✅ Déconnecté de la base de données', 'database');
+          log('✅ Déconnecté de Redis et de la base de données', 'database');
         } catch (error) {
           log('❌ Erreur lors de la déconnexion de la base de données:', 'database');
           console.error(error);

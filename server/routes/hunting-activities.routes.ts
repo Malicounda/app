@@ -3,7 +3,7 @@ import { db } from '../db.js';
 import { sql } from 'drizzle-orm';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
-import { decodeStoredBinary } from '../lib/binaryData.js';
+import { resolveStoredBinary } from '../lib/objectStorage.js';
 import { sendCachedBinary } from '../lib/httpMediaCache.js';
 import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
 import { applyCursorPagination } from '../../shared/carnetOfflineHelpers.js';
@@ -667,7 +667,7 @@ router.get('/:id/photo', async (req, res) => {
       const activityPhoto = Array.isArray(activityResult) ? activityResult[0] : activityResult;
 
       if (activityPhoto?.photo_data) {
-        const binary = decodeStoredBinary(activityPhoto.photo_data);
+        const binary = await resolveStoredBinary(activityPhoto.photo_data);
         if (binary && binary.length > 0) {
           return sendCachedBinary(req, res, binary, {
             mime: String(activityPhoto.photo_mime || 'image/jpeg'),
@@ -688,7 +688,7 @@ router.get('/:id/photo', async (req, res) => {
       const declarationPhoto = Array.isArray(declarationResult) ? declarationResult[0] : declarationResult;
 
       if (declarationPhoto?.photo_data) {
-        const binary = decodeStoredBinary(declarationPhoto.photo_data);
+        const binary = await resolveStoredBinary(declarationPhoto.photo_data);
         if (binary && binary.length > 0) {
           return sendCachedBinary(req, res, binary, {
             mime: String(declarationPhoto.photo_mime || 'image/jpeg'),

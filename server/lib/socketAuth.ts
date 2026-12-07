@@ -1,14 +1,32 @@
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import type { RequestHandler } from 'express';
 import type { Server, Socket } from 'socket.io';
+import { createAdapter } from '@socket.io/redis-adapter';
 import { getJwtSecret } from './securitySecrets.js';
 import { log } from '../utils/logger.js';
 import {
   verifyActiveSessionForUser,
   verifyActiveSessionSyncFromCache,
 } from './singleSession.js';
+import {
+  createRedisConnection,
+  getRedisClient,
+  isRedisConfigured,
+} from './redisClient.js';
 
 export const DEFAULT_MAX_SOCKETS_PER_USER = 10;
+export const SOCKET_CONTROL_CHANNEL = 'scodi:socket:control';
+const INSTANCE_ID = `${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+
+/**
+ * Nom canonique de la room Socket.IO dédiée à un utilisateur.
+ * Permet de diffuser sur toutes les instances Express via @socket.io/redis-adapter
+ * sans dépendre du Map local `userSockets`.
+ */
+export function getUserSocketRoom(userId: number): string {
+  return `user:${userId}`;
+}
 
 export interface SocketHandshakeLike {
   auth?: Record<string, unknown>;
@@ -260,6 +278,9 @@ export function bindSocketHandlers(
     }
 
     (socket as any).userId = authenticatedUserId;
+    if (typeof socket.join === 'function') {
+      void socket.join(getUserSocketRoom(authenticatedUserId));
+    }
     registerSocketForUser(io, userSockets, authenticatedUserId, socket.id, maxSocketsPerUser);
     logger(
       `Client Socket.io connecté et authentifié (${socket.data?.authSource || 'unknown'}): ${socket.id} -> user=${authenticatedUserId}`,
@@ -283,6 +304,9 @@ export function bindSocketHandlers(
         }
       }
 
+      if (typeof socket.join === 'function') {
+        void socket.join(getUserSocketRoom(authenticatedUserId));
+      }
       registerSocketForUser(io, userSockets, authenticatedUserId, socket.id, maxSocketsPerUser);
       socket.emit('authenticated', { userId: authenticatedUserId });
     });
@@ -294,10 +318,77 @@ export function bindSocketHandlers(
   });
 }
 
+type SocketControlMessage =
+  | {
+      type: 'disconnect_session';
+      originInstanceId: string;
+      sessionId: string;
+    }
+  | {
+      type: 'force_logout_user';
+      originInstanceId: string;
+      userId: number;
+      keepSessionId: string;
+      payload: { code: string; reason: string; message: string };
+    };
+
+function publishSocketControl(message: SocketControlMessage): void {
+  const client = getRedisClient();
+  if (!client) return;
+  void client
+    .call('PUBLISH', SOCKET_CONTROL_CHANNEL, JSON.stringify(message))
+    .catch(() => {
+      // Déconnexion locale déjà effectuée ; la vérification DB/Redis reste autoritaire
+    });
+}
+
 /**
- * Déconnecte immédiatement les sockets associés à une session Express révoquée (logout).
+ * Active @socket.io/redis-adapter + le canal de contrôle multi-instances
+ * (pour que logout et session unique expulsent les sockets sur API 1, API 2 et API 3).
+ * No-op propre lorsque REDIS_URL n'est pas configuré.
  */
-export function disconnectSessionSockets(
+export function attachSocketRedisAdapter(
+  io: Server,
+  userSockets: Map<number, string[]>
+): { enabled: boolean; mode: 'redis-adapter' | 'single-instance' } {
+  if (!isRedisConfigured()) {
+    return { enabled: false, mode: 'single-instance' };
+  }
+
+  const pubClient = createRedisConnection('socket-pub');
+  const subClient = createRedisConnection('socket-sub');
+  const ctrlSubClient = createRedisConnection('socket-ctrl-sub');
+
+  if (!pubClient || !subClient || !ctrlSubClient) {
+    return { enabled: false, mode: 'single-instance' };
+  }
+
+  io.adapter(createAdapter(pubClient, subClient));
+
+  void ctrlSubClient.subscribe(SOCKET_CONTROL_CHANNEL).catch((err) => {
+    log(`⚠️ [Socket.io] Abonnement canal contrôle Redis échoué: ${err?.message || err}`, 'socket');
+  });
+
+  ctrlSubClient.on('message', (channel: string, raw: string) => {
+    if (channel !== SOCKET_CONTROL_CHANNEL) return;
+    try {
+      const msg = JSON.parse(raw) as SocketControlMessage;
+      if (!msg || msg.originInstanceId === INSTANCE_ID) return;
+      if (msg.type === 'disconnect_session' && msg.sessionId) {
+        disconnectSessionSocketsLocal(io, userSockets, msg.sessionId);
+      } else if (msg.type === 'force_logout_user' && msg.userId && msg.keepSessionId) {
+        disconnectReplacedUserSocketsLocal(io, userSockets, msg.userId, msg.keepSessionId, msg.payload);
+      }
+    } catch {
+      // ignore malformed control frame
+    }
+  });
+
+  log('✅ [Socket.io] Adaptateur Redis multi-instances + bus de contrôle actifs', 'socket');
+  return { enabled: true, mode: 'redis-adapter' };
+}
+
+function disconnectSessionSocketsLocal(
   io: Server | undefined,
   userSockets: Map<number, string[]> | undefined,
   sessionId: string | undefined
@@ -328,10 +419,26 @@ export function disconnectSessionSockets(
 }
 
 /**
- * Notifie (`force_logout`) et déconnecte immédiatement tous les sockets d'un utilisateur
- * dont la session a été remplacée par une nouvelle connexion (Option A : session unique).
+ * Déconnecte immédiatement les sockets associés à une session Express révoquée (logout),
+ * localement ET sur les autres instances Express via Redis.
  */
-export function disconnectReplacedUserSockets(
+export function disconnectSessionSockets(
+  io: Server | undefined,
+  userSockets: Map<number, string[]> | undefined,
+  sessionId: string | undefined
+): number {
+  const disconnected = disconnectSessionSocketsLocal(io, userSockets, sessionId);
+  if (sessionId && isRedisConfigured()) {
+    publishSocketControl({
+      type: 'disconnect_session',
+      originInstanceId: INSTANCE_ID,
+      sessionId,
+    });
+  }
+  return disconnected;
+}
+
+function disconnectReplacedUserSocketsLocal(
   io: Server | undefined,
   userSockets: Map<number, string[]> | undefined,
   userId: number,
@@ -364,5 +471,36 @@ export function disconnectReplacedUserSockets(
     disconnected++;
   }
 
+  return disconnected;
+}
+
+/**
+ * Notifie (`force_logout`) et déconnecte immédiatement tous les sockets d'un utilisateur
+ * dont la session a été remplacée par une nouvelle connexion (Option A : session unique),
+ * localement ET sur les autres instances Express via Redis.
+ */
+export function disconnectReplacedUserSockets(
+  io: Server | undefined,
+  userSockets: Map<number, string[]> | undefined,
+  userId: number,
+  keepSessionId: string,
+  payload: { code: string; reason: string; message: string }
+): number {
+  const disconnected = disconnectReplacedUserSocketsLocal(
+    io,
+    userSockets,
+    userId,
+    keepSessionId,
+    payload
+  );
+  if (Number.isInteger(userId) && userId > 0 && keepSessionId && isRedisConfigured()) {
+    publishSocketControl({
+      type: 'force_logout_user',
+      originInstanceId: INSTANCE_ID,
+      userId,
+      keepSessionId,
+      payload,
+    });
+  }
   return disconnected;
 }

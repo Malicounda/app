@@ -2,8 +2,14 @@ import { Request, Response } from 'express';
 import { db } from '../db.js';
 import { sql } from 'drizzle-orm';
 import { markDocumentResubmitted } from '../services/hunterDossierVerification.js';
-import { decodeStoredBinary } from '../lib/binaryData.js';
 import { sendCachedBinary } from '../lib/httpMediaCache.js';
+import {
+  deleteObject,
+  extractS3Key,
+  isS3Pointer,
+  resolveStoredBinary,
+  storeBinaryMedia,
+} from '../lib/objectStorage.js';
 
 type DocBaseName =
   | 'id_card'
@@ -75,7 +81,16 @@ export const uploadAttachment = async (req: Request, res: Response) => {
     
     const data: any = {};
     if (file) {
-      data[`${base}_data`] = file.buffer ? file.buffer.toString('base64') : undefined;
+      if (file.buffer) {
+        const stored = await storeBinaryMedia(file.buffer, {
+          namespace: `hunters/${base}`,
+          mime: file.mimetype,
+          originalName: file.originalname,
+        });
+        data[`${base}_data`] = stored.storedValue;
+      } else {
+        data[`${base}_data`] = undefined;
+      }
       data[`${base}_mime`] = file.mimetype;
       data[`${base}_name`] = file.originalname || '';
     }
@@ -182,7 +197,7 @@ export const downloadAttachment = async (req: Request, res: Response) => {
       return res.status(404).json({ message: 'Pièce jointe introuvable' });
     }
 
-    const binary = decodeStoredBinary(record[`${base}_data`]);
+    const binary = await resolveStoredBinary(record[`${base}_data`]);
     if (!binary || binary.length === 0) {
       return res.status(404).json({ message: 'Pièce jointe introuvable' });
     }
@@ -237,6 +252,17 @@ export const deleteAttachment = async (req: Request, res: Response) => {
     }
 
     console.debug('[attachments] deleteAttachment params', { hunterIdNum, base });
+    try {
+      const prevRows = await db.execute(
+        sql`SELECT ${sql.raw('"' + base + '_data"')} AS prev_val FROM hunter_attachments WHERE hunter_id = ${hunterIdNum} LIMIT 1` as any
+      );
+      const prevVal = (Array.isArray(prevRows) ? prevRows[0] : (prevRows as any)[0])?.prev_val;
+      if (isS3Pointer(prevVal)) {
+        void deleteObject(extractS3Key(prevVal));
+      }
+    } catch {
+      // nettoyage S3 best-effort
+    }
     const data: any = {
       [`${base}_data`]: null,
       [`${base}_mime`]: null,

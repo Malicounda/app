@@ -1,0 +1,42 @@
+# ==============================================================================
+# SCODI Scale 5000+ — Worker asynchrone BullMQ : scodi-worker.service
+# Prérequis : REDIS_URL configuré dans /etc/scodi/scodi.env
+# ==============================================================================
+
+[Unit]
+Description=SCODI Async Background Worker (BullMQ / Redis)
+Documentation=https://github.com/Malicounda/app
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=scodi
+Group=scodi
+WorkingDirectory=/opt/scodi/current
+EnvironmentFile=/etc/scodi/scodi.env
+ExecStart=/usr/bin/node /opt/scodi/current/dist/server/worker.js
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+LimitNOFILE=16384
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+ReadWritePaths=/var/lib/scodi/uploads /opt/scodi/current/logs
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=scodi-worker
+
+[Install]
+WantedBy=multi-user.target

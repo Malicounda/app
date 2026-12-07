@@ -4,8 +4,9 @@ import { sql } from 'drizzle-orm';
 import { db } from '../db.js';
 import { storage } from '../storage.js';
 import { getJwtSecret } from '../lib/securitySecrets.js';
-import { decodeStoredBinary } from '../lib/binaryData.js';
 import { readMessageAttachment } from '../lib/messageAttachmentStorage.js';
+import { checkDistributedRateLimit } from '../lib/redisClient.js';
+import { resolveStoredBinary } from '../lib/objectStorage.js';
 import {
   DATA_CATALOG,
   checkUserEffectiveDomainAccess,
@@ -28,8 +29,8 @@ import {
 
 const router = Router();
 
-// Limiteur de débit léger en mémoire par clé partenaire (fenêtre glissante 60s)
-const keyRateBuckets = new Map<number, { windowStart: number; count: number }>();
+// Limiteur de débit fallback mémoire par clé partenaire (utilisé uniquement si REDIS_URL est absent)
+const keyRateBuckets = new Map<string, { windowStart: number; count: number }>();
 
 function extractRows(res: unknown): Record<string, any>[] {
   if (Array.isArray(res)) return res as Record<string, any>[];
@@ -300,29 +301,28 @@ async function authenticatePartnerKey(
   }
 
   const effectiveLimit = Math.min(Number(row.rate_limit_per_min || 120), policy.globalMaxRateLimitPerMin);
-  const now = Date.now();
-  const bucket = keyRateBuckets.get(keyId);
-  if (!bucket || now - bucket.windowStart >= 60_000) {
-    keyRateBuckets.set(keyId, { windowStart: now, count: 1 });
-  } else {
-    bucket.count += 1;
-    if (bucket.count > effectiveLimit) {
-      await logPartnerAccess({
-        appId,
-        appName: String(row.app_name),
-        keyId,
-        keyPrefix,
-        method: req.method,
-        path: req.originalUrl,
-        statusCode: 429,
-        allowed: false,
-        denialReason: `Quota dépassé (${effectiveLimit} req/min)`,
-        ipAddress: ip,
-        durationMs: Date.now() - startedAt,
-      });
-      res.status(429).json({ code: 'RATE_LIMIT_EXCEEDED', message: `Limite de ${effectiveLimit} requêtes/minute atteinte` });
-      return null;
-    }
+  const rateCheck = await checkDistributedRateLimit(
+    `partner:key:${keyId}`,
+    effectiveLimit,
+    60,
+    keyRateBuckets
+  );
+  if (!rateCheck.allowed) {
+    await logPartnerAccess({
+      appId,
+      appName: String(row.app_name),
+      keyId,
+      keyPrefix,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 429,
+      allowed: false,
+      denialReason: `Quota dépassé (${effectiveLimit} req/min)`,
+      ipAddress: ip,
+      durationMs: Date.now() - startedAt,
+    });
+    res.status(429).json({ code: 'RATE_LIMIT_EXCEEDED', message: `Limite de ${effectiveLimit} requêtes/minute atteinte` });
+    return null;
   }
 
   // Mettre à jour last_used_at de façon non bloquante
@@ -1046,7 +1046,7 @@ router.get('/media/:moduleKey/:recordRef', async (req: Request, res: Response) =
         LIMIT 1
       `));
       if (rows[0]?.photo_data) {
-        buffer = decodeStoredBinary(rows[0].photo_data);
+        buffer = await resolveStoredBinary(rows[0].photo_data);
         mime = rows[0].photo_mime || null;
         if (rows[0].photo_name) fileName = String(rows[0].photo_name);
       }
@@ -1059,7 +1059,7 @@ router.get('/media/:moduleKey/:recordRef', async (req: Request, res: Response) =
         LIMIT 1
       `));
       if (rows[0]?.photo_data) {
-        buffer = decodeStoredBinary(rows[0].photo_data);
+        buffer = await resolveStoredBinary(rows[0].photo_data);
         mime = rows[0].photo_mime || null;
         if (rows[0].photo_name) fileName = String(rows[0].photo_name);
       }
@@ -1071,7 +1071,7 @@ router.get('/media/:moduleKey/:recordRef', async (req: Request, res: Response) =
         LIMIT 1
       `));
       if (rows[0]?.photo_data) {
-        buffer = decodeStoredBinary(rows[0].photo_data);
+        buffer = await resolveStoredBinary(rows[0].photo_data);
         mime = rows[0].photo_mime || null;
         if (rows[0].photo_name) fileName = String(rows[0].photo_name);
       }
@@ -1099,7 +1099,7 @@ router.get('/media/:moduleKey/:recordRef', async (req: Request, res: Response) =
         LIMIT 1
       `));
       if (rows[0]?.photo_infraction) {
-        buffer = decodeStoredBinary(rows[0].photo_infraction);
+        buffer = await resolveStoredBinary(rows[0].photo_infraction);
         fileName = `infraction-${numericId}.jpg`;
       }
     } else if (mod.key === 'hunters' && refPrefix === 'hu') {
@@ -1114,11 +1114,11 @@ router.get('/media/:moduleKey/:recordRef', async (req: Request, res: Response) =
         LIMIT 1
       `));
       if (rows[0]?.hunter_photo_data) {
-        buffer = decodeStoredBinary(rows[0].hunter_photo_data);
+        buffer = await resolveStoredBinary(rows[0].hunter_photo_data);
         mime = rows[0].hunter_photo_mime || null;
         if (rows[0].hunter_photo_name) fileName = String(rows[0].hunter_photo_name);
       } else if (rows[0]?.photo) {
-        buffer = decodeStoredBinary(rows[0].photo);
+        buffer = await resolveStoredBinary(rows[0].photo);
       }
     } else {
       return res.status(400).json({ code: 'MEDIA_REF_MISMATCH', message: 'Référence média incompatible avec ce module' });

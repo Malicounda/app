@@ -1,6 +1,7 @@
 import webpush from 'web-push';
 import { storage } from '../storage.js';
 import { log } from '../utils/logger.js';
+import { getUserSocketRoom } from '../lib/socketAuth.js';
 import type { Express } from 'express';
 import admin from 'firebase-admin';
 import path from 'path';
@@ -62,14 +63,24 @@ export class NotificationService {
    * Envoie une notification à un utilisateur spécifique via tous les canaux disponibles
    */
   async sendToUser(userId: number, payload: { title: string; body: string; data?: any }) {
-    // 1. Socket.io (Temps réel si l'utilisateur est actuellement connecté)
-    const sockets = this.userSockets?.get(userId);
-    if (sockets && sockets.length > 0) {
-      this.io.to(sockets).emit('notification', {
+    // 1. Socket.io via room canonique `user:<id>` (fonctionne en mono et multi-instances via Redis adapter)
+    if (this.io && typeof this.io.to === 'function') {
+      const eventPayload = {
         ...payload,
-        timestamp: new Date().toISOString()
-      });
-      log(`[Socket.io] Notification envoyée à l'utilisateur ${userId}`, 'notification');
+        timestamp: new Date().toISOString(),
+      };
+      const isRealSocketServer =
+        typeof this.io.of === 'function' || Boolean(this.io.sockets?.adapter);
+      if (isRealSocketServer) {
+        this.io.to(getUserSocketRoom(userId)).emit('notification', eventPayload);
+        log(`[Socket.io] Notification diffusée à la room ${getUserSocketRoom(userId)}`, 'notification');
+      } else {
+        const sockets = this.userSockets?.get(userId);
+        if (sockets && sockets.length > 0) {
+          this.io.to(sockets).emit('notification', eventPayload);
+          log(`[Socket.io] Notification envoyée à l'utilisateur ${userId}`, 'notification');
+        }
+      }
     }
 
     // 2. Web Push (Notification système/offline)

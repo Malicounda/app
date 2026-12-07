@@ -26,6 +26,8 @@ module.exports = {
   // Évite la saturation CPU/RAM multi-workers (timeout 500ms de fermeture gracieuse jest-worker sous ts-jest)
   maxWorkers: 2,
   moduleNameMapper: {
+    // Évite la collision entre l'ancien fichier sans extension `server/config` et `server/config.ts`
+    '^(\\.{1,2}/config)\\.js$': '$1.ts',
     // Mapper pour retirer les suffixes .js injectés par TypeScript NodeNext lors des imports relatifs
     '^(\\.{1,2}/.*)\\.js$': '$1'
   },

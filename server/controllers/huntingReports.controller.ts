@@ -3,9 +3,10 @@ import { db } from '../db.js';
 import { sql } from 'drizzle-orm';
 import crypto from 'crypto';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
-import { decodeStoredBinary } from '../lib/binaryData.js';
 import { sendCachedBinary } from '../lib/httpMediaCache.js';
 import { readMessageAttachment } from '../lib/messageAttachmentStorage.js';
+import { resolveStoredBinary, storeBinaryMedia } from '../lib/objectStorage.js';
+import { enqueueBackgroundJob } from '../lib/jobQueue.js';
 import { generateUniqueActivityNumber } from '../lib/activityNumber.js';
 import { emitCarnetUpdated } from '../lib/socketEvents.js';
 import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
@@ -176,13 +177,22 @@ export const createHuntingReport = async (req: Request, res: Response) => {
     let photo_checksum: string | null = null;
 
     if (file && file.buffer) {
-      photo_data = file.buffer.toString('base64');
       photo_mime = file.mimetype || null;
       photo_name = file.originalname || null;
-      try {
-        photo_checksum = crypto.createHash('sha256').update(file.buffer).digest('hex');
-      } catch (_) {
-        photo_checksum = null;
+      const stored = await storeBinaryMedia(file.buffer, {
+        namespace: 'harvests',
+        mime: photo_mime,
+        originalName: photo_name,
+      });
+      photo_data = stored.storedValue;
+      photo_checksum = stored.sha256;
+      if (stored.backend === 's3' && stored.key) {
+        void enqueueBackgroundJob('media:audit-s3', {
+          table: 'hunting_reports',
+          recordId: null,
+          s3Key: stored.key,
+          expectedSha256: stored.sha256,
+        });
       }
     } else if (photoStorageKeyRaw) {
       if (!/^[a-zA-Z0-9_-]{8,128}$/.test(photoStorageKeyRaw)) {
@@ -208,7 +218,6 @@ export const createHuntingReport = async (req: Request, res: Response) => {
           code: 'photoSha256Mismatch',
         });
       }
-      photo_data = storedAttachment.buffer.toString('base64');
       photo_mime =
         typeof req.body.photoMime === 'string' && req.body.photoMime.trim()
           ? req.body.photoMime.trim()
@@ -217,7 +226,21 @@ export const createHuntingReport = async (req: Request, res: Response) => {
         typeof req.body.photoName === 'string' && req.body.photoName.trim()
           ? req.body.photoName.trim()
           : `${photoStorageKeyRaw}.webp`;
+      const stored = await storeBinaryMedia(storedAttachment.buffer, {
+        namespace: 'harvests',
+        mime: photo_mime,
+        originalName: photo_name,
+      });
+      photo_data = stored.storedValue;
       photo_checksum = actualSha256;
+      if (stored.backend === 's3' && stored.key) {
+        void enqueueBackgroundJob('media:audit-s3', {
+          table: 'hunting_reports',
+          recordId: null,
+          s3Key: stored.key,
+          expectedSha256: actualSha256,
+        });
+      }
     }
 
     // Resolve hunter_id et guide_id selon le contexte (guide ou chasseur direct)
@@ -602,7 +625,7 @@ export const getHuntingReportPhoto = async (req: Request, res: Response) => {
     const row = Array.isArray(rows) ? rows[0] : (rows as any)[0];
     if (!row || !row.photo_data) return res.status(404).json({ error: 'Photo non trouvée' });
 
-    const binary = decodeStoredBinary(row.photo_data);
+    const binary = await resolveStoredBinary(row.photo_data);
     if (!binary) return res.status(404).json({ error: 'Photo non trouvée' });
 
     return sendCachedBinary(req, res, binary, {

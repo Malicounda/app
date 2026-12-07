@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { db } from '../db.js';
+import { getUserSocketRoom } from './socketAuth.js';
 
 export function emitSocketEventToUser(
   app: any,
@@ -11,14 +12,28 @@ export function emitSocketEventToUser(
     const uid = Number(userId);
     if (!Number.isFinite(uid) || uid <= 0) return 0;
     const io = app?.io;
+    if (!io || typeof io.to !== 'function') return 0;
+
     const userSockets: Map<number, string[]> | undefined = app?.userSockets;
-    if (!io || !userSockets) return 0;
-    const sockets = userSockets.get(uid) || [];
-    if (sockets.length === 0) return 0;
-    for (const sid of sockets) {
+    const localSockets = userSockets?.get(uid) || [];
+    const useDistributedRooms =
+      Boolean(app?.socketDistributed) ||
+      typeof io.of === 'function' ||
+      Boolean(io.sockets?.adapter);
+
+    if (useDistributedRooms) {
+      // En mode Socket.IO réel (mono ou multi-instances avec @socket.io/redis-adapter),
+      // émettre sur la room canonique `user:<id>` atteint tous les sockets sur toutes les instances.
+      io.to(getUserSocketRoom(uid)).emit(event, payload);
+      return Math.max(1, localSockets.length);
+    }
+
+    // Rétrocompatibilité avec les mocks unitaires légers basés uniquement sur userSockets
+    if (localSockets.length === 0) return 0;
+    for (const sid of localSockets) {
       io.to(sid).emit(event, payload);
     }
-    return sockets.length;
+    return localSockets.length;
   } catch {
     return 0;
   }
@@ -35,7 +50,7 @@ export async function emitCarnetUpdated(
   }
 ): Promise<void> {
   try {
-    if (!app?.io || !app?.userSockets) return;
+    if (!app?.io) return;
     const targetUserIds = new Set<number>();
     if (params.userId && Number.isFinite(Number(params.userId))) {
       targetUserIds.add(Number(params.userId));

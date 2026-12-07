@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { db } from '../db.js';
-import { decodeStoredBinary } from '../lib/binaryData.js';
+import { resolveStoredBinary } from '../lib/objectStorage.js';
 import { storage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
@@ -109,7 +109,7 @@ router.get('/species/:id/photo', isAuthenticated, async (req, res) => {
       if (!row.photo_data) {
         return res.status(404).json({ ok: false, error: 'Photo introuvable' });
       }
-      const binary = decodeStoredBinary(row.photo_data);
+      const binary = await resolveStoredBinary(row.photo_data);
       if (!binary || binary.length === 0) {
         return res.status(404).json({ ok: false, error: 'Photo invalide' });
       }
