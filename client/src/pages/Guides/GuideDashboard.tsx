@@ -80,30 +80,30 @@ export default function GuideDashboard() {
     }
   }, [location]);
 
-  // Données réelles: guide connecté puis ses chasseurs associés
+  // Données réelles: guide connecté puis ses chasseurs associés (cache persistant sans rechargement au changement d'onglet)
   const isHuntingGuide = user?.role === "hunting-guide";
   const { data: guideInfo } = useQuery<{ id: number } | undefined>({
     queryKey: ["/api/guides", user?.id, "lite"],
     queryFn: () => apiRequest({ url: `/api/guides/${user?.id}?includePhoto=false`, method: "GET" }),
     enabled: !!user?.id && isHuntingGuide,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     placeholderData: keepPreviousData,
     refetchIntervalInBackground: false,
-    staleTime: 5_000,
+    staleTime: 5 * 60_000,
   });
 
   const { data: associatedHunters = [], isLoading } = useQuery<GuideHunter[]>({
     queryKey: ["/api/guides", guideInfo?.id, "hunters"],
     queryFn: () => apiRequest({ url: `/api/guides/${guideInfo?.id}/hunters`, method: "GET" }),
     enabled: !!guideInfo?.id,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     placeholderData: keepPreviousData,
     refetchIntervalInBackground: false,
-    staleTime: 5_000,
+    staleTime: 5 * 60_000,
   });
 
   // Déclarations (taxes) de tous les chasseurs associés au guide
@@ -123,12 +123,12 @@ export default function GuideDashboard() {
         return db - da;
       });
     },
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     placeholderData: keepPreviousData,
     refetchIntervalInBackground: false,
-    staleTime: 5_000,
+    staleTime: 5 * 60_000,
   });
 
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -145,8 +145,8 @@ export default function GuideDashboard() {
 
   // Récupérer les permis pour tous les chasseurs associés (batch)
   const { data: permitsByHunter = {}, isLoading: loadingPermits } = useQuery<Record<number, any[]>>({
-    queryKey: ["/api/permits", "by-associated-hunters", associatedHunters.map(a => a.hunterId)],
-    enabled: associatedHunters.length > 0,
+    queryKey: ["/api/permits", "by-associated-hunters", hunterIds],
+    enabled: hunterIds.length > 0,
     queryFn: async () => {
       const entries = await Promise.all(
         associatedHunters.map(async (a) => {
@@ -161,7 +161,11 @@ export default function GuideDashboard() {
       );
       return Object.fromEntries(entries);
     },
-    placeholderData: {},
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: true,
+    placeholderData: keepPreviousData,
+    staleTime: 5 * 60_000,
   });
 
   const openPermitDialog = (permit: any, hunter: any) => {
@@ -180,7 +184,7 @@ export default function GuideDashboard() {
       }>
         {/* Contenu selon l'onglet actif */}
         {activeTab === 'home' && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex flex-col justify-center gap-3 my-auto">
+          <div className="flex flex-col justify-center gap-3 my-auto">
             {/* Logo and Title */}
             <div className="flex flex-col items-center gap-1.5 pb-0.5 pt-0.5">
               <img
@@ -284,11 +288,11 @@ export default function GuideDashboard() {
                 </motion.button>
               </div>
             </div>
-          </motion.div>
+          </div>
         )}
 
         {activeTab === 'hunters' && (
-          <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="space-y-4">
+          <div className="space-y-4">
             <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
               <Users className="w-5 h-5 text-green-600" /> Mes Chasseurs Associés
             </h2>
@@ -352,11 +356,11 @@ export default function GuideDashboard() {
               </div>
             )}
         </div>
-        </motion.div>
+        </div>
         )}
 
         {activeTab === 'declarations' && (
-          <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="space-y-4">
+          <div className="space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
                 <ClipboardList className="w-5 h-5 text-green-600" /> Déclarations & Taxes
@@ -417,7 +421,7 @@ export default function GuideDashboard() {
                 )}
               </div>
             </div>
-          </motion.div>
+          </div>
         )}
 
         {/* Footer Blasons only on home */}

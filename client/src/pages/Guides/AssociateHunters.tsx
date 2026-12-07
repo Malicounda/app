@@ -2,7 +2,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequestBlob } from "@/lib/api";
 import { apiRequest } from "@/lib/queryClient";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import AssociateHunters from "@/components/guides/AssociateHunters";
@@ -65,6 +65,9 @@ interface GuideMeInfo {
   phone?: string | null;
 }
 
+// Cache mémoire des photos chasseurs pour éviter tout rechargement au retour sur l'onglet
+const associatedHunterPhotoCache = new Map<number, string>();
+
 // Utilitaire: initiales pour l'avatar
 const getInitials = (firstName?: string, lastName?: string) => {
   const f = (firstName || '').trim();
@@ -86,25 +89,27 @@ export default function AssociateHuntersPage() {
   // Vérifier si l'utilisateur est un guide de chasse
   const isHuntingGuide = user?.role === "hunting-guide";
 
-  // Récupérer les informations du guide connecté
+  // Récupérer les informations du guide connecté (cache persistant entre changements d'onglet)
   const { data: guideInfo, isLoading: isLoadingGuide } = useQuery<GuideMeInfo>({
     queryKey: ["/api/guides", user?.id],
     queryFn: () => apiRequest<GuideMeInfo>({ url: `/api/guides/${user?.id}`, method: "GET" }),
     enabled: !!user?.id && isHuntingGuide,
+    staleTime: 5 * 60_000,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
   });
-
-  
-
-  
 
   // Récupérer les chasseurs déjà associés au guide
   const { data: associatedHunters = [], isLoading: isLoadingAssociations, refetch: refetchAssociations } = useQuery<GuideHunter[]>({
     queryKey: ["/api/guides", Number(guideInfo?.id), "hunters"],
     queryFn: () => apiRequest<GuideHunter[]>({ url: `/api/guides/${guideInfo?.id}/hunters`, method: "GET" }),
     enabled: !!guideInfo && !!(guideInfo as GuideMeInfo).id,
-    refetchOnMount: "always",
-    refetchOnWindowFocus: true,
-    staleTime: 0,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: true,
+    placeholderData: keepPreviousData,
+    staleTime: 5 * 60_000,
   });
 
 
@@ -310,34 +315,41 @@ function HunterAssociationRow({
   const [selectedPermit, setSelectedPermit] = useState<any>(null);
   const [remainingBySpecies, setRemainingBySpecies] = useState<Record<string, number>>({});
   
-  // État pour la photo du chasseur
-  const [photoUrl, setPhotoUrl] = useState<string>(assoc.hunter?.photo || "");
-
-  // Fetch de la photo du chasseur via attachments
+  // État pour la photo du chasseur (lecture immédiate depuis le cache mémoire)
   const hId = assoc.hunterId || assoc.hunter?.id;
+  const [photoUrl, setPhotoUrl] = useState<string>(() => {
+    if (assoc.hunter?.photo && assoc.hunter.photo.startsWith('http')) return assoc.hunter.photo;
+    if (hId && associatedHunterPhotoCache.has(hId)) return associatedHunterPhotoCache.get(hId) || "";
+    return assoc.hunter?.photo || "";
+  });
+
+  // Fetch de la photo du chasseur via attachments (une seule fois par session grâce au cache mémoire)
   useEffect(() => {
     if (assoc.hunter?.photo && assoc.hunter.photo.startsWith('http')) {
       setPhotoUrl(assoc.hunter.photo);
       return;
     }
-    
-    let prevUrl: string | null = null;
-    if (hId) {
-      (async () => {
-        try {
-          const res = await apiRequestBlob(`/attachments/${hId}/hunterPhoto?inline=1`, 'GET');
-          if (res.ok && res.blob && res.blob.size > 0) {
-            const url = URL.createObjectURL(res.blob);
-            prevUrl = url;
-            setPhotoUrl(url);
-          }
-        } catch (e) {
-          // Silencieux - pas de photo disponible
-        }
-      })();
+    if (!hId) return;
+    const cached = associatedHunterPhotoCache.get(hId);
+    if (cached) {
+      setPhotoUrl(cached);
+      return;
     }
+    let active = true;
+    (async () => {
+      try {
+        const res = await apiRequestBlob(`/attachments/${hId}/hunterPhoto?inline=1`, 'GET');
+        if (res.ok && res.blob && res.blob.size > 0) {
+          const url = URL.createObjectURL(res.blob);
+          associatedHunterPhotoCache.set(hId, url);
+          if (active) setPhotoUrl(url);
+        }
+      } catch {
+        // Silencieux - pas de photo disponible
+      }
+    })();
     return () => {
-      if (prevUrl) URL.revokeObjectURL(prevUrl);
+      active = false;
     };
   }, [hId, assoc.hunter?.photo]);
 
@@ -346,6 +358,10 @@ function HunterAssociationRow({
   const { data: permits = [], isLoading: loadingPermits } = useQuery<any[]>({
     queryKey: ["/api/permits/hunter", hunterId],
     enabled: !!hunterId,
+    staleTime: 5 * 60_000,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       try {
         // Endpoint existant côté client hooks: GET /permits/hunter/:id
@@ -376,6 +392,10 @@ function HunterAssociationRow({
   const { data: taxes = [], isLoading: loadingTaxes } = useQuery<Tax[]>({
     queryKey: ["/api/taxes/hunter", hunterId],
     enabled: !!hunterId,
+    staleTime: 5 * 60_000,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       try {
         const res = await apiRequest<any>({ url: `/api/taxes/hunter/${hunterId}`, method: "GET" });
@@ -390,8 +410,12 @@ function HunterAssociationRow({
 
   // Charger les activités unifiées du chasseur quand le dialog Taxes est ouvert
   const { data: hunterActivities = [] } = useQuery<any[]>({
-    queryKey: ["/api/hunting-activities/hunter", hunterId, openTaxes],
+    queryKey: ["/api/hunting-activities/hunter", hunterId],
     enabled: !!hunterId && openTaxes === true,
+    staleTime: 2 * 60_000,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       try {
         const res = await apiRequest<any>({ url: `/api/hunting-activities/hunter/${hunterId}`, method: "GET" });

@@ -13,7 +13,7 @@ import { enqueueHarvestOptimistic } from '@/lib/carnetOutboxEnqueue';
 import { compressVideoFrameToPhoto } from '@/lib/imageCompression';
 import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
 import { CarnetSyncBanner } from '@/components/carnet/CarnetSyncBanner';
-import { mergeActivitiesWithOutbox, stripTokenQueryParam } from '../../../../shared/carnetOfflineHelpers';
+import { mergeActivitiesWithOutbox, resolveHarvestQuantity, stripTokenQueryParam } from '../../../../shared/carnetOfflineHelpers';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -22,6 +22,7 @@ import {
   Crosshair,
   FileText,
   Loader,
+  Lock,
   MapPin,
   Minus,
   Plus,
@@ -401,6 +402,7 @@ export default function HuntingReports() {
     setHasCaptured(false);
     setPhotoFile(null);
     setPreviewObjectUrl(null);
+    setFormData((prev) => (prev.sex === 'Inconnu' ? { ...prev, sex: 'Mâle' } : prev));
     startCamera();
   }, [startCamera, setPreviewObjectUrl]);
 
@@ -687,10 +689,16 @@ export default function HuntingReports() {
               });
             console.log('[Reports] usedByName (déclarations consommées) keys:', Object.keys(usedByName));
 
-            // Calculer le restant par espèce disponible et marquer celles avec taxe achetée
+            // Calculer le restant uniquement pour les espèces taxables (ne jamais plafonner à 0 une espèce non taxable)
             const mapRemaining: Record<string | number, number | undefined> = {};
             const mapPaid: Record<string | number, boolean> = {};
             availableSpecies.forEach(sp => {
+              const isSpTaxable = (sp as any).taxable !== false;
+              if (!isSpTaxable) {
+                mapRemaining[sp.id] = undefined;
+                mapPaid[sp.id] = true;
+                return;
+              }
               // Calcul par NOM: total acheté - total consommé
               let purchased = 0;
               let used = 0;
@@ -865,8 +873,14 @@ export default function HuntingReports() {
   }, [recordPosition, toast]);
 
   const handleSpeciesSelect = (species: Species) => {
+    setIsCustomSpecies(false);
     setSelectedSpecies(species);
-    setQuantityInput(String(formData.quantity || 1));
+    setHasCaptured(false);
+    setPhotoFile(null);
+    setPreviewObjectUrl(null);
+    setCameraRequested(false);
+    setQuantityInput('1');
+    setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Mâle' }));
     getDialogGeolocation(true);
   };
 
@@ -876,6 +890,16 @@ export default function HuntingReports() {
       toast({
         title: 'Capture photo en attente',
         description: 'Appuyez sur le déclencheur pour capturer la photo, ou fermez la caméra avant de confirmer.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    // Garde-fou cohérence : l'option "Inconnu" exige impérativement une photo prise via la caméra
+    if (sex === 'Inconnu' && (!hasCaptured || !photoFile)) {
+      toast({
+        title: 'Photo caméra requise',
+        description: 'Activez la caméra et prenez une photo avant de choisir « Inconnu ».',
         variant: 'destructive',
       });
       return;
@@ -934,26 +958,22 @@ export default function HuntingReports() {
     const gpsAccuracySuffix = gpsAccuracy !== null ? ` (±${gpsAccuracy}m)` : '';
     const locationLabel = `${gpsApproximate ? 'GPS approximatif' : 'GPS'}: ${freshCoords}${gpsAccuracySuffix}`;
 
-    // Validation quantité (utiliser quantityInput pour prendre en compte la saisie en cours)
+    // Validation quantité (ne jamais plafonner à 0 une espèce non taxable ou non listée)
+    const isTaxableSpecies = !isCustomSpecies && selectedSpecies ? ((selectedSpecies as any).taxable !== false) : false;
+    const remainingQuota = isTaxableSpecies && selectedSpecies ? remainingBySpeciesId[selectedSpecies.id] : undefined;
     const rawNum = parseInt((quantityInput || '').trim(), 10);
-    const minQ = 1;
-    const maxQ = selectedSpecies ? (remainingBySpeciesId[selectedSpecies.id] ?? Infinity) : Infinity;
-    const validNum = Number.isFinite(rawNum) ? rawNum : 1;
-    const q = Math.max(minQ, Math.min(Number.isFinite(maxQ) ? (maxQ as number) : Infinity, validNum));
-    if (!Number.isFinite(q) || q <= 0) {
+    if (Number.isFinite(rawNum) && rawNum <= 0) {
       toast({ title: 'Quantité invalide', description: 'Veuillez saisir une quantité supérieure à 0', variant: 'destructive' });
       return;
     }
-    // Si espèce listée ET taxable, vérifier le restant de taxes disponibles
-    if (!isCustomSpecies && selectedSpecies) {
-      const isTaxable = (selectedSpecies as any).taxable !== false;
-      if (isTaxable) {
-        const remaining = remainingBySpeciesId[selectedSpecies.id] ?? undefined;
-        if (remaining !== undefined && q > remaining) {
-          toast({ title: 'Quantité dépassée', description: `Vous ne pouvez pas déclarer plus que les taxes restantes (${remaining}).`, variant: 'destructive' });
-          return;
-        }
-      }
+    if (isTaxableSpecies && remainingQuota !== undefined && Number.isFinite(rawNum) && rawNum > remainingQuota) {
+      toast({ title: 'Quantité dépassée', description: `Vous ne pouvez pas déclarer plus que les taxes restantes (${remainingQuota}).`, variant: 'destructive' });
+      return;
+    }
+    const q = resolveHarvestQuantity(quantityInput, isTaxableSpecies, remainingQuota);
+    if (!Number.isFinite(q) || q <= 0) {
+      toast({ title: 'Quantité invalide', description: 'Veuillez saisir une quantité supérieure à 0', variant: 'destructive' });
+      return;
     }
 
     try {
@@ -1218,7 +1238,19 @@ export default function HuntingReports() {
                             <TabsContent key={cat} value={cat}>
                               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-3 md:gap-4">
                                 {/* Carte pour ajouter une espèce non présente */}
-                                <Card className="cursor-pointer hover:shadow-lg transition-shadow duration-200 flex flex-col items-center text-center p-1.5 sm:p-2 bg-white border-dashed border-2 border-amber-300 hover:border-amber-500" onClick={() => { setIsCustomSpecies(true); setSelectedSpecies({ id: 'custom', name: 'Espèce non listée', category: cat as any, emoji: '🦌' }); getDialogGeolocation(true); }}>
+                                <Card
+                                  className="cursor-pointer hover:shadow-lg transition-shadow duration-200 flex flex-col items-center text-center p-1.5 sm:p-2 bg-white border-dashed border-2 border-amber-300 hover:border-amber-500"
+                                  onClick={() => {
+                                    setIsCustomSpecies(true);
+                                    setHasCaptured(false);
+                                    setPhotoFile(null);
+                                    setPreviewObjectUrl(null);
+                                    setQuantityInput('1');
+                                    setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Mâle' }));
+                                    setSelectedSpecies({ id: 'custom', name: 'Espèce non listée', category: cat as any, emoji: '🦌' });
+                                    getDialogGeolocation(true);
+                                  }}
+                                >
                                   <div className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center rounded-md mb-1 sm:mb-2 bg-amber-50 text-xl sm:text-2xl md:text-3xl">➕</div>
                                   <CardTitle className="text-xs sm:text-sm font-semibold text-amber-900 break-words">Ajouter une espèce non listée</CardTitle>
                                 </Card>
@@ -1306,7 +1338,7 @@ export default function HuntingReports() {
             return Number.isFinite(parsed) && parsed >= 1 ? parsed : 1;
           })();
           const setClampedQuantity = (nextVal: number) => {
-            const clamped = Math.max(1, Math.min(Number.isFinite(maxQuantity) ? (maxQuantity as number) : Infinity, nextVal));
+            const clamped = resolveHarvestQuantity(nextVal, isTaxableSpecies, Number.isFinite(maxQuantity) ? (maxQuantity as number) : undefined);
             setQuantityInput(String(clamped));
             setFormData((prev) => ({ ...prev, quantity: clamped }));
           };
@@ -1432,7 +1464,9 @@ export default function HuntingReports() {
                               onClick={() => {
                                 setCameraRequested(false);
                                 setHasCaptured(false);
+                                setPhotoFile(null);
                                 setPreviewObjectUrl(null);
+                                setFormData((prev) => (prev.sex === 'Inconnu' ? { ...prev, sex: 'Mâle' } : prev));
                                 stopCamera();
                               }}
                               className="absolute top-2.5 right-2.5 rounded-full bg-white/90 hover:bg-white text-slate-800 px-2.5 py-1 text-[11px] font-semibold shadow-sm transition-colors"
@@ -1503,7 +1537,7 @@ export default function HuntingReports() {
                     <canvas ref={canvasRef} className="hidden" />
                   </div>
 
-                  {/* Sexe de l'animal — sélecteur segmenté horizontal */}
+                  {/* Sexe de l'animal - sélecteur segmenté horizontal ("Inconnu" verrouillé tant qu'aucune photo caméra n'est prise) */}
                   <div>
                     <Label className="text-xs font-semibold text-slate-700 mb-1.5 block">Sexe de l&apos;animal</Label>
                     <div
@@ -1512,28 +1546,49 @@ export default function HuntingReports() {
                       className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-stone-100 border border-stone-200"
                     >
                       {(['Mâle', 'Femelle', 'Inconnu'] as const).map((option) => {
-                        const selected = formData.sex === option;
+                        const canSelectUnknown = hasCaptured && Boolean(photoFile);
+                        const isLockedOption = option === 'Inconnu' && !canSelectUnknown;
+                        const selected = formData.sex === option && !isLockedOption;
                         return (
                           <button
                             key={option}
                             type="button"
                             role="radio"
                             aria-checked={selected}
-                            onClick={() => setFormData({ ...formData, sex: option })}
-                            className={`py-2 px-2 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
-                              selected
-                                ? 'bg-white text-emerald-900 shadow-xs ring-1 ring-emerald-500/40'
-                                : 'text-slate-600 hover:text-slate-900'
+                            aria-disabled={isLockedOption}
+                            onClick={() => {
+                              if (isLockedOption) {
+                                toast({
+                                  title: 'Photo caméra requise',
+                                  description: 'Activez la caméra et prenez une photo pour pouvoir choisir « Inconnu ».',
+                                  variant: 'destructive',
+                                });
+                                return;
+                              }
+                              setFormData({ ...formData, sex: option });
+                            }}
+                            className={`py-2 px-2 rounded-lg text-xs sm:text-sm font-semibold transition-all inline-flex items-center justify-center gap-1 ${
+                              isLockedOption
+                                ? 'text-slate-400 bg-stone-100/60 cursor-not-allowed opacity-70'
+                                : selected
+                                  ? 'bg-white text-emerald-900 shadow-xs ring-1 ring-emerald-500/40'
+                                  : 'text-slate-600 hover:text-slate-900'
                             }`}
                           >
-                            {option}
+                            {isLockedOption && <Lock className="h-3 w-3 shrink-0" />}
+                            <span>{option}</span>
                           </button>
                         );
                       })}
                     </div>
+                    {!(hasCaptured && Boolean(photoFile)) && (
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        L&apos;option « Inconnu » est déverrouillée uniquement après prise de photo avec la caméra.
+                      </p>
+                    )}
                   </div>
 
-                  {/* Quantité — stepper ergonomique tactile */}
+                  {/* Quantité - stepper ergonomique tactile */}
                   <div className="flex items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50/80 px-3 py-2">
                     <div>
                       <Label htmlFor="species-quantity" className="text-xs font-semibold text-slate-700 block">
@@ -1563,7 +1618,14 @@ export default function HuntingReports() {
                         step={1}
                         required
                         value={quantityInput}
-                        onChange={(e) => setQuantityInput(e.target.value)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setQuantityInput(raw);
+                          const parsed = parseInt(raw.trim(), 10);
+                          if (Number.isFinite(parsed) && parsed >= 1) {
+                            setFormData((prev) => ({ ...prev, quantity: parsed }));
+                          }
+                        }}
                         onBlur={() => setClampedQuantity(parseInt((quantityInput || '').trim(), 10) || 1)}
                         className="w-14 h-9 bg-emerald-50 border-emerald-300 text-slate-900 font-bold text-base text-center px-1"
                       />

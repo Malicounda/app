@@ -372,6 +372,23 @@ const getDocumentViewUrl = (doc: HunterDocument): string => {
   return token ? `${path}&token=${encodeURIComponent(token)}` : path;
 };
 
+// Cache mémoire persistant entre navigations pour un affichage instantané du Quitus du Permis (0 rechargement au retour sur l'onglet)
+const hunterPermitQrCache = new Map<string, string>();
+let cachedForetsLogoPromise: Promise<HTMLImageElement | null> | null = null;
+
+function loadForetsLogoOnce(): Promise<HTMLImageElement | null> {
+  if (!cachedForetsLogoPromise) {
+    cachedForetsLogoPromise = new Promise<HTMLImageElement | null>((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = '/logo_forets.png';
+    });
+  }
+  return cachedForetsLogoPromise;
+}
+
 export default function HunterDashboard() {
   const { user, logout } = useAuth();
   const [location, setLocation] = useLocation();
@@ -379,11 +396,28 @@ export default function HunterDashboard() {
   const { toast } = useToast();
   const [selectedDocument, setSelectedDocument] = useState<HunterDocument | null>(null);
   const [selectedPermit, setSelectedPermit] = useState<HunterPermit | null>(null);
-  const [hunterInfo, setHunterInfo] = useState<HunterInfo | null>(null);
+  const [hunterInfoOverride, setHunterInfoOverride] = useState<HunterInfo | null>(null);
   const [qrCodeUrl, setQrCodeUrl] = useState<string>("");
-  const [hunterPhotoUrl, setHunterPhotoUrl] = useState<string | null>(null);
   const [showCompletionModal, setShowCompletionModal] = useState<boolean>(false);
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false);
+
+  // Précharger et mettre en cache les informations du chasseur pour ouvrir le Quitus instantanément
+  const { data: cachedHunterDetail } = useQuery<HunterInfo | null>({
+    queryKey: ['hunter-self-detail', user?.hunterId],
+    enabled: Boolean(user?.hunterId),
+    queryFn: async () => {
+      if (!user?.hunterId) return null;
+      const res = await apiRequest<HunterInfo>('GET', `/api/hunters/${user.hunterId}`);
+      if (!res) return null;
+      return ((res as any).data || res) as HunterInfo;
+    },
+    staleTime: 10 * 60_000,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
+  });
+
+  const hunterInfo = hunterInfoOverride || cachedHunterDetail || null;
 
   const handleFileUpload = async (file: File, meta?: { expiryDate?: string; type?: string }) => {
     const docType = meta?.type || selectedDocument?.documentType;
@@ -440,15 +474,6 @@ export default function HunterDashboard() {
       setActiveTab('home');
     }
   }, [location]);
-
-  // Cleanup function for photo URL to prevent memory leaks
-  useEffect(() => {
-    return () => {
-      if (hunterPhotoUrl) {
-        URL.revokeObjectURL(hunterPhotoUrl);
-      }
-    };
-  }, [hunterPhotoUrl]);
 
   // Vérifier la complétion du profil chasseur via React Query mis en cache (zéro rechargement au changement d'onglet)
   const { data: profileCompleteData, isLoading: completionStatusLoading } = useQuery({
@@ -663,146 +688,140 @@ export default function HunterDashboard() {
   const handleViewPermitDetails = async (permit: HunterPermit) => {
     setSelectedPermit(permit);
 
-    // Charger les informations complètes du chasseur depuis la table hunters
     try {
-      console.log('[DEBUG] Récupération chasseur ID:', permit.hunterId);
-      const hunterResponse = await apiRequest<HunterInfo>('GET', `/api/hunters/${permit.hunterId}`);
-      console.log('[DEBUG] Réponse API chasseur:', hunterResponse);
-      if (hunterResponse) {
-        // La réponse de l'API est dans le format {ok: true, data: {...}}
-        const hunter = (hunterResponse as any).data || hunterResponse;
-        console.log('[DEBUG] Données chasseur traitées:', hunter);
-        setHunterInfo(hunter as HunterInfo);
+      // Utiliser immédiatement les informations chasseur en cache React Query (zéro latence au retour d'onglet)
+      let hunterData: HunterInfo | null =
+        cachedHunterDetail && Number(cachedHunterDetail.id) === Number(permit.hunterId)
+          ? cachedHunterDetail
+          : hunterInfoOverride && Number(hunterInfoOverride.id) === Number(permit.hunterId)
+            ? hunterInfoOverride
+            : null;
 
-        // Charger la photo du chasseur
-        try {
-          const photoRes = await apiRequestBlob(`/attachments/${permit.hunterId}/hunterPhoto?inline=1`, 'GET');
-          if (photoRes.ok && photoRes.blob) {
-            setHunterPhotoUrl(URL.createObjectURL(photoRes.blob));
-          } else {
-            // Photo non disponible, utiliser l'icône par défaut
-            setHunterPhotoUrl(null);
-          }
-        } catch (error) {
-          // Erreur de réseau ou endpoint non implémenté
-          console.log('[DEBUG] Erreur photo:', error);
-          setHunterPhotoUrl(null);
+      if (!hunterData) {
+        const hunterResponse = await queryClient.fetchQuery({
+          queryKey: ['hunter-self-detail', permit.hunterId],
+          queryFn: async () => {
+            const res = await apiRequest<HunterInfo>('GET', `/api/hunters/${permit.hunterId}`);
+            return res ? (((res as any).data || res) as HunterInfo) : null;
+          },
+          staleTime: 10 * 60_000,
+        });
+        hunterData = hunterResponse || null;
+      }
+
+      if (!hunterData) return;
+      setHunterInfoOverride(hunterData);
+
+      const renewalCount = permit.renewalCount ||
+                         permit.metadata?.renewalCount ||
+                         (Array.isArray(permit.renewals) ? permit.renewals.length : 0) ||
+                         (Array.isArray(permit.metadata?.renewals) ? permit.metadata.renewals.length : 0);
+
+      const qrCacheKey = `${permit.id}:${permit.permitNumber}:${permit.status}:${permit.expiryDate}:${renewalCount}:${hunterData.idNumber || ''}:${hunterData.weaponReference || ''}`;
+      const cachedQr = hunterPermitQrCache.get(qrCacheKey);
+      if (cachedQr) {
+        setQrCodeUrl(cachedQr);
+        return;
+      }
+
+      const emetteur = permit.metadata?.createdByUser?.region ?
+        `Service des Eaux et Forêts IREF/${permit.metadata.createdByUser.region}` :
+        permit.metadata?.createdByUser?.departement ?
+        `Service des Eaux et Forêts Secteur/${permit.metadata.createdByUser.departement}` :
+        'Service des Eaux et Forêts DEFCCS';
+
+      let qrData = `Numéro de Permis: ${permit.permitNumber}\n` +
+        `Nom: ${hunterData.lastName}\n` +
+        `Prénom: ${hunterData.firstName}\n` +
+        `N° Pièce d'identité: ${hunterData.idNumber}\n` +
+        `Type de permis: ${permit.categoryId || permit.type}\n` +
+        `Date d'émission: ${new Date(permit.issueDate).toLocaleDateString('fr-FR')}\n` +
+        `Date d'expiration: ${new Date(permit.expiryDate).toLocaleDateString('fr-FR')}\n` +
+        `Prix: ${Number(permit.price).toLocaleString()} FCFA\n` +
+        `N° Quittance: ${permit.receiptNumber || ''}\n` +
+        `Émetteur: ${emetteur}\n`;
+
+      if (hunterData.weaponType && hunterData.weaponType !== 'nan') {
+        qrData += `Information de l'arme:\n`;
+        qrData += `Type: ${hunterData.weaponType}\n`;
+        if (hunterData.weaponBrand && hunterData.weaponBrand !== 'nan') {
+          qrData += `Marque: ${hunterData.weaponBrand}\n`;
         }
-
-        // Générer le QR Code avec le format exact demandé
-        const hunterData = hunter as HunterInfo;
-        const renewalCount = permit.renewalCount ||
-                           permit.metadata?.renewalCount ||
-                           (Array.isArray(permit.renewals) ? permit.renewals.length : 0) ||
-                           (Array.isArray(permit.metadata?.renewals) ? permit.metadata.renewals.length : 0);
-
-        const emetteur = permit.metadata?.createdByUser?.region ?
-          `Service des Eaux et Forêts IREF/${permit.metadata.createdByUser.region}` :
-          permit.metadata?.createdByUser?.departement ?
-          `Service des Eaux et Forêts Secteur/${permit.metadata.createdByUser.departement}` :
-          'Service des Eaux et Forêts DEFCCS';
-
-        let qrData = `Numéro de Permis: ${permit.permitNumber}\n` +
-          `Nom: ${hunterData.lastName}\n` +
-          `Prénom: ${hunterData.firstName}\n` +
-          `N° Pièce d'identité: ${hunterData.idNumber}\n` +
-          `Type de permis: ${permit.categoryId || permit.type}\n` +
-          `Date d'émission: ${new Date(permit.issueDate).toLocaleDateString('fr-FR')}\n` +
-          `Date d'expiration: ${new Date(permit.expiryDate).toLocaleDateString('fr-FR')}\n` +
-          `Prix: ${Number(permit.price).toLocaleString()} FCFA\n` +
-          `N° Quittance: ${permit.receiptNumber || ''}\n` +
-          `Émetteur: ${emetteur}\n`;
-
-        // Ajouter les informations d'armes si disponibles
-        if (hunterData.weaponType && hunterData.weaponType !== 'nan') {
-          qrData += `Information de l'arme:\n`;
-          qrData += `Type: ${hunterData.weaponType}\n`;
-          if (hunterData.weaponBrand && hunterData.weaponBrand !== 'nan') {
-            qrData += `Marque: ${hunterData.weaponBrand}\n`;
-          }
-          if (hunterData.weaponCaliber && hunterData.weaponCaliber !== 'nan') {
-            qrData += `Calibre: ${hunterData.weaponCaliber}\n`;
-          }
-          if (hunterData.weaponReference && hunterData.weaponReference !== 'nan') {
-            qrData += `Référence: ${hunterData.weaponReference}\n`;
-          }
-          qrData += `\n`;
+        if (hunterData.weaponCaliber && hunterData.weaponCaliber !== 'nan') {
+          qrData += `Calibre: ${hunterData.weaponCaliber}\n`;
         }
-
-        // Ajouter les renouvellements
-        if (renewalCount > 0) {
-          qrData += `Renouvellements (${renewalCount}):\n`;
-          qrData += `  1. ${new Date(permit.issueDate).toLocaleDateString('fr-FR')} ${new Date(permit.issueDate).toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit'})} - Par: ${permit.metadata?.createdByUser?.firstName || 'Admin'} ${permit.metadata?.createdByUser?.lastName || 'SENE'} - ${emetteur}\n`;
+        if (hunterData.weaponReference && hunterData.weaponReference !== 'nan') {
+          qrData += `Référence: ${hunterData.weaponReference}\n`;
         }
+        qrData += `\n`;
+      }
 
-        qrData += `Statut: ${permit.status === 'active' ? 'Actif' : permit.status === 'suspended' ? 'Suspendu' : 'Expiré'}`;
+      if (renewalCount > 0) {
+        qrData += `Renouvellements (${renewalCount}):\n`;
+        qrData += `  1. ${new Date(permit.issueDate).toLocaleDateString('fr-FR')} ${new Date(permit.issueDate).toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit'})} - Par: ${permit.metadata?.createdByUser?.firstName || 'Admin'} ${permit.metadata?.createdByUser?.lastName || 'SENE'} - ${emetteur}\n`;
+      }
 
-        // Générer l'image QR Code puis superposer le logo au centre
-        try {
-          const baseQrUrl = await QRCode.toDataURL(qrData, {
+      qrData += `Statut: ${permit.status === 'active' ? 'Actif' : permit.status === 'suspended' ? 'Suspendu' : 'Expiré'}`;
+
+      // Générer l'image QR Code localement puis superposer le logo (mis en cache)
+      try {
+        const [baseQrUrl, logoImg] = await Promise.all([
+          QRCode.toDataURL(qrData, {
             width: 300,
             margin: 1,
-            color: {
-              dark: '#000000',
-              light: '#FFFFFF'
-            }
-          });
+            color: { dark: '#000000', light: '#FFFFFF' },
+          }),
+          loadForetsLogoOnce(),
+        ]);
 
-          // Charger le QR généré
-          const qrImg = await new Promise<HTMLImageElement>((resolve, reject) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => resolve(img);
-            img.onerror = reject;
-            img.src = baseQrUrl;
-          });
-
-          const size = 300;
-          const canvas = document.createElement('canvas');
-          canvas.width = size;
-          canvas.height = size;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            setQrCodeUrl(baseQrUrl);
-            return;
-          }
-          ctx.drawImage(qrImg, 0, 0, size, size);
-
-          // Charger le logo
-          const logoUrl = '/logo_forets.png';
-          const logoImg = await new Promise<HTMLImageElement>((resolve, reject) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => resolve(img);
-            img.onerror = reject;
-            img.src = logoUrl;
-          });
-
-          const logoScale = 0.15;
-          const logoW = Math.floor(size * logoScale);
-          const logoH = Math.floor(size * logoScale);
-          const logoX = Math.floor((size - logoW) / 2);
-          const logoY = Math.floor((size - logoH) / 2);
-          // Dessiner le logo sans fond blanc pour conserver l'image originale
-          ctx.drawImage(logoImg, logoX, logoY, logoW, logoH);
-
-          const composedUrl = canvas.toDataURL('image/png');
-          setQrCodeUrl(composedUrl);
-          console.log('[DEBUG] QR Code composé avec logo généré avec succès');
-        } catch (qrError) {
-          console.error('[DEBUG] Erreur génération/overlay QR Code:', qrError);
-          setQrCodeUrl('');
+        if (!logoImg) {
+          hunterPermitQrCache.set(qrCacheKey, baseQrUrl);
+          setQrCodeUrl(baseQrUrl);
+          return;
         }
-       } else {
-        console.log('[DEBUG] Aucune réponse du serveur pour le chasseur');
+
+        const qrImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => resolve(img);
+          img.onerror = reject;
+          img.src = baseQrUrl;
+        });
+
+        const size = 300;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          hunterPermitQrCache.set(qrCacheKey, baseQrUrl);
+          setQrCodeUrl(baseQrUrl);
+          return;
+        }
+        ctx.drawImage(qrImg, 0, 0, size, size);
+
+        const logoScale = 0.15;
+        const logoW = Math.floor(size * logoScale);
+        const logoH = Math.floor(size * logoScale);
+        const logoX = Math.floor((size - logoW) / 2);
+        const logoY = Math.floor((size - logoH) / 2);
+        ctx.drawImage(logoImg, logoX, logoY, logoW, logoH);
+
+        const composedUrl = canvas.toDataURL('image/png');
+        hunterPermitQrCache.set(qrCacheKey, composedUrl);
+        setQrCodeUrl(composedUrl);
+      } catch (qrError) {
+        console.error('[DEBUG] Erreur génération/overlay QR Code:', qrError);
+        setQrCodeUrl('');
       }
     } catch (error) {
       console.error('[DEBUG] Erreur lors du chargement des informations du chasseur:', error);
-      setHunterInfo(null);
+      setHunterInfoOverride(null);
     }
   };
 
-  if (permitsLoading || documentsLoading || completionStatusLoading) {
+  const hasInitialCache = permitsArr.length > 0 || documentsArr.length > 0 || profileCompleteData !== undefined;
+  if (!hasInitialCache && (permitsLoading || documentsLoading || completionStatusLoading)) {
     return (
       <div className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50">
         <AgentTopHeader />
@@ -1296,70 +1315,115 @@ export default function HunterDashboard() {
           </motion.div>
         )}
 
-      {/* Modal de visualisation des documents */}
-      <Dialog open={!!selectedDocument} onOpenChange={() => setSelectedDocument(null)}>
-        <DialogContent className="max-w-4xl max-h-[90vh] overflow-auto">
-          <DialogHeader>
-            <DialogTitle>Prévisualisation du Document</DialogTitle>
-            <DialogDescription>
-              Consultez le contenu de votre document téléchargé
-            </DialogDescription>
-          </DialogHeader>
+      {/* Modal de visualisation des documents - Proportionné mobile APK & desktop sans débordement */}
+      <Dialog open={!!selectedDocument} onOpenChange={(open) => { if (!open) setSelectedDocument(null); }}>
+        <DialogContent
+          hideClose
+          className="w-[calc(100vw-1.5rem)] sm:w-[92vw] max-w-2xl max-h-[86dvh] p-0 overflow-hidden flex flex-col rounded-2xl gap-0 border border-slate-200 shadow-2xl"
+        >
+          <div className="shrink-0 bg-gradient-to-r from-[#0b3d2e] to-[#14532d] text-white px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <DialogTitle className="text-base sm:text-lg font-bold tracking-tight text-white truncate">
+                {selectedDocument ? getDocumentLabel(selectedDocument.documentType) : 'Prévisualisation du Document'}
+              </DialogTitle>
+              <DialogDescription className="text-xs text-emerald-100 truncate mt-0.5">
+                Prévisualisation du document téléversé
+              </DialogDescription>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedDocument(null)}
+              className="p-2 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors shrink-0"
+              aria-label="Fermer"
+            >
+              <X className="w-4 h-4 sm:w-5 sm:h-5" />
+            </button>
+          </div>
+
           {selectedDocument && (
-            <div className="mt-4">
-              <div className="mb-4 text-sm text-slate-600">
-                <p><strong>Fichier :</strong> {selectedDocument.fileName}</p>
-                <p><strong>Taille :</strong> {formatFileSize(selectedDocument.fileSize)}</p>
-                <p><strong>Téléversé le :</strong> {formatDate(selectedDocument.uploadedAt)}</p>
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain subtle-scrollbar p-4 sm:p-5 space-y-3.5 bg-slate-50/70">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600">
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-medium uppercase tracking-wide text-slate-400">Fichier</span>
+                  <span className="font-semibold text-slate-800 break-all line-clamp-2">{selectedDocument.fileName}</span>
+                </div>
+                <div>
+                  <span className="block text-[10px] font-medium uppercase tracking-wide text-slate-400">Taille</span>
+                  <span className="font-semibold text-slate-800">{formatFileSize(selectedDocument.fileSize)}</span>
+                </div>
+                <div>
+                  <span className="block text-[10px] font-medium uppercase tracking-wide text-slate-400">Téléversé le</span>
+                  <span className="font-semibold text-slate-800">{formatDate(selectedDocument.uploadedAt)}</span>
+                </div>
               </div>
 
               {selectedDocument.mimeType.startsWith('image/') ? (
-                <img
-                  src={getDocumentViewUrl(selectedDocument)}
-                  alt={getDocumentLabel(selectedDocument.documentType)}
-                  className="max-w-full h-auto rounded-lg border"
-                  onError={(e) => {
-                    const target = e.target as HTMLImageElement;
-                    target.style.display = 'none';
-                    const parent = target.parentNode as HTMLElement;
-                    if (parent && !parent.querySelector('.error-message')) {
-                      const errorDiv = document.createElement('div');
-                      errorDiv.className = 'p-4 bg-slate-50 border border-slate-200 rounded-lg text-slate-600 error-message';
-                      errorDiv.textContent = 'Prévisualisation non disponible pour ce document';
-                      parent.appendChild(errorDiv);
-                    }
-                  }}
-                />
+                <div className="rounded-xl border border-slate-200 bg-white p-2 flex items-center justify-center overflow-hidden">
+                  <img
+                    src={getDocumentViewUrl(selectedDocument)}
+                    alt={getDocumentLabel(selectedDocument.documentType)}
+                    className="w-full max-h-[55dvh] object-contain rounded-lg"
+                    onError={(e) => {
+                      const target = e.target as HTMLImageElement;
+                      target.style.display = 'none';
+                      const parent = target.parentNode as HTMLElement;
+                      if (parent && !parent.querySelector('.error-message')) {
+                        const errorDiv = document.createElement('div');
+                        errorDiv.className = 'p-4 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-600 error-message';
+                        errorDiv.textContent = 'Prévisualisation non disponible pour ce document';
+                        parent.appendChild(errorDiv);
+                      }
+                    }}
+                  />
+                </div>
               ) : selectedDocument.mimeType === 'application/pdf' ? (
-                <iframe
-                  src={getDocumentViewUrl(selectedDocument)}
-                  className="w-full h-96 border rounded-lg"
-                  title={getDocumentLabel(selectedDocument.documentType)}
-                />
+                <div className="space-y-2.5">
+                  <iframe
+                    src={getDocumentViewUrl(selectedDocument)}
+                    className="w-full h-[55dvh] border border-slate-200 rounded-xl bg-white"
+                    title={getDocumentLabel(selectedDocument.documentType)}
+                  />
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="rounded-xl text-xs"
+                      onClick={() => {
+                        const url = getDocumentViewUrl(selectedDocument);
+                        const isCapacitor = typeof window !== 'undefined' && !!(window as any).Capacitor;
+                        const isCustomApk = typeof navigator !== 'undefined' &&
+                          (/AlerteAPK/i.test(navigator.userAgent) || /ChasseAPK/i.test(navigator.userAgent));
+                        if (isCapacitor || isCustomApk) {
+                          window.location.href = url;
+                        } else {
+                          window.open(url, '_blank');
+                        }
+                      }}
+                    >
+                      <Download className="w-3.5 h-3.5 mr-1.5" />
+                      Ouvrir le PDF
+                    </Button>
+                  </div>
+                </div>
               ) : (
-                <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg">
-                  <p className="text-slate-600">
+                <div className="p-4 bg-white border border-slate-200 rounded-xl text-center space-y-3">
+                  <p className="text-sm text-slate-600">
                     Prévisualisation non disponible pour ce type de fichier.
                   </p>
                   <Button
-                    className="mt-2"
+                    type="button"
+                    size="sm"
+                    className="rounded-xl"
                     onClick={() => {
                       const url = getDocumentViewUrl(selectedDocument);
                       const isCapacitor = typeof window !== 'undefined' && !!(window as any).Capacitor;
-                      const isCustomApk = typeof navigator !== 'undefined' && 
+                      const isCustomApk = typeof navigator !== 'undefined' &&
                         (/AlerteAPK/i.test(navigator.userAgent) || /ChasseAPK/i.test(navigator.userAgent));
-                      const isMobileNative = isCapacitor || isCustomApk;
-                      
-                      const token = localStorage.getItem('token');
-                      let finalUrl = url;
-                      if (token) {
-                        finalUrl += finalUrl.includes('?') ? `&token=${encodeURIComponent(token)}` : `?token=${encodeURIComponent(token)}`;
-                      }
-                      
-                      if (isMobileNative) {
-                        window.location.href = finalUrl;
+                      if (isCapacitor || isCustomApk) {
+                        window.location.href = url;
                       } else {
-                        window.open(finalUrl, '_blank');
+                        window.open(url, '_blank');
                       }
                     }}
                   >

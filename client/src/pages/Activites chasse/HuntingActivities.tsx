@@ -565,34 +565,9 @@ export default function HuntingActivities() {
                       <div className="flex flex-col flex-1 min-h-0">
                         {!(user?.role === 'hunter' && !hasActivePermits && filteredActivities.length === 0) && (
                           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-4 gap-2 shrink-0">
-                            <h2 className="text-2xl font-bold text-amber-800 font-serif mb-2 sm:mb-0">
+                            <h2 className="text-2xl font-bold text-amber-800 font-serif mb-1 sm:mb-0">
                               {user?.role === 'hunting-guide' ? 'Les Prélèvements' : 'Mes Prélèvements'}
                             </h2>
-                            {totalItems > pageSize && (
-                              <div className="flex items-center gap-2">
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                                  disabled={currentPage === 1}
-                                  className="bg-amber-100 border-amber-300 text-amber-800 hover:bg-amber-200"
-                                >
-                                  Précédent
-                                </Button>
-                                <span className="px-2 text-sm text-amber-800">
-                                  Page {currentPage} / {totalPages}
-                                </span>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                                  disabled={currentPage >= totalPages}
-                                  className="bg-amber-100 border-amber-300 text-amber-800 hover:bg-amber-200"
-                                >
-                                  Suivant
-                                </Button>
-                              </div>
-                            )}
                           </div>
                         )}
 
@@ -677,56 +652,88 @@ export default function HuntingActivities() {
                                           activity.species[0]?.name && activity.species[0].name !== 'null'
                                             ? `Photo: ${activity.species[0].name}`
                                             : "Photo de l'espèce déclarée";
+                                        const openDetails = () => setSelectedActivityIndex(startIndex + index);
                                         if ((activity as any).localPhotoId) {
                                           return (
-                                            <LocalOutboxImage
-                                              localPhotoId={(activity as any).localPhotoId}
-                                              alt={altText}
-                                              className="w-24 h-24 object-cover rounded-md border-2 border-amber-300 bg-white shadow-sm mb-2"
-                                            />
+                                            <button
+                                              type="button"
+                                              onClick={openDetails}
+                                              aria-label={`Voir les détails : ${altText}`}
+                                              className="group relative rounded-md overflow-hidden border-2 border-amber-300 bg-white shadow-sm mb-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-500 active:scale-95 transition-transform"
+                                            >
+                                              <LocalOutboxImage
+                                                localPhotoId={(activity as any).localPhotoId}
+                                                alt={altText}
+                                                className="w-24 h-24 object-cover block group-hover:opacity-90 transition-opacity"
+                                              />
+                                            </button>
                                           );
                                         }
                                         if (activity.photoAvailable && activity.reportId) {
                                           return (
-                                            <AuthenticatedImage
-                                              src={getActivityPhotoUrl(activity)}
-                                              alt={altText}
-                                              className="w-24 h-24 object-cover rounded-md border-2 border-amber-300 bg-white shadow-sm mb-2"
-                                            />
+                                            <button
+                                              type="button"
+                                              onClick={openDetails}
+                                              aria-label={`Voir les détails : ${altText}`}
+                                              className="group relative rounded-md overflow-hidden border-2 border-amber-300 bg-white shadow-sm mb-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-500 active:scale-95 transition-transform"
+                                            >
+                                              <AuthenticatedImage
+                                                src={getActivityPhotoUrl(activity)}
+                                                alt={altText}
+                                                className="w-24 h-24 object-cover block group-hover:opacity-90 transition-opacity"
+                                              />
+                                            </button>
                                           );
                                         }
                                         const catalogPhotoUrl = getSpeciesCatalogPhotoUrl(activity);
                                         if (catalogPhotoUrl) {
                                           return (
-                                            <AuthenticatedImage
-                                              src={catalogPhotoUrl}
-                                              alt={altText}
-                                              className="w-24 h-24 object-cover rounded-md border-2 border-amber-300 bg-white shadow-sm mb-2"
-                                              fallback={null}
-                                            />
+                                            <button
+                                              type="button"
+                                              onClick={openDetails}
+                                              aria-label={`Voir les détails : ${altText}`}
+                                              className="group relative rounded-md overflow-hidden border-2 border-amber-300 bg-white shadow-sm mb-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-500 active:scale-95 transition-transform"
+                                            >
+                                              <AuthenticatedImage
+                                                src={catalogPhotoUrl}
+                                                alt={altText}
+                                                className="w-24 h-24 object-cover block group-hover:opacity-90 transition-opacity"
+                                                fallback={
+                                                  <div className="w-24 h-24 flex items-center justify-center bg-amber-50 text-amber-700 text-xs font-medium px-2">
+                                                    Voir détails
+                                                  </div>
+                                                }
+                                              />
+                                            </button>
                                           );
                                         }
-                                        return null;
+                                        return (
+                                          <button
+                                            type="button"
+                                            onClick={openDetails}
+                                            aria-label={`Voir les détails : ${altText}`}
+                                            className="w-24 h-24 rounded-md border-2 border-dashed border-amber-300 bg-amber-50/80 hover:bg-amber-100 text-amber-800 flex flex-col items-center justify-center gap-1 shadow-sm mb-2 cursor-pointer active:scale-95 transition-all"
+                                          >
+                                            <Eye className="h-5 w-5 text-amber-700" />
+                                            <span className="text-[11px] font-serif font-semibold">Détails</span>
+                                          </button>
+                                        );
                                       })()}
-                                      <div className="w-full">
+                                      <button
+                                        type="button"
+                                        onClick={() => setSelectedActivityIndex(startIndex + index)}
+                                        className="w-full cursor-pointer hover:underline focus:outline-none"
+                                      >
                                         {(Array.isArray(activity.species) ? activity.species : []).map((species: HuntingSpecies) => (
                                           <div key={species.id}>
-                                            <span className="font-serif text-amber-800">{species.name}</span>
+                                            <span className="font-serif text-amber-800">
+                                              {species.name}
+                                              {typeof species.count === 'number' && species.count > 1 ? ` (x${species.count})` : ''}
+                                            </span>
                                           </div>
                                         ))}
-                                      </div>
+                                      </button>
                                     </div>
-                                  </div>
-
-                                  <div className="order-2 sm:order-3 w-full sm:w-auto">
-                                    <Button
-                                      variant="outline"
-                                      className="w-full sm:w-auto bg-amber-200 hover:bg-amber-300 border-amber-400 text-amber-800 font-serif shadow-sm"
-                                      onClick={() => setSelectedActivityIndex(startIndex + index)}
-                                    >
-                                      <Eye className="h-4 w-4 mr-2" />
-                                      Voir détails
-                                    </Button>
                                   </div>
                                 </div>
                               </div>

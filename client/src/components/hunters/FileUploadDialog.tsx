@@ -135,15 +135,17 @@ export function FileUploadDialog({ open, onOpenChange, document, onUpload, provi
     <Dialog open={open && !showCameraModal} onOpenChange={(nextOpen) => {
       if (!showCameraModal) onOpenChange(nextOpen);
     }}>
-      <DialogContent className="sm:max-w-[500px] w-[calc(100vw-2rem)] overflow-hidden">
-        <DialogHeader className="min-w-0">
-          <DialogTitle>{document ? `Mettre à jour ${document.title}` : 'Téléverser un document'}</DialogTitle>
-          <DialogDescription>
+      <DialogContent className="w-[calc(100vw-1.5rem)] sm:max-w-[480px] max-h-[86dvh] p-0 overflow-hidden flex flex-col rounded-2xl gap-0 border border-slate-200 shadow-2xl">
+        <DialogHeader className="shrink-0 px-4 sm:px-5 pt-4 pb-3 border-b border-slate-100 pr-10 text-left min-w-0">
+          <DialogTitle className="text-base sm:text-lg font-bold text-slate-900">
+            {document ? `Mettre à jour ${document.title}` : 'Téléverser un document'}
+          </DialogTitle>
+          <DialogDescription className="text-xs sm:text-sm text-slate-500">
             {document ? (
               <>
-                Téléversez le document pour : <span className="font-semibold">{document.title}</span>
+                Téléversez le document pour : <span className="font-semibold text-slate-700">{document.title}</span>
                 {document.description && (
-                  <div className="text-sm text-muted-foreground mt-1">{document.description}</div>
+                  <div className="text-xs text-muted-foreground mt-1">{document.description}</div>
                 )}
               </>
             ) : (
@@ -152,10 +154,10 @@ export function FileUploadDialog({ open, onOpenChange, document, onUpload, provi
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-4 py-4 min-w-0">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain subtle-scrollbar px-4 sm:px-5 py-3.5 space-y-3.5 min-w-0">
           {!document && (
-            <div className="grid gap-2">
-              <label className="text-sm font-medium" htmlFor="document-type">Type de document</label>
+            <div className="grid gap-1.5">
+              <label className="text-xs sm:text-sm font-medium text-slate-700" htmlFor="document-type">Type de document</label>
               <Select
                 value={selectedType}
                 onValueChange={(value) => {
@@ -163,10 +165,10 @@ export function FileUploadDialog({ open, onOpenChange, document, onUpload, provi
                   setError(null);
                 }}
               >
-                <SelectTrigger className="w-full bg-white">
+                <SelectTrigger className="w-full bg-white h-10 rounded-xl">
                   <SelectValue placeholder="Sélectionnez un type" />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="z-[10050]">
                   <SelectItem value="idCardDocument" disabled={providedDocumentTypes.includes('idCardDocument')}>Pièce d'identité</SelectItem>
                   <SelectItem value="weaponPermit" disabled={providedDocumentTypes.includes('weaponPermit')}>Permis de Port d'Arme</SelectItem>
                   <SelectItem value="hunterPhoto" disabled={providedDocumentTypes.includes('hunterPhoto')}>Photo du Chasseur</SelectItem>
@@ -180,9 +182,9 @@ export function FileUploadDialog({ open, onOpenChange, document, onUpload, provi
           )}
 
           {error && (
-            <Alert variant="destructive" className="mb-4">
+            <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
-              <AlertDescription>{error}</AlertDescription>
+              <AlertDescription className="text-xs sm:text-sm">{error}</AlertDescription>
             </Alert>
           )}
 
@@ -195,22 +197,22 @@ export function FileUploadDialog({ open, onOpenChange, document, onUpload, provi
                   e.stopPropagation();
                   setShowCameraModal(true);
                 }}
-                className="absolute top-3 right-3 p-2.5 bg-white rounded-full shadow-md text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 z-10 cursor-pointer transition-all hover:scale-105"
+                className="absolute top-2.5 right-2.5 p-2 bg-white rounded-full shadow-md text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 z-10 cursor-pointer transition-all hover:scale-105"
                 title="Prendre une photo avec la caméra"
               >
-                <Camera className="w-5 h-5" />
+                <Camera className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>
               <label
                 htmlFor="file-upload"
-                className="flex flex-col items-center justify-center w-full h-64 border-2 border-dashed rounded-lg cursor-pointer bg-gray-50 hover:bg-gray-100 transition-colors"
+                className="flex flex-col items-center justify-center w-full h-36 sm:h-48 border-2 border-dashed border-slate-300 rounded-xl cursor-pointer bg-slate-50 hover:bg-slate-100 transition-colors"
               >
-                <div className="flex flex-col items-center justify-center pt-5 pb-6 px-4 text-center">
-                  <UploadIcon className="w-10 h-10 mb-3 text-gray-400" />
-                  <p className="mb-2 text-sm text-gray-500">
-                    <span className="font-semibold">Cliquez pour téléverser</span> ou glissez-déposez
+                <div className="flex flex-col items-center justify-center px-4 text-center">
+                  <UploadIcon className="w-8 h-8 sm:w-9 sm:h-9 mb-2 text-slate-400" />
+                  <p className="mb-1 text-xs sm:text-sm text-slate-600">
+                    <span className="font-semibold text-emerald-700">Cliquez pour téléverser</span> ou glissez-déposez
                   </p>
-                  <p className="text-xs text-gray-500">
-                    PDF, JPG ou PNG (max. 5MB)
+                  <p className="text-[11px] text-slate-500">
+                    PDF, JPG ou PNG (max. 5 Mo)
                   </p>
                 </div>
                 <input
@@ -224,22 +226,22 @@ export function FileUploadDialog({ open, onOpenChange, document, onUpload, provi
               </label>
             </div>
           ) : (
-            <div className="border rounded-lg p-4 min-w-0 overflow-hidden">
+            <div className="border border-slate-200 rounded-xl p-3 bg-white min-w-0 overflow-hidden">
               <div className="flex items-center justify-between gap-2 min-w-0">
                 <div className="flex items-center space-x-3 min-w-0 flex-1">
-                  <div className="p-2 rounded-full bg-blue-100 shrink-0">
-                    <FileText className="h-5 w-5 text-blue-600" />
+                  <div className="p-2 rounded-full bg-emerald-50 shrink-0">
+                    <FileText className="h-5 w-5 text-emerald-700" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="font-medium text-sm break-all [overflow-wrap:anywhere]">{file.name}</p>
-                    <p className="text-xs text-gray-500">{formatFileSize(file.size)}</p>
+                    <p className="font-medium text-xs sm:text-sm break-all [overflow-wrap:anywhere]">{file.name}</p>
+                    <p className="text-[11px] text-slate-500">{formatFileSize(file.size)}</p>
                   </div>
                 </div>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon"
-                  className="h-8 w-8"
+                  className="h-8 w-8 shrink-0"
                   onClick={handleRemoveFile}
                 >
                   <X className="h-4 w-4" />
@@ -251,31 +253,31 @@ export function FileUploadDialog({ open, onOpenChange, document, onUpload, provi
 
           {/* Date d'expiration optionnelle (masquée pour Photo du Chasseur et Certificat de Bonne Vie et Mœurs) */}
           {!hideExpiryDate && (
-            <div className="grid gap-2">
-              <label className="text-sm font-medium" htmlFor="expiry-date">Date d'expiration (optionnel)</label>
+            <div className="grid gap-1.5">
+              <label className="text-xs sm:text-sm font-medium text-slate-700" htmlFor="expiry-date">Date d'expiration (optionnel)</label>
               <input
                 id="expiry-date"
                 type="date"
-                className="border rounded-md px-3 py-2 text-sm"
+                className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white"
                 value={expiryDate}
                 onChange={(e) => setExpiryDate(e.target.value)}
               />
-              <p className="text-xs text-muted-foreground">Laissez vide pour laisser le système calculer automatiquement si applicable (ex: Timbre Impôt).</p>
+              <p className="text-[11px] text-muted-foreground leading-snug">Laissez vide pour laisser le système calculer automatiquement si applicable (ex: Timbre Impôt).</p>
             </div>
           )}
 
-          <div className="text-xs text-muted-foreground mt-2">
-            <p>Types de fichiers acceptés : .pdf, .jpg, .jpeg, .png</p>
-            <p>Taille maximale : 5 Mo</p>
+          <div className="text-[11px] text-muted-foreground">
+            <p>Formats acceptés : .pdf, .jpg, .jpeg, .png (max. 5 Mo)</p>
           </div>
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0 px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/80 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
           <Button
             type="button"
             variant="outline"
             onClick={() => onOpenChange(false)}
             disabled={isUploading}
+            className="w-full sm:w-auto h-10 rounded-xl"
           >
             Annuler
           </Button>
@@ -283,6 +285,7 @@ export function FileUploadDialog({ open, onOpenChange, document, onUpload, provi
             type="button"
             onClick={handleUpload}
             disabled={!file || isUploading}
+            className="w-full sm:w-auto h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white"
           >
             {isUploading ? 'Téléversement en cours...' : 'Téléverser le document'}
           </Button>

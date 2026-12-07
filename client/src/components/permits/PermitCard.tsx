@@ -1,6 +1,10 @@
+import { useEffect, useState } from "react";
 import { format } from "date-fns";
+import QRCode from "qrcode";
 // Importation statique remplacée par des URLs directes pour éviter les problèmes d'import
 import { Hunter, Permit } from "@shared/schema";
+
+const permitCardQrCache = new Map<string, string>();
 
 interface PermitCardProps {
   permit: Permit;
@@ -205,6 +209,32 @@ export default function PermitCard({ permit, hunter }: PermitCardProps) {
       permit.status === 'suspended' ? 'Suspendu' :
       permit.status === 'expired' ? 'Expiré' : 'Inconnu'}`;
 
+  const [qrDataUrl, setQrDataUrl] = useState<string>(() => permitCardQrCache.get(qrData) || "");
+
+  useEffect(() => {
+    const cached = permitCardQrCache.get(qrData);
+    if (cached) {
+      setQrDataUrl(cached);
+      return;
+    }
+    let cancelled = false;
+    QRCode.toDataURL(qrData, {
+      width: 300,
+      margin: 1,
+      color: { dark: '#000000', light: '#FFFFFF' },
+    })
+      .then((url) => {
+        permitCardQrCache.set(qrData, url);
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        // fallback silencieux
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [qrData]);
+
   return (
     <div className="max-w-3xl mx-auto bg-white border border-gray-200 rounded-lg overflow-hidden shadow-md p-3 sm:p-6 print:shadow-none">
       {/* Entête */}
@@ -326,11 +356,15 @@ export default function PermitCard({ permit, hunter }: PermitCardProps) {
             <div className="qrcode-wrapper w-full sm:w-auto" id="qrcode-container">
               <div className="bg-gray-50 p-3 sm:p-4 rounded-lg mt-2 sm:mt-[1.5cm] flex flex-col items-center">
                 <div className="relative w-32 h-32 sm:w-48 sm:h-48 mb-1">
-                  <img
-                    src={`https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(qrData)}`}
-                    alt="QR Code du Permis"
-                    className="absolute inset-0 w-full h-full"
-                  />
+                  {qrDataUrl ? (
+                    <img
+                      src={qrDataUrl}
+                      alt="QR Code du Permis"
+                      className="absolute inset-0 w-full h-full"
+                    />
+                  ) : (
+                    <div className="absolute inset-0 w-full h-full rounded bg-slate-100 animate-pulse" />
+                  )}
                   {/* Overlay du logo centré */}
                   <img
                     src="/logo_forets.png"

@@ -65,6 +65,7 @@ const {
   mergeActivitiesWithOutbox,
   applyCursorPagination,
   mergeDeltaActivityLists,
+  resolveHarvestQuantity,
 } = await import('../../shared/carnetOfflineHelpers.js');
 
 async function invokeApp(
@@ -310,7 +311,20 @@ describe('Lot 2 — Étape 2 : Stockage local IndexedDB v7, quota 80 % et purge 
     expect(merged).toHaveLength(2);
     expect(merged[0].id).toBe('local:uuid-pending');
     expect(merged[0].isOptimistic).toBe(true);
+    expect(merged[0].quantity).toBe(2);
     expect(merged[1].id).toBe(101);
+  });
+
+  test('resolveHarvestQuantity préserve la quantité saisie pour les espèces non taxables et applique le quota pour les espèces taxables', () => {
+    // Non taxable avec remaining=0 ne doit JAMAIS être écrasée à 1
+    expect(resolveHarvestQuantity('5', false, 0)).toBe(5);
+    expect(resolveHarvestQuantity(3, false, undefined)).toBe(3);
+    // Espèce taxable respecte le quota restant
+    expect(resolveHarvestQuantity('3', true, 5)).toBe(3);
+    expect(resolveHarvestQuantity('7', true, 2)).toBe(2);
+    // Valeurs invalides / vides retombent proprement sur 1
+    expect(resolveHarvestQuantity('', false, 0)).toBe(1);
+    expect(resolveHarvestQuantity('0', false, 0)).toBe(1);
   });
 });
 

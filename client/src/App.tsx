@@ -378,7 +378,8 @@ function Router() {
 
   if (
     normalizedLocation === OPAQUE_BLOCKED_INTERNAL_PATH ||
-    normalizedLocation.startsWith('/c/')
+    normalizedLocation.startsWith('/c/') ||
+    normalizedLocation === '/index.html'
   ) {
     const safeHome = isUserSuperAdmin(user)
       ? '/superadmin/agents'
@@ -1145,8 +1146,47 @@ function Router() {
             </ProtectedRoute>
           </ChasseRoute>
         </Route>
-        <Route path={OPAQUE_BLOCKED_INTERNAL_PATH} component={NotFound} />
-        <Route component={NotFound} />
+        <Route path={OPAQUE_BLOCKED_INTERNAL_PATH}>
+          {() => {
+            const safeHome = isUserSuperAdmin(user)
+              ? '/superadmin/agents'
+              : getHomePage(
+                  user?.role,
+                  user?.type,
+                  (user as any)?.isSuperAdmin,
+                  (user as any)?.isDefaultRole,
+                  (user as any)?.isSupervisorRole,
+                  user
+                );
+            return <Redirect to={isAuthenticated ? safeHome : getLoginRoute()} replace />;
+          }}
+        </Route>
+        <Route>
+          {() => {
+            if (!isAuthenticated) {
+              return <Redirect to={getLoginRoute()} replace />;
+            }
+            const isNativeOrApk =
+              typeof navigator !== 'undefined' &&
+              (navigator.userAgent.includes('ChasseAPK') ||
+                navigator.userAgent.includes('AlerteAPK') ||
+                Boolean((window as any)?.Capacitor?.isNativePlatform?.()));
+            if (isNativeOrApk || normalizedLocation.startsWith('/c/') || normalizedLocation === '/index.html') {
+              const safeHome = isUserSuperAdmin(user)
+                ? '/superadmin/agents'
+                : getHomePage(
+                    user?.role,
+                    user?.type,
+                    (user as any)?.isSuperAdmin,
+                    (user as any)?.isDefaultRole,
+                    (user as any)?.isSupervisorRole,
+                    user
+                  );
+              return <Redirect to={safeHome} replace />;
+            }
+            return <NotFound />;
+          }}
+        </Route>
       </Switch>
     </MainLayout>
     </>

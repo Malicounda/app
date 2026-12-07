@@ -277,6 +277,29 @@ export function mergeDeltaActivityLists<T extends Record<string, any>>(
   });
 }
 
+/**
+ * Résout la quantité finale d'un prélèvement :
+ * - Ne plafonne JAMAIS une espèce non taxable (ou non listée) par un quota de taxes à 0.
+ * - Plafonne une espèce taxable au crédit restant si celui-ci est fini et > 0.
+ */
+export function resolveHarvestQuantity(
+  rawInput: string | number | null | undefined,
+  isTaxable: boolean,
+  remainingQuota?: number | null
+): number {
+  const parsed =
+    typeof rawInput === 'number'
+      ? Math.floor(rawInput)
+      : Number.parseInt(String(rawInput ?? '').trim(), 10);
+  const validNum = Number.isFinite(parsed) && parsed >= 1 ? parsed : 1;
+
+  if (isTaxable && typeof remainingQuota === 'number' && Number.isFinite(remainingQuota) && remainingQuota >= 1) {
+    return Math.max(1, Math.min(Math.floor(remainingQuota), validNum));
+  }
+
+  return Math.max(1, validNum);
+}
+
 /** Supprime tout paramètre `?token=` ou `&token=` d'une URL d'image pour ne jamais exposer de JWT dans les logs/historique. */
 export function stripTokenQueryParam(rawUrl?: string | null): string {
   const input = String(rawUrl || '').trim();

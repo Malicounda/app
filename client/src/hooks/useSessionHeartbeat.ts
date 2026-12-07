@@ -427,6 +427,11 @@ export function useSessionHeartbeat(
       if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
     }
     try {
+      try {
+        if (typeof window !== "undefined") {
+          window.history.replaceState(null, "", targetRoute);
+        }
+      } catch {}
       await Promise.all([
         clearOpaqueRouteMap(),
         removePreference("token"),

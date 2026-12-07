@@ -320,6 +320,27 @@ export function AuthProvider({
         }
       } catch {}
 
+      const isSuperAdmin = isUserSuperAdmin(response.user);
+
+      let homePage: string;
+
+      if (isSuperAdmin) {
+        await removePreference("domain");
+        homePage = "/superadmin/agents";
+      } else {
+        homePage = getHomePage(
+          response.user.role,
+          response.user.type,
+          (response.user as any)?.isSuperAdmin,
+          (response.user as any)?.isDefaultRole,
+          (response.user as any)?.isSupervisorRole,
+          response.user
+        );
+      }
+
+      // Positionner l'URL cible AVANT de publier l'état utilisateur pour éviter tout flash 404
+      // lorsqu'une ancienne URL opaque (/c/<uuid-expiré>) était encore dans la barre d'adresse.
+      setLocation(homePage, { replace: true });
       setUser(response.user);
       setIsAuthenticated(true);
       setAuthInitialized(true);
@@ -339,26 +360,6 @@ export function AuthProvider({
 
       // S'abonner aux notifications push silencieusement
       subscribePush().catch(err => console.warn('Erreur push auth:', err));
-
-      const isSuperAdmin = isUserSuperAdmin(response.user);
-
-      const domain = (localStorage.getItem("domain") || "").toUpperCase();
-
-      let homePage: string;
-
-      if (isSuperAdmin) {
-        await removePreference("domain");
-        homePage = "/superadmin/agents";
-      } else {
-        homePage = getHomePage(
-          response.user.role,
-          response.user.type,
-          (response.user as any)?.isSuperAdmin,
-          (response.user as any)?.isDefaultRole,
-          (response.user as any)?.isSupervisorRole,
-          response.user
-        );
-      }
 
       setLocation(homePage, { replace: true });
     } catch (err: any) {
@@ -427,14 +428,24 @@ export function AuthProvider({
         window.clearTimeout(timerId);
       }
 
-      // Basculer sur la route publique AVANT de vider la table d'itinéraires opaques (/c/<uuid>)
-      // pour empêcher tout flash 404 intermédiaire dans Wouter.
+      // Basculer SYNCHRONEMENT sur la route publique AVANT de vider la table d'itinéraires opaques (/c/<uuid>)
+      // pour empêcher tout flash 404 intermédiaire dans Wouter (Web & APK).
+      try {
+        if (typeof window !== "undefined") {
+          window.history.replaceState(null, "", targetRoute);
+        }
+      } catch {}
       setLocation(targetRoute, { replace: true });
       await clearSession();
       await afterLogoutClearAll();
 
       setUser(null);
       setIsAuthenticated(false);
+      try {
+        if (typeof window !== "undefined") {
+          window.history.replaceState(null, "", targetRoute);
+        }
+      } catch {}
       setLocation(targetRoute, { replace: true });
       if (typeof window !== "undefined") {
         window.setTimeout(() => {
@@ -551,7 +562,12 @@ export function AuthProvider({
             localStorage.setItem("sessionExpiredMessage", expiredMessage);
           } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
 
-          // Rediriger sur la page publique AVANT de purger la routeMap opaque (/c/...) pour éviter tout flash 404
+          // Rediriger SYNCHRONEMENT sur la page publique AVANT de purger la routeMap opaque (/c/...) pour éviter tout flash 404
+          try {
+            if (typeof window !== "undefined") {
+              window.history.replaceState(null, "", targetRoute);
+            }
+          } catch {}
           setLocation(targetRoute, { replace: true });
 
           // Nettoyer le token et la session (sans toucher à la file d'attente hors-ligne pendingSync)
@@ -563,6 +579,11 @@ export function AuthProvider({
 
           setUser(null);
           setIsAuthenticated(false);
+          try {
+            if (typeof window !== "undefined") {
+              window.history.replaceState(null, "", targetRoute);
+            }
+          } catch {}
           setLocation(targetRoute, { replace: true });
         } finally {
           isLoggingOutRef.current = false;
