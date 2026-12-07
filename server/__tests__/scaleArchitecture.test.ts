@@ -39,6 +39,13 @@ const {
 } = await import('../lib/jobQueue.js');
 const { processBackgroundJob } = await import('../lib/jobProcessor.js');
 const {
+  activateSingleUserSession,
+  clearActiveSessionCache,
+  setCachedActiveSessionId,
+  verifyActiveSessionForUser,
+  verifyActiveSessionSyncFromCache,
+} = await import('../lib/singleSession.js');
+const {
   _resetMetricsForTest,
   computePercentile,
   handleMetricsRequest,
@@ -63,8 +70,26 @@ function createInMemoryRedisMock() {
     published,
     ping: async () => 'PONG',
     call: async (cmd: string, ...args: any[]) => {
-      if (cmd.toUpperCase() === 'PUBLISH') {
+      const upper = cmd.toUpperCase();
+      if (upper === 'PUBLISH') {
         published.push({ channel: String(args[0]), payload: String(args[1]) });
+        return 1;
+      }
+      if (upper === 'GET') {
+        const cur = kv.get(String(args[0]));
+        if (!cur || isExpired(cur.expiresAt)) return null;
+        return cur.value;
+      }
+      if (upper === 'SET') {
+        const key = String(args[0]);
+        const value = String(args[1]);
+        const exIdx = args.findIndex((a) => String(a).toUpperCase() === 'EX');
+        const ttlMs = exIdx !== -1 ? Number(args[exIdx + 1]) * 1000 : 0;
+        kv.set(key, { value, expiresAt: ttlMs > 0 ? Date.now() + ttlMs : 0 });
+        return 'OK';
+      }
+      if (upper === 'DEL') {
+        kv.delete(String(args[0]));
         return 1;
       }
       return 'OK';
@@ -469,5 +494,33 @@ describe('SCODI Scale 5000+ — Phase 4 : Workers BullMQ, Index SQL & Métriques
     expect(nginx).toContain('ip_hash');
     expect(systemdApi).toContain('LimitNOFILE=65535');
     expect(systemdWorker).toContain('dist/server/worker.js');
+  });
+
+  test('11. Régression multi-instances : un login sur API-2 est immédiatement valide sur API-1 et API-3 malgré un ancien sid en cache local', async () => {
+    clearActiveSessionCache();
+    const mockRedis = createInMemoryRedisMock();
+    _setRedisClientForTest(mockRedis);
+
+    // Simule API-1 ayant encore un ancien sid obsolète en mémoire locale
+    setCachedActiveSessionId(5, 'old-sid-before-relogin');
+
+    // L'utilisateur se reconnecte sur API-2 -> écriture du nouveau sid dans Redis partagé
+    await activateSingleUserSession({ userId: 5, newSid: 'new-sid-after-login' });
+
+    // On remet volontairement le cache local d'API-1 à l'ancienne valeur pour simuler un processus séparé
+    setCachedActiveSessionId(5, 'old-sid-before-relogin');
+
+    // En mode Redis, le check synchrone retourne null pour forcer la lecture Redis partagée
+    expect(verifyActiveSessionSyncFromCache(5, 'new-sid-after-login')).toBeNull();
+
+    // API-1 accepte immédiatement la nouvelle session (zéro déconnexion 401 après 2s)
+    const validNew = await verifyActiveSessionForUser(5, 'new-sid-after-login');
+    expect(validNew).toEqual({ valid: true });
+
+    // Et l'ancienne session reste bien bloquée partout (Option A session unique intacte)
+    const rejectedOld = await verifyActiveSessionForUser(5, 'old-sid-before-relogin');
+    expect(rejectedOld.valid).toBe(false);
+    expect(rejectedOld.code).toBe('SESSION_REPLACED');
+    clearActiveSessionCache();
   });
 });

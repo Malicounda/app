@@ -10,6 +10,7 @@
 Description=SCODI API Backend Instance (Port %i)
 Documentation=https://github.com/Malicounda/app
 After=network-online.target postgresql.service redis-server.service pgbouncer.service
+PartOf=scodi-api.service
 Wants=network-online.target
 
 [Service]
@@ -18,9 +19,7 @@ User=scodi
 Group=scodi
 WorkingDirectory=/opt/scodi/current
 EnvironmentFile=/etc/scodi/scodi.env
-Environment=PORT=%i
-Environment=HOST=127.0.0.1
-ExecStart=/usr/bin/node /opt/scodi/current/dist/server/index.js
+ExecStart=/usr/bin/env PORT=%i HOST=127.0.0.1 /usr/bin/node /opt/scodi/current/dist/server/index.js
 Restart=always
 RestartSec=3
 TimeoutStopSec=20

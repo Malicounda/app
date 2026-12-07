@@ -4,6 +4,7 @@ import {
   PROTECTED_CANONICAL_ROUTES,
   type SessionRouteMap,
 } from '../../shared/opaqueRoutes.js';
+import { getRedisClient, isRedisConfigured } from './redisClient.js';
 
 export const SESSION_REPLACED_CODE = 'SESSION_REPLACED';
 export const SESSION_REVOKED_CODE = 'SESSION_REVOKED';
@@ -14,6 +15,88 @@ export const SESSION_REVOKED_MESSAGE =
   'Votre session a été fermée ou révoquée. Veuillez vous reconnecter.';
 
 const MAX_CACHE_ENTRIES = 20_000;
+const REDIS_ACTIVE_SID_PREFIX = 'scodi:active_sid:';
+const REDIS_ROUTE_MAP_PREFIX = 'scodi:route_map:';
+const REDIS_NULL_SENTINEL = '__NULL__';
+const ACTIVE_SESSION_REDIS_TTL_SEC = 30 * 24 * 3600;
+
+function redisActiveSidKey(userId: number): string {
+  return `${REDIS_ACTIVE_SID_PREFIX}${userId}`;
+}
+
+function redisRouteMapKey(sid: string): string {
+  return `${REDIS_ROUTE_MAP_PREFIX}${sid}`;
+}
+
+async function writeActiveSidToRedis(userId: number, value: string | null): Promise<void> {
+  const redis = getRedisClient();
+  if (!redis) return;
+  try {
+    await redis.call(
+      'SET',
+      redisActiveSidKey(userId),
+      value === null ? REDIS_NULL_SENTINEL : value,
+      'EX',
+      String(ACTIVE_SESSION_REDIS_TTL_SEC)
+    );
+  } catch {
+    // PostgreSQL reste la source de vérité en cas de micro-coupure Redis
+  }
+}
+
+async function readActiveSidFromRedis(userId: number): Promise<{ hit: boolean; value: string | null }> {
+  const redis = getRedisClient();
+  if (!redis) return { hit: false, value: null };
+  try {
+    const raw = await redis.call('GET', redisActiveSidKey(userId));
+    if (raw === null || raw === undefined) return { hit: false, value: null };
+    const str = String(raw);
+    return { hit: true, value: str === REDIS_NULL_SENTINEL ? null : str };
+  } catch {
+    return { hit: false, value: null };
+  }
+}
+
+async function writeRouteMapToRedis(sid: string, routeMap: SessionRouteMap): Promise<void> {
+  const redis = getRedisClient();
+  if (!redis) return;
+  try {
+    await redis.call(
+      'SET',
+      redisRouteMapKey(sid),
+      JSON.stringify(routeMap),
+      'EX',
+      String(ACTIVE_SESSION_REDIS_TTL_SEC)
+    );
+  } catch {
+    // ignore
+  }
+}
+
+async function readRouteMapFromRedis(sid: string): Promise<SessionRouteMap | null> {
+  const redis = getRedisClient();
+  if (!redis) return null;
+  try {
+    const raw = await redis.call('GET', redisRouteMapKey(sid));
+    if (typeof raw !== 'string' || !raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as SessionRouteMap)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function deleteRouteMapFromRedis(sid: string): Promise<void> {
+  const redis = getRedisClient();
+  if (!redis) return;
+  try {
+    await redis.call('DEL', redisRouteMapKey(sid));
+  } catch {
+    // ignore
+  }
+}
 
 /**
  * Cache mémoire des sessions actives par userId :
@@ -84,12 +167,24 @@ export async function getSessionRouteMap(
     const { routeMap: filled, changed } = backfillSessionRouteMap(cached);
     if (changed) {
       setCachedSessionRouteMap(sid, filled);
+      void writeRouteMapToRedis(sid, filled);
       try {
         await pg.query(
           'UPDATE active_sessions SET route_map = $2::jsonb WHERE session_token = $1',
           [sid, JSON.stringify(filled)]
         );
       } catch {}
+    }
+    return filled;
+  }
+
+  // En multi-instances, lire la routeMap partagée depuis Redis avant de solliciter PostgreSQL
+  const fromRedis = await readRouteMapFromRedis(sid);
+  if (fromRedis) {
+    const { routeMap: filled, changed } = backfillSessionRouteMap(fromRedis);
+    setCachedSessionRouteMap(sid, filled);
+    if (changed) {
+      void writeRouteMapToRedis(sid, filled);
     }
     return filled;
   }
@@ -103,6 +198,7 @@ export async function getSessionRouteMap(
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       const { routeMap: filled, changed } = backfillSessionRouteMap(raw as SessionRouteMap);
       setCachedSessionRouteMap(sid, filled);
+      void writeRouteMapToRedis(sid, filled);
       if (changed) {
         try {
           await pg.query(
@@ -165,7 +261,15 @@ export async function ensureUsersActiveSessionColumn(): Promise<void> {
 
 export async function resolveActiveSessionId(userId: number): Promise<string | null> {
   if (!Number.isInteger(userId) || userId <= 0) return null;
-  if (activeSessionCache.has(userId)) {
+
+  // En mode multi-instances (REDIS_URL actif), la source cache partagée est Redis (jamais le Map local seul)
+  if (isRedisConfigured()) {
+    const fromRedis = await readActiveSidFromRedis(userId);
+    if (fromRedis.hit) {
+      setCacheEntry(userId, fromRedis.value);
+      return fromRedis.value;
+    }
+  } else if (activeSessionCache.has(userId)) {
     return activeSessionCache.get(userId) ?? null;
   }
 
@@ -177,6 +281,9 @@ export async function resolveActiveSessionId(userId: number): Promise<string | n
     const val = res?.rows?.[0]?.active_session_id ?? null;
     const normalized = typeof val === 'string' && val.trim().length > 0 ? val.trim() : null;
     setCacheEntry(userId, normalized);
+    if (isRedisConfigured()) {
+      await writeActiveSidToRedis(userId, normalized);
+    }
     return normalized;
   } catch {
     return null;
@@ -236,6 +343,9 @@ export function verifyActiveSessionSyncFromCache(
   requestSid: string | null | undefined
 ): ActiveSessionCheckResult | null {
   if (!Number.isInteger(userId) || userId <= 0) return { valid: true };
+  // En mode multi-instances Redis, forcer la vérification asynchrone via Redis partagé (~0.2ms)
+  // pour ne jamais rejeter un utilisateur sur un cache mémoire local obsolète d'une autre instance.
+  if (isRedisConfigured()) return null;
   if (!activeSessionCache.has(userId)) return null;
   return evaluateActiveSessionMatch(activeSessionCache.get(userId), requestSid);
 }
@@ -256,10 +366,18 @@ export async function activateSingleUserSession(params: {
   const previousSid = activeSessionCache.get(userId);
   if (previousSid && previousSid !== newSid) {
     activeRouteMapCache.delete(previousSid);
+    void deleteRouteMapFromRedis(previousSid);
   }
   setCacheEntry(userId, newSid);
   if (routeMap) {
     setCachedSessionRouteMap(newSid, routeMap);
+  }
+
+  // Synchroniser immédiatement Redis avant même la fin des écritures secondaires
+  // afin que les instances API 2 et API 3 reconnaissent `newSid` dès la milliseconde suivante.
+  await writeActiveSidToRedis(userId, newSid);
+  if (routeMap) {
+    await writeRouteMapToRedis(newSid, routeMap);
   }
 
   try {
@@ -320,8 +438,9 @@ export async function revokeUserActiveSession(
   const revokedMarker = `revoked:${crypto.randomUUID()}`;
   const cached = activeSessionCache.get(userId);
 
-  // Si on sait en cache qu'une session PLUS RÉCENTE (ou déjà révoquée) est présente, ne rien écraser
-  if (normalizedCallerSid && cached !== undefined) {
+  // En mode mono-instance uniquement : si on sait en cache qu'une session PLUS RÉCENTE est présente, ne rien écraser.
+  // En mode Redis multi-instances, PostgreSQL (UPDATE conditionnel atomique) fait foi.
+  if (!isRedisConfigured() && normalizedCallerSid && cached !== undefined) {
     if (cached && !cached.startsWith('revoked:') && cached !== normalizedCallerSid) {
       return false;
     }
@@ -348,6 +467,8 @@ export async function revokeUserActiveSession(
       if (res?.rows && res.rows.length > 0) {
         setCacheEntry(userId, revokedMarker);
         activeRouteMapCache.delete(normalizedCallerSid);
+        await writeActiveSidToRedis(userId, revokedMarker);
+        await deleteRouteMapFromRedis(normalizedCallerSid);
         return true;
       }
       // Vérifier ce qu'il y a en base si 0 ligne modifiée
@@ -355,12 +476,14 @@ export async function revokeUserActiveSession(
       const dbVal = check?.rows?.[0]?.active_session_id ?? null;
       if (dbVal !== undefined) {
         setCacheEntry(userId, dbVal);
+        await writeActiveSidToRedis(userId, dbVal);
       }
       return false;
     }
 
     await pg.query('UPDATE users SET active_session_id = $1 WHERE id = $2', [revokedMarker, userId]);
     setCacheEntry(userId, revokedMarker);
+    await writeActiveSidToRedis(userId, revokedMarker);
     return true;
   } catch {
     if (strictSidMatch) {
