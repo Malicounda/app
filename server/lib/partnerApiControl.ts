@@ -10,7 +10,7 @@ export interface CatalogFieldDef {
   key: string;
   column: string;
   label: string;
-  type: 'number' | 'string' | 'boolean' | 'date';
+  type: 'number' | 'string' | 'boolean' | 'date' | 'attachment';
   sensitive?: boolean;
   defaultAllowed?: boolean;
 }
@@ -106,6 +106,7 @@ export const DATA_CATALOG: CatalogModuleDef[] = [
       { key: 'departement', column: 'departement', label: 'Département', type: 'string', defaultAllowed: true },
       { key: 'huntingDate', column: 'hunting_date', label: 'Date prélèvement', type: 'date', defaultAllowed: true },
       { key: 'status', column: 'status', label: 'Statut', type: 'string', defaultAllowed: true },
+      { key: 'photo', column: 'photo_data', label: 'Photo du prélèvement (pièce jointe)', type: 'attachment', defaultAllowed: false },
     ],
   },
   {
@@ -127,6 +128,7 @@ export const DATA_CATALOG: CatalogModuleDef[] = [
       { key: 'idNumber', column: 'id_number', label: 'CNI / Passeport (sensible)', type: 'string', sensitive: true, defaultAllowed: false },
       { key: 'phone', column: 'phone', label: 'Téléphone (sensible)', type: 'string', sensitive: true, defaultAllowed: false },
       { key: 'address', column: 'address', label: 'Adresse (sensible)', type: 'string', sensitive: true, defaultAllowed: false },
+      { key: 'photo', column: 'hunter_photo_data', label: 'Photo du chasseur (pièce jointe - sensible)', type: 'attachment', sensitive: true, defaultAllowed: false },
     ],
   },
   {
@@ -146,6 +148,7 @@ export const DATA_CATALOG: CatalogModuleDef[] = [
       { key: 'quota', column: 'quota', label: 'Quota', type: 'number', defaultAllowed: true },
       { key: 'chassable', column: 'chassable', label: 'Chassable', type: 'boolean', defaultAllowed: true },
       { key: 'taxable', column: 'taxable', label: 'Taxable', type: 'boolean', defaultAllowed: true },
+      { key: 'photo', column: 'photo_data', label: 'Photo de l’espèce (pièce jointe)', type: 'attachment', defaultAllowed: false },
     ],
   },
   {
@@ -184,6 +187,7 @@ export const DATA_CATALOG: CatalogModuleDef[] = [
       { key: 'latitude', column: 'latitude', label: 'Latitude', type: 'string', defaultAllowed: false },
       { key: 'longitude', column: 'longitude', label: 'Longitude', type: 'string', defaultAllowed: false },
       { key: 'createdAt', column: 'created_at', label: 'Date création', type: 'date', defaultAllowed: true },
+      { key: 'photo', column: 'image_path', label: 'Photo / Pièce jointe de l’alerte', type: 'attachment', defaultAllowed: false },
     ],
   },
   {
@@ -202,6 +206,7 @@ export const DATA_CATALOG: CatalogModuleDef[] = [
       { key: 'departement', column: 'departement', label: 'Département', type: 'string', defaultAllowed: true },
       { key: 'amende', column: 'amende', label: 'Amende', type: 'number', defaultAllowed: true },
       { key: 'dateInfraction', column: 'date_infraction', label: 'Date infraction', type: 'date', defaultAllowed: true },
+      { key: 'photo', column: 'photo_infraction', label: 'Photo de l’infraction (pièce jointe)', type: 'attachment', defaultAllowed: false },
     ],
   },
   {

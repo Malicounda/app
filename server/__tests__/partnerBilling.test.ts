@@ -18,6 +18,12 @@ const {
   validateBase64Image,
 } = await import('../lib/partnerBilling.js');
 
+const {
+  DATA_CATALOG,
+  DEFAULT_SECURITY_POLICY,
+  resolveEffectiveFields,
+} = await import('../lib/partnerApiControl.js');
+
 describe('Partner API Billing — core logic (Wave & PI-SPI)', () => {
   describe('computeExtendedExpiry', () => {
     it('prolonge depuis NOW lorsque la clé est déjà expirée', () => {
@@ -202,6 +208,45 @@ describe('Partner API Billing — core logic (Wave & PI-SPI)', () => {
 
       expect(() => validateBase64Image('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', undefined)).toThrow();
       expect(() => validateBase64Image(tinyPng, 'image/png', 4)).toThrow();
+    });
+  });
+
+  describe('Autorisation des pièces jointes / photos dans le catalogue API Partenaire', () => {
+    it('propose le champ photo (type attachment, opt-in) sur les tables concernées et ne l expose que si autorisé', () => {
+      for (const modKey of ['declarations', 'hunters', 'species', 'alerts', 'infractions']) {
+        const mod = DATA_CATALOG.find((m) => m.key === modKey);
+        expect(mod).toBeDefined();
+        const photoField = mod!.fields.find((f) => f.key === 'photo');
+        expect(photoField).toBeDefined();
+        expect(photoField!.type).toBe('attachment');
+        expect(photoField!.defaultAllowed).toBe(false);
+      }
+
+      const declMod = DATA_CATALOG.find((m) => m.key === 'declarations')!;
+      const withoutPhoto = resolveEffectiveFields({
+        moduleDef: declMod,
+        appModulePerm: { read: true, fields: ['id', 'speciesName', 'quantity'] },
+        appRestrictions: { blockedFields: [], readOnly: true },
+        globalPolicy: DEFAULT_SECURITY_POLICY,
+      });
+      expect(withoutPhoto.allowedFields).not.toContain('photo');
+
+      const withPhoto = resolveEffectiveFields({
+        moduleDef: declMod,
+        appModulePerm: { read: true, fields: ['id', 'speciesName', 'quantity', 'photo'] },
+        appRestrictions: { blockedFields: [], readOnly: true },
+        globalPolicy: DEFAULT_SECURITY_POLICY,
+      });
+      expect(withPhoto.allowedFields).toContain('photo');
+
+      const blockedPhoto = resolveEffectiveFields({
+        moduleDef: declMod,
+        appModulePerm: { read: true, fields: ['id', 'photo'] },
+        appRestrictions: { blockedFields: ['photo'], readOnly: true },
+        globalPolicy: DEFAULT_SECURITY_POLICY,
+      });
+      expect(blockedPhoto.allowedFields).not.toContain('photo');
+      expect(blockedPhoto.blockedFields).toContain('photo');
     });
   });
 });

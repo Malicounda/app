@@ -17,6 +17,7 @@ import {
   KeyRound,
   Layers,
   Lock,
+  Paperclip,
   Plus,
   ScrollText,
   Settings2,
@@ -1201,9 +1202,12 @@ export default function PartnerApiControlTab() {
                       className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-md border ${
                         f.sensitive
                           ? "bg-red-50 border-red-200 text-red-800"
+                          : f.type === "attachment"
+                          ? "bg-blue-50 border-blue-200 text-blue-800"
                           : "bg-slate-50 border-slate-200 text-slate-700"
                       }`}
                     >
+                      {f.type === "attachment" && <Paperclip className="h-3 w-3 text-blue-600 shrink-0" />}
                       <span className="font-mono font-medium">{f.key}</span>
                       <span className="text-[10px] opacity-75">({f.label})</span>
                       {f.sensitive && <Lock className="h-3 w-3 text-red-600 shrink-0" />}
@@ -1468,8 +1472,12 @@ export default function PartnerApiControlTab() {
                                     className={`flex items-center justify-between gap-2 p-2 rounded border text-xs cursor-pointer ${
                                       isBlocked
                                         ? "bg-red-50/70 border-red-200 text-red-800"
+                                        : selected && field.type === "attachment"
+                                        ? "bg-blue-50/70 border-blue-300 text-blue-900"
                                         : selected
                                         ? "bg-emerald-50/50 border-emerald-200"
+                                        : field.type === "attachment"
+                                        ? "bg-blue-50/30 border-blue-200/70"
                                         : "bg-slate-50/40"
                                     }`}
                                   >
@@ -1484,9 +1492,14 @@ export default function PartnerApiControlTab() {
                                         <span className="text-muted-foreground">({field.label})</span>
                                       </span>
                                     </span>
-                                    {(field.sensitive || isBlocked) && (
-                                      <Lock className="h-3.5 w-3.5 text-red-600 shrink-0" />
-                                    )}
+                                    <span className="flex items-center gap-1 shrink-0">
+                                      {field.type === "attachment" && (
+                                        <Paperclip className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+                                      )}
+                                      {(field.sensitive || isBlocked) && (
+                                        <Lock className="h-3.5 w-3.5 text-red-600 shrink-0" />
+                                      )}
+                                    </span>
                                   </label>
                                 );
                               })}

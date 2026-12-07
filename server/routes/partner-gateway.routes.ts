@@ -4,6 +4,8 @@ import { sql } from 'drizzle-orm';
 import { db } from '../db.js';
 import { storage } from '../storage.js';
 import { getJwtSecret } from '../lib/securitySecrets.js';
+import { decodeStoredBinary } from '../lib/binaryData.js';
+import { readMessageAttachment } from '../lib/messageAttachmentStorage.js';
 import {
   DATA_CATALOG,
   checkUserEffectiveDomainAccess,
@@ -399,6 +401,7 @@ router.get('/catalog', async (req: Request, res: Response) => {
       operations: ['read'],
       allowedFields,
       blockedFields,
+      attachmentFields: allowedFields.filter((k) => mod.fields.some((f) => f.key === k && f.type === 'attachment')),
       endpoint: `/api/partner/v1/data/${mod.key}`,
     });
   }
@@ -600,7 +603,7 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
   }
 
   try {
-    const limit = Math.max(1, Math.min(200, Number(req.query.limit || 50)));
+    const limit = Math.max(1, Math.min(1000, Number(req.query.limit || 200)));
     const offset = Math.max(0, Number(req.query.offset || 0));
     const hunterUserScope =
       user && !isSuperAdminUser && String(user.role || '').toLowerCase() === 'hunter' && user.hunterId
@@ -608,7 +611,14 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
         : null;
 
     let rawRows: any[] = [];
+    let totalCount = 0;
+
     if (mod.key === 'permits') {
+      const cntRows = extractRows(await db.execute(sql`
+        SELECT COUNT(*)::int AS total FROM permits p
+        ${hunterUserScope ? sql`WHERE p.hunter_id = ${hunterUserScope}` : sql``}
+      `));
+      totalCount = Number(cntRows[0]?.total || 0);
       rawRows = extractRows(await db.execute(sql`
         SELECT
           p.id,
@@ -633,49 +643,121 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
         LIMIT ${limit} OFFSET ${offset}
       `));
     } else if (mod.key === 'declarations') {
+      const cntRows = extractRows(await db.execute(sql`
+        WITH all_decl AS (
+          SELECT ha.id
+          FROM hunting_activities ha
+          ${hunterUserScope ? sql`WHERE ha.hunter_id = ${hunterUserScope}` : sql``}
+          UNION ALL
+          SELECT de.id
+          FROM declaration_especes de
+          WHERE NOT EXISTS (
+            SELECT 1 FROM hunting_activities ha2 WHERE ha2.source_id = de.id
+          )
+          ${hunterUserScope ? sql`AND de.hunter_id = ${hunterUserScope}` : sql``}
+        )
+        SELECT COUNT(*)::int AS total FROM all_decl
+      `));
+      totalCount = Number(cntRows[0]?.total || 0);
       rawRows = extractRows(await db.execute(sql`
+        WITH all_decl AS (
+          SELECT
+            ha.id,
+            ha.activity_number AS "activityNumber",
+            ha.permit_number AS "permitNumber",
+            ha.species_name AS "speciesName",
+            ha.scientific_name AS "scientificName",
+            ha.sex,
+            COALESCE(ha.quantity, 1) AS quantity,
+            ha.region,
+            ha.departement,
+            COALESCE(ha.hunting_date, ha.created_at) AS "huntingDate",
+            'approved'::text AS status,
+            (ha.photo_data IS NOT NULL) AS "_hasPhoto",
+            ha.photo_name AS "_photoName",
+            ha.photo_mime AS "_photoMime",
+            ('ha-' || ha.id::text) AS "_mediaRef",
+            COALESCE(ha.hunting_date, ha.created_at) AS "_sortDate"
+          FROM hunting_activities ha
+          ${hunterUserScope ? sql`WHERE ha.hunter_id = ${hunterUserScope}` : sql``}
+          UNION ALL
+          SELECT
+            de.id,
+            NULL::text AS "activityNumber",
+            de.permit_number AS "permitNumber",
+            de.nom_espece AS "speciesName",
+            de.nom_scientifique AS "scientificName",
+            de.sexe AS sex,
+            COALESCE(de.quantity, 1) AS quantity,
+            de.region,
+            de.departement,
+            de.created_at AS "huntingDate",
+            COALESCE(de.status, 'pending')::text AS status,
+            (de.photo_data IS NOT NULL) AS "_hasPhoto",
+            de.photo_name AS "_photoName",
+            de.photo_mime AS "_photoMime",
+            ('de-' || de.id::text) AS "_mediaRef",
+            de.created_at AS "_sortDate"
+          FROM declaration_especes de
+          WHERE NOT EXISTS (
+            SELECT 1 FROM hunting_activities ha2 WHERE ha2.source_id = de.id
+          )
+          ${hunterUserScope ? sql`AND de.hunter_id = ${hunterUserScope}` : sql``}
+        )
         SELECT
-          id,
-          activity_number AS "activityNumber",
-          permit_number AS "permitNumber",
-          species_name AS "speciesName",
-          scientific_name AS "scientificName",
-          sex,
-          quantity,
-          region,
-          departement,
-          hunting_date AS "huntingDate",
-          'approved' AS status
-        FROM hunting_activities
-        ${hunterUserScope ? sql`WHERE hunter_id = ${hunterUserScope}` : sql``}
-        ORDER BY id DESC
+          id, "activityNumber", "permitNumber", "speciesName", "scientificName",
+          sex, quantity, region, departement, "huntingDate", status,
+          "_hasPhoto", "_photoName", "_photoMime", "_mediaRef"
+        FROM all_decl
+        ORDER BY "_sortDate" DESC NULLS LAST, id DESC
         LIMIT ${limit} OFFSET ${offset}
       `));
     } else if (mod.key === 'hunters') {
+      const cntRows = extractRows(await db.execute(sql`
+        SELECT COUNT(*)::int AS total FROM hunters h
+        ${hunterUserScope ? sql`WHERE h.id = ${hunterUserScope}` : sql``}
+      `));
+      totalCount = Number(cntRows[0]?.total || 0);
       rawRows = extractRows(await db.execute(sql`
         SELECT
-          id, category, nationality, region, departement,
-          is_active AS "isActive",
-          first_name AS "firstName",
-          last_name AS "lastName",
-          id_number AS "idNumber",
-          phone, address
-        FROM hunters
-        ${hunterUserScope ? sql`WHERE id = ${hunterUserScope}` : sql``}
-        ORDER BY id DESC
+          h.id, h.category, h.nationality, h.region, h.departement,
+          h.is_active AS "isActive",
+          h.first_name AS "firstName",
+          h.last_name AS "lastName",
+          h.id_number AS "idNumber",
+          h.phone, h.address,
+          (ha.hunter_photo_data IS NOT NULL OR NULLIF(TRIM(h.photo), '') IS NOT NULL) AS "_hasPhoto",
+          COALESCE(ha.hunter_photo_name, 'chasseur-' || h.id::text || '.jpg') AS "_photoName",
+          COALESCE(ha.hunter_photo_mime, 'image/jpeg') AS "_photoMime",
+          ('hu-' || h.id::text) AS "_mediaRef"
+        FROM hunters h
+        LEFT JOIN hunter_attachments ha ON ha.hunter_id = h.id
+        ${hunterUserScope ? sql`WHERE h.id = ${hunterUserScope}` : sql``}
+        ORDER BY h.id DESC
         LIMIT ${limit} OFFSET ${offset}
       `));
     } else if (mod.key === 'species') {
+      const cntRows = extractRows(await db.execute(sql`SELECT COUNT(*)::int AS total FROM especes`));
+      totalCount = Number(cntRows[0]?.total || 0);
       rawRows = extractRows(await db.execute(sql`
         SELECT
           id, nom, nom_scientifique AS "nomScientifique", groupe,
           statut_protection AS "statutProtection", cites_annexe AS "citesAnnexe",
-          quota, chassable, taxable
+          quota, chassable, taxable,
+          (photo_data IS NOT NULL OR NULLIF(TRIM(photo_url), '') IS NOT NULL) AS "_hasPhoto",
+          COALESCE(photo_name, 'espece-' || id::text || '.jpg') AS "_photoName",
+          COALESCE(photo_mime, 'image/jpeg') AS "_photoMime",
+          ('sp-' || id::text) AS "_mediaRef"
         FROM especes
         ORDER BY nom ASC
         LIMIT ${limit} OFFSET ${offset}
       `));
     } else if (mod.key === 'taxes') {
+      const cntRows = extractRows(await db.execute(sql`
+        SELECT COUNT(*)::int AS total FROM taxes
+        ${hunterUserScope ? sql`WHERE hunter_id = ${hunterUserScope}` : sql``}
+      `));
+      totalCount = Number(cntRows[0]?.total || 0);
       rawRows = extractRows(await db.execute(sql`
         SELECT
           id,
@@ -691,6 +773,8 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
         LIMIT ${limit} OFFSET ${offset}
       `));
     } else if (mod.key === 'alerts') {
+      const cntRows = extractRows(await db.execute(sql`SELECT COUNT(*)::int AS total FROM alerts`));
+      totalCount = Number(cntRows[0]?.total || 0);
       rawRows = extractRows(await db.execute(sql`
         SELECT
           id,
@@ -703,12 +787,18 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
           commune,
           lat AS latitude,
           lon AS longitude,
-          created_at AS "createdAt"
+          created_at AS "createdAt",
+          (NULLIF(TRIM(image_path), '') IS NOT NULL) AS "_hasPhoto",
+          COALESCE(image_name, 'alerte-' || id::text || '.jpg') AS "_photoName",
+          COALESCE(image_mime, 'image/jpeg') AS "_photoMime",
+          ('al-' || id::text) AS "_mediaRef"
         FROM alerts
         ORDER BY id DESC
         LIMIT ${limit} OFFSET ${offset}
       `));
     } else if (mod.key === 'infractions') {
+      const cntRows = extractRows(await db.execute(sql`SELECT COUNT(*)::int AS total FROM infractions`));
+      totalCount = Number(cntRows[0]?.total || 0);
       rawRows = extractRows(await db.execute(sql`
         SELECT
           i.id,
@@ -718,7 +808,11 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
           l.region,
           l.departement,
           i.montant_chiffre AS amende,
-          i.date_infraction AS "dateInfraction"
+          i.date_infraction AS "dateInfraction",
+          (i.photo_infraction IS NOT NULL) AS "_hasPhoto",
+          ('infraction-' || i.id::text || '.jpg') AS "_photoName",
+          'image/jpeg'::text AS "_photoMime",
+          ('inf-' || i.id::text) AS "_mediaRef"
         FROM infractions i
         LEFT JOIN lieux l ON l.id = i.lieu_id
         LEFT JOIN proces_verbaux pv ON pv.infraction_id = i.id
@@ -726,6 +820,8 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
         LIMIT ${limit} OFFSET ${offset}
       `));
     } else if (mod.key === 'reboisement') {
+      const cntRows = extractRows(await db.execute(sql`SELECT COUNT(*)::int AS total FROM reforestation_reports`));
+      totalCount = Number(cntRows[0]?.total || 0);
       rawRows = extractRows(await db.execute(sql`
         SELECT
           id,
@@ -742,6 +838,8 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
         LIMIT ${limit} OFFSET ${offset}
       `));
     } else if (mod.key === 'territories') {
+      const cntRows = extractRows(await db.execute(sql`SELECT COUNT(*)::int AS total FROM regions`));
+      totalCount = Number(cntRows[0]?.total || 0);
       rawRows = extractRows(await db.execute(sql`
         SELECT
           id,
@@ -759,9 +857,24 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
     const filteredData = rawRows.map((row) => {
       const item: Record<string, any> = {};
       for (const field of allowedFields) {
-        if (allowedSet.has(field)) {
-          item[field] = row[field] ?? null;
+        if (!allowedSet.has(field)) continue;
+        if (field === 'photo') {
+          if (row._hasPhoto && row._mediaRef) {
+            const ref = String(row._mediaRef);
+            item.photo = {
+              type: 'partner_media',
+              module: mod.key,
+              ref,
+              url: `/api/partner/v1/media/${encodeURIComponent(mod.key)}/${encodeURIComponent(ref)}`,
+              name: row._photoName || `${mod.key}-${ref}.jpg`,
+              mime: row._photoMime || 'image/jpeg',
+            };
+          } else {
+            item.photo = null;
+          }
+          continue;
         }
+        item[field] = row[field] ?? null;
       }
       return item;
     });
@@ -791,6 +904,10 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
         domain: mod.domain,
         module: mod.key,
         count: filteredData.length,
+        total: totalCount,
+        limit,
+        offset,
+        hasMore: offset + filteredData.length < totalCount,
         exposedFields: allowedFields,
         blockedFields,
         userScoped: Boolean(hunterUserScope),
@@ -817,6 +934,211 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
       durationMs: startedAtSafe(ctx.startedAt),
     });
     res.status(500).json({ code: 'PARTNER_QUERY_ERROR', message: 'Erreur lors de la lecture des données' });
+  }
+});
+
+function detectImageMime(buf: Buffer, fallbackMime?: string | null): string {
+  if (fallbackMime && typeof fallbackMime === 'string' && fallbackMime.includes('/')) {
+    return fallbackMime.trim();
+  }
+  if (buf.length >= 4) {
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+    if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+    if (buf.subarray(0, 4).toString('ascii') === '%PDF') return 'application/pdf';
+  }
+  return 'image/jpeg';
+}
+
+// Lecture sécurisée d'une photo / pièce jointe autorisée pour un module (contrôle strict 3 niveaux + champ 'photo')
+router.get('/media/:moduleKey/:recordRef', async (req: Request, res: Response) => {
+  const ctx = await authenticatePartnerKey(req, res);
+  if (!ctx) return;
+
+  const moduleKey = String(req.params.moduleKey || '').trim();
+  const recordRef = String(req.params.recordRef || '').trim();
+  const mod = DATA_CATALOG.find((m) => m.key === moduleKey);
+  if (!mod) {
+    return res.status(404).json({ code: 'UNKNOWN_MODULE', message: `Module '${moduleKey}' introuvable` });
+  }
+
+  const { user, tokenInvalid } = await resolveOptionalUserContext(req);
+  if (tokenInvalid) {
+    return res.status(401).json({ code: 'INVALID_USER_TOKEN', message: 'Jeton utilisateur invalide ou expiré' });
+  }
+  if (ctx.requireUserContext && !user) {
+    return res.status(401).json({ code: 'USER_CONTEXT_REQUIRED', message: 'Authentification utilisateur requise' });
+  }
+
+  if (!ctx.allowedDomains.includes(mod.domain)) {
+    return res.status(403).json({ code: 'DOMAIN_FORBIDDEN', message: `Domaine ${mod.domain} non autorisé` });
+  }
+
+  let isSuperAdminUser = false;
+  if (user) {
+    const userAccess = await checkUserEffectiveDomainAccess(user, mod.domain);
+    if (!userAccess.ok) {
+      return res.status(403).json({ code: 'USER_DOMAIN_FORBIDDEN', message: userAccess.reason });
+    }
+    isSuperAdminUser = userAccess.isSuperAdmin;
+  }
+
+  const appModulePerm = ctx.permissions[mod.key];
+  if (!appModulePerm?.read) {
+    return res.status(403).json({ code: 'MODULE_FORBIDDEN', message: `Module ${mod.key} non autorisé` });
+  }
+
+  const { allowedFields, blockedFields } = resolveEffectiveFields({
+    moduleDef: mod,
+    appModulePerm,
+    appRestrictions: ctx.appRestrictions,
+    globalPolicy: ctx.policy,
+    connectedUser: user,
+    isSuperAdminUser,
+  });
+
+  if (!allowedFields.includes('photo')) {
+    const reason = `Pièce jointe/photo non autorisée pour le module ${mod.key}`;
+    await logPartnerAccess({
+      appId: ctx.appId,
+      appName: ctx.appName,
+      keyId: ctx.keyId,
+      keyPrefix: ctx.keyPrefix,
+      userId: user?.id ? Number(user.id) : null,
+      userRole: user?.role ? String(user.role) : null,
+      domain: mod.domain,
+      moduleKey: mod.key,
+      operation: 'read',
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 403,
+      allowed: false,
+      denialReason: reason,
+      blockedFields,
+      ipAddress: ctx.ip,
+      durationMs: startedAtSafe(ctx.startedAt),
+    });
+    return res.status(403).json({ code: 'ATTACHMENT_FORBIDDEN', message: reason });
+  }
+
+  const refMatch = /^(ha|de|hu|sp|al|inf)-(\d+)$/.exec(recordRef);
+  if (!refMatch) {
+    return res.status(400).json({ code: 'INVALID_MEDIA_REF', message: 'Référence média invalide' });
+  }
+  const refPrefix = refMatch[1];
+  const numericId = Number(refMatch[2]);
+  const hunterUserScope =
+    user && !isSuperAdminUser && String(user.role || '').toLowerCase() === 'hunter' && user.hunterId
+      ? Number(user.hunterId)
+      : null;
+
+  try {
+    let buffer: Buffer | null = null;
+    let mime: string | null = null;
+    let fileName = `${mod.key}-${recordRef}.jpg`;
+
+    if (mod.key === 'declarations' && refPrefix === 'ha') {
+      const rows = extractRows(await db.execute(sql`
+        SELECT photo_data, photo_mime, photo_name, hunter_id
+        FROM hunting_activities
+        WHERE id = ${numericId}
+        ${hunterUserScope ? sql`AND hunter_id = ${hunterUserScope}` : sql``}
+        LIMIT 1
+      `));
+      if (rows[0]?.photo_data) {
+        buffer = decodeStoredBinary(rows[0].photo_data);
+        mime = rows[0].photo_mime || null;
+        if (rows[0].photo_name) fileName = String(rows[0].photo_name);
+      }
+    } else if (mod.key === 'declarations' && refPrefix === 'de') {
+      const rows = extractRows(await db.execute(sql`
+        SELECT photo_data, photo_mime, photo_name, hunter_id
+        FROM declaration_especes
+        WHERE id = ${numericId}
+        ${hunterUserScope ? sql`AND hunter_id = ${hunterUserScope}` : sql``}
+        LIMIT 1
+      `));
+      if (rows[0]?.photo_data) {
+        buffer = decodeStoredBinary(rows[0].photo_data);
+        mime = rows[0].photo_mime || null;
+        if (rows[0].photo_name) fileName = String(rows[0].photo_name);
+      }
+    } else if (mod.key === 'species' && refPrefix === 'sp') {
+      const rows = extractRows(await db.execute(sql`
+        SELECT photo_data, photo_mime, photo_name, photo_url
+        FROM especes
+        WHERE id = ${numericId}
+        LIMIT 1
+      `));
+      if (rows[0]?.photo_data) {
+        buffer = decodeStoredBinary(rows[0].photo_data);
+        mime = rows[0].photo_mime || null;
+        if (rows[0].photo_name) fileName = String(rows[0].photo_name);
+      }
+    } else if (mod.key === 'alerts' && refPrefix === 'al') {
+      const rows = extractRows(await db.execute(sql`
+        SELECT image_path, image_mime, image_name
+        FROM alerts
+        WHERE id = ${numericId}
+        LIMIT 1
+      `));
+      const imagePath = rows[0]?.image_path ? String(rows[0].image_path).trim() : '';
+      if (imagePath) {
+        const stored = await readMessageAttachment(imagePath);
+        if (stored?.buffer && stored.buffer.length > 0) {
+          buffer = stored.buffer;
+          mime = rows[0].image_mime || null;
+          if (rows[0].image_name) fileName = String(rows[0].image_name);
+        }
+      }
+    } else if (mod.key === 'infractions' && refPrefix === 'inf') {
+      const rows = extractRows(await db.execute(sql`
+        SELECT photo_infraction
+        FROM infractions
+        WHERE id = ${numericId}
+        LIMIT 1
+      `));
+      if (rows[0]?.photo_infraction) {
+        buffer = decodeStoredBinary(rows[0].photo_infraction);
+        fileName = `infraction-${numericId}.jpg`;
+      }
+    } else if (mod.key === 'hunters' && refPrefix === 'hu') {
+      if (hunterUserScope && hunterUserScope !== numericId) {
+        return res.status(403).json({ code: 'HUNTER_SCOPE_FORBIDDEN', message: 'Accès limité à votre propre profil' });
+      }
+      const rows = extractRows(await db.execute(sql`
+        SELECT ha.hunter_photo_data, ha.hunter_photo_mime, ha.hunter_photo_name, h.photo
+        FROM hunters h
+        LEFT JOIN hunter_attachments ha ON ha.hunter_id = h.id
+        WHERE h.id = ${numericId}
+        LIMIT 1
+      `));
+      if (rows[0]?.hunter_photo_data) {
+        buffer = decodeStoredBinary(rows[0].hunter_photo_data);
+        mime = rows[0].hunter_photo_mime || null;
+        if (rows[0].hunter_photo_name) fileName = String(rows[0].hunter_photo_name);
+      } else if (rows[0]?.photo) {
+        buffer = decodeStoredBinary(rows[0].photo);
+      }
+    } else {
+      return res.status(400).json({ code: 'MEDIA_REF_MISMATCH', message: 'Référence média incompatible avec ce module' });
+    }
+
+    if (!buffer || buffer.length === 0) {
+      return res.status(404).json({ code: 'MEDIA_NOT_FOUND', message: 'Aucune photo/pièce jointe disponible pour cet enregistrement' });
+    }
+
+    const finalMime = detectImageMime(buffer, mime);
+    const safeFileName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+
+    res.setHeader('Content-Type', finalMime);
+    res.setHeader('Content-Disposition', `inline; filename="${safeFileName}"`);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.send(buffer);
+  } catch (error) {
+    console.error(`[Partner API Gateway] media error (${mod.key}/${recordRef}):`, error);
+    res.status(500).json({ code: 'PARTNER_MEDIA_ERROR', message: 'Impossible de charger la pièce jointe' });
   }
 });
 
