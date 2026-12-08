@@ -2013,6 +2013,8 @@ export default function Settings() {
   const [newCat, setNewCat] = useState<Partial<PermitCategoryRow>>({ genre: "resident", groupe: "petite-chasse", isActive: true });
   // État local pour l'affichage des prix formatés par ligne
   const [priceEdits, setPriceEdits] = useState<Record<number, string>>({});
+  // Référence des derniers tarifs réellement enregistrés en base (évite que onChange masque les changements à saveSettings)
+  const savedPricesRef = useRef<Record<number, number | null>>({});
   // État local pour l'édition de la durée de validité
   const [validityEdits, setValidityEdits] = useState<Record<number, string>>({});
   // Mode édition pour l'onglet Tarifs
@@ -2153,14 +2155,20 @@ export default function Settings() {
           null
         ),
       }));
-      // On ne préserve plus l'état précédent pour éviter que les prix obsolètes ne fuitent d'une saison à l'autre
+      // Mémoriser les tarifs réellement persistés en base pour détecter toute saisie non encore sauvegardée
+      const dbPrices: Record<number, number | null> = {};
+      rows.forEach(r => {
+        dbPrices[r.id] = r.priceXof === null || r.priceXof === undefined ? null : Number(r.priceXof);
+      });
+      savedPricesRef.current = dbPrices;
+
       setCategories(rows);
       // Initialiser/rafraîchir les valeurs affichées formatées
-      setPriceEdits(prev => {
-        const next: Record<number, string> = { ...prev };
+      setPriceEdits(() => {
+        const next: Record<number, string> = {};
         rows.forEach(r => {
           const formatted = (r.priceXof ?? null) !== null ? formatXof(Number(r.priceXof)) : '';
-          if (formatted !== '') next[r.id] = formatted; else delete next[r.id];
+          if (formatted !== '') next[r.id] = formatted;
         });
         return next;
       });
@@ -2320,30 +2328,40 @@ export default function Settings() {
     if (!row) return;
     setSavingRowId(rowId);
     try {
-      const active = updatedFields?.isActive !== undefined ? updatedFields.isActive : row.isActive;
+      const hasNonPriceField =
+        !updatedFields ||
+        'isActive' in updatedFields ||
+        'defaultValidityDays' in updatedFields ||
+        'labelFr' in updatedFields;
       const shouldSavePrice = Boolean(updatedFields && 'priceXof' in updatedFields);
+      const active = updatedFields?.isActive !== undefined ? updatedFields.isActive : row.isActive;
       const price = shouldSavePrice ? updatedFields!.priceXof : (row.priceXof ?? null);
 
-      const upResp = await apiRequest<any>('PUT', `/permit-categories/${row.id}`, {
-        labelFr: row.labelFr,
-        groupe: row.groupe,
-        genre: row.genre,
-        sousCategorie: row.sousCategorie ?? null,
-        defaultValidityDays: updatedFields && 'defaultValidityDays' in updatedFields ? updatedFields.defaultValidityDays : (row.defaultValidityDays ?? null),
-        isActive: active,
-      });
-      if (!upResp.ok) throw new Error(upResp.error || 'Erreur mise à jour');
+      if (hasNonPriceField) {
+        const upResp = await apiRequest<any>('PUT', `/permit-categories/${row.id}`, {
+          labelFr: row.labelFr,
+          groupe: row.groupe,
+          genre: row.genre,
+          sousCategorie: row.sousCategorie ?? null,
+          defaultValidityDays: updatedFields && 'defaultValidityDays' in updatedFields ? updatedFields.defaultValidityDays : (row.defaultValidityDays ?? null),
+          isActive: active,
+        });
+        if (!upResp.ok) throw new Error(upResp.error || 'Erreur mise à jour');
+      }
 
       if (shouldSavePrice) {
         const s = seasonYear || computeSeason();
+        const numericPrice = price === null || price === undefined ? 0 : Number(price);
         const priceResp = await apiRequest<any>('POST', '/permit-categories/prices', {
           categoryId: row.id,
           seasonYear: s,
-          tarifXof: price ?? 0,
-          priceXof: price ?? 0,
+          tarifXof: numericPrice,
+          priceXof: numericPrice,
           isActive: true,
         });
         if (!priceResp.ok) throw new Error(priceResp.error || 'Erreur enregistrement du tarif');
+        savedPricesRef.current[row.id] = numericPrice;
+        setCategories(cs => cs.map(c => c.id === row.id ? { ...c, priceXof: numericPrice } : c));
       }
 
       queryClient.invalidateQueries({ queryKey: ["/api/permit-categories"] });
@@ -2356,6 +2374,31 @@ export default function Settings() {
     }
   };
 
+  // Persister en base tous les tarifs saisis qui diffèrent de la dernière valeur enregistrée en DB
+  const commitAllPendingPermitPrices = async (): Promise<number> => {
+    const s = seasonYear || computeSeason();
+    let savedCount = 0;
+    for (const row of categories) {
+      if (!(row.id in priceEdits)) continue;
+      const parsed = parseXof(priceEdits[row.id] ?? '');
+      if (parsed === null) continue;
+      const lastSaved = savedPricesRef.current[row.id] ?? null;
+      if (parsed !== lastSaved) {
+        const pResp = await apiRequest<any>('POST', '/permit-categories/prices', {
+          categoryId: row.id,
+          seasonYear: s,
+          tarifXof: parsed,
+          priceXof: parsed,
+          isActive: true,
+        });
+        if (!pResp.ok) throw new Error(pResp.error || `Erreur tarif ${row.labelFr}`);
+        savedPricesRef.current[row.id] = parsed;
+        savedCount++;
+      }
+    }
+    return savedCount;
+  };
+
   // Fonction de sauvegarde des paramètres (synchronise l'onglet actif + campagne + caches globaux)
   const saveSettings = async () => {
     setLoading(true);
@@ -2363,24 +2406,7 @@ export default function Settings() {
       // Si l'admin clique "Sauvegarder les Paramètres" sur Tarifs des Permis, persister les prix saisis
       if (activeTab === 'permit-prices') {
         const s = seasonYear || computeSeason();
-        let savedCount = 0;
-        for (const row of categories) {
-          if (row.id in priceEdits) {
-            const parsed = parseXof(priceEdits[row.id] ?? '');
-            const prevPrice = row.priceXof === null || row.priceXof === undefined ? null : Number(row.priceXof);
-            if (parsed !== null && parsed !== prevPrice) {
-              const pResp = await apiRequest<any>('POST', '/permit-categories/prices', {
-                categoryId: row.id,
-                seasonYear: s,
-                tarifXof: parsed,
-                priceXof: parsed,
-                isActive: true,
-              });
-              if (!pResp.ok) throw new Error(pResp.error || `Erreur tarif ${row.labelFr}`);
-              savedCount++;
-            }
-          }
-        }
+        const savedCount = await commitAllPendingPermitPrices();
         await loadCategories(false);
         queryClient.invalidateQueries({ queryKey: ["/api/permit-categories"] });
         setCampaignInfoModal({
@@ -2388,7 +2414,7 @@ export default function Settings() {
           title: 'Sauvegarde réussie',
           description: savedCount > 0
             ? `${savedCount} tarif(s) de permis enregistré(s) pour la saison ${s}.`
-            : `Les tarifs de permis sont à jour pour la saison ${s}.`,
+            : `Les tarifs de permis sont déjà à jour pour la saison ${s}.`,
           variant: 'success',
         });
         return;
@@ -3684,7 +3710,24 @@ export default function Settings() {
                   </div>
                   <div className="flex flex-wrap items-center gap-3">
                     <div className="flex items-center gap-2">
-                      <Switch id="edit-prices" checked={editPrices} onCheckedChange={setEditPrices} />
+                      <Switch
+                        id="edit-prices"
+                        checked={editPrices}
+                        onCheckedChange={async (on) => {
+                          if (!on) {
+                            try {
+                              const savedCount = await commitAllPendingPermitPrices();
+                              if (savedCount > 0) {
+                                queryClient.invalidateQueries({ queryKey: ["/api/permit-categories"] });
+                                toast({ title: 'Enregistré', description: `${savedCount} tarif(s) sauvegardé(s)` });
+                              }
+                            } catch (e: any) {
+                              toast({ title: 'Erreur', description: e?.message || 'Sauvegarde impossible', variant: 'destructive' });
+                            }
+                          }
+                          setEditPrices(on);
+                        }}
+                      />
                       <Label htmlFor="edit-prices">Mode édition (auto-enregistrement)</Label>
                     </div>
                     <Button className="w-full sm:w-auto" onClick={() => {
@@ -3816,10 +3859,7 @@ export default function Settings() {
                             value={priceEdits[row.id] ?? (row.priceXof ?? '')}
                             onChange={(e) => {
                               const raw = e.target.value;
-                              // mettre à jour l'affichage formaté au fil de la saisie
-                              const n = parseXof(raw);
                               setPriceEdits(prev => ({ ...prev, [row.id]: raw }));
-                              setCategories(cs => cs.map(c => c.id === row.id ? { ...c, priceXof: n } : c));
                             }}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' && editPrices) {
@@ -3829,10 +3869,11 @@ export default function Settings() {
                             }}
                             onBlur={(e) => {
                               const n = parseXof(e.target.value);
-                              setCategories(cs => cs.map(c => c.id === row.id ? { ...c, priceXof: n } : c));
                               setPriceEdits(prev => ({ ...prev, [row.id]: n === null ? '' : formatXof(n) }));
-                              // auto-save avec la valeur exacte saisie (corrige le stale state React)
-                              if (editPrices) { void saveCategoryRow(row.id, { priceXof: n }); }
+                              // auto-save uniquement si le tarif a réellement changé par rapport à la valeur en base
+                              if (editPrices && n !== null && n !== (savedPricesRef.current[row.id] ?? null)) {
+                                void saveCategoryRow(row.id, { priceXof: n });
+                              }
                             }}
                             placeholder="Prix (XOF)"
                             disabled={!editPrices}
