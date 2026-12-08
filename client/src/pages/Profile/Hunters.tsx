@@ -62,26 +62,26 @@ export default function Hunters() {
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
 
-  // Synchroniser l'onglet actif avec le rÃ´le de l'utilisateur
+  // Synchroniser l'onglet actif avec le rôle de l'utilisateur
   useEffect(() => {
     if (!user) return;
     const desired = user.role === "agent" ? "region" : user.role === "sub-agent" ? "zone" : "all";
     setActiveTab(desired);
   }, [user]);
 
-  // RÃ©cupÃ©rer tous les chasseurs (portÃ©e dÃ©pend de l'utilisateur connectÃ©)
+  // Récupérer tous les chasseurs (portée dépend de l'utilisateur connecté)
   const { allHunters, huntersLoading: isLoadingAll, error: errorAll } = useHunters();
-  // RÃ©cupÃ©rer la liste nationale
+  // Récupérer la liste nationale
   const { nationalHunters, nationalLoading, nationalError } = useNationalHunters();
 
-  // DÃ©river la liste par dÃ©partement (utile pour sub-agent)
+  // Dériver la liste par département (utile pour sub-agent)
   const zoneHunters = (allHunters || []).filter((h: any) =>
     user?.departement ? (h.departement || "").toLowerCase() === String(user.departement).toLowerCase() : false
   );
 
-  // DÃ©terminer quels chasseurs afficher en fonction de l'onglet actif
+  // Déterminer quels chasseurs afficher en fonction de l'onglet actif
   // "all" = liste nationale (via /hunters/all)
-  // "region" = liste rÃ©gionale (via /hunters qui inclut agent + secteurs de la rÃ©gion)
+  // "region" = liste régionale (via /hunters qui inclut agent + secteurs de la région)
   const hunters = activeTab === "all" ? nationalHunters :
     activeTab === "region" ? allHunters :
       activeTab === "zone" ? zoneHunters :
@@ -96,7 +96,7 @@ export default function Hunters() {
     mutationFn: async (hunterId: number) => {
       console.log(`ðŸš« Tentative de suppression du chasseur ${hunterId}`);
 
-      // VÃ©rifier si l'utilisateur est admin pour forcer la suppression
+      // Vérifier si l'utilisateur est admin pour forcer la suppression
       const isAdmin = localStorage.getItem('userRole') === 'admin';
       console.log(`ðŸ”‘ Suppression par admin? ${isAdmin}`);
 
@@ -112,7 +112,7 @@ export default function Hunters() {
           url: url,
           method: "DELETE",
         });
-        console.log(`âœ… RÃ©ponse de suppression:`, response);
+        console.log(`✅ Réponse de suppression:`, response);
         return response;
       } catch (error) {
         console.error(`âŒ Erreur lors de la suppression du chasseur ${hunterId}:`, error);
@@ -120,7 +120,7 @@ export default function Hunters() {
       }
     },
     onSuccess: (_data, hunterId) => {
-      console.log("âœ… Suppression rÃ©ussie:", hunterId);
+      console.log("✅ Suppression réussie:", hunterId);
       // Certaines libs de modals (Radix) appliquent un scroll-lock / pointer-events sur le body.
       // En cas de mauvaise restauration, l'app paraît "bloquée" (menu + navigation non cliquables).
       // On force ici une restauration après fermeture.
@@ -136,7 +136,7 @@ export default function Hunters() {
         description: "Le chasseur a été supprimé avec succès.",
       });
       setIsDeleteDialogOpen(false);
-      // Nettoyage de la sÃ©lection et rafraÃ®chissement des listes
+      // Nettoyage de la sélection et rafraîchissement des listes
       setHunterToDelete(null);
       // Si le chasseur supprimé était affiché dans un modal, fermer pour éviter une page en erreur
       if (selectedHunterId === hunterId) {
@@ -167,7 +167,7 @@ export default function Hunters() {
         variant: "destructive",
       });
       setIsDeleteDialogOpen(false);
-      // Nettoyer la sÃ©lection pour rÃ©activer les interactions
+      // Nettoyer la sélection pour réactiver les interactions
       setHunterToDelete(null);
     },
   });
@@ -228,7 +228,7 @@ export default function Hunters() {
     },
   });
 
-  // DÃ©clencher une recherche serveur (incluant NÂ° permis) quand l'utilisateur saisit un terme
+  // Déclencher une recherche serveur (incluant N° permis) quand l'utilisateur saisit un terme
   useEffect(() => {
     let timer: any;
     const q = (searchTerm || "").trim();
@@ -282,7 +282,7 @@ export default function Hunters() {
   const startIndex = (currentPage - 1) * itemsPerPage;
   const endIndex = Math.min(startIndex + itemsPerPage, filteredHunters.length);
 
-  // RÃ©initialiser la page quand on change de recherche ou d'onglet
+  // Réinitialiser la page quand on change de recherche ou d'onglet
   useEffect(() => {
     setCurrentPage(1);
   }, [searchTerm, activeTab]);
@@ -344,7 +344,7 @@ export default function Hunters() {
     `;
     document.head.appendChild(style);
 
-    // En-tÃªte d'impression (titre + date)
+    // En-tête d'impression (titre + date)
     const header = document.createElement('div');
     header.id = 'print-header-hunters';
     header.style.marginBottom = '12px';
@@ -372,7 +372,7 @@ export default function Hunters() {
     // Imprimer et nettoyer
     window.print();
 
-    // Supprimer la feuille de style temporaire aprÃ¨s l'impression
+    // Supprimer la feuille de style temporaire après l'impression
     setTimeout(() => {
       const printStyle = document.getElementById('print-style-hunters');
       if (printStyle) printStyle.remove();
@@ -416,7 +416,7 @@ export default function Hunters() {
     }
   };
 
-  // GÃ©rer l'ouverture/fermeture du dialog pour nettoyer l'Ã©tat et rÃ©initialiser la mutation
+  // Gérer l'ouverture/fermeture du dialog pour nettoyer l'état et réinitialiser la mutation
   const handleDeleteDialogChange = (open: boolean) => {
     setIsDeleteDialogOpen(open);
     if (!open) {
@@ -428,7 +428,7 @@ export default function Hunters() {
         document.body.removeAttribute('data-scroll-locked');
         document.documentElement.removeAttribute('data-scroll-locked');
       } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-      // RÃ©initialiser l'Ã©tat de la mutation pour Ã©viter les boutons bloquÃ©s
+      // Réinitialiser l'état de la mutation pour éviter les boutons bloqués
       deleteHunterMutation.reset();
     }
   };
@@ -530,7 +530,7 @@ export default function Hunters() {
             <div className="mt-2 px-2 py-1 bg-yellow-50 text-sm text-yellow-700 rounded border border-yellow-200">
               <p className="font-medium">Informations sur le suivi des chasseurs :</p>
               <ul className="list-disc ml-4 mt-1 text-xs">
-                <li>L'onglet "Suivi Chasseur" affiche les chasseurs assignÃ©s Ã  votre dÃ©partement et ceux qui ont des permis actifs dans votre dÃ©partement</li>
+                <li>L'onglet "Suivi Chasseur" affiche les chasseurs assignés à votre département et ceux qui ont des permis actifs dans votre département</li>
                 <li>Les chasseurs avec un permis actif dans votre zone apparaissent automatiquement, même s'ils ne sont pas assignés explicitement</li>
               </ul>
             </div>

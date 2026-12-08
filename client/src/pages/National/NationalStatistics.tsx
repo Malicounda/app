@@ -2067,10 +2067,23 @@ export default function NationalStatistics({
     ];
   }, [permitExpirations]);
 
+  const formatAlertEmitter = (sender?: { role?: string | null; grade?: string | null } | null): string => {
+    const grade = String(sender?.grade || '').trim();
+    if (grade) return grade;
+    const role = String(sender?.role || '').trim().toLowerCase();
+    if (role === 'hunter') return 'Chasseur';
+    if (role === 'hunting-guide' || role === 'guide') return 'Guide de chasse';
+    if (role === 'amodiataire') return 'Amodiataire';
+    if (role === 'admin' || role === 'super-admin') return 'Administrateur';
+    if (role === 'agent') return 'Agent régional';
+    if (role === 'sub-agent') return 'Agent secteur';
+    return role ? role : '—';
+  };
+
   const exportAlertsCsv = () => {
     const header = [
       'Date', 'Nature', 'Région', 'Département', 'Titre', 'Message',
-      'Expéditeur', 'Grade', 'Région expéditeur', 'Département expéditeur',
+      'Expéditeur', 'Émetteur', 'Région expéditeur', 'Département expéditeur',
       'Latitude', 'Longitude'
     ];
     const rows = (displayedMapAlerts || []).map(a => {
@@ -2079,11 +2092,11 @@ export default function NationalStatistics({
         a.created_at ? new Date(a.created_at as any).toLocaleString('fr-FR') : '',
         a.nature || '',
         prettyRegion(a.region || ''),
-        a.departement || '',
+        prettyDepartment(a.departement),
         a.title || '',
         (a.message || '').replace(/\s+/g, ' ').trim(),
         senderName,
-        a.sender?.grade || '',
+        formatAlertEmitter(a.sender),
         a.sender?.region || '',
         a.sender?.departement || '',
         String(a.lat ?? ''),
@@ -4737,9 +4750,11 @@ export default function NationalStatistics({
                               {!isSubZoneMode && (
                                 <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Région</th>
                               )}
-                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{geoUnitLabel}</th>
+                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                {isSubZoneMode ? geoUnitLabel : 'Département'}
+                              </th>
                               <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Expéditeur</th>
-                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Grade</th>
+                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Émetteur</th>
                               <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Lieu de service</th>
                             </tr>
                           </thead>
@@ -4758,7 +4773,7 @@ export default function NationalStatistics({
                                   )}
                                   <td className="px-4 py-2 whitespace-nowrap text-sm">{prettyDepartment(a.departement)}</td>
                                   <td className="px-4 py-2 whitespace-nowrap text-sm">{senderName}</td>
-                                  <td className="px-4 py-2 whitespace-nowrap text-sm">{a.sender?.grade || '—'}</td>
+                                  <td className="px-4 py-2 whitespace-nowrap text-sm">{formatAlertEmitter(a.sender)}</td>
                                   <td className="px-4 py-2 whitespace-nowrap text-sm">{service}</td>
                                 </tr>
                               );
@@ -5479,7 +5494,6 @@ export default function NationalStatistics({
                                 <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Espèce</th>
                                 <th className="px-4 py-2 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Catégorie</th>
                                 <th className="px-4 py-2 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">{geoUnitLabel}</th>
-                                <th className="px-4 py-2 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Coordonnées UTM (X / Y)</th>
                                 <th className="px-4 py-2 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Permis</th>
                                 <th className="px-4 py-2 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Déclarant</th>
                                 <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Total</th>
@@ -5488,7 +5502,6 @@ export default function NationalStatistics({
                             <tbody className="bg-white divide-y divide-gray-200">
                               {speciesList.map(sp => {
                                 const categoryDisplay = Array.from(sp.categories).join(' / ') || '—';
-                                const utmDisplay = Array.from(sp.utmCoords).join(' ; ') || '—';
                                 const permitDisplay = Array.from(sp.permits).join(', ') || '—';
                                 const declarantDisplay = Array.from(sp.declarants).join(' / ') || 'Chasseur';
                                 return (
@@ -5501,7 +5514,6 @@ export default function NationalStatistics({
                                     </td>
                                     <td className="px-4 py-2 whitespace-nowrap text-sm text-center text-gray-700">{categoryDisplay}</td>
                                     <td className="px-4 py-2 whitespace-nowrap text-sm text-center font-medium text-gray-800">{sp.regionLabel}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm text-center text-gray-700">{utmDisplay}</td>
                                     <td className="px-4 py-2 whitespace-nowrap text-sm text-center font-medium text-gray-800">{permitDisplay}</td>
                                     <td className="px-4 py-2 whitespace-nowrap text-sm text-center text-gray-700">{declarantDisplay}</td>
                                     <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-semibold">{sp.quantity.toLocaleString('fr-FR')}</td>
@@ -5512,7 +5524,7 @@ export default function NationalStatistics({
                             <tfoot className="bg-gray-50">
                               <tr>
                                 <td className="px-4 py-2 text-sm font-semibold">Total</td>
-                                <td colSpan={5}></td>
+                                <td colSpan={4}></td>
                                 <td className="px-4 py-2 text-sm text-right font-bold">{grandTotal.toLocaleString('fr-FR')}</td>
                               </tr>
                             </tfoot>

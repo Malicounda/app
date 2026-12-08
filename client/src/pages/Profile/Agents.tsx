@@ -711,7 +711,7 @@ export default function AgentsPage() {
       </Card>
 
       <Dialog open={showDetails} onOpenChange={setShowDetails}>
-        <DialogContent className="max-w-3xl">
+        <DialogContent className="w-[95vw] sm:max-w-xl max-h-[88dvh] overflow-y-auto rounded-2xl">
           <DialogHeader>
             <DialogTitle>Détails de l'agent</DialogTitle>
             <DialogDescription>
