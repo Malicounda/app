@@ -134,6 +134,9 @@ export interface TerritorialMonthlyFluxRow {
   huntersCoutumier: number;
   huntersResident: number;
   huntersTouriste: number;
+  huntersTouriste7?: number;
+  huntersTouriste15?: number;
+  huntersTouriste30?: number;
   huntersTotal: number;
   permitsTotal: number;
 }
