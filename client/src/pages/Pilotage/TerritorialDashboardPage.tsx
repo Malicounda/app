@@ -999,46 +999,46 @@ export default function TerritorialDashboardPage() {
 
       {/* ══════════════════ SITUATION REBOISEMENT ══════════════════ */}
       {activeTab === "reboisement" && reboisement && (
-        <div className="w-full space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-5">
-            <Card className="border-teal-200/80 shadow-sm bg-white">
-              <CardContent className="p-5 sm:p-6">
-                <div className="text-sm font-medium text-muted-foreground">Rapports total</div>
-                <div className="text-3xl sm:text-4xl font-extrabold text-slate-900 mt-1.5">
+        <div className="w-full space-y-5 antialiased">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <Card className="rounded-xl border border-slate-300/90 shadow-none bg-white">
+              <CardContent className="p-5 flex flex-col items-center justify-center text-center gap-1.5">
+                <div className="text-[13.5px] font-medium text-slate-800 tracking-[-0.01em]">Rapports total</div>
+                <div className="text-[26px] sm:text-[28px] font-bold text-slate-950 tracking-[-0.02em] leading-tight tabular-nums">
                   {fmtNum(reboisement.totalReports)}
                 </div>
               </CardContent>
             </Card>
-            <Card className="border-emerald-200/80 shadow-sm bg-white">
-              <CardContent className="p-5 sm:p-6">
-                <div className="text-sm font-medium text-emerald-700">Rapports validés</div>
-                <div className="text-3xl sm:text-4xl font-extrabold text-emerald-800 mt-1.5">
+            <Card className="rounded-xl border border-slate-300/90 shadow-none bg-white">
+              <CardContent className="p-5 flex flex-col items-center justify-center text-center gap-1.5">
+                <div className="text-[13.5px] font-medium text-slate-800 tracking-[-0.01em]">Rapports validés</div>
+                <div className="text-[26px] sm:text-[28px] font-bold text-slate-950 tracking-[-0.02em] leading-tight tabular-nums">
                   {fmtNum(reboisement.validatedReports)}
                 </div>
               </CardContent>
             </Card>
-            <Card className="border-slate-200/80 shadow-sm bg-white">
-              <CardContent className="p-5 sm:p-6">
-                <div className="text-sm font-medium text-muted-foreground">Plants produits</div>
-                <div className="text-3xl sm:text-4xl font-extrabold text-slate-900 mt-1.5">
+            <Card className="rounded-xl border border-slate-300/90 shadow-none bg-white">
+              <CardContent className="p-5 flex flex-col items-center justify-center text-center gap-1.5">
+                <div className="text-[13.5px] font-medium text-slate-800 tracking-[-0.01em]">Plants produits</div>
+                <div className="text-[26px] sm:text-[28px] font-bold text-slate-950 tracking-[-0.02em] leading-tight tabular-nums">
                   {fmtNum(reboisement.totalPlantsProduced)}
                 </div>
               </CardContent>
             </Card>
-            <Card className="border-teal-200/80 shadow-sm bg-white">
-              <CardContent className="p-5 sm:p-6">
-                <div className="text-sm font-medium text-teal-700">Plants plantés</div>
-                <div className="text-3xl sm:text-4xl font-extrabold text-teal-800 mt-1.5">
+            <Card className="rounded-xl border border-slate-300/90 shadow-none bg-white">
+              <CardContent className="p-5 flex flex-col items-center justify-center text-center gap-1.5">
+                <div className="text-[13.5px] font-medium text-slate-800 tracking-[-0.01em]">Plants plantés</div>
+                <div className="text-[26px] sm:text-[28px] font-bold text-slate-950 tracking-[-0.02em] leading-tight tabular-nums">
                   {fmtNum(reboisement.totalPlantsPlanted)}
                 </div>
               </CardContent>
             </Card>
           </div>
 
-          <Card className="border-teal-200/80 shadow-sm bg-white">
-            <CardHeader className="bg-teal-50/60 border-b border-teal-100 !py-4 px-6">
-              <CardTitle className="text-base sm:text-lg font-bold text-teal-950 flex items-center gap-2">
-                <FileSpreadsheet className="h-5 w-5 text-teal-700" />
+          <Card className="rounded-xl border border-slate-300/90 shadow-none bg-white">
+            <CardHeader className="bg-white !pt-5 !pb-2 px-6">
+              <CardTitle className="text-[15px] font-semibold text-slate-950 tracking-[-0.01em] flex items-center gap-2">
+                <FileSpreadsheet className="h-4 w-4 text-[#158058]" strokeWidth={2} />
                 Rapports Reboisement par {scope.subZoneHeading}
               </CardTitle>
             </CardHeader>

@@ -19,6 +19,9 @@ html, body, #root {
   /* Permettre le scroll global — les pages spécifiques (ex: Map) gèrent leur propre overflow */
   overflow: auto;
   background-color: rgb(249 250 251);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 /*
