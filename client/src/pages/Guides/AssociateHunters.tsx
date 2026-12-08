@@ -6,7 +6,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { useEffect, useState } from "react";
 
 import AssociateHunters from "@/components/guides/AssociateHunters";
-import PermitCard from "@/components/permits/PermitCard";
+import PermitQuitusModal from "@/components/permits/PermitQuitusModal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -194,10 +194,10 @@ export default function AssociateHuntersPage() {
   }
 
   return (
-    <div className="w-full max-w-5xl mx-auto px-3 sm:px-6 pt-2 sm:pt-4 pb-28 min-w-0 space-y-3.5 touch-pan-y">
-      {/* En-tête dynamique + compteur + bouton Associer */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-xs space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div className="h-full w-full max-w-5xl mx-auto px-3 sm:px-6 pt-2.5 sm:pt-3 pb-1 min-w-0 flex flex-col overflow-hidden">
+      {/* En-tête secondaire fixe (rapproché de l'en-tête principal, ne défile jamais) */}
+      <div className="shrink-0 bg-white rounded-2xl border border-slate-200/90 p-3 sm:p-4 shadow-xs space-y-2.5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <Button
               type="button"
@@ -233,14 +233,14 @@ export default function AssociateHuntersPage() {
                   refetchAssociations();
                 }}
                 trigger={
-                  <Button className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2.5 h-10 rounded-xl shadow-xs whitespace-nowrap">
+                  <Button className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2 h-9 sm:h-10 rounded-xl shadow-xs whitespace-nowrap">
                     <UserPlus className="h-4 w-4 shrink-0" />
                     <span>Associer un chasseur</span>
                   </Button>
                 }
               />
             ) : (
-              <Button disabled className="w-full sm:w-auto h-10 rounded-xl bg-slate-200 text-slate-500">
+              <Button disabled className="w-full sm:w-auto h-9 sm:h-10 rounded-xl bg-slate-200 text-slate-500">
                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                 Chargement...
               </Button>
@@ -248,7 +248,7 @@ export default function AssociateHuntersPage() {
           </div>
         </div>
 
-        {/* Barre de recherche instantanée */}
+        {/* Barre de recherche instantanée (fixe avec l'en-tête secondaire) */}
         {associatedHunters.length > 0 && (
           <div className="relative">
             <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -256,43 +256,48 @@ export default function AssociateHuntersPage() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Rechercher par nom, n° de permis ou région..."
-              className="pl-9 h-10 rounded-xl bg-slate-50 border-slate-200 text-sm focus:bg-white"
+              className="pl-9 h-9 sm:h-10 rounded-xl bg-slate-50 border-slate-200 text-sm focus:bg-white"
             />
           </div>
         )}
       </div>
 
-      {/* Liste fluide des chasseurs associés */}
-      {associatedHunters.length === 0 ? (
-        <Card className="rounded-2xl border border-slate-200 shadow-xs">
-          <CardContent className="py-10 px-4 text-center space-y-2">
-            <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
-              <Users className="h-6 w-6" />
-            </div>
-            <p className="text-slate-800 font-semibold text-sm">Aucun chasseur associé</p>
-            <p className="text-muted-foreground text-xs max-w-xs mx-auto">
-              Appuyez sur « Associer un chasseur » pour lier un chasseur à votre compte guide.
-            </p>
-          </CardContent>
-        </Card>
-      ) : filteredHunters.length === 0 ? (
-        <Card className="rounded-2xl border border-slate-200 shadow-xs">
-          <CardContent className="py-8 px-4 text-center text-xs sm:text-sm text-slate-500">
-            Aucun chasseur ne correspond à « {searchQuery} ».
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="space-y-2.5">
-          {filteredHunters.map((assoc: GuideHunter) => (
-            <HunterAssociationRow
-              key={assoc.id}
-              assoc={assoc}
-              onRemove={() => handleRemoveHunter(assoc)}
-              removing={removeHunterAssociationMutation.isPending}
-            />
-          ))}
-        </div>
-      )}
+      {/* Zone de défilement indépendante — seule la liste des chasseurs défile (Web + APK) */}
+      <div
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain touch-pan-y mt-2.5 pb-4"
+        style={{ WebkitOverflowScrolling: "touch" }}
+      >
+        {associatedHunters.length === 0 ? (
+          <Card className="rounded-2xl border border-slate-200 shadow-xs">
+            <CardContent className="py-10 px-4 text-center space-y-2">
+              <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
+                <Users className="h-6 w-6" />
+              </div>
+              <p className="text-slate-800 font-semibold text-sm">Aucun chasseur associé</p>
+              <p className="text-muted-foreground text-xs max-w-xs mx-auto">
+                Appuyez sur « Associer un chasseur » pour lier un chasseur à votre compte guide.
+              </p>
+            </CardContent>
+          </Card>
+        ) : filteredHunters.length === 0 ? (
+          <Card className="rounded-2xl border border-slate-200 shadow-xs">
+            <CardContent className="py-8 px-4 text-center text-xs sm:text-sm text-slate-500">
+              Aucun chasseur ne correspond à « {searchQuery} ».
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="space-y-2.5">
+            {filteredHunters.map((assoc: GuideHunter) => (
+              <HunterAssociationRow
+                key={assoc.id}
+                assoc={assoc}
+                onRemove={() => handleRemoveHunter(assoc)}
+                removing={removeHunterAssociationMutation.isPending}
+              />
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Dialog de confirmation adaptatif (mobile / tablette / ordinateur) */}
       <Dialog
@@ -688,27 +693,13 @@ function HunterAssociationRow({
         </DialogContent>
       </Dialog>
 
-      {/* Dialog Quitus (scroll tactile fluide unique) */}
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-[95vw] sm:max-w-3xl md:max-w-4xl max-h-[88dvh] flex flex-col overflow-hidden p-0 rounded-2xl">
-          <DialogHeader className="shrink-0 px-4 sm:px-6 pt-4 pb-3 border-b border-slate-100">
-            <DialogTitle className="text-base sm:text-lg">Quitus du Permis</DialogTitle>
-            <DialogDescription className="text-xs sm:text-sm">
-              Visualisation du permis du chasseur {assoc.hunter?.firstName} {assoc.hunter?.lastName}
-            </DialogDescription>
-          </DialogHeader>
-          <div
-            className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y p-4 sm:p-6"
-            style={{ WebkitOverflowScrolling: "touch" }}
-          >
-            {selectedPermit ? (
-              <PermitCard permit={selectedPermit as any} hunter={assoc.hunter as any} />
-            ) : (
-              <div className="text-center text-muted-foreground py-6 text-xs sm:text-sm">Aucun permis à afficher</div>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
+      {/* Dialog Quitus harmonisé (identique au compte Chasseur) */}
+      <PermitQuitusModal
+        open={open}
+        onOpenChange={setOpen}
+        permit={selectedPermit}
+        hunter={assoc.hunter}
+      />
 
       {/* Dialog Taxes d'abattage (scroll tactile fluide + cartes lisibles sur mobile) */}
       <Dialog open={openTaxes} onOpenChange={setOpenTaxes}>

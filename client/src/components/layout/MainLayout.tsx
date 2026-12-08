@@ -92,9 +92,13 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
     (location.includes('sms') ||
       location === '/alerts' ||
       location === '/hunting-activities' ||
-      location === '/hunting-reports');
+      location === '/hunting-reports' ||
+      location === '/guides/associate-hunters');
   const isCarnetViewportLocked =
-    chromeless && (location === '/hunting-activities' || location === '/hunting-reports');
+    chromeless &&
+    (location === '/hunting-activities' ||
+      location === '/hunting-reports' ||
+      location === '/guides/associate-hunters');
 
   // Gestion de la redirection unifiée
   useEffect(() => {

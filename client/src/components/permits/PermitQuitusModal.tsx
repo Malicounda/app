@@ -1,0 +1,539 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { format } from "date-fns";
+import html2canvas from "html2canvas";
+import jsPDF from "jspdf";
+import QRCode from "qrcode";
+import { Download, X } from "lucide-react";
+
+import { Badge } from "@/components/layout/HunterLayout";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { apiRequest } from "@/lib/queryClient";
+
+const quitusQrCache = new Map<string, string>();
+let cachedForetsLogoPromise: Promise<HTMLImageElement | null> | null = null;
+
+function loadForetsLogoOnce(): Promise<HTMLImageElement | null> {
+  if (!cachedForetsLogoPromise) {
+    cachedForetsLogoPromise = new Promise<HTMLImageElement | null>((resolve) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = "/logo_forets.png";
+    });
+  }
+  return cachedForetsLogoPromise;
+}
+
+function formatSafeDate(dateVal?: string | Date | null): string {
+  if (!dateVal) return "—";
+  const d = new Date(dateVal);
+  if (Number.isNaN(d.getTime())) return "—";
+  return format(d, "dd/MM/yyyy");
+}
+
+function formatPermitTypeLabel(permit: any): string {
+  const raw = String(permit?.categoryName || permit?.categoryLabel || permit?.categoryId || permit?.type || "").trim();
+  if (!raw) return "—";
+  const slugMap: Record<string, string> = {
+    "petite-chasse": "Petite Chasse",
+    "grande-chasse": "Grande Chasse",
+    "gibier-eau": "Gibier d'Eau",
+    "resident-petite": "Résident — Petite chasse",
+    "resident-grande": "Résident — Grande chasse",
+    "resident-gibier-eau": "Résident — Gibier d'eau",
+    "coutumier-petite": "Coutumier — Petite chasse",
+    "touriste-petite": "Touriste — Petite chasse",
+    "touriste-grande": "Touriste — Grande chasse",
+    "touriste-gibier-eau": "Touriste — Gibier d'eau",
+  };
+  const key = raw.toLowerCase();
+  if (slugMap[key]) return slugMap[key];
+  return raw
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export interface PermitQuitusModalProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  permit: any | null;
+  hunter?: any | null;
+}
+
+export default function PermitQuitusModal({
+  open,
+  onOpenChange,
+  permit,
+  hunter,
+}: PermitQuitusModalProps) {
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const [qrCodeUrl, setQrCodeUrl] = useState<string>("");
+
+  const effectiveHunterId = permit?.hunterId || hunter?.id || null;
+
+  // Compléter automatiquement les détails chasseur (armes, adresse, catégorie, etc.) via cache React Query
+  const { data: fetchedHunter } = useQuery<any | null>({
+    queryKey: ["permit-quitus-hunter-detail", effectiveHunterId],
+    enabled: open && Boolean(effectiveHunterId),
+    staleTime: 10 * 60_000,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      try {
+        const res = await apiRequest<any>({
+          url: `/api/hunters/${effectiveHunterId}`,
+          method: "GET",
+        });
+        return res ? ((res as any).data || res) : null;
+      } catch {
+        return null;
+      }
+    },
+  });
+
+  const hunterInfo = useMemo(() => {
+    if (!hunter && !fetchedHunter) return null;
+    return { ...(hunter || {}), ...(fetchedHunter || {}) };
+  }, [hunter, fetchedHunter]);
+
+  const renewalCount = useMemo(() => {
+    if (!permit) return 0;
+    return (
+      permit.renewalCount ||
+      permit.metadata?.renewalCount ||
+      (Array.isArray(permit.renewals) ? permit.renewals.length : 0) ||
+      (Array.isArray(permit.metadata?.renewals) ? permit.metadata.renewals.length : 0) ||
+      0
+    );
+  }, [permit]);
+
+  const permitTypeDisplay = useMemo(() => formatPermitTypeLabel(permit), [permit]);
+
+  const serviceLocation = useMemo(() => {
+    const createdBy = permit?.metadata?.createdByUser;
+    if (createdBy?.region) return `IREF/${createdBy.region}`;
+    if (createdBy?.departement) return `SECTEUR/${createdBy.departement}`;
+    if (permit?.issuerRegion) return `IREF/${permit.issuerRegion}`;
+    if (permit?.issuerDepartement || permit?.issuerZone) {
+      return `SECTEUR/${permit.issuerDepartement || permit.issuerZone}`;
+    }
+    return "DEFCCS";
+  }, [permit]);
+
+  useEffect(() => {
+    if (!open || !permit) {
+      return;
+    }
+
+    let cancelled = false;
+    const hLast = hunterInfo?.lastName || "";
+    const hFirst = hunterInfo?.firstName || "";
+    const hIdNum = hunterInfo?.idNumber || "";
+    const weaponRef = hunterInfo?.weaponReference || "";
+
+    const qrCacheKey = `${permit.id}:${permit.permitNumber}:${permit.status}:${permit.expiryDate}:${renewalCount}:${hIdNum}:${weaponRef}`;
+    const cached = quitusQrCache.get(qrCacheKey);
+    if (cached) {
+      setQrCodeUrl(cached);
+      return;
+    }
+
+    const emetteur = permit.metadata?.createdByUser?.region
+      ? `Service des Eaux et Forêts IREF/${permit.metadata.createdByUser.region}`
+      : permit.metadata?.createdByUser?.departement
+        ? `Service des Eaux et Forêts Secteur/${permit.metadata.createdByUser.departement}`
+        : `Service des Eaux et Forêts ${serviceLocation}`;
+
+    let qrData =
+      `Numéro de Permis: ${permit.permitNumber}\n` +
+      `Nom: ${hLast}\n` +
+      `Prénom: ${hFirst}\n` +
+      (hIdNum ? `N° Pièce d'identité: ${hIdNum}\n` : "") +
+      `Type de permis: ${permit.categoryId || permit.type || ""}\n` +
+      `Date d'émission: ${formatSafeDate(permit.issueDate)}\n` +
+      `Date d'expiration: ${formatSafeDate(permit.expiryDate)}\n` +
+      `Prix: ${Number(permit.price || 0).toLocaleString()} FCFA\n` +
+      `N° Quittance: ${permit.receiptNumber || ""}\n` +
+      `Émetteur: ${emetteur}\n`;
+
+    if (hunterInfo?.weaponType && hunterInfo.weaponType !== "nan") {
+      qrData += `Information de l'arme:\n`;
+      qrData += `Type: ${hunterInfo.weaponType}\n`;
+      if (hunterInfo.weaponBrand && hunterInfo.weaponBrand !== "nan") {
+        qrData += `Marque: ${hunterInfo.weaponBrand}\n`;
+      }
+      if (hunterInfo.weaponCaliber && hunterInfo.weaponCaliber !== "nan") {
+        qrData += `Calibre: ${hunterInfo.weaponCaliber}\n`;
+      }
+      if (hunterInfo.weaponReference && hunterInfo.weaponReference !== "nan") {
+        qrData += `Référence: ${hunterInfo.weaponReference}\n`;
+      }
+      qrData += `\n`;
+    }
+
+    if (renewalCount > 0) {
+      qrData += `Renouvellements (${renewalCount}):\n`;
+      qrData += `  1. ${formatSafeDate(permit.issueDate)} - Par: ${permit.metadata?.createdByUser?.firstName || "Agent"} ${permit.metadata?.createdByUser?.lastName || ""} - ${emetteur}\n`;
+    }
+
+    qrData += `Statut: ${
+      permit.status === "active"
+        ? "Actif"
+        : permit.status === "suspended"
+          ? "Suspendu"
+          : "Expiré"
+    }`;
+
+    (async () => {
+      try {
+        const [baseQrUrl, logoImg] = await Promise.all([
+          QRCode.toDataURL(qrData, {
+            width: 300,
+            margin: 1,
+            color: { dark: "#000000", light: "#FFFFFF" },
+          }),
+          loadForetsLogoOnce(),
+        ]);
+
+        if (cancelled) return;
+
+        if (!logoImg) {
+          quitusQrCache.set(qrCacheKey, baseQrUrl);
+          setQrCodeUrl(baseQrUrl);
+          return;
+        }
+
+        const qrImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const img = new Image();
+          img.crossOrigin = "anonymous";
+          img.onload = () => resolve(img);
+          img.onerror = reject;
+          img.src = baseQrUrl;
+        });
+
+        if (cancelled) return;
+
+        const size = 300;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          quitusQrCache.set(qrCacheKey, baseQrUrl);
+          setQrCodeUrl(baseQrUrl);
+          return;
+        }
+        ctx.drawImage(qrImg, 0, 0, size, size);
+
+        const logoW = Math.floor(size * 0.15);
+        const logoH = Math.floor(size * 0.15);
+        const logoX = Math.floor((size - logoW) / 2);
+        const logoY = Math.floor((size - logoH) / 2);
+        ctx.drawImage(logoImg, logoX, logoY, logoW, logoH);
+
+        const composedUrl = canvas.toDataURL("image/png");
+        quitusQrCache.set(qrCacheKey, composedUrl);
+        if (!cancelled) setQrCodeUrl(composedUrl);
+      } catch {
+        if (!cancelled) setQrCodeUrl("");
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, permit, hunterInfo, renewalCount, serviceLocation]);
+
+  const handleDownloadPermit = () => {
+    const el = cardRef.current;
+    if (!el || !permit) return;
+    html2canvas(el, { scale: 2 }).then((canvas: any) => {
+      const imgData = canvas.toDataURL("image/png");
+      const pdf = new jsPDF("p", "mm", "a6");
+      const pdfWidth = pdf.internal.pageSize.getWidth();
+      const pdfHeight = pdf.internal.pageSize.getHeight();
+      pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight);
+      pdf.save(`permis-${permit.permitNumber}.pdf`);
+    });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        hideClose
+        className="w-[95vw] max-w-4xl max-h-[90dvh] p-0 overflow-hidden flex flex-col rounded-2xl border-emerald-900/20"
+      >
+        {/* En-tête harmonisé (identique au compte Chasseur) */}
+        <div className="sticky top-0 z-20 bg-gradient-to-r from-[#0b3d2e] to-[#14532d] text-white px-4 sm:px-6 py-3.5 flex items-center justify-between shrink-0">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-bold tracking-tight truncate">
+              Quitus du Permis
+            </h2>
+            <p className="text-xs text-emerald-200 truncate">
+              {permit ? `N° ${permit.permitNumber} · Détails officiels` : "Détails officiels"}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenChange(false)}
+            className="p-2 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors shrink-0"
+            aria-label="Fermer"
+          >
+            <X className="w-4 h-4 sm:w-5 sm:h-5" />
+          </button>
+        </div>
+
+        {/* Corps scrollable fluide Web + APK */}
+        <div
+          className="bg-slate-50 flex-1 min-h-0 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain touch-pan-y"
+          style={{ WebkitOverflowScrolling: "touch" }}
+        >
+          {permit ? (
+            <div className="p-4 sm:p-6 pb-10 grid grid-cols-1 lg:grid-cols-[296px_1fr] gap-5 items-start">
+              {/* COLONNE GAUCHE (ou haut sur mobile) : Carte de permis officielle téléchargeable */}
+              <div className="flex flex-col items-center w-full lg:sticky lg:top-4 bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4">
+                <div
+                  ref={cardRef}
+                  className="w-64 p-4 bg-white border-2 border-dashed border-black text-left font-sans text-black rounded-lg"
+                >
+                  <h2 className="text-sm font-bold mb-1 text-center">Direction Eaux et Forêts</h2>
+                  <p className="text-xs mb-3 text-center">Chasse et Conservation des Sols</p>
+
+                  {qrCodeUrl && (
+                    <div className="w-32 h-32 mx-auto mb-3">
+                      <img src={qrCodeUrl} alt="QR Code" className="w-full h-full" />
+                    </div>
+                  )}
+
+                  <p className="text-xs font-semibold mb-2 text-center">
+                    Service des Eaux et Forêts
+                    <br />
+                    {serviceLocation}
+                  </p>
+
+                  <p className="text-xs mb-1 text-left">
+                    <span className="font-bold">Permis de chasse :</span> {permit.permitNumber}
+                  </p>
+
+                  <p className="text-xs mb-1 text-left">
+                    <span className="font-bold">Type :</span> {permitTypeDisplay}
+                  </p>
+
+                  <p className="text-xs mb-1 text-center">
+                    <span className="font-bold">Nom du chasseur :</span>
+                  </p>
+                  <p className="text-lg font-bold mb-2 text-center">
+                    {hunterInfo
+                      ? `${String(hunterInfo.lastName || "").toUpperCase()} ${String(hunterInfo.firstName || "").toUpperCase()}`.trim()
+                      : "Chargement..."}
+                  </p>
+
+                  <p className="text-xs mb-1 text-left">
+                    <span className="font-bold">Prix :</span> {Number(permit.price || 0).toLocaleString()} FCFA
+                  </p>
+
+                  <p className="text-xs mb-1 text-left">
+                    <span className="font-bold">Émis le :</span> {formatSafeDate(permit.issueDate)}
+                  </p>
+
+                  <p className="text-xs mb-1 text-left">
+                    <span className="font-bold">Expire le :</span> {formatSafeDate(permit.expiryDate)}
+                  </p>
+
+                  <p className="text-xs text-left">
+                    <span className="font-bold">Quittance :</span> {permit.receiptNumber || "N/A"}
+                  </p>
+                </div>
+
+                <Button
+                  type="button"
+                  onClick={handleDownloadPermit}
+                  size="sm"
+                  className="mt-4 w-full max-w-[256px] bg-emerald-700 hover:bg-emerald-800 text-xs font-semibold h-9 rounded-xl shadow-sm"
+                >
+                  <Download className="w-4 h-4 mr-2" />
+                  Télécharger le Permis
+                </Button>
+              </div>
+
+              {/* COLONNE DROITE : Fiches structurées identiques au compte Chasseur */}
+              <div className="space-y-4 w-full min-w-0">
+                {/* Informations du chasseur */}
+                {hunterInfo && (
+                  <div className="bg-white p-4 sm:p-5 rounded-2xl border border-emerald-100 shadow-sm">
+                    <h3 className="text-sm sm:text-base font-bold text-emerald-900 pb-2.5 mb-3.5 border-b border-emerald-100">
+                      Informations du Chasseur
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                      <div className="rounded-lg bg-slate-50 px-3 py-2">
+                        <div className="text-[11px] font-medium text-slate-500">Nom Complet</div>
+                        <div className="font-semibold text-slate-800 truncate">
+                          {hunterInfo.firstName} {hunterInfo.lastName}
+                        </div>
+                      </div>
+                      {hunterInfo.idNumber && (
+                        <div className="rounded-lg bg-slate-50 px-3 py-2">
+                          <div className="text-[11px] font-medium text-slate-500">Numéro Pièce d&apos;Identité</div>
+                          <div className="font-semibold text-slate-800 truncate">{hunterInfo.idNumber}</div>
+                        </div>
+                      )}
+                      <div className="rounded-lg bg-slate-50 px-3 py-2">
+                        <div className="text-[11px] font-medium text-slate-500">Téléphone</div>
+                        <div className="font-medium text-slate-800">{hunterInfo.phone || "Non renseigné"}</div>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 px-3 py-2">
+                        <div className="text-[11px] font-medium text-slate-500">Région</div>
+                        <div className="font-medium text-slate-800">{hunterInfo.region || "Non renseignée"}</div>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 px-3 py-2">
+                        <div className="text-[11px] font-medium text-slate-500">Catégorie</div>
+                        <div className="font-medium text-slate-800 capitalize">
+                          {hunterInfo.category || "Non renseignée"}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 px-3 py-2">
+                        <div className="text-[11px] font-medium text-slate-500">Adresse</div>
+                        <div className="font-medium text-slate-800 break-words">
+                          {hunterInfo.address || "Non renseignée"}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Informations sur les armes */}
+                {hunterInfo && (
+                  <div className="bg-white p-4 sm:p-5 rounded-2xl border border-emerald-100 shadow-sm">
+                    <h3 className="text-sm sm:text-base font-bold text-emerald-900 pb-2.5 mb-3.5 border-b border-emerald-100">
+                      Informations sur les Armes
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                      <div className="rounded-lg bg-slate-50 px-3 py-2">
+                        <div className="text-[11px] font-medium text-slate-500">Type d&apos;Arme</div>
+                        <div className="font-medium text-slate-800">
+                          {hunterInfo.weaponType && hunterInfo.weaponType !== "nan"
+                            ? hunterInfo.weaponType
+                            : "Non renseigné"}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 px-3 py-2">
+                        <div className="text-[11px] font-medium text-slate-500">Marque</div>
+                        <div className="font-medium text-slate-800">
+                          {hunterInfo.weaponBrand && hunterInfo.weaponBrand !== "nan"
+                            ? hunterInfo.weaponBrand
+                            : "Non renseigné"}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 px-3 py-2">
+                        <div className="text-[11px] font-medium text-slate-500">Calibre</div>
+                        <div className="font-medium text-slate-800">
+                          {hunterInfo.weaponCaliber && hunterInfo.weaponCaliber !== "nan"
+                            ? hunterInfo.weaponCaliber
+                            : "Non renseigné"}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-50 px-3 py-2">
+                        <div className="text-[11px] font-medium text-slate-500">Référence</div>
+                        <div className="font-medium text-slate-800">
+                          {hunterInfo.weaponReference && hunterInfo.weaponReference !== "nan"
+                            ? hunterInfo.weaponReference
+                            : "Non renseigné"}
+                        </div>
+                      </div>
+                      {hunterInfo.weaponOtherDetails && hunterInfo.weaponOtherDetails !== "nan" && (
+                        <div className="sm:col-span-2 rounded-lg bg-slate-50 px-3 py-2">
+                          <div className="text-[11px] font-medium text-slate-500">Autres Détails</div>
+                          <div className="font-medium text-slate-800">{hunterInfo.weaponOtherDetails}</div>
+                        </div>
+                      )}
+                    </div>
+                    {(!hunterInfo.weaponType || hunterInfo.weaponType === "nan") &&
+                      (!hunterInfo.weaponBrand || hunterInfo.weaponBrand === "nan") &&
+                      (!hunterInfo.weaponCaliber || hunterInfo.weaponCaliber === "nan") && (
+                        <div className="mt-3 p-3 bg-amber-50 border border-amber-200 rounded-lg">
+                          <p className="text-xs text-amber-700">
+                            Aucune information sur les armes n&apos;est disponible pour ce chasseur.
+                          </p>
+                        </div>
+                      )}
+                  </div>
+                )}
+
+                {/* Détails du Quitus & Administration */}
+                <div className="bg-white p-4 sm:p-5 rounded-2xl border border-emerald-100 shadow-sm">
+                  <h3 className="text-sm sm:text-base font-bold text-emerald-900 pb-2.5 mb-3.5 border-b border-emerald-100">
+                    Détails du Quitus &amp; Administration
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                    <div className="rounded-lg bg-emerald-50/60 px-3 py-2">
+                      <div className="text-[11px] font-medium text-emerald-700">Numéro de Permis</div>
+                      <div className="font-bold text-slate-900">{permit.permitNumber}</div>
+                    </div>
+                    <div className="rounded-lg bg-emerald-50/60 px-3 py-2">
+                      <div className="text-[11px] font-medium text-emerald-700">Type de Permis</div>
+                      <div className="font-bold text-slate-900">{permitTypeDisplay}</div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 px-3 py-2">
+                      <div className="text-[11px] font-medium text-slate-500">Numéro de Quittance</div>
+                      <div className="font-semibold text-slate-800">{permit.receiptNumber || "Non disponible"}</div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 px-3 py-2">
+                      <div className="text-[11px] font-medium text-slate-500">Émetteur</div>
+                      <div className="font-medium text-slate-800">
+                        {permit.metadata?.createdByUser
+                          ? `${permit.metadata.createdByUser.firstName || ""} ${permit.metadata.createdByUser.lastName || ""}`.trim() ||
+                            "Service des Eaux et Forêts"
+                          : "Service des Eaux et Forêts"}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 px-3 py-2">
+                      <div className="text-[11px] font-medium text-slate-500">Date d&apos;Émission</div>
+                      <div className="font-medium text-slate-800">{formatSafeDate(permit.issueDate)}</div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 px-3 py-2">
+                      <div className="text-[11px] font-medium text-slate-500">Date d&apos;Expiration</div>
+                      <div className="font-medium text-slate-800">{formatSafeDate(permit.expiryDate)}</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Historique des renouvellements */}
+                <div className="bg-white p-4 sm:p-5 rounded-2xl border border-emerald-100 shadow-sm">
+                  <h3 className="text-sm sm:text-base font-bold text-emerald-900 pb-2.5 mb-3.5 border-b border-emerald-100">
+                    Historique des Renouvellements
+                  </h3>
+                  {renewalCount === 0 ? (
+                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                      <div className="flex items-center gap-2">
+                        <Badge tone="slate">Première émission</Badge>
+                      </div>
+                      <p className="text-sm text-blue-700 mt-2">
+                        Ce permis n&apos;a pas encore été renouvelé. Il s&apos;agit de la première émission.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="bg-green-50 border border-green-200 rounded-lg p-4">
+                      <div className="flex items-center gap-2">
+                        <Badge tone="green">Renouvellement n°{renewalCount}</Badge>
+                      </div>
+                      <p className="text-sm text-green-700 mt-2">
+                        Ce permis a été renouvelé {renewalCount} fois.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="text-center text-muted-foreground py-8 text-xs sm:text-sm">
+              Aucun permis à afficher
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -12,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { LinkIcon, Search, User, Users, Eye, BadgeCheck, XCircle, Target, Crosshair, Home, ClipboardList, Plus, X, User as UserIcon, FileText, UserPlus, BookOpen, ArrowLeft } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import PermitCard from "@/components/permits/PermitCard";
+import PermitQuitusModal from "@/components/permits/PermitQuitusModal";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import AssociateHunters from "@/components/guides/AssociateHunters";
@@ -212,93 +212,93 @@ export default function GuideDashboard() {
               </p>
             </div>
 
-            {/* Action Cards Grid */}
-            <div className="relative z-10 mx-auto w-full max-w-md pt-0.5">
-              <div className="grid grid-cols-2 gap-3 sm:gap-4">
+            {/* Action Icons Grid — épuré sans cartes blanches, icônes agrandies proportionnellement */}
+            <div className="relative z-10 mx-auto w-full max-w-md pt-1">
+              <div className="grid grid-cols-2 gap-x-4 gap-y-5 sm:gap-x-6 sm:gap-y-6">
                 {/* Associer un chasseur */}
                 <motion.button
-                  whileTap={{ scale: 0.98 }}
+                  whileTap={{ scale: 0.95 }}
                   onClick={() => setShowAssociateModal(true)}
-                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white p-4 text-center transition-colors hover:border-emerald-300 hover:bg-emerald-50/40 active:bg-slate-50"
+                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
                 >
-                  <div className="h-14 w-14 flex items-center justify-center shrink-0">
+                  <div className="h-20 w-20 sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
                     <img
-                      src="/assets/icons/guide/associer-chasseur.png"
+                      src="/assets/icons/guide/associer-chasseur.png?v=2"
                       alt="Associer un chasseur"
-                      width={56}
-                      height={56}
+                      width={96}
+                      height={96}
                       decoding="async"
-                      className="h-14 w-14 object-contain select-none pointer-events-none"
+                      className="h-20 w-20 sm:h-24 sm:w-24 object-contain select-none pointer-events-none drop-shadow-sm"
                     />
                   </div>
                   <div>
-                    <span className="block text-xs font-bold text-slate-800 leading-tight">Associer</span>
-                    <span className="block text-[10px] font-medium text-slate-500 mt-0.5">un chasseur</span>
+                    <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Associer</span>
+                    <span className="block text-[11px] font-medium text-slate-500 mt-0.5">un chasseur</span>
                   </div>
                 </motion.button>
 
                 {/* Prélèvement */}
                 <motion.button
-                  whileTap={{ scale: 0.98 }}
+                  whileTap={{ scale: 0.95 }}
                   onClick={() => setLocation('/hunting-reports')}
-                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white p-4 text-center transition-colors hover:border-amber-300 hover:bg-amber-50/40 active:bg-slate-50"
+                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
                 >
-                  <div className="h-14 w-14 sm:h-16 sm:w-16 flex items-center justify-center shrink-0">
+                  <div className="h-20 w-20 sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
                     <img
                       src="/assets/icons/hunter/prelevement.png"
                       alt="Prélèvement"
-                      width={64}
-                      height={64}
+                      width={96}
+                      height={96}
                       decoding="async"
-                      className="h-14 w-14 sm:h-16 sm:w-16 object-contain select-none pointer-events-none"
+                      className="h-20 w-20 sm:h-24 sm:w-24 object-contain select-none pointer-events-none drop-shadow-sm"
                     />
                   </div>
                   <div>
-                    <span className="block text-xs font-bold text-slate-800 leading-tight">Prélèvement</span>
+                    <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Prélèvement</span>
                   </div>
                 </motion.button>
 
                 {/* Mes chasseurs */}
                 <motion.button
-                  whileTap={{ scale: 0.98 }}
+                  whileTap={{ scale: 0.95 }}
                   onClick={() => setLocation('/guides/associate-hunters')}
-                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white p-4 text-center transition-colors hover:border-blue-300 hover:bg-blue-50/40 active:bg-slate-50"
+                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
                 >
-                  <div className="h-14 w-14 flex items-center justify-center shrink-0">
+                  <div className="h-20 w-20 sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
                     <img
                       src="/assets/icons/guide/mes-chasseurs.png"
                       alt="Mes chasseurs"
-                      width={56}
-                      height={56}
+                      width={96}
+                      height={96}
                       decoding="async"
-                      className="h-14 w-14 object-contain select-none pointer-events-none"
+                      className="h-20 w-20 sm:h-24 sm:w-24 object-contain select-none pointer-events-none drop-shadow-sm"
                     />
                   </div>
                   <div>
-                    <span className="block text-xs font-bold text-slate-800 leading-tight">Mes chasseurs</span>
-                    <span className="block text-[10px] font-medium text-slate-500 mt-0.5">{associatedHunters.length} associé{associatedHunters.length !== 1 ? 's' : ''}</span>
+                    <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Mes chasseurs</span>
+                    <span className="block text-[11px] font-medium text-slate-500 mt-0.5">{associatedHunters.length} associé{associatedHunters.length !== 1 ? 's' : ''}</span>
                   </div>
                 </motion.button>
 
                 {/* Déclarations & taxes */}
                 <motion.button
-                  whileTap={{ scale: 0.98 }}
+                  whileTap={{ scale: 0.95 }}
                   onClick={() => { setActiveTab('declarations'); setLocation('/guide/declarations'); }}
-                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white p-4 text-center transition-colors hover:border-emerald-300 hover:bg-emerald-50/40 active:bg-slate-50"
+                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
                 >
-                  <div className="h-14 flex items-center justify-center shrink-0 px-1">
+                  <div className="h-20 sm:h-24 flex items-center justify-center shrink-0">
                     <img
                       src="/assets/icons/guide/declarations-taxes.png"
                       alt="Déclarations taxes"
-                      width={116}
-                      height={52}
+                      width={184}
+                      height={84}
                       decoding="async"
-                      className="h-[52px] w-auto max-w-[120px] object-contain rounded-lg select-none pointer-events-none"
+                      className="h-[72px] sm:h-[84px] w-auto max-w-[164px] sm:max-w-[192px] object-contain rounded-xl select-none pointer-events-none drop-shadow-sm"
                     />
                   </div>
                   <div>
-                    <span className="block text-xs font-bold text-slate-800 leading-tight">Déclarations</span>
-                    <span className="block text-[10px] font-medium text-slate-500 mt-0.5">taxes</span>
+                    <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Déclarations</span>
+                    <span className="block text-[11px] font-medium text-slate-500 mt-0.5">taxes</span>
                   </div>
                 </motion.button>
               </div>
@@ -525,30 +525,13 @@ export default function GuideDashboard() {
         <Plus className="w-6 h-6" strokeWidth={2.5} />
       </motion.button>
 
-      {/* Dialog Quitus - Bottom Sheet */}
-      <Dialog open={openPermit} onOpenChange={setOpenPermit}>
-        <DialogContent className="max-w-full m-0 p-0 h-[95vh] rounded-t-2xl sm:rounded-2xl sm:h-auto sm:max-h-[90vh] overflow-hidden flex flex-col fixed bottom-0 left-0 right-0 sm:relative translate-y-0 data-[state=closed]:translate-y-full transition-transform duration-300">
-          <div className="bg-slate-50 flex-1 overflow-y-auto subtle-scrollbar">
-            <div className="sticky top-0 z-10 bg-white/80 backdrop-blur-md border-b border-slate-200 px-4 py-3 flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-slate-800">Quitus du Permis</h2>
-                <p className="text-xs text-slate-500">{selectedHunter?.firstName} {selectedHunter?.lastName}</p>
-              </div>
-              <button onClick={() => setOpenPermit(false)} className="p-2 rounded-full bg-slate-100 hover:bg-slate-200">
-                <X className="w-5 h-5 text-slate-600" />
-              </button>
-            </div>
-            
-          {selectedPermit ? (
-            <div className="p-4 pb-24">
-              <PermitCard permit={selectedPermit as any} hunter={selectedHunter as any} />
-            </div>
-          ) : (
-            <div className="text-center text-muted-foreground py-8">Aucun permis à afficher</div>
-          )}
-          </div>
-        </DialogContent>
-      </Dialog>
+      {/* Dialog Quitus harmonisé (identique au compte Chasseur) */}
+      <PermitQuitusModal
+        open={openPermit}
+        onOpenChange={setOpenPermit}
+        permit={selectedPermit}
+        hunter={selectedHunter}
+      />
 
       {/* Modal Associer un chasseur */}
       {guideInfo?.id && (

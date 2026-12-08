@@ -1516,15 +1516,49 @@ export default function HuntingReports() {
                             <RotateCcw className="h-3.5 w-3.5" />
                             Reprendre
                           </button>
+                          {!isCustomSpecies && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCameraRequested(false);
+                                setHasCaptured(false);
+                                setPhotoFile(null);
+                                setPreviewObjectUrl(null);
+                                setFormData((prev) => (prev.sex === 'Inconnu' ? { ...prev, sex: 'Mâle' } : prev));
+                                stopCamera();
+                              }}
+                              className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-full bg-white/95 hover:bg-white text-slate-700 border border-slate-300 px-3 py-1.5 text-xs font-semibold shadow-sm transition-colors"
+                            >
+                              Image prédéfinie
+                            </button>
+                          )}
                         </div>
                       )
                     ) : (
                       <div className="relative rounded-xl overflow-hidden border border-emerald-200 bg-stone-50">
-                        <AuthenticatedImage
-                          src={selectedSpecies.image}
-                          alt={selectedSpecies.name}
-                          className="w-full h-44 sm:h-52 object-contain mx-auto p-2 bg-white"
-                        />
+                        {selectedSpecies.image ? (
+                          <AuthenticatedImage
+                            src={selectedSpecies.image}
+                            alt={selectedSpecies.name}
+                            className="w-full h-44 sm:h-52 object-contain mx-auto p-2 bg-white"
+                            fallback={
+                              <div className="w-full h-44 sm:h-52 flex flex-col items-center justify-center bg-amber-50/70 text-amber-800">
+                                <span className="text-4xl leading-none">{selectedSpecies.emoji || '🦌'}</span>
+                                <span className="text-xs font-medium text-amber-700 mt-1.5">Image prédéfinie indisponible</span>
+                              </div>
+                            }
+                          />
+                        ) : (
+                          <div className="w-full h-44 sm:h-52 flex flex-col items-center justify-center bg-amber-50/70 text-amber-800">
+                            <span className="text-4xl leading-none">{selectedSpecies.emoji || '🦌'}</span>
+                            <span className="text-xs font-medium text-amber-700 mt-1.5">Sans image prédéfinie</span>
+                          </div>
+                        )}
+                        {isTaxableSpecies && (
+                          <div className="absolute top-2.5 left-2.5 rounded-full bg-white/90 border border-emerald-200 text-emerald-900 px-2.5 py-0.5 text-[11px] font-semibold shadow-xs">
+                            Image prédéfinie
+                          </div>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -1543,54 +1577,117 @@ export default function HuntingReports() {
                     <canvas ref={canvasRef} className="hidden" />
                   </div>
 
-                  {/* Sexe de l'animal - sélecteur segmenté horizontal ("Inconnu" verrouillé tant qu'aucune photo caméra n'est prise) */}
+                  {/* Sexe de l'animal — Option A : pour les espèces taxées, le 3e bouton remplace « Inconnu » par l'appareil photo direct */}
                   <div>
                     <Label className="text-xs font-semibold text-slate-700 mb-1.5 block">Sexe de l&apos;animal</Label>
-                    <div
-                      role="radiogroup"
-                      aria-label="Sexe de l'animal"
-                      className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-stone-100 border border-stone-200"
-                    >
-                      {(['Mâle', 'Femelle', 'Inconnu'] as const).map((option) => {
-                        const canSelectUnknown = hasCaptured && Boolean(photoFile);
-                        const isLockedOption = option === 'Inconnu' && !canSelectUnknown;
-                        const selected = formData.sex === option && !isLockedOption;
-                        return (
+                    {isTaxableSpecies ? (
+                      <>
+                        <div
+                          role="radiogroup"
+                          aria-label="Sexe de l'animal"
+                          className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-stone-100 border border-stone-200"
+                        >
+                          {(['Mâle', 'Femelle'] as const).map((option) => {
+                            const selected = formData.sex === option;
+                            return (
+                              <button
+                                key={option}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                onClick={() => setFormData({ ...formData, sex: option })}
+                                className={`py-2 px-2 rounded-lg text-xs sm:text-sm font-semibold transition-all inline-flex items-center justify-center gap-1 ${
+                                  selected
+                                    ? 'bg-white text-emerald-900 shadow-xs ring-1 ring-emerald-500/40'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                <span>{option}</span>
+                              </button>
+                            );
+                          })}
                           <button
-                            key={option}
                             type="button"
-                            role="radio"
-                            aria-checked={selected}
-                            aria-disabled={isLockedOption}
                             onClick={() => {
-                              if (isLockedOption) {
-                                toast({
-                                  title: 'Photo caméra requise',
-                                  description: 'Activez la caméra et prenez une photo pour pouvoir choisir « Inconnu ».',
-                                  variant: 'destructive',
-                                });
-                                return;
+                              if (hasCaptured && photoFile) {
+                                retakePhoto();
+                              } else {
+                                setHasCaptured(false);
+                                setPreviewObjectUrl(null);
+                                setCameraRequested(true);
+                                startCamera();
                               }
-                              setFormData({ ...formData, sex: option });
                             }}
-                            className={`py-2 px-2 rounded-lg text-xs sm:text-sm font-semibold transition-all inline-flex items-center justify-center gap-1 ${
-                              isLockedOption
-                                ? 'text-slate-400 bg-stone-100/60 cursor-not-allowed opacity-70'
-                                : selected
-                                  ? 'bg-white text-emerald-900 shadow-xs ring-1 ring-emerald-500/40'
-                                  : 'text-slate-600 hover:text-slate-900'
+                            title={
+                              hasCaptured && photoFile
+                                ? "Reprendre la photo de l'espèce abattue"
+                                : "Prendre la photo réelle de l'espèce abattue"
+                            }
+                            className={`py-2 px-2 rounded-lg text-xs sm:text-sm font-semibold transition-all inline-flex items-center justify-center gap-1.5 active:scale-95 ${
+                              hasCaptured && photoFile
+                                ? 'bg-emerald-600 text-white shadow-xs hover:bg-emerald-700'
+                                : 'bg-[#0b3d2e] text-white shadow-xs hover:bg-emerald-900'
                             }`}
                           >
-                            {isLockedOption && <Lock className="h-3 w-3 shrink-0" />}
-                            <span>{option}</span>
+                            <Camera className="h-3.5 w-3.5 shrink-0" />
+                            <span>{hasCaptured && photoFile ? 'Photo ✓' : 'Photo'}</span>
                           </button>
-                        );
-                      })}
-                    </div>
-                    {!(hasCaptured && Boolean(photoFile)) && (
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        L&apos;option « Inconnu » est déverrouillée uniquement après prise de photo avec la caméra.
-                      </p>
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          {hasCaptured && photoFile
+                            ? "Photo réelle capturée — appuyez sur Photo pour la reprendre ou revenez à l'image prédéfinie."
+                            : "Image prédéfinie sélectionnée par défaut — appuyez sur Photo pour photographier l'animal abattu."}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <div
+                          role="radiogroup"
+                          aria-label="Sexe de l'animal"
+                          className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-stone-100 border border-stone-200"
+                        >
+                          {(['Mâle', 'Femelle', 'Inconnu'] as const).map((option) => {
+                            const canSelectUnknown = hasCaptured && Boolean(photoFile);
+                            const isLockedOption = option === 'Inconnu' && !canSelectUnknown;
+                            const selected = formData.sex === option && !isLockedOption;
+                            return (
+                              <button
+                                key={option}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                aria-disabled={isLockedOption}
+                                onClick={() => {
+                                  if (isLockedOption) {
+                                    toast({
+                                      title: 'Photo caméra requise',
+                                      description: 'Activez la caméra et prenez une photo pour pouvoir choisir « Inconnu ».',
+                                      variant: 'destructive',
+                                    });
+                                    return;
+                                  }
+                                  setFormData({ ...formData, sex: option });
+                                }}
+                                className={`py-2 px-2 rounded-lg text-xs sm:text-sm font-semibold transition-all inline-flex items-center justify-center gap-1 ${
+                                  isLockedOption
+                                    ? 'text-slate-400 bg-stone-100/60 cursor-not-allowed opacity-70'
+                                    : selected
+                                      ? 'bg-white text-emerald-900 shadow-xs ring-1 ring-emerald-500/40'
+                                      : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                {isLockedOption && <Lock className="h-3 w-3 shrink-0" />}
+                                <span>{option}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {!(hasCaptured && Boolean(photoFile)) && (
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            L&apos;option « Inconnu » est déverrouillée uniquement après prise de photo avec la caméra.
+                          </p>
+                        )}
+                      </>
                     )}
                   </div>
 
