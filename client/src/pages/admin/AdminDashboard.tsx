@@ -169,7 +169,7 @@ const AdminDashboard = () => {
     staleTime: 30_000,
   });
 
-  // Admin overview (agents, guides, hunters, alerts)
+  // Admin overview (agents, guides, hunters, prélèvements, alerts)
   const { data: adminOverview, isLoading: loadingOverview } = useQuery({
     queryKey: ["admin-overview"],
     queryFn: async () => (await apiRequest({ url: "/stats/admin/overview", method: "GET" })) as any,
@@ -179,43 +179,6 @@ const AdminDashboard = () => {
     refetchOnReconnect: true,
     placeholderData: keepPreviousData,
     refetchIntervalInBackground: false,
-    staleTime: 5_000,
-  });
-
-  // Récupérer les contrevenants
-  const { data: contrevenants = [], isLoading: loadingContrevenants } = useQuery({
-    queryKey: ["admin-contrevenants"],
-    queryFn: async () => {
-      try {
-        const response = (await apiRequest({ url: "/api/infractions/contrevenants", method: "GET" })) as any;
-        if (response?.data) return response.data;
-        if (Array.isArray(response)) return response;
-        return [];
-      } catch {
-        return [];
-      }
-    },
-    enabled: isAuthenticated && !authLoading,
-    refetchOnMount: "always",
-    refetchOnWindowFocus: true,
-    refetchOnReconnect: true,
-    placeholderData: keepPreviousData,
-    refetchIntervalInBackground: false,
-    staleTime: 5_000,
-  });
-
-  // Fallback statistiques d'infractions
-  const { data: infractionsStats } = useQuery({
-    queryKey: ["admin-infractions-stats"],
-    queryFn: async () => {
-      try {
-        const response = (await apiRequest({ url: "/api/infractions/stats", method: "GET" })) as any;
-        return response?.data || response || null;
-      } catch {
-        return null;
-      }
-    },
-    enabled: isAuthenticated && !authLoading,
     staleTime: 5_000,
   });
 
@@ -385,11 +348,7 @@ const AdminDashboard = () => {
       }));
   }, [activeSections, grandTotals.amount]);
 
-  const contrevenantsCount = useMemo(() => {
-    const directCount = Array.isArray(contrevenants) ? contrevenants.length : 0;
-    const statsCount = Number(infractionsStats?.total_contrevenants || 0);
-    return directCount > 0 ? directCount : statsCount;
-  }, [contrevenants, infractionsStats]);
+  const prelevementsCount = Number(adminOverview?.counts?.prelevements ?? 0);
 
   const handleExportExcel = () => {
     if (!canExportCsv) {
@@ -505,7 +464,7 @@ const AdminDashboard = () => {
     <div class="kpi"><div class="lbl">Touristes</div><div class="val" style="color:#15803d;">${adminOverview?.counts?.touristes ?? 0}</div></div>
     <div class="kpi"><div class="lbl">Amodiataires</div><div class="val" style="color:#15803d;">${adminOverview?.counts?.amodiataires ?? 0}</div></div>
     <div class="kpi"><div class="lbl">Guides</div><div class="val" style="color:#15803d;">${adminOverview?.counts?.guides ?? 0}</div></div>
-    <div class="kpi"><div class="lbl">Contrevenants</div><div class="val" style="color:#b45309;">${contrevenantsCount}</div></div>
+    <div class="kpi"><div class="lbl">Prélèvements</div><div class="val" style="color:#b45309;">${prelevementsCount.toLocaleString("fr-FR")}</div></div>
     <div class="kpi"><div class="lbl">Alertes</div><div class="val" style="color:#b91c1c;">${adminOverview?.counts?.alerts ?? 0}</div></div>
   </div>
   <table>
@@ -586,7 +545,7 @@ const AdminDashboard = () => {
     <div ref={rootRef} className="flex flex-col w-full p-3 sm:p-5 space-y-4 sm:space-y-5">
       {campaignBannerNode}
 
-      {/* Bandeau KPI unifié : Agents | Bloc fusionné (Coutumiers, Résidents, Touristes, Amodiataires, Guides) | Contrevenants | Alertes */}
+      {/* Bandeau KPI unifié : Agents | Bloc fusionné (Coutumiers, Résidents, Touristes, Amodiataires, Guides) | Prélèvements | Alertes */}
       <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs overflow-hidden">
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_2.6fr_1fr_1fr] divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80">
           <div className="flex flex-col items-center justify-center py-4 sm:py-5 px-3 text-center">
@@ -624,10 +583,10 @@ const AdminDashboard = () => {
 
           <div className="flex flex-col items-center justify-center py-4 sm:py-5 px-3 text-center">
             <span className="text-xs sm:text-sm font-semibold text-slate-700">
-              Contrevenants :
+              Prélèvements :
             </span>
             <span className="mt-1.5 text-2xl sm:text-3xl font-extrabold text-amber-700 tabular-nums">
-              {loadingContrevenants ? "..." : contrevenantsCount}
+              {loadingOverview ? "..." : prelevementsCount.toLocaleString("fr-FR")}
             </span>
           </div>
 
@@ -723,10 +682,10 @@ const AdminDashboard = () => {
           </div>
         </div>
 
-        {/* Colonne droite : Recettes totales */}
+        {/* Colonne droite : Recettes totales Permis */}
         <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs p-5 space-y-4">
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">Recettes totales</h2>
+            <h2 className="text-base sm:text-lg font-bold text-slate-900">Recettes totales Permis</h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
               {selectedRegion
                 ? `Périmètre : ${selectedRegion}`

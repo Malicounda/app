@@ -576,12 +576,28 @@ router.get('/admin/overview', isAuthenticated, async (req, res) => {
         return Number(fallback[0]?.count || 0);
       });
 
+    const prelevementsCountQuery = db
+      .execute(sql`
+        SELECT COALESCE(SUM(quantity), 0)::int AS total
+        FROM (
+          SELECT quantity FROM declaration_especes WHERE status IS NULL OR status = 'pending'
+          UNION ALL
+          SELECT quantity FROM hunting_activities
+        ) x
+      `)
+      .then((r: any) => {
+        const rows = Array.isArray(r) ? r : (r?.rows || []);
+        return Number(rows[0]?.total || 0);
+      })
+      .catch(() => 0);
+
     // Comptes globaux
     const [
       agentsCountRes,
       guidesCountRes,
       huntersCountRes,
       amodiatairesCount,
+      prelevementsCount,
       alertsCount,
       permitsByCategory,
       huntersByCategory,
@@ -591,6 +607,7 @@ router.get('/admin/overview', isAuthenticated, async (req, res) => {
       db.select({ count: count() }).from(users).where(eq(users.role, 'hunting-guide')),
       db.select({ count: count() }).from(hunters),
       amodiatairesCountQuery,
+      prelevementsCountQuery,
       db.select({ count: count() }).from(alerts),
       // Permis par catégorie avec cumul montant
       db
@@ -653,6 +670,7 @@ router.get('/admin/overview', isAuthenticated, async (req, res) => {
         residents: residentsCount,
         touristes: touristesCount,
         amodiataires: amodiatairesCount,
+        prelevements: prelevementsCount,
         alerts: alertsCount[0]?.count || 0,
       },
       permitsByCategory: (permitsByCategory || []).map((p: any) => ({

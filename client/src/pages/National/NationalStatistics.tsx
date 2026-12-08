@@ -749,18 +749,17 @@ export default function NationalStatistics({
       suspended = Math.max(0, Number.isFinite(derived) ? derived : 0);
     }
 
-    console.log('Données permis pour le graphique:', { active, expired, suspended, aggregates });
-
-    const data = [
-      { name: 'Permis actifs', value: active },
-      { name: 'Permis expirés', value: expired },
-      { name: 'Permis suspendus', value: suspended || 0 },
+    return [
+      { name: 'Permis actifs', value: active, color: '#3b82f6' },
+      { name: 'Permis expirés', value: expired, color: '#9ca3af' },
+      { name: 'Permis suspendus', value: suspended || 0, color: '#f59e0b' },
     ];
-    if ((suspended || 0) > 0) console.log('Permis suspendus ajoutés au graphique:', suspended);
-
-    console.log('Données finales du graphique permis:', data);
-    return data;
   }, [aggregates]);
+
+  const visiblePermisData = useMemo(
+    () => permisData.filter((entry) => entry.value > 0),
+    [permisData]
+  );
 
   const topRegions = useMemo(() => {
     const rows = (byRegion || []).map(r => ({
@@ -771,7 +770,7 @@ export default function NationalStatistics({
     }));
     return rows
       .sort((a, b) => (b.piecesAbattues - a.piecesAbattues) || (b.revenue - a.revenue))
-      .slice(0, 5);
+      .slice(0, 3);
   }, [byRegion]);
 
   // Données pour les graphiques
@@ -3875,61 +3874,34 @@ export default function NationalStatistics({
             )}
 
             <TabsContent value="overview" className="space-y-4">
-              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
-                <Card className="text-center">
-                  <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                    <CardTitle className="text-sm font-medium">Permis actifs</CardTitle>
-                    <FileText className="h-4 w-4 text-muted-foreground" />
-                  </CardHeader>
-                  <CardContent className="text-center">
-                    <div className="text-4xl font-bold">{aggregates?.activePermitCount ?? 0}</div>
-                    <p className="text-xs text-muted-foreground">Total permis: {aggregates?.permitCount ?? 0}</p>
+              <div className="grid gap-4 grid-cols-1 md:grid-cols-2">
+                <Card>
+                  <CardContent className="p-5 flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-600">Taxes</p>
+                      <div className="mt-1 text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
+                        {(aggregates?.taxCount ?? 0).toLocaleString('fr-FR')}
+                      </div>
+                      <p className="mt-1 text-xs text-muted-foreground">Nombre d&apos;enregistrements</p>
+                    </div>
+                    <div className="h-10 w-10 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-center shrink-0">
+                      <TrendingUp className="h-5 w-5 text-slate-600" />
+                    </div>
                   </CardContent>
                 </Card>
 
-                <Card className="text-center">
-                  <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                    <CardTitle className="text-sm font-medium">Taxes</CardTitle>
-                    <TrendingUp className="h-4 w-4 text-muted-foreground" />
-                  </CardHeader>
-                  <CardContent className="text-center">
-                    <div className="text-4xl font-bold">{aggregates?.taxCount ?? 0}</div>
-                    <p className="text-xs text-muted-foreground">Nombre d'enregistrements</p>
-                  </CardContent>
-                </Card>
-
-                <Card className="text-center">
-                  <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                    <CardTitle className="text-sm font-medium">Infractions</CardTitle>
-                    <Target className="h-4 w-4 text-muted-foreground" />
-                  </CardHeader>
-                  <CardContent className="text-center">
-                    <div className="text-4xl font-bold">{aggregates?.infractionsCount ?? 0}</div>
-                    <p className="text-xs text-muted-foreground">Procès-verbaux enregistrés</p>
-                  </CardContent>
-                </Card>
-
-                <Card className="text-center">
-                  <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                    <CardTitle className="text-sm font-medium">Prélèvements</CardTitle>
-                    <Target className="h-4 w-4 text-muted-foreground" />
-                  </CardHeader>
-                  <CardContent className="text-center">
-                    <div className="text-4xl font-bold">{aggregates?.totalPiecesAbattues ?? 0}</div>
-                    <p className="text-xs text-muted-foreground">Déclarations (à connecter)</p>
-                  </CardContent>
-                </Card>
-
-                <Card className="text-center">
-                  <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                    <CardTitle className="text-sm font-medium">Recette</CardTitle>
-                    <Wallet className="h-4 w-4 text-muted-foreground" />
-                  </CardHeader>
-                  <CardContent className="text-center">
-                    <div className="text-4xl font-bold">{
-                      ((aggregates?.revenue ?? 0) + Number(infraStats?.montant_total ?? 0)).toLocaleString('fr-FR')
-                    } FCFA</div>
-                    <p className="text-xs text-muted-foreground">Permis + Taxes</p>
+                <Card>
+                  <CardContent className="p-5 flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-600">Recette</p>
+                      <div className="mt-1 text-3xl font-bold tracking-tight text-emerald-700 tabular-nums whitespace-nowrap">
+                        {((aggregates?.revenue ?? 0) + Number(infraStats?.montant_total ?? 0)).toLocaleString('fr-FR')} FCFA
+                      </div>
+                      <p className="mt-1 text-xs text-muted-foreground">Permis + Taxes</p>
+                    </div>
+                    <div className="h-10 w-10 rounded-lg bg-emerald-50 border border-emerald-200/80 flex items-center justify-center shrink-0">
+                      <Wallet className="h-5 w-5 text-emerald-700" />
+                    </div>
                   </CardContent>
                 </Card>
               </div>
@@ -3943,26 +3915,42 @@ export default function NationalStatistics({
                     </CardTitle>
                   </CardHeader>
                   <CardContent className="h-[300px]">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart>
-                        <Pie
-                          data={permisData}
-                          cx="50%"
-                          cy="50%"
-                          labelLine={false}
-                          outerRadius={80}
-                          fill="#8884d8"
-                          dataKey="value"
-                          label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
-                        >
-                          {permisData.map((entry, index) => (
-                            <Cell key={`cell-${index}`} fill={PERMIT_COLORS[index] || COLORS[index % COLORS.length]} />
-                          ))}
-                        </Pie>
-                        <Tooltip />
-                        <Legend />
-                      </PieChart>
-                    </ResponsiveContainer>
+                    {visiblePermisData.length === 0 ? (
+                      <div className="h-full flex items-center justify-center text-sm text-muted-foreground">
+                        Aucun permis enregistré
+                      </div>
+                    ) : (
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie
+                            data={visiblePermisData}
+                            cx="50%"
+                            cy="50%"
+                            labelLine={false}
+                            stroke={visiblePermisData.length > 1 ? '#ffffff' : 'none'}
+                            outerRadius={80}
+                            fill="#8884d8"
+                            dataKey="value"
+                            label={({ name, percent }) =>
+                              percent && percent > 0 ? `${name}: ${(percent * 100).toFixed(0)}%` : ''
+                            }
+                          >
+                            {visiblePermisData.map((entry, index) => (
+                              <Cell key={`cell-${entry.name}`} fill={entry.color || PERMIT_COLORS[index] || COLORS[index % COLORS.length]} />
+                            ))}
+                          </Pie>
+                          <Tooltip />
+                          <Legend
+                            payload={permisData.map((entry) => ({
+                              id: entry.name,
+                              value: entry.name,
+                              type: 'square' as const,
+                              color: entry.color,
+                            }))}
+                          />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    )}
                   </CardContent>
                 </Card>
 
@@ -3971,7 +3959,7 @@ export default function NationalStatistics({
                   <CardHeader>
                     <CardTitle className="text-lg font-semibold flex items-center gap-2">
                       <BarChartIcon className="h-5 w-5" />
-                      Activité par région (Top 5)
+                      Activité par région (Top 3)
                     </CardTitle>
                   </CardHeader>
                   <CardContent className="h-[300px]">
