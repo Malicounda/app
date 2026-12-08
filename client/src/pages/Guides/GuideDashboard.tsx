@@ -184,7 +184,6 @@ export default function GuideDashboard() {
     return hunterName.includes(q) || species.includes(q) || taxNum.includes(q);
   });
 
-  const totalTaxAmount = filteredDeclarations.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
   const totalTaxQty = filteredDeclarations.reduce((sum, t) => sum + (Number(t.quantity) || 0), 0);
 
   return (
@@ -218,9 +217,9 @@ export default function GuideDashboard() {
               <div className="grid grid-cols-2 gap-3 sm:gap-4">
                 {/* Associer un chasseur */}
                 <motion.button
-                  whileTap={{ scale: 0.96 }}
+                  whileTap={{ scale: 0.98 }}
                   onClick={() => setShowAssociateModal(true)}
-                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl border border-emerald-100 bg-gradient-to-br from-emerald-50 to-green-50 p-4 text-center transition-all duration-200 hover:shadow-md hover:shadow-emerald-500/10 hover:border-emerald-200 active:bg-emerald-100"
+                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white p-4 text-center transition-colors hover:border-emerald-300 hover:bg-emerald-50/40 active:bg-slate-50"
                 >
                   <div className="h-14 w-14 flex items-center justify-center shrink-0">
                     <img
@@ -229,7 +228,7 @@ export default function GuideDashboard() {
                       width={56}
                       height={56}
                       decoding="async"
-                      className="h-14 w-14 object-contain drop-shadow-sm select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
+                      className="h-14 w-14 object-contain select-none pointer-events-none"
                     />
                   </div>
                   <div>
@@ -240,9 +239,9 @@ export default function GuideDashboard() {
 
                 {/* Prélèvement */}
                 <motion.button
-                  whileTap={{ scale: 0.96 }}
+                  whileTap={{ scale: 0.98 }}
                   onClick={() => setLocation('/hunting-reports')}
-                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl border border-amber-100 bg-gradient-to-br from-amber-50 to-orange-50 p-4 text-center transition-all duration-200 hover:shadow-md hover:shadow-amber-500/10 hover:border-amber-200 active:bg-amber-100"
+                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white p-4 text-center transition-colors hover:border-amber-300 hover:bg-amber-50/40 active:bg-slate-50"
                 >
                   <div className="h-14 w-14 sm:h-16 sm:w-16 flex items-center justify-center shrink-0">
                     <img
@@ -251,7 +250,7 @@ export default function GuideDashboard() {
                       width={64}
                       height={64}
                       decoding="async"
-                      className="h-14 w-14 sm:h-16 sm:w-16 object-contain drop-shadow-sm select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
+                      className="h-14 w-14 sm:h-16 sm:w-16 object-contain select-none pointer-events-none"
                     />
                   </div>
                   <div>
@@ -261,9 +260,9 @@ export default function GuideDashboard() {
 
                 {/* Mes chasseurs */}
                 <motion.button
-                  whileTap={{ scale: 0.96 }}
+                  whileTap={{ scale: 0.98 }}
                   onClick={() => setLocation('/guides/associate-hunters')}
-                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl border border-blue-100 bg-gradient-to-br from-blue-50 to-indigo-50 p-4 text-center transition-all duration-200 hover:shadow-md hover:shadow-blue-500/10 hover:border-blue-200 active:bg-blue-100"
+                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white p-4 text-center transition-colors hover:border-blue-300 hover:bg-blue-50/40 active:bg-slate-50"
                 >
                   <div className="h-14 w-14 flex items-center justify-center shrink-0">
                     <img
@@ -272,7 +271,7 @@ export default function GuideDashboard() {
                       width={56}
                       height={56}
                       decoding="async"
-                      className="h-14 w-14 object-contain drop-shadow-sm select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
+                      className="h-14 w-14 object-contain select-none pointer-events-none"
                     />
                   </div>
                   <div>
@@ -283,9 +282,9 @@ export default function GuideDashboard() {
 
                 {/* Déclarations & taxes */}
                 <motion.button
-                  whileTap={{ scale: 0.96 }}
+                  whileTap={{ scale: 0.98 }}
                   onClick={() => { setActiveTab('declarations'); setLocation('/guide/declarations'); }}
-                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl border border-violet-100 bg-gradient-to-br from-violet-50 to-purple-50 p-4 text-center transition-all duration-200 hover:shadow-md hover:shadow-violet-500/10 hover:border-violet-200 active:bg-violet-100"
+                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white p-4 text-center transition-colors hover:border-emerald-300 hover:bg-emerald-50/40 active:bg-slate-50"
                 >
                   <div className="h-14 flex items-center justify-center shrink-0 px-1">
                     <img
@@ -294,7 +293,7 @@ export default function GuideDashboard() {
                       width={116}
                       height={52}
                       decoding="async"
-                      className="h-[52px] w-auto max-w-[120px] object-contain rounded-lg shadow-sm ring-1 ring-black/5 select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
+                      className="h-[52px] w-auto max-w-[120px] object-contain rounded-lg select-none pointer-events-none"
                     />
                   </div>
                   <div>
@@ -412,21 +411,15 @@ export default function GuideDashboard() {
                 </Button>
               </div>
 
-              {/* Cartes de synthèse dynamiques */}
-              <div className="grid grid-cols-3 gap-2">
-                <div className="rounded-xl bg-emerald-50/80 border border-emerald-100 px-2.5 py-2 text-center">
-                  <div className="text-[10px] font-medium text-emerald-700 uppercase">Taxes</div>
-                  <div className="text-sm sm:text-base font-bold text-emerald-900">{filteredDeclarations.length}</div>
+              {/* Cartes de synthèse sobres et naturelles (Taxes & Quotas ; montant affiché individuellement par abattage) */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2.5 text-center">
+                  <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Taxes</div>
+                  <div className="text-base sm:text-lg font-bold text-slate-900 mt-0.5">{filteredDeclarations.length}</div>
                 </div>
-                <div className="rounded-xl bg-blue-50/80 border border-blue-100 px-2.5 py-2 text-center">
-                  <div className="text-[10px] font-medium text-blue-700 uppercase">Quotas</div>
-                  <div className="text-sm sm:text-base font-bold text-blue-900">{totalTaxQty}</div>
-                </div>
-                <div className="rounded-xl bg-violet-50/80 border border-violet-100 px-2.5 py-2 text-center">
-                  <div className="text-[10px] font-medium text-violet-700 uppercase">Total</div>
-                  <div className="text-xs sm:text-sm font-bold text-violet-900 truncate">
-                    {totalTaxAmount.toLocaleString()} F
-                  </div>
+                <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2.5 text-center">
+                  <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">Quotas</div>
+                  <div className="text-base sm:text-lg font-bold text-slate-900 mt-0.5">{totalTaxQty}</div>
                 </div>
               </div>
 

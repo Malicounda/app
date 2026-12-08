@@ -5,11 +5,12 @@ import { db, pg } from '../db.js';
 
 const router = Router();
 
-// GET /api/permit-categories?activeOnly=true&season=2025-2026
+// GET /api/permit-categories?activeOnly=true&season=2025-2026&fallbackLatest=true
 router.get('/', isAuthenticated, async (req, res) => {
   try {
     const activeOnly = String(req.query.activeOnly || 'false').toLowerCase() === 'true';
-    const season = typeof req.query.season === 'string' ? req.query.season : undefined;
+    const season = typeof req.query.season === 'string' && req.query.season.trim() ? req.query.season.trim() : undefined;
+    const fallbackLatest = String(req.query.fallbackLatest || 'false').toLowerCase() === 'true';
 
     const categories = (await db.execute(sql`
       SELECT 
@@ -23,15 +24,40 @@ router.get('/', isAuthenticated, async (req, res) => {
         pc.max_renewals,
         pc.is_active,
         pc.display_order,
-        (
-          SELECT pcp.tarif_xof::text
-          FROM permit_category_prices pcp
-          WHERE pcp.category_id = pc.id
-            ${season ? sql`AND pcp.season_year = ${season}` : sql``}
-            AND pcp.is_active = true
-          ORDER BY pcp.updated_at DESC
-          LIMIT 1
-        ) AS price
+        ${
+          fallbackLatest
+            ? sql`COALESCE(
+                (
+                  SELECT pcp.tarif_xof::text
+                  FROM permit_category_prices pcp
+                  WHERE pcp.category_id = pc.id
+                    ${season ? sql`AND pcp.season_year = ${season}` : sql``}
+                    AND pcp.is_active = true
+                    AND pcp.tarif_xof > 0
+                  ORDER BY pcp.updated_at DESC
+                  LIMIT 1
+                ),
+                (
+                  SELECT pcp2.tarif_xof::text
+                  FROM permit_category_prices pcp2
+                  WHERE pcp2.category_id = pc.id
+                    AND pcp2.is_active = true
+                    AND pcp2.tarif_xof > 0
+                  ORDER BY pcp2.season_year DESC, pcp2.updated_at DESC
+                  LIMIT 1
+                )
+              )`
+            : sql`(
+                SELECT pcp.tarif_xof::text
+                FROM permit_category_prices pcp
+                WHERE pcp.category_id = pc.id
+                  ${season ? sql`AND pcp.season_year = ${season}` : sql``}
+                  AND pcp.is_active = true
+                  ${!season ? sql`AND pcp.tarif_xof > 0` : sql``}
+                ORDER BY pcp.updated_at DESC
+                LIMIT 1
+              )`
+        } AS price
       FROM permit_categories pc
       ${activeOnly ? sql`WHERE pc.is_active = true` : sql``}
       ORDER BY pc.groupe, pc.genre, COALESCE(pc.display_order, 9999), pc.label_fr
@@ -205,14 +231,19 @@ router.post('/prices', isAuthenticated, async (req, res) => {
   try {
     const role = (req as any)?.user?.role;
     if (role !== 'admin') return res.status(403).json({ message: 'Accès refusé' });
-    const { categoryId, seasonYear, tarifXof, isActive } = req.body || {};
+    const { categoryId, seasonYear, tarifXof, priceXof, isActive } = req.body || {};
     if (!categoryId || !seasonYear) {
       return res.status(400).json({ message: 'Champs requis: categoryId, seasonYear' });
+    }
+    const rawTarif = tarifXof !== undefined ? tarifXof : priceXof;
+    const numericTarif = Number(rawTarif ?? 0);
+    if (!Number.isFinite(numericTarif) || numericTarif < 0) {
+      return res.status(400).json({ message: 'Tarif XOF invalide' });
     }
 
     await db.execute(sql`
       INSERT INTO permit_category_prices (category_id, season_year, tarif_xof, is_active)
-      VALUES (${Number(categoryId)}, ${String(seasonYear)}, ${Number(tarifXof ?? 0)}, ${Boolean(isActive ?? true)})
+      VALUES (${Number(categoryId)}, ${String(seasonYear).trim()}, ${numericTarif}, ${Boolean(isActive ?? true)})
       ON CONFLICT (category_id, season_year)
       DO UPDATE SET tarif_xof = EXCLUDED.tarif_xof, is_active = EXCLUDED.is_active, updated_at = NOW()
     `);

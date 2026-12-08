@@ -14,6 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/api";
+import { queryClient } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { AlertTriangle, CalendarIcon, CheckCircle2, Edit, FileText, Info, Loader2, MapPin, Plus, Trash2, Upload, Search, Filter } from "lucide-react";
@@ -930,6 +931,8 @@ export default function Settings() {
       if (!opts?.silent) {
         toast({ title: 'Succès', description: 'Taxe d\'abattage enregistrée' });
       }
+      queryClient.invalidateQueries({ queryKey: ["/api/settings/hunting-taxes"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/settings/species/huntable"] });
       await loadHuntingTaxes();
       return true;
     } catch (e: any) {
@@ -2311,14 +2314,15 @@ export default function Settings() {
   // ... rest of the code remains the same ...
 
 
-  // Sauvegarde d'une catégorie (incluant le prix) sans reload
+  // Sauvegarde d'une catégorie (incluant le prix uniquement quand modifié explicitement) sans reload
   const saveCategoryRow = async (rowId: number, updatedFields?: Partial<PermitCategoryRow>) => {
     const row = categories.find(c => c.id === rowId);
     if (!row) return;
     setSavingRowId(rowId);
     try {
       const active = updatedFields?.isActive !== undefined ? updatedFields.isActive : row.isActive;
-      const price = updatedFields?.priceXof !== undefined ? updatedFields.priceXof : (row.priceXof ?? null);
+      const shouldSavePrice = Boolean(updatedFields && 'priceXof' in updatedFields);
+      const price = shouldSavePrice ? updatedFields!.priceXof : (row.priceXof ?? null);
 
       const upResp = await apiRequest<any>('PUT', `/permit-categories/${row.id}`, {
         labelFr: row.labelFr,
@@ -2329,18 +2333,21 @@ export default function Settings() {
         isActive: active,
       });
       if (!upResp.ok) throw new Error(upResp.error || 'Erreur mise à jour');
-      const s = seasonYear || computeSeason();
 
-      // Toujours enregistrer le prix (0 si null/vide) pour permettre l'effacement ou le reset
-      await apiRequest<any>('POST', '/permit-categories/prices', {
-        categoryId: row.id,
-        seasonYear: s,
-        tarifXof: price ?? 0,
-        priceXof: price ?? 0,
-        isActive: true,
-      });
+      if (shouldSavePrice) {
+        const s = seasonYear || computeSeason();
+        const priceResp = await apiRequest<any>('POST', '/permit-categories/prices', {
+          categoryId: row.id,
+          seasonYear: s,
+          tarifXof: price ?? 0,
+          priceXof: price ?? 0,
+          isActive: true,
+        });
+        if (!priceResp.ok) throw new Error(priceResp.error || 'Erreur enregistrement du tarif');
+      }
 
-      toast({ title: 'Enregistré', description: 'Catégorie mise à jour' });
+      queryClient.invalidateQueries({ queryKey: ["/api/permit-categories"] });
+      toast({ title: 'Enregistré', description: shouldSavePrice ? 'Tarif mis à jour' : 'Catégorie mise à jour' });
     } catch (e: any) {
       console.error('[SETTINGS] auto-save price error:', e);
       toast({ title: 'Erreur', description: e?.message || 'Mise à jour impossible', variant: 'destructive' });
@@ -2349,10 +2356,58 @@ export default function Settings() {
     }
   };
 
-  // Fonction de sauvegarde des paramètres
+  // Fonction de sauvegarde des paramètres (synchronise l'onglet actif + campagne + caches globaux)
   const saveSettings = async () => {
     setLoading(true);
     try {
+      // Si l'admin clique "Sauvegarder les Paramètres" sur Tarifs des Permis, persister les prix saisis
+      if (activeTab === 'permit-prices') {
+        const s = seasonYear || computeSeason();
+        let savedCount = 0;
+        for (const row of categories) {
+          if (row.id in priceEdits) {
+            const parsed = parseXof(priceEdits[row.id] ?? '');
+            const prevPrice = row.priceXof === null || row.priceXof === undefined ? null : Number(row.priceXof);
+            if (parsed !== null && parsed !== prevPrice) {
+              const pResp = await apiRequest<any>('POST', '/permit-categories/prices', {
+                categoryId: row.id,
+                seasonYear: s,
+                tarifXof: parsed,
+                priceXof: parsed,
+                isActive: true,
+              });
+              if (!pResp.ok) throw new Error(pResp.error || `Erreur tarif ${row.labelFr}`);
+              savedCount++;
+            }
+          }
+        }
+        await loadCategories(false);
+        queryClient.invalidateQueries({ queryKey: ["/api/permit-categories"] });
+        setCampaignInfoModal({
+          open: true,
+          title: 'Sauvegarde réussie',
+          description: savedCount > 0
+            ? `${savedCount} tarif(s) de permis enregistré(s) pour la saison ${s}.`
+            : `Les tarifs de permis sont à jour pour la saison ${s}.`,
+          variant: 'success',
+        });
+        return;
+      }
+
+      // Si l'admin clique "Sauvegarder les Paramètres" sur Taxes d'abattage, persister toutes les taxes éditées
+      if (activeTab === 'hunting-taxes') {
+        await commitAllTaxEdits();
+        queryClient.invalidateQueries({ queryKey: ["/api/settings/hunting-taxes"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/settings/species/huntable"] });
+        setCampaignInfoModal({
+          open: true,
+          title: 'Sauvegarde réussie',
+          description: "Les taxes d'abattage ont été enregistrées.",
+          variant: 'success',
+        });
+        return;
+      }
+
       // Validation client: campagne end >= start
       const start = huntingSeason.startDate;
       const end = huntingSeason.endDate;
@@ -2383,8 +2438,6 @@ export default function Settings() {
         year: `${startYear}-${endYear}`
       };
 
-
-
       const categoryPeriodsPayload = categoryPeriods
         .filter(p => p.categoryKey && p.categoryKey.trim() !== '')
         .map(p => ({
@@ -2408,6 +2461,9 @@ export default function Settings() {
 
       const resp = await apiRequest<any>('POST', '/api/settings/campaign', { ...campaignWithYear, categoryPeriods: categoryPeriodsPayload });
       if (!resp.ok) throw new Error(resp.error || 'Erreur lors de la sauvegarde des paramètres');
+
+      queryClient.invalidateQueries({ queryKey: ["/api/settings/campaign"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/permit-categories"] });
 
       setCampaignInfoModal({
         open: true,
@@ -3765,12 +3821,18 @@ export default function Settings() {
                               setPriceEdits(prev => ({ ...prev, [row.id]: raw }));
                               setCategories(cs => cs.map(c => c.id === row.id ? { ...c, priceXof: n } : c));
                             }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && editPrices) {
+                                e.preventDefault();
+                                (e.currentTarget as HTMLInputElement).blur();
+                              }
+                            }}
                             onBlur={(e) => {
                               const n = parseXof(e.target.value);
                               setCategories(cs => cs.map(c => c.id === row.id ? { ...c, priceXof: n } : c));
                               setPriceEdits(prev => ({ ...prev, [row.id]: n === null ? '' : formatXof(n) }));
-                              // auto-save
-                              if (editPrices) { void saveCategoryRow(row.id); }
+                              // auto-save avec la valeur exacte saisie (corrige le stale state React)
+                              if (editPrices) { void saveCategoryRow(row.id, { priceXof: n }); }
                             }}
                             placeholder="Prix (XOF)"
                             disabled={!editPrices}
@@ -3912,6 +3974,7 @@ export default function Settings() {
                               : { genre: "autre", groupe: "autre", isActive: true, priceXof: undefined }
                             );
                             setNewCatOpen(false);
+                            queryClient.invalidateQueries({ queryKey: ["/api/permit-categories"] });
                             await loadCategories(false);
                           } catch (e: any) {
                             console.error('[SETTINGS] create category error:', e);

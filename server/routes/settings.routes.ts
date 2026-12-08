@@ -644,6 +644,27 @@ router.post('/campaign', isAuthenticated, async (req, res) => {
       return res.status(500).json({ message: "Erreur lors de l'enregistrement de la campagne." });
     }
 
+    // Reconduire automatiquement les derniers tarifs positifs connus vers la saison enregistrée
+    // pour les catégories qui n'ont pas encore de tarif défini sur cette saison (sans écraser les existants)
+    try {
+      await db.execute(sql`
+        INSERT INTO permit_category_prices (category_id, season_year, tarif_xof, is_active)
+        SELECT DISTINCT ON (pcp.category_id)
+          pcp.category_id,
+          ${String(campaign.year)},
+          pcp.tarif_xof,
+          true
+        FROM permit_category_prices pcp
+        WHERE pcp.is_active = true
+          AND pcp.tarif_xof > 0
+          AND pcp.season_year <> ${String(campaign.year)}
+        ORDER BY pcp.category_id, pcp.season_year DESC, pcp.updated_at DESC
+        ON CONFLICT (category_id, season_year) DO NOTHING
+      `);
+    } catch (carryErr) {
+      console.warn('[POST /api/settings/campaign] carry-forward permit prices warning:', carryErr);
+    }
+
     // Périodes spécifiques (anciennes) supprimées
 
     // Gérer les périodes spécifiques par catégorie (Option B) si fournies
