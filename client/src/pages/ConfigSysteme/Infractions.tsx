@@ -107,14 +107,20 @@ const emptyContrevenantForm = {
 };
 
 export default function Infractions() {
-  const [activeTab, setActiveTab] = useState<'stats' | 'infractions' | 'codes' | 'agents' | 'contrevenants' | 'pv'>('codes');
+  const [activeTab, setActiveTab] = useState<'stats' | 'infractions' | 'codes' | 'agents' | 'contrevenants' | 'pv'>('infractions');
   const [searchTerm, setSearchTerm] = useState('');
+
+  const handleTabChange = useCallback((nextTab: 'stats' | 'infractions' | 'codes' | 'agents' | 'contrevenants' | 'pv') => {
+    setActiveTab(nextTab);
+    setSearchTerm('');
+  }, []);
 
   const queryClient = useQueryClient();
   const toastHook = useToast();
   const toast = toastHook?.toast || (() => {});
   const { user } = useAuth();
   const [, setLocation] = useLocation();
+  const isSuperAdmin = Boolean((user as any)?.isSuperAdmin);
 
   // Role detection (normalized) to adjust stats for regional agents
   const normalizedRole = (user?.role || '')
@@ -199,6 +205,8 @@ export default function Infractions() {
   // Dialog states
   const [openCreateInfraction, setOpenCreateInfraction] = useState(false);
   const [openCreateCode, setOpenCreateCode] = useState(false);
+  const [openManageCode, setOpenManageCode] = useState(false);
+  const [editingCodeId, setEditingCodeId] = useState<number | null>(null);
   const [openCreateAgent, setOpenCreateAgent] = useState(false);
   const [openCreateContrevenant, setOpenCreateContrevenant] = useState(false);
   const [openCheckContrevenant, setOpenCheckContrevenant] = useState(false);
@@ -1763,19 +1771,33 @@ export default function Infractions() {
     }
   };
 
-  // Create mutations
+  // Create / Update code mutation
   const createCodeMutation = useMutation({
     mutationFn: async () => {
-      const payload = { ...formCode } as any;
-      const resp = await apiRequest<any>('POST', '/api/infractions/codes', payload);
-      if (!resp.ok) throw new Error(resp.error || 'Création impossible');
-      return resp.data;
+      const code = formCode.code.trim();
+      const nature = formCode.nature.trim();
+      const article_code = formCode.article_code.trim();
+      if (!code) throw new Error('Le code est obligatoire');
+      const payload = { code, nature, article_code };
+      const isEdit = editingCodeId !== null;
+      const resp = await apiRequest<any>(
+        isEdit ? 'PUT' : 'POST',
+        isEdit ? `/api/infractions/codes/${editingCodeId}` : '/api/infractions/codes',
+        payload
+      );
+      if (!resp.ok) throw new Error(resp.error || (isEdit ? 'Modification impossible' : 'Création impossible'));
+      return { data: resp.data, isEdit };
     },
-    onSuccess: async () => {
+    onSuccess: async (res) => {
       await queryClient.invalidateQueries({ queryKey: ['codes-infractions'] });
       setOpenCreateCode(false);
+      setOpenManageCode(false);
+      setEditingCodeId(null);
       setFormCode({ code: '', nature: '', article_code: '' });
-      toast({ title: 'Succès', description: 'Code créé' });
+      toast({
+        title: 'Succès',
+        description: res.isEdit ? "Code d'infraction mis à jour" : "Code d'infraction créé",
+      });
     },
     onError: (e: any) => {
       const status = e?.status ?? e?.response?.status;
@@ -3543,127 +3565,219 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
   }, [openCreateInfraction]);
 
   return (
-    <div className="container mx-auto px-4 py-8 space-y-6">
-        {/* Header */}
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Infractions</h1>
-            <p className="mt-1 text-sm text-gray-600">Système de gestion des infractions et procès-verbaux</p>
-            {/* Indicateur de filtrage */}
+    <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5">
+      {/* En-tête épuré + action principale directe */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+              Infractions &amp; Procès-Verbaux
+            </h1>
             {user && (user.type === 'secteur' || user.type === 'regional') && (
-              <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 bg-blue-100 text-blue-800 rounded-full text-xs font-medium">
-                <Shield className="w-3 h-3" />
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-slate-100 text-slate-700 border border-slate-200 rounded-full text-xs font-medium">
+                <Shield className="w-3.5 h-3.5 text-emerald-700" />
                 {user.type === 'secteur'
-                  ? `Filtré par département: ${user.departement || 'Non défini'}`
-                  : `Filtré par région: ${user.region || 'Non définie'}`
-                }
-              </div>
+                  ? `Département : ${user.departement || 'Non défini'}`
+                  : `Région : ${user.region || 'Non définie'}`}
+              </span>
             )}
           </div>
+          <p className="mt-0.5 text-xs sm:text-sm text-slate-500">
+            Suivi des infractions constatées, registre des contrevenants, génération des PV et référentiel des codes.
+          </p>
         </div>
 
-        {/* Tabs */}
-        <div className="bg-white/80 backdrop-blur rounded-xl shadow border border-gray-200">
-          <div className="border-b border-gray-200">
-            <nav className="flex overflow-x-auto p-2 gap-2 bg-slate-50/70 rounded-t-xl">
-              {[
-                { id: 'agents', label: 'Agents', icon: Shield },
-                { id: 'contrevenants', label: 'Contrevenants', icon: Users },
-                { id: 'infractions', label: 'Infractions', icon: AlertTriangle },
-                { id: 'pv', label: 'Procès-Verbaux', icon: FileText },
-                { id: 'codes', label: 'Codes', icon: FileText },
-                { id: 'stats', label: 'Statistiques', icon: BarChart3 } as const
-              ].map((tab) => {
-                const isActive = activeTab === tab.id;
-                const isInfractionTab = tab.id === 'infractions';
-                const iconColor = isActive
-                  ? isInfractionTab
-                    ? 'text-orange-500'
-                    : 'text-red-600'
-                  : 'text-gray-400';
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setOpenCreateInfraction(true)}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl shadow-xs transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            Nouvelle infraction
+          </button>
+        </div>
+      </div>
 
-                return (
+      {/* Synthèse rapide cliquable (style bancaire plat, naturel, sans surcharge) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={() => handleTabChange('infractions')}
+          className={`text-left rounded-xl border p-3.5 sm:p-4 bg-white transition-colors ${
+            activeTab === 'infractions' ? 'border-slate-900 ring-1 ring-slate-900/10' : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-500">Infractions</span>
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+          </div>
+          <p className="mt-1.5 text-2xl font-bold text-slate-900 tabular-nums">
+            {filteredStats?.total_infractions || 0}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500 truncate">Dossiers enregistrés</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleTabChange('pv')}
+          className={`text-left rounded-xl border p-3.5 sm:p-4 bg-white transition-colors ${
+            activeTab === 'pv' ? 'border-slate-900 ring-1 ring-slate-900/10' : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-500">Procès-Verbaux</span>
+            <FileText className="w-4 h-4 text-emerald-700 shrink-0" />
+          </div>
+          <p className="mt-1.5 text-2xl font-bold text-slate-900 tabular-nums">
+            {filteredStats?.total_pv || 0}
+          </p>
+          <p className="mt-0.5 text-[11px] truncate">
+            {pendingPvCount > 0 ? (
+              <span className="font-semibold text-amber-700">{pendingPvCount} à générer</span>
+            ) : (
+              <span className="text-slate-500">Tous générés</span>
+            )}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleTabChange('contrevenants')}
+          className={`text-left rounded-xl border p-3.5 sm:p-4 bg-white transition-colors ${
+            activeTab === 'contrevenants' ? 'border-slate-900 ring-1 ring-slate-900/10' : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-500">Contrevenants</span>
+            <Users className="w-4 h-4 text-slate-600 shrink-0" />
+          </div>
+          <p className="mt-1.5 text-2xl font-bold text-slate-900 tabular-nums">
+            {filteredStats?.total_contrevenants || 0}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500 truncate">Personnes identifiées</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleTabChange('stats')}
+          className={`text-left rounded-xl border p-3.5 sm:p-4 bg-white transition-colors ${
+            activeTab === 'stats' ? 'border-slate-900 ring-1 ring-slate-900/10' : 'border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-500">Montant recouvré</span>
+            <BarChart3 className="w-4 h-4 text-emerald-700 shrink-0" />
+          </div>
+          <p className="mt-1.5 text-xl sm:text-2xl font-bold text-slate-900 tabular-nums truncate">
+            {Math.round(Number(filteredStats?.montant_total || 0)).toLocaleString('fr-FR')}{' '}
+            <span className="text-xs font-semibold text-slate-500">FCFA</span>
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500 truncate">Voir les statistiques</p>
+        </button>
+      </div>
+
+      {/* Conteneur principal unique à onglets (ordre métier naturel, sans cartes imbriquées) */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="border-b border-slate-200 bg-slate-50/70">
+          <nav className="flex overflow-x-auto px-2 sm:px-3 pt-2 gap-1 subtle-scrollbar" aria-label="Navigation Infractions">
+            {[
+              { id: 'infractions' as const, label: 'Infractions', icon: AlertTriangle, count: filteredInfractions.length },
+              { id: 'pv' as const, label: 'Procès-Verbaux', icon: FileText, count: filteredStats?.total_pv || 0, pending: pendingPvCount },
+              { id: 'contrevenants' as const, label: 'Contrevenants', icon: Users, count: augmentedContrevenants.length },
+              { id: 'agents' as const, label: 'Agents', icon: Shield, count: filteredAgentsByRole.length },
+              { id: 'codes' as const, label: 'Codes', icon: FileText, count: Array.isArray(codes) ? codes.length : 0 },
+              { id: 'stats' as const, label: 'Statistiques', icon: BarChart3 },
+            ].map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id as any)}
-                  className={`flex flex-shrink-0 items-center gap-2 px-4 py-2 rounded-lg font-medium text-sm transition-all ${
-                    activeTab === tab.id
-                      ? 'bg-white shadow-sm text-gray-900'
-                      : 'text-gray-600 hover:text-gray-900 hover:bg-white/60'
+                  type="button"
+                  onClick={() => handleTabChange(tab.id)}
+                  className={`flex flex-shrink-0 items-center gap-2 px-3.5 py-2.5 rounded-t-xl text-xs sm:text-sm font-semibold border-b-2 transition-colors ${
+                    isActive
+                      ? 'bg-white text-slate-900 border-emerald-700'
+                      : 'text-slate-600 border-transparent hover:text-slate-900 hover:bg-white/60'
                   }`}
                 >
-                  <tab.icon
-                    className={`w-5 h-5 ${iconColor}`}
-                    strokeWidth={isInfractionTab ? 2.2 : undefined}
-                  />
-                  {tab.label}
+                  <tab.icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-700' : 'text-slate-400'}`} />
+                  <span>{tab.label}</span>
+                  {typeof tab.count === 'number' && (
+                    <span
+                      className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-semibold tabular-nums ${
+                        isActive ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-200/80 text-slate-600'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                  {tab.pending && tab.pending > 0 ? (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                      {tab.pending} à générer
+                    </span>
+                  ) : null}
                 </button>
               );
-              })}
-            </nav>
-          </div>
+            })}
+          </nav>
+        </div>
 
-          <div className="p-4 sm:p-6">
-            {/* Statistiques */}
-            {activeTab === 'stats' && (
-              <div className="bg-white/80 backdrop-blur rounded-xl shadow border border-gray-200">
-              <div className="p-4 sm:p-6 space-y-8">
-                {/* Résumé des enregistrements */}
-                <div className="bg-gradient-to-br from-green-50 via-emerald-50 to-teal-50 p-6 rounded-xl border border-green-200">
-                  <h3 className="text-lg font-semibold text-green-900 mb-6 flex items-center gap-2">
-                    <BarChart3 className="w-6 h-6" />
-                    Résumé des enregistrements
-                  </h3>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                    <div className="bg-white p-6 rounded-xl shadow-md hover:shadow-lg border border-gray-100 transition-shadow -translate-y-0.5 hover:-translate-y-1">
-                      <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 bg-red-100 rounded-lg flex items-center justify-center">
-                          <AlertTriangle className="w-8 h-8 text-red-600" />
-                        </div>
-                    <div>
-                          <p className="text-sm text-gray-600 mb-1">Total Infractions</p>
-                          <p className="text-3xl font-bold text-gray-900">{filteredStats?.total_infractions || 0}</p>
-                    </div>
-                  </div>
-                </div>
-
-                    <div className="bg-white p-6 rounded-xl shadow-md hover:shadow-lg border border-gray-100 transition-shadow -translate-y-0.5 hover:-translate-y-1">
-                      <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 bg-red-100 rounded-lg flex items-center justify-center">
-                          <Users className="w-8 h-8 text-red-600" />
-                        </div>
-                    <div>
-                          <p className="text-sm text-gray-600 mb-1">Contrevenants</p>
-                          <p className="text-3xl font-bold text-gray-900">{filteredStats?.total_contrevenants || 0}</p>
-                    </div>
-                  </div>
-                </div>
-
-                    <div className="bg-white p-6 rounded-xl shadow-md hover:shadow-lg border border-gray-100 transition-shadow -translate-y-0.5 hover:-translate-y-1">
-                      <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 bg-green-100 rounded-lg flex items-center justify-center">
-                          <FileText className="w-8 h-8 text-green-600" />
-                        </div>
-                    <div>
-                          <p className="text-sm text-gray-600 mb-1">PV Générés</p>
-                          <p className="text-3xl font-bold text-gray-900">{filteredStats?.total_pv || 0}</p>
-                    </div>
-                  </div>
-                </div>
-
-                    <div className="bg-white p-6 rounded-xl shadow-md hover:shadow-lg border border-gray-100 transition-shadow -translate-y-0.5 hover:-translate-y-1">
+        <div className="p-4 sm:p-6">
+          {/* Statistiques */}
+          {activeTab === 'stats' && (
+            <div className="space-y-6">
+              {/* Résumé des enregistrements */}
+              <div className="bg-slate-50/70 p-4 sm:p-5 rounded-xl border border-slate-200">
+                <h3 className="text-base font-semibold text-slate-900 mb-4 flex items-center gap-2">
+                  <BarChart3 className="w-5 h-5 text-emerald-700" />
+                  Résumé des enregistrements
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  <div className="bg-white p-4 rounded-xl border border-slate-200">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 bg-amber-50 border border-amber-200/70 rounded-lg flex items-center justify-center shrink-0">
+                        <AlertTriangle className="w-5 h-5 text-amber-600" />
+                      </div>
                       <div>
-                        <p className="text-sm text-gray-600 mb-1">Montant Total</p>
-                        <p className="text-2xl font-bold text-gray-900">
-                          {(filteredStats?.montant_total || 0).toLocaleString('fr-FR', {
-                            minimumFractionDigits: 2,
-                            maximumFractionDigits: 2
-                          })} XOF
-                        </p>
+                        <p className="text-xs text-slate-500">Total Infractions</p>
+                        <p className="text-2xl font-bold text-slate-900 tabular-nums">{filteredStats?.total_infractions || 0}</p>
                       </div>
                     </div>
                   </div>
+
+                  <div className="bg-white p-4 rounded-xl border border-slate-200">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 bg-slate-100 border border-slate-200 rounded-lg flex items-center justify-center shrink-0">
+                        <Users className="w-5 h-5 text-slate-700" />
+                      </div>
+                      <div>
+                        <p className="text-xs text-slate-500">Contrevenants</p>
+                        <p className="text-2xl font-bold text-slate-900 tabular-nums">{filteredStats?.total_contrevenants || 0}</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-white p-4 rounded-xl border border-slate-200">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 bg-emerald-50 border border-emerald-200/70 rounded-lg flex items-center justify-center shrink-0">
+                        <FileText className="w-5 h-5 text-emerald-700" />
+                      </div>
+                      <div>
+                        <p className="text-xs text-slate-500">PV Générés</p>
+                        <p className="text-2xl font-bold text-slate-900 tabular-nums">{filteredStats?.total_pv || 0}</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-white p-4 rounded-xl border border-slate-200">
+                    <p className="text-xs text-slate-500">Montant Total</p>
+                    <p className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
+                      {Math.round(Number(filteredStats?.montant_total || 0)).toLocaleString('fr-FR')} FCFA
+                    </p>
+                  </div>
                 </div>
+              </div>
 
                 {/* Statistiques détaillées */}
                  <div className={`grid grid-cols-1 ${showGeoRepartition ? 'lg:grid-cols-2' : 'lg:grid-cols-1'} gap-8`}>
@@ -3923,355 +4037,483 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                   </div>
                 </div>
               </div>
-              </div>
             )}
 
             {/* Infractions */}
             {activeTab === 'infractions' && (
               <div className="space-y-4">
-                <div className="bg-white/80 backdrop-blur rounded-xl shadow border border-gray-200">
-                  <div className="px-4 sm:px-6 py-4 border-b border-gray-200 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex items-center gap-2">
-                      <AlertTriangle className="w-5 h-5 text-orange-500" />
-                      <h3 className="text-base sm:text-lg font-semibold text-gray-900">Infractions</h3>
-                      <span className="ml-1 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800">
-                        {filteredInfractionsBySearch.length}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-end sm:flex-1">
-                      <div className="relative w-full sm:max-w-md">
-                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-                        <input
-                          type="text"
-                          placeholder="Rechercher..."
-                          value={searchTerm}
-                          onChange={(e) => setSearchTerm(e.target.value)}
-                          className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 focus:border-red-500 bg-white"
-                        />
-                      </div>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="relative w-full sm:flex-1 sm:max-w-md">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4 pointer-events-none" />
+                    <input
+                      type="text"
+                      placeholder="Rechercher par code, nature, lieu ou article..."
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                      className="w-full pl-9 pr-9 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                    />
+                    {searchTerm && (
                       <button
-                        onClick={() => setOpenCreateInfraction(true)}
-                        className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 shadow-sm"
+                        type="button"
+                        onClick={() => setSearchTerm('')}
+                        aria-label="Effacer la recherche"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
                       >
-                        <Plus className="w-5 h-5" />
-                        Nouvelle Infraction
+                        <X className="w-3.5 h-3.5" />
                       </button>
-                    </div>
-                  </div>
-
-                  <div className="p-4 sm:p-6">
-                    {filteredInfractions.length === 0 ? (
-                      <div className="text-center py-12 text-gray-500">
-                        <AlertTriangle className="w-16 h-16 mx-auto mb-4 text-gray-300" />
-                        <p>Aucune infraction disponible</p>
-                        <p className="text-sm">
-                          {user && (user.type === 'secteur' || user.type === 'regional')
-                            ? `Aucune infraction dans votre ${user.type === 'secteur' ? 'département' : 'région'}`
-                            : 'Cliquez sur "Nouvelle Infraction" pour en ajouter une'
-                          }
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="bg-white/80 backdrop-blur rounded-xl shadow border border-gray-200 overflow-hidden">
-                        <div className="overflow-x-auto">
-                        <table className="min-w-full divide-y divide-gray-200">
-                          <thead className="bg-gradient-to-r from-slate-50 to-gray-100">
-                            <tr>
-                              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Code</th>
-                              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nature</th>
-                              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Article</th>
-                              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Date</th>
-                              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Lieu</th>
-                              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Montant</th>
-                              <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">Actions</th>
-                            </tr>
-                          </thead>
-                          <tbody className="bg-white divide-y divide-gray-200">
-                        {paginatedInfractions.length === 0 ? (
-                          <tr>
-                            <td colSpan={7} className="px-6 py-8 text-center text-sm text-gray-500">
-                              Aucune infraction sur cette page.
-                            </td>
-                          </tr>
-                        ) : (
-                          paginatedInfractions.map((infraction: any) => {
-                            const canManageInfraction = roleContext.isAdmin || roleContext.isCreatedByMe(infraction);
-
-                            return (
-                              <tr key={infraction.id} className="hover:bg-gray-50">
-                                <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">{infraction.code?.code || 'N/A'}</td>
-                                <td className="px-6 py-4 text-sm">
-                                  {infraction.item_nature || infraction.nature || infraction.code?.nature || 'é\u001d'}
-                                </td>
-                                <td className="px-6 py-4 text-sm">
-                                  {infraction.item_article || infraction.article_code || infraction.code?.article_code || 'é\u001d'}
-                                </td>
-                                <td className="px-6 py-4 whitespace-nowrap text-sm">
-                                  {new Date(infraction.date_infraction).toLocaleDateString('fr-FR')}
-                                </td>
-                                <td className="px-6 py-4 text-sm">{infraction.region && infraction.departement ? `${infraction.region} - ${infraction.departement}` : infraction.region || infraction.departement || '-'}</td>
-                                <td className="px-6 py-4 whitespace-nowrap text-sm">
-                                  {infraction.montant_chiffre ? `${infraction.montant_chiffre.toLocaleString()} XOF` : '-'}
-                                </td>
-                                <td className="px-6 py-4 whitespace-nowrap text-right text-sm">
-                                  {canManageInfraction ? (
-                                    <button
-                                      onClick={() => setPendingDeletion({ type: 'infraction', id: infraction.id, label: infraction.code?.code || `Infraction #${infraction.id}` })}
-                                      className="text-red-600 hover:text-red-900"
-                                    >
-                                      <Trash2 className="w-5 h-5" />
-                                    </button>
-                                  ) : (
-                                    <span className="text-gray-400 italic">Aucune action</span>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })
-                        )}
-                          </tbody>
-                        </table>
-                        </div>
-                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-6 py-4 border-t border-gray-200 bg-gray-50">
-                          <div className="text-sm text-gray-600">
-                            {`Affichage ${infractionStartIndex}-${infractionEndIndex} sur ${filteredInfractionsBySearch.length}`}
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              className="px-3 py-1.5 border border-gray-300 rounded-md text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
-                              onClick={() => setInfractionPage((page) => Math.max(1, page - 1))}
-                              disabled={infractionPageCursor === 1}
-                            >
-                              Précédent
-                            </button>
-                            <span className="text-sm text-gray-600">
-                              Page {infractionPageCursor} / {totalInfractionPages}
-                            </span>
-                            <button
-                              type="button"
-                              className="px-3 py-1.5 border border-gray-300 rounded-md text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
-                              onClick={() => setInfractionPage((page) => Math.min(totalInfractionPages, page + 1))}
-                              disabled={infractionPageCursor === totalInfractionPages}
-                            >
-                              Suivant
-                            </button>
-                          </div>
-                        </div>
-                      </div>
                     )}
                   </div>
-                </div>
-              </div>
-            )}
-
-            {/* Codes */}
-            {activeTab === 'codes' && (
-              <div className="bg-white/80 backdrop-blur rounded-xl shadow border border-gray-200">
-              <div className="p-4 sm:p-6 space-y-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <input
-                    type="text"
-                    placeholder="Rechercher un code..."
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    className="w-full sm:flex-1 sm:max-w-md px-4 py-2 border border-gray-300 rounded-lg"
-                  />
-                  <div className="w-full sm:w-auto sm:ml-4 flex items-center gap-2 text-sm text-gray-600">
-                    {String(user?.role || '').toLowerCase() === 'admin' ? (
-                      <button
-                        onClick={() => setLocation('/settings?tab=codes')}
-                        className="px-3 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
-                        title="Ouvrir Paramétres é  Codes Infractions"
-                      >
-                        Ouvrir la gestion des codes
-                      </button>
-                    ) : null}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-xs text-slate-500 hidden sm:inline">
+                      {filteredInfractionsBySearch.length} résultat{filteredInfractionsBySearch.length !== 1 ? 's' : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setOpenCreateInfraction(true)}
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-xl transition-colors"
+                    >
+                      <Plus className="w-4 h-4" />
+                      Nouvelle Infraction
+                    </button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {codes.filter((code: any) => {
-                    const term = (searchTerm || '').toLowerCase();
-                    const codeStr = String(code?.code || '').toLowerCase();
-                    const natureStr = String(code?.nature || '').toLowerCase();
-                    return codeStr.includes(term) || natureStr.includes(term);
-                  }).map((code: any, index: number) => {
-                    const colors = [
-                      { border: 'border-green-400', iconBg: 'bg-green-100', accent: 'text-green-700', chipBg: 'bg-green-50' },
-                      { border: 'border-yellow-400', iconBg: 'bg-yellow-100', accent: 'text-yellow-700', chipBg: 'bg-yellow-50' },
-                      { border: 'border-red-400', iconBg: 'bg-red-100', accent: 'text-red-700', chipBg: 'bg-red-50' }
-                    ];
-                    const { border, iconBg, accent, chipBg } = colors[index % colors.length];
-                    return (
-                    <div
-                      key={code.id}
-                      className={`bg-white border ${border} rounded-lg shadow-sm hover:shadow-lg transition-all p-4 flex flex-col h-full`}
-                    >
-                      <div className="flex items-center gap-3 mb-3">
-                        <div className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 bg-blue-100">
-                          <FileText className="w-5 h-5 text-blue-600" />
-                        </div>
-                        <div className="min-w-0">
-                          <h5 className="text-sm font-semibold text-gray-900 break-words leading-snug">{code.code}</h5>
-                          {code.nature ? (
-                            <p className="text-xs text-gray-500 truncate">{code.nature}</p>
-                          ) : null}
-                        </div>
+                {filteredInfractions.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 py-12 px-4 text-center">
+                    <AlertTriangle className="w-10 h-10 mx-auto mb-3 text-slate-300" />
+                    <p className="text-sm font-semibold text-slate-800">Aucune infraction enregistrée</p>
+                    <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                      {user && (user.type === 'secteur' || user.type === 'regional')
+                        ? `Aucune infraction trouvée dans votre ${user.type === 'secteur' ? 'département' : 'région'}.`
+                        : 'Cliquez sur « Nouvelle Infraction » pour enregistrer un dossier.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-slate-200 overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="min-w-full divide-y divide-slate-200">
+                        <thead className="bg-slate-50">
+                          <tr>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Code</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Nature</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Article</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Date</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Lieu</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Montant</th>
+                            <th className="px-4 py-3 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="bg-white divide-y divide-slate-100">
+                          {paginatedInfractions.length === 0 ? (
+                            <tr>
+                              <td colSpan={7} className="px-6 py-8 text-center text-sm text-slate-500">
+                                Aucune infraction ne correspond à votre recherche.
+                              </td>
+                            </tr>
+                          ) : (
+                            paginatedInfractions.map((infraction: any) => {
+                              const canManageInfraction = roleContext.isAdmin || roleContext.isCreatedByMe(infraction);
+
+                              return (
+                                <tr key={infraction.id} className="hover:bg-slate-50/70 transition-colors">
+                                  <td className="px-4 py-3.5 whitespace-nowrap text-sm font-semibold text-slate-900">
+                                    {infraction.code?.code || 'N/A'}
+                                  </td>
+                                  <td className="px-4 py-3.5 text-sm text-slate-700 max-w-xs">
+                                    {infraction.item_nature || infraction.nature || infraction.code?.nature || '—'}
+                                  </td>
+                                  <td className="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">
+                                    {infraction.item_article || infraction.article_code || infraction.code?.article_code || '—'}
+                                  </td>
+                                  <td className="px-4 py-3.5 whitespace-nowrap text-sm text-slate-600 tabular-nums">
+                                    {new Date(infraction.date_infraction).toLocaleDateString('fr-FR')}
+                                  </td>
+                                  <td className="px-4 py-3.5 text-sm text-slate-600">
+                                    {infraction.region && infraction.departement ? `${infraction.region} - ${infraction.departement}` : infraction.region || infraction.departement || '—'}
+                                  </td>
+                                  <td className="px-4 py-3.5 whitespace-nowrap text-sm font-medium text-slate-900 tabular-nums">
+                                    {infraction.montant_chiffre ? `${infraction.montant_chiffre.toLocaleString('fr-FR')} FCFA` : '—'}
+                                  </td>
+                                  <td className="px-4 py-3.5 whitespace-nowrap text-right text-sm">
+                                    {canManageInfraction ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setPendingDeletion({ type: 'infraction', id: infraction.id, label: infraction.code?.code || `Infraction #${infraction.id}` })}
+                                        className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 transition-colors"
+                                        title="Supprimer l'infraction"
+                                      >
+                                        <Trash2 className="w-4 h-4" />
+                                      </button>
+                                    ) : (
+                                      <span className="text-xs text-slate-400">—</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-4 py-3 border-t border-slate-200 bg-slate-50/70">
+                      <div className="text-xs sm:text-sm text-slate-600">
+                        {`Affichage ${infractionStartIndex}-${infractionEndIndex} sur ${filteredInfractionsBySearch.length}`}
                       </div>
-                      <div className="flex-1">
-                        <p className="text-sm text-gray-700 mb-2 line-clamp-3">{code.nature}</p>
-                        {code.article_code && (
-                          <p className={`inline-flex items-center gap-2 text-[11px] font-medium ${accent} ${chipBg} px-2 py-1 rounded-full` }>
-                            Article {code.article_code}
-                          </p>
-                        )}
-                      </div>
-                      <div className="mt-4 flex items-center justify-between">
-                        <span className="text-[11px] text-gray-400">Documents associés</span>
+                      <div className="flex items-center gap-2">
                         <button
-                          onClick={async () => {
-                            try {
-                              setSelectedCodeForDocs(code);
-                              const resp = await apiRequest<any>('GET', `/api/infractions/codes/${code.id}/documents`);
-                              const docs = Array.isArray(resp?.data) ? resp.data : [];
-                              setCodeDocuments(docs);
-                              setSelectedCodeDocument(docs[0] || null);
-                              setOpenViewCodeDocs(true);
-                            } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-                              toast({ title: 'Erreur', description: 'Impossible de charger les documents du code'  });
-                            }
-                          }}
-                          className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-blue-600 border border-blue-200 rounded-lg hover:bg-blue-50"
-                          title="Voir les documents du code"
+                          type="button"
+                          className="px-3 py-1.5 border border-slate-200 bg-white rounded-lg text-xs sm:text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                          onClick={() => setInfractionPage((page) => Math.max(1, page - 1))}
+                          disabled={infractionPageCursor === 1}
                         >
-                          <Eye className="w-4 h-4" />
-                          Voir
+                          Précédent
+                        </button>
+                        <span className="text-xs sm:text-sm text-slate-600">
+                          Page {infractionPageCursor} / {totalInfractionPages}
+                        </span>
+                        <button
+                          type="button"
+                          className="px-3 py-1.5 border border-slate-200 bg-white rounded-lg text-xs sm:text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                          onClick={() => setInfractionPage((page) => Math.min(totalInfractionPages, page + 1))}
+                          disabled={infractionPageCursor === totalInfractionPages}
+                        >
+                          Suivant
                         </button>
                       </div>
                     </div>
-                  );
-                  })}
-                </div>
-              </div>
+                  </div>
+                )}
               </div>
             )}
 
+            {/* Codes d'infractions (gestion directe sur place — zéro redirection vers le Tableau de bord) */}
+            {activeTab === 'codes' && (() => {
+              const safeCodes = Array.isArray(codes) ? codes : [];
+              const filteredCodes = safeCodes.filter((code: any) => {
+                const term = (searchTerm || '').trim().toLowerCase();
+                if (!term) return true;
+                const codeStr = String(code?.code || '').toLowerCase();
+                const natureStr = String(code?.nature || '').toLowerCase();
+                const articleStr = String(code?.article_code || '').toLowerCase();
+                return codeStr.includes(term) || natureStr.includes(term) || articleStr.includes(term);
+              });
+
+              return (
+                <div className="space-y-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="relative w-full sm:flex-1 sm:max-w-md">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4 pointer-events-none" />
+                      <input
+                        type="text"
+                        placeholder="Rechercher par code, nature ou article..."
+                        value={searchTerm}
+                        onChange={(e) => setSearchTerm(e.target.value)}
+                        className="w-full pl-9 pr-9 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                      />
+                      {searchTerm && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchTerm('')}
+                          aria-label="Effacer la recherche"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCodeId(null);
+                            setFormCode({ code: '', nature: '', article_code: '' });
+                            setOpenManageCode(true);
+                          }}
+                          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-xl transition-colors"
+                        >
+                          <Plus className="w-4 h-4" />
+                          Nouveau code
+                        </button>
+                      )}
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => setLocation('/settings?tab=codes')}
+                          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-3.5 py-2 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-xl transition-colors"
+                          title="Ouvrir la configuration avancée des codes et documents dans Paramètres"
+                        >
+                          <FileText className="w-4 h-4 text-slate-500" />
+                          Configuration avancée
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {safeCodes.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 py-12 px-4 text-center space-y-2">
+                      <FileText className="w-10 h-10 mx-auto text-slate-300" />
+                      <p className="text-sm font-semibold text-slate-800">Aucun code d&apos;infraction configuré</p>
+                      <p className="text-xs text-slate-500 max-w-md mx-auto">
+                        Les codes d&apos;infraction définissent les textes réglementaires et articles utilisés lors de la saisie d&apos;une infraction et la génération des PV.
+                      </p>
+                      {isAdmin && (
+                        <div className="pt-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingCodeId(null);
+                              setFormCode({ code: '', nature: '', article_code: '' });
+                              setOpenManageCode(true);
+                            }}
+                            className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-xl transition-colors"
+                          >
+                            <Plus className="w-4 h-4" />
+                            Ajouter un premier code
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : filteredCodes.length === 0 ? (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/60 py-10 px-4 text-center text-sm text-slate-500">
+                      Aucun code ne correspond à « {searchTerm} ».
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                      {filteredCodes.map((code: any) => (
+                        <div
+                          key={code.id}
+                          className="bg-white border border-slate-200 rounded-xl hover:border-slate-300 transition-colors p-4 flex flex-col justify-between gap-3"
+                        >
+                          <div className="space-y-2.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 bg-emerald-50 border border-emerald-200/70">
+                                  <FileText className="w-4 h-4 text-emerald-700" />
+                                </div>
+                                <div className="min-w-0">
+                                  <h5 className="text-sm font-bold text-slate-900 break-words leading-snug">
+                                    {code.code}
+                                  </h5>
+                                  {code.article_code && (
+                                    <span className="inline-block mt-0.5 text-[11px] font-medium text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md">
+                                      Article {code.article_code}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {isAdmin && (
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingCodeId(Number(code.id));
+                                      setFormCode({
+                                        code: String(code.code || ''),
+                                        nature: String(code.nature || ''),
+                                        article_code: String(code.article_code || ''),
+                                      });
+                                      setOpenManageCode(true);
+                                    }}
+                                    className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                                    title="Modifier ce code"
+                                  >
+                                    <Edit className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPendingDeletion({
+                                        type: 'code',
+                                        id: code.id,
+                                        label: String(code.code || `Code #${code.id}`),
+                                      })
+                                    }
+                                    className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 transition-colors"
+                                    title="Supprimer ce code"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+
+                            {code.nature ? (
+                              <p className="text-xs sm:text-sm text-slate-600 line-clamp-3 leading-relaxed">
+                                {code.nature}
+                              </p>
+                            ) : (
+                              <p className="text-xs text-slate-400 italic">Aucune description renseignée</p>
+                            )}
+                          </div>
+
+                          <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-slate-500">Textes &amp; pièces jointes</span>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  setSelectedCodeForDocs(code);
+                                  const resp = await apiRequest<any>('GET', `/api/infractions/codes/${code.id}/documents`);
+                                  const docs = Array.isArray(resp?.data) ? resp.data : [];
+                                  setCodeDocuments(docs);
+                                  setSelectedCodeDocument(docs[0] || null);
+                                  setOpenViewCodeDocs(true);
+                                } catch (e) {
+                                  if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
+                                  toast({ title: 'Erreur', description: 'Impossible de charger les documents du code' });
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors"
+                              title="Voir les documents du code"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              Documents
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Agents */}
             {activeTab === 'agents' && (
-              <div className="bg-white/80 backdrop-blur rounded-xl shadow border border-gray-200">
-              <div className="p-4 sm:p-6 space-y-4">
+              <div className="space-y-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="relative w-full sm:flex-1 sm:max-w-md">
-                    <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4 pointer-events-none" />
                     <input
                       type="text"
-                      placeholder="Rechercher un agent..."
+                      placeholder="Rechercher un agent par nom ou prénom..."
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
-                      className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500"
+                      className="w-full pl-9 pr-9 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                     />
+                    {searchTerm && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchTerm('')}
+                        aria-label="Effacer la recherche"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
-                  <button onClick={() => setOpenCreateAgent(true)} className="w-full sm:w-auto sm:ml-4 flex items-center justify-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">
-                    <Plus className="w-5 h-5" />
+                  <button
+                    type="button"
+                    onClick={() => setOpenCreateAgent(true)}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-xl transition-colors"
+                  >
+                    <Plus className="w-4 h-4" />
                     Nouvel Agent
                   </button>
                 </div>
 
                 {filteredAgentsList.length === 0 ? (
-                  <div className="text-center py-12 text-gray-500">
-                    <Shield className="w-16 h-16 mx-auto mb-4 text-gray-300" />
-                    <p>Aucun agent verbalisateur enregistré</p>
-                    <p className="text-sm">Cliquez sur "Nouvel Agent" pour en ajouter un</p>
+                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 py-12 px-4 text-center">
+                    <Shield className="w-10 h-10 mx-auto mb-3 text-slate-300" />
+                    <p className="text-sm font-semibold text-slate-800">Aucun agent verbalisateur enregistré</p>
+                    <p className="text-xs text-slate-500 mt-1">Cliquez sur « Nouvel Agent » pour en ajouter un.</p>
                   </div>
                 ) : (
-                  <div className="bg-white/80 backdrop-blur rounded-xl shadow border border-gray-200 overflow-hidden">
+                  <div className="rounded-xl border border-slate-200 overflow-hidden">
                     <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-gray-200">
-                      <thead className="bg-gradient-to-r from-slate-50 to-gray-100">
-                        <tr>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Prénom</th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nom</th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Inscrit par</th>
-                          <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="bg-white divide-y divide-gray-200">
-                        {paginatedAgents.length === 0 ? (
+                      <table className="min-w-full divide-y divide-slate-200">
+                        <thead className="bg-slate-50">
                           <tr>
-                            <td colSpan={4} className="px-6 py-8 text-center text-sm text-gray-500">
-                              Aucun agent sur cette page.
-                            </td>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Prénom</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Nom</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Inscrit par</th>
+                            <th className="px-4 py-3 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Actions</th>
                           </tr>
-                        ) : (
-                          paginatedAgents.map((agent: any) => (
-                          <tr key={agent.id} className="hover:bg-gray-50">
-                            <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                              <div className="flex items-center gap-2">
-                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-green-600 text-white">
-                                  <User className="w-4 h-4" />
-                                </span>
-                                <span>{agent.prenom}</span>
-                              </div>
-                            </td>
-                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{agent.nom}</td>
-                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                              {(() => {
-                                const meta = getAgentCreatorDetails(agent);
-                                if (!meta) {
-                                  return <span className="text-xs text-gray-400">-</span>;
-                                }
-
-                                return meta.displayName ? (
-                                  <div className="flex flex-col">
-                                    <span className="text-sm font-medium text-gray-900">{meta.displayName}</span>
-                                    <span className="text-xs text-gray-500">{meta.description}</span>
+                        </thead>
+                        <tbody className="bg-white divide-y divide-slate-100">
+                          {paginatedAgents.length === 0 ? (
+                            <tr>
+                              <td colSpan={4} className="px-6 py-8 text-center text-sm text-slate-500">
+                                Aucun agent sur cette page.
+                              </td>
+                            </tr>
+                          ) : (
+                            paginatedAgents.map((agent: any) => (
+                              <tr key={agent.id} className="hover:bg-slate-50/70 transition-colors">
+                                <td className="px-4 py-3.5 whitespace-nowrap text-sm font-medium text-slate-900">
+                                  <div className="flex items-center gap-2.5">
+                                    <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-emerald-50 border border-emerald-200/70 text-emerald-700 shrink-0">
+                                      <User className="w-3.5 h-3.5" />
+                                    </span>
+                                    <span>{agent.prenom}</span>
                                   </div>
-                                ) : (
-                                  <span className="text-sm text-gray-600">{meta.description}</span>
-                                );
-                              })()}
-                            </td>
-                            <td className="px-6 py-4 whitespace-nowrap text-right text-sm">
-                              <button
-                                className="text-blue-600 hover:text-blue-900 mr-3"
-                                onClick={() => handleEditAgent(agent)}
-                              >
-                                <Edit className="w-5 h-5" />
-                              </button>
-                              <button
-                                onClick={() => setPendingDeletion({ type: 'agent', id: agent.id, label: `${agent.nom} ${agent.prenom}`.trim() })}
-                                className="text-red-600 hover:text-red-900"
-                              >
-                                <Trash2 className="w-5 h-5" />
-                              </button>
-                            </td>
-                          </tr>
-                        )))
-                        }
-                      </tbody>
-                    </table>
+                                </td>
+                                <td className="px-4 py-3.5 whitespace-nowrap text-sm font-semibold text-slate-900">{agent.nom}</td>
+                                <td className="px-4 py-3.5 whitespace-nowrap text-sm text-slate-500">
+                                  {(() => {
+                                    const meta = getAgentCreatorDetails(agent);
+                                    if (!meta) {
+                                      return <span className="text-xs text-slate-400">—</span>;
+                                    }
+
+                                    return meta.displayName ? (
+                                      <div className="flex flex-col">
+                                        <span className="text-sm font-medium text-slate-800">{meta.displayName}</span>
+                                        <span className="text-xs text-slate-500">{meta.description}</span>
+                                      </div>
+                                    ) : (
+                                      <span className="text-sm text-slate-600">{meta.description}</span>
+                                    );
+                                  })()}
+                                </td>
+                                <td className="px-4 py-3.5 whitespace-nowrap text-right text-sm">
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                                      onClick={() => handleEditAgent(agent)}
+                                      title="Modifier cet agent"
+                                    >
+                                      <Edit className="w-4 h-4" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setPendingDeletion({ type: 'agent', id: agent.id, label: `${agent.nom} ${agent.prenom}`.trim() })}
+                                      className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 transition-colors"
+                                      title="Supprimer cet agent"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
                     </div>
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-6 py-4 border-t border-gray-200 bg-gray-50">
-                      <div className="text-sm text-gray-600">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-4 py-3 border-t border-slate-200 bg-slate-50/70">
+                      <div className="text-xs sm:text-sm text-slate-600">
                         {`Affichage ${agentStartIndex}-${agentEndIndex} sur ${filteredAgentsList.length}`}
                       </div>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          className="px-3 py-1.5 border border-gray-300 rounded-md text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="px-3 py-1.5 border border-slate-200 bg-white rounded-lg text-xs sm:text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
                           onClick={() => setAgentPage((page) => Math.max(1, page - 1))}
                           disabled={agentPageCursor === 1}
                         >
                           Précédent
                         </button>
-                        <span className="text-sm text-gray-600">
+                        <span className="text-xs sm:text-sm text-slate-600">
                           Page {agentPageCursor} / {totalAgentPages}
                         </span>
                         <button
                           type="button"
-                          className="px-3 py-1.5 border border-gray-300 rounded-md text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="px-3 py-1.5 border border-slate-200 bg-white rounded-lg text-xs sm:text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
                           onClick={() => setAgentPage((page) => Math.min(totalAgentPages, page + 1))}
                           disabled={agentPageCursor === totalAgentPages}
                         >
@@ -4282,29 +4524,38 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                   </div>
                 )}
               </div>
-              </div>
             )}
 
             {/* Contrevenants */}
             {activeTab === 'contrevenants' && (
-              <div className="bg-white/80 backdrop-blur rounded-xl shadow border border-gray-200">
-              <div className="p-4 sm:p-6 space-y-4">
+              <div className="space-y-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="relative w-full sm:flex-1 sm:max-w-md">
-                    <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4 pointer-events-none" />
                     <input
                       type="text"
-                      placeholder="Rechercher un contrevenant..."
+                      placeholder="Rechercher par nom, prénom ou N° pièce..."
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
-                      className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500"
+                      className="w-full pl-9 pr-9 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                     />
+                    {searchTerm && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchTerm('')}
+                        aria-label="Effacer la recherche"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                   <button
+                    type="button"
                     onClick={handleOpenCheckContrevenant}
-                    className="w-full sm:w-auto sm:ml-4 flex items-center justify-center gap-2 px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-xl transition-colors"
                   >
-                    <Plus className="w-5 h-5" />
+                    <Plus className="w-4 h-4" />
                     Nouveau Contrevenant
                   </button>
                 </div>
@@ -4312,39 +4563,39 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                 {(() => {
                   if (augmentedContrevenants.length === 0) {
                     return (
-                      <div className="text-center py-12 text-gray-500">
-                        <Users className="w-16 h-16 mx-auto mb-4 text-gray-300" />
-                        <p>Aucun contrevenant enregistré</p>
-                        <p className="text-sm">Cliquez sur "Nouveau Contrevenant" pour en ajouter un.</p>
+                      <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 py-12 px-4 text-center">
+                        <Users className="w-10 h-10 mx-auto mb-3 text-slate-300" />
+                        <p className="text-sm font-semibold text-slate-800">Aucun contrevenant enregistré</p>
+                        <p className="text-xs text-slate-500 mt-1">Cliquez sur « Nouveau Contrevenant » pour en ajouter un.</p>
                       </div>
                     );
                   }
 
                   if (filteredContrevenantsList.length === 0) {
                     return (
-                      <div className="text-center py-12 text-gray-500">
-                        <Users className="w-16 h-16 mx-auto mb-4 text-gray-300" />
-                        <p>Aucun résultat pour cette recherche</p>
-                        <p className="text-sm">Modifiez vos critéres ou réinitialisez la recherche.</p>
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/60 py-10 px-4 text-center">
+                        <Users className="w-10 h-10 mx-auto mb-2 text-slate-300" />
+                        <p className="text-sm font-semibold text-slate-800">Aucun résultat pour cette recherche</p>
+                        <p className="text-xs text-slate-500 mt-1">Modifiez vos critères ou effacez le champ de recherche.</p>
                       </div>
                     );
                   }
 
                   return (
-                    <div className="bg-white/80 backdrop-blur rounded-xl shadow border border-gray-200 overflow-hidden">
+                    <div className="rounded-xl border border-slate-200 overflow-hidden">
                       <div className="overflow-x-auto">
-                      <table className="min-w-full divide-y divide-gray-200">
-                        <thead className="bg-gradient-to-r from-slate-50 to-gray-100">
+                      <table className="min-w-full divide-y divide-slate-200">
+                        <thead className="bg-slate-50">
                           <tr>
-                            <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Sélection</th>
-                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Prénom</th>
-                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nom</th>
-                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">N Pièce</th>
-                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Type Pièce</th>
-                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Date</th>
-                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Inscrit par</th>
-                            <th className="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">Suivi</th>
-                            <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">Actions</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Sélection</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Prénom</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Nom</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">N° Pièce</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Type Pièce</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Date</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Inscrit par</th>
+                            <th className="px-4 py-3 text-center text-xs font-semibold text-slate-600 uppercase tracking-wider">Suivi</th>
+                            <th className="px-4 py-3 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="bg-white divide-y divide-gray-200">
@@ -4746,38 +4997,46 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                   );
                 })()}
               </div>
-              </div>
             )}
 
             {/* PV */}
             {activeTab === 'pv' && (
-              <div className="bg-white/80 backdrop-blur rounded-xl shadow border border-gray-200">
-              <div className="p-4 sm:p-6 space-y-6">
+              <div className="space-y-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="relative w-full sm:flex-1 sm:max-w-md">
-                    <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4 pointer-events-none" />
                     <input
                       type="text"
-                      placeholder="Rechercher une infraction..."
+                      placeholder="Rechercher par code, agent, contrevenant ou lieu..."
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
-                      className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500"
+                      className="w-full pl-9 pr-9 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                     />
+                    {searchTerm && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchTerm('')}
+                        aria-label="Effacer la recherche"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
                 {/* Section de génération de PV */}
-                <div className="bg-gradient-to-br from-green-50 via-emerald-50 to-teal-50 p-6 rounded-xl border border-green-200">
-                  <div className="mb-6 flex items-center justify-between gap-4 flex-wrap">
-                    <h3 className="text-lg font-semibold text-green-900 flex items-center gap-2">
-                      <FileText className="w-6 h-6" />
-                      Génération de Procès-Verbaux
+                <div className="bg-slate-50/70 p-4 sm:p-5 rounded-xl border border-slate-200 space-y-4">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+                      <FileText className="w-5 h-5 text-emerald-700" />
+                      Génération &amp; suivi des Procès-Verbaux
                     </h3>
                     <div className="flex items-center gap-3 flex-wrap ml-auto">
                       <div className="flex items-center gap-2">
-                        <label className="text-sm text-green-900">Mois</label>
+                        <label className="text-xs font-medium text-slate-600">Mois</label>
                         <select
-                          className="border border-green-200 bg-white text-sm rounded-md px-2 py-1"
+                          className="border border-slate-200 bg-white text-xs sm:text-sm rounded-lg px-2.5 py-1.5 text-slate-700"
                           value={monthFilter}
                           onChange={(e) => setMonthFilter(e.target.value)}
                         >
@@ -4795,9 +5054,9 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                         </select>
                       </div>
                       <div className="flex items-center gap-2">
-                        <label className="text-sm text-green-900">Code</label>
+                        <label className="text-xs font-medium text-slate-600">Code</label>
                         <select
-                          className="border border-green-200 bg-white text-sm rounded-md px-2 py-1 min-w-[140px]"
+                          className="border border-slate-200 bg-white text-xs sm:text-sm rounded-lg px-2.5 py-1.5 min-w-[140px] text-slate-700"
                           value={codeFilter}
                           onChange={(e) => setCodeFilter(e.target.value)}
                         >
@@ -4807,8 +5066,8 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                           ))}
                         </select>
                       </div>
-                      <div className="text-sm text-green-900">
-                        Utilisations: {(() => {
+                      <div className="text-xs sm:text-sm text-slate-600 font-medium">
+                        Dossiers : {(() => {
                           let list = (filteredInfractions || []) as any[];
                           if (monthFilter) {
                             list = list.filter((inf: any) => {
@@ -4825,14 +5084,14 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                         })()}
                       </div>
 
-                      <span className="hidden sm:inline text-green-300">|</span>
-                      <div className="text-sm text-green-900">Page {pvPageCursor} / {totalPvPages}</div>
+                      <span className="hidden sm:inline text-slate-300">|</span>
+                      <div className="text-xs sm:text-sm text-slate-600">Page {pvPageCursor} / {totalPvPages}</div>
 
                     </div>
                   </div>
 
                   {/* Sélection d'infraction pour génération PV */}
-                  <div className="bg-white/80 backdrop-blur p-6 rounded-xl shadow border border-gray-200">
+                  <div className="bg-white p-4 sm:p-5 rounded-xl border border-slate-200">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-4">
                       <h4 className="text-md font-semibold text-gray-900">Sélectionner une infraction pour générer le PV</h4>
                       <div className="inline-flex items-center gap-2 text-sm text-gray-600 bg-red-50 border border-red-100 px-3 py-1 rounded-full">
@@ -5103,36 +5362,35 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                       })()}
                     </div>
                     {filteredInfractions.length === 0 && (
-                      <div className="text-center py-8 text-gray-500">
-                        <FileText className="w-16 h-16 mx-auto mb-4 text-gray-300" />
-                        <p>Aucune infraction disponible</p>
-                        <p className="text-sm">
+                      <div className="text-center py-8 text-slate-500">
+                        <FileText className="w-10 h-10 mx-auto mb-3 text-slate-300" />
+                        <p className="text-sm font-semibold text-slate-800">Aucune infraction disponible</p>
+                        <p className="text-xs text-slate-500 mt-1">
                           {user && (user.type === 'secteur' || user.type === 'regional')
-                            ? `Aucune infraction dans votre ${user.type === 'secteur' ? 'département' : 'région'}`
-                            : 'Les infractions apparaétront ici pour génération de PV'
-                          }
+                            ? `Aucune infraction dans votre ${user.type === 'secteur' ? 'département' : 'région'}.`
+                            : 'Les infractions apparaîtront ici pour la génération des PV.'}
                         </p>
                       </div>
                     )}
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-6 py-4 border-t border-gray-200 bg-gray-50 mt-4 rounded-b-lg">
-                      <div className="text-sm text-gray-600">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-4 py-3 border-t border-slate-200 bg-slate-50/70 mt-4 rounded-b-lg">
+                      <div className="text-xs sm:text-sm text-slate-600">
                         {`Affichage ${pvStartIndex}-${pvEndIndex} sur ${filteredPvList.length}`}
                       </div>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          className="px-3 py-1.5 border border-gray-300 rounded-md text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="px-3 py-1.5 border border-slate-200 bg-white rounded-lg text-xs sm:text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
                           onClick={() => setPvPage((page) => Math.max(1, page - 1))}
                           disabled={pvPageCursor === 1}
                         >
                           Précédent
                         </button>
-                        <span className="text-sm text-gray-600">
+                        <span className="text-xs sm:text-sm text-slate-600">
                           Page {pvPageCursor} / {totalPvPages}
                         </span>
                         <button
                           type="button"
-                          className="px-3 py-1.5 border border-gray-300 rounded-md text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="px-3 py-1.5 border border-slate-200 bg-white rounded-lg text-xs sm:text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
                           onClick={() => setPvPage((page) => Math.min(totalPvPages, page + 1))}
                           disabled={pvPageCursor === totalPvPages}
                         >
@@ -5143,10 +5401,92 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                   </div>
                 </div>
               </div>
-              </div>
             )}
           </div>
         </div>
+
+        {/* Dialog création / édition directe d'un code d'infraction */}
+        <Dialog
+          open={openManageCode}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen && !createCodeMutation.isPending) {
+              setOpenManageCode(false);
+              setEditingCodeId(null);
+            }
+          }}
+        >
+          <DialogContent className="sm:max-w-lg rounded-2xl">
+            <DialogHeader>
+              <DialogTitle>
+                {editingCodeId !== null ? "Modifier le code d'infraction" : "Nouveau code d'infraction"}
+              </DialogTitle>
+              <DialogDescription>
+                Définissez l&apos;intitulé du code, son article de référence et la nature de l&apos;infraction.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4 pt-1">
+              <div className="space-y-1.5">
+                <Label htmlFor="manage-code-title">Code *</Label>
+                <Input
+                  id="manage-code-title"
+                  placeholder="Ex. Code de la Chasse, Code Forestier..."
+                  value={formCode.code}
+                  onChange={(e) => setFormCode((prev) => ({ ...prev, code: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="manage-code-article">Article de référence</Label>
+                <Input
+                  id="manage-code-article"
+                  placeholder="Ex. Art. L.32, Art. D.14..."
+                  value={formCode.article_code}
+                  onChange={(e) => setFormCode((prev) => ({ ...prev, article_code: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="manage-code-nature">Nature / Description</Label>
+                <textarea
+                  id="manage-code-nature"
+                  rows={3}
+                  placeholder="Description ou portée du texte réglementaire..."
+                  value={formCode.nature}
+                  onChange={(e) => setFormCode((prev) => ({ ...prev, nature: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                />
+              </div>
+              <DialogFooter className="gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={createCodeMutation.isPending}
+                  onClick={() => {
+                    setOpenManageCode(false);
+                    setEditingCodeId(null);
+                  }}
+                >
+                  Annuler
+                </Button>
+                <Button
+                  type="button"
+                  disabled={createCodeMutation.isPending || !formCode.code.trim()}
+                  onClick={() => createCodeMutation.mutate()}
+                  className="bg-emerald-700 hover:bg-emerald-800 text-white"
+                >
+                  {createCodeMutation.isPending ? (
+                    <>
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      Enregistrement...
+                    </>
+                  ) : editingCodeId !== null ? (
+                    'Enregistrer les modifications'
+                  ) : (
+                    'Créer le code'
+                  )}
+                </Button>
+              </DialogFooter>
+            </div>
+          </DialogContent>
+        </Dialog>
 
         {/* Dialogs */}
         <Dialog open={openCreateCode} onOpenChange={setOpenCreateCode}>
