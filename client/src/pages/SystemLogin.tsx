@@ -228,13 +228,13 @@ export default function SystemLogin() {
         </div>
       </main>
 
-      <footer className="flex justify-end items-center gap-4 pt-4 shrink-0">
+      <footer className="flex flex-wrap justify-center sm:justify-end items-center gap-2.5 sm:gap-4 pt-3 sm:pt-4 pb-[env(safe-area-inset-bottom)] shrink-0">
         <a
           href="mailto:contact@syscodi.org"
-          className="inline-flex items-center gap-2 rounded-xl bg-slate-900/90 hover:bg-slate-900 text-white hover:text-emerald-300 border border-white/15 px-3.5 py-2 text-sm font-bold shadow-md transition-colors"
+          className="inline-flex items-center gap-1.5 max-w-[calc(100vw-2rem)] rounded-full bg-slate-900/90 hover:bg-slate-900 text-white hover:text-emerald-300 border border-white/15 px-2.5 py-1 sm:px-3 sm:py-1.5 text-[11px] sm:text-xs font-medium shadow-md transition-colors"
         >
-          <Mail className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span>contact@syscodi.org</span>
+          <Mail className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
+          <span className="truncate">contact@syscodi.org</span>
         </a>
         <div className="flex items-center gap-2 opacity-80 pointer-events-none select-none">
           <span className="text-xs text-slate-400 font-medium">Powered by</span>

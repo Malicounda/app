@@ -144,7 +144,7 @@ export default function ReboisementLogin() {
   }
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-auto p-4 bg-cover bg-center bg-no-repeat"
+    <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] bg-cover bg-center bg-no-repeat"
       style={{ backgroundImage: loginTheme.bgImage ? `url("${loginTheme.bgImage}")` : "none", backgroundColor: loginTheme.bgColor || undefined, ...(loginTheme.bgImage || loginTheme.bgColor ? {} : { background: "linear-gradient(to bottom right, #f7fee7, #f0fdf4, #d1fae5)" }) }}>
       <div className="w-full max-w-md bg-white/70 backdrop-blur rounded-2xl shadow-xl p-6">
         <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-green-100 flex items-center justify-center">
@@ -232,13 +232,13 @@ export default function ReboisementLogin() {
         </div>
       </div>
 
-      {/* Lien de contact en bas à droite */}
+      {/* Lien de contact compact et responsive */}
       <a
         href="mailto:contact@syscodi.org"
-        className="fixed bottom-4 right-4 z-[110] inline-flex items-center gap-2 rounded-xl bg-slate-900/90 hover:bg-slate-900 text-white hover:text-emerald-300 border border-white/15 px-3.5 py-2 text-sm font-bold shadow-lg backdrop-blur-md transition-colors"
+        className="mt-3 sm:mt-0 sm:fixed sm:bottom-3 sm:right-3 z-[110] inline-flex items-center gap-1.5 max-w-[calc(100vw-2rem)] rounded-full bg-slate-900/90 hover:bg-slate-900 text-white hover:text-emerald-300 border border-white/15 px-2.5 py-1 sm:px-3 sm:py-1.5 text-[11px] sm:text-xs font-medium shadow-md backdrop-blur-md transition-colors"
       >
-        <Mail className="w-4 h-4 text-emerald-400 shrink-0" />
-        <span>contact@syscodi.org</span>
+        <Mail className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
+        <span className="truncate">contact@syscodi.org</span>
       </a>
     </div>
   );
