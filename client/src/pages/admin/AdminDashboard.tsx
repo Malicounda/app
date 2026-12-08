@@ -349,6 +349,11 @@ const AdminDashboard = () => {
   }, [activeSections, grandTotals.amount]);
 
   const prelevementsCount = Number(adminOverview?.counts?.prelevements ?? 0);
+  const totalTaxesCount = Number(adminOverview?.counts?.taxes ?? 0);
+  const displayedTaxesCount = selectedRegion ? kpiTaxesCount : totalTaxesCount;
+  const displayedTaxesAmount = selectedRegion
+    ? kpiTaxesAmount
+    : Number(adminOverview?.taxesTotalAmount ?? 0);
 
   const handleExportExcel = () => {
     if (!canExportCsv) {
@@ -457,7 +462,7 @@ const AdminDashboard = () => {
 <body>
   <h1>SYSCoDi - Rapport Tableau de bord Chasse</h1>
   <p>Périmètre : ${regionLabel} · Généré le ${new Date().toLocaleString("fr-FR")}</p>
-  <div class="kpis" style="grid-template-columns: repeat(8, 1fr);">
+  <div class="kpis" style="grid-template-columns: repeat(9, 1fr);">
     <div class="kpi"><div class="lbl">Agents</div><div class="val">${adminOverview?.counts?.agents ?? 0}</div></div>
     <div class="kpi"><div class="lbl">Coutumiers</div><div class="val" style="color:#15803d;">${adminOverview?.counts?.coutumiers ?? 0}</div></div>
     <div class="kpi"><div class="lbl">Résidents</div><div class="val" style="color:#15803d;">${adminOverview?.counts?.residents ?? 0}</div></div>
@@ -465,6 +470,7 @@ const AdminDashboard = () => {
     <div class="kpi"><div class="lbl">Amodiataires</div><div class="val" style="color:#15803d;">${adminOverview?.counts?.amodiataires ?? 0}</div></div>
     <div class="kpi"><div class="lbl">Guides</div><div class="val" style="color:#15803d;">${adminOverview?.counts?.guides ?? 0}</div></div>
     <div class="kpi"><div class="lbl">Prélèvements</div><div class="val" style="color:#b45309;">${prelevementsCount.toLocaleString("fr-FR")}</div></div>
+    <div class="kpi"><div class="lbl">Taxes</div><div class="val" style="color:#0369a1;">${totalTaxesCount.toLocaleString("fr-FR")}</div></div>
     <div class="kpi"><div class="lbl">Alertes</div><div class="val" style="color:#b91c1c;">${adminOverview?.counts?.alerts ?? 0}</div></div>
   </div>
   <table>
@@ -545,9 +551,9 @@ const AdminDashboard = () => {
     <div ref={rootRef} className="flex flex-col w-full p-3 sm:p-5 space-y-4 sm:space-y-5">
       {campaignBannerNode}
 
-      {/* Bandeau KPI unifié : Agents | Bloc fusionné (Coutumiers, Résidents, Touristes, Amodiataires, Guides) | Prélèvements | Alertes */}
+      {/* Bandeau KPI unifié : Agents | Bloc fusionné (Coutumiers, Résidents, Touristes, Amodiataires, Guides) | Prélèvements | Taxes | Alertes */}
       <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs overflow-hidden">
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_2.6fr_1fr_1fr] divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80">
+        <div className="grid grid-cols-1 lg:grid-cols-[0.95fr_2.5fr_0.85fr_0.85fr_0.85fr] divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80">
           <div className="flex flex-col items-center justify-center py-4 sm:py-5 px-3 text-center">
             <span className="text-xs sm:text-sm font-semibold text-slate-700">
               Agents du domaine :
@@ -592,6 +598,15 @@ const AdminDashboard = () => {
 
           <div className="flex flex-col items-center justify-center py-4 sm:py-5 px-3 text-center">
             <span className="text-xs sm:text-sm font-semibold text-slate-700">
+              Taxes :
+            </span>
+            <span className="mt-1.5 text-2xl sm:text-3xl font-extrabold text-sky-700 tabular-nums">
+              {loadingOverview ? "..." : totalTaxesCount.toLocaleString("fr-FR")}
+            </span>
+          </div>
+
+          <div className="flex flex-col items-center justify-center py-4 sm:py-5 px-3 text-center">
+            <span className="text-xs sm:text-sm font-semibold text-slate-700">
               Alertes :
             </span>
             <span className="mt-1.5 text-2xl sm:text-3xl font-extrabold text-red-700 tabular-nums">
@@ -628,16 +643,6 @@ const AdminDashboard = () => {
               </select>
             </div>
           </div>
-
-          {selectedRegion && (kpiTaxesAmount > 0 || kpiTaxesCount > 0) && (
-            <div className="px-4 sm:px-5 py-2 bg-slate-50/70 border-b border-slate-100 text-xs text-slate-600">
-              Taxes d&apos;abattage ({selectedRegion}) :{" "}
-              <span className="font-semibold text-slate-900">
-                {kpiTaxesAmount.toLocaleString("fr-FR")} XOF
-              </span>{" "}
-              ({Number(kpiTaxesCount)} taxes)
-            </div>
-          )}
 
           {loadingBreakdown ? (
             <div className="px-5 py-8 text-sm text-slate-500">Chargement de la répartition...</div>
@@ -682,74 +687,75 @@ const AdminDashboard = () => {
           </div>
         </div>
 
-        {/* Colonne droite : Recettes totales Permis */}
-        <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs p-5 space-y-4">
-          <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">Recettes totales Permis</h2>
-            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-              {selectedRegion
-                ? `Périmètre : ${selectedRegion}`
-                : activeCampaign?.year
-                  ? `Campagne cynégétique ${activeCampaign.year}`
-                  : "Campagne cynégétique en cours"}
-            </p>
-          </div>
-
-          <div className="text-center py-1">
-            <div className="text-3xl sm:text-[34px] font-extrabold text-emerald-700 tracking-tight tabular-nums">
-              {grandTotals.amount.toLocaleString("fr-FR")} XOF
+        {/* Colonne droite : Recettes totales Permis + Recettes totales Taxes */}
+        <div className="space-y-4">
+          <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs p-5 space-y-4">
+            <div>
+              <h2 className="text-base sm:text-lg font-bold text-slate-900">Recettes totales Permis</h2>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                {selectedRegion
+                  ? `Périmètre : ${selectedRegion}`
+                  : activeCampaign?.year
+                    ? `Campagne cynégétique ${activeCampaign.year}`
+                    : "Campagne cynégétique en cours"}
+              </p>
             </div>
-          </div>
 
-          {/* Barre horizontale proportionnelle */}
-          <div className="w-full h-6 rounded-full bg-slate-100 overflow-hidden flex">
-            {revenueSlices.length > 0 ? (
-              revenueSlices.map((slice) => (
-                <div
-                  key={slice.header}
-                  style={{
-                    width: `${Math.max(slice.exactPct, 3)}%`,
-                    backgroundColor: slice.color,
-                  }}
-                  title={`${slice.label} : ${slice.pct}% (${slice.amount.toLocaleString("fr-FR")} XOF)`}
-                  className="h-full flex items-center justify-center text-[11px] font-bold text-white px-1 overflow-hidden whitespace-nowrap"
-                >
-                  {slice.pct >= 4 ? `${slice.pct}%` : ""}
-                </div>
-              ))
-            ) : (
-              <div className="w-full h-full flex items-center justify-center text-[11px] text-slate-400">
-                0%
+            <div className="text-center py-1">
+              <div className="text-3xl sm:text-[34px] font-extrabold text-emerald-700 tracking-tight tabular-nums">
+                {grandTotals.amount.toLocaleString("fr-FR")} XOF
               </div>
-            )}
+            </div>
+
+            {/* Barre horizontale proportionnelle */}
+            <div className="w-full h-6 rounded-full bg-slate-100 overflow-hidden flex">
+              {revenueSlices.length > 0 ? (
+                revenueSlices.map((slice) => (
+                  <div
+                    key={slice.header}
+                    style={{
+                      width: `${Math.max(slice.exactPct, 3)}%`,
+                      backgroundColor: slice.color,
+                    }}
+                    title={`${slice.label} : ${slice.pct}% (${slice.amount.toLocaleString("fr-FR")} XOF)`}
+                    className="h-full flex items-center justify-center text-[11px] font-bold text-white px-1 overflow-hidden whitespace-nowrap"
+                  >
+                    {slice.pct >= 4 ? `${slice.pct}%` : ""}
+                  </div>
+                ))
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-[11px] text-slate-400">
+                  0%
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Légende des postes de recettes */}
-          {revenueSlices.length > 0 && (
-            <div className="space-y-2 pt-1">
-              {revenueSlices.map((slice) => (
-                <div key={slice.header} className="flex items-center justify-between gap-2 text-xs sm:text-sm">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: slice.color }}
-                      aria-hidden
-                    />
-                    <span className="text-slate-700 font-medium truncate">
-                      {slice.label} ({slice.pct}%)
-                    </span>
-                  </div>
-                  <span className="font-bold text-slate-900 whitespace-nowrap">
-                    {slice.amount.toLocaleString("fr-FR")} XOF
-                  </span>
-                </div>
-              ))}
+          {/* Carte Recettes totales Taxes */}
+          <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs p-5 space-y-3">
+            <div>
+              <h2 className="text-base sm:text-lg font-bold text-slate-900">Recettes totales Taxes</h2>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                {selectedRegion
+                  ? `Périmètre : ${selectedRegion}`
+                  : activeCampaign?.year
+                    ? `Campagne cynégétique ${activeCampaign.year}`
+                    : "Campagne cynégétique en cours"}
+                {" · "}
+                {displayedTaxesCount.toLocaleString("fr-FR")} taxe{displayedTaxesCount > 1 ? "s" : ""}
+              </p>
             </div>
-          )}
+
+            <div className="text-center py-1">
+              <div className="text-3xl sm:text-[34px] font-extrabold text-sky-700 tracking-tight tabular-nums">
+                {displayedTaxesAmount.toLocaleString("fr-FR")} XOF
+              </div>
+            </div>
+          </div>
 
           {/* Bouton Exporter le rapport (PDF / Excel) */}
           {showExportCsv && (
-            <div ref={exportMenuRef} className="relative pt-1">
+            <div ref={exportMenuRef} className="relative">
               <button
                 type="button"
                 disabled={!canExportCsv}

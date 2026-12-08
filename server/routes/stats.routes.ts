@@ -591,6 +591,13 @@ router.get('/admin/overview', isAuthenticated, async (req, res) => {
       })
       .catch(() => 0);
 
+    const taxesSummaryQuery = db
+      .select({
+        count: count(),
+        totalAmount: sql<number>`COALESCE(SUM((${taxes.amount})::numeric), 0)`,
+      })
+      .from(taxes);
+
     // Comptes globaux
     const [
       agentsCountRes,
@@ -598,6 +605,7 @@ router.get('/admin/overview', isAuthenticated, async (req, res) => {
       huntersCountRes,
       amodiatairesCount,
       prelevementsCount,
+      taxesSummaryRes,
       alertsCount,
       permitsByCategory,
       huntersByCategory,
@@ -608,6 +616,7 @@ router.get('/admin/overview', isAuthenticated, async (req, res) => {
       db.select({ count: count() }).from(hunters),
       amodiatairesCountQuery,
       prelevementsCountQuery,
+      taxesSummaryQuery,
       db.select({ count: count() }).from(alerts),
       // Permis par catégorie avec cumul montant
       db
@@ -671,8 +680,10 @@ router.get('/admin/overview', isAuthenticated, async (req, res) => {
         touristes: touristesCount,
         amodiataires: amodiatairesCount,
         prelevements: prelevementsCount,
+        taxes: Number(taxesSummaryRes[0]?.count || 0),
         alerts: alertsCount[0]?.count || 0,
       },
+      taxesTotalAmount: Number(taxesSummaryRes[0]?.totalAmount || 0),
       permitsByCategory: (permitsByCategory || []).map((p: any) => ({
         categoryId: p.categoryId || 'non défini',
         count: Number(p.count || 0),
@@ -1300,55 +1311,89 @@ router.get('/national/aggregates', isAuthenticated, async (req, res) => {
   }
 });
 
-// GET /api/stats/national/revenue-by-month - évolution mensuelle des recettes (permits + taxes + infractions)
+// GET /api/stats/national/revenue-by-month - évolution mensuelle des recettes (permits + taxes + licences + amodiations + infractions)
 router.get('/national/revenue-by-month', isAuthenticated, async (_req, res) => {
   try {
-    const rows: Array<{
-      month_key: string;
-      permit_amount: string | number | null;
-      tax_amount: string | number | null;
-      infraction_amount: string | number | null;
-    }> = await db.execute(
-      sql`WITH monthly AS (
-            SELECT date_trunc('month', issue_date::date) AS month,
-                   SUM((price)::numeric) AS permit_amount,
-                   0::numeric AS tax_amount,
-                   0::numeric AS infraction_amount
-            FROM permits
-            GROUP BY 1
-            UNION ALL
-            SELECT date_trunc('month', issue_date::date) AS month,
-                   0::numeric AS permit_amount,
-                   SUM((amount)::numeric) AS tax_amount,
-                   0::numeric AS infraction_amount
-            FROM taxes
-            GROUP BY 1
-            UNION ALL
-            SELECT date_trunc('month', date_infraction::date) AS month,
-                   0::numeric AS permit_amount,
-                   0::numeric AS tax_amount,
-                   SUM(COALESCE(montant_chiffre::numeric, 0)) AS infraction_amount
-            FROM infractions
-            GROUP BY 1
-          )
-          SELECT
-            TO_CHAR(month, 'YYYY-MM') AS month_key,
-            SUM(permit_amount) AS permit_amount,
-            SUM(tax_amount) AS tax_amount,
-            SUM(infraction_amount) AS infraction_amount
-          FROM monthly
-          WHERE month IS NOT NULL
-            AND month >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '17 months'
-          GROUP BY month
-          ORDER BY month` as any
-    ) as any;
+    const extractRows = (r: any): Array<{ month_key: string; amount: string | number | null }> =>
+      Array.isArray(r) ? r : (r?.rows || []);
 
-    const data = (rows || []).map((row) => ({
-      monthKey: row.month_key,
-      permitAmount: Number(row.permit_amount || 0),
-      taxAmount: Number(row.tax_amount || 0),
-      infractionAmount: Number(row.infraction_amount || 0),
-    }));
+    const [permitRes, taxRes, licenceRes, amodiationRes, infractionRes] = await Promise.all([
+      db.execute(
+        sql`SELECT TO_CHAR(date_trunc('month', issue_date::date), 'YYYY-MM') AS month_key,
+                   COALESCE(SUM((price)::numeric), 0) AS amount
+            FROM permits
+            WHERE issue_date IS NOT NULL
+              AND date_trunc('month', issue_date::date) >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '17 months'
+            GROUP BY 1` as any
+      ).then(extractRows).catch(() => []),
+      db.execute(
+        sql`SELECT TO_CHAR(date_trunc('month', issue_date::date), 'YYYY-MM') AS month_key,
+                   COALESCE(SUM((amount)::numeric), 0) AS amount
+            FROM taxes
+            WHERE issue_date IS NOT NULL
+              AND date_trunc('month', issue_date::date) >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '17 months'
+            GROUP BY 1` as any
+      ).then(extractRows).catch(() => []),
+      db.execute(
+        sql`SELECT TO_CHAR(date_trunc('month', COALESCE(licence_date::date, confirmed_at::date, created_at::date)), 'YYYY-MM') AS month_key,
+                   COALESCE(SUM(COALESCE(amount::numeric, 0)), 0) AS amount
+            FROM amodiataire_licences
+            WHERE COALESCE(LOWER(status), 'confirmed') NOT IN ('cancelled', 'annule', 'rejected')
+              AND COALESCE(licence_date::date, confirmed_at::date, created_at::date) IS NOT NULL
+              AND date_trunc('month', COALESCE(licence_date::date, confirmed_at::date, created_at::date)) >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '17 months'
+            GROUP BY 1` as any
+      ).then(extractRows).catch(() => []),
+      db.execute(
+        sql`SELECT TO_CHAR(date_trunc('month', COALESCE(paid_at::date, confirmed_at::date, created_at::date)), 'YYYY-MM') AS month_key,
+                   COALESCE(SUM(COALESCE(amount::numeric, 0)), 0) AS amount
+            FROM zone_amodiation_payments
+            WHERE COALESCE(LOWER(status), 'confirmed') NOT IN ('cancelled', 'annule', 'rejected')
+              AND COALESCE(paid_at::date, confirmed_at::date, created_at::date) IS NOT NULL
+              AND date_trunc('month', COALESCE(paid_at::date, confirmed_at::date, created_at::date)) >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '17 months'
+            GROUP BY 1` as any
+      ).then(extractRows).catch(() => []),
+      db.execute(
+        sql`SELECT TO_CHAR(date_trunc('month', date_infraction::date), 'YYYY-MM') AS month_key,
+                   COALESCE(SUM(COALESCE(montant_chiffre::numeric, 0)), 0) AS amount
+            FROM infractions
+            WHERE date_infraction IS NOT NULL
+              AND date_trunc('month', date_infraction::date) >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '17 months'
+            GROUP BY 1` as any
+      ).then(extractRows).catch(() => []),
+    ]);
+
+    const byMonth = new Map<string, {
+      monthKey: string;
+      permitAmount: number;
+      taxAmount: number;
+      licenceAmount: number;
+      amodiationAmount: number;
+      infractionAmount: number;
+    }>();
+
+    const ensure = (mk: string) => {
+      let item = byMonth.get(mk);
+      if (!item) {
+        item = {
+          monthKey: mk,
+          permitAmount: 0,
+          taxAmount: 0,
+          licenceAmount: 0,
+          amodiationAmount: 0,
+          infractionAmount: 0,
+        };
+        byMonth.set(mk, item);
+      }
+      return item;
+    };
+
+    for (const r of permitRes) if (r.month_key) ensure(r.month_key).permitAmount += Number(r.amount || 0);
+    for (const r of taxRes) if (r.month_key) ensure(r.month_key).taxAmount += Number(r.amount || 0);
+    for (const r of licenceRes) if (r.month_key) ensure(r.month_key).licenceAmount += Number(r.amount || 0);
+    for (const r of amodiationRes) if (r.month_key) ensure(r.month_key).amodiationAmount += Number(r.amount || 0);
+    for (const r of infractionRes) if (r.month_key) ensure(r.month_key).infractionAmount += Number(r.amount || 0);
+
+    const data = Array.from(byMonth.values()).sort((a, b) => a.monthKey.localeCompare(b.monthKey));
 
     return res.json(data);
   } catch (error) {

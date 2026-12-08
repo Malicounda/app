@@ -94,6 +94,8 @@ interface RevenueMonthlyRow {
   monthKey: string;
   permitAmount: number;
   taxAmount: number;
+  licenceAmount?: number;
+  amodiationAmount?: number;
   infractionAmount: number;
 }
 
@@ -244,7 +246,7 @@ export default function NationalStatistics({
   // Filtres Recettes
   const [revenueGroupBy, setRevenueGroupBy] = useState<'region'|'departement'>('region');
   const [revenueRegion, setRevenueRegion] = useState<string>('toutes');
-  const [revenueView, setRevenueView] = useState<'table' | 'chart'>('table');
+  const [revenueView, setRevenueView] = useState<'table' | 'chart'>('chart');
   const [hoveredRevenueGroup, setHoveredRevenueGroup] = useState<'domanial' | 'contentieux' | null>(null);
 
   // Filtres Armes
@@ -986,6 +988,8 @@ export default function NationalStatistics({
         label: string;
         permits: number;
         taxes: number;
+        licences: number;
+        amodiations: number;
         permitTax: number;
         infractions: number;
         total: number;
@@ -1002,6 +1006,8 @@ export default function NationalStatistics({
         label: monthFormatter.format(d),
         permits: 0,
         taxes: 0,
+        licences: 0,
+        amodiations: 0,
         permitTax: 0,
         infractions: 0,
         total: 0,
@@ -1019,13 +1025,17 @@ export default function NationalStatistics({
       const label = date ? monthFormatter.format(date) : mk;
       const permitAmount = Number(row.permitAmount || 0);
       const taxAmount = Number(row.taxAmount || 0);
+      const licenceAmount = Number(row.licenceAmount || 0);
+      const amodiationAmount = Number(row.amodiationAmount || 0);
       const infractionAmount = Number(row.infractionAmount || 0);
-      const permitTax = permitAmount + taxAmount;
+      const permitTax = permitAmount + taxAmount + licenceAmount + amodiationAmount;
       monthlyMap.set(mk, {
         monthKey: mk,
         label,
         permits: permitAmount,
         taxes: taxAmount,
+        licences: licenceAmount,
+        amodiations: amodiationAmount,
         permitTax,
         infractions: infractionAmount,
         total: permitTax + infractionAmount,
@@ -3788,35 +3798,11 @@ export default function NationalStatistics({
   }, [embedded]);
 
   return (
-    <div ref={rootRef} className={embedded ? "w-full" : "w-full py-6"} id={embedded ? "pilotage-chasse-stats" : "national-print"}>
+    <div ref={rootRef} className={embedded ? "w-full" : "w-full py-4"} id={embedded ? "pilotage-chasse-stats" : "national-print"}>
         <div className="flex flex-col space-y-4">
-          {!embedded && (
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div>
-                <h1 className="text-2xl font-bold">Tableau de Bord National de la Chasse</h1>
-                <p className="text-sm text-muted-foreground">
-                  Vue d'ensemble des activités de chasse au niveau national
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 justify-end print:hidden">
-                {showExportCsv && (
-                  <Button
-                    variant="outline"
-                    className="flex items-center gap-2 px-3 py-2 text-sm"
-                    disabled={!canExportCsv}
-                    title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
-                    onClick={handleExportActiveTab}
-                  >
-                    <FileDown className="w-4 h-4" />
-                    Exporter
-                  </Button>
-                )}
-              </div>
-            </div>
-          )}
-
           <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
             {!hideEmbeddedTabs && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="overflow-x-auto">
             <TabsList className="border rounded-lg bg-white shadow-sm p-1 inline-grid grid-flow-col auto-cols-max min-w-[640px]">
               {!embedded && (
@@ -3871,41 +3857,24 @@ export default function NationalStatistics({
               </TabsTrigger>
             </TabsList>
             </div>
+            {!embedded && showExportCsv && (
+              <div className="flex items-center gap-2 print:hidden">
+                <Button
+                  variant="outline"
+                  className="flex items-center gap-2 px-3 py-2 text-sm"
+                  disabled={!canExportCsv}
+                  title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                  onClick={handleExportActiveTab}
+                >
+                  <FileDown className="w-4 h-4" />
+                  Exporter
+                </Button>
+              </div>
+            )}
+            </div>
             )}
 
             <TabsContent value="overview" className="space-y-4">
-              <div className="grid gap-4 grid-cols-1 md:grid-cols-2">
-                <Card>
-                  <CardContent className="p-5 flex items-center justify-between gap-4">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-600">Taxes</p>
-                      <div className="mt-1 text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
-                        {(aggregates?.taxCount ?? 0).toLocaleString('fr-FR')}
-                      </div>
-                      <p className="mt-1 text-xs text-muted-foreground">Nombre d&apos;enregistrements</p>
-                    </div>
-                    <div className="h-10 w-10 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-center shrink-0">
-                      <TrendingUp className="h-5 w-5 text-slate-600" />
-                    </div>
-                  </CardContent>
-                </Card>
-
-                <Card>
-                  <CardContent className="p-5 flex items-center justify-between gap-4">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-600">Recette</p>
-                      <div className="mt-1 text-3xl font-bold tracking-tight text-emerald-700 tabular-nums whitespace-nowrap">
-                        {((aggregates?.revenue ?? 0) + Number(infraStats?.montant_total ?? 0)).toLocaleString('fr-FR')} FCFA
-                      </div>
-                      <p className="mt-1 text-xs text-muted-foreground">Permis + Taxes</p>
-                    </div>
-                    <div className="h-10 w-10 rounded-lg bg-emerald-50 border border-emerald-200/80 flex items-center justify-center shrink-0">
-                      <Wallet className="h-5 w-5 text-emerald-700" />
-                    </div>
-                  </CardContent>
-                </Card>
-              </div>
-
               <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-2">
                 <Card className="col-span-1">
                   <CardHeader>
@@ -4467,7 +4436,12 @@ export default function NationalStatistics({
                                     return entry.dataKey === 'infractions';
                                   }
                                   if (hoveredRevenueGroup === 'domanial') {
-                                    return entry.dataKey === 'permits' || entry.dataKey === 'taxes';
+                                    return (
+                                      entry.dataKey === 'permits' ||
+                                      entry.dataKey === 'taxes' ||
+                                      entry.dataKey === 'licences' ||
+                                      entry.dataKey === 'amodiations'
+                                    );
                                   }
                                   return true;
                                 });
@@ -4501,6 +4475,22 @@ export default function NationalStatistics({
                               dataKey="taxes"
                               name="Taxes d'abattage"
                               fill="#10b981"
+                              radius={[4, 4, 0, 0]}
+                              onMouseEnter={() => setHoveredRevenueGroup('domanial')}
+                              onMouseLeave={() => setHoveredRevenueGroup(null)}
+                            />
+                            <Bar
+                              dataKey="licences"
+                              name="Licences"
+                              fill="#8b5cf6"
+                              radius={[4, 4, 0, 0]}
+                              onMouseEnter={() => setHoveredRevenueGroup('domanial')}
+                              onMouseLeave={() => setHoveredRevenueGroup(null)}
+                            />
+                            <Bar
+                              dataKey="amodiations"
+                              name="Taxes d'amodiation"
+                              fill="#0891b2"
                               radius={[4, 4, 0, 0]}
                               onMouseEnter={() => setHoveredRevenueGroup('domanial')}
                               onMouseLeave={() => setHoveredRevenueGroup(null)}
