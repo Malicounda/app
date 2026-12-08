@@ -312,15 +312,19 @@ router.get('/overview', async (req: Request, res: Response) => {
         db.execute(sql`
           SELECT
             p.id,
+            p.hunter_id AS "hunterId",
             p.status,
             p.price,
             p.type,
             p.category_id AS "categoryId",
+            p.validity_days AS "validityDays",
             p.expiry_date AS "expiryDate",
             COALESCE(p.issue_date::timestamp, p.created_at) AS "issuedAt",
             pc.label_fr AS "categoryLabel",
             pc.groupe AS "categoryGroupe",
             pc.genre AS "categoryGenre",
+            pc.sous_categorie AS "categorySousCategorie",
+            pc.default_validity_days AS "categoryDefaultValidityDays",
             COALESCE(NULLIF(TRIM(u_c.region), ''), NULLIF(TRIM(h.region), ''), NULLIF(TRIM(u_h.region), '')) AS region,
             COALESCE(NULLIF(TRIM(u_c.departement), ''), NULLIF(TRIM(h.departement), ''), NULLIF(TRIM(u_h.departement), '')) AS departement,
             COALESCE(NULLIF(TRIM(u_c.arrondissement), ''), NULLIF(TRIM(u_h.arrondissement), '')) AS arrondissement,
@@ -824,7 +828,7 @@ router.get('/overview', async (req: Request, res: Response) => {
         revenuesBreakdown.attestationsPisteurs +
         revenuesBreakdown.taxeReservePrivee;
 
-      // Flux mensuel (12 mois de l'année en cours) : Chasseurs enregistrés (par catégorie) vs Permis délivrés
+      // Flux mensuel (12 mois de l'année en cours) : Chasseurs enregistrés (par catégorie + T-7/T-15/T-30) vs Permis délivrés
       const monthFormatter = new Intl.DateTimeFormat('fr-FR', { month: 'short', year: 'numeric' });
       const currentYear = now.getFullYear();
       const monthlyFluxMap = new Map<
@@ -835,6 +839,9 @@ router.get('/overview', async (req: Request, res: Response) => {
           huntersCoutumier: number;
           huntersResident: number;
           huntersTouriste: number;
+          huntersTouriste7: number;
+          huntersTouriste15: number;
+          huntersTouriste30: number;
           huntersTotal: number;
           permitsTotal: number;
         }
@@ -848,10 +855,62 @@ router.get('/overview', async (req: Request, res: Response) => {
           huntersCoutumier: 0,
           huntersResident: 0,
           huntersTouriste: 0,
+          huntersTouriste7: 0,
+          huntersTouriste15: 0,
+          huntersTouriste30: 0,
           huntersTotal: 0,
           permitsTotal: 0,
         });
       }
+
+      // Associer le dernier permis par chasseur pour classifier les touristes en T-7 / T-15 / T-30
+      const latestPermitByHunter = new Map<number, any>();
+      for (const p of scopedPermits) {
+        const hid = Number(p.hunterId);
+        if (!Number.isFinite(hid) || hid <= 0) continue;
+        const prev = latestPermitByHunter.get(hid);
+        const curTs = p.issuedAt ? new Date(p.issuedAt).getTime() : 0;
+        const prevTs = prev?.issuedAt ? new Date(prev.issuedAt).getTime() : 0;
+        if (!prev || curTs >= prevTs) {
+          latestPermitByHunter.set(hid, p);
+        }
+      }
+
+      const classifyTouristTier = (hintRaw: string, days: number): 't7' | 't15' | 't30' | null => {
+        const hint = norm(hintRaw);
+        if (
+          hint.includes('1-mois') ||
+          hint.includes('1mois') ||
+          hint.includes('1 mois') ||
+          hint.includes('30j') ||
+          hint.includes('30-jours') ||
+          hint.includes('30 jours') ||
+          hint.includes('mensuel')
+        ) return 't30';
+        if (
+          hint.includes('2-semaine') ||
+          hint.includes('2semaine') ||
+          hint.includes('2 semaine') ||
+          hint.includes('14j') ||
+          hint.includes('15j') ||
+          hint.includes('14-jours') ||
+          hint.includes('15-jours') ||
+          hint.includes('quinzaine')
+        ) return 't15';
+        if (
+          hint.includes('1-semaine') ||
+          hint.includes('1semaine') ||
+          hint.includes('1 semaine') ||
+          hint.includes('7j') ||
+          hint.includes('7-jours') ||
+          hint.includes('hebdo')
+        ) return 't7';
+        if (days >= 25) return 't30';
+        if (days >= 10 && days < 25) return 't15';
+        if (days > 0 && days < 10) return 't7';
+        return null;
+      };
+
       for (const h of scopedHunters) {
         if (!h.createdAt) continue;
         const d = new Date(h.createdAt);
@@ -860,9 +919,26 @@ router.get('/overview', async (req: Request, res: Response) => {
         const entry = monthlyFluxMap.get(mk);
         if (!entry) continue;
         const catNorm = norm(h.category || '');
-        if (catNorm.includes('coutum')) entry.huntersCoutumier++;
-        else if (catNorm.includes('tourist')) entry.huntersTouriste++;
-        else entry.huntersResident++;
+        if (catNorm.includes('coutum')) {
+          entry.huntersCoutumier++;
+        } else if (catNorm.includes('tourist')) {
+          entry.huntersTouriste++;
+          const lp = latestPermitByHunter.get(Number(h.id));
+          let days = Number(lp?.validityDays || lp?.categoryDefaultValidityDays || 0);
+          if ((!Number.isFinite(days) || days <= 0) && lp?.issuedAt && lp?.expiryDate) {
+            const diff = Math.round(
+              (new Date(lp.expiryDate).getTime() - new Date(lp.issuedAt).getTime()) / 86_400_000
+            );
+            if (Number.isFinite(diff) && diff > 0) days = diff;
+          }
+          const hint = `${h.category || ''} ${lp?.categoryId || ''} ${lp?.type || ''} ${lp?.categorySousCategorie || ''} ${lp?.categoryLabel || ''}`;
+          const tier = classifyTouristTier(hint, days);
+          if (tier === 't7') entry.huntersTouriste7++;
+          else if (tier === 't15') entry.huntersTouriste15++;
+          else if (tier === 't30') entry.huntersTouriste30++;
+        } else {
+          entry.huntersResident++;
+        }
         entry.huntersTotal++;
       }
       for (const p of scopedPermits) {

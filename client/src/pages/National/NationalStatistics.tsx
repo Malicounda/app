@@ -4790,9 +4790,16 @@ export default function NationalStatistics({
                       const fluxRows = territorialScope ? (territorialScope?.monthlyFlux || []) : nationalMonthlyFlux;
                       const isFluxLoading = !territorialScope && (nationalMonthlyFluxLoading || pcbrLoading);
                       const peakResident = fluxRows.reduce<TerritorialMonthlyFluxRow | null>(
-                        (best, r) => (r.huntersResident > (best?.huntersResident ?? 0) ? r : best),
+                        (best, r) => {
+                          const curTotal = r.huntersResident + r.huntersCoutumier;
+                          const bestTotal = best ? best.huntersResident + best.huntersCoutumier : 0;
+                          return curTotal > bestTotal ? r : best;
+                        },
                         null
                       );
+                      const peakResidentTotal = peakResident
+                        ? peakResident.huntersResident + peakResident.huntersCoutumier
+                        : 0;
                       const peakTouriste = fluxRows.reduce<TerritorialMonthlyFluxRow | null>(
                         (best, r) => (r.huntersTouriste > (best?.huntersTouriste ?? 0) ? r : best),
                         null
@@ -4862,41 +4869,91 @@ export default function NationalStatistics({
                               </div>
                             ) : (
                             <>
-                            {/* Bandeau des 3 mois pics */}
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                              <div className="rounded-xl border border-blue-200 bg-blue-50/50 px-4 py-3 flex items-center justify-between gap-3">
-                                <div>
-                                  <div className="text-xs font-semibold text-blue-800 uppercase tracking-wide">Pic Résidents</div>
-                                  <div className="text-lg font-extrabold text-blue-950 capitalize mt-0.5">
+                            {/* Bandeau des 3 mois pics (Résidents/Coutumiers, Touristes T-7/T-15/T-30, Permis délivrés) */}
+                            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                              {/* Carte 1 : Pic Résidents (Résident + Coutumier + Total au coin) */}
+                              <div className="rounded-xl border border-blue-200/85 bg-blue-50/35 px-4 py-3 flex items-center justify-between gap-3">
+                                <div className="min-w-0 shrink-0">
+                                  <div className="text-[11px] font-semibold text-blue-800 uppercase tracking-wide">Pic Résidents</div>
+                                  <div className="text-base font-semibold text-slate-900 capitalize mt-0.5 whitespace-nowrap">
                                     {peakResident ? peakResident.label : "Aucun"}
                                   </div>
                                 </div>
-                                <div className="text-2xl font-extrabold text-blue-700 tabular-nums">
-                                  {peakResident ? peakResident.huntersResident.toLocaleString("fr-FR") : 0}
+
+                                <div className="flex items-center divide-x divide-blue-200/80 border-x border-blue-200/70 px-2 sm:px-3">
+                                  <div className="px-2 sm:px-2.5 text-center">
+                                    <div className="text-[10px] font-medium text-slate-500 whitespace-nowrap">Résident</div>
+                                    <div className="text-sm font-semibold text-blue-700 tabular-nums mt-0.5">
+                                      {peakResident ? peakResident.huntersResident.toLocaleString("fr-FR") : 0}
+                                    </div>
+                                  </div>
+                                  <div className="px-2 sm:px-2.5 text-center">
+                                    <div className="text-[10px] font-medium text-slate-500 whitespace-nowrap">Coutumier</div>
+                                    <div className="text-sm font-semibold text-emerald-700 tabular-nums mt-0.5">
+                                      {peakResident ? peakResident.huntersCoutumier.toLocaleString("fr-FR") : 0}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="text-right shrink-0">
+                                  <div className="text-[10px] font-medium text-slate-500 uppercase">Total</div>
+                                  <div className="text-2xl font-semibold text-blue-700 tabular-nums leading-tight">
+                                    {peakResidentTotal.toLocaleString("fr-FR")}
+                                  </div>
                                 </div>
                               </div>
 
-                              <div className="rounded-xl border border-amber-200 bg-amber-50/50 px-4 py-3 flex items-center justify-between gap-3">
-                                <div>
-                                  <div className="text-xs font-semibold text-amber-800 uppercase tracking-wide">Pic Touristes</div>
-                                  <div className="text-lg font-extrabold text-amber-950 capitalize mt-0.5">
+                              {/* Carte 2 : Pic Touristes (T-7, T-15, T-30 + Total au coin) */}
+                              <div className="rounded-xl border border-amber-200/85 bg-amber-50/35 px-4 py-3 flex items-center justify-between gap-3">
+                                <div className="min-w-0 shrink-0">
+                                  <div className="text-[11px] font-semibold text-amber-800 uppercase tracking-wide">Pic Touristes</div>
+                                  <div className="text-base font-semibold text-slate-900 capitalize mt-0.5 whitespace-nowrap">
                                     {peakTouriste ? peakTouriste.label : "Aucun"}
                                   </div>
                                 </div>
-                                <div className="text-2xl font-extrabold text-amber-700 tabular-nums">
-                                  {peakTouriste ? peakTouriste.huntersTouriste.toLocaleString("fr-FR") : 0}
+
+                                <div className="flex items-center divide-x divide-amber-200/80 border-x border-amber-200/70 px-1.5 sm:px-2.5">
+                                  <div className="px-2 text-center" title="Touriste 1 semaine (7 jours)">
+                                    <div className="text-[10px] font-medium text-slate-500 whitespace-nowrap">T-7</div>
+                                    <div className="text-sm font-semibold text-amber-800 tabular-nums mt-0.5">
+                                      {peakTouriste ? Number(peakTouriste.huntersTouriste7 || 0).toLocaleString("fr-FR") : 0}
+                                    </div>
+                                  </div>
+                                  <div className="px-2 text-center" title="Touriste 2 semaines (15 jours)">
+                                    <div className="text-[10px] font-medium text-slate-500 whitespace-nowrap">T-15</div>
+                                    <div className="text-sm font-semibold text-amber-800 tabular-nums mt-0.5">
+                                      {peakTouriste ? Number(peakTouriste.huntersTouriste15 || 0).toLocaleString("fr-FR") : 0}
+                                    </div>
+                                  </div>
+                                  <div className="px-2 text-center" title="Touriste 1 mois (30 jours)">
+                                    <div className="text-[10px] font-medium text-slate-500 whitespace-nowrap">T-30</div>
+                                    <div className="text-sm font-semibold text-amber-800 tabular-nums mt-0.5">
+                                      {peakTouriste ? Number(peakTouriste.huntersTouriste30 || 0).toLocaleString("fr-FR") : 0}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="text-right shrink-0">
+                                  <div className="text-[10px] font-medium text-slate-500 uppercase">Total</div>
+                                  <div className="text-2xl font-semibold text-amber-700 tabular-nums leading-tight">
+                                    {peakTouriste ? peakTouriste.huntersTouriste.toLocaleString("fr-FR") : 0}
+                                  </div>
                                 </div>
                               </div>
 
-                              <div className="rounded-xl border border-purple-200 bg-purple-50/50 px-4 py-3 flex items-center justify-between gap-3">
-                                <div>
-                                  <div className="text-xs font-semibold text-purple-800 uppercase tracking-wide">Pic Permis délivrés</div>
-                                  <div className="text-lg font-extrabold text-purple-950 capitalize mt-0.5">
+                              {/* Carte 3 : Pic Permis délivrés */}
+                              <div className="rounded-xl border border-purple-200/85 bg-purple-50/35 px-4 py-3 flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                  <div className="text-[11px] font-semibold text-purple-800 uppercase tracking-wide">Pic Permis délivrés</div>
+                                  <div className="text-base font-semibold text-slate-900 capitalize mt-0.5 whitespace-nowrap">
                                     {peakPermits ? peakPermits.label : "Aucun"}
                                   </div>
                                 </div>
-                                <div className="text-2xl font-extrabold text-purple-700 tabular-nums">
-                                  {peakPermits ? peakPermits.permitsTotal.toLocaleString("fr-FR") : 0}
+                                <div className="text-right shrink-0">
+                                  <div className="text-[10px] font-medium text-slate-500 uppercase">Total</div>
+                                  <div className="text-2xl font-semibold text-purple-700 tabular-nums leading-tight">
+                                    {peakPermits ? peakPermits.permitsTotal.toLocaleString("fr-FR") : 0}
+                                  </div>
                                 </div>
                               </div>
                             </div>
@@ -4944,6 +5001,15 @@ export default function NationalStatistics({
                                                 </span>
                                                 <strong className="tabular-nums">{row.huntersTouriste}</strong>
                                               </div>
+                                              {row.huntersTouriste > 0 && (
+                                                <div className="pl-4 text-[11px] text-slate-500 flex items-center gap-2">
+                                                  <span>T-7 : {Number(row.huntersTouriste7 || 0)}</span>
+                                                  <span>·</span>
+                                                  <span>T-15 : {Number(row.huntersTouriste15 || 0)}</span>
+                                                  <span>·</span>
+                                                  <span>T-30 : {Number(row.huntersTouriste30 || 0)}</span>
+                                                </div>
+                                              )}
                                               <div className="border-t border-slate-100 pt-1 flex items-center justify-between gap-4 font-semibold text-slate-900">
                                                 <span>Total chasseurs</span>
                                                 <span className="tabular-nums">{row.huntersTotal}</span>
@@ -5029,13 +5095,13 @@ export default function NationalStatistics({
                                         <Pie
                                           data={pieEntries}
                                           cx="50%"
-                                          cy="50%"
-                                          innerRadius={58}
-                                          outerRadius={105}
+                                          cy="46%"
+                                          innerRadius={48}
+                                          outerRadius={82}
                                           paddingAngle={pieEntries.length > 1 ? 3 : 0}
                                           dataKey="value"
                                           nameKey="name"
-                                          label={({ name, value, percent }) => `${name} : ${value} (${(percent * 100).toFixed(0)}%)`}
+                                          label={({ percent }) => `${(percent * 100).toFixed(0)}%`}
                                         >
                                           {pieEntries.map((entry, idx) => {
                                             const dotColor = COLORS[idx % COLORS.length];
@@ -5054,6 +5120,15 @@ export default function NationalStatistics({
                                             const pct = ((Number(v) / pieTotal) * 100).toFixed(1);
                                             return [`${Number(v).toLocaleString('fr-FR')} permis (${pct}%)`, String(name)];
                                           }}
+                                        />
+                                        <Legend
+                                          wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }}
+                                          payload={pieEntries.map((entry, idx) => ({
+                                            id: entry.key,
+                                            value: `${entry.name} : ${entry.value} (${Math.round((entry.value / pieTotal) * 100)}%)`,
+                                            type: 'square' as const,
+                                            color: COLORS[idx % COLORS.length],
+                                          }))}
                                         />
                                       </PieChart>
                                     </ResponsiveContainer>
