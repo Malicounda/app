@@ -1402,6 +1402,108 @@ router.get('/national/revenue-by-month', isAuthenticated, async (_req, res) => {
   }
 });
 
+// GET /api/stats/national/monthly-flux - Flux mensuel des chasseurs enregistrés (par catégorie) & permis délivrés (modèle Observateur)
+router.get('/national/monthly-flux', isAuthenticated, async (req, res) => {
+  try {
+    const regionParam = String(req.query.region || '').trim();
+    const normStr = (s: any) =>
+      String(s || '')
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '');
+    const targetRegionNorm = regionParam && normStr(regionParam) !== 'toutes' ? normStr(regionParam) : '';
+
+    const extractRows = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows || []));
+    const currentYear = new Date().getFullYear();
+
+    const [hunterRows, permitRows] = await Promise.all([
+      db.execute(
+        sql`SELECT
+              created_at,
+              COALESCE(category, '') AS category,
+              COALESCE(region, '') AS region
+            FROM hunters
+            WHERE created_at IS NOT NULL
+              AND EXTRACT(YEAR FROM created_at) = ${currentYear}` as any
+      ).then(extractRows).catch(() => []),
+      db.execute(
+        sql`SELECT
+              COALESCE(p.issue_date::timestamp, p.created_at) AS issued_at,
+              COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), ''), 'national') AS region
+            FROM permits p
+            LEFT JOIN users u ON u.id = p.created_by
+            LEFT JOIN hunters h ON h.id = p.hunter_id
+            WHERE COALESCE(p.issue_date::timestamp, p.created_at) IS NOT NULL
+              AND EXTRACT(YEAR FROM COALESCE(p.issue_date::timestamp, p.created_at)) = ${currentYear}` as any
+      ).then(extractRows).catch(() => []),
+    ]);
+
+    const monthFormatter = new Intl.DateTimeFormat('fr-FR', { month: 'short', year: 'numeric' });
+    const monthlyFluxMap = new Map<
+      string,
+      {
+        monthKey: string;
+        label: string;
+        huntersCoutumier: number;
+        huntersResident: number;
+        huntersTouriste: number;
+        huntersTotal: number;
+        permitsTotal: number;
+      }
+    >();
+
+    for (let m = 0; m < 12; m++) {
+      const d = new Date(currentYear, m, 1);
+      const mk = `${currentYear}-${String(m + 1).padStart(2, '0')}`;
+      monthlyFluxMap.set(mk, {
+        monthKey: mk,
+        label: monthFormatter.format(d),
+        huntersCoutumier: 0,
+        huntersResident: 0,
+        huntersTouriste: 0,
+        huntersTotal: 0,
+        permitsTotal: 0,
+      });
+    }
+
+    for (const h of hunterRows) {
+      if (targetRegionNorm && normStr(h.region) !== targetRegionNorm) continue;
+      if (!h.created_at) continue;
+      const d = new Date(h.created_at);
+      if (Number.isNaN(d.getTime())) continue;
+      const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const entry = monthlyFluxMap.get(mk);
+      if (!entry) continue;
+      const catNorm = normStr(h.category);
+      if (catNorm.includes('coutum')) entry.huntersCoutumier++;
+      else if (catNorm.includes('tourist')) entry.huntersTouriste++;
+      else entry.huntersResident++;
+      entry.huntersTotal++;
+    }
+
+    for (const p of permitRows) {
+      if (targetRegionNorm && normStr(p.region) !== targetRegionNorm) continue;
+      if (!p.issued_at) continue;
+      const d = new Date(p.issued_at);
+      if (Number.isNaN(d.getTime())) continue;
+      const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const entry = monthlyFluxMap.get(mk);
+      if (!entry) continue;
+      entry.permitsTotal++;
+    }
+
+    const monthlyFlux = Array.from(monthlyFluxMap.values()).sort((a, b) =>
+      a.monthKey.localeCompare(b.monthKey)
+    );
+    return res.json(monthlyFlux);
+  } catch (error) {
+    console.error('Erreur /api/stats/national/monthly-flux:', error);
+    return res.status(500).json({ message: 'Erreur lors de la récupération du flux mensuel' });
+  }
+});
+
 // GET /api/stats/sector/revenue-by-month - évolution mensuelle des recettes pour un agent de secteur (permits + taxes + infractions)
 router.get('/sector/revenue-by-month', isAuthenticated, async (req, res) => {
   try {

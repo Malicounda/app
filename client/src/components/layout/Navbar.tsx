@@ -7,7 +7,6 @@ import {
     FileText,
     History,
     Home,
-    LogOut,
     MessageSquare,
     Settings,
     UserCircle,
@@ -17,7 +16,7 @@ import { useLocation } from "wouter";
 
 export default function Navbar() {
   const [location, navigate] = useLocation();
-  const { logout, user } = useAuth();
+  const { user } = useAuth();
   const { data: unreadAlertsData } = useUnreadNotificationsCount();
   const unreadAlerts = unreadAlertsData?.count ?? 0;
   const { data: unreadMessagesData } = useUnreadMessagesCount();
@@ -36,51 +35,47 @@ export default function Navbar() {
     return location === path;
   };
 
-  const handleLogout = async () => {
-    await logout();
-  };
-
   const adminNavItems = [
-    { path: "/admin", label: "Tableau de Bord", icon: <Home className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/hunters", label: "Chasseurs", icon: <Users className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/permits", label: "Permis", icon: <FileText className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/alerts", label: "Alertes", icon: <Bell className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/sms", label: "SMS", icon: <MessageSquare className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/history", label: "Historique", icon: <History className="h-5 w-5 md:mr-1 shrink-0" /> },
+    { path: "/admin", label: "Tableau de Bord", icon: <Home className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/hunters", label: "Chasseurs", icon: <Users className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/permits", label: "Permis", icon: <FileText className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/alerts", label: "Alertes", icon: <Bell className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/sms", label: "SMS", icon: <MessageSquare className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/history", label: "Historique", icon: <History className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
   ];
 
   const regionalAgentNavItems = [
-    { path: "/regional", label: "Tableau de Bord", icon: <Home className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/hunters", label: "Chasseurs", icon: <Users className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/permits", label: "Permis", icon: <FileText className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/alerts", label: "Alertes", icon: <Bell className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/taxes", label: "Taxes d'Abattage", icon: <TaxesIcon className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/regional-sms", label: "SMS", icon: <MessageSquare className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/history", label: "Historique", icon: <History className="h-5 w-5 md:mr-1 shrink-0" /> },
+    { path: "/regional", label: "Tableau de Bord", icon: <Home className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/hunters", label: "Chasseurs", icon: <Users className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/permits", label: "Permis", icon: <FileText className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/alerts", label: "Alertes", icon: <Bell className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/taxes", label: "Taxes d'Abattage", icon: <TaxesIcon className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/regional-sms", label: "SMS", icon: <MessageSquare className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/history", label: "Historique", icon: <History className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
   ];
 
   const sectorAgentNavItems = [
-    { path: "/sector", label: "Tableau de Bord", icon: <Home className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/sector-hunters", label: "Chasseurs", icon: <Users className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/sector-permits", label: "Permis", icon: <FileText className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/alerts", label: "Alertes", icon: <Bell className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/taxes", label: "Taxes d'Abattage", icon: <TaxesIcon className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/sector-sms", label: "SMS", icon: <MessageSquare className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/history", label: "Historique", icon: <History className="h-5 w-5 md:mr-1 shrink-0" /> },
+    { path: "/sector", label: "Tableau de Bord", icon: <Home className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/sector-hunters", label: "Chasseurs", icon: <Users className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/sector-permits", label: "Permis", icon: <FileText className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/alerts", label: "Alertes", icon: <Bell className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/taxes", label: "Taxes d'Abattage", icon: <TaxesIcon className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/sector-sms", label: "SMS", icon: <MessageSquare className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/history", label: "Historique", icon: <History className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
   ];
 
   const hunterNavItems = [
-    { path: "/profile", label: "Mon Profil", icon: <UserCircle className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/permit-request", label: "Demande Permis", icon: <FilePlus2 className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/sms", label: "Messagerie", icon: <MessageSquare className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/alerts", label: "Alertes", icon: <Bell className="h-5 w-5 md:mr-1 shrink-0" /> },
+    { path: "/profile", label: "Mon Profil", icon: <UserCircle className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/permit-request", label: "Demande Permis", icon: <FilePlus2 className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/sms", label: "Messagerie", icon: <MessageSquare className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/alerts", label: "Alertes", icon: <Bell className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
   ];
 
   // Guide items de navigation (similaires aux chasseurs mais sans tableau de bord)
   const guideNavItems = [
-    { path: "/profile", label: "Mon Profil", icon: <UserCircle className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/sms", label: "Messagerie", icon: <MessageSquare className="h-5 w-5 md:mr-1 shrink-0" /> },
-    { path: "/alerts", label: "Alertes", icon: <Bell className="h-5 w-5 md:mr-1 shrink-0" /> },
+    { path: "/profile", label: "Mon Profil", icon: <UserCircle className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/sms", label: "Messagerie", icon: <MessageSquare className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/alerts", label: "Alertes", icon: <Bell className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
   ];
 
   // Sélectionner les éléments de navigation en fonction du rôle normalisé
@@ -107,49 +102,66 @@ export default function Navbar() {
     navItems = isSuperAdmin ? [] : adminNavItems;
   }
 
+  const roleLabel =
+    normalizedRole === "admin"
+      ? (isSuperAdmin ? "Super Administrateur" : "Administrateur")
+      : normalizedRole === "agent" || normalizedRole.includes("regional")
+        ? "Agent Régional"
+        : normalizedRole === "sub-agent" || normalizedRole.includes("secteur")
+          ? "Agent Secteur"
+          : normalizedRole === "hunter"
+            ? "Chasseur"
+            : normalizedRole.includes("guide")
+              ? "Guide de chasse"
+              : "";
+
   return (
-    <nav className="bg-green-600 text-white shadow-md sticky top-0 z-50 w-full">
-      <div className="w-full max-w-7xl mx-auto px-1.5 sm:px-3">
-        <div className="flex justify-between items-center">
-          <div className="hidden md:block flex-1"></div>
-          <div className="w-full md:w-auto flex-auto overflow-x-auto no-scrollbar py-1.5">
-            <ul className="flex w-full md:w-auto justify-around md:justify-center items-center gap-1 md:gap-3">
+    <nav className="sticky top-0 z-50 w-full bg-[#e9edf3] pt-2.5 pb-1.5 px-2 sm:px-4">
+      <div className="w-full max-w-7xl mx-auto">
+        <div className="flex justify-between items-center gap-2">
+          <div className="hidden md:block flex-1" />
+          <div className="w-full md:w-auto flex-auto overflow-x-auto no-scrollbar py-1 px-0.5">
+            <ul className="flex w-full md:w-auto justify-around md:justify-center items-center gap-1.5 md:gap-2.5">
               {navItems.map((item) => {
+                const active = isActive(item.path);
                 const isAlerts = item.path === "/alerts";
                 const isSms = item.path === "/sms" || item.path === "/regional-sms" || item.path === "/sector-sms";
                 const badgeCount = isAlerts ? unreadAlerts : isSms ? unreadMessages : 0;
                 return (
                 <li key={item.path} className="shrink-0">
                   <button
-                    className={`relative px-2.5 sm:px-3 md:px-4 py-1.5 md:py-2 text-xs md:text-sm font-medium rounded-full transition-all duration-200
-                      ${isActive(item.path)
-                        ? "bg-white bg-opacity-20 shadow-inner"
-                        : "hover:bg-white hover:bg-opacity-10"}`}
+                    type="button"
+                    className={`relative inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 md:px-4 py-1.5 md:py-2 text-xs md:text-sm rounded-xl bg-white border-2 transition-all duration-150 active:border-amber-400 active:ring-2 active:ring-amber-300/60 active:scale-[0.98] focus-visible:outline-none focus-visible:border-amber-400 focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
+                      active
+                        ? "border-amber-400 text-slate-950 font-semibold shadow-sm ring-2 ring-amber-300/45"
+                        : "border-slate-200/80 text-slate-700 font-medium shadow-xs hover:text-slate-950 hover:border-amber-300/90 hover:shadow-sm"
+                    }`}
                     onClick={() => navigate(item.path)}
                     title={item.label}
                     aria-label={item.label}
+                    aria-current={active ? "page" : undefined}
                   >
-                    <span className="flex items-center justify-center gap-1">
-                      <span className="relative flex items-center">
+                    <span className="flex items-center justify-center gap-1.5">
+                      <span className={`relative flex items-center transition-colors ${active ? "text-amber-600" : "text-emerald-700"}`}>
                         {item.icon}
                         {badgeCount > 0 && (
-                          <span className={`md:hidden absolute -top-1.5 -right-2 inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold ${isAlerts ? 'bg-red-500 text-white' : 'bg-blue-500 text-white'}`}>
+                          <span className={`md:hidden absolute -top-2 -right-2 inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold ${isAlerts ? 'bg-red-600 text-white' : 'bg-blue-600 text-white'}`}>
                             {badgeCount}
                           </span>
                         )}
                       </span>
-                      <span className="hidden md:inline-flex items-center gap-2 whitespace-nowrap">
+                      <span className="hidden md:inline-flex items-center gap-1.5 whitespace-nowrap">
+                        {item.label}
                         {isAlerts && unreadAlerts > 0 && (
-                          <span className="inline-flex items-center justify-center min-w-[18px] h-5 px-1 rounded-full bg-red-100/80 text-red-700 border border-red-200/50 text-xs font-semibold">
+                          <span className="inline-flex items-center justify-center min-w-[18px] h-5 px-1.5 rounded-full bg-red-50 text-red-700 border border-red-200 text-xs font-semibold tabular-nums">
                             {unreadAlerts}
                           </span>
                         )}
                         {isSms && unreadMessages > 0 && (
-                          <span className="inline-flex items-center justify-center min-w-[18px] h-5 px-1 rounded-full bg-blue-100/80 text-blue-700 border border-blue-200/50 text-xs font-semibold">
+                          <span className="inline-flex items-center justify-center min-w-[18px] h-5 px-1.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold tabular-nums">
                             {unreadMessages}
                           </span>
                         )}
-                        {item.label}
                       </span>
                     </span>
                   </button>
@@ -159,29 +171,24 @@ export default function Navbar() {
             </ul>
           </div>
           <div className="hidden md:flex flex-1 justify-end items-center gap-2">
-            {/* Badge indiquant le rôle de l'utilisateur - version simplifiée sans icône */}
-            <div className="hidden md:flex px-3 py-1 bg-white bg-opacity-20 rounded-full text-xs items-center">
-              <span>
-                {normalizedRole === "admin" && (isSuperAdmin ? "Super Administrateur" : "Administrateur")}
-                {normalizedRole === "agent" && "Agent Régional"}
-                {(normalizedRole === "sub-agent" || normalizedRole.includes("secteur")) && "Agent Secteur"}
-                {normalizedRole === "hunter" && "Chasseur"}
-                {normalizedRole.includes("guide") && "Guide de chasse"}
-              </span>
-            </div>
+            {roleLabel && (
+              <div className="hidden md:flex px-3 py-1.5 bg-white/95 border border-slate-200/90 text-slate-600 rounded-xl shadow-xs text-xs font-medium items-center whitespace-nowrap">
+                <span>{roleLabel}</span>
+              </div>
+            )}
 
             {normalizedRole === "admin" && isSuperAdmin && (
               <button
-                className={`px-3 py-1.5 text-xs md:text-sm font-medium rounded-full transition-all duration-300
-                  ${isActive("/settings")
-                    ? "bg-white bg-opacity-20 shadow-inner"
-                    : "hover:bg-white hover:bg-opacity-10"}`}
+                type="button"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs md:text-sm font-medium rounded-xl bg-white transition-all duration-150 ${
+                  isActive("/settings")
+                    ? "border-2 border-amber-400 text-slate-950 shadow-sm ring-2 ring-amber-300/45"
+                    : "border border-slate-200/90 text-slate-700 shadow-xs hover:border-amber-300/90 hover:text-slate-950"
+                }`}
                 onClick={() => navigate("/settings")}
               >
-                <span className="flex items-center">
-                  <Settings className="h-6 w-6" />
-                  <span className="hidden md:inline ml-2">Paramètres</span>
-                </span>
+                <Settings className={`h-4 w-4 ${isActive("/settings") ? "text-amber-600" : "text-emerald-700"}`} />
+                <span className="hidden md:inline">Paramètres</span>
               </button>
             )}
           </div>

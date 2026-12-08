@@ -409,6 +409,23 @@ export default function NationalStatistics({
     staleTime: 5_000,
   });
 
+  const { data: nationalMonthlyFlux = [], isLoading: nationalMonthlyFluxLoading } = useQuery<TerritorialMonthlyFluxRow[]>({
+    queryKey: ["/api/stats/national/monthly-flux", categoriesRegionFilter],
+    enabled: Boolean(user) && !territorialScope && showCategoriesAnalysis,
+    queryFn: async () => {
+      const qs = categoriesRegionFilter && categoriesRegionFilter !== 'toutes'
+        ? `?region=${encodeURIComponent(categoriesRegionFilter)}`
+        : '';
+      const resp = await apiRequest<any>("GET", `/api/stats/national/monthly-flux${qs}`);
+      if (!(resp as any).ok) {
+        return [] as TerritorialMonthlyFluxRow[];
+      }
+      return ((resp as any).data || []) as TerritorialMonthlyFluxRow[];
+    },
+    placeholderData: keepPreviousData,
+    staleTime: 5_000,
+  });
+
   const { data: revenueByDepartment = [], isLoading: revenueByDepartmentLoading } = useQuery<RevenueDepartmentRow[]>({
     queryKey: ["/api/stats/national/revenue-by-department"],
     enabled: Boolean(user),
@@ -4765,10 +4782,11 @@ export default function NationalStatistics({
               </Card>
             </TabsContent>
             <TabsContent value="categories" className="space-y-4">
-              {Boolean(territorialScope) ? (
+              {Boolean(territorialScope) || showCategoriesAnalysis ? (
                   <div className="space-y-4">
                     {(() => {
-                      const fluxRows = territorialScope?.monthlyFlux || [];
+                      const fluxRows = territorialScope ? (territorialScope?.monthlyFlux || []) : nationalMonthlyFlux;
+                      const isFluxLoading = !territorialScope && (nationalMonthlyFluxLoading || pcbrLoading);
                       const peakResident = fluxRows.reduce<TerritorialMonthlyFluxRow | null>(
                         (best, r) => (r.huntersResident > (best?.huntersResident ?? 0) ? r : best),
                         null
@@ -4796,15 +4814,52 @@ export default function NationalStatistics({
 
                       return (
                         <Card>
-                          <CardHeader className="pb-3">
-                            <CardTitle>Flux mensuel des Chasseurs enregistrés &amp; Permis délivrés</CardTitle>
-                            <p className="text-xs text-muted-foreground mt-0.5">
-                              {isSubZoneMode
-                                ? `Suivi mensuel par catégorie de chasseur et comparaison avec les permis délivrés par ${geoUnitLower}`
-                                : `Vue nationale — suivi mensuel par catégorie de chasseur et comparaison avec les permis délivrés par ${geoUnitLower}`}
-                            </p>
+                          <CardHeader className="pb-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                            <div>
+                              <CardTitle>Flux mensuel des Chasseurs enregistrés &amp; Permis délivrés</CardTitle>
+                              <p className="text-xs text-muted-foreground mt-0.5">
+                                {isSubZoneMode
+                                  ? `Suivi mensuel par catégorie de chasseur et comparaison avec les permis délivrés par ${geoUnitLower}`
+                                  : `Vue nationale — suivi mensuel par catégorie de chasseur et comparaison avec les permis délivrés par ${geoUnitLower}`}
+                              </p>
+                            </div>
+                            {!territorialScope && (
+                              <div className="flex flex-wrap items-center gap-2 print:hidden">
+                                {!isRegionLocked && (
+                                  <div className="flex items-center gap-2">
+                                    <Label className="text-sm font-medium whitespace-nowrap">Région :</Label>
+                                    <Select value={categoriesRegionFilter} onValueChange={setCategoriesRegionFilter}>
+                                      <SelectTrigger className="w-[200px] bg-white">
+                                        <SelectValue placeholder="Toutes les régions" />
+                                      </SelectTrigger>
+                                      <SelectContent>
+                                        <SelectItem value="toutes">Toutes les régions</SelectItem>
+                                        {categoriesRegionOptions.map((opt) => (
+                                          <SelectItem key={opt.value} value={opt.value}>
+                                            {opt.label}
+                                          </SelectItem>
+                                        ))}
+                                      </SelectContent>
+                                    </Select>
+                                  </div>
+                                )}
+                                <Button
+                                  variant="default"
+                                  size="sm"
+                                  onClick={() => setShowCategoriesAnalysis(false)}
+                                >
+                                  Retour aux répartitions
+                                </Button>
+                              </div>
+                            )}
                           </CardHeader>
                           <CardContent className="space-y-5">
+                            {isFluxLoading ? (
+                              <div className="flex items-center justify-center h-[420px] text-sm text-muted-foreground">
+                                Chargement...
+                              </div>
+                            ) : (
+                            <>
                             {/* Bandeau des 3 mois pics */}
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                               <div className="rounded-xl border border-blue-200 bg-blue-50/50 px-4 py-3 flex items-center justify-between gap-3">
@@ -4975,7 +5030,7 @@ export default function NationalStatistics({
                                           cy="50%"
                                           innerRadius={58}
                                           outerRadius={105}
-                                          paddingAngle={3}
+                                          paddingAngle={pieEntries.length > 1 ? 3 : 0}
                                           dataKey="value"
                                           nameKey="name"
                                           label={({ name, value, percent }) => `${name} : ${value} (${(percent * 100).toFixed(0)}%)`}
@@ -5004,96 +5059,14 @@ export default function NationalStatistics({
                                 )}
                               </div>
                             </div>
+                            </>
+                            )}
                           </CardContent>
                         </Card>
                       );
                     })()}
                   </div>
-                ) : showCategoriesAnalysis ? (
-                <Card>
-                  <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                    <CardTitle>Permis délivrés par {geoUnitLower} (%)</CardTitle>
-                    <div className="flex flex-wrap items-center gap-2 print:hidden">
-                      {!isRegionLocked && (
-                        <div className="flex items-center gap-2">
-                          <Label className="text-sm font-medium whitespace-nowrap">Région :</Label>
-                          <Select value={categoriesRegionFilter} onValueChange={setCategoriesRegionFilter}>
-                            <SelectTrigger className="w-[200px] bg-white">
-                              <SelectValue placeholder="Toutes les régions" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="toutes">Toutes les régions</SelectItem>
-                              {categoriesRegionOptions.map((opt) => (
-                                <SelectItem key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      )}
-                      <Button
-                        variant="default"
-                        size="sm"
-                        onClick={() => setShowCategoriesAnalysis(false)}
-                      >
-                        Retour aux répartitions
-                      </Button>
-                    </div>
-                  </CardHeader>
-                  <CardContent>
-                    {pcbrLoading ? (
-                      <div className="flex items-center justify-center h-[420px] text-sm text-muted-foreground">Chargement...</div>
-                    ) : (() => {
-                      const pieEntries = isSubZoneMode
-                        ? subZoneStatsRows
-                            .filter((z) => z.activePermits > 0)
-                            .map((z) => ({ key: z.zone, name: z.zone, value: z.activePermits }))
-                        : permitsPivotTable.rows
-                            .filter((r) => r.total > 0)
-                            .map((r) => ({ key: r.regionKey, name: r.regionLabel, value: r.total }));
-                      const pieTotal = pieEntries.reduce((s, e) => s + e.value, 0) || 1;
-                      if (pieEntries.length === 0) {
-                        return (
-                          <div className="flex items-center justify-center h-[420px] text-sm text-muted-foreground">
-                            Aucun permis délivré.
-                          </div>
-                        );
-                      }
-                      return (
-                        <div className="h-[420px]">
-                          <ResponsiveContainer width="100%" height="100%">
-                            <PieChart>
-                              <Pie
-                                data={pieEntries}
-                                cx="50%"
-                                cy="50%"
-                                innerRadius={75}
-                                outerRadius={145}
-                                paddingAngle={3}
-                                dataKey="value"
-                                nameKey="name"
-                                label={({ name, value, percent }) => `${name} : ${value} (${(percent * 100).toFixed(0)}%)`}
-                              >
-                                {pieEntries.map((entry, idx) => (
-                                  <Cell key={`perm-reg-${entry.key}`} fill={COLORS[idx % COLORS.length]} />
-                                ))}
-                              </Pie>
-                              <Tooltip
-                                formatter={(v: any, name: any) => {
-                                  const pct = ((Number(v) / pieTotal) * 100).toFixed(1);
-                                  return [`${Number(v).toLocaleString('fr-FR')} permis (${pct}%)`, String(name)];
-                                }}
-                              />
-                              <Legend />
-                            </PieChart>
-                          </ResponsiveContainer>
-                        </div>
-                      );
-                    })()}
-                  </CardContent>
-                </Card>
-              ) : (
+                ) : (
               /* Deux diagrammes circulaires (Donuts) côte à côte, agrandis et rapprochés */
               <div className="grid gap-4 md:grid-cols-2">
                 <Card className="col-span-1">
