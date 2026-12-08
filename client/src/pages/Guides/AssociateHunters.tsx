@@ -32,7 +32,9 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { BadgeCheck, Eye, FileText, Loader2, Phone, XCircle, Trash2, UserPlus } from "lucide-react";
+import { BadgeCheck, Eye, FileText, Loader2, Phone, XCircle, Trash2, UserPlus, Search, Users, ArrowLeft } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { useLocation } from "wouter";
 
 // Types pour les données
 interface Hunter {
@@ -81,20 +83,20 @@ export default function AssociateHuntersPage() {
   const { toast } = useToast();
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [, setLocation] = useLocation();
   const [hunterToRemove, setHunterToRemove] = useState<{ hunterId: number; name: string; permitNumber?: string | null } | null>(null);
-  const [page, setPage] = useState(1);
-  const pageSize = 5;
+  const [searchQuery, setSearchQuery] = useState("");
 
   // Vérifier si l'utilisateur est un guide de chasse
   const isHuntingGuide = user?.role === "hunting-guide";
 
-  // Récupérer les informations du guide connecté (cache persistant entre changements d'onglet)
+  // Partage exactement le même cache léger (?includePhoto=false) que GuideDashboard -> 0 requête redondante !
   const { data: guideInfo, isLoading: isLoadingGuide } = useQuery<GuideMeInfo>({
-    queryKey: ["/api/guides", user?.id],
-    queryFn: () => apiRequest<GuideMeInfo>({ url: `/api/guides/${user?.id}`, method: "GET" }),
+    queryKey: ["/api/guides", user?.id, "lite"],
+    queryFn: () => apiRequest<GuideMeInfo>({ url: `/api/guides/${user?.id}?includePhoto=false`, method: "GET" }),
     enabled: !!user?.id && isHuntingGuide,
     staleTime: 5 * 60_000,
+    gcTime: 30 * 60_000,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
     placeholderData: keepPreviousData,
@@ -110,6 +112,17 @@ export default function AssociateHuntersPage() {
     refetchOnReconnect: true,
     placeholderData: keepPreviousData,
     staleTime: 5 * 60_000,
+    gcTime: 30 * 60_000,
+  });
+
+  const filteredHunters = associatedHunters.filter((assoc) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    const fullName = `${assoc.hunter?.firstName || ""} ${assoc.hunter?.lastName || ""}`.toLowerCase();
+    const permit = (assoc.hunter?.permitNumber || "").toLowerCase();
+    const region = (assoc.hunter?.region || "").toLowerCase();
+    const phone = (assoc.hunter?.phone || "").toLowerCase();
+    return fullName.includes(q) || permit.includes(q) || region.includes(q) || phone.includes(q);
   });
 
 
@@ -172,67 +185,114 @@ export default function AssociateHuntersPage() {
     );
   }
 
-  if (isLoadingGuide || isLoadingAssociations) {
+  if ((isLoadingGuide && !guideInfo) || (isLoadingAssociations && associatedHunters.length === 0)) {
     return (
       <div className="container mx-auto pt-24 pb-20 flex justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <Loader2 className="h-8 w-8 animate-spin text-emerald-600" />
       </div>
     );
   }
 
   return (
-    <div className="w-full max-w-5xl mx-auto px-3 sm:px-6 pt-3 sm:pt-5 pb-24 min-w-0">
-      {/* Barre d'action fluide et adaptative */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <p className="text-xs sm:text-sm text-slate-600 sm:max-w-xl leading-relaxed">
-          En tant que guide de chasse, vous pouvez associer des chasseurs à votre compte pour faciliter le suivi de leurs activités.
-        </p>
-        <div className="w-full sm:w-auto shrink-0">
-          {guideInfo?.id ? (
-            <AssociateHunters
-              guideId={String(guideInfo.id)}
-              onAssociationComplete={() => {
-                queryClient.invalidateQueries({ queryKey: ["/api/guides"] });
-                refetchAssociations();
-              }}
-              trigger={
-                <Button className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-4 py-2.5 h-auto min-h-[42px] rounded-xl shadow-sm whitespace-nowrap">
-                  <UserPlus className="h-4 w-4 shrink-0" />
-                  <span>Associer des chasseurs</span>
-                </Button>
-              }
-            />
-          ) : (
-            <Button disabled className="w-full sm:w-auto rounded-xl bg-slate-200 text-slate-500">
-              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-              Chargement...
+    <div className="w-full max-w-5xl mx-auto px-3 sm:px-6 pt-2 sm:pt-4 pb-28 min-w-0 space-y-3.5 touch-pan-y">
+      {/* En-tête dynamique + compteur + bouton Associer */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-xs space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => setLocation("/guide")}
+              className="h-9 w-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 shrink-0"
+              aria-label="Retour"
+            >
+              <ArrowLeft className="h-4 w-4" />
             </Button>
-          )}
-        </div>
-      </div>
-
-      <Card className="rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <CardContent className="p-0 sm:p-4 md:p-6">
-          {associatedHunters && associatedHunters.length > 0 ? (
-            <div className="divide-y divide-slate-100">
-              {associatedHunters.map((assoc: GuideHunter) => (
-                <HunterAssociationRow
-                  key={assoc.id}
-                  assoc={assoc}
-                  onRemove={() => handleRemoveHunter(assoc)}
-                  removing={removeHunterAssociationMutation.isPending}
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="py-8 px-4 text-center">
-              <p className="text-muted-foreground text-xs sm:text-sm">
-                Vous n'avez pas encore de chasseurs associés à votre compte.
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="text-base sm:text-xl font-bold text-slate-900 truncate">
+                  Mes Chasseurs Associés
+                </h1>
+                <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200 hover:bg-emerald-100 text-xs font-bold">
+                  {associatedHunters.length}
+                </Badge>
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5 truncate">
+                Suivez les permis, taxes et déclarez leurs prélèvements rapidement.
               </p>
             </div>
-          )}
-        </CardContent>
-      </Card>
+          </div>
+
+          <div className="w-full sm:w-auto shrink-0">
+            {guideInfo?.id ? (
+              <AssociateHunters
+                guideId={String(guideInfo.id)}
+                onAssociationComplete={() => {
+                  queryClient.invalidateQueries({ queryKey: ["/api/guides"] });
+                  refetchAssociations();
+                }}
+                trigger={
+                  <Button className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2.5 h-10 rounded-xl shadow-xs whitespace-nowrap">
+                    <UserPlus className="h-4 w-4 shrink-0" />
+                    <span>Associer un chasseur</span>
+                  </Button>
+                }
+              />
+            ) : (
+              <Button disabled className="w-full sm:w-auto h-10 rounded-xl bg-slate-200 text-slate-500">
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                Chargement...
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Barre de recherche instantanée */}
+        {associatedHunters.length > 0 && (
+          <div className="relative">
+            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Rechercher par nom, n° de permis ou région..."
+              className="pl-9 h-10 rounded-xl bg-slate-50 border-slate-200 text-sm focus:bg-white"
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Liste fluide des chasseurs associés */}
+      {associatedHunters.length === 0 ? (
+        <Card className="rounded-2xl border border-slate-200 shadow-xs">
+          <CardContent className="py-10 px-4 text-center space-y-2">
+            <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
+              <Users className="h-6 w-6" />
+            </div>
+            <p className="text-slate-800 font-semibold text-sm">Aucun chasseur associé</p>
+            <p className="text-muted-foreground text-xs max-w-xs mx-auto">
+              Appuyez sur « Associer un chasseur » pour lier un chasseur à votre compte guide.
+            </p>
+          </CardContent>
+        </Card>
+      ) : filteredHunters.length === 0 ? (
+        <Card className="rounded-2xl border border-slate-200 shadow-xs">
+          <CardContent className="py-8 px-4 text-center text-xs sm:text-sm text-slate-500">
+            Aucun chasseur ne correspond à « {searchQuery} ».
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="space-y-2.5">
+          {filteredHunters.map((assoc: GuideHunter) => (
+            <HunterAssociationRow
+              key={assoc.id}
+              assoc={assoc}
+              onRemove={() => handleRemoveHunter(assoc)}
+              removing={removeHunterAssociationMutation.isPending}
+            />
+          ))}
+        </div>
+      )}
 
       {/* Dialog de confirmation adaptatif (mobile / tablette / ordinateur) */}
       <Dialog
@@ -480,13 +540,13 @@ function HunterAssociationRow({
 
   return (
     <>
-      <div 
-        className="relative py-3 px-3 sm:px-4 transition-colors hover:bg-slate-50 cursor-pointer" 
+      <div
+        className="relative bg-white rounded-2xl border border-slate-200/90 p-3.5 shadow-xs transition-all hover:border-emerald-200 hover:shadow-sm cursor-pointer"
         onClick={() => setOpenContactOptions(true)}
       >
         <div className="flex items-center gap-3">
           {/* Avatar */}
-          <div className="w-12 h-12 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 font-semibold shrink-0 overflow-hidden">
+          <div className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-emerald-800 font-bold shrink-0 overflow-hidden">
             {photoUrl ? (
               <img src={photoUrl} alt="Photo du chasseur" className="w-full h-full object-cover" />
             ) : (
@@ -496,46 +556,69 @@ function HunterAssociationRow({
           {/* Infos principales */}
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2">
-              <span className="font-semibold text-slate-800 text-base truncate">
+              <span className="font-bold text-slate-900 text-sm sm:text-base truncate">
                 {assoc.hunter?.firstName} {assoc.hunter?.lastName}
               </span>
             </div>
             <div className="text-xs text-slate-500 truncate mt-0.5">
-              N° Permis : {displayPermitNumber || '—'}
+              Permis : <span className="font-medium text-slate-700">{displayPermitNumber || '—'}</span>
             </div>
-            <div className="flex items-center gap-2 mt-1">
+            <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
               {loadingPermits ? (
-                <span className="text-[10px] text-slate-400">Chargement...</span>
+                <span className="text-[11px] text-slate-400">Vérification...</span>
               ) : hasActive ? (
-                <span className="flex items-center text-[10px] text-emerald-600 font-medium"><BadgeCheck className="w-3 h-3 mr-0.5" /> Permis actif</span>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                  <BadgeCheck className="w-3 h-3 mr-1" /> Permis actif
+                </span>
               ) : hasPermits ? (
-                <span className="flex items-center text-[10px] text-amber-600 font-medium"><XCircle className="w-3 h-3 mr-0.5" /> Permis expiré</span>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] bg-amber-50 text-amber-700 border border-amber-200 font-semibold">
+                  <XCircle className="w-3 h-3 mr-1" /> Expiré
+                </span>
               ) : (
-                <span className="text-[10px] text-slate-400">Aucun permis</span>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] bg-slate-100 text-slate-500">
+                  Aucun permis
+                </span>
               )}
               {taxes.length > 0 && (
-                <span className="flex items-center text-[10px] text-blue-600 font-medium ml-1"><FileText className="w-3 h-3 mr-0.5" /> {taxes.length} taxe(s)</span>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
+                  <FileText className="w-3 h-3 mr-1" /> {taxes.length} taxe{taxes.length > 1 ? 's' : ''}
+                </span>
               )}
             </div>
           </div>
-          {/* Retirer button */}
-          <div className="shrink-0 pl-2">
+          {/* Actions rapides tactiles */}
+          <div className="shrink-0 flex items-center gap-1">
+            {hasPermits && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={(e) => { e.stopPropagation(); handleViewPermit(activePermit || permits[0]); }}
+                className="h-9 w-9 rounded-xl text-emerald-700 bg-emerald-50/70 hover:bg-emerald-100"
+                title="Voir le permis"
+              >
+                <Eye className="h-4 w-4" />
+              </Button>
+            )}
+            {taxes.length > 0 && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={(e) => { e.stopPropagation(); setOpenTaxes(true); }}
+                className="h-9 w-9 rounded-xl text-blue-700 bg-blue-50/70 hover:bg-blue-100"
+                title="Voir les taxes"
+              >
+                <FileText className="h-4 w-4" />
+              </Button>
+            )}
             <Button
               variant="ghost"
-              size="sm"
+              size="icon"
               onClick={(e) => { e.stopPropagation(); onRemove(); }}
               disabled={removing}
-              className="text-red-500 hover:text-red-700 hover:bg-red-50 h-10 px-3 rounded-xl transition-colors"
+              className="h-9 w-9 rounded-xl text-red-500 hover:text-red-700 hover:bg-red-50"
               title="Retirer le chasseur"
             >
-              {removing ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <div className="flex items-center gap-2">
-                  <Trash2 className="h-4 w-4" />
-                  <span className="hidden sm:inline text-sm font-medium">Retirer</span>
-                </div>
-              )}
+              {removing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
             </Button>
           </div>
         </div>
@@ -605,73 +688,104 @@ function HunterAssociationRow({
         </DialogContent>
       </Dialog>
 
-      {/* Dialog Quitus */}
+      {/* Dialog Quitus (scroll tactile fluide unique) */}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-[95vw] sm:max-w-3xl md:max-w-4xl max-h-[90vh] overflow-auto p-4 sm:p-6">
-          <DialogHeader className="mb-2">
+        <DialogContent className="max-w-[95vw] sm:max-w-3xl md:max-w-4xl max-h-[88dvh] flex flex-col overflow-hidden p-0 rounded-2xl">
+          <DialogHeader className="shrink-0 px-4 sm:px-6 pt-4 pb-3 border-b border-slate-100">
             <DialogTitle className="text-base sm:text-lg">Quitus du Permis</DialogTitle>
             <DialogDescription className="text-xs sm:text-sm">
               Visualisation du permis du chasseur {assoc.hunter?.firstName} {assoc.hunter?.lastName}
             </DialogDescription>
           </DialogHeader>
-          {selectedPermit ? (
-            <div className="max-h-[60vh] sm:max-h-[70vh] overflow-auto">
-              {/* PermitCard attend des types de @shared/schema; on caste pour l'affichage */}
+          <div
+            className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y p-4 sm:p-6"
+            style={{ WebkitOverflowScrolling: "touch" }}
+          >
+            {selectedPermit ? (
               <PermitCard permit={selectedPermit as any} hunter={assoc.hunter as any} />
-            </div>
-          ) : (
-            <div className="text-center text-muted-foreground py-4 sm:py-8 text-xs sm:text-sm">Aucun permis à afficher</div>
-          )}
+            ) : (
+              <div className="text-center text-muted-foreground py-6 text-xs sm:text-sm">Aucun permis à afficher</div>
+            )}
+          </div>
         </DialogContent>
       </Dialog>
 
-      {/* Dialog Taxes d'abattage */}
+      {/* Dialog Taxes d'abattage (scroll tactile fluide + cartes lisibles sur mobile) */}
       <Dialog open={openTaxes} onOpenChange={setOpenTaxes}>
-        <DialogContent className="max-w-[95vw] sm:max-w-2xl md:max-w-3xl max-h-[90vh] overflow-auto">
-          <DialogHeader>
-            <DialogTitle className="text-base sm:text-lg">Taxes d'abattage</DialogTitle>
+        <DialogContent className="max-w-[95vw] sm:max-w-2xl md:max-w-3xl max-h-[88dvh] flex flex-col overflow-hidden p-0 rounded-2xl">
+          <DialogHeader className="shrink-0 px-4 sm:px-6 pt-4 pb-3 border-b border-slate-100">
+            <DialogTitle className="text-base sm:text-lg">Taxes d&apos;abattage</DialogTitle>
             <DialogDescription className="text-xs sm:text-sm">
               Déclarations enregistrées pour {assoc.hunter?.firstName} {assoc.hunter?.lastName}
             </DialogDescription>
           </DialogHeader>
-          {taxes.length > 0 ? (
-            <div className="max-h-[60vh] overflow-auto">
-              <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="text-xs sm:text-sm">N°</TableHead>
-                    <TableHead className="text-xs sm:text-sm">Date</TableHead>
-                    <TableHead className="text-xs sm:text-sm">Espèce</TableHead>
-                    <TableHead className="text-xs sm:text-sm">Qté</TableHead>
-                    <TableHead className="text-xs sm:text-sm hidden sm:table-cell">Reste</TableHead>
-                    <TableHead className="text-xs sm:text-sm">Montant</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {taxes.map((t) => (
-                    <TableRow key={t.id}>
-                      <TableCell className="text-xs sm:text-sm">{t.taxNumber}</TableCell>
-                      <TableCell className="text-xs sm:text-sm whitespace-nowrap">{t.createdAt || t.issueDate || ""}</TableCell>
-                      <TableCell className="text-xs sm:text-sm">{t.animalType || "-"}</TableCell>
-                      <TableCell className="text-xs sm:text-sm font-semibold bg-green-50 text-green-800">{t.quantity ?? "-"}</TableCell>
-                      <TableCell className="text-xs sm:text-sm hidden sm:table-cell font-semibold bg-red-50 text-red-800">
-                        {(() => {
-                          const key = normalize(t?.animalType);
-                          const value = remainingBySpecies[key];
-                          return (value === undefined || Number.isNaN(value)) ? "-" : String(value);
-                        })()}
-                      </TableCell>
-                      <TableCell className="text-xs sm:text-sm whitespace-nowrap">{typeof t.amount === 'number' ? t.amount.toLocaleString() : (t.amount || '-') } FCFA</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-              </div>
-            </div>
-          ) : (
-            <div className="text-center text-muted-foreground py-4 sm:py-8 text-xs sm:text-sm">Aucune taxe à afficher</div>
-          )}
+          <div
+            className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y p-4 sm:p-6"
+            style={{ WebkitOverflowScrolling: "touch" }}
+          >
+            {taxes.length > 0 ? (
+              <>
+                {/* Cartes mobiles fluides */}
+                <div className="sm:hidden space-y-2.5">
+                  {taxes.map((t) => {
+                    const key = normalize(t?.animalType);
+                    const rem = remainingBySpecies[key];
+                    const remStr = rem === undefined || Number.isNaN(rem) ? "—" : String(rem);
+                    return (
+                      <div key={t.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-slate-900 text-sm truncate">{t.animalType || "-"}</span>
+                          <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 font-bold text-xs shrink-0">
+                            {typeof t.amount === 'number' ? t.amount.toLocaleString() : (t.amount || '-')} FCFA
+                          </Badge>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                          <span className="px-2 py-0.5 rounded bg-emerald-100/70 text-emerald-900 font-semibold">Qté: {t.quantity ?? "-"}</span>
+                          <span className="px-2 py-0.5 rounded bg-amber-100/70 text-amber-900 font-semibold">Reste: {remStr}</span>
+                          <span className="text-[11px] text-slate-500">N° {t.taxNumber}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                {/* Tableau desktop */}
+                <div className="hidden sm:block overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="text-xs sm:text-sm">N°</TableHead>
+                        <TableHead className="text-xs sm:text-sm">Date</TableHead>
+                        <TableHead className="text-xs sm:text-sm">Espèce</TableHead>
+                        <TableHead className="text-xs sm:text-sm">Qté</TableHead>
+                        <TableHead className="text-xs sm:text-sm">Reste</TableHead>
+                        <TableHead className="text-xs sm:text-sm">Montant</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {taxes.map((t) => (
+                        <TableRow key={t.id}>
+                          <TableCell className="text-xs sm:text-sm">{t.taxNumber}</TableCell>
+                          <TableCell className="text-xs sm:text-sm whitespace-nowrap">{t.createdAt || t.issueDate || ""}</TableCell>
+                          <TableCell className="text-xs sm:text-sm">{t.animalType || "-"}</TableCell>
+                          <TableCell className="text-xs sm:text-sm font-semibold bg-green-50 text-green-800">{t.quantity ?? "-"}</TableCell>
+                          <TableCell className="text-xs sm:text-sm font-semibold bg-red-50 text-red-800">
+                            {(() => {
+                              const key = normalize(t?.animalType);
+                              const value = remainingBySpecies[key];
+                              return (value === undefined || Number.isNaN(value)) ? "-" : String(value);
+                            })()}
+                          </TableCell>
+                          <TableCell className="text-xs sm:text-sm whitespace-nowrap">{typeof t.amount === 'number' ? t.amount.toLocaleString() : (t.amount || '-') } FCFA</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </>
+            ) : (
+              <div className="text-center text-muted-foreground py-6 text-xs sm:text-sm">Aucune taxe à afficher</div>
+            )}
+          </div>
         </DialogContent>
       </Dialog>
     </>

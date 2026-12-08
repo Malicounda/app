@@ -10,7 +10,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
-import { LinkIcon, Search, User, Users, Eye, BadgeCheck, XCircle, Target, Crosshair, Home, ClipboardList, Plus, X, User as UserIcon, FileText, UserPlus, BookOpen } from "lucide-react";
+import { LinkIcon, Search, User, Users, Eye, BadgeCheck, XCircle, Target, Crosshair, Home, ClipboardList, Plus, X, User as UserIcon, FileText, UserPlus, BookOpen, ArrowLeft } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import PermitCard from "@/components/permits/PermitCard";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -57,6 +57,7 @@ type Tax = {
 export default function GuideDashboard() {
   const { user } = useAuth();
   const [searchQuery, setSearchQuery] = useState("");
+  const [taxSearchQuery, setTaxSearchQuery] = useState("");
   const queryClient = useQueryClient();
   const [openPermit, setOpenPermit] = useState(false);
   const [selectedPermit, setSelectedPermit] = useState<any | null>(null);
@@ -174,14 +175,29 @@ export default function GuideDashboard() {
     setOpenPermit(true);
   };
 
+  const filteredDeclarations = declarations.filter((tax) => {
+    const q = taxSearchQuery.trim().toLowerCase();
+    if (!q) return true;
+    const hunterName = `${tax.hunterFirstName || ""} ${tax.hunterLastName || ""}`.toLowerCase();
+    const species = String(tax.animalType || "").toLowerCase();
+    const taxNum = String(tax.taxNumber || "").toLowerCase();
+    return hunterName.includes(q) || species.includes(q) || taxNum.includes(q);
+  });
+
+  const totalTaxAmount = filteredDeclarations.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+  const totalTaxQty = filteredDeclarations.reduce((sum, t) => sum + (Number(t.quantity) || 0), 0);
+
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50">
       <AgentTopHeader />
 
-      <div className={activeTab === 'home'
-        ? "flex-1 overflow-hidden flex flex-col justify-between px-4 pb-20 pt-2"
-        : "flex-1 space-y-4 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain px-4 pb-24 pt-4"
-      }>
+      <div
+        className={activeTab === 'home'
+          ? "flex-1 min-h-0 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain touch-pan-y flex flex-col justify-between px-4 pb-20 pt-2"
+          : "flex-1 min-h-0 space-y-4 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain touch-pan-y px-3 sm:px-4 pb-28 pt-3 sm:pt-4"
+        }
+        style={{ WebkitOverflowScrolling: 'touch' }}
+      >
         {/* Contenu selon l'onglet actif */}
         {activeTab === 'home' && (
           <div className="flex flex-col justify-center gap-3 my-auto">
@@ -360,67 +376,135 @@ export default function GuideDashboard() {
         )}
 
         {activeTab === 'declarations' && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
-                <ClipboardList className="w-5 h-5 text-green-600" /> Déclarations & Taxes
-              </h2>
-            </div>
-
-            <div className="w-full mt-4 space-y-3">
-              <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm">
-                <div className="mb-3">
-                  <h3 className="font-bold text-slate-800 text-sm">Paiements des taxes d'abattage ({declarations.length})</h3>
-                  <p className="text-[11px] text-slate-500">Historique des taxes payées par vos chasseurs associés.</p>
+          <div className="max-w-4xl mx-auto w-full space-y-3.5">
+            {/* En-tête compact + recherche + indicateurs dynamiques */}
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-xs space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => { setActiveTab('home'); setLocation('/guide'); }}
+                    className="h-9 w-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 shrink-0"
+                    aria-label="Retour"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </Button>
+                  <div className="min-w-0">
+                    <h2 className="text-base sm:text-xl font-bold text-slate-900 flex items-center gap-2 truncate">
+                      <ClipboardList className="w-5 h-5 text-emerald-600 shrink-0" />
+                      <span className="truncate">Déclarations & Taxes</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5 truncate">
+                      Taxes d&apos;abattage payées par vos chasseurs associés
+                    </p>
+                  </div>
                 </div>
-                {isLoadingDeclarations ? (
-                   <div className="text-center text-slate-500 py-6">Chargement...</div>
-                ) : declarations.length === 0 ? (
-                   <div className="text-center text-slate-500 py-6">Aucune taxe trouvée</div>
-                ) : (
-                   <div className="space-y-2">
-                     {declarations.map(tax => {
-                       let permitNumber = "Non spécifié";
-                       if (tax.hunterId && (permitsByHunter as any)[tax.hunterId]) {
-                         const hunterPermits = (permitsByHunter as any)[tax.hunterId] as any[];
-                         const permit = hunterPermits.find(p => p.id === tax.permitId);
-                         if (permit) {
-                           permitNumber = permit.permitNumber;
-                         } else if (hunterPermits.length > 0) {
-                           permitNumber = hunterPermits[0].permitNumber;
-                         }
-                       }
-
-                       return (
-                         <div key={tax.id} className="flex justify-between items-center p-3 bg-slate-50 rounded-xl border border-slate-100 hover:bg-slate-100/50 transition-colors">
-                           <div>
-                             <p className="font-bold text-slate-800 text-sm">
-                               Espèce : <span className="text-emerald-700">{tax.animalType}</span> <span className="font-normal text-slate-500 ml-1">x{tax.quantity}</span>
-                             </p>
-                             <p className="text-[11px] text-slate-500 mt-1">
-                               Chasseur : <span className="font-medium text-slate-700">{tax.hunterFirstName} {tax.hunterLastName}</span>
-                             </p>
-                             <p className="text-[11px] text-slate-500">
-                               Permis N° : <span className="font-semibold text-slate-700">{permitNumber}</span>
-                             </p>
-                           </div>
-                           <div className="text-right flex flex-col justify-center items-end">
-                             <Badge variant="outline" className="text-green-700 bg-green-50 border-green-200 text-xs font-bold mb-1">
-                               {Number(tax.amount).toLocaleString()} FCFA
-                             </Badge>
-                             {(tax.createdAt || tax.issueDate) && (
-                               <span className="text-[9px] text-slate-400">
-                                 {new Date(tax.createdAt || tax.issueDate || '').toLocaleDateString('fr-FR')}
-                               </span>
-                             )}
-                           </div>
-                         </div>
-                       );
-                     })}
-                   </div>
-                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setLocation('/hunting-reports?new=true')}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl h-9 px-3 text-xs font-semibold shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5 mr-1" />
+                  Déclarer
+                </Button>
               </div>
+
+              {/* Cartes de synthèse dynamiques */}
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-xl bg-emerald-50/80 border border-emerald-100 px-2.5 py-2 text-center">
+                  <div className="text-[10px] font-medium text-emerald-700 uppercase">Taxes</div>
+                  <div className="text-sm sm:text-base font-bold text-emerald-900">{filteredDeclarations.length}</div>
+                </div>
+                <div className="rounded-xl bg-blue-50/80 border border-blue-100 px-2.5 py-2 text-center">
+                  <div className="text-[10px] font-medium text-blue-700 uppercase">Quotas</div>
+                  <div className="text-sm sm:text-base font-bold text-blue-900">{totalTaxQty}</div>
+                </div>
+                <div className="rounded-xl bg-violet-50/80 border border-violet-100 px-2.5 py-2 text-center">
+                  <div className="text-[10px] font-medium text-violet-700 uppercase">Total</div>
+                  <div className="text-xs sm:text-sm font-bold text-violet-900 truncate">
+                    {totalTaxAmount.toLocaleString()} F
+                  </div>
+                </div>
+              </div>
+
+              {/* Barre de recherche instantanée */}
+              {declarations.length > 0 && (
+                <div className="relative">
+                  <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Input
+                    value={taxSearchQuery}
+                    onChange={(e) => setTaxSearchQuery(e.target.value)}
+                    placeholder="Filtrer par espèce, chasseur ou n° de taxe..."
+                    className="pl-9 h-10 rounded-xl bg-slate-50 border-slate-200 text-sm focus:bg-white"
+                  />
+                </div>
+              )}
             </div>
+
+            {/* Liste fluide des taxes */}
+            {isLoadingDeclarations && declarations.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500 text-sm">
+                Chargement...
+              </div>
+            ) : declarations.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500 text-sm">
+                Aucune taxe d&apos;abattage trouvée pour vos chasseurs associés.
+              </div>
+            ) : filteredDeclarations.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center text-slate-500 text-sm">
+                Aucun résultat pour « {taxSearchQuery} ».
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {filteredDeclarations.map(tax => {
+                  let permitNumber = "Non spécifié";
+                  if (tax.hunterId && (permitsByHunter as any)[tax.hunterId]) {
+                    const hunterPermits = (permitsByHunter as any)[tax.hunterId] as any[];
+                    const permit = hunterPermits.find(p => p.id === tax.permitId);
+                    if (permit) {
+                      permitNumber = permit.permitNumber;
+                    } else if (hunterPermits.length > 0) {
+                      permitNumber = hunterPermits[0].permitNumber;
+                    }
+                  }
+
+                  return (
+                    <div key={tax.id} className="bg-white rounded-2xl border border-slate-200/90 p-3.5 shadow-xs hover:border-emerald-200 transition-colors flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-slate-900 text-sm truncate">
+                            {tax.animalType}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                            ×{tax.quantity}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 truncate">
+                          Chasseur : <span className="font-semibold text-slate-800">{tax.hunterFirstName} {tax.hunterLastName}</span>
+                        </p>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
+                          <span>Permis : <span className="font-semibold text-slate-700">{permitNumber}</span></span>
+                          {tax.taxNumber && <span>Taxe : {tax.taxNumber}</span>}
+                        </div>
+                      </div>
+                      <div className="text-right flex flex-col justify-between items-end shrink-0 gap-1">
+                        <Badge variant="outline" className="text-emerald-700 bg-emerald-50 border-emerald-200 text-xs font-bold whitespace-nowrap">
+                          {Number(tax.amount).toLocaleString()} FCFA
+                        </Badge>
+                        {(tax.createdAt || tax.issueDate) && (
+                          <span className="text-[10px] text-slate-400">
+                            {new Date(tax.createdAt || tax.issueDate || '').toLocaleDateString('fr-FR')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 

@@ -11,6 +11,7 @@ import { useCarnetOffline } from '@/hooks/useCarnetOffline';
 import { apiRequest } from '@/lib/api';
 import { enqueueHarvestOptimistic } from '@/lib/carnetOutboxEnqueue';
 import { compressVideoFrameToPhoto } from '@/lib/imageCompression';
+import { setSharedLastGpsFix } from '@/lib/fastGps';
 import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
 import { CarnetSyncBanner } from '@/components/carnet/CarnetSyncBanner';
 import { mergeActivitiesWithOutbox, resolveHarvestQuantity, stripTokenQueryParam } from '../../../../shared/carnetOfflineHelpers';
@@ -801,6 +802,7 @@ export default function HuntingReports() {
       approximate,
     };
     lastKnownGpsRef.current = fix;
+    setSharedLastGpsFix(fix);
     setGpsFix(fix);
     setDialogGpsCoords(fix.coords);
     setGeolocationStatus('success');
@@ -1149,7 +1151,11 @@ export default function HuntingReports() {
                 {carnetOffline.pendingCount > 0 ? ` (${carnetOffline.pendingCount})` : ''}
               </Button>
             </div>
-            <form onSubmit={(e) => e.preventDefault()} className="space-y-4 sm:space-y-6 md:space-y-8 flex-1 overflow-y-auto subtle-scrollbar pr-2 pb-2">
+            <form
+              onSubmit={(e) => e.preventDefault()}
+              className="space-y-4 sm:space-y-6 md:space-y-8 flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y subtle-scrollbar pr-1 sm:pr-2 pb-8"
+              style={{ WebkitOverflowScrolling: 'touch' }}
+            >
               <Card>
                 {!isGuide && (
                   <CardHeader className="p-3 sm:p-4 md:p-6">

@@ -28,6 +28,7 @@ import { useLocation as useWouterLocation } from "wouter";
 import { useNotifications, dismissSystemNotification, clearAllSystemNotifications } from "@/hooks/use-notifications";
 import { createOfflineAlert, queueOfflineDeleteAlert, queueOfflineMarkAlertRead, cancelPendingAlert } from "@/lib/offlineCrud";
 import { DatabaseManager } from "@/lib/pwaUtils";
+import { captureFastGps, getSharedLastGpsFix, startGpsWarmup, FAST_GPS_MAX_AGE_MS } from "@/lib/fastGps";
 
 // Type pour l'état de la permission
 type PermissionState = 'granted' | 'denied' | 'prompt';
@@ -636,7 +637,10 @@ function AlertsPage() {
 
   const [showAlertForm, setShowAlertForm] = useState(true);
   const [alertNature, setAlertNature] = useState<"braconnage" | "trafic-bois" | "feux_de_brousse" | "autre">("braconnage");
-  const [location, setLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [location, setLocation] = useState<{ latitude: number; longitude: number } | null>(() => {
+    const cached = getSharedLastGpsFix(FAST_GPS_MAX_AGE_MS);
+    return cached ? { latitude: cached.lat, longitude: cached.lon } : null;
+  });
   const [isLoadingLocation, setIsLoadingLocation] = useState(false);
   const isLocatingRef = React.useRef(false);
   const [isSendingAlert, setIsSendingAlert] = useState(false);
@@ -883,6 +887,18 @@ function AlertsPage() {
     }
   };
 
+  // Pré-chauffage GPS non bloquant dès l'affichage du formulaire d'alerte (même logique rapide que le Carnet de Chasse)
+  useEffect(() => {
+    if (!showAlertForm || locationPermissionDenied) return;
+    const stopWarmup = startGpsWarmup((fix) => {
+      setLocation({ latitude: fix.lat, longitude: fix.lon });
+      setLocationPermissionDenied(false);
+    });
+    return () => {
+      stopWarmup();
+    };
+  }, [showAlertForm, locationPermissionDenied]);
+
   useEffect(() => {
     let isMounted = true;
 
@@ -890,38 +906,8 @@ function AlertsPage() {
       if (!showAlertForm || location || isLoadingLocation || locationPermissionDenied || isLocatingRef.current) {
         return;
       }
-
-      try {
-        // Vérifier les permissions de géolocalisation si l'API est disponible
-        if (navigator.permissions && navigator.permissions.query) {
-          const permissionStatus = await navigator.permissions.query({ name: 'geolocation' });
-
-          if (permissionStatus.state === 'denied') {
-            if (isMounted) {
-              setLocationPermissionDenied(true);
-              toast({
-                variant: "destructive",
-                title: "Accès à la localisation refusé",
-                description: "Veuvez autoriser l'accès à votre position dans les paramètres de votre navigateur pour utiliser cette fonctionnalité.",
-                duration: 5000,
-              });
-            }
-            return;
-          } else if (permissionStatus.state === 'granted') {
-            setLocationPermissionDenied(false);
-          }
-        }
-
-        // Tenter d'obtenir la position sauf si la permission a été refusée
-        if (!locationPermissionDenied) {
-          await handleGetLocation();
-        }
-      } catch (error) {
-        console.error('Erreur lors de la vérification des permissions:', error);
-        // En cas d'erreur, on tente quand même la géolocalisation
-        if (isMounted) {
-          await handleGetLocation();
-        }
+      if (isMounted) {
+        await handleGetLocation(false, true);
       }
     };
 
@@ -1490,194 +1476,91 @@ function AlertsPage() {
     }
   };
 
-  // Fonction pour demander explicitement la permission de géolocalisation
-  const requestGeolocationPermission = async () => {
-    try {
-      // Tester d'abord directement avec getCurrentPosition
-      return new Promise<boolean>((resolve) => {
-        navigator.geolocation.getCurrentPosition(
-          () => resolve(true),
-          (error) => {
-            if (error.code === error.PERMISSION_DENIED) {
-              resolve(false);
-            } else {
-              // Autre erreur (position indisponible, timeout, etc.)
-              resolve(true); // On continue quand même
-            }
+  const handleGetLocation = async (forceFresh: boolean = false, silent: boolean = false) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      if (!silent) {
+        toast({
+          variant: "destructive",
+          title: "Erreur",
+          description: "La géolocalisation n'est pas prise en charge par votre navigateur.",
+        });
+      }
+      return null;
+    }
+
+    if (isLocatingRef.current && !forceFresh) {
+      return location;
+    }
+
+    // Fast-path Carnet : si un point frais (< 2 min) existe déjà, l'appliquer instantanément (0 ms)
+    if (!forceFresh) {
+      const cached = getSharedLastGpsFix(FAST_GPS_MAX_AGE_MS);
+      if (cached) {
+        const fastLoc = { latitude: cached.lat, longitude: cached.lon };
+        setLocation(fastLoc);
+        setLocationPermissionDenied(false);
+        setIsLoadingLocation(false);
+        // Affinage silencieux haute précision en arrière-plan
+        void captureFastGps({
+          forceFresh: false,
+          onRefined: (refined) => {
+            setLocation({ latitude: refined.lat, longitude: refined.lon });
           },
-          { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
-        );
-      });
-    } catch (error) {
-      console.error('Erreur lors de la demande de permission:', error);
-      return false;
-    }
-  };
-
-  const handleGetLocation = async (forceFresh: boolean = false) => {
-    if (!navigator.geolocation) {
-      toast({
-        variant: "destructive",
-        title: "Erreur",
-        description: "La géolocalisation n'est pas prise en charge par votre navigateur.",
-      });
-      return false;
+        });
+        return fastLoc;
+      }
     }
 
-    // Avertir si le contexte n'est pas sécurisé (HTTPS requis sur mobile, sauf localhost)
+    isLocatingRef.current = true;
+    setIsLoadingLocation(true);
+
     try {
-      if (typeof window !== 'undefined') {
-        const isSecure = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        if (!isSecure) {
+      const { fix, permissionDenied } = await captureFastGps({
+        forceFresh,
+        onRefined: (refined) => {
+          setLocation({ latitude: refined.lat, longitude: refined.lon });
+        },
+      });
+
+      if (permissionDenied) {
+        setLocationPermissionDenied(true);
+        if (!silent) {
           toast({
             variant: "destructive",
-            title: "Contexte non sécurisé",
-            description: "Sur mobile, la géolocalisation exige HTTPS. Servez le site en HTTPS (ou utilisez localhost) pour activer la capture GPS.",
+            title: "Accès à la géolocalisation refusé",
+            description: "Autorisez l'accès à votre position dans les paramètres de votre appareil pour envoyer une alerte.",
             duration: 7000,
           });
         }
+        return null;
       }
-    } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
 
-    // Demander explicitement la permission avant de continuer
-    const hasPermission = await requestGeolocationPermission();
-    if (!hasPermission) {
-      toast({
-        variant: "destructive",
-        title: "Permission requise",
-        description: "Veuillez autoriser l'accès à votre position pour continuer.",
-        duration: 5000,
-      });
-      setLocationPermissionDenied(true);
-      return false;
-    }
-
-    // Vérifier l'état de la permission
-    const permissionState = await checkGeolocationPermission();
-
-    if (permissionState === 'denied') {
-      setLocationPermissionDenied(true);
-      // Essayer de réinitialiser la permission en utilisant une iframe
-      try {
-        // Cette technique peut forcer le navigateur à redemander la permission
-        const iframe = document.createElement('iframe');
-        iframe.style.display = 'none';
-        document.body.appendChild(iframe);
-
-        // Utiliser un try-catch car cette méthode peut échouer selon les navigateurs
-        try {
-          // @ts-ignore - Propriété expérimentale
-          iframe.contentWindow.navigator.permissions.query({ name: 'geolocation' });
-        } catch (e) {
-          console.log('Méthode de réinitialisation non supportée');
+      if (fix) {
+        const locationData = { latitude: fix.lat, longitude: fix.lon };
+        setLocation(locationData);
+        setLocationPermissionDenied(false);
+        if (!silent) {
+          toast({
+            title: "Position GPS capturée",
+            description: `${fix.lat.toFixed(5)}, ${fix.lon.toFixed(5)}${fix.accuracy ? ` (±${fix.accuracy}m)` : ''}`,
+            duration: 3000,
+          });
         }
-
-        // Nettoyer
-        document.body.removeChild(iframe);
-      } catch (e) {
-        console.error('Erreur lors de la réinitialisation de la permission:', e);
+        return locationData;
       }
-      toast({
-        variant: "destructive",
-        title: "Accès à la géolocalisation refusé",
-        description: (
-          <div className="space-y-2">
-            <p>Vous avez refusé l'accès à la géolocalisation. Pour envoyer une alerte :</p>
-            <ol className="list-decimal pl-4 space-y-1">
-              <li>Ouvrez les paramètres de votre navigateur</li>
-              <li>Recherchez les autorisations de localisation</li>
-              <li>Activez l'accès à la localisation pour ce site</li>
-              <li>Rafraîchissez la page</li>
-            </ol>
-            <p className="text-xs mt-2">Sur mobile, vérifiez également les paramètres de localisation de votre appareil.</p>
-          </div>
-        ),
-        duration: 15000,
-      });
-      return false;
-    }
 
-    // Vérifier si la géolocalisation est déjà en cours
-    if (isLoadingLocation && !forceFresh) {
-      return false;
-    }
-
-    // Afficher un toast de chargement
-    const loadingToast = toast({
-      title: "Localisation en cours...",
-      description: "Nous cherchons votre position. Veuillez patienter.",
-      duration: 10000, // Durée plus longue pour le message de chargement
-    });
-    setIsLoadingLocation(true);
-
-    // Stratégie deux phases : d'abord rapide (basse précision), puis haute précision
-    // Cela évite les timeouts sur desktop où il n'y a pas de GPS matériel.
-    const tryGeolocation = (highAccuracy: boolean, timeoutMs: number, maxAge: number): Promise<{ latitude: number; longitude: number } | null> => {
-      return new Promise<{ latitude: number; longitude: number } | null>((resolve) => {
-        navigator.geolocation.getCurrentPosition(
-          (position) => {
-            const { latitude, longitude, accuracy } = position.coords;
-            const locationData = { latitude, longitude };
-
-            setLocation(locationData);
-            setIsLoadingLocation(false);
-
-            console.log('Position obtenue:', { latitude, longitude, accuracy, highAccuracy });
-
-            // Afficher un toast de succès
-            toast({
-              title: "✅ Position capturée",
-              description: (
-                <div className="space-y-2">
-                  <p>Précision : {Math.round(accuracy)} mètres</p>
-                  <p className="text-xs font-mono mt-1">
-                    {latitude.toFixed(4)}, {longitude.toFixed(4)}
-                  </p>
-                </div>
-              ),
-              duration: 5000,
-            });
-
-            resolve(locationData);
-          },
-          (error) => {
-            // Ne pas afficher d'erreur pour la première tentative rapide — on réessaiera
-            if (!highAccuracy) {
-              console.warn('[Géolocation] Tentative basse précision échouée, bascule vers haute précision.', error.code);
-            } else {
-              console.warn('[Géolocation] Tentative haute précision échouée:', error.code, error.message);
-            }
-            resolve(null);
-          },
-          { enableHighAccuracy: highAccuracy, timeout: timeoutMs, maximumAge: maxAge }
-        );
-      });
-    };
-
-    // Phase 1 : rapide (basse précision, cache récent autorisé, timeout court)
-    // Si forceFresh, on ignore la phase 1 pour forcer la haute précision sans cache
-    let result = null;
-    if (!forceFresh) {
-      result = await tryGeolocation(false, 10000, 30000);
-    }
-
-    // Phase 2 : si la phase 1 échoue ou si on veut une position fraîche, haute précision
-    if (!result) {
-      result = await tryGeolocation(true, 60000, forceFresh ? 0 : 10000);
-    }
-
-    // Si les deux phases échouent
-    if (!result) {
+      if (!silent && !location) {
+        toast({
+          title: "Position GPS indisponible",
+          description: "Vérifiez que la localisation est activée sur votre téléphone puis réessayez.",
+          variant: "destructive",
+        });
+      }
+      return location;
+    } finally {
+      isLocatingRef.current = false;
       setIsLoadingLocation(false);
-
-      toast({
-        title: "Erreur GPS",
-        description: "Impossible d'obtenir votre position. Vérifiez que la localisation est activée dans vos paramètres.",
-        variant: "destructive"
-      });
     }
-
-    return result;
   };
 
   // Déterminer si l'utilisateur peut envoyer des alertes (Chasseurs, Guides et Amodiataires toujours autorisés)
@@ -1707,9 +1590,8 @@ function AlertsPage() {
               duration: 10000,
             });
           } else {
-            // Si la permission est accordée ou 'prompt', on essaie de récupérer la position
-            // (le prompt s'affichera automatiquement)
-            handleGetLocation();
+            // Capture rapide et silencieuse (style Carnet) dès l'ouverture
+            handleGetLocation(false, true);
           }
         } catch (error) {
           console.error('Erreur lors de la vérification de la géolocalisation :', error);
@@ -1733,9 +1615,12 @@ function AlertsPage() {
     try {
       setIsSendingAlert(true);
 
-      // Récupérer en temps réel la position la plus fraîche possible avant l'envoi
-      const freshLocation = await handleGetLocation(true);
-      const targetLocation = freshLocation || location;
+      // Stratégie Carnet : utiliser immédiatement le fix récent (< 2 min) sans attente bloquante.
+      // Si aucun fix récent n'existe, capture rapide non bloquante (~0,3-2,5 s).
+      const cachedFix = getSharedLastGpsFix(FAST_GPS_MAX_AGE_MS);
+      const targetLocation = cachedFix
+        ? { latitude: cachedFix.lat, longitude: cachedFix.lon }
+        : (await handleGetLocation(false, true)) || location;
 
       if (!targetLocation) {
         toast({

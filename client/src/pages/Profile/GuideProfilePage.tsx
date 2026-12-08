@@ -9,7 +9,7 @@ import { apiRequestBlob } from "@/lib/api";
 import { apiRequest } from "@/lib/queryClient";
 import { getApiBaseUrl } from "@/utils/environment";
 import "@/styles/profile.css"; // Importer un style spécifique pour la page de profil
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
     Check,
     Edit,
@@ -20,6 +20,10 @@ import {
     Pencil
 } from "lucide-react";
 import { useEffect, useState } from "react";
+
+// Cache mémoire de session pour la photo du guide (évite tout rechargement au changement d'onglet)
+const guideProfilePhotoCache = new Map<string, string>();
+const guideProfilePhotoMissing = new Set<string>();
 
 export default function GuideProfilePage() {
     const { user, logout } = useAuth();
@@ -57,22 +61,20 @@ export default function GuideProfilePage() {
         createdAt?: string | null;
     }
 
-    // Récupérer les informations détaillées du guide
+    // Récupérer les informations détaillées du guide (mode léger sans photo inline + cache persistant partagé avec GuideDashboard)
     const { data: guideData, isLoading } = useQuery<GuideProfileData>({
-        queryKey: ['/api/guides', user?.id],
+        queryKey: ['/api/guides', user?.id, 'lite'],
         queryFn: () => apiRequest<GuideProfileData>({
-            url: `/api/guides/${user?.id}`,
+            url: `/api/guides/${user?.id}?includePhoto=false`,
             method: 'GET',
         }),
         enabled: !!user?.id,
+        staleTime: 10 * 60_000,
+        gcTime: 30 * 60_000,
+        refetchOnMount: false,
+        refetchOnWindowFocus: false,
+        placeholderData: keepPreviousData,
     });
-
-    // Ajouter un log pour voir les données récupérées
-    useEffect(() => {
-        if (guideData) {
-            console.log("Données du guide récupérées:", guideData);
-        }
-    }, [guideData]);
 
     // État du formulaire
     const [formData, setFormData] = useState({
@@ -142,6 +144,7 @@ export default function GuideProfilePage() {
                 description: "Vos informations ont été enregistrées avec succès.",
             });
             setEditMode(false);
+            queryClient.invalidateQueries({ queryKey: ['/api/guides', user?.id, 'lite'] });
             queryClient.invalidateQueries({ queryKey: ['/api/guides', user?.id] });
         },
         onError: (error: any) => {
@@ -206,77 +209,55 @@ export default function GuideProfilePage() {
         setFormData(prev => ({ ...prev, [name]: value }));
     };
 
-    // Préparer dès maintenant un fallback blob pour la photo afin de ne pas violer l'ordre des hooks
-    const [blobUrl, setBlobUrl] = useState<string>("");
+    // Chargement de la photo du guide avec cache mémoire de session (0 rechargement au retour sur l'onglet)
     const guideId: string | number | undefined = (guideData as any)?.id ?? (guideData as any)?.guideId;
     const photoOwnerId = guideId ?? user?.id;
-    const photoEndpointBase = photoOwnerId ? `/api/guides/${photoOwnerId}/photo` : "";
+    const photoCacheKey = photoOwnerId ? String(photoOwnerId) : "";
+    const [blobUrl, setBlobUrl] = useState<string>(() =>
+        photoCacheKey ? guideProfilePhotoCache.get(photoCacheKey) || "" : ""
+    );
+
     useEffect(() => {
-        let revoke: string | null = null;
+        if (!photoCacheKey) return;
+        const cached = guideProfilePhotoCache.get(photoCacheKey);
+        if (cached) {
+            setBlobUrl(cached);
+            return;
+        }
+        if (guideProfilePhotoMissing.has(photoCacheKey)) {
+            return;
+        }
+        let cancelled = false;
         (async () => {
-            if (!photoEndpointBase) {
-                console.log('Aucun endpoint de photo disponible');
-                return;
-            }
-            
-            console.log('Tentative de chargement de la photo depuis:', photoEndpointBase);
-            
-            // Essai 1: endpoint standard
             try {
-                const res = await apiRequestBlob(`${photoEndpointBase}?t=${Date.now()}`, 'GET');
-                console.log('Réponse endpoint standard:', { ok: res.ok, blobSize: res.blob?.size });
-                
+                const res = await apiRequestBlob(`/api/guides/${photoCacheKey}/photo`, 'GET');
                 if (res.ok && res.blob && res.blob.size > 0) {
                     const url = URL.createObjectURL(res.blob);
-                    console.log('Blob URL créé avec succès:', url.substring(0, 50) + '...');
-                    setBlobUrl((old) => { 
-                        if (old) {
-                            console.log('Révocation de l\'ancien blob URL');
-                            URL.revokeObjectURL(old); 
-                        }
-                        return url; 
-                    });
-                    revoke = url;
+                    guideProfilePhotoCache.set(photoCacheKey, url);
+                    if (!cancelled) setBlobUrl(url);
                     return;
                 }
-            } catch (error) {
-                console.warn('Erreur endpoint standard:', error);
+            } catch {
+                // Fallback endpoint alternatif
             }
-            
-            // Essai 2: endpoint alternatif
+
             try {
-                const alt = `/api/guides/photo/${photoOwnerId}`;
-                console.log('Tentative endpoint alternatif:', alt);
-                
-                const res2 = await apiRequestBlob(`${alt}?t=${Date.now()}`, 'GET');
-                console.log('Réponse endpoint alternatif:', { ok: res2.ok, blobSize: res2.blob?.size });
-                
+                const res2 = await apiRequestBlob(`/api/guides/photo/${photoCacheKey}`, 'GET');
                 if (res2.ok && res2.blob && res2.blob.size > 0) {
                     const url = URL.createObjectURL(res2.blob);
-                    console.log('Blob URL alternatif créé avec succès:', url.substring(0, 50) + '...');
-                    setBlobUrl((old) => { 
-                        if (old) {
-                            console.log('Révocation de l\'ancien blob URL');
-                            URL.revokeObjectURL(old); 
-                        }
-                        return url; 
-                    });
-                    revoke = url;
-                } else {
-                    console.log('Aucune photo trouvée via les endpoints blob');
+                    guideProfilePhotoCache.set(photoCacheKey, url);
+                    if (!cancelled) setBlobUrl(url);
+                    return;
                 }
-            } catch (error) {
-                console.warn('Erreur endpoint alternatif:', error);
-                console.log('Aucune photo blob disponible, utilisation du fallback');
+            } catch {
+                // Pas de photo disponible
             }
+            guideProfilePhotoMissing.add(photoCacheKey);
         })();
         return () => {
-            if (revoke) {
-                console.log('Nettoyage du blob URL à la destruction du composant');
-                URL.revokeObjectURL(revoke);
-            }
+            cancelled = true;
         };
-    }, [photoEndpointBase, photoOwnerId]);
+    }, [photoCacheKey]);
 
     // Ne pas faire de return anticipé ici pour préserver l'ordre des hooks.
 
@@ -362,30 +343,12 @@ export default function GuideProfilePage() {
         return fullUrl;
     };
 
-    // La photo de profil doit provenir en priorité de la colonne `photo` de `hunting_guides` (guideData.photo)
+    // La photo de profil doit provenir en priorité du blob en cache mémoire, puis fallback sur chemin décodé
     const primaryPhoto = decodePhoto(guideData?.photo) || decodePhoto((user as any)?.photo);
-    // Prioriser le blob (DB stocke bytea), puis fallback sur un chemin décodé
-    // Si aucune source n'est disponible, on laisse photoSrc vide pour que le fallback s'affiche
     const photoSrc = blobUrl || primaryPhoto || "";
 
-    // Logs de débogage pour le chargement de la photo
-    useEffect(() => {
-        console.group('Chargement de la photo du guide');
-        console.log('Guide ID:', guideId);
-        console.log('User ID:', user?.id);
-        console.log('Données brutes de la photo:', guideData?.photo);
-        console.log('URL du blob:', blobUrl);
-        console.log('URL finale de la photo:', photoSrc);
-        console.groupEnd();
-
-        // Vérifier si le blob est chargé mais pas affiché
-        if (blobUrl && !photoSrc) {
-            console.warn('Blob chargé mais non utilisé. Vérifiez la logique de priorité.');
-        }
-    }, [guideId, user?.id, guideData?.photo, blobUrl, photoSrc]);
-
-// Rendu du composant
-    if (isLoading) {
+    // Afficher le spinner uniquement au tout premier chargement si aucune donnée en cache n'est disponible
+    if (isLoading && !guideData) {
         return (
             <div className="p-4 md:p-8 pt-6">
                 <div className="flex-1 p-8 flex items-center justify-center">
@@ -396,7 +359,7 @@ export default function GuideProfilePage() {
     }
 
     return (
-        <div className="p-4 md:p-8 pt-6">
+        <div className="p-3 sm:p-4 md:p-8 pt-4 pb-24 max-w-6xl mx-auto">
             {editMode && (
                 <Card className="border-amber-200 bg-amber-50 mb-6">
                     <CardHeader className="pb-2">
@@ -494,9 +457,9 @@ export default function GuideProfilePage() {
                                 </div>
 
                                 <div className="lg:col-span-2">
-                                    <h3 className="text-lg font-medium mb-6">Informations personnelles</h3>
+                                    <h3 className="text-lg font-medium mb-4 sm:mb-6">Informations personnelles</h3>
 
-                                    <div className="grid grid-cols-2 gap-4">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                         <div>
                                             <Label>Prénom</Label>
                                             <Input

@@ -16,7 +16,10 @@ import { apiRequest } from "@/lib/queryClient";
 import { apiRequestBlob } from "@/lib/api";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import CameraCaptureModal from "@/components/messaging/CameraCaptureModal";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+
+// Cache mémoire de session pour la photo de profil chasseur (0 rechargement au changement d'onglet)
+const hunterProfileAvatarCache = new Map<string, string>();
 // import { regionEnum } from "@/lib/constants";
 
 // Données retournées par /api/hunters/me (tous champs optionnels par sécurité)
@@ -50,7 +53,7 @@ export default function HunterProfilePage() {
   const queryClient = useQueryClient();
   const [editMode, setEditMode] = useState(false); // Mode d'édition désactivé pour les chasseurs
 
-  // Récupérer les informations détaillées du chasseur
+  // Récupérer les informations détaillées du chasseur (cache persistant sans rechargement entre onglets)
   const { data: hunterData, isLoading } = useQuery<HunterProfileData | null>({
     queryKey: ['/api/hunters/me'],
     queryFn: async () => {
@@ -62,25 +65,33 @@ export default function HunterProfilePage() {
       } catch (err: any) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', err);
         const msg = String(err?.message || '').toLowerCase();
         if (msg.includes('chasseur non trouvé') || msg.includes('aucun profil chasseur') || err?.status === 404) {
-          // Treat "hunter not found" as no profile for the current user
           return null;
          }
         throw err;
       }
     },
-    enabled: Boolean(user?.hunterId), // Only fetch if user has hunterId
+    enabled: Boolean(user?.hunterId),
+    staleTime: 10 * 60_000,
+    gcTime: 30 * 60_000,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
   });
 
-  // URL de l'avatar (blob sécurisé)
-  const [avatarUrl, setAvatarUrl] = useState<string>("");
+  // Statut des pièces jointes pour déterminer l'avatar (Photo du Chasseur)
+  const hunterId = (user as any)?.hunterId ?? (hunterData as any)?.id;
+  const avatarCacheKey = hunterId ? String(hunterId) : "";
+
+  // URL de l'avatar initialisée immédiatement depuis le cache mémoire de session
+  const [avatarUrl, setAvatarUrl] = useState<string>(() =>
+    avatarCacheKey ? hunterProfileAvatarCache.get(avatarCacheKey) || "" : ""
+  );
   const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
   const [showCameraModal, setShowCameraModal] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoVersion, setPhotoVersion] = useState(0);
   const photoFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Statut des pièces jointes pour déterminer l'avatar (Photo du Chasseur)
-  const hunterId = (user as any)?.hunterId ?? (hunterData as any)?.id;
   const { data: attachmentsStatus } = useQuery<{ updatedAt: string | null; items: Array<{ type: string; present: boolean }> }, Error>({
     queryKey: ['/api/attachments', hunterId],
     queryFn: () => apiRequest({
@@ -88,11 +99,19 @@ export default function HunterProfilePage() {
       method: 'GET',
     }),
     enabled: Boolean(hunterId),
+    staleTime: 10 * 60_000,
+    gcTime: 30 * 60_000,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
   });
 
   // Écouter les mises à jour de photo depuis Documents ou Profil
   useEffect(() => {
     const onPhotoUpdated = () => {
+      if (avatarCacheKey) {
+        hunterProfileAvatarCache.delete(avatarCacheKey);
+      }
       setPhotoVersion((v) => v + 1);
       if (hunterId) {
         queryClient.invalidateQueries({ queryKey: ['/api/attachments', hunterId] });
@@ -100,7 +119,7 @@ export default function HunterProfilePage() {
     };
     window.addEventListener('hunter:photo-updated', onPhotoUpdated);
     return () => window.removeEventListener('hunter:photo-updated', onPhotoUpdated);
-  }, [hunterId, queryClient]);
+  }, [hunterId, avatarCacheKey, queryClient]);
 
   // Téléverser directement la Photo du Chasseur depuis le profil (caméra ou fichier)
   const handleUploadHunterPhoto = async (file: File) => {
@@ -131,6 +150,9 @@ export default function HunterProfilePage() {
         throw new Error(errData?.message || "Échec de l'enregistrement de la photo.");
       }
       const localPreview = URL.createObjectURL(file);
+      if (avatarCacheKey) {
+        hunterProfileAvatarCache.set(avatarCacheKey, localPreview);
+      }
       setAvatarUrl(localPreview);
       await queryClient.invalidateQueries({ queryKey: ['/api/attachments', hunterId] });
       await queryClient.invalidateQueries({ queryKey: ['hunter-documents'] });
@@ -144,9 +166,17 @@ export default function HunterProfilePage() {
     }
   };
 
-  // Charger la photo du chasseur de manière authentifiée et générer un blob URL
+  // Charger la photo du chasseur une seule fois par session grâce au cache mémoire (0 rechargement au retour sur l'onglet)
   useEffect(() => {
-    let prevUrl: string | null = null;
+    if (!avatarCacheKey) return;
+    if (photoVersion === 0) {
+      const cached = hunterProfileAvatarCache.get(avatarCacheKey);
+      if (cached) {
+        setAvatarUrl(cached);
+        return;
+      }
+    }
+    let cancelled = false;
     const hasPhoto = attachmentsStatus?.items?.some(i => i.type === 'hunterPhoto' && i.present);
     if (hunterId && (hasPhoto || photoVersion > 0)) {
       (async () => {
@@ -154,22 +184,23 @@ export default function HunterProfilePage() {
           const res = await apiRequestBlob(`/attachments/${hunterId}/hunterPhoto?inline=1`, 'GET');
           if (res.ok && res.blob && res.blob.size > 0) {
             const url = URL.createObjectURL(res.blob);
-            prevUrl = url;
-            setAvatarUrl(url);
-          } else {
+            hunterProfileAvatarCache.set(avatarCacheKey, url);
+            if (!cancelled) setAvatarUrl(url);
+          } else if (!cancelled) {
             setAvatarUrl("");
           }
-        } catch (_) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', _);
-          setAvatarUrl("");
-         }
+        } catch (_) {
+          if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', _);
+        }
       })();
-    } else {
+    } else if (attachmentsStatus && !hasPhoto) {
+      hunterProfileAvatarCache.delete(avatarCacheKey);
       setAvatarUrl("");
     }
     return () => {
-      if (prevUrl) URL.revokeObjectURL(prevUrl);
+      cancelled = true;
     };
-  }, [hunterId, attachmentsStatus?.updatedAt, photoVersion]);
+  }, [hunterId, avatarCacheKey, attachmentsStatus?.updatedAt, photoVersion]);
 
   // État du formulaire
   const [formData, setFormData] = useState({
@@ -377,7 +408,7 @@ export default function HunterProfilePage() {
     { value: "AUTRE", label: "Autre" }
   ];
 
-  if (isLoading) {
+  if (isLoading && hunterData === undefined) {
     return (
       <div className="flex-1 p-8 flex items-center justify-center">
         <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-green-600"></div>
@@ -395,7 +426,7 @@ export default function HunterProfilePage() {
   };
 
   return (
-    <div className="space-y-4 p-4 md:p-8 pt-2 max-w-6xl mx-auto">
+    <div className="space-y-4 p-3 sm:p-4 md:p-8 pt-2 pb-24 max-w-6xl mx-auto">
       <div className="space-y-6">
 
         <div className="space-y-4">
