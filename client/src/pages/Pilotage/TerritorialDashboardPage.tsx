@@ -645,7 +645,7 @@ export default function TerritorialDashboardPage() {
           onClick={() => logout()}
           title="Déconnexion"
           aria-label="Déconnexion"
-          className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg border border-slate-200/90 bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-slate-700 text-xs font-medium transition-colors"
+          className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3.5 rounded-lg bg-red-500 hover:bg-red-600 active:scale-[0.98] text-white text-xs font-semibold shadow-xs transition-all"
         >
           <LogOut className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">Déconnexion</span>
@@ -723,8 +723,8 @@ export default function TerritorialDashboardPage() {
 
         {/* Barre de navigation principale neutre (Capture 3) */}
         <div className="w-full bg-slate-100/90 border-b border-slate-200/80 px-3 sm:px-5 lg:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2">
-          {/* Gauche : Navigation principale */}
-          <nav aria-label="Navigation Pilotage Territorial" className="flex flex-wrap items-center gap-1 sm:gap-1.5">
+          {/* Gauche : Navigation principale (effet cadre jaune actif/clic harmonisé Admin & Agents) */}
+          <nav aria-label="Navigation Pilotage Territorial" className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {availableTabs.map((t) => {
               const isActive = activeTab === t.key;
               return (
@@ -733,10 +733,10 @@ export default function TerritorialDashboardPage() {
                   type="button"
                   onClick={() => setActiveTab(t.key)}
                   aria-current={isActive ? "page" : undefined}
-                  className={`relative inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-medium whitespace-nowrap transition-colors ${
+                  className={`relative inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-xl px-3 sm:px-3.5 text-xs sm:text-[13px] whitespace-nowrap border-2 transition-all duration-150 active:border-amber-400 active:ring-2 active:ring-amber-300/60 active:scale-[0.98] focus-visible:outline-none focus-visible:border-amber-400 focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
                     isActive
-                      ? "bg-[#cde3d8] text-emerald-950 font-semibold"
-                      : "text-slate-700 hover:bg-slate-200/70 hover:text-slate-950"
+                      ? "bg-white border-amber-400 text-slate-950 font-semibold shadow-xs ring-2 ring-amber-300/45"
+                      : "bg-white/75 border-slate-200/80 text-slate-700 font-medium hover:bg-white hover:text-slate-950 hover:border-amber-300/90"
                   }`}
                 >
                   <span>{t.label}</span>
@@ -748,13 +748,13 @@ export default function TerritorialDashboardPage() {
               type="button"
               onClick={() => setActiveTab("inbox-alerts")}
               aria-current={activeTab === "inbox-alerts" ? "page" : undefined}
-              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-medium whitespace-nowrap transition-colors ${
+              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-xl px-3 sm:px-3.5 text-xs sm:text-[13px] whitespace-nowrap border-2 transition-all duration-150 active:border-amber-400 active:ring-2 active:ring-amber-300/60 active:scale-[0.98] focus-visible:outline-none focus-visible:border-amber-400 focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
                 activeTab === "inbox-alerts"
-                  ? "bg-[#cde3d8] text-emerald-950 font-semibold"
-                  : "text-slate-700 hover:bg-slate-200/70 hover:text-slate-950"
+                  ? "bg-white border-amber-400 text-slate-950 font-semibold shadow-xs ring-2 ring-amber-300/45"
+                  : "bg-white/75 border-slate-200/80 text-slate-700 font-medium hover:bg-white hover:text-slate-950 hover:border-amber-300/90"
               }`}
             >
-              <Bell className="h-3.5 w-3.5 text-slate-500" />
+              <Bell className={`h-3.5 w-3.5 ${activeTab === "inbox-alerts" ? "text-amber-600" : "text-emerald-700"}`} />
               <span>Alertes</span>
               {(alerte?.unreadAlerts ?? 0) > 0 && (
                 <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-semibold leading-none">
@@ -770,13 +770,13 @@ export default function TerritorialDashboardPage() {
                 setActiveTab("sms");
               }}
               aria-current={activeTab === "sms" ? "page" : undefined}
-              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-medium whitespace-nowrap transition-colors ${
+              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-xl px-3 sm:px-3.5 text-xs sm:text-[13px] whitespace-nowrap border-2 transition-all duration-150 active:border-amber-400 active:ring-2 active:ring-amber-300/60 active:scale-[0.98] focus-visible:outline-none focus-visible:border-amber-400 focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
                 activeTab === "sms"
-                  ? "bg-[#cde3d8] text-emerald-950 font-semibold"
-                  : "text-slate-700 hover:bg-slate-200/70 hover:text-slate-950"
+                  ? "bg-white border-amber-400 text-slate-950 font-semibold shadow-xs ring-2 ring-amber-300/45"
+                  : "bg-white/75 border-slate-200/80 text-slate-700 font-medium hover:bg-white hover:text-slate-950 hover:border-amber-300/90"
               }`}
             >
-              <MessageSquare className="h-3.5 w-3.5 text-slate-500" />
+              <MessageSquare className={`h-3.5 w-3.5 ${activeTab === "sms" ? "text-amber-600" : "text-emerald-700"}`} />
               <span>SMS</span>
               {unreadSmsCount > 0 && (
                 <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-semibold leading-none">
@@ -789,13 +789,13 @@ export default function TerritorialDashboardPage() {
               type="button"
               onClick={() => setActiveTab("map")}
               aria-current={activeTab === "map" ? "page" : undefined}
-              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-medium whitespace-nowrap transition-colors ${
+              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-xl px-3 sm:px-3.5 text-xs sm:text-[13px] whitespace-nowrap border-2 transition-all duration-150 active:border-amber-400 active:ring-2 active:ring-amber-300/60 active:scale-[0.98] focus-visible:outline-none focus-visible:border-amber-400 focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
                 activeTab === "map"
-                  ? "bg-[#cde3d8] text-emerald-950 font-semibold"
-                  : "text-slate-700 hover:bg-slate-200/70 hover:text-slate-950"
+                  ? "bg-white border-amber-400 text-slate-950 font-semibold shadow-xs ring-2 ring-amber-300/45"
+                  : "bg-white/75 border-slate-200/80 text-slate-700 font-medium hover:bg-white hover:text-slate-950 hover:border-amber-300/90"
               }`}
             >
-              <MapIcon className="h-3.5 w-3.5 text-slate-500" />
+              <MapIcon className={`h-3.5 w-3.5 ${activeTab === "map" ? "text-amber-600" : "text-emerald-700"}`} />
               <span>Carte dynamique</span>
             </button>
           </nav>
@@ -866,10 +866,10 @@ export default function TerritorialDashboardPage() {
                     key={sub.key}
                     type="button"
                     onClick={() => setChasseSubTab(sub.key)}
-                    className={`px-3 py-2.5 text-xs sm:text-[13px] transition-colors whitespace-nowrap border-b-2 ${
+                    className={`px-3 py-2.5 text-xs sm:text-[13px] transition-all whitespace-nowrap border-b-2 active:border-amber-400 ${
                       isSubActive
-                        ? "border-emerald-800 text-emerald-950 font-semibold"
-                        : "border-transparent text-slate-700 hover:text-emerald-950 font-medium"
+                        ? "border-amber-500 text-emerald-950 font-semibold"
+                        : "border-transparent text-slate-700 hover:text-emerald-950 hover:border-amber-400/60 font-medium"
                     }`}
                   >
                     {sub.label}

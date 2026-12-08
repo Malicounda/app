@@ -267,7 +267,7 @@ export default function NationalStatistics({
   const [subZoneStatsFilter, setSubZoneStatsFilter] = useState<string>('toutes');
   const [speciesSubZoneFilter, setSpeciesSubZoneFilter] = useState<string>('toutes');
   const [categoriesRegionFilter, setCategoriesRegionFilter] = useState<string>('toutes');
-  const [showCategoriesAnalysis, setShowCategoriesAnalysis] = useState<boolean>(false);
+  const [showCategoriesAnalysis, setShowCategoriesAnalysis] = useState<boolean>(true);
   const [infractionsRegionFilter, setInfractionsRegionFilter] = useState<string>('toutes');
   const [infractionsSubZoneFilter, setInfractionsSubZoneFilter] = useState<string>('toutes');
   const [alertRegionFilter, setAlertRegionFilter] = useState<string>('toutes');
@@ -4860,7 +4860,7 @@ export default function NationalStatistics({
                                   size="sm"
                                   onClick={() => setShowCategoriesAnalysis(false)}
                                 >
-                                  Retour aux répartitions
+                                  Voir les répartitions
                                 </Button>
                               </div>
                             )}
@@ -5226,7 +5226,7 @@ export default function NationalStatistics({
                       className="print:hidden border-emerald-300 text-emerald-900 hover:bg-emerald-50 font-semibold"
                       onClick={() => setShowCategoriesAnalysis(true)}
                     >
-                      Permis délivrés par {geoUnitLower} (%)
+                      Retour au flux mensuel
                     </Button>
                   </CardHeader>
                   <CardContent>
