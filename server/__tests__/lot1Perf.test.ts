@@ -322,7 +322,7 @@ describe('Lot 1 — Endpoints Carnet (includePhotos=false, sécurité attachment
 
     const etag = String(r1.headers['etag'] || '');
     expect(etag).toContain('huntable-lite-');
-    expect(r1.headers['cache-control']).toBe('private, max-age=300, stale-while-revalidate=86400');
+    expect(r1.headers['cache-control']).toBe('private, no-cache');
 
     // Revalidation 304
     const r2 = await invokeApp(app, '/api/settings/species/huntable?includePhotos=false', {
