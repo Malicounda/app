@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/hooks/use-toast';
 import { apiRequest } from '@/lib/api';
+import { queryClient } from '@/lib/queryClient';
 import { AlertTriangle, Edit, Eye, Image, Loader2, Plus, Trash2 } from 'lucide-react';
 import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 
@@ -88,6 +89,11 @@ const EspecesFauniques: React.FC = () => {
   const [editSpeciesOpen, setEditSpeciesOpen] = useState(false);
   const [selectedSpecies, setSelectedSpecies] = useState<Species | null>(null);
   const [editPhotoLoading, setEditPhotoLoading] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const editPhotoActionRef = useRef<'unchanged' | 'replaced' | 'removed'>('unchanged');
+  const editFileInputRef = useRef<HTMLInputElement | null>(null);
+  const newFileInputRef = useRef<HTMLInputElement | null>(null);
   const [photoPreviewOpen, setPhotoPreviewOpen] = useState(false);
   const [previewPhoto, setPreviewPhoto] = useState<string>('');
   const [previewSpecies, setPreviewSpecies] = useState<Species | null>(null);
@@ -272,6 +278,8 @@ const EspecesFauniques: React.FC = () => {
           <td className="p-2 sm:p-3">
             <div className="flex gap-2">
               <Button size="sm" variant="outline" className="h-8 w-8 p-0" onClick={async () => {
+                editPhotoActionRef.current = 'unchanged';
+                if (editFileInputRef.current) editFileInputRef.current.value = '';
                 const cached = photoCacheRef.current[sp.id];
                 const initial = cached ? { ...sp, ...cached } : sp;
                 setSelectedSpecies(initial);
@@ -280,7 +288,8 @@ const EspecesFauniques: React.FC = () => {
                   setEditPhotoLoading(true);
                   try {
                     const photoInfo = await fetchSpeciesPhoto(sp.id);
-                    if (photoInfo) {
+                    // Ne jamais écraser si l'utilisateur a déjà supprimé ou remplacé la photo entre-temps
+                    if (photoInfo && editPhotoActionRef.current === 'unchanged') {
                       setSelectedSpecies(prev => prev && prev.id === sp.id ? { ...prev, ...photoInfo } : prev);
                     }
                   } finally {
@@ -326,7 +335,7 @@ const EspecesFauniques: React.FC = () => {
       try {
         const resp = await apiRequest<{ ok: boolean; data?: { photo_url?: string; photo_data?: string; photo_mime?: string; photo_name?: string } }>(
           'GET',
-          `/api/settings/species/${id}/photo`
+          `/api/settings/species/${id}/photo?t=${Date.now()}`
         );
         const body = resp.data as any;
         const photoInfo = resp.ok && body?.ok && body?.data ? {
@@ -434,26 +443,29 @@ const EspecesFauniques: React.FC = () => {
   }, [loadSpecies, toast]);
 
   // Mise à jour d'une espèce
-  const updateSpecies = useCallback(async (id: number, speciesData: Partial<Species>) => {
+  const updateSpecies = useCallback(async (id: number, speciesData: Partial<Species> & { remove_photo?: boolean }) => {
     try {
       const resp = await apiRequest<{ok: boolean, error?: string}>('PUT', `/api/settings/species/${id}`, speciesData);
 
       const serverResponse = resp.data as any;
       if (resp.ok && serverResponse?.ok) {
-        if (speciesData.photo_data || speciesData.photo_url) {
+        if (speciesData.remove_photo || speciesData.photo_data === null) {
+          delete photoCacheRef.current[id];
+        } else if (speciesData.photo_data || speciesData.photo_url) {
           photoCacheRef.current[id] = {
             photo_data: speciesData.photo_data,
             photo_url: speciesData.photo_url,
             photo_mime: speciesData.photo_mime,
             photo_name: speciesData.photo_name,
           };
-        } else {
-          delete photoCacheRef.current[id];
         }
         toast({ title: 'Succès', description: "Espèce mise à jour avec succès" });
         speciesCache.current = null;
         removeCache(LS_KEYS.species);
-        loadSpecies(true);
+        queryClient.invalidateQueries({ queryKey: ["/api/settings/species/huntable"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/settings/hunting-taxes"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/settings/species"] });
+        await loadSpecies(true);
         return true;
       }
       toast({ title: 'Erreur', description: serverResponse?.error || resp.error || "Mise à jour échouée", variant: 'destructive' });
@@ -494,35 +506,50 @@ const EspecesFauniques: React.FC = () => {
     }
   }, [loadSpecies, toast]);
 
-  // Upload de photo avec compression automatique côté client (max 800px)
+  // Upload de photo avec compression automatique côté client (max 800px) + état de chargement fiable
   const handlePhotoUpload = useCallback(async (file: File, isEdit: boolean = false) => {
     if (!file.type.startsWith('image/')) {
-      toast({ title: 'Erreur', description: 'Veuillez sélectionner une image', variant: 'destructive' });
+      toast({ title: 'Erreur', description: 'Veuillez sélectionner une image valide (JPG, PNG, WEBP)', variant: 'destructive' });
       return;
     }
 
+    setUploadingPhoto(true);
     const applyPhoto = (photoData: string, mime: string) => {
-      if (isEdit && selectedSpecies) {
+      if (isEdit) {
+        editPhotoActionRef.current = 'replaced';
         setSelectedSpecies(prev => prev ? {
           ...prev,
           photo_data: photoData,
+          photo_url: undefined,
           photo_mime: mime,
-          photo_name: file.name
+          photo_name: file.name,
+          has_photo: true,
         } : null);
       } else {
         setNewSpecies(prev => ({
           ...prev,
           photo_data: photoData,
+          photo_url: undefined,
           photo_mime: mime,
-          photo_name: file.name
+          photo_name: file.name,
+          has_photo: true,
         }));
       }
+      setUploadingPhoto(false);
     };
 
     const reader = new FileReader();
+    reader.onerror = () => {
+      setUploadingPhoto(false);
+      toast({ title: 'Erreur', description: "Impossible de lire le fichier image sélectionné.", variant: 'destructive' });
+    };
     reader.onload = (e) => {
       const rawDataUrl = e.target?.result as string;
-      if (!rawDataUrl || file.size <= 150 * 1024) {
+      if (!rawDataUrl) {
+        setUploadingPhoto(false);
+        return;
+      }
+      if (file.size <= 150 * 1024) {
         applyPhoto(rawDataUrl, file.type);
         return;
       }
@@ -541,13 +568,16 @@ const EspecesFauniques: React.FC = () => {
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         const compressed = canvas.toDataURL('image/jpeg', 0.8);
-        applyPhoto(compressed.length < rawDataUrl.length ? compressed : rawDataUrl, compressed.length < rawDataUrl.length ? 'image/jpeg' : file.type);
+        applyPhoto(
+          compressed.length < rawDataUrl.length ? compressed : rawDataUrl,
+          compressed.length < rawDataUrl.length ? 'image/jpeg' : file.type
+        );
       };
       img.onerror = () => applyPhoto(rawDataUrl, file.type);
       img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
-  }, [selectedSpecies, toast]);
+  }, [toast]);
 
   // Prévisualisation rapide et adaptative de photo
   const previewSpeciesPhoto = useCallback(async (sp: Species) => {
@@ -834,18 +864,22 @@ const EspecesFauniques: React.FC = () => {
                 <Label className="text-xs sm:text-sm font-medium">Photo de l'Espèce</Label>
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 sm:p-3">
                   <Input
+                    ref={newFileInputRef}
                     type="file"
                     accept="image/*"
                     className="flex-1 bg-white text-xs sm:text-sm h-9 file:mr-2.5 file:text-xs"
                     onChange={(e) => {
                       const file = e.target.files?.[0];
-                      if (file) handlePhotoUpload(file);
+                      if (file) void handlePhotoUpload(file);
                     }}
                   />
                   {newSpecies.photo_data && (
                     <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
                       <img src={newSpecies.photo_data} alt="Aperçu" className="w-14 h-14 object-contain rounded-lg border bg-white p-0.5 shrink-0" />
-                      <Button size="sm" variant="outline" className="shrink-0 h-8 text-xs text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700" onClick={() => setNewSpecies(prev => ({ ...prev, photo_data: undefined, photo_mime: undefined, photo_name: undefined }))}>
+                      <Button type="button" size="sm" variant="outline" className="shrink-0 h-8 text-xs text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700" onClick={() => {
+                        if (newFileInputRef.current) newFileInputRef.current.value = '';
+                        setNewSpecies(prev => ({ ...prev, photo_data: undefined, photo_mime: undefined, photo_name: undefined, photo_url: undefined }));
+                      }}>
                         Supprimer
                       </Button>
                     </div>
@@ -988,28 +1022,45 @@ const EspecesFauniques: React.FC = () => {
                   <Label className="text-xs sm:text-sm font-medium">Photo de l'Espèce</Label>
                   <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 sm:p-3">
                     <Input
+                      ref={editFileInputRef}
                       type="file"
                       accept="image/*"
                       className="flex-1 bg-white text-xs sm:text-sm h-9 file:mr-2.5 file:text-xs"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
-                        if (file) handlePhotoUpload(file, true);
+                        if (file) void handlePhotoUpload(file, true);
                       }}
                     />
-                    {(selectedSpecies.photo_data || selectedSpecies.photo_url) && (
+                    {uploadingPhoto ? (
+                      <div className="flex items-center gap-1.5 text-xs text-slate-600 shrink-0">
+                        <Loader2 className="h-4 w-4 animate-spin text-emerald-700" />
+                        <span>Traitement...</span>
+                      </div>
+                    ) : (selectedSpecies.photo_data || selectedSpecies.photo_url) && (
                       <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
                         <img
                           src={selectedSpecies.photo_data || selectedSpecies.photo_url}
                           alt="Aperçu"
                           className="w-14 h-14 object-contain rounded-lg border bg-white p-0.5 shrink-0"
                         />
-                        <Button size="sm" variant="outline" className="shrink-0 h-8 text-xs text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700" onClick={() => setSelectedSpecies(prev => prev ? ({
-                          ...prev,
-                          photo_data: undefined,
-                          photo_mime: undefined,
-                          photo_name: undefined,
-                          photo_url: undefined
-                        }) : null)}>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="shrink-0 h-8 text-xs text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700"
+                          onClick={() => {
+                            editPhotoActionRef.current = 'removed';
+                            if (editFileInputRef.current) editFileInputRef.current.value = '';
+                            setSelectedSpecies(prev => prev ? ({
+                              ...prev,
+                              photo_data: undefined,
+                              photo_mime: undefined,
+                              photo_name: undefined,
+                              photo_url: undefined,
+                              has_photo: false,
+                            }) : null);
+                          }}
+                        >
                           Supprimer
                         </Button>
                       </div>
@@ -1050,26 +1101,52 @@ const EspecesFauniques: React.FC = () => {
                 Annuler
               </Button>
               <Button
-                disabled={editPhotoLoading}
+                type="button"
+                disabled={editPhotoLoading || uploadingPhoto || savingEdit}
                 onClick={async () => {
                   if (!selectedSpecies?.nom || !selectedSpecies?.groupe) {
                     toast({ title: 'Erreur', description: 'Nom et groupe sont requis', variant: 'destructive' });
                     return;
                   }
-                  const payload = {
-                    ...selectedSpecies,
-                    taxable: selectedSpecies.chassable ? !!selectedSpecies.taxable : false,
-                  } as Partial<Species>;
-                  const success = await updateSpecies(selectedSpecies.id, payload);
-                  if (success) {
-                    setEditSpeciesOpen(false);
-                    setSelectedSpecies(null);
+                  setSavingEdit(true);
+                  try {
+                    const action = editPhotoActionRef.current;
+                    const basePayload: any = {
+                      nom: selectedSpecies.nom,
+                      nom_scientifique: selectedSpecies.nom_scientifique,
+                      groupe: selectedSpecies.groupe,
+                      statut_protection: selectedSpecies.statut_protection,
+                      quota: selectedSpecies.quota ?? null,
+                      cites_annexe: selectedSpecies.cites_annexe || 'Non CITES',
+                      chassable: selectedSpecies.chassable,
+                      taxable: selectedSpecies.chassable ? !!selectedSpecies.taxable : false,
+                    };
+                    if (action === 'removed') {
+                      basePayload.remove_photo = true;
+                      basePayload.photo_data = null;
+                      basePayload.photo_url = null;
+                      basePayload.photo_mime = null;
+                      basePayload.photo_name = null;
+                    } else if (action === 'replaced') {
+                      basePayload.photo_data = selectedSpecies.photo_data || null;
+                      basePayload.photo_url = selectedSpecies.photo_url || null;
+                      basePayload.photo_mime = selectedSpecies.photo_mime || null;
+                      basePayload.photo_name = selectedSpecies.photo_name || null;
+                    }
+                    const success = await updateSpecies(selectedSpecies.id, basePayload);
+                    if (success) {
+                      setEditSpeciesOpen(false);
+                      setSelectedSpecies(null);
+                      editPhotoActionRef.current = 'unchanged';
+                    }
+                  } finally {
+                    setSavingEdit(false);
                   }
                 }}
                 className="bg-black hover:bg-gray-800"
               >
-                {editPhotoLoading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                Sauvegarder
+                {(editPhotoLoading || uploadingPhoto || savingEdit) ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+                {uploadingPhoto ? 'Chargement photo...' : savingEdit ? 'Enregistrement...' : 'Sauvegarder'}
               </Button>
             </DialogFooter>
           </DialogContent>

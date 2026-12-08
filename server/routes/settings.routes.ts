@@ -140,7 +140,7 @@ router.get('/species/:id/photo', isAuthenticated, async (req, res) => {
       return res.end(binary);
     }
 
-    res.setHeader('Cache-Control', 'private, max-age=300, stale-while-revalidate=86400');
+    res.setHeader('Cache-Control', 'no-store');
     res.removeHeader('Pragma');
     res.removeHeader('Expires');
     res.removeHeader('Surrogate-Control');
@@ -200,17 +200,60 @@ router.put('/species/:id', isAuthenticated, async (req, res) => {
     if (!Number.isFinite(idNum) || idNum <= 0) {
       return res.status(400).json({ ok: false, error: 'ID espèce invalide' });
     }
-    const { nom, nom_scientifique, groupe, statut_protection, chassable, taxable, quota, cites_annexe, photo_url, photo_data, photo_mime, photo_name } = req.body;
+    const {
+      nom,
+      nom_scientifique,
+      groupe,
+      statut_protection,
+      chassable,
+      taxable,
+      quota,
+      cites_annexe,
+      photo_url,
+      photo_data,
+      photo_mime,
+      photo_name,
+      remove_photo,
+    } = req.body;
 
-    await db.execute(sql`
-      UPDATE especes
-      SET nom = ${nom}, nom_scientifique = ${nom_scientifique || null},
-          groupe = ${groupe}, statut_protection = ${statut_protection || 'Aucun'},
-          chassable = ${chassable !== false}, taxable = ${taxable !== false}, quota = ${quota ?? null}, cites_annexe = ${cites_annexe || null},
-          photo_url = ${photo_url || null}, photo_data = ${photo_data || null}, photo_mime = ${photo_mime || null}, photo_name = ${photo_name || null},
-          updated_at = CURRENT_TIMESTAMP
-      WHERE id = ${idNum}
-    `);
+    const shouldRemovePhoto = remove_photo === true || photo_data === null;
+    const hasNewPhotoData = typeof photo_data === 'string' && photo_data.trim().length > 0;
+    const hasNewPhotoUrl = typeof photo_url === 'string' && photo_url.trim().length > 0;
+
+    if (shouldRemovePhoto) {
+      await db.execute(sql`
+        UPDATE especes
+        SET nom = ${nom}, nom_scientifique = ${nom_scientifique || null},
+            groupe = ${groupe}, statut_protection = ${statut_protection || 'Aucun'},
+            chassable = ${chassable !== false}, taxable = ${taxable !== false}, quota = ${quota ?? null}, cites_annexe = ${cites_annexe || null},
+            photo_url = NULL, photo_data = NULL, photo_mime = NULL, photo_name = NULL,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ${idNum}
+      `);
+    } else if (hasNewPhotoData || hasNewPhotoUrl) {
+      await db.execute(sql`
+        UPDATE especes
+        SET nom = ${nom}, nom_scientifique = ${nom_scientifique || null},
+            groupe = ${groupe}, statut_protection = ${statut_protection || 'Aucun'},
+            chassable = ${chassable !== false}, taxable = ${taxable !== false}, quota = ${quota ?? null}, cites_annexe = ${cites_annexe || null},
+            photo_url = ${hasNewPhotoUrl ? photo_url : null},
+            photo_data = ${hasNewPhotoData ? photo_data : null},
+            photo_mime = ${photo_mime || null},
+            photo_name = ${photo_name || null},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ${idNum}
+      `);
+    } else {
+      // Photo non modifiée : préserver intactes les colonnes photo existantes en base
+      await db.execute(sql`
+        UPDATE especes
+        SET nom = ${nom}, nom_scientifique = ${nom_scientifique || null},
+            groupe = ${groupe}, statut_protection = ${statut_protection || 'Aucun'},
+            chassable = ${chassable !== false}, taxable = ${taxable !== false}, quota = ${quota ?? null}, cites_annexe = ${cites_annexe || null},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ${idNum}
+      `);
+    }
 
     // Auto-sync taxe_especes
     try {
