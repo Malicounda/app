@@ -573,79 +573,79 @@ export default function TerritorialDashboardPage() {
   });
 
   const renderTopInstitutionalRow = () => (
-    <div className="w-full px-3 sm:px-5 lg:px-6 py-2 flex items-center justify-between gap-2 sm:gap-4 relative">
+    <div className="w-full px-3 sm:px-5 lg:px-6 py-2.5 flex items-center justify-between gap-2 sm:gap-4 bg-white text-slate-900 border-b border-slate-200/85">
       {/* Gauche : Drapeau du Sénégal + Identité institutionnelle */}
-      <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink">
+      <div className="flex items-center gap-2.5 min-w-0 shrink">
         <img
           src="/assets/Flag_of_Senegal.svg"
           alt="Drapeau du Sénégal"
           width={28}
           height={19}
-          className="w-7 h-[19px] object-cover rounded-[2px] shadow-xs shrink-0"
+          className="w-7 h-[19px] object-cover rounded-[2px] border border-slate-200/80 shrink-0"
           draggable={false}
         />
         <div className="leading-tight min-w-0">
-          <p className="uppercase text-[9px] sm:text-xs font-bold tracking-tight text-white truncate">
+          <p className="uppercase text-[10px] sm:text-xs font-semibold tracking-tight text-slate-900 truncate">
             République du Sénégal
           </p>
-          <p className="uppercase text-[7px] sm:text-[9.5px] text-emerald-100/95 truncate">
+          <p className="uppercase text-[7.5px] sm:text-[9.5px] text-slate-600 truncate">
             Ministère de l&apos;Environnement et de la Transition Écologique
           </p>
-          <p className="uppercase text-[8.5px] text-emerald-100/80 hidden lg:block truncate">
-            Direction des Eaux et Forêts, Chasse et Conservation des Sols
+          <p className="uppercase text-[8.5px] text-slate-500 hidden lg:block truncate">
+            Direction des Eaux et Forêts, Chasses et de la Conservation des Sols
           </p>
         </div>
       </div>
 
-      {/* Centre : Badge PILOTAGE TERRITORIAL / Tableau de bord KPI (conservé de Capture 2) */}
-      <div className="hidden md:flex items-center justify-center pointer-events-none shrink-0">
-        <div className="flex items-center gap-2.5 px-3.5 py-1 rounded-full bg-white/95 border border-emerald-200/90 text-emerald-950 shadow-sm">
-          <div className="w-7 h-7 rounded-full bg-emerald-100 flex items-center justify-center shrink-0">
-            <img
-              src="/assets/logoprojets/Sans fond_Scodi/android-chrome-512x512.png"
-              alt="Logo SCoDi"
-              className="h-5 w-5 object-contain"
-              draggable={false}
-            />
-          </div>
-          <div className="leading-tight text-left">
-            <div className="font-extrabold text-[11px] sm:text-xs tracking-wide uppercase text-emerald-950">
-              Pilotage Territorial
-            </div>
-            <div className="text-[9.5px] sm:text-[10px] font-semibold text-emerald-700">
-              Tableau de bord KPI
-            </div>
-          </div>
+      {/* Centre : Titre institutionnel épuré */}
+      <div className="hidden md:flex flex-col items-center justify-center text-center pointer-events-none shrink-0">
+        <div className="text-xs sm:text-sm font-semibold tracking-wide uppercase text-slate-900">
+          Pilotage Territorial
+        </div>
+        <div className="text-[11px] font-normal text-slate-500">
+          Tableau de bord KPI
         </div>
       </div>
 
-      {/* Droite : Actualiser + Utilisateur + Déconnexion (style Amodiataire harmonisé) */}
+      {/* Droite : Identité + Actualiser + Déconnexion */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        {displayUserName && (
+          <div className="hidden sm:inline-flex items-center gap-2 rounded-full bg-slate-100/90 border border-slate-200/80 pl-1.5 pr-3.5 py-1 text-left">
+            <div className="w-7 h-7 rounded-full bg-slate-200/90 text-slate-700 flex items-center justify-center shrink-0">
+              <User className="h-3.5 w-3.5" aria-hidden />
+            </div>
+            <div className="leading-tight min-w-0">
+              <div className="text-xs font-semibold text-slate-900 whitespace-nowrap truncate max-w-[180px]">
+                {resolvedGrade ? `${resolvedGrade} ` : ""}
+                {scope?.fullName || displayUserName}
+              </div>
+              {scope?.roleMetierLabel && (
+                <div className="text-[10px] text-slate-500 whitespace-nowrap truncate max-w-[180px]">
+                  {scope.roleMetierLabel}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         <button
           type="button"
           onClick={handleRefreshAll}
           disabled={refreshing}
           title="Actualiser les données"
           aria-label="Actualiser les données"
-          className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg border border-white/25 bg-white hover:bg-emerald-50 text-[#005a1e] text-xs font-semibold shadow-xs transition-colors disabled:opacity-60"
+          className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors disabled:opacity-60"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+          <RefreshCw className={`h-3.5 w-3.5 text-slate-500 ${refreshing ? "animate-spin" : ""}`} />
           <span className="hidden lg:inline">Actualiser</span>
         </button>
-
-        {displayUserName && (
-          <div className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg bg-white/15 border border-white/25 text-white text-xs font-semibold whitespace-nowrap">
-            <User className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-hidden />
-            <span>{displayUserName}</span>
-          </div>
-        )}
 
         <button
           type="button"
           onClick={() => logout()}
           title="Déconnexion"
           aria-label="Déconnexion"
-          className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3.5 rounded-lg bg-red-500 hover:bg-red-600 active:scale-[0.98] text-white text-xs font-semibold shadow-xs transition-all"
+          className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg border border-slate-200/90 bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-slate-700 text-xs font-medium transition-colors"
         >
           <LogOut className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">Déconnexion</span>
@@ -656,19 +656,19 @@ export default function TerritorialDashboardPage() {
 
   if (isLoading || isLoadingDomains) {
     return (
-      <div className="w-full min-h-full flex flex-col">
+      <div className="w-full min-h-full flex flex-col bg-[#f1f4f6]">
         {!isSuperAdmin && (
           <header
             id="app-header"
-            className="sticky top-0 z-[95] w-full bg-gradient-to-r from-[#005a1e] via-[#006b24] to-[#005a1e] text-white border-b border-emerald-950/40 shadow-sm"
+            className="sticky top-0 z-[95] w-full bg-white text-slate-900"
             style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
           >
             {renderTopInstitutionalRow()}
           </header>
         )}
-        <div className="w-full flex-1 min-h-[70vh] flex flex-col items-center justify-center gap-4 text-emerald-800">
-          <Loader2 className="h-10 w-10 animate-spin text-emerald-600" />
-          <p className="text-base font-medium">Chargement de votre tableau de bord territorial…</p>
+        <div className="w-full flex-1 min-h-[70vh] flex flex-col items-center justify-center gap-4 text-slate-600">
+          <Loader2 className="h-8 w-8 animate-spin text-emerald-700" />
+          <p className="text-sm font-medium">Chargement de votre tableau de bord territorial…</p>
         </div>
       </div>
     );
@@ -676,11 +676,11 @@ export default function TerritorialDashboardPage() {
 
   if (error || !data || !scope) {
     return (
-      <div className="w-full min-h-full flex flex-col">
+      <div className="w-full min-h-full flex flex-col bg-[#f1f4f6]">
         {!isSuperAdmin && (
           <header
             id="app-header"
-            className="sticky top-0 z-[95] w-full bg-gradient-to-r from-[#005a1e] via-[#006b24] to-[#005a1e] text-white border-b border-emerald-950/40 shadow-sm"
+            className="sticky top-0 z-[95] w-full bg-white text-slate-900"
             style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
           >
             {renderTopInstitutionalRow()}
@@ -706,67 +706,25 @@ export default function TerritorialDashboardPage() {
     );
   }
 
-  const responsibleIdentity = [
-    resolvedGrade,
-    scope?.fullName || "",
-    resolvedMatricule ? `Mat. ${resolvedMatricule}` : "",
-  ]
-    .filter(Boolean)
-    .join(" — ");
-
   return (
-    <div className={`w-full flex flex-col ${!isSuperAdmin ? "h-full flex-1 min-h-0 overflow-hidden" : "min-h-full pb-10"}`}>
-      {/* Entête UNIQUE verte institutionnelle (harmonisée Amodiataire) : identité + KPI pill + périmètre + tous les boutons de navigation */}
+    <div className={`w-full flex flex-col bg-[#f1f4f6] ${!isSuperAdmin ? "h-full flex-1 min-h-0 overflow-hidden" : "min-h-full pb-10"}`}>
+      {/* Entête épurée institutionnelle Pilotage Territorial (blanche + barre neutre + ruban sauge doux) */}
       <header
         id={!isSuperAdmin ? "app-header" : undefined}
         aria-label="Entête unifiée Pilotage Territorial"
         className={`${
           !isSuperAdmin
             ? "shrink-0 z-[95] w-full"
-            : "w-full rounded-2xl overflow-hidden mb-4"
-        } bg-gradient-to-r from-[#005a1e] via-[#006b24] to-[#005a1e] text-white border-b border-emerald-950/40 shadow-md`}
+            : "w-full rounded-2xl overflow-hidden mb-4 border border-slate-200/85"
+        } bg-white text-slate-900`}
         style={!isSuperAdmin ? { paddingTop: "env(safe-area-inset-top, 0px)" } : undefined}
       >
         {!isSuperAdmin && renderTopInstitutionalRow()}
 
-        {/* Rangée unifiée intégrée : Badges de périmètre à gauche + Tous les boutons de navigation réunis à droite */}
-        <div className="w-full border-t border-white/15 bg-black/15 px-3 sm:px-5 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-2.5">
-          {/* Gauche : Périmètre & identité territoriale */}
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
-            <Badge className="bg-emerald-950/55 hover:bg-emerald-950/70 text-white border border-white/25 px-2.5 py-1 text-[11px] sm:text-xs font-semibold shadow-xs">
-              <span>{scope.levelLabel}</span>
-            </Badge>
-            {scope.roleMetierLabel && (
-              <Badge className="bg-white/15 hover:bg-white/20 text-white border border-white/25 px-2.5 py-1 text-[11px] sm:text-xs font-semibold">
-                {scope.roleMetierLabel}
-              </Badge>
-            )}
-            {responsibleIdentity && (
-              <Badge className="bg-white/10 hover:bg-white/15 text-emerald-50 border border-white/20 px-2.5 py-1 text-[11px] sm:text-xs font-semibold">
-                {resolvedGrade ? `${resolvedGrade} ` : ""}
-                {scope.fullName}
-                {resolvedMatricule ? ` · ${resolvedMatricule}` : ""}
-              </Badge>
-            )}
-            {reachableOperationalDomains.length > 0 && !isSuperAdmin && (
-              <div className="flex flex-wrap items-center gap-1.5 pl-1 border-l border-white/20">
-                {reachableOperationalDomains.map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() => handleOpenOperationalDomain(d)}
-                    className="inline-flex items-center gap-1 rounded-full bg-white/15 hover:bg-white hover:text-[#005a1e] border border-white/25 px-2.5 py-0.5 text-[11px] font-semibold text-white transition-colors"
-                  >
-                    <span>Gérer {d}</span>
-                    <ArrowRight className="h-3 w-3" />
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Droite : Barre unique regroupant les onglets domaines + Alertes + SMS + Carte dynamique + Export */}
-          <nav aria-label="Navigation Pilotage Territorial" className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        {/* Barre de navigation principale neutre (Capture 3) */}
+        <div className="w-full bg-slate-100/90 border-b border-slate-200/80 px-3 sm:px-5 lg:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2">
+          {/* Gauche : Navigation principale */}
+          <nav aria-label="Navigation Pilotage Territorial" className="flex flex-wrap items-center gap-1 sm:gap-1.5">
             {availableTabs.map((t) => {
               const isActive = activeTab === t.key;
               return (
@@ -775,10 +733,10 @@ export default function TerritorialDashboardPage() {
                   type="button"
                   onClick={() => setActiveTab(t.key)}
                   aria-current={isActive ? "page" : undefined}
-                  className={`relative inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-semibold whitespace-nowrap transition-all ${
+                  className={`relative inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-medium whitespace-nowrap transition-colors ${
                     isActive
-                      ? "bg-white text-[#005a1e] shadow-sm ring-1 ring-amber-300/80"
-                      : "bg-white/10 hover:bg-white/20 text-white border border-white/20"
+                      ? "bg-[#cde3d8] text-emerald-950 font-semibold"
+                      : "text-slate-700 hover:bg-slate-200/70 hover:text-slate-950"
                   }`}
                 >
                   <span>{t.label}</span>
@@ -790,16 +748,16 @@ export default function TerritorialDashboardPage() {
               type="button"
               onClick={() => setActiveTab("inbox-alerts")}
               aria-current={activeTab === "inbox-alerts" ? "page" : undefined}
-              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-semibold whitespace-nowrap transition-all ${
+              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-medium whitespace-nowrap transition-colors ${
                 activeTab === "inbox-alerts"
-                  ? "bg-amber-500 hover:bg-amber-600 text-white shadow-sm ring-1 ring-amber-200"
-                  : "bg-white/10 hover:bg-white/20 text-white border border-white/20"
+                  ? "bg-[#cde3d8] text-emerald-950 font-semibold"
+                  : "text-slate-700 hover:bg-slate-200/70 hover:text-slate-950"
               }`}
             >
-              <Bell className={`h-3.5 w-3.5 ${activeTab === "inbox-alerts" ? "text-white" : "text-amber-300"}`} />
+              <Bell className="h-3.5 w-3.5 text-slate-500" />
               <span>Alertes</span>
               {(alerte?.unreadAlerts ?? 0) > 0 && (
-                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold leading-none">
+                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-semibold leading-none">
                   {alerte!.unreadAlerts}
                 </span>
               )}
@@ -812,16 +770,16 @@ export default function TerritorialDashboardPage() {
                 setActiveTab("sms");
               }}
               aria-current={activeTab === "sms" ? "page" : undefined}
-              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-semibold whitespace-nowrap transition-all ${
+              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-medium whitespace-nowrap transition-colors ${
                 activeTab === "sms"
-                  ? "bg-white text-[#005a1e] shadow-sm ring-1 ring-amber-300/80"
-                  : "bg-white/10 hover:bg-white/20 text-white border border-white/20"
+                  ? "bg-[#cde3d8] text-emerald-950 font-semibold"
+                  : "text-slate-700 hover:bg-slate-200/70 hover:text-slate-950"
               }`}
             >
-              <MessageSquare className={`h-3.5 w-3.5 ${activeTab === "sms" ? "text-[#005a1e]" : "text-emerald-200"}`} />
+              <MessageSquare className="h-3.5 w-3.5 text-slate-500" />
               <span>SMS</span>
               {unreadSmsCount > 0 && (
-                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-none">
+                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-semibold leading-none">
                   {unreadSmsCount}
                 </span>
               )}
@@ -831,43 +789,59 @@ export default function TerritorialDashboardPage() {
               type="button"
               onClick={() => setActiveTab("map")}
               aria-current={activeTab === "map" ? "page" : undefined}
-              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-semibold whitespace-nowrap transition-all ${
+              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-medium whitespace-nowrap transition-colors ${
                 activeTab === "map"
-                  ? "bg-white text-[#005a1e] shadow-sm ring-1 ring-amber-300/80"
-                  : "bg-white/10 hover:bg-white/20 text-white border border-white/20"
+                  ? "bg-[#cde3d8] text-emerald-950 font-semibold"
+                  : "text-slate-700 hover:bg-slate-200/70 hover:text-slate-950"
               }`}
             >
-              <MapIcon className="h-3.5 w-3.5" />
+              <MapIcon className="h-3.5 w-3.5 text-slate-500" />
               <span>Carte dynamique</span>
             </button>
+          </nav>
 
+          {/* Droite : Périmètre, accès opérationnel et export */}
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+            <Badge className="bg-white hover:bg-white text-slate-700 border border-slate-200/90 px-2.5 py-0.5 text-[11px] font-medium shadow-none">
+              <span>{scope.levelLabel}</span>
+            </Badge>
+            {reachableOperationalDomains.length > 0 && !isSuperAdmin && (
+              <div className="flex flex-wrap items-center gap-1.5 pl-1.5 border-l border-slate-200">
+                {reachableOperationalDomains.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => handleOpenOperationalDomain(d)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/90 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors"
+                  >
+                    <span>Gérer {d}</span>
+                    <ArrowRight className="h-3 w-3 text-slate-400" />
+                  </button>
+                ))}
+              </div>
+            )}
             {showPilotageExport && (
               <button
                 type="button"
                 disabled={!canPilotageExport}
                 title={!canPilotageExport ? "Export désactivé par l'administrateur" : undefined}
                 onClick={handleExportExcel}
-                className="inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg px-3 sm:px-3.5 text-xs sm:text-[13px] font-semibold whitespace-nowrap bg-amber-400 hover:bg-amber-300 text-[#053816] transition-all shadow-xs disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 h-8 rounded-lg px-3 text-xs font-medium whitespace-nowrap bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 transition-colors disabled:opacity-50"
               >
-                <Download className="h-3.5 w-3.5" />
+                <Download className="h-3.5 w-3.5 text-emerald-700" />
                 <span>Exporter Excel</span>
               </button>
             )}
-          </nav>
+          </div>
         </div>
 
-        {/* Sous-onglets analytiques Chasse collés directement sous la barre de navigation */}
+        {/* Sous-onglets analytiques Chasse : ruban sauge doux avec soulignement actif net (Capture 3) */}
         {activeTab === "chasse" && chasse && (
-          <div className="w-full overflow-x-auto border-t border-emerald-200/80 bg-white text-slate-800 px-3 sm:px-5 lg:px-6 py-1.5">
-            <div className="inline-flex items-center gap-1.5 min-w-max">
+          <div className="w-full overflow-x-auto bg-[#d2e7dd]/90 border-b border-emerald-900/10 px-3 sm:px-5 lg:px-6">
+            <div className="inline-flex items-center gap-1 sm:gap-2 min-w-max">
               {(
                 [
-                  {
-                    key: "synthese" as ChasseSubTab,
-                    label: "Synthèse KPI",
-                    idle: "text-emerald-800 hover:bg-emerald-50",
-                    active: "bg-emerald-600 text-white shadow-xs",
-                  },
+                  { key: "synthese" as ChasseSubTab, label: "Synthèse KPI" },
                   {
                     key: "regions" as ChasseSubTab,
                     label:
@@ -878,52 +852,30 @@ export default function TerritorialDashboardPage() {
                           : scope.level === "arrondissement"
                             ? "Par commune"
                             : "Par région",
-                    idle: "text-emerald-700 hover:bg-emerald-100/70",
-                    active: "bg-emerald-100 text-emerald-900 shadow-xs ring-1 ring-emerald-300",
                   },
-                  {
-                    key: "categories" as ChasseSubTab,
-                    label: "Catégories de permis",
-                    idle: "text-blue-600 hover:bg-blue-50",
-                    active: "bg-blue-50 text-blue-800 shadow-xs ring-1 ring-blue-300",
-                  },
-                  {
-                    key: "especes" as ChasseSubTab,
-                    label: "Espèces chassées",
-                    idle: "text-red-600 hover:bg-red-50",
-                    active: "bg-red-50 text-red-800 shadow-xs ring-1 ring-red-300",
-                  },
-                  {
-                    key: "infractions" as ChasseSubTab,
-                    label: "Infractions",
-                    idle: "text-amber-700 hover:bg-amber-50",
-                    active: "bg-amber-50 text-amber-900 shadow-xs ring-1 ring-amber-300",
-                  },
-                  {
-                    key: "recette" as ChasseSubTab,
-                    label: "Recettes",
-                    idle: "text-purple-700 hover:bg-purple-50",
-                    active: "bg-purple-50 text-purple-900 shadow-xs ring-1 ring-purple-300",
-                  },
-                  {
-                    key: "armes" as ChasseSubTab,
-                    label: "Armes",
-                    idle: "text-orange-600 hover:bg-orange-50",
-                    active: "bg-orange-50 text-orange-800 shadow-xs ring-1 ring-orange-300",
-                  },
+                  { key: "categories" as ChasseSubTab, label: "Catégories de permis" },
+                  { key: "especes" as ChasseSubTab, label: "Espèces chassées" },
+                  { key: "infractions" as ChasseSubTab, label: "Infractions" },
+                  { key: "recette" as ChasseSubTab, label: "Recettes" },
+                  { key: "armes" as ChasseSubTab, label: "Armes" },
                 ] as const
-              ).map((sub) => (
-                <button
-                  key={sub.key}
-                  type="button"
-                  onClick={() => setChasseSubTab(sub.key)}
-                  className={`rounded-lg px-3.5 py-1.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap ${
-                    chasseSubTab === sub.key ? sub.active : sub.idle
-                  }`}
-                >
-                  {sub.label}
-                </button>
-              ))}
+              ).map((sub) => {
+                const isSubActive = chasseSubTab === sub.key;
+                return (
+                  <button
+                    key={sub.key}
+                    type="button"
+                    onClick={() => setChasseSubTab(sub.key)}
+                    className={`px-3 py-2.5 text-xs sm:text-[13px] transition-colors whitespace-nowrap border-b-2 ${
+                      isSubActive
+                        ? "border-emerald-800 text-emerald-950 font-semibold"
+                        : "border-transparent text-slate-700 hover:text-emerald-950 font-medium"
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

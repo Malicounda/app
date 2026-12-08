@@ -3893,14 +3893,14 @@ export default function NationalStatistics({
 
             <TabsContent value="overview" className="space-y-4">
               <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-2">
-                <Card className="col-span-1">
-                  <CardHeader>
-                    <CardTitle className="text-lg font-semibold flex items-center gap-2">
-                      <PieChartIcon className="h-5 w-5" />
+                <Card className="col-span-1 border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] bg-white flex flex-col">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-[15px] font-semibold text-slate-900 tracking-tight flex items-center gap-2">
+                      <PieChartIcon className="h-4 w-4 text-slate-600" />
                       Répartition des permis
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="h-[300px]">
+                  <CardContent className="h-[430px] sm:h-[470px] lg:h-[calc(100vh-235px)] min-h-[420px] max-h-[580px] pt-2">
                     {visiblePermisData.length === 0 ? (
                       <div className="h-full flex items-center justify-center text-sm text-muted-foreground">
                         Aucun permis enregistré
@@ -3911,10 +3911,10 @@ export default function NationalStatistics({
                           <Pie
                             data={visiblePermisData}
                             cx="50%"
-                            cy="50%"
+                            cy="48%"
                             labelLine={false}
                             stroke={visiblePermisData.length > 1 ? '#ffffff' : 'none'}
-                            outerRadius={80}
+                            outerRadius={125}
                             fill="#8884d8"
                             dataKey="value"
                             label={({ name, percent }) =>
@@ -3927,6 +3927,7 @@ export default function NationalStatistics({
                           </Pie>
                           <Tooltip />
                           <Legend
+                            wrapperStyle={{ fontSize: '13px', paddingTop: '12px' }}
                             payload={permisData.map((entry) => ({
                               id: entry.name,
                               value: entry.name,
@@ -3941,34 +3942,35 @@ export default function NationalStatistics({
                 </Card>
 
 
-                <Card className="col-span-1">
-                  <CardHeader>
-                    <CardTitle className="text-lg font-semibold flex items-center gap-2">
-                      <BarChartIcon className="h-5 w-5" />
+                <Card className="col-span-1 border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] bg-white flex flex-col">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-[15px] font-semibold text-slate-900 tracking-tight flex items-center gap-2">
+                      <BarChartIcon className="h-4 w-4 text-slate-600" />
                       Activité par région (Top 3)
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="h-[300px]">
+                  <CardContent className="h-[430px] sm:h-[470px] lg:h-[calc(100vh-235px)] min-h-[420px] max-h-[580px] pt-2">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
                         data={topRegions}
                         layout="vertical"
-                        margin={{ top: 5, right: 30, left: 20, bottom: 5 }}
+                        margin={{ top: 12, right: 32, left: 16, bottom: 16 }}
+                        barCategoryGap="24%"
                       >
-                        <CartesianGrid strokeDasharray="3 3" />
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                         {/* Axe pour les comptages (pièces, permis) */}
-                        <XAxis xAxisId="count" type="number" allowDecimals={false} domain={[0, 'auto']} />
+                        <XAxis xAxisId="count" type="number" allowDecimals={false} domain={[0, 'auto']} tick={{ fontSize: 12, fill: '#475569' }} />
                         {/* Axe séparé pour les montants (recette) pour éviter l'écrasement visuel */}
                         <XAxis xAxisId="money" type="number" orientation="top" hide domain={[0, 'auto']} />
-                        <YAxis dataKey="region" type="category" width={100} />
+                        <YAxis dataKey="region" type="category" width={100} tick={{ fontSize: 12, fill: '#334155', fontWeight: 500 }} />
                         <Tooltip />
-                        <Legend layout="horizontal" verticalAlign="bottom" align="center" wrapperStyle={{ width: '100%', textAlign: 'center' }} />
+                        <Legend layout="horizontal" verticalAlign="bottom" align="center" wrapperStyle={{ width: '100%', textAlign: 'center', fontSize: '13px', paddingTop: '12px' }} />
                         {/* Prélèvements: rouge clair */}
-                        <Bar xAxisId="count" dataKey="piecesAbattues" name="Prélèvements" fill="#f00002" />
+                        <Bar xAxisId="count" dataKey="piecesAbattues" name="Prélèvements" fill="#f00002" barSize={22} radius={[0, 3, 3, 0]} />
                         {/* Recette: prendre la couleur actuelle des permis (orange) */}
-                        <Bar xAxisId="money" dataKey="revenue" name="Recette (FCFA)" fill="#ffc658" />
+                        <Bar xAxisId="money" dataKey="revenue" name="Recette (FCFA)" fill="#ffc658" barSize={22} radius={[0, 3, 3, 0]} />
                         {/* Permis actifs: en bleu */}
-                        <Bar xAxisId="count" dataKey="activePermits" name="Permis actifs" fill="#3b82f6" />
+                        <Bar xAxisId="count" dataKey="activePermits" name="Permis actifs" fill="#3b82f6" barSize={22} radius={[0, 3, 3, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                 </CardContent>

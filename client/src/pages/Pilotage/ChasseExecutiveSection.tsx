@@ -124,14 +124,14 @@ interface ChasseExecutiveSectionProps {
 }
 
 const PIE_COLORS = [
-  "#059669", // emerald-600
-  "#0d9488", // teal-600
-  "#2563eb", // blue-600
-  "#d97706", // amber-600
-  "#7c3aed", // violet-600
-  "#dc2626", // red-600
-  "#0891b2", // cyan-600
-  "#65a30d", // lime-600
+  "#2f7d73", // matte teal
+  "#98c5b0", // soft sage
+  "#dcc39b", // warm sand
+  "#aa9dd6", // muted lavender
+  "#d99da3", // dusty rose
+  "#7ca3b8", // slate blue
+  "#b4c79c", // soft olive
+  "#c9a882", // muted ochre
 ];
 
 const fmtNum = (n: number | undefined | null) =>
@@ -196,44 +196,44 @@ export default function ChasseExecutiveSection({
   }));
 
   return (
-    <div className="w-full space-y-6">
-      {/* ═══ RANGÉE 1 : 4 CARTES PRINCIPALES CENTRÉES (dont carte 2 divisée Chasseurs & Zones Amodiées) ═══ */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-5">
+    <div className="w-full space-y-5">
+      {/* ═══ RANGÉE 1 : 4 CARTES PRINCIPALES ÉPURÉES (Capture 3) ═══ */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         {/* Carte 1 : Permis actifs */}
-        <Card className="border-emerald-200/90 shadow-sm bg-white">
-          <CardContent className="p-5 sm:p-6 flex flex-col items-center justify-center text-center h-full gap-1.5">
-            <div className="h-11 w-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
-              <FileCheck className="h-5 w-5" />
+        <Card className="rounded-2xl border border-slate-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.04)] bg-white">
+          <CardContent className="p-5 flex flex-col items-center justify-center text-center h-full gap-1.5">
+            <div className="h-9 w-9 rounded-lg bg-[#e2f0ea] text-[#2f6f62] flex items-center justify-center">
+              <FileCheck className="h-[18px] w-[18px]" />
             </div>
-            <div className="text-sm font-semibold text-emerald-900/85">Permis actifs</div>
-            <div className="text-3xl sm:text-4xl font-extrabold text-emerald-950">
+            <div className="text-[13px] font-medium text-slate-600">Permis actifs</div>
+            <div className="text-2xl sm:text-[26px] font-semibold text-slate-900 tracking-tight tabular-nums">
               {fmtNum(chasse.activePermits)}
             </div>
-            <div className="text-xs sm:text-sm text-muted-foreground">
-              sur {fmtNum(chasse.totalPermits)} total ({fmtNum(chasse.expiredPermits)} expirés)
+            <div className="text-xs text-slate-500">
+              (sur {fmtNum(chasse.totalPermits)} total · {fmtNum(chasse.expiredPermits)} expirés)
             </div>
           </CardContent>
         </Card>
 
         {/* Carte 2 : DIVISÉE EN DEUX — Chasseurs | Zones amodiées */}
-        <Card className="border-blue-200/90 shadow-sm bg-white overflow-hidden">
-          <CardContent className="p-0 grid grid-cols-2 divide-x divide-slate-200 h-full">
-            <div className="p-4 sm:p-5 flex flex-col items-center justify-center text-center bg-blue-50/30 gap-1.5">
-              <div className="h-10 w-10 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center">
-                <Users className="h-5 w-5" />
+        <Card className="rounded-2xl border border-slate-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.04)] bg-white overflow-hidden">
+          <CardContent className="p-0 grid grid-cols-2 divide-x divide-slate-200/80 h-full">
+            <div className="p-4 sm:p-5 flex flex-col items-center justify-center text-center bg-white gap-1.5">
+              <div className="h-9 w-9 rounded-lg bg-[#e4ecf7] text-[#3b6998] flex items-center justify-center">
+                <Users className="h-[18px] w-[18px]" />
               </div>
-              <div className="text-xs sm:text-sm font-semibold text-blue-900">Chasseurs</div>
-              <div className="text-3xl sm:text-4xl font-extrabold text-slate-900">
+              <div className="text-[13px] font-medium text-slate-600">Chasseurs</div>
+              <div className="text-2xl sm:text-[26px] font-semibold text-slate-900 tracking-tight tabular-nums">
                 {fmtNum(chasse.totalHunters)}
               </div>
             </div>
 
-            <div className="p-4 sm:p-5 flex flex-col items-center justify-center text-center bg-purple-50/40 gap-1.5">
-              <div className="h-10 w-10 rounded-xl bg-purple-100 text-purple-600 flex items-center justify-center">
-                <FaDrawPolygon className="h-5 w-5" />
+            <div className="p-4 sm:p-5 flex flex-col items-center justify-center text-center bg-white gap-1.5">
+              <div className="h-9 w-9 rounded-lg bg-[#ede7f6] text-[#6d4fa8] flex items-center justify-center">
+                <FaDrawPolygon className="h-[17px] w-[17px]" />
               </div>
-              <div className="text-xs sm:text-sm font-semibold text-purple-900">Zones amodiées</div>
-              <div className="text-3xl sm:text-4xl font-extrabold text-purple-950">
+              <div className="text-[13px] font-medium text-slate-600">Zones amodiées</div>
+              <div className="text-2xl sm:text-[26px] font-semibold text-slate-900 tracking-tight tabular-nums">
                 {fmtNum(amodieesCount)}
               </div>
             </div>
@@ -241,95 +241,94 @@ export default function ChasseExecutiveSection({
         </Card>
 
         {/* Carte 3 : Recettes cumulées */}
-        <Card className="border-teal-200/90 shadow-sm bg-white">
-          <CardContent className="p-5 sm:p-6 flex flex-col items-center justify-center text-center h-full gap-1.5">
-            <div className="h-11 w-11 rounded-xl bg-teal-100 text-teal-700 flex items-center justify-center">
-              <Wallet className="h-5 w-5" />
+        <Card className="rounded-2xl border border-slate-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.04)] bg-white">
+          <CardContent className="p-5 flex flex-col items-center justify-center text-center h-full gap-1.5">
+            <div className="h-9 w-9 rounded-lg bg-[#e2f0ea] text-[#2f6f62] flex items-center justify-center">
+              <Wallet className="h-[18px] w-[18px]" />
             </div>
-            <div className="text-sm font-semibold text-teal-900/85">Recettes cumulées</div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-teal-950">
+            <div className="text-[13px] font-medium text-slate-600">Recettes cumulées</div>
+            <div className="text-2xl sm:text-[26px] font-semibold text-slate-900 tracking-tight tabular-nums">
               {fmtFcfa(chasse.totalRevenue)}
             </div>
           </CardContent>
         </Card>
 
         {/* Carte 4 : Infractions & Transactions */}
-        <Card className="border-red-200/90 shadow-sm bg-white">
-          <CardContent className="p-5 sm:p-6 flex flex-col items-center justify-center text-center h-full gap-1.5">
-            <div className="h-11 w-11 rounded-xl bg-red-100 text-red-700 flex items-center justify-center">
-              <Gavel className="h-5 w-5" />
+        <Card className="rounded-2xl border border-slate-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.04)] bg-white">
+          <CardContent className="p-5 flex flex-col items-center justify-center text-center h-full gap-1.5">
+            <div className="h-9 w-9 rounded-lg bg-[#f7e6e8] text-[#9f4654] flex items-center justify-center">
+              <Gavel className="h-[18px] w-[18px]" />
             </div>
-            <div className="text-sm font-semibold text-red-900/85">Infractions</div>
-            <div className="text-3xl sm:text-4xl font-extrabold text-red-900">
+            <div className="text-[13px] font-medium text-slate-600">Infractions</div>
+            <div className="text-2xl sm:text-[26px] font-semibold text-slate-900 tracking-tight tabular-nums">
               {fmtNum(chasse.infractionsCount)}
             </div>
-            <div className="text-xs sm:text-sm font-medium text-red-900/75">
+            <div className="text-xs text-slate-500">
               Transactions : {fmtFcfa(chasse.infractionsAmount)}
             </div>
           </CardContent>
         </Card>
       </div>
 
-      {/* ═══ RANGÉE 2 : INDICATEURS POINTUS AUTORITÉS (centrés) ═══ */}
+      {/* ═══ RANGÉE 2 : INDICATEURS COMPLÉMENTAIRES ÉPURÉS ═══ */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-5 flex flex-col items-center justify-center text-center gap-1.5">
-          <div className="h-11 w-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
-            <Target className="h-5 w-5" />
+        <div className="rounded-2xl border border-slate-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.04)] bg-white p-5 flex flex-col items-center justify-center text-center gap-1.5">
+          <div className="h-9 w-9 rounded-lg bg-[#e2f0ea] text-[#2f6f62] flex items-center justify-center">
+            <Target className="h-[18px] w-[18px]" />
           </div>
-          <div className="text-xs sm:text-sm font-semibold text-emerald-900">Espèces abattues</div>
-          <div className="text-3xl sm:text-4xl font-extrabold text-emerald-950">
+          <div className="text-[13px] font-medium text-slate-600">Espèces abattues</div>
+          <div className="text-2xl sm:text-[26px] font-semibold text-slate-900 tracking-tight tabular-nums">
             {fmtNum(totalPiecesAbattues)}
           </div>
         </div>
 
-        <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-5 flex flex-col items-center justify-center text-center gap-1.5">
-          <div className="h-11 w-11 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center">
-            <Crosshair className="h-5 w-5" />
+        <div className="rounded-2xl border border-slate-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.04)] bg-white p-5 flex flex-col items-center justify-center text-center gap-1.5">
+          <div className="h-9 w-9 rounded-lg bg-[#e4ecf7] text-[#3b6998] flex items-center justify-center">
+            <Crosshair className="h-[18px] w-[18px]" />
           </div>
-          <div className="text-xs sm:text-sm font-semibold text-indigo-900">Armes à feu enregistrées</div>
-          <div className="text-3xl sm:text-4xl font-extrabold text-indigo-950">
+          <div className="text-[13px] font-medium text-slate-600">Armes à feu enregistrées</div>
+          <div className="text-2xl sm:text-[26px] font-semibold text-slate-900 tracking-tight tabular-nums">
             {fmtNum(weapons.totalWeapons)}
           </div>
         </div>
 
-        <div className="rounded-xl border border-purple-200 bg-purple-50/40 p-5 flex flex-col items-center justify-center text-center gap-1.5">
-          <div className="h-11 w-11 rounded-xl bg-purple-100 text-purple-600 flex items-center justify-center">
-            <FaDrawPolygon className="h-5 w-5" />
+        <div className="rounded-2xl border border-slate-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.04)] bg-white p-5 flex flex-col items-center justify-center text-center gap-1.5">
+          <div className="h-9 w-9 rounded-lg bg-[#ede7f6] text-[#6d4fa8] flex items-center justify-center">
+            <FaDrawPolygon className="h-[17px] w-[17px]" />
           </div>
-          <div className="text-xs sm:text-sm font-semibold text-purple-900">Amodiation &amp; Licences</div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-purple-950">
+          <div className="text-[13px] font-medium text-slate-600">Amodiation &amp; Licences</div>
+          <div className="text-2xl sm:text-[26px] font-semibold text-slate-900 tracking-tight tabular-nums">
             {fmtFcfa(amodieesFinance.totalAmodieesRevenue)}
           </div>
         </div>
 
-        <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-5 flex flex-col items-center justify-center text-center gap-1.5">
-          <div className="h-11 w-11 rounded-xl bg-teal-100 text-teal-700 flex items-center justify-center">
-            <Shield className="h-5 w-5" />
+        <div className="rounded-2xl border border-slate-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.04)] bg-white p-5 flex flex-col items-center justify-center text-center gap-1.5">
+          <div className="h-9 w-9 rounded-lg bg-[#e2f0ea] text-[#2f6f62] flex items-center justify-center">
+            <Shield className="h-[18px] w-[18px]" />
           </div>
-          <div className="text-xs sm:text-sm font-semibold text-teal-900">Encadrement terrain</div>
-          <div className="text-3xl sm:text-4xl font-extrabold text-teal-950">
+          <div className="text-[13px] font-medium text-slate-600">Encadrement terrain</div>
+          <div className="text-2xl sm:text-[26px] font-semibold text-slate-900 tracking-tight tabular-nums">
             {fmtNum(chasse.totalGuides + totalPisteurs)}
           </div>
-          <div className="text-xs sm:text-sm text-teal-800/85">
+          <div className="text-xs text-slate-500">
             {fmtNum(chasse.totalGuides)} guides · {fmtNum(totalPisteurs)} pisteurs
           </div>
         </div>
       </div>
 
       {/* ═══ RANGÉE 3 : DIAGRAMME CIRCULAIRE + DIAGRAMME EN BARRES (Catégories de permis) ═══ */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
         {/* Diagramme circulaire */}
-        <Card className="border-emerald-200/80 shadow-sm bg-white flex flex-col">
-          <CardHeader className="bg-emerald-50/60 border-b border-emerald-100 !py-4 px-6">
-            <CardTitle className="text-base sm:text-lg font-bold text-emerald-950 flex items-center gap-2">
-              <PieChartIcon className="h-5 w-5 text-emerald-700" />
+        <Card className="rounded-2xl border border-slate-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.04)] bg-white flex flex-col">
+          <CardHeader className="bg-white border-b border-slate-100 !py-4 px-6">
+            <CardTitle className="text-[15px] font-semibold text-slate-900 tracking-tight">
               {useRevenuePie ? "Répartition des recettes par poste" : "Répartition des chasseurs par catégorie"}
             </CardTitle>
           </CardHeader>
           <CardContent className="p-5 flex-1">
             {mainPieData.length === 0 ? (
-              <div className="h-72 flex flex-col items-center justify-center text-muted-foreground text-sm sm:text-base gap-2">
-                <PieChartIcon className="h-10 w-10 text-emerald-200" />
+              <div className="h-72 flex flex-col items-center justify-center text-slate-500 text-sm gap-2">
+                <PieChartIcon className="h-9 w-9 text-slate-300" />
                 <span>Aucune donnée disponible pour générer le diagramme circulaire.</span>
               </div>
             ) : (
@@ -344,8 +343,10 @@ export default function ChasseExecutiveSection({
                         cx="50%"
                         cy="50%"
                         innerRadius={56}
-                        outerRadius={96}
-                        paddingAngle={2}
+                        outerRadius={98}
+                        paddingAngle={mainPieData.length > 1 ? 2 : 0}
+                        stroke="#ffffff"
+                        strokeWidth={1.5}
                       >
                         {mainPieData.map((_, idx) => (
                           <Cell key={idx} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
@@ -363,15 +364,15 @@ export default function ChasseExecutiveSection({
                   {mainPieData.map((item, idx) => {
                     const pct = mainPieTotal > 0 ? Math.round((item.value / mainPieTotal) * 100) : 0;
                     return (
-                      <div key={item.name} className="flex items-center justify-between gap-2 text-xs sm:text-sm">
+                      <div key={item.name} className="flex items-center justify-between gap-2 text-xs sm:text-[13px]">
                         <div className="flex items-center gap-2 min-w-0">
                           <span
-                            className="h-3 w-3 rounded-sm shrink-0"
+                            className="h-2.5 w-2.5 rounded-sm shrink-0"
                             style={{ backgroundColor: PIE_COLORS[idx % PIE_COLORS.length] }}
                           />
-                          <span className="truncate font-medium text-gray-800">{item.name}</span>
+                          <span className="truncate font-normal text-slate-700">{item.name}</span>
                         </div>
-                        <span className="font-bold text-gray-900 shrink-0">{pct}%</span>
+                        <span className="font-semibold text-slate-900 shrink-0 tabular-nums">{pct}%</span>
                       </div>
                     );
                   })}
@@ -382,17 +383,16 @@ export default function ChasseExecutiveSection({
         </Card>
 
         {/* Diagramme en barres — Catégories de permis */}
-        <Card className="border-emerald-200/80 shadow-sm bg-white flex flex-col">
-          <CardHeader className="bg-emerald-50/60 border-b border-emerald-100 !py-4 px-6">
-            <CardTitle className="text-base sm:text-lg font-bold text-emerald-950 flex items-center gap-2">
-              <BarChart3 className="h-5 w-5 text-emerald-700" />
+        <Card className="rounded-2xl border border-slate-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.04)] bg-white flex flex-col">
+          <CardHeader className="bg-white border-b border-slate-100 !py-4 px-6">
+            <CardTitle className="text-[15px] font-semibold text-slate-900 tracking-tight">
               Permis délivrés par catégorie
             </CardTitle>
           </CardHeader>
           <CardContent className="p-5 flex-1">
             {permitBarData.length === 0 ? (
-              <div className="h-72 flex flex-col items-center justify-center text-muted-foreground text-sm sm:text-base gap-2">
-                <BarChart3 className="h-10 w-10 text-emerald-200" />
+              <div className="h-72 flex flex-col items-center justify-center text-slate-500 text-sm gap-2">
+                <BarChart3 className="h-9 w-9 text-slate-300" />
                 <span>Aucun permis enregistré dans ce périmètre.</span>
               </div>
             ) : (
@@ -402,20 +402,28 @@ export default function ChasseExecutiveSection({
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                     <XAxis
                       dataKey="name"
-                      tick={{ fontSize: 12, fill: "#334155" }}
+                      tick={{ fontSize: 12, fill: "#475569" }}
                       interval={0}
                       angle={-15}
                       textAnchor="end"
                     />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: "#334155" }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: "#475569" }} />
                     <Tooltip
                       labelFormatter={(_label, payload) => payload?.[0]?.payload?.fullName || _label}
                       formatter={(val: any, name: string) =>
                         name === "permis" ? [`${fmtNum(Number(val))} permis`, "Nombre"] : [fmtFcfa(Number(val)), "Recettes"]
                       }
                     />
-                    <Legend />
-                    <Bar dataKey="permis" name="Permis" fill="#059669" radius={[6, 6, 0, 0]} maxBarSize={48} />
+                    <Legend wrapperStyle={{ fontSize: "12px" }} />
+                    <Bar
+                      dataKey="permis"
+                      name="Permis"
+                      fill="#c5dfd6"
+                      stroke="#4d8b7d"
+                      strokeWidth={1.25}
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={46}
+                    />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

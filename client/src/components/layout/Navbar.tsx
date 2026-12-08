@@ -1,12 +1,11 @@
 import { useAuth } from "@/contexts/AuthContext";
-import { TaxesIcon } from "@/components/icons/CustomIcons";
+import { DashboardIcon, TaxesIcon } from "@/components/icons/CustomIcons";
 import { useUnreadMessagesCount } from "@/lib/hooks/useUnreadMessages";
 import { useUnreadNotificationsCount } from "@/lib/hooks/useUnreadNotifications";
 import {
     Bell, FilePlus2,
     FileText,
     History,
-    Home,
     MessageSquare,
     Settings,
     UserCircle,
@@ -36,7 +35,7 @@ export default function Navbar() {
   };
 
   const adminNavItems = [
-    { path: "/admin", label: "Tableau de Bord", icon: <Home className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/admin", label: "Tableau de Bord", icon: <DashboardIcon className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
     { path: "/hunters", label: "Chasseurs", icon: <Users className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
     { path: "/permits", label: "Permis", icon: <FileText className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
     { path: "/alerts", label: "Alertes", icon: <Bell className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
@@ -45,7 +44,7 @@ export default function Navbar() {
   ];
 
   const regionalAgentNavItems = [
-    { path: "/regional", label: "Tableau de Bord", icon: <Home className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/regional", label: "Tableau de Bord", icon: <DashboardIcon className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
     { path: "/hunters", label: "Chasseurs", icon: <Users className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
     { path: "/permits", label: "Permis", icon: <FileText className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
     { path: "/alerts", label: "Alertes", icon: <Bell className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
@@ -55,7 +54,7 @@ export default function Navbar() {
   ];
 
   const sectorAgentNavItems = [
-    { path: "/sector", label: "Tableau de Bord", icon: <Home className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
+    { path: "/sector", label: "Tableau de Bord", icon: <DashboardIcon className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
     { path: "/sector-hunters", label: "Chasseurs", icon: <Users className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
     { path: "/sector-permits", label: "Permis", icon: <FileText className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
     { path: "/alerts", label: "Alertes", icon: <Bell className="h-4 w-4 md:h-[18px] md:w-[18px] shrink-0" /> },
