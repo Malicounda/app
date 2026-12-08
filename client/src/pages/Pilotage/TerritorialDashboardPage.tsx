@@ -7,11 +7,9 @@ import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { useToast } from "@/hooks/use-toast";
 import { exportMultiSheetExcel } from "@/lib/excelWorkbook";
 import { apiRequest } from "@/lib/queryClient";
-import { getUserSubType } from "@/utils/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
-  ArrowRight,
   Bell,
   Download,
   FileSpreadsheet,
@@ -24,7 +22,6 @@ import {
   User,
 } from "lucide-react";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation } from "wouter";
 import { lazyWithRetry as lazy } from "@/utils/lazyWithRetry";
 import ChasseExecutiveSection, { type ChasseKpiData } from "./ChasseExecutiveSection";
 import PilotageAlertsPanel from "./PilotageAlertsPanel";
@@ -121,7 +118,6 @@ export default function TerritorialDashboardPage() {
   const { user, logout } = useAuth();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const [, setLocation] = useLocation();
   const [activeTab, setActiveTab] = useState<TabKey>("chasse");
   const [chasseSubTab, setChasseSubTab] = useState<ChasseSubTab>("synthese");
   const [refreshing, setRefreshing] = useState(false);
@@ -273,55 +269,6 @@ export default function TerritorialDashboardPage() {
       window.clearTimeout(t2);
     };
   }, [activeTab]);
-
-  const reachableOperationalDomains = useMemo(() => {
-    const raw = scope?.operationalDomains ?? [];
-    const canOpenAlerte = Boolean((user as any)?.isSupervisorRole || (user as any)?.isDefaultRole);
-    const hasOperationalRole = user?.role === "admin" || user?.role === "agent" || user?.role === "sub-agent";
-    return raw.filter((code) => {
-      const d = code.toUpperCase();
-      if (d === "CHASSE" || d === "REBOISEMENT") return hasOperationalRole;
-      if (d === "ALERTE") return canOpenAlerte;
-      return false;
-    });
-  }, [scope?.operationalDomains, user]);
-
-  const handleOpenOperationalDomain = (domainCode: string) => {
-    const d = domainCode.toUpperCase();
-    if (d === "CHASSE") {
-      try { localStorage.setItem("domain", "CHASSE"); } catch {}
-      if (user?.role === "admin") setLocation("/admin");
-      else if (user?.role === "agent" && user?.type === "secteur") setLocation("/sector");
-      else if (user?.role === "agent") setLocation("/regional");
-      else if (user?.role === "sub-agent") {
-        const subType = getUserSubType(user);
-        const routes: Record<string, string> = {
-          "sous-secteur": "/sous-secteur",
-          brigade: "/brigade",
-          triage: "/triage",
-          "poste-control": "/poste-control",
-        };
-        setLocation(routes[subType] || "/sector-agents");
-      }
-      return;
-    }
-    if (d === "REBOISEMENT") {
-      try { localStorage.setItem("domain", "REBOISEMENT"); } catch {}
-      if (user?.role === "admin") setLocation("/reboisement/admin");
-      else if (user?.role === "agent") setLocation("/reboisement/regional");
-      else if (user?.role === "sub-agent") setLocation("/reboisement/departement");
-      return;
-    }
-    if (d === "ALERTE") {
-      if ((user as any)?.isSupervisorRole) {
-        try { localStorage.setItem("domain", "ALERTE"); } catch {}
-        setLocation("/supervisor");
-      } else if ((user as any)?.isDefaultRole) {
-        try { localStorage.setItem("domain", "ALERTE"); } catch {}
-        setLocation("/default-home");
-      }
-    }
-  };
 
   // Export CSV dédié aux Zones Amodiées / Établissements (Guides & Pisteurs par établissement)
   const handleExportZonesCsv = () =>
@@ -800,26 +747,11 @@ export default function TerritorialDashboardPage() {
             </button>
           </nav>
 
-          {/* Droite : Périmètre, accès opérationnel et export */}
+          {/* Droite : Périmètre et export */}
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
             <Badge className="bg-white hover:bg-white text-slate-700 border border-slate-200/90 px-2.5 py-0.5 text-[11px] font-medium shadow-none">
               <span>{scope.levelLabel}</span>
             </Badge>
-            {reachableOperationalDomains.length > 0 && !isSuperAdmin && (
-              <div className="flex flex-wrap items-center gap-1.5 pl-1.5 border-l border-slate-200">
-                {reachableOperationalDomains.map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() => handleOpenOperationalDomain(d)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/90 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors"
-                  >
-                    <span>Gérer {d}</span>
-                    <ArrowRight className="h-3 w-3 text-slate-400" />
-                  </button>
-                ))}
-              </div>
-            )}
             {showPilotageExport && (
               <button
                 type="button"

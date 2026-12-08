@@ -1,5 +1,7 @@
+import { eq } from 'drizzle-orm';
 import { Request, Response } from 'express';
 import { z } from 'zod';
+import { agents, rolesMetier } from '../../shared/schema.js';
 import { db } from '../db.js';
 import { syncUserDomainToAffectation } from '../lib/agentSyncUtils.js';
 import { storage } from '../storage.js';
@@ -18,6 +20,21 @@ export async function upsertAffectationByUserDomain(req: Request, res: Response)
     const parsed = upsertSchema.parse(req.body);
     const userId = parsed.userId;
     const domain = parsed.domain.trim().toUpperCase();
+
+    if (parsed.active) {
+      const [obsCheck] = await db
+        .select({ territorialScope: rolesMetier.territorialScope })
+        .from(agents)
+        .leftJoin(rolesMetier, eq(agents.roleMetierId as any, rolesMetier.id as any))
+        .where(eq(agents.userId as any, userId as any))
+        .limit(1);
+      if (obsCheck?.territorialScope) {
+        return res.status(400).json({
+          message:
+            "Cet agent dispose d'un rôle d'Observateur KPI (Pilotage territorial). Ses domaines d'observation se configurent dans « Rôles Métier → Portée KPI » et non via une affectation opérationnelle.",
+        });
+      }
+    }
 
     const existing = await storage.getUserDomainsByUserId(userId);
     const found = Array.isArray(existing) ? (existing as any[]).find((d) => String(d?.domain || '').toUpperCase() === domain) : undefined;

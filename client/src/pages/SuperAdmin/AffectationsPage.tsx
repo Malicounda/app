@@ -58,6 +58,7 @@ type AgentInfo = {
   genre: string | null;
   roleMetierId: number | null;
   roleMetierLabel: string | null;
+  roleMetierTerritorialScope?: string | null;
   region: string | null;
   departement: string | null;
   commune: string | null;
@@ -703,7 +704,14 @@ export default function AffectationsPage() {
     toast({ title: "Export CSV généré", description: `${rows.length} affectation(s) exportée(s).` });
   };
 
-  const isFormValid = Boolean(selectedAgent && selectedDomaineId && selectedNiveau && selectedZone.trim());
+  const isSelectedAgentKpiObserver = Boolean(selectedAgent?.roleMetierTerritorialScope);
+  const isFormValid = Boolean(
+    selectedAgent &&
+      !isSelectedAgentKpiObserver &&
+      selectedDomaineId &&
+      selectedNiveau &&
+      selectedZone.trim()
+  );
 
   return (
     <div className="max-w-[1440px] w-full min-w-0 mx-auto px-2 sm:px-6 py-4 sm:py-6 space-y-6">
@@ -931,11 +939,24 @@ export default function AffectationsPage() {
                       {selectedAgent.roleMetierLabel}
                     </Badge>
                   )}
+                  {isSelectedAgentKpiObserver && (
+                    <Badge className="bg-amber-100 text-amber-900 border border-amber-300 text-xs hover:bg-amber-100">
+                      Observateur KPI (Pilotage)
+                    </Badge>
+                  )}
                 </div>
                 <span className="text-xs text-muted-foreground">
                   {agentExistingAffectations.length} affectation(s) existante(s)
                 </span>
               </div>
+
+              {isSelectedAgentKpiObserver && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                  <strong>Affectation opérationnelle désactivée :</strong> cet agent possède un rôle d&apos;Observateur KPI
+                  (portée <strong>{selectedAgent.roleMetierTerritorialScope}</strong>). Ses domaines d&apos;observation se configurent
+                  uniquement dans <strong>Rôles Métier → Portée KPI</strong> afin de ne pas lui ouvrir de compte agent opérationnel.
+                </div>
+              )}
 
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
                 <div className="min-w-0">

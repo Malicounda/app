@@ -121,17 +121,38 @@ export async function createAffectation(req: Request, res: Response) {
         .select({
           userId: agents.userId,
           roleMetierId: agents.roleMetierId,
+          territorialScope: rolesMetier.territorialScope,
           region: users.region,
           departement: users.departement,
           userRole: users.role,
         })
         .from(agents)
         .leftJoin(users, eq(agents.userId as any, users.id as any))
+        .leftJoin(rolesMetier, eq(agents.roleMetierId as any, rolesMetier.id as any))
         .where(eq(agents.idAgent, parsed.agentId))
         .limit(1);
 
       if (!agentWithUser?.userId) {
         throw Object.assign(new Error('Agent introuvable'), { statusCode: 404 });
+      }
+
+      // Séparation stricte : un Observateur KPI (territorial_scope non nul) ne peut pas recevoir d'affectation opérationnelle
+      let isKpiObserver = Boolean(agentWithUser.territorialScope);
+      if (!isKpiObserver && parsed.roleMetierId) {
+        const [rm] = await tx
+          .select({ territorialScope: rolesMetier.territorialScope })
+          .from(rolesMetier)
+          .where(eq(rolesMetier.id as any, parsed.roleMetierId as any))
+          .limit(1);
+        isKpiObserver = Boolean(rm?.territorialScope);
+      }
+      if (isKpiObserver) {
+        throw Object.assign(
+          new Error(
+            "Cet agent dispose d'un rôle d'Observateur KPI (Pilotage territorial). Ses domaines d'observation se configurent dans « Rôles Métier → Portée KPI » et non via une affectation opérationnelle."
+          ),
+          { statusCode: 400 }
+        );
       }
 
       let rawZone = (parsed.codeZone || '').trim();

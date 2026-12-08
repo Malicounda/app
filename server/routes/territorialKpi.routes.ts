@@ -84,14 +84,18 @@ async function resolveCallerPosture(req: Request) {
     ? ['ALL']
     : rawDomains.map((d) => String(d).trim().toUpperCase()).filter(Boolean);
 
+  // Séparation stricte : un Observateur KPI (hors Super Admin) reste exclusivement en posture Pilotage KPI
+  // et ne reçoit jamais de raccourci opérationnel vers un compte agent/admin de domaine.
   let operationalDomains: string[] = [];
-  try {
-    const uds = await storage.getUserDomainsByUserId(userId);
-    operationalDomains = (Array.isArray(uds) ? uds : [])
-      .filter((d: any) => d && d.active !== false && d.domain)
-      .map((d: any) => String(d.domain).toUpperCase());
-  } catch {
-    operationalDomains = [];
+  if (isSuper) {
+    try {
+      const uds = await storage.getUserDomainsByUserId(userId);
+      operationalDomains = (Array.isArray(uds) ? uds : [])
+        .filter((d: any) => d && d.active !== false && d.domain)
+        .map((d: any) => String(d.domain).toUpperCase());
+    } catch {
+      operationalDomains = [];
+    }
   }
 
   return {

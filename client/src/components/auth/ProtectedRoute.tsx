@@ -83,6 +83,18 @@ export function ProtectedRoute({
 
     const isDefaultRole = Boolean((user as any)?.isDefaultRole);
     const isSupervisorRole = Boolean((user as any)?.isSupervisorRole);
+    const isKpiObserver = Boolean((user as any)?.territorialScope);
+
+    // Isolation stricte des Observateurs KPI (Pilotage territorial) :
+    // Ils restent exclusivement dans l'espace Pilotage KPI (/pilotage) sans bascule vers
+    // un compte opérationnel agent/admin de domaine (/admin, /regional, /sector, /hunters, etc.).
+    if (isKpiObserver) {
+      return Boolean(
+        requireTerritorialPilotage ||
+          (requireSupervisor && isSupervisorRole) ||
+          location === "/profile"
+      );
+    }
 
     if (requireSupervisor) {
       return isSupervisorRole;
@@ -93,7 +105,7 @@ export function ProtectedRoute({
     }
 
     if (requireTerritorialPilotage) {
-      return Boolean((user as any)?.territorialScope);
+      return false;
     }
 
     // Si la route autorise explicitement les rôles Alerte (défaut / superviseur)

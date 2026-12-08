@@ -651,15 +651,27 @@ export async function createAgent(req: Request, res: Response) {
         userId = createdUser.id;
       }
 
+      // Vérifier si le rôle métier attribué est un Observateur KPI (portée territoriale renseignée)
+      let isKpiObserverRole = false;
+      if (parsed.roleMetierId) {
+        const [rm] = await tx
+          .select({ territorialScope: rolesMetier.territorialScope })
+          .from(rolesMetier)
+          .where(eq(rolesMetier.id as any, parsed.roleMetierId as any))
+          .limit(1);
+        isKpiObserverRole = Boolean(rm?.territorialScope);
+      }
+
       const callerUserId = Number((req.session as any)?.user?.id || (req as any).user?.id || 0);
-      if (isCallerSuperAdmin && parsed.userRole) {
+      if (isCallerSuperAdmin && parsed.userRole && !isKpiObserverRole) {
         await syncPromotedSystemRoleAndDomain(tx, {
           userId,
           userRole: parsed.userRole,
           adminDomainId: parsed.adminDomainId ?? null,
         });
-      } else if (!isCallerSuperAdmin && callerUserId > 0) {
+      } else if (!isCallerSuperAdmin && callerUserId > 0 && !isKpiObserverRole) {
         // Hériter automatiquement du/des domaine(s) actif(s) du compte agent/admin créateur
+        // (strictement ignoré pour un Observateur KPI afin de ne pas lui ouvrir de compte opérationnel)
         const creatorDomains = await resolveUserActiveDomains(tx, callerUserId);
         for (const cd of creatorDomains) {
           const existingUD = await tx
@@ -826,7 +838,15 @@ export async function updateAgent(req: Request, res: Response) {
         await tx.update(users).set(userUpdateData).where(eq(users.id as any, agentRow.userId as any));
       }
 
-      if (parsed.userRole !== undefined && parsed.userRole !== null && (req.session as any)?.user?.isSuperAdmin) {
+      const [agentRoleRow] = await tx
+        .select({ territorialScope: rolesMetier.territorialScope })
+        .from(agents)
+        .leftJoin(rolesMetier, eq(agents.roleMetierId as any, rolesMetier.id as any))
+        .where(eq(agents.idAgent, idAgent))
+        .limit(1);
+      const isKpiObserverAgent = Boolean(agentRoleRow?.territorialScope);
+
+      if (parsed.userRole !== undefined && parsed.userRole !== null && (req.session as any)?.user?.isSuperAdmin && !isKpiObserverAgent) {
          await syncPromotedSystemRoleAndDomain(tx, {
            userId: Number(agentRow.userId),
            userRole: parsed.userRole,
@@ -840,15 +860,17 @@ export async function updateAgent(req: Request, res: Response) {
         .where(eq(users.id as any, agentRow.userId as any))
         .limit(1);
 
-      await syncAgentChangesToAffectations(tx, {
-        agentId: Number(agentRow.idAgent),
-        userId: Number(agentRow.userId),
-        region: latestUser?.region,
-        departement: latestUser?.departement,
-        userRole: latestUser?.role,
-        roleMetierId: parsed.roleMetierId !== undefined ? parsed.roleMetierId : undefined,
-        adminDomainId: parsed.adminDomainId ?? undefined,
-      });
+      if (!isKpiObserverAgent) {
+        await syncAgentChangesToAffectations(tx, {
+          agentId: Number(agentRow.idAgent),
+          userId: Number(agentRow.userId),
+          region: latestUser?.region,
+          departement: latestUser?.departement,
+          userRole: latestUser?.role,
+          roleMetierId: parsed.roleMetierId !== undefined ? parsed.roleMetierId : undefined,
+          adminDomainId: parsed.adminDomainId ?? undefined,
+        });
+      }
 
       return agentRow;
     });
