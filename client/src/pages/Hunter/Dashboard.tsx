@@ -837,9 +837,9 @@ export default function HunterDashboard() {
       <AgentTopHeader />
       
       <div className={activeTab === 'home'
-        ? "flex-1 overflow-hidden flex flex-col justify-between px-4 pb-20 pt-2"
+        ? "flex-1 min-h-0 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain touch-pan-y flex flex-col justify-between px-4 pb-20 pt-2"
         : "flex-1 space-y-4 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain px-4 pb-28 pt-4"
-      }>
+      } style={{ WebkitOverflowScrolling: 'touch' }}>
         
         {activeTab === 'home' && (
           <div className="flex flex-col justify-center gap-2.5 my-auto">
@@ -855,9 +855,9 @@ export default function HunterDashboard() {
               </p>
             </div>
 
-            {/* Action Cards Grid */}
-            <div className="relative z-10 mx-auto w-full max-w-md pt-0.5">
-              <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5">
+            {/* Action Icons Grid — épuré sans cartes de fond, icônes agrandies proportionnellement */}
+            <div className="relative z-10 mx-auto w-full max-w-md pt-1">
+              <div className="grid grid-cols-2 gap-x-4 gap-y-4 sm:gap-x-6 sm:gap-y-5">
                 {(() => {
                   const isCampaignOpen = dossierStatus?.campaignOpen !== false;
                   const isDossierValidated = dossierStatus?.status === 'validated';
@@ -869,7 +869,7 @@ export default function HunterDashboard() {
                     <>
                       {/* Demande de permis */}
                       <motion.button
-                        whileTap={canAccessDemande ? { scale: 0.96 } : {}}
+                        whileTap={canAccessDemande ? { scale: 0.95 } : {}}
                         onClick={() => {
                           if (canAccessDemande) {
                             setLocation('/permit-request');
@@ -893,26 +893,34 @@ export default function HunterDashboard() {
                             });
                           }
                         }}
-                        className={`group relative flex flex-col items-center gap-2 rounded-2xl border p-3 sm:p-4 text-center transition-all duration-200 
-                          ${canAccessDemande 
-                            ? 'border-emerald-100 bg-gradient-to-br from-emerald-50 to-green-50 hover:shadow-md hover:shadow-emerald-500/10 hover:border-emerald-200 active:bg-emerald-100 cursor-pointer' 
-                            : 'border-slate-200 bg-slate-100 opacity-80 cursor-not-allowed'}`}
+                        className={`group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform duration-200 ${
+                          canAccessDemande
+                            ? 'hover:scale-[1.03] active:scale-95 cursor-pointer'
+                            : 'opacity-75 cursor-not-allowed'
+                        }`}
                       >
-                        {!canAccessDemande && (
-                          <span className="absolute top-2 right-2 h-5 w-5 rounded-full bg-slate-200/90 text-slate-600 flex items-center justify-center" title="Verrouillé">
-                            <Lock className="h-3 w-3" />
-                          </span>
-                        )}
-                        <div className={`h-12 w-12 rounded-2xl flex items-center justify-center shadow-lg transition-shadow
-                          ${canAccessDemande
-                            ? 'bg-gradient-to-br from-emerald-400 to-green-600 shadow-emerald-500/25 group-hover:shadow-emerald-500/40'
-                            : 'bg-slate-400 shadow-slate-500/20'}`}
-                        >
-                          <ShieldCheck className="h-6 w-6 text-white" strokeWidth={2} />
+                        <div className="relative h-20 w-20 sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
+                          <div
+                            className={`h-20 w-20 sm:h-24 sm:w-24 rounded-[22px] flex items-center justify-center shadow-md transition-shadow ${
+                              canAccessDemande
+                                ? 'bg-gradient-to-br from-emerald-500 to-green-600 shadow-emerald-600/20'
+                                : 'bg-slate-400 shadow-slate-400/20'
+                            }`}
+                          >
+                            <ShieldCheck className="h-10 w-10 sm:h-12 sm:w-12 text-white" strokeWidth={2} />
+                          </div>
+                          {!canAccessDemande && (
+                            <span
+                              className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-slate-200 text-slate-700 border-2 border-slate-50 flex items-center justify-center shadow-xs"
+                              title="Verrouillé"
+                            >
+                              <Lock className="h-3 w-3" />
+                            </span>
+                          )}
                         </div>
                         <div>
-                          <span className="block text-xs font-bold text-slate-800 leading-tight">Demande</span>
-                          <span className="block text-[10px] font-medium text-slate-500 mt-0.5">de permis</span>
+                          <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Demande</span>
+                          <span className="block text-[11px] font-medium text-slate-500 mt-0.5">de permis</span>
                           {(() => {
                             if (canAccessDemande) return null;
                             const badgeText = !isProfileComplete
@@ -944,96 +952,104 @@ export default function HunterDashboard() {
 
                       {/* Nouveau prélèvement */}
                       <motion.button
-                        whileTap={canAccessReports ? { scale: 0.96 } : {}}
+                        whileTap={canAccessReports ? { scale: 0.95 } : {}}
                         onClick={() => {
                           if (canAccessReports) setLocation('/hunting-reports');
                         }}
-                        className={`group relative flex flex-col items-center justify-center gap-2 rounded-2xl border p-4 text-center transition-all duration-200
-                          ${canAccessReports
-                            ? 'border-amber-100 bg-gradient-to-br from-amber-50 to-orange-50 hover:shadow-md hover:shadow-amber-500/10 hover:border-amber-200 active:bg-amber-100 cursor-pointer'
-                            : 'border-slate-200 bg-slate-100 opacity-65 cursor-not-allowed grayscale'}`}
+                        className={`group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform duration-200 ${
+                          canAccessReports
+                            ? 'hover:scale-[1.03] active:scale-95 cursor-pointer'
+                            : 'opacity-65 cursor-not-allowed grayscale'
+                        }`}
                       >
-                        {!canAccessReports && (
-                          <span className="absolute top-2.5 right-2.5 h-5 w-5 rounded-full bg-slate-200/90 text-slate-600 flex items-center justify-center" title="Verrouillé">
-                            <Lock className="h-3 w-3" />
-                          </span>
-                        )}
-                        <div className="h-14 w-14 sm:h-16 sm:w-16 flex items-center justify-center shrink-0">
+                        <div className="relative h-20 w-20 sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
                           <img
                             src="/assets/icons/hunter/prelevement.png"
                             alt="Prélèvement"
-                            width={64}
-                            height={64}
+                            width={96}
+                            height={96}
                             decoding="async"
-                            className="h-14 w-14 sm:h-16 sm:w-16 object-contain drop-shadow-sm select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
+                            className="h-20 w-20 sm:h-24 sm:w-24 object-contain drop-shadow-sm select-none pointer-events-none"
                           />
+                          {!canAccessReports && (
+                            <span
+                              className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-slate-200 text-slate-700 border-2 border-slate-50 flex items-center justify-center shadow-xs"
+                              title="Verrouillé"
+                            >
+                              <Lock className="h-3 w-3" />
+                            </span>
+                          )}
                         </div>
                         <div>
-                          <span className="block text-xs font-bold text-slate-800 leading-tight">Prélèvement</span>
+                          <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Prélèvement</span>
                         </div>
                       </motion.button>
 
-                {/* Mes permis */}
-                <motion.button
-                  whileTap={canAccessPermits ? { scale: 0.96 } : {}}
-                  onClick={() => { 
-                    if (canAccessPermits) {
-                      setActiveTab('permits'); setLocation('/hunter/permits'); 
-                    }
-                  }}
-                  className={`group relative flex flex-col items-center gap-2.5 rounded-2xl border p-4 text-center transition-all duration-200
-                    ${canAccessPermits
-                      ? 'border-blue-100 bg-gradient-to-br from-blue-50 to-indigo-50 hover:shadow-md hover:shadow-blue-500/10 hover:border-blue-200 active:bg-blue-100 cursor-pointer'
-                      : 'border-slate-200 bg-slate-100 opacity-65 cursor-not-allowed grayscale'}`}
-                >
-                  {!canAccessPermits && (
-                    <span className="absolute top-2.5 right-2.5 h-5 w-5 rounded-full bg-slate-200/90 text-slate-600 flex items-center justify-center" title="Verrouillé">
-                      <Lock className="h-3 w-3" />
-                    </span>
-                  )}
-                  <div className="h-12 w-12 flex items-center justify-center shrink-0">
-                    <img
-                      src="/assets/icons/hunter/mes-permis.png"
-                      alt="Mes permis"
-                      width={48}
-                      height={48}
-                      decoding="async"
-                      className="h-12 w-12 object-contain drop-shadow-sm select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
-                    />
-                  </div>
-                  <div>
-                    <span className="block text-xs font-bold text-slate-800 leading-tight">Mes permis</span>
-                    <span className="block text-[10px] font-medium text-slate-500 mt-0.5">{activePermits.length} actif{activePermits.length !== 1 ? 's' : ''}</span>
-                  </div>
-                </motion.button>
+                      {/* Mes permis */}
+                      <motion.button
+                        whileTap={canAccessPermits ? { scale: 0.95 } : {}}
+                        onClick={() => {
+                          if (canAccessPermits) {
+                            setActiveTab('permits'); setLocation('/hunter/permits');
+                          }
+                        }}
+                        className={`group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform duration-200 ${
+                          canAccessPermits
+                            ? 'hover:scale-[1.03] active:scale-95 cursor-pointer'
+                            : 'opacity-65 cursor-not-allowed grayscale'
+                        }`}
+                      >
+                        <div className="relative h-20 w-20 sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
+                          <img
+                            src="/assets/icons/hunter/mes-permis.png"
+                            alt="Mes permis"
+                            width={96}
+                            height={96}
+                            decoding="async"
+                            className="h-20 w-20 sm:h-24 sm:w-24 object-contain drop-shadow-sm select-none pointer-events-none"
+                          />
+                          {!canAccessPermits && (
+                            <span
+                              className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-slate-200 text-slate-700 border-2 border-slate-50 flex items-center justify-center shadow-xs"
+                              title="Verrouillé"
+                            >
+                              <Lock className="h-3 w-3" />
+                            </span>
+                          )}
+                        </div>
+                        <div>
+                          <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Mes permis</span>
+                          <span className="block text-[11px] font-medium text-slate-500 mt-0.5">{activePermits.length} actif{activePermits.length !== 1 ? 's' : ''}</span>
+                        </div>
+                      </motion.button>
 
-                {/* Mes documents */}
-                <motion.button
-                  whileTap={{ scale: 0.96 }}
-                  onClick={() => { 
-                    if (!isProfileComplete) {
-                      setShowCompletionModal(true);
-                    } else {
-                      setActiveTab('documents'); setLocation('/hunter/documents'); 
-                    }
-                  }}
-                  className="group relative flex flex-col items-center gap-2.5 rounded-2xl border border-violet-100 bg-gradient-to-br from-violet-50 to-purple-50 p-4 text-center transition-all duration-200 hover:shadow-md hover:shadow-violet-500/10 hover:border-violet-200 active:bg-violet-100 cursor-pointer"
-                >
-                  <div className="h-12 w-12 flex items-center justify-center shrink-0">
-                    <img
-                      src="/assets/icons/hunter/documents.png"
-                      alt="Documents"
-                      width={48}
-                      height={48}
-                      decoding="async"
-                      className="h-12 w-12 object-contain drop-shadow-sm select-none pointer-events-none transition-transform duration-200 group-hover:scale-105"
-                    />
-                  </div>
-                  <div>
-                    <span className="block text-xs font-bold text-slate-800 leading-tight">Documents</span>
-                    <span className="block text-[10px] font-medium text-slate-500 mt-0.5">pièces jointes</span>
-                  </div>
-                </motion.button>
+                      {/* Mes documents */}
+                      <motion.button
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() => {
+                          if (!isProfileComplete) {
+                            setShowCompletionModal(true);
+                          } else {
+                            setActiveTab('documents'); setLocation('/hunter/documents');
+                          }
+                        }}
+                        className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform duration-200 hover:scale-[1.03] active:scale-95 cursor-pointer"
+                      >
+                        <div className="h-20 w-20 sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
+                          <img
+                            src="/assets/icons/hunter/documents.png"
+                            alt="Documents"
+                            width={96}
+                            height={96}
+                            decoding="async"
+                            className="h-20 w-20 sm:h-24 sm:w-24 object-contain drop-shadow-sm select-none pointer-events-none"
+                          />
+                        </div>
+                        <div>
+                          <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Documents</span>
+                          <span className="block text-[11px] font-medium text-slate-500 mt-0.5">pièces jointes</span>
+                        </div>
+                      </motion.button>
 
                     </>
                   );
@@ -1042,17 +1058,17 @@ export default function HunterDashboard() {
                 {/* Déclarations du Guide - Visible uniquement si associé à un guide */}
                 {guideStatus?.hasActiveGuide && (
                   <motion.button
-                    whileTap={{ scale: 0.96 }}
+                    whileTap={{ scale: 0.98 }}
                     onClick={() => setLocation('/hunting-declarations')}
-                    className="col-span-2 group relative flex items-center justify-between gap-3.5 rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-50 to-sky-50 p-4 text-left transition-all duration-200 hover:shadow-md hover:shadow-blue-500/10 hover:border-blue-200 active:bg-blue-100"
+                    className="col-span-2 group relative flex items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white px-3.5 py-3 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/40 active:bg-slate-50"
                   >
                     <div className="flex items-center gap-3">
-                      <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center shadow-lg shadow-blue-500/25 group-hover:shadow-blue-500/40 transition-shadow flex-shrink-0">
-                        <Users className="h-6 w-6 text-white" strokeWidth={2} />
+                      <div className="h-11 w-11 rounded-xl bg-blue-600 flex items-center justify-center shadow-xs shrink-0">
+                        <Users className="h-5 w-5 text-white" strokeWidth={2} />
                       </div>
                       <div>
-                        <span className="block text-xs font-bold text-slate-800 leading-tight">Déclarations du Guide</span>
-                        <span className="block text-[10px] font-medium text-slate-500 mt-0.5">Valider/invalider et association</span>
+                        <span className="block text-[13px] font-bold text-slate-800 leading-tight">Déclarations du Guide</span>
+                        <span className="block text-[11px] font-medium text-slate-500 mt-0.5">Valider/invalider et association</span>
                       </div>
                     </div>
                     <ChevronRight className="h-5 w-5 text-blue-600 transition-transform group-hover:translate-x-1" strokeWidth={2.5} />
