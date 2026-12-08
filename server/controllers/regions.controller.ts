@@ -1,9 +1,39 @@
 import { sql } from 'drizzle-orm';
 import { Request, Response } from 'express';
 import { db } from '../db.js';
+import { TtlCache } from '../lib/ttlCache.js';
+
+// Cache GeoJSON pré-sérialisé (Buffer UTF-8, TTL 2 min, borné à 64 entrées) :
+// évite de relancer ST_AsGeoJSON + JSON.parse/stringify (~1 Mo) sur chaque chargement carte.
+const geoLayersCache = new TtlCache<Buffer>(2 * 60_000, 64);
+
+export function invalidateGeoLayersCache(): void {
+  geoLayersCache.clear();
+}
+
+export function getCachedGeoLayer(key: string): Buffer | undefined {
+  return geoLayersCache.get(key);
+}
+
+export function setCachedGeoLayer(key: string, payload: unknown): Buffer {
+  const buf = Buffer.from(JSON.stringify(payload), 'utf8');
+  geoLayersCache.set(key, buf);
+  return buf;
+}
+
+export function sendGeoJsonBuffer(res: Response, buf: Buffer): Response {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'private, max-age=60');
+  return res.send(buf);
+}
 
 export const getRegions = async (req: Request, res: Response) => {
   try {
+    const cached = geoLayersCache.get('regions');
+    if (cached) {
+      return sendGeoJsonBuffer(res, cached);
+    }
+
     // Inspecter les colonnes disponibles
     const cols = await db.execute(sql`
       SELECT column_name FROM information_schema.columns
@@ -84,7 +114,8 @@ export const getRegions = async (req: Request, res: Response) => {
       };
     }).filter((f: any) => !!f.geometry);
 
-    res.json({ type: 'FeatureCollection', features });
+    const buf = setCachedGeoLayer('regions', { type: 'FeatureCollection', features });
+    return sendGeoJsonBuffer(res, buf);
   } catch (error) {
     console.error('Error fetching regions:', error);
     res.status(200).json({ type: 'FeatureCollection', features: [] });
@@ -93,6 +124,13 @@ export const getRegions = async (req: Request, res: Response) => {
 
 export const getDepartements = async (req: Request, res: Response) => {
   try {
+    const regionParam = typeof req.query.region === 'string' ? req.query.region.trim() : '';
+    const cacheKey = `departements:${regionParam.toUpperCase()}`;
+    const cached = geoLayersCache.get(cacheKey);
+    if (cached) {
+      return sendGeoJsonBuffer(res, cached);
+    }
+
     const cols = await db.execute(sql`
       SELECT column_name FROM information_schema.columns
       WHERE table_schema = 'public' AND table_name = 'departements'
@@ -134,13 +172,13 @@ export const getDepartements = async (req: Request, res: Response) => {
     const joinRegionName = has('region_id') ? 'LEFT JOIN regions r ON r.id = d.region_id' : '';
     const regionNomSelect = joinRegionName ? (has('nom') ? `, r.nom AS region_nom` : (has('name') ? `, r.name AS region_nom` : '')) : '';
 
-    const regionParam = req.query.region as string | undefined;
+    const safeRegionParam = regionParam.replace(/'/g, "''");
 
     const query = `
       SELECT ${selects.join(', ')}${regionNomSelect}
       FROM departements d
       ${joinRegionName}
-      ${regionParam && joinRegionName ? `WHERE UPPER(r.nom) = UPPER('${regionParam}')` : ''}
+      ${safeRegionParam && joinRegionName ? `WHERE UPPER(r.nom) = UPPER('${safeRegionParam}')` : ''}
     `;
 
     const rows = await db.execute(sql.raw(query)) as any[];
@@ -159,7 +197,8 @@ export const getDepartements = async (req: Request, res: Response) => {
       };
     }).filter((f: any) => !!f.geometry);
 
-    res.json({ type: 'FeatureCollection', features });
+    const buf = setCachedGeoLayer(cacheKey, { type: 'FeatureCollection', features });
+    return sendGeoJsonBuffer(res, buf);
   } catch (error) {
     console.error('Error fetching departements:', error);
     res.status(200).json({ type: 'FeatureCollection', features: [] });
@@ -171,6 +210,11 @@ export const getCommunes = async (req: Request, res: Response) => {
     const departementIdParam = req.query.departementId as string | undefined;
     const withArrondissementParam = req.query.withArrondissement as string | undefined;
     const withArrondissement = withArrondissementParam === '1' || String(withArrondissementParam || '').toLowerCase() === 'true';
+    const cacheKey = `communes:${departementIdParam || ''}:${withArrondissement ? '1' : '0'}`;
+    const cached = geoLayersCache.get(cacheKey);
+    if (cached) {
+      return sendGeoJsonBuffer(res, cached);
+    }
 
     const cols = await db.execute(sql`
       SELECT column_name FROM information_schema.columns
@@ -273,7 +317,8 @@ export const getCommunes = async (req: Request, res: Response) => {
       };
     }).filter((f: any) => !!f.geometry);
 
-    res.json({ type: 'FeatureCollection', features });
+    const buf = setCachedGeoLayer(cacheKey, { type: 'FeatureCollection', features });
+    return sendGeoJsonBuffer(res, buf);
   } catch (error) {
     console.error('Error fetching communes:', error);
     res.status(200).json({ type: 'FeatureCollection', features: [] });
@@ -283,6 +328,11 @@ export const getCommunes = async (req: Request, res: Response) => {
 export const getArrondissements = async (req: Request, res: Response) => {
   try {
     const departementIdParam = req.query.departementId as string | undefined;
+    const cacheKey = `arrondissements:${departementIdParam || ''}`;
+    const cached = geoLayersCache.get(cacheKey);
+    if (cached) {
+      return sendGeoJsonBuffer(res, cached);
+    }
 
     const cols = await db.execute(sql`
       SELECT column_name FROM information_schema.columns
@@ -372,7 +422,8 @@ export const getArrondissements = async (req: Request, res: Response) => {
       };
     }).filter((f: any) => !!f.geometry);
 
-    res.json({ type: 'FeatureCollection', features });
+    const buf = setCachedGeoLayer(cacheKey, { type: 'FeatureCollection', features });
+    return sendGeoJsonBuffer(res, buf);
   } catch (error) {
     console.error('Error fetching arrondissements:', error);
     res.status(200).json({ type: 'FeatureCollection', features: [] });

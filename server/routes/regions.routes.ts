@@ -1,9 +1,13 @@
 import { Router } from 'express';
 import {
     getArrondissements,
+    getCachedGeoLayer,
     getCommunes,
     getDepartements,
-    getRegions
+    getRegions,
+    invalidateGeoLayersCache,
+    sendGeoJsonBuffer,
+    setCachedGeoLayer
 } from '../controllers/regions.controller.js';
 import { detectDepartementFromPoint, detectRegionFromPoint } from '../controllers/statuses.controller.js';
 import { isAuthenticated, isAdmin } from './middlewares/auth.middleware.js';
@@ -31,6 +35,7 @@ router.delete('/regions/:id', isAuthenticated, isAdmin, async (req, res) => {
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) return res.status(400).json({ ok: false, error: 'ID invalide' });
     await db.execute(sql`DELETE FROM regions WHERE id = ${id}`);
+    invalidateGeoLayersCache();
     res.json({ ok: true, message: 'Région supprimée' });
   } catch (error) {
     console.error('[DELETE /regions/:id]', error);
@@ -43,6 +48,7 @@ router.delete('/departements/:id', isAuthenticated, isAdmin, async (req, res) =>
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) return res.status(400).json({ ok: false, error: 'ID invalide' });
     await db.execute(sql`DELETE FROM departements WHERE id = ${id}`);
+    invalidateGeoLayersCache();
     res.json({ ok: true, message: 'Département supprimé' });
   } catch (error) {
     console.error('[DELETE /departements/:id]', error);
@@ -55,6 +61,7 @@ router.delete('/communes/:id', isAuthenticated, isAdmin, async (req, res) => {
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) return res.status(400).json({ ok: false, error: 'ID invalide' });
     await db.execute(sql`DELETE FROM communes WHERE id = ${id}`);
+    invalidateGeoLayersCache();
     res.json({ ok: true, message: 'Commune supprimée' });
   } catch (error) {
     console.error('[DELETE /communes/:id]', error);
@@ -67,6 +74,7 @@ router.delete('/arrondissements/:id', isAuthenticated, isAdmin, async (req, res)
     const id = parseInt(req.params.id, 10);
     if (isNaN(id)) return res.status(400).json({ ok: false, error: 'ID invalide' });
     await db.execute(sql`DELETE FROM arrondissements WHERE id = ${id}`);
+    invalidateGeoLayersCache();
     res.json({ ok: true, message: 'Arrondissement supprimé' });
   } catch (error) {
     console.error('[DELETE /arrondissements/:id]', error);
@@ -78,6 +86,11 @@ router.delete('/arrondissements/:id', isAuthenticated, isAdmin, async (req, res)
 
 router.get('/eco-zones', isAuthenticated, async (_req, res) => {
   try {
+    const cached = getCachedGeoLayer('eco-zones');
+    if (cached) {
+      return sendGeoJsonBuffer(res, cached);
+    }
+
     const cols = await db.execute(sql`
       SELECT column_name FROM information_schema.columns
       WHERE table_schema = 'public' AND table_name = 'eco_geographie_zones'
@@ -114,7 +127,8 @@ router.get('/eco-zones', isAuthenticated, async (_req, res) => {
       };
     }).filter((f: any) => !!f.geometry);
 
-    res.json({ type: 'FeatureCollection', features });
+    const buf = setCachedGeoLayer('eco-zones', { type: 'FeatureCollection', features });
+    return sendGeoJsonBuffer(res, buf);
   } catch (error) {
     console.error('[GET /eco-zones]', error);
     res.status(200).json({ type: 'FeatureCollection', features: [] });
@@ -132,6 +146,7 @@ router.delete('/eco-zones/:id', isAuthenticated, isAdmin, async (req, res) => {
     const idCol = cols.some(c => c.column_name === 'id') ? 'id' : (cols.some(c => c.column_name === 'ogc_fid') ? 'ogc_fid' : null);
     if (!idCol) return res.status(404).json({ ok: false, error: 'Colonne identifiant introuvable' });
     await db.execute(sql.raw(`DELETE FROM eco_geographie_zones WHERE "${idCol}" = ${id}`));
+    invalidateGeoLayersCache();
     res.json({ ok: true, message: 'Zone éco-géographique supprimée' });
   } catch (error) {
     console.error('[DELETE /eco-zones/:id]', error);

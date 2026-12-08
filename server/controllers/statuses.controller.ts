@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { Request, Response } from 'express';
 import { db } from '../db.js';
+import { invalidateGeoLayersCache } from './regions.controller.js';
 const DEBUG_STATUSES = process.env.DEBUG_STATUSES === 'true';
 // Define types locally to avoid module resolution issues
 type RegionStatus = 'open' | 'partial' | 'closed' | 'unknown';
@@ -235,6 +236,7 @@ export const putRegionStatus = async (req: Request, res: Response) => {
       return res.status(400).json({ message: 'Provide id (numeric) or name' });
     }
 
+    invalidateGeoLayersCache();
     return res.status(200).json({ ok: true });
   } catch (e: any) {
     console.error('putRegionStatus error:', e);
@@ -272,6 +274,7 @@ export const putDepartementStatus = async (req: Request, res: Response) => {
     const query = sql`UPDATE departements SET statut_chasse = ${finalStatus}, color = ${targetColor} WHERE id = ${Number(id)}`;
     await db.execute(query);
 
+    invalidateGeoLayersCache();
     return res.status(200).json({ ok: true });
   } catch (e: any) {
     console.error('putDepartementStatus error:', e);
@@ -296,6 +299,7 @@ export const putCommuneStatus = async (req: Request, res: Response) => {
     const query = sql`UPDATE communes SET statut_chasse = ${booleanStatus}, color = ${targetColor} WHERE id = ${Number(id)}`;
     await db.execute(query);
 
+    invalidateGeoLayersCache();
     return res.status(200).json({ ok: true });
   } catch (e: any) {
     console.error('putCommuneStatus error:', e);
@@ -313,6 +317,7 @@ export const putArrondissementStatus = async (req: Request, res: Response) => {
     const query = sql`UPDATE arrondissements SET statut_chasse = ${finalStatus}, color = ${targetColor} WHERE id = ${Number(id)}`;
     await db.execute(query);
 
+    invalidateGeoLayersCache();
     return res.status(200).json({ ok: true });
   } catch (e: any) {
     console.error('putArrondissementStatus error:', e);
