@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -3599,82 +3600,75 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
         </div>
       </div>
 
-      {/* Synthèse rapide cliquable (style bancaire plat, naturel, sans surcharge) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <button
-          type="button"
+      {/* Cartes KPI alignées sur la structure institutionnelle Statistiques Nationales */}
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <Card
+          className={`text-center cursor-pointer transition-colors hover:border-slate-300 ${
+            activeTab === 'infractions' ? 'border-emerald-700/60' : ''
+          }`}
           onClick={() => handleTabChange('infractions')}
-          className={`text-left rounded-xl border p-3.5 sm:p-4 bg-white transition-colors ${
-            activeTab === 'infractions' ? 'border-slate-900 ring-1 ring-slate-900/10' : 'border-slate-200 hover:border-slate-300'
-          }`}
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500">Infractions</span>
-            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-          </div>
-          <p className="mt-1.5 text-2xl font-bold text-slate-900 tabular-nums">
-            {filteredStats?.total_infractions || 0}
-          </p>
-          <p className="mt-0.5 text-[11px] text-slate-500 truncate">Dossiers enregistrés</p>
-        </button>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Infractions</CardTitle>
+            <AlertTriangle className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent className="text-center">
+            <div className="text-4xl font-bold tabular-nums">{filteredStats?.total_infractions || 0}</div>
+            <p className="text-xs text-muted-foreground mt-1">Dossiers enregistrés</p>
+          </CardContent>
+        </Card>
 
-        <button
-          type="button"
+        <Card
+          className={`text-center cursor-pointer transition-colors hover:border-slate-300 ${
+            activeTab === 'pv' ? 'border-emerald-700/60' : ''
+          }`}
           onClick={() => handleTabChange('pv')}
-          className={`text-left rounded-xl border p-3.5 sm:p-4 bg-white transition-colors ${
-            activeTab === 'pv' ? 'border-slate-900 ring-1 ring-slate-900/10' : 'border-slate-200 hover:border-slate-300'
-          }`}
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500">Procès-Verbaux</span>
-            <FileText className="w-4 h-4 text-emerald-700 shrink-0" />
-          </div>
-          <p className="mt-1.5 text-2xl font-bold text-slate-900 tabular-nums">
-            {filteredStats?.total_pv || 0}
-          </p>
-          <p className="mt-0.5 text-[11px] truncate">
-            {pendingPvCount > 0 ? (
-              <span className="font-semibold text-amber-700">{pendingPvCount} à générer</span>
-            ) : (
-              <span className="text-slate-500">Tous générés</span>
-            )}
-          </p>
-        </button>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Procès-Verbaux</CardTitle>
+            <FileText className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent className="text-center">
+            <div className="text-4xl font-bold tabular-nums">{filteredStats?.total_pv || 0}</div>
+            <p className="text-xs text-muted-foreground mt-1">
+              {pendingPvCount > 0 ? `${pendingPvCount} à générer` : 'Tous générés'}
+            </p>
+          </CardContent>
+        </Card>
 
-        <button
-          type="button"
+        <Card
+          className={`text-center cursor-pointer transition-colors hover:border-slate-300 ${
+            activeTab === 'contrevenants' ? 'border-emerald-700/60' : ''
+          }`}
           onClick={() => handleTabChange('contrevenants')}
-          className={`text-left rounded-xl border p-3.5 sm:p-4 bg-white transition-colors ${
-            activeTab === 'contrevenants' ? 'border-slate-900 ring-1 ring-slate-900/10' : 'border-slate-200 hover:border-slate-300'
-          }`}
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500">Contrevenants</span>
-            <Users className="w-4 h-4 text-slate-600 shrink-0" />
-          </div>
-          <p className="mt-1.5 text-2xl font-bold text-slate-900 tabular-nums">
-            {filteredStats?.total_contrevenants || 0}
-          </p>
-          <p className="mt-0.5 text-[11px] text-slate-500 truncate">Personnes identifiées</p>
-        </button>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Contrevenants</CardTitle>
+            <Users className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent className="text-center">
+            <div className="text-4xl font-bold tabular-nums">{filteredStats?.total_contrevenants || 0}</div>
+            <p className="text-xs text-muted-foreground mt-1">Personnes identifiées</p>
+          </CardContent>
+        </Card>
 
-        <button
-          type="button"
-          onClick={() => handleTabChange('stats')}
-          className={`text-left rounded-xl border p-3.5 sm:p-4 bg-white transition-colors ${
-            activeTab === 'stats' ? 'border-slate-900 ring-1 ring-slate-900/10' : 'border-slate-200 hover:border-slate-300'
+        <Card
+          className={`text-center cursor-pointer transition-colors hover:border-slate-300 ${
+            activeTab === 'stats' ? 'border-emerald-700/60' : ''
           }`}
+          onClick={() => handleTabChange('stats')}
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500">Montant recouvré</span>
-            <BarChart3 className="w-4 h-4 text-emerald-700 shrink-0" />
-          </div>
-          <p className="mt-1.5 text-xl sm:text-2xl font-bold text-slate-900 tabular-nums truncate">
-            {Math.round(Number(filteredStats?.montant_total || 0)).toLocaleString('fr-FR')}{' '}
-            <span className="text-xs font-semibold text-slate-500">FCFA</span>
-          </p>
-          <p className="mt-0.5 text-[11px] text-slate-500 truncate">Voir les statistiques</p>
-        </button>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Montant recouvré</CardTitle>
+            <BarChart3 className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent className="text-center">
+            <div className="text-3xl sm:text-4xl font-bold tabular-nums truncate">
+              {Math.round(Number(filteredStats?.montant_total || 0)).toLocaleString('fr-FR')} FCFA
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">Transactions &amp; amendes</p>
+          </CardContent>
+        </Card>
       </div>
 
       {/* Conteneur principal unique à onglets (ordre métier naturel, sans cartes imbriquées) */}
@@ -3724,71 +3718,22 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
         </div>
 
         <div className="p-4 sm:p-6">
-          {/* Statistiques */}
+          {/* Statistiques — uniquement la répartition géographique des infractions (sans doublon avec les KPI du haut) */}
           {activeTab === 'stats' && (
-            <div className="space-y-6">
-              {/* Résumé des enregistrements */}
-              <div className="bg-slate-50/70 p-4 sm:p-5 rounded-xl border border-slate-200">
-                <h3 className="text-base font-semibold text-slate-900 mb-4 flex items-center gap-2">
-                  <BarChart3 className="w-5 h-5 text-emerald-700" />
-                  Résumé des enregistrements
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                  <div className="bg-white p-4 rounded-xl border border-slate-200">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 bg-amber-50 border border-amber-200/70 rounded-lg flex items-center justify-center shrink-0">
-                        <AlertTriangle className="w-5 h-5 text-amber-600" />
-                      </div>
-                      <div>
-                        <p className="text-xs text-slate-500">Total Infractions</p>
-                        <p className="text-2xl font-bold text-slate-900 tabular-nums">{filteredStats?.total_infractions || 0}</p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="bg-white p-4 rounded-xl border border-slate-200">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 bg-slate-100 border border-slate-200 rounded-lg flex items-center justify-center shrink-0">
-                        <Users className="w-5 h-5 text-slate-700" />
-                      </div>
-                      <div>
-                        <p className="text-xs text-slate-500">Contrevenants</p>
-                        <p className="text-2xl font-bold text-slate-900 tabular-nums">{filteredStats?.total_contrevenants || 0}</p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="bg-white p-4 rounded-xl border border-slate-200">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 bg-emerald-50 border border-emerald-200/70 rounded-lg flex items-center justify-center shrink-0">
-                        <FileText className="w-5 h-5 text-emerald-700" />
-                      </div>
-                      <div>
-                        <p className="text-xs text-slate-500">PV Générés</p>
-                        <p className="text-2xl font-bold text-slate-900 tabular-nums">{filteredStats?.total_pv || 0}</p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="bg-white p-4 rounded-xl border border-slate-200">
-                    <p className="text-xs text-slate-500">Montant Total</p>
-                    <p className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
-                      {Math.round(Number(filteredStats?.montant_total || 0)).toLocaleString('fr-FR')} FCFA
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-                {/* Statistiques détaillées */}
-                 <div className={`grid grid-cols-1 ${showGeoRepartition ? 'lg:grid-cols-2' : 'lg:grid-cols-1'} gap-8`}>
-                  {/* Répartition géographique - uniquement pour admin, agent régional et agent secteur */}
-                  {showGeoRepartition && (
-                  <div className="bg-white/80 backdrop-blur rounded-xl shadow border border-gray-200 p-6">
-                    <h4 className="text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
-                      <BarChart3 className="w-5 h-5 text-purple-600" />
-                      {isRegionalAgent ? 'Répartition par département' : (isSectorAgent ? 'Répartition par commune / arrondissement' : 'Répartition géographique')}
-                    </h4>
-                    <div className="space-y-3">
+            <div>
+              {showGeoRepartition ? (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base sm:text-lg font-semibold flex items-center gap-2">
+                      <BarChart3 className="h-5 w-5 text-muted-foreground" />
+                      {isRegionalAgent
+                        ? 'Répartition géographique par département'
+                        : isSectorAgent
+                          ? 'Répartition géographique par commune / arrondissement'
+                          : 'Répartition géographique des infractions'}
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-3">
                       {(() => {
                         const bucketCounts = filteredInfractions.reduce((acc: any, inf: any) => {
                           if (isSectorAgent && user?.departement) {
@@ -3986,97 +3931,44 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                           </>
                         );
                       })()}
-                    </div>
-                  </div>
+                  </CardContent>
+                </Card>
+              ) : (
+                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 py-10 px-4 text-center text-sm text-slate-500">
+                  La répartition géographique est réservée aux profils nationaux, régionaux et sectoriels.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Infractions */}
+          {activeTab === 'infractions' && (
+            <div className="space-y-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="relative w-full sm:flex-1 sm:max-w-md">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4 pointer-events-none" />
+                  <input
+                    type="text"
+                    placeholder="Rechercher par code, nature, lieu ou article..."
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="w-full pl-9 pr-9 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                  />
+                  {searchTerm && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchTerm('')}
+                      aria-label="Effacer la recherche"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                   )}
                 </div>
-
-                {/* Carte unique: Agents + Évolution des infractions (selon le code) */}
-                <div className="bg-white/80 backdrop-blur rounded-xl shadow border border-gray-200 p-3 sm:p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <h4 className="text-base sm:text-[15px] font-semibold text-gray-900 flex items-center gap-1.5">
-                      <Shield className="w-4 h-4 text-green-600" />
-                      Agents verbalisateurs
-                      <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded-full text-[11px] font-medium bg-green-100 text-green-800">
-                        {filteredAgentsByRole.length}
-                      </span>
-                    </h4>
-                    <button
-                      type="button"
-                      onClick={() => setOpenAgentsModal(true)}
-                      className="px-2.5 py-1 text-xs sm:text-sm rounded-md bg-green-600 text-white hover:bg-green-700"
-                      title="Voir tous les agents verbalisateurs"
-                    >
-                      Détail
-                    </button>
-                  </div>
-                  {/* Aperçu agents masqué à la demande */}
-
-                  <div className="mt-3 pt-3 border-t border-gray-200">
-                    <h5 className="text-base font-semibold text-gray-900 mb-3 flex items-center gap-2">
-                      <AlertTriangle className="w-5 h-5 text-orange-600" />
-                      Infractions selon le code
-                    </h5>
-                    <div className="space-y-3">
-                      {codes.length > 0 ? codes.slice(0, 5).map((code: any) => (
-                        <div key={code.id} className="flex items-center justify-between">
-                          <div className="flex items-center gap-3">
-                            <div className="w-7 h-7 rounded-full bg-blue-100 flex items-center justify-center">
-                              <FileText className="w-4 h-4 text-blue-600" />
-                            </div>
-                            <span className="text-sm text-gray-700">{code.code} - {code.nature}</span>
-                          </div>
-                          <span className="text-sm font-semibold text-gray-900">
-                            {(Array.isArray(filteredInfractions) ? filteredInfractions : []).filter((inf: any) => inf.code_infraction_id === code.id).length}
-                          </span>
-                        </div>
-                      )) : (
-                        <p className="text-gray-500 text-sm">Aucun code d'infraction enregistré</p>
-                      )}
-                    </div>
-                  </div>
-                </div>
+                <span className="text-xs text-slate-500 shrink-0">
+                  {filteredInfractionsBySearch.length} résultat{filteredInfractionsBySearch.length !== 1 ? 's' : ''}
+                </span>
               </div>
-            )}
-
-            {/* Infractions */}
-            {activeTab === 'infractions' && (
-              <div className="space-y-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="relative w-full sm:flex-1 sm:max-w-md">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4 pointer-events-none" />
-                    <input
-                      type="text"
-                      placeholder="Rechercher par code, nature, lieu ou article..."
-                      value={searchTerm}
-                      onChange={(e) => setSearchTerm(e.target.value)}
-                      className="w-full pl-9 pr-9 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
-                    />
-                    {searchTerm && (
-                      <button
-                        type="button"
-                        onClick={() => setSearchTerm('')}
-                        aria-label="Effacer la recherche"
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-xs text-slate-500 hidden sm:inline">
-                      {filteredInfractionsBySearch.length} résultat{filteredInfractionsBySearch.length !== 1 ? 's' : ''}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setOpenCreateInfraction(true)}
-                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-xl transition-colors"
-                    >
-                      <Plus className="w-4 h-4" />
-                      Nouvelle Infraction
-                    </button>
-                  </div>
-                </div>
 
                 {filteredInfractions.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 py-12 px-4 text-center">
