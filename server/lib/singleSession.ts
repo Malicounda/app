@@ -359,8 +359,9 @@ export async function activateSingleUserSession(params: {
   userId: number;
   newSid: string;
   routeMap?: SessionRouteMap | null;
+  lastLogin?: Date | null;
 }): Promise<void> {
-  const { userId, newSid, routeMap } = params;
+  const { userId, newSid, routeMap, lastLogin } = params;
   await ensureUsersActiveSessionColumn();
 
   const previousSid = activeSessionCache.get(userId);
@@ -383,14 +384,27 @@ export async function activateSingleUserSession(params: {
     ]);
   }
 
-  // Exécuter les mises à jour PostgreSQL en parallèle (et ne pas scanner la table PG `session`
-  // quand les sessions Express résident dans Redis).
+  // Exécuter les mises à jour PostgreSQL en parallèle :
+  // - 1 seul UPDATE atomique sur `users` (active_session_id + last_login si fourni -> zéro conflit de verrou ligne)
+  // - Ne pas scanner la table PG `session` quand les sessions Express résident dans Redis.
+  const updateUsersPromise = lastLogin
+    ? pg
+        .query('UPDATE users SET active_session_id = $1, last_login = $2 WHERE id = $3', [
+          newSid,
+          lastLogin,
+          userId,
+        ])
+        .catch((err) => {
+          console.error('[SingleSession] Erreur mise à jour users.active_session_id/last_login:', err);
+        })
+    : pg
+        .query('UPDATE users SET active_session_id = $1 WHERE id = $2', [newSid, userId])
+        .catch((err) => {
+          console.error('[SingleSession] Erreur mise à jour users.active_session_id:', err);
+        });
+
   const pgTasks: Promise<unknown>[] = [
-    pg
-      .query('UPDATE users SET active_session_id = $1 WHERE id = $2', [newSid, userId])
-      .catch((err) => {
-        console.error('[SingleSession] Erreur mise à jour users.active_session_id:', err);
-      }),
+    updateUsersPromise,
     pg
       .query(
         `UPDATE active_sessions

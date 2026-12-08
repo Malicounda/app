@@ -391,13 +391,11 @@ export const login = async (req: Request, res: Response) => {
         const routeMapJson = JSON.stringify(sessionRouteMap);
 
         await Promise.all([
-            storage.updateUser(user.id, { lastLogin: loginTime } as any).catch((e) => {
-                console.warn('[LOGIN] Impossible de mettre à jour lastLogin pour', user.username, e);
-            }),
             activateSingleUserSession({
                 userId: user.id,
                 newSid: sessionToken,
                 routeMap: sessionRouteMap,
+                lastLogin: loginTime,
             }).catch((singleErr) => {
                 console.error('[LOGIN] Erreur activation session unique:', singleErr);
             }),

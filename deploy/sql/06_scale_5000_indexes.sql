@@ -37,9 +37,15 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_alerts_region_created
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_alerts_sender_created
   ON public.alerts (sender_id, created_at DESC);
 
--- Contrôle session unique & filtrage utilisateurs par rôle/région
+-- Contrôle session unique & filtrage utilisateurs par rôle/région/identifiant
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_role_region
   ON public.users (role, region);
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_lower_username
+  ON public.users (lower(username));
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_lower_email
+  ON public.users (lower(email));
 
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_active_sessions_user_active
   ON public.active_sessions (user_id)
