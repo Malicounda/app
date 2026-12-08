@@ -15,7 +15,7 @@ import { setSharedLastGpsFix } from '@/lib/fastGps';
 import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
 import { CarnetSyncBanner } from '@/components/carnet/CarnetSyncBanner';
 import { mergeActivitiesWithOutbox, resolveHarvestQuantity, stripTokenQueryParam } from '../../../../shared/carnetOfflineHelpers';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   Camera,
@@ -260,9 +260,12 @@ export default function HuntingReports() {
         chassable: sp.chassable,
       }));
     },
-    staleTime: 5 * 60_000,
+    staleTime: 0,
     gcTime: 30 * 60_000,
-    refetchOnWindowFocus: false,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+    placeholderData: keepPreviousData,
   });
   const availableSpecies = useMemo<Species[]>(() => {
     if (Array.isArray(querySpecies) && querySpecies.length > 0) return querySpecies;

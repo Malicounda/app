@@ -164,7 +164,10 @@ async function loadLiteSpecies(): Promise<{ species: any[]; version: string }> {
   });
 
   const version = rows
-    .map((r: any) => `${r.id}:${r.taxable ? 1 : 0}:${r.taxe_prix}:${r.updated_at || ''}`)
+    .map(
+      (r: any) =>
+        `${r.id}:${r.nom || ''}:${r.nom_scientifique || ''}:${r.groupe || ''}:${r.taxable ? 1 : 0}:${r.taxe_prix}:${r.updated_at || ''}:${r.photo_url || ''}:${Number(r.photo_size || 0)}`
+    )
     .join('|');
 
   return { species, version };
@@ -566,7 +569,7 @@ router.get('/sync', async (req, res) => {
         ? loadHunterActivitiesRaw(ctx.hunterId, sinceDate)
         : Promise.resolve([]),
       loadTaxesForHunters(targetHunterIds, sinceDate),
-      db.execute(sql`SELECT MAX(updated_at) AS max_ts, COUNT(*)::int AS cnt FROM especes WHERE chassable = true`),
+      db.execute(sql`SELECT MAX(updated_at) AS max_ts, COUNT(*) FILTER (WHERE chassable = true)::int AS cnt FROM especes`),
       targetHunterIds.length
         ? db.execute(sql`
             SELECT MAX(created_at) AS max_ts, COUNT(*)::int AS cnt

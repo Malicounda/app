@@ -509,12 +509,16 @@ router.get('/species/huntable', isAuthenticated, async (req, res) => {
         });
 
     const fingerprint = rawRows
-      .map((r: any) => `${r.id}:${r.taxable ? 1 : 0}:${r.taxe_prix}:${r.updated_at || ''}:${r.photo_size ?? (r.photo_data ? r.photo_data.length : 0)}`)
+      .map(
+        (r: any) =>
+          `${r.id}:${r.nom || ''}:${r.nom_scientifique || ''}:${r.groupe || ''}:${r.chassable ? 1 : 0}:${r.taxable ? 1 : 0}:${r.taxe_prix}:${r.updated_at || ''}:${r.photo_url || ''}:${r.photo_name || ''}:${r.photo_size ?? (r.photo_data ? r.photo_data.length : 0)}`
+      )
       .join('|');
     const etag = `W/"huntable-${includePhotos ? 'full' : 'lite'}-${crypto.createHash('sha1').update(fingerprint).digest('hex').slice(0, 16)}"`;
 
     res.setHeader('ETag', etag);
-    res.setHeader('Cache-Control', 'private, max-age=300, stale-while-revalidate=86400');
+    // Toujours revalider via ETag (304 instantané si inchangé, mise à jour immédiate dès qu'un nom/photo/statut chassable change)
+    res.setHeader('Cache-Control', 'private, no-cache');
     res.removeHeader('Pragma');
     res.removeHeader('Expires');
     res.removeHeader('Surrogate-Control');
