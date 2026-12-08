@@ -64,7 +64,7 @@ router.get('/', isAuthenticated, async (req, res) => {
             t.amount, t.created_at AS "createdAt", t.created_by AS "createdBy",
             u.id AS "issuerId", u.role AS "issuerRole", u.region AS "issuerRegion", u.departement AS "issuerDepartement",
             u.username AS "issuerUsername", u.first_name AS "issuerFirstName", u.last_name AS "issuerLastName",
-            h.first_name AS "hunterFirstName", h.last_name AS "hunterLastName", h.id_number AS "hunterIdNumber",
+            h.first_name AS "hunterFirstName", h.last_name AS "hunterLastName", h.id_number AS "hunterIdNumber", h.nationality AS "hunterNationality",
             p.permit_number AS "permitNumber", p.type AS "permitType", p.status AS "permitStatus"
           FROM taxes t
           LEFT JOIN hunters h ON t.hunter_id = h.id
@@ -82,7 +82,7 @@ router.get('/', isAuthenticated, async (req, res) => {
           t.amount, t.created_at AS "createdAt", t.created_by AS "createdBy",
           u.id AS "issuerId", u.role AS "issuerRole", u.region AS "issuerRegion", u.departement AS "issuerDepartement",
           u.username AS "issuerUsername", u.first_name AS "issuerFirstName", u.last_name AS "issuerLastName",
-          h.first_name AS "hunterFirstName", h.last_name AS "hunterLastName", h.id_number AS "hunterIdNumber",
+          h.first_name AS "hunterFirstName", h.last_name AS "hunterLastName", h.id_number AS "hunterIdNumber", h.nationality AS "hunterNationality",
           p.permit_number AS "permitNumber", p.type AS "permitType", p.status AS "permitStatus"
         FROM taxes t
         LEFT JOIN hunters h ON t.hunter_id = h.id
@@ -96,6 +96,31 @@ router.get('/', isAuthenticated, async (req, res) => {
     // Si l'utilisateur n'a pas d'identité valide, renvoyer 401
     if (!Number.isFinite(userId)) {
       return res.status(401).json({ message: "Utilisateur non authentifié (identifiant manquant)" });
+    }
+
+    // Chasseur : retourner ses propres taxes d'abattage
+    if (role === 'hunter') {
+      const hunterId = Number(currentUser?.hunterId);
+      if (!Number.isFinite(hunterId) || hunterId <= 0) {
+        return res.json([]);
+      }
+      const hunterTaxes: any[] = await db.execute(sql`
+        SELECT
+          t.id, t.tax_number AS "taxNumber", t.hunter_id AS "hunterId", t.permit_id AS "permitId",
+          t.issue_date AS "issueDate", t.animal_type AS "animalType", t.quantity, t.receipt_number AS "receiptNumber",
+          t.amount, t.created_at AS "createdAt", t.created_by AS "createdBy",
+          u.id AS "issuerId", u.role AS "issuerRole", u.region AS "issuerRegion", u.departement AS "issuerDepartement",
+          u.username AS "issuerUsername", u.first_name AS "issuerFirstName", u.last_name AS "issuerLastName",
+          h.first_name AS "hunterFirstName", h.last_name AS "hunterLastName", h.id_number AS "hunterIdNumber", h.nationality AS "hunterNationality",
+          p.permit_number AS "permitNumber", p.type AS "permitType", p.status AS "permitStatus"
+        FROM taxes t
+        LEFT JOIN hunters h ON t.hunter_id = h.id
+        LEFT JOIN permits p ON t.permit_id = p.id
+        LEFT JOIN users u ON t.created_by = u.id
+        WHERE t.hunter_id = ${hunterId}
+        ORDER BY t.created_at DESC
+      ` as any);
+      return res.json(hunterTaxes);
     }
 
     // Agents: visibilité par émetteur (createdBy)
@@ -118,7 +143,7 @@ router.get('/', isAuthenticated, async (req, res) => {
         t.amount, t.created_at AS "createdAt", t.created_by AS "createdBy",
         u.id AS "issuerId", u.role AS "issuerRole", u.region AS "issuerRegion", u.departement AS "issuerDepartement",
         u.username AS "issuerUsername", u.first_name AS "issuerFirstName", u.last_name AS "issuerLastName",
-        h.first_name AS "hunterFirstName", h.last_name AS "hunterLastName", h.id_number AS "hunterIdNumber",
+        h.first_name AS "hunterFirstName", h.last_name AS "hunterLastName", h.id_number AS "hunterIdNumber", h.nationality AS "hunterNationality",
         p.permit_number AS "permitNumber", p.type AS "permitType", p.status AS "permitStatus"
       FROM taxes t
       LEFT JOIN hunters h ON t.hunter_id = h.id
@@ -134,7 +159,7 @@ router.get('/', isAuthenticated, async (req, res) => {
           t.amount, t.created_at AS "createdAt", t.created_by AS "createdBy",
           u.id AS "issuerId", u.role AS "issuerRole", u.region AS "issuerRegion", u.departement AS "issuerDepartement",
           u.username AS "issuerUsername", u.first_name AS "issuerFirstName", u.last_name AS "issuerLastName",
-          h.first_name AS "hunterFirstName", h.last_name AS "hunterLastName", h.id_number AS "hunterIdNumber",
+          h.first_name AS "hunterFirstName", h.last_name AS "hunterLastName", h.id_number AS "hunterIdNumber", h.nationality AS "hunterNationality",
           p.permit_number AS "permitNumber", p.type AS "permitType", p.status AS "permitStatus"
         FROM taxes t
         LEFT JOIN hunters h ON t.hunter_id = h.id
@@ -184,7 +209,7 @@ router.get('/hunter/:hunterId', isAuthenticated, async (req, res) => {
         t.amount, t.created_at AS "createdAt", t.created_by AS "createdBy",
         u.id AS "issuerId", u.role AS "issuerRole", u.region AS "issuerRegion", u.departement AS "issuerDepartement",
         u.username AS "issuerUsername", u.first_name AS "issuerFirstName", u.last_name AS "issuerLastName",
-        h.first_name AS "hunterFirstName", h.last_name AS "hunterLastName", h.id_number AS "hunterIdNumber",
+        h.first_name AS "hunterFirstName", h.last_name AS "hunterLastName", h.id_number AS "hunterIdNumber", h.nationality AS "hunterNationality",
         p.permit_number AS "permitNumber", p.type AS "permitType", p.status AS "permitStatus"
       FROM taxes t
       LEFT JOIN hunters h ON t.hunter_id = h.id

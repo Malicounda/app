@@ -111,6 +111,13 @@ export function formatMessagingParticipantLabel(
     return roleLabel || String(participant.label || '').trim() || 'Administration';
   }
 
+  if (String(viewerRole || '').trim().toLowerCase() === 'amodiataire' && roleNorm !== 'amodiataire') {
+    if (isSuper) return 'Support Technique';
+    const grade = String(participant.grade || '').trim();
+    const nom = String(participant.lastName || '').trim() || String(participant.firstName || '').trim();
+    return [grade, nom].filter(Boolean).join(' ') || String(participant.label || '').trim() || 'Agent';
+  }
+
   if (isSuper) {
     return ['Équipe Support', roleLabel || 'Support Système'].filter(Boolean).join(' • ');
   }

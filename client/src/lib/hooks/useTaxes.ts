@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { useEffect } from "react";
 import { apiRequest } from "@/lib/queryClient";
@@ -15,6 +15,9 @@ export function useTaxes() {
     queryKey: ["/api/taxes"],
     queryFn: () => apiRequest({ url: "/api/taxes", method: "GET" }),
     staleTime: 1000 * 60 * 5, // 5 minutes
+    gcTime: 1000 * 60 * 20,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
   });
 
   useEffect(() => {

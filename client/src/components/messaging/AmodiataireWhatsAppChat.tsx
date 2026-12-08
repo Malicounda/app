@@ -4,7 +4,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { getApiBaseUrl } from "@/utils/environment";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   CheckCheck,
@@ -329,15 +329,20 @@ export default function AmodiataireWhatsAppChat({
     };
   }, [activeThread]);
 
-  // Charger groupes, contacts officiels et discussions récentes
+  // Charger groupes, contacts officiels et discussions récentes (cache fluide sans rechargement entre onglets)
   const { data: bootstrap, isLoading: loadingBootstrap } = useQuery<BootstrapPayload>({
-    queryKey: ["/api/amodiataires/chat/bootstrap"],
+    queryKey: ["/api/amodiataires/chat/bootstrap", user?.id],
     queryFn: async () => {
       const res = await authenticatedFetch("/api/amodiataires/chat/bootstrap");
       if (!res.ok) throw new Error("Impossible de charger la messagerie");
       return res.json();
     },
-    refetchInterval: 8000,
+    staleTime: 20_000,
+    gcTime: 15 * 60_000,
+    refetchInterval: 20_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
     enabled: Boolean(user?.id),
   });
 
@@ -388,9 +393,17 @@ export default function AmodiataireWhatsAppChat({
   // Charger les messages du fil actif (groupe ou direct)
   const activeQueryKey = activeThread
     ? activeThread.kind === "room"
-      ? ["/api/amodiataires/chat/room-messages", activeThread.roomKey]
-      : ["/api/amodiataires/chat/direct-messages", activeThread.peerId]
+      ? ["/api/amodiataires/chat/room-messages", user?.id, activeThread.roomKey]
+      : ["/api/amodiataires/chat/direct-messages", user?.id, activeThread.peerId]
     : ["amodiataire-chat-idle"];
+
+  const activeThreadHasUnread = useMemo(() => {
+    if (!activeThread || !bootstrap) return false;
+    if (activeThread.kind === "room") {
+      return Boolean(bootstrap.rooms.find((r) => r.roomKey === activeThread.roomKey)?.unreadCount);
+    }
+    return Boolean(bootstrap.directConversations.find((c) => c.peerId === activeThread.peerId)?.unreadCount);
+  }, [activeThread, bootstrap]);
 
   const { data: threadData, isLoading: loadingMessages } = useQuery<{
     messages: ThreadMessage[];
@@ -407,13 +420,20 @@ export default function AmodiataireWhatsAppChat({
       const res = await authenticatedFetch(url);
       if (!res.ok) throw new Error("Impossible de charger les messages");
       const json = await res.json();
-      // Rafraîchir les compteurs de non-lus après ouverture
-      queryClient.invalidateQueries({ queryKey: ["/api/amodiataires/chat/bootstrap"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/messages/unread-count"] });
+      // Ne rafraîchir les compteurs de non-lus que si des messages non lus venaient d'être ouverts
+      if (activeThreadHasUnread) {
+        queryClient.invalidateQueries({ queryKey: ["/api/amodiataires/chat/bootstrap", user?.id] });
+        queryClient.invalidateQueries({ queryKey: ["/api/messages/unread-count"] });
+      }
       return json;
     },
     enabled: Boolean(activeThread),
-    refetchInterval: 5000,
+    staleTime: 10_000,
+    gcTime: 15 * 60_000,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
   });
 
   const messages = threadData?.messages || [];

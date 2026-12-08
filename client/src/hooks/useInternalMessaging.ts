@@ -1,6 +1,6 @@
 import { apiRequest } from "@/lib/queryClient";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { dismissSystemNotification } from "./use-notifications";
 import { createOfflineMessage, queueOfflineDeleteMessage, queueOfflineMarkMessageRead, cancelPendingMessage } from "@/lib/offlineCrud";
@@ -61,31 +61,64 @@ const extractErrorMessage = async (response: Response) => {
   return "Une erreur est survenue lors du traitement de la demande.";
 };
 
-// ── LocalStorage cache helpers ────────────────────────────────────────────────
-const getCacheKey = (type: "inbox" | "sent", domaineId?: number | "null") =>
-  `msg_cache_${type}_${domaineId ?? "all"}`;
+// ── Cache strictement isolé par utilisateur (évite les messages fantômes inter-comptes et le rechargement entre onglets) ──
+const memoryMessageCache = new Map<string, InternalMessageRecord[]>();
+const hydratedCacheKeys = new Set<string>();
 
-const loadFromCache = (type: "inbox" | "sent", domaineId?: number | "null"): InternalMessageRecord[] => {
+// Purger une seule fois les anciennes clés globales non isolées par userId (source des messages fantômes)
+try {
+  if (typeof localStorage !== "undefined") {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && (k.startsWith("msg_cache_inbox_") || k.startsWith("msg_cache_sent_"))) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  }
+} catch {
+  // Ignorer en mode restreint
+}
+
+const getCacheKey = (userId: number | null, type: "inbox" | "sent", domaineId?: number | "null"): string | null =>
+  userId ? `msg_cache_u${userId}_${type}_${domaineId ?? "all"}` : null;
+
+const loadFromCache = (userId: number | null, type: "inbox" | "sent", domaineId?: number | "null"): InternalMessageRecord[] => {
+  const key = getCacheKey(userId, type, domaineId);
+  if (!key) return [];
+  const inMem = memoryMessageCache.get(key);
+  if (inMem) return inMem;
   try {
-    const raw = localStorage.getItem(getCacheKey(type, domaineId));
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
-    return JSON.parse(raw) as InternalMessageRecord[];
+    const parsed = JSON.parse(raw) as InternalMessageRecord[];
+    if (Array.isArray(parsed)) {
+      memoryMessageCache.set(key, parsed);
+      return parsed;
+    }
+    return [];
   } catch (e) {
     if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
     return [];
   }
 };
 
-const saveToCache = (type: "inbox" | "sent", domaineId: number | "null" | undefined, data: InternalMessageRecord[]) => {
+const saveToCache = (userId: number | null, type: "inbox" | "sent", domaineId: number | "null" | undefined, data: InternalMessageRecord[]) => {
+  const key = getCacheKey(userId, type, domaineId);
+  if (!key) return;
+  memoryMessageCache.set(key, data);
+  hydratedCacheKeys.add(key);
   try {
-    localStorage.setItem(getCacheKey(type, domaineId), JSON.stringify(data));
+    localStorage.setItem(key, JSON.stringify(data));
   } catch (e) {
     if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
     // Ignore quota errors
   }
 };
 // ─────────────────────────────────────────────────────────────────────────────
-async function loadPendingMessagesFromDb(domaineId?: number | "null"): Promise<InternalMessageRecord[]> {
+async function loadPendingMessagesFromDb(domaineId?: number | "null", userId?: number | null): Promise<InternalMessageRecord[]> {
+  if (!userId) return [];
   try {
     const db = await DatabaseManager.getDB();
     if (!db.objectStoreNames.contains('pendingSync')) return [];
@@ -100,6 +133,11 @@ async function loadPendingMessagesFromDb(domaineId?: number | "null"): Promise<I
           const messageTasks = tasks.filter((t: any) => t.action === 'CREATE_MESSAGE');
           const records = messageTasks.map((t: any) => {
             const payload = t.payload || {};
+            // Isolation stricte par utilisateur : ne jamais afficher les messages en attente d'un autre compte
+            const taskSenderId = Number(payload.senderId);
+            if (!Number.isFinite(taskSenderId) || taskSenderId !== userId) {
+              return null;
+            }
             // Filtrer par domaineId
             if (domaineId !== undefined) {
               const taskDomaine = payload.domaineId;
@@ -165,29 +203,42 @@ async function loadPendingDeletedMessageIds(): Promise<(string | number)[]> {
 export function useInternalMessaging(options: UseInternalMessagingOptions = {}) {
   const { autoLoad = true, domaineId } = options;
   const queryClient = useQueryClient();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
+  const currentUserId = user?.id ? Number(user.id) : null;
+  const activeUserIdRef = useRef<number | null>(currentUserId);
+  activeUserIdRef.current = currentUserId;
 
-  // Initialize state from localStorage cache immediately so data is visible
-  // on first render even before the network request completes.
+  // Initialiser depuis le cache isolé de l'utilisateur courant (0 ms sans flash ni fuite inter-comptes)
   const [inbox, setInbox] = useState<InternalMessageRecord[]>(() =>
-    loadFromCache("inbox", domaineId)
+    loadFromCache(currentUserId, "inbox", domaineId)
   );
   const [sent, setSent] = useState<InternalMessageRecord[]>(() =>
-    loadFromCache("sent", domaineId)
+    loadFromCache(currentUserId, "sent", domaineId)
   );
   const [loadingInbox, setLoadingInbox] = useState(false);
   const [loadingSent, setLoadingSent] = useState(false);
   const [sending, setSending] = useState(false);
 
+  // Resynchroniser immédiatement si le compte connecté ou le domaine change (zéro message fantôme)
+  useEffect(() => {
+    setInbox(loadFromCache(currentUserId, "inbox", domaineId));
+    setSent(loadFromCache(currentUserId, "sent", domaineId));
+  }, [currentUserId, domaineId]);
+
   const fetchInbox = useCallback(async () => {
-    if (!isAuthenticated) return [];
-    setLoadingInbox(true);
+    if (!isAuthenticated || !currentUserId) return [];
+    const reqUserId = currentUserId;
+    const cacheKey = getCacheKey(reqUserId, "inbox", domaineId);
+    const hasHydrated = cacheKey ? hydratedCacheKeys.has(cacheKey) : false;
+    if (!hasHydrated) setLoadingInbox(true);
     try {
       const queryParams = domaineId ? `?domaineId=${domaineId}` : "";
       const [individualRes, groupRes] = await Promise.all([
         authenticatedFetch(`/api/messages/inbox${queryParams}`),
         authenticatedFetch(`/api/messages/group/inbox${queryParams}`),
       ]);
+
+      if (activeUserIdRef.current !== reqUserId) return [];
 
       if (!individualRes.ok) {
         throw new Error(await extractErrorMessage(individualRes));
@@ -201,6 +252,8 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
         groupRes.json(),
       ]);
 
+      if (activeUserIdRef.current !== reqUserId) return [];
+
       const normalizeGroup = (Array.isArray(groupData) ? groupData : []).map((message) => ({
         ...message,
         isGroupMessage: true,
@@ -213,28 +266,32 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
 
       const merged: InternalMessageRecord[] = [...normalizeIndividual, ...normalizeGroup];
       const deletedIds = await loadPendingDeletedMessageIds();
+      if (activeUserIdRef.current !== reqUserId) return [];
       const deletedIdsStr = deletedIds.map(String);
       const filtered = merged.filter(m => !deletedIdsStr.includes(String(m.id)));
       const sorted = sortMessagesByDate(filtered);
       setInbox(sorted);
-      // Persist to cache so the next mount shows data instantly
-      saveToCache("inbox", domaineId, sorted);
+      saveToCache(reqUserId, "inbox", domaineId, sorted);
       return filtered;
     } catch (err) {
-      // Network failure — keep existing cached state, don't wipe the inbox
       console.warn("[useInternalMessaging] fetchInbox failed, keeping cached data:", err);
       throw err;
     } finally {
-      setLoadingInbox(false);
+      if (activeUserIdRef.current === reqUserId) setLoadingInbox(false);
     }
-  }, [domaineId]);
+  }, [domaineId, isAuthenticated, currentUserId]);
 
   const fetchSent = useCallback(async () => {
-    if (!isAuthenticated) return [];
-    setLoadingSent(true);
+    if (!isAuthenticated || !currentUserId) return [];
+    const reqUserId = currentUserId;
+    const cacheKey = getCacheKey(reqUserId, "sent", domaineId);
+    const hasHydrated = cacheKey ? hydratedCacheKeys.has(cacheKey) : false;
+    if (!hasHydrated) setLoadingSent(true);
     try {
       const queryParams = domaineId ? `?domaineId=${domaineId}` : "";
       const response = await authenticatedFetch(`/api/messages/sent${queryParams}`);
+      if (activeUserIdRef.current !== reqUserId) return [];
+
       let list: InternalMessageRecord[] = [];
       if (response.ok) {
         const data = await response.json();
@@ -243,11 +300,14 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
           isGroupMessage: message?.isGroupMessage === true,
         }));
       } else {
-        list = loadFromCache("sent", domaineId);
+        list = loadFromCache(reqUserId, "sent", domaineId);
       }
 
-      // Charger les messages en attente depuis IndexedDB et les fusionner
-      const pendingList = await loadPendingMessagesFromDb(domaineId);
+      if (activeUserIdRef.current !== reqUserId) return [];
+
+      // Charger uniquement les messages en attente appartenant à l'utilisateur courant
+      const pendingList = await loadPendingMessagesFromDb(domaineId, reqUserId);
+      if (activeUserIdRef.current !== reqUserId) return [];
       const uniquePending = pendingList.filter(p => {
         const alreadySynced = list.some(m => {
           const sameContent = String(m.content || '').trim() === String(p.content || '').trim();
@@ -265,7 +325,7 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
           
           const timeA = new Date(m.createdAt || m.created_at || 0).getTime();
           const timeB = new Date(p.createdAt || 0).getTime();
-          const timeDiff = Math.abs(timeA - timeB) < 60000; // 60 secondes de tolérance
+          const timeDiff = Math.abs(timeA - timeB) < 60000;
           
           return sameContent && sameIsGroup && sameRecipient && timeDiff;
         });
@@ -274,18 +334,19 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
 
       const combined = [...uniquePending, ...list];
       const deletedIds = await loadPendingDeletedMessageIds();
+      if (activeUserIdRef.current !== reqUserId) return [];
       const deletedIdsStr = deletedIds.map(String);
       const filtered = combined.filter(m => !deletedIdsStr.includes(String(m.id)));
       const sorted = sortMessagesByDate(filtered);
       setSent(sorted);
-      // Persister dans le cache
-      saveToCache("sent", domaineId, sorted);
+      saveToCache(reqUserId, "sent", domaineId, sorted);
       return sorted;
     } catch (err) {
       console.warn("[useInternalMessaging] fetchSent failed, keeping cached data:", err);
       try {
-        const cached = loadFromCache("sent", domaineId);
-        const pendingList = await loadPendingMessagesFromDb(domaineId);
+        const cached = loadFromCache(reqUserId, "sent", domaineId);
+        const pendingList = await loadPendingMessagesFromDb(domaineId, reqUserId);
+        if (activeUserIdRef.current !== reqUserId) return [];
         const uniquePending = pendingList.filter(p => {
           const alreadySynced = cached.some(m => {
             const sameContent = String(m.content || '').trim() === String(p.content || '').trim();
@@ -303,7 +364,7 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
             
             const timeA = new Date(m.createdAt || m.created_at || 0).getTime();
             const timeB = new Date(p.createdAt || 0).getTime();
-            const timeDiff = Math.abs(timeA - timeB) < 60000; // 60 secondes de tolérance
+            const timeDiff = Math.abs(timeA - timeB) < 60000;
             
             return sameContent && sameIsGroup && sameRecipient && timeDiff;
           });
@@ -311,6 +372,7 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
         });
         const combined = [...uniquePending, ...cached];
         const deletedIds = await loadPendingDeletedMessageIds();
+        if (activeUserIdRef.current !== reqUserId) return [];
         const deletedIdsStr = deletedIds.map(String);
         const filtered = combined.filter(m => !deletedIdsStr.includes(String(m.id)));
         const sorted = sortMessagesByDate(filtered);
@@ -320,9 +382,9 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
       }
       throw err;
     } finally {
-      setLoadingSent(false);
+      if (activeUserIdRef.current === reqUserId) setLoadingSent(false);
     }
-  }, [domaineId]);
+  }, [domaineId, isAuthenticated, currentUserId]);
 
   const refreshAll = useCallback(async () => {
     await Promise.allSettled([fetchInbox(), fetchSent()]);
@@ -425,7 +487,7 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
         let created: InternalMessageRecord[];
         if (isOffline) {
           await createOfflineMessage(
-            { recipient: recipientIdentifier, subject, content: finalContent, domaineId: domaineId ? String(domaineId) : undefined },
+            { recipient: recipientIdentifier, subject, content: finalContent, domaineId: domaineId ? String(domaineId) : undefined, senderId: currentUserId },
             attachment ? [attachment] : [],
             tempMsgId
           );
@@ -456,12 +518,10 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
 
         setSent((prev) => {
           const updated = sortMessagesByDate([...created, ...prev]);
-          saveToCache("sent", domaineId, updated);
+          saveToCache(currentUserId, "sent", domaineId, updated);
           return updated;
         });
 
-        // Refresh depuis le serveur pour garantir la cohérence
-        if (!isOffline) setTimeout(() => fetchSent(), 500);
         queryClient.invalidateQueries({ queryKey: ['messages-unread-count'] });
         queryClient.invalidateQueries({ queryKey: ['messages-unread-count-supervisor-home'] });
 
@@ -473,7 +533,7 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
         setSending(false);
       }
     },
-    [domaineId, fetchSent, queryClient]
+    [domaineId, currentUserId, queryClient]
   );
 
   const editMessage = useCallback(async (messageId: number, newContent: string) => {
@@ -500,7 +560,7 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
           }
           return m;
         });
-        saveToCache("sent", domaineId, updated);
+        saveToCache(currentUserId, "sent", domaineId, updated);
         return updated;
       });
 
@@ -509,7 +569,7 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
       console.error("[useInternalMessaging] editMessage error:", err);
       throw err;
     }
-  }, [domaineId]);
+  }, [domaineId, currentUserId]);
 
   const sendGroup = useCallback(
     async ({ targets, content, subject = "Message", attachment }: SendInternalGroupMessageParams) => {
@@ -561,7 +621,7 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
           const tempMsgId = Date.now() + Math.floor(Math.random() * 1000);
           if (isOffline) {
             await createOfflineMessage(
-              { targetRole: target.role, targetRegion: target.region, subject, content: finalContent, domaineId: domaineId ? String(domaineId) : undefined, isGroupMessage: true },
+              { targetRole: target.role, targetRegion: target.region, subject, content: finalContent, domaineId: domaineId ? String(domaineId) : undefined, isGroupMessage: true, senderId: currentUserId },
               attachment ? [attachment] : [],
               tempMsgId
             );
@@ -594,13 +654,11 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
         if (flattened.length) {
           setSent((prev) => {
             const updated = sortMessagesByDate([...flattened, ...prev]);
-            saveToCache("sent", domaineId, updated);
+            saveToCache(currentUserId, "sent", domaineId, updated);
             return updated;
           });
         }
 
-        // Refresh depuis le serveur pour garantir la cohérence
-        if (navigator.onLine) setTimeout(() => fetchSent(), 500);
         queryClient.invalidateQueries({ queryKey: ['messages-unread-count'] });
         queryClient.invalidateQueries({ queryKey: ['messages-unread-count-supervisor-home'] });
 
@@ -609,21 +667,21 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
         setSending(false);
       }
     },
-    [domaineId, fetchSent, queryClient]
+    [domaineId, currentUserId, queryClient]
   );
 
   const removeMessageFromState = useCallback((id: number, isGroup: boolean) => {
     setInbox((prev) => {
       const updated = prev.filter((message) => !(message.id === id && Boolean(message.isGroupMessage) === isGroup));
-      saveToCache("inbox", domaineId, updated);
+      saveToCache(currentUserId, "inbox", domaineId, updated);
       return updated;
     });
     setSent((prev) => {
       const updated = prev.filter((message) => !(message.id === id && Boolean(message.isGroupMessage) === isGroup));
-      saveToCache("sent", domaineId, updated);
+      saveToCache(currentUserId, "sent", domaineId, updated);
       return updated;
     });
-  }, [domaineId]);
+  }, [domaineId, currentUserId]);
 
   const purgeStaleMessage = useCallback(
     (id: number, isGroup?: boolean) => {
@@ -750,7 +808,7 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
       const updated = prev.map((msg) =>
         msg.id === messageId ? { ...msg, isRead: true, is_read: true } : msg
       );
-      saveToCache("inbox", domaineId, updated);
+      saveToCache(currentUserId, "inbox", domaineId, updated);
       return updated;
     });
     queryClient.invalidateQueries({ queryKey: ['messages-unread-count'] });
@@ -759,7 +817,7 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
     queryClient.invalidateQueries({ queryKey: ['messages-unread-count-supervisor-home'] });
     queryClient.invalidateQueries({ queryKey: ['messages-unread-count-launcher-badge'] });
     window.dispatchEvent(new CustomEvent('launcher-badge-refresh'));
-  }, [queryClient, domaineId, purgeStaleMessage]);
+  }, [queryClient, domaineId, currentUserId, purgeStaleMessage]);
 
   const state = useMemo(
     () => ({

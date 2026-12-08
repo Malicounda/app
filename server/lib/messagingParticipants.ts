@@ -45,6 +45,10 @@ export function isExternalHunterOrGuideViewer(viewerRole?: string | null): boole
   return EXTERNAL_VIEWER_ROLES.has(normalizeMessagingRole(viewerRole));
 }
 
+export function isAmodiataireViewer(viewerRole?: string | null): boolean {
+  return normalizeMessagingRole(viewerRole) === 'amodiataire';
+}
+
 export function isHunterRole(role?: string | null): boolean {
   return normalizeMessagingRole(role) === 'hunter';
 }
@@ -113,6 +117,7 @@ export async function buildParticipantMap(
   if (uniqueIds.length === 0) return result;
 
   const hideAgentIdentity = isExternalHunterOrGuideViewer(viewerRole);
+  const viewerIsAmodiataire = isAmodiataireViewer(viewerRole);
 
   const [userRows, superAdminIdList] = await Promise.all([
     db
@@ -279,6 +284,35 @@ export async function buildParticipantMap(
         region: null,
         departement: null,
         label: roleLabel,
+        isSuperAdmin: isSuper,
+      });
+      continue;
+    }
+
+    if (viewerIsAmodiataire && normalizeMessagingRole(u.role) !== 'amodiataire') {
+      const grade = isSuper ? null : (agentInfo?.grade ?? null);
+      const nom = isSuper
+        ? null
+        : (normalizeText(u.lastName) ?? normalizeText(u.firstName));
+      const label = isSuper
+        ? 'Support Technique'
+        : ([grade, nom].filter(Boolean).join(' ').trim() || 'Agent');
+      result.set(uid, {
+        id: uid,
+        username: null,
+        email: null,
+        matricule: null,
+        firstName: null,
+        lastName: nom,
+        grade,
+        role: isSuper ? 'support' : (u.role ?? null),
+        roleMetierLabel: isSuper ? 'Support Technique' : null,
+        role_metier_label: isSuper ? 'Support Technique' : null,
+        nationality: null,
+        zoneAmodieeName: null,
+        region: null,
+        departement: null,
+        label,
         isSuperAdmin: isSuper,
       });
       continue;

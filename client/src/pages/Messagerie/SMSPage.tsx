@@ -7,7 +7,7 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import ChatAttachmentBlock from "@/components/messaging/ChatAttachmentBlock";
 import { AgentNotFoundAvatar, ContactAvatar } from "@/components/messaging/ContactAvatar";
 import MessageAttachmentViewer from "@/components/messaging/MessageAttachmentViewer";
@@ -68,7 +68,7 @@ function renderFormattedMessageText(text: string, isSentBubble = false) {
   );
 }
 
-function LegacySMSPage() {
+function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
   const { toast } = useToast();
   const { user } = useAuth();
   const role = (user?.role || '').toLowerCase();
@@ -99,7 +99,6 @@ function LegacySMSPage() {
     ].join(' ; ');
   const inboxOnly = role === 'hunter' || role === 'hunting-guide';
   const domaineId = getMessagingDomaineIdForHook();
-  const [recipientOptions, setRecipientOptions] = useState<Array<{ value: string; label: string }>>([]);
   const [activeTab, setActiveTab] = useState<"reçus" | "envoyés">("reçus");
   const [query, setQuery] = useState("");
   const [preview, setPreview] = useState<AttachmentPreview | null>(null);
@@ -164,10 +163,16 @@ function LegacySMSPage() {
   const handleDeleteEntireConversation = async (contactKey: string) => {
     setDeletingConv(true);
     try {
+      const convToPurge = conversations.find((c) => c.contactKey === contactKey);
       const deleted = await deleteConversationByKey(contactKey);
       if (!deleted) {
         throw new Error("Aucun message correspondant trouvé pour ce contact.");
       }
+
+      // Purger immédiatement du state et du cache pour éviter tout retour fantôme
+      convToPurge?.messages?.forEach((m) => {
+        purgeStaleMessage(m.id, Boolean(m.rawMsgObj?.isGroupMessage));
+      });
 
       toast({ title: "Discussion supprimée", description: "La conversation a été entièrement supprimée." });
       setPhoneView('list');
@@ -208,8 +213,14 @@ function LegacySMSPage() {
     let fail = 0;
     try {
       for (const key of selectedConvKeys) {
+        const convToPurge = conversations.find((c) => c.contactKey === key);
         const deleted = await deleteConversationByKey(key);
-        if (deleted) ok += 1;
+        if (deleted) {
+          convToPurge?.messages?.forEach((m) => {
+            purgeStaleMessage(m.id, Boolean(m.rawMsgObj?.isGroupMessage));
+          });
+          ok += 1;
+        }
         else fail += 1;
       }
       setSelectedConvKeys(new Set());
@@ -265,7 +276,7 @@ function LegacySMSPage() {
 
   const targets = useMemo(() => GLOBAL_TARGETS, []);
 
-  const initialLoadRef = useRef(true);
+  const initialLoadRef = useRef(inbox.length === 0 && sent.length === 0);
 
   useEffect(() => {
     if (!loadingInbox && !loadingSent) {
@@ -475,9 +486,14 @@ function LegacySMSPage() {
     }
   };
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
+  const { data: recipientOptions = [] } = useQuery<Array<{ value: string; label: string }>>({
+    queryKey: ["sms-recipient-options", user?.id, role, domaineId, isAlerteDomain],
+    enabled: Boolean(user?.id),
+    staleTime: 5 * 60_000,
+    gcTime: 20 * 60_000,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
       try {
         const isRegional = role === 'agent' || role === 'regional' || role === 'chef-regional';
         const canContactAmodiataires = role === 'admin' || isRegional || role === 'sub-agent';
@@ -522,7 +538,7 @@ function LegacySMSPage() {
             role,
             roleLabel,
           );
-          if (isExternalMessagingViewer(role) || u?.isSuperAdmin || u?.role === 'support') {
+          if (isExternalMessagingViewer(role) || role === 'amodiataire' || u?.isSuperAdmin || u?.role === 'support') {
             return base;
           }
           const suffix = roleLabel === 'Secteur'
@@ -549,15 +565,13 @@ function LegacySMSPage() {
           })
           .filter((o) => Boolean(o.value));
 
-        const unique = Array.from(new Map(opts.map((o) => [o.value, o])).values());
-        if (!cancelled) setRecipientOptions(unique);
+        return Array.from(new Map(opts.map((o) => [o.value, o])).values());
       } catch (e) {
         if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-        if (!cancelled) setRecipientOptions([]);
+        return [];
       }
-    })();
-    return () => { cancelled = true; };
-  }, [role, user, isAlerteDomain]);
+    },
+  });
 
   const normalizedQuery = query.trim().toLowerCase();
   const filterMessages = (arr: any[]) => {
@@ -878,6 +892,8 @@ function LegacySMSPage() {
                     </>
                   )}
                 </div>
+                {/* Bannière éventuelle (ex: groupes de zone amodiée pour les guides) */}
+                {!isSelectionMode && topBanner}
                 {!isSelectionMode && conversations.length > 0 && (
                   <div className="px-3 py-2 border-b border-gray-100 shrink-0 flex items-center gap-2">
                     <div className="flex-1 flex items-center gap-2 bg-gray-100 rounded-full px-3 py-2 relative">
@@ -1061,7 +1077,7 @@ function LegacySMSPage() {
                     };
 
                     return m.isSent ? (
-                      <div key={i} className="flex flex-col items-end max-w-[80%] ml-auto">
+                      <div key={`s-${m.id}-${i}`} className="flex flex-col items-end max-w-[80%] ml-auto">
                         <div
                           onClick={() => setActiveActionMessage(m)}
                           className="bg-green-600 text-white rounded-2xl rounded-tr-sm px-3 py-2 text-sm shadow-sm cursor-pointer hover:bg-green-700 active:scale-95 transition-all flex flex-col gap-1.5"
@@ -1102,7 +1118,7 @@ function LegacySMSPage() {
                         </div>
                       </div>
                     ) : (
-                      <div key={i} className="flex flex-col items-start max-w-[80%]">
+                      <div key={`r-${m.id}-${i}`} className="flex flex-col items-start max-w-[80%]">
                         <div
                           onClick={() => setActiveActionMessage(m)}
                           className="bg-white rounded-2xl rounded-tl-sm px-3 py-2 text-sm text-gray-800 shadow-sm border border-gray-100 cursor-pointer hover:bg-gray-50 active:scale-95 transition-all flex flex-col gap-1.5"
@@ -2231,7 +2247,12 @@ function GuideZoneGroupBanner() {
       return res.json();
     },
     enabled: Boolean(user?.id),
-    refetchInterval: 15000,
+    staleTime: 60_000,
+    gcTime: 15 * 60_000,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
   });
 
   const rooms = data?.rooms || [];
@@ -2289,14 +2310,7 @@ export default function SimpleSMSPage() {
   }
 
   if (role === "hunting-guide" || role.includes("guide")) {
-    return (
-      <div className="flex flex-col h-full min-h-0 w-full">
-        <GuideZoneGroupBanner />
-        <div className="flex-1 min-h-0">
-          <LegacySMSPage />
-        </div>
-      </div>
-    );
+    return <LegacySMSPage topBanner={<GuideZoneGroupBanner />} />;
   }
 
   return <LegacySMSPage />;

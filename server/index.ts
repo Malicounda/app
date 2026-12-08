@@ -304,17 +304,18 @@ const apiRateStore = createExpressRateLimitStore('api');
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 20, // 20 tentatives par IP sur 15 min
+  max: 25, // 25 échecs de connexion par IP sur 15 min
+  skipSuccessfulRequests: true, // Ne jamais bloquer un utilisateur légitime qui change de compte sur le même réseau
   standardHeaders: true,
   legacyHeaders: false,
   passOnStoreError: true,
   ...(authRateStore ? { store: authRateStore } : {}),
-  message: { message: 'Trop de tentatives. Veuillez réessayer dans 15 minutes.' },
+  message: { message: 'Trop de tentatives échouées. Veuillez réessayer dans 15 minutes.' },
 });
 
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
-  max: 300, // 300 requêtes par IP par minute
+  max: 1000, // 1000 requêtes par IP par minute (confortable pour Wi-Fi/NAT partagé, tout en bloquant le scraping)
   standardHeaders: true,
   legacyHeaders: false,
   passOnStoreError: true,

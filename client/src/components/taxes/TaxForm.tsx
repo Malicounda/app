@@ -1,38 +1,38 @@
-  import { Button } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import {
-    Dialog,
-    DialogContent,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
 } from "@/components/ui/dialog";
 import {
-    Form,
-    FormControl,
-    FormField,
-    FormItem,
-    FormLabel,
-    FormMessage,
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { Hunter, Permit } from "@shared/schema";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
+import { Loader2, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
-// Define animal types and prices
 interface AnimalType {
   id: string;
   name: string;
@@ -41,21 +41,18 @@ interface AnimalType {
   speciesId?: number;
 }
 
-// Liste désormais alimentée uniquement par l'API /api/settings/hunting-taxes
-
 const taxFormSchema = z.object({
   taxNumber: z.string().min(3, { message: "Numéro de taxe invalide" }),
   hunterId: z.coerce.number().min(1, { message: "Veuillez sélectionner un chasseur" }),
   permitId: z.coerce.number().min(1, { message: "Veuillez sélectionner un permis" }),
   animalTypeId: z.string().min(1, { message: "Veuillez sélectionner un type d'animal" }),
   quantity: z.coerce.number().min(1, { message: "La quantité doit être d'au moins 1" }),
-  // Format canonique avec espace: 1234567/24 AB
   receiptNumber: z
     .string()
     .trim()
     .regex(/^[0-9]{7}\/[0-9]{2} [A-Z]{2}$/u, { message: "Format attendu: 1234567/24 AB" })
-    .refine(v => !/PLACEDOR/i.test(v), { message: "numéro invalide" }),
-  issueDate: z.string().refine(val => !isNaN(Date.parse(val)), { message: "Date d'émission invalide" }),
+    .refine((v) => !/PLACEDOR/i.test(v), { message: "numéro invalide" }),
+  issueDate: z.string().refine((val) => !isNaN(Date.parse(val)), { message: "Date d'émission invalide" }),
   amount: z.coerce.number().min(1, { message: "Le montant doit être positif" }),
 });
 
@@ -67,29 +64,54 @@ interface TaxFormProps {
   onClose: () => void;
 }
 
+function generateTaxNumber(): string {
+  const year = new Date().getFullYear();
+  const random = Math.floor(Math.random() * 10000).toString().padStart(4, "0");
+  const randomLetter = String.fromCharCode(65 + Math.floor(Math.random() * 26));
+  return `T-SN-${year}-${random}${randomLetter}`;
+}
+
+function normalizeText(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}+/gu, "")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function isWaterfowlPermit(p: any | null): boolean {
+  if (!p) return false;
+  const t = normalizeText(String((p as any).type || ""));
+  const c = normalizeText(String((p as any).categoryId || ""));
+  return t === "gibierdeau" || c.includes("gibierdeau");
+}
+
+function isPetiteChassePermit(p: any | null): boolean {
+  if (!p) return false;
+  const t = normalizeText(String((p as any).type || ""));
+  const c = normalizeText(String((p as any).categoryId || ""));
+  return t === "petitechasse" || c.includes("petitechasse");
+}
+
+function filterEligiblePermits(allPermits: any[]): Permit[] {
+  return (Array.isArray(allPermits) ? allPermits : []).filter((permit: any) => {
+    const isExpired = permit?.expiryDate ? new Date(permit.expiryDate) < new Date() : false;
+    const renewalsLen = Array.isArray(permit?.metadata?.renewals) ? permit.metadata.renewals.length : 0;
+    if (isExpired && renewalsLen >= 2) return false;
+    if (String(permit.status) === "suspended") return false;
+    const t = String(permit.type || "").toLowerCase();
+    const c = String(permit.categoryId || "").toLowerCase();
+    if (t === "gibier-eau" || c.includes("gibier-eau")) return false;
+    return ["active", "expired"].includes(String(permit.status));
+  }) as Permit[];
+}
+
 export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
   const { toast } = useToast();
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [hunters, setHunters] = useState<Hunter[]>([]);
-  const [permits, setPermits] = useState<Permit[]>([]);
-  const [selectedPermit, setSelectedPermit] = useState<Permit | null>(null);
-  const [animalTypes, setAnimalTypes] = useState<AnimalType[]>([]);
-  const [loading, setLoading] = useState(true);
-  const isEditing = !!taxId;
+  const [hunterSearch, setHunterSearch] = useState("");
   const [loadedTaxAnimalName, setLoadedTaxAnimalName] = useState<string | null>(null);
-
-  // Lire le flag override national et la liste nationale si activée
-  const { data: nationalOverride } = useQuery<{ enabled: boolean}>({
-    queryKey: ["/api/settings/national-override"],
-    queryFn: async () => apiRequest<{ enabled: boolean}>({ url: "/api/settings/national-override", method: "GET" }),
-    refetchOnWindowFocus: false,
-  });
-  const { data: nationalHunters = [], isLoading: nationalHuntersLoading } = useQuery<Hunter[]>({
-    queryKey: ["/api/hunters/all", nationalOverride?.enabled],
-    enabled: !!nationalOverride?.enabled,
-    queryFn: async () => apiRequest<Hunter[]>({ url: "/api/hunters/all", method: "GET" }),
-    refetchOnWindowFocus: false,
-  });
+  const isEditing = !!taxId;
 
   const form = useForm<TaxFormData>({
     resolver: zodResolver(taxFormSchema),
@@ -106,18 +128,157 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
     },
   });
 
-  // Watch for changes to quantity and animal type
   const quantity = form.watch("quantity");
   const animalTypeId = form.watch("animalTypeId");
   const hunterId = form.watch("hunterId");
   const watchedPermitId = form.watch("permitId");
 
-  // Charger la campagne en cours (période d'ouverture/fermeture)
-  const { data: campaign } = useQuery<{ startDate: string; endDate: string; isActive?: boolean; id?: number; year?: string; periods?: any[] }>({
-    queryKey: ["/api/settings/campaign"],
-    queryFn: async () => apiRequest<any>({ url: "/api/settings/campaign", method: "GET" }),
+  // 1. Flag override national (mis en cache 5 min — zéro re-fetch inutile)
+  const { data: nationalOverride } = useQuery<{ enabled: boolean }>({
+    queryKey: ["/api/settings/national-override"],
+    queryFn: () => apiRequest<{ enabled: boolean }>({ url: "/api/settings/national-override", method: "GET" }),
+    enabled: open,
+    staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
   });
+
+  const useNationalList = Boolean(nationalOverride?.enabled);
+
+  // 2. Liste des chasseurs (1 seule requête mise en cache — plus de boucle infinie)
+  const {
+    data: rawHunters,
+    isLoading: isLoadingHunters,
+    error: huntersError,
+  } = useQuery<Hunter[]>({
+    queryKey: [useNationalList ? "/api/hunters/all" : "/api/hunters"],
+    queryFn: () =>
+      apiRequest<Hunter[]>({
+        url: useNationalList ? "/api/hunters/all" : "/api/hunters",
+        method: "GET",
+      }),
+    enabled: open,
+    staleTime: 2 * 60_000,
+    gcTime: 15 * 60_000,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
+  });
+
+  // 3. Liste des permis de la portée en 1 SEULE requête (élimine le N+1 qui provoquait les 429 et le blocage !)
+  const { data: allScopedPermits, isLoading: isLoadingAllPermits } = useQuery<Permit[]>({
+    queryKey: ["/api/permits"],
+    queryFn: () => apiRequest<Permit[]>({ url: "/api/permits", method: "GET" }),
+    enabled: open,
+    staleTime: 2 * 60_000,
+    gcTime: 15 * 60_000,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
+  });
+
+  // 4. Tarifs des taxes d'abattage (1 seule requête mise en cache)
+  const { data: rawHuntingTaxes } = useQuery<any>({
+    queryKey: ["/api/settings/hunting-taxes"],
+    queryFn: () => apiRequest<any>({ url: "/api/settings/hunting-taxes", method: "GET" }),
+    enabled: open,
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+
+  // 5. Campagne en cours (1 seule requête mise en cache)
+  const { data: campaign } = useQuery<{ startDate: string; endDate: string; isActive?: boolean }>({
+    queryKey: ["/api/settings/campaign"],
+    queryFn: () => apiRequest<any>({ url: "/api/settings/campaign", method: "GET" }),
+    enabled: open,
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+
+  // 6. Détails de la taxe en mode édition
+  const { data: editTaxData, isLoading: isLoadingEditTax } = useQuery<any>({
+    queryKey: [`/api/taxes/${taxId}`],
+    queryFn: () => apiRequest<any>({ url: `/api/taxes/${taxId}`, method: "GET" }),
+    enabled: open && isEditing && Boolean(taxId),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  });
+
+  const animalTypes: AnimalType[] = useMemo(() => {
+    const rows =
+      rawHuntingTaxes && typeof rawHuntingTaxes === "object" && "data" in rawHuntingTaxes
+        ? (rawHuntingTaxes as any).data
+        : rawHuntingTaxes;
+    if (!Array.isArray(rows)) return [];
+    return rows.map((row: any) => ({
+      id: String(row.espece_id),
+      name: String(row.espece_nom || ""),
+      price: Number(row.prix_xof || 0),
+      speciesId: Number(row.espece_id),
+    }));
+  }, [rawHuntingTaxes]);
+
+  // Indexation instantanée des permis par hunterId en mémoire (< 1 ms)
+  const permitsByHunterId = useMemo(() => {
+    const map = new Map<number, Permit[]>();
+    if (!Array.isArray(allScopedPermits)) return map;
+    for (const p of allScopedPermits) {
+      const hid = Number((p as any)?.hunterId);
+      if (!Number.isFinite(hid) || hid <= 0) continue;
+      const arr = map.get(hid);
+      if (arr) arr.push(p);
+      else map.set(hid, [p]);
+    }
+    return map;
+  }, [allScopedPermits]);
+
+  // Chasseurs disposant d'au moins un permis (sans aucun appel N+1 !)
+  const hunters = useMemo(() => {
+    const list = Array.isArray(rawHunters) ? rawHunters : [];
+    if (list.length === 0) return [];
+    // Si nationalOverride est activé, on ne filtre pas les chasseurs d'autres régions hors portée de /api/permits
+    if (useNationalList) return list;
+    // Si /api/permits a retourné des données, on garde uniquement les chasseurs avec au moins un permis (ou le chasseur en cours d'édition)
+    if (permitsByHunterId.size > 0) {
+      return list.filter((h) => permitsByHunterId.has(Number(h.id)) || (isEditing && Number(h.id) === Number(hunterId)));
+    }
+    return list;
+  }, [rawHunters, permitsByHunterId, useNationalList, isEditing, hunterId]);
+
+  const filteredHunters = useMemo(() => {
+    const q = hunterSearch.trim().toLowerCase();
+    if (!q) return hunters;
+    return hunters.filter((h) => {
+      const full = `${h.firstName || ""} ${h.lastName || ""}`.toLowerCase();
+      const idNum = String(h.idNumber || "").toLowerCase();
+      const phone = String((h as any).phone || "").toLowerCase();
+      return full.includes(q) || idNum.includes(q) || phone.includes(q);
+    });
+  }, [hunters, hunterSearch]);
+
+  // Repli ciblé (1 seule requête) uniquement si le chasseur sélectionné n'a pas ses permis dans allScopedPermits (ex: override national)
+  const cachedHunterPermits = useMemo(
+    () => (hunterId > 0 ? permitsByHunterId.get(Number(hunterId)) : undefined),
+    [hunterId, permitsByHunterId]
+  );
+
+  const { data: fetchedHunterPermits, isFetching: isFetchingSingleHunterPermits } = useQuery<Permit[]>({
+    queryKey: [`/api/permits/hunter/${hunterId}`],
+    queryFn: () => apiRequest<Permit[]>({ url: `/api/permits/hunter/${hunterId}`, method: "GET" }),
+    enabled: open && hunterId > 0 && (!cachedHunterPermits || cachedHunterPermits.length === 0),
+    staleTime: 2 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+
+  const permits = useMemo(() => {
+    if (hunterId <= 0) return [];
+    const source = cachedHunterPermits && cachedHunterPermits.length > 0 ? cachedHunterPermits : fetchedHunterPermits || [];
+    return filterEligiblePermits(source);
+  }, [hunterId, cachedHunterPermits, fetchedHunterPermits]);
+
+  // Permis sélectionné (directement depuis la liste en mémoire ; /api/permits inclut déjà metadata)
+  const selectedPermit = useMemo(() => {
+    if (!watchedPermitId) return null;
+    return permits.find((p) => Number(p.id) === Number(watchedPermitId)) || null;
+  }, [watchedPermitId, permits]);
+
   const campaignStart = useMemo(() => {
     const s = (campaign as any)?.startDate;
     return s ? new Date(s) : null;
@@ -127,284 +288,93 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
     return e ? new Date(e) : null;
   }, [campaign]);
 
-  // Déterminer si le permis sélectionné bloque l'association d'une taxe
   const isPermitBlocked = useMemo(() => {
     if (!selectedPermit) return false;
     const renewalsLen = Array.isArray((selectedPermit as any)?.metadata?.renewals)
       ? (selectedPermit as any).metadata.renewals.length
       : 0;
-    const isExpired = new Date(selectedPermit.expiryDate) < new Date();
+    const isExpired = selectedPermit.expiryDate ? new Date(selectedPermit.expiryDate) < new Date() : false;
     return renewalsLen >= 2 && isExpired;
   }, [selectedPermit]);
 
-  // Règles métier UI
-  const normalize = (s: string) => s
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{Diacritic}+/gu, '')
-    .replace(/[^a-z0-9]/g, '');
-  const isWaterfowlPermit = (p: any | null) => {
-    if (!p) return false;
-    const t = normalize(String((p as any).type || ''));
-    const c = normalize(String((p as any).categoryId || ''));
-    return t === 'gibierdeau' || c.includes('gibierdeau');
-  };
-  const isPetiteChassePermit = (p: any | null) => {
-    if (!p) return false;
-    const t = normalize(String((p as any).type || ''));
-    const c = normalize(String((p as any).categoryId || ''));
-    return t === 'petitechasse' || c.includes('petitechasse');
-  };
   const filteredAnimalTypes = useMemo(() => {
-    // PRIORITÉ ABSOLUE: Gibier d'Eau = aucun animal autorisé
-    if (isWaterfowlPermit(selectedPermit)) {
-      return [] as AnimalType[];
-    }
-    // Seulement après avoir exclu Gibier d'Eau, vérifier Petite Chasse
+    if (isWaterfowlPermit(selectedPermit)) return [] as AnimalType[];
     if (isPetiteChassePermit(selectedPermit)) {
-      return animalTypes.filter(a => a.name.toLowerCase().includes('phacoch'));
+      return animalTypes.filter((a) => a.name.toLowerCase().includes("phacoch"));
     }
     return animalTypes;
   }, [animalTypes, selectedPermit]);
 
+  // Réinitialiser le permis si le chasseur change et que le permis n'appartient pas au nouveau chasseur
+  useEffect(() => {
+    if (hunterId <= 0) {
+      if (form.getValues("permitId") !== 0) form.setValue("permitId", 0);
+      return;
+    }
+    if (isFetchingSingleHunterPermits) return;
+    const currentPermitId = form.getValues("permitId");
+    if (currentPermitId && permits.length > 0 && !permits.some((p) => Number(p.id) === Number(currentPermitId))) {
+      form.setValue("permitId", 0);
+    } else if (!currentPermitId && permits.length === 1 && !isEditing) {
+      // Auto-sélection intelligente si le chasseur n'a qu'un seul permis éligible
+      form.setValue("permitId", Number(permits[0].id), { shouldValidate: true });
+    }
+  }, [hunterId, permits, isFetchingSingleHunterPermits, form, isEditing]);
+
   // Si un permis Gibier d'Eau est sélectionné, vider immédiatement le type d'animal
   useEffect(() => {
-    if (isWaterfowlPermit(selectedPermit)) {
-      const current = form.getValues('animalTypeId');
-      if (current) {
-        form.setValue('animalTypeId', '');
-      }
+    if (isWaterfowlPermit(selectedPermit) && form.getValues("animalTypeId")) {
+      form.setValue("animalTypeId", "", { shouldValidate: true });
     }
-  }, [selectedPermit]);
+  }, [selectedPermit, form]);
 
+  // Recalculer automatiquement le montant quand la quantité ou l'animal change
   useEffect(() => {
-    // Update amount when quantity or animal type changes
-    if (animalTypeId) {
-      const animalType = animalTypes.find(a => a.id === animalTypeId);
-      if (animalType) {
-        const amount = animalType.price * quantity;
-        form.setValue("amount", amount);
-      }
+    if (!animalTypeId) return;
+    const animalType = animalTypes.find((a) => a.id === animalTypeId);
+    if (animalType) {
+      form.setValue("amount", animalType.price * (Number(quantity) || 1), { shouldValidate: true });
     }
-  }, [quantity, animalTypeId, form]);
+  }, [quantity, animalTypeId, animalTypes, form]);
 
-  // Charger la liste dynamique depuis l'API des taxes d'abattage (source de vérité de l'onglet)
+  // Pré-remplissage en mode édition
   useEffect(() => {
-    const fetchHuntingTaxes = async () => {
-      try {
-        const resp = await apiRequest<any>({ url: "/api/settings/hunting-taxes", method: "GET" });
-        const rows = (resp && typeof resp === 'object' && 'data' in resp) ? (resp as any).data : resp;
-        if (Array.isArray(rows) && rows.length > 0) {
-          const mapped: AnimalType[] = rows.map((row: any) => ({
-            id: String(row.espece_id),
-            name: String(row.espece_nom || ''),
-            price: Number(row.prix_xof || 0),
-            code: undefined,
-            speciesId: Number(row.espece_id),
-          }));
-          setAnimalTypes(mapped);
-        } else {
-          // fallback si la route ne renvoie rien: liste vide
-          setAnimalTypes([]);
-          toast({ title: 'Info', description: 'Aucune espèce taxable disponible pour le moment.', variant: 'default' });
-        }
-      } catch (error) {
-        console.error("Error fetching hunting taxes:", error);
-        // fallback: liste vide, informer discrètement
-        setAnimalTypes([]);
-        toast({ title: 'Info', description: 'Impossible de charger les taxes d\'abattage. Réessayez plus tard.', variant: 'default' });
-      }
-    };
-    fetchHuntingTaxes();
-  }, []);
+    if (!isEditing || !editTaxData) return;
+    const t = editTaxData && (editTaxData as any).data ? (editTaxData as any).data : editTaxData;
+    if (!t || typeof t !== "object") return;
+    form.setValue("taxNumber", String(t.taxNumber || ""));
+    form.setValue("hunterId", Number(t.hunterId || 0));
+    form.setValue("permitId", Number(t.permitId || 0));
+    form.setValue("quantity", Number(t.quantity || 1));
+    form.setValue("receiptNumber", String(t.receiptNumber || ""));
+    const dt = t.issueDate ? new Date(t.issueDate) : new Date();
+    if (!isNaN(dt.getTime())) {
+      form.setValue("issueDate", format(dt, "yyyy-MM-dd"));
+    }
+    form.setValue("amount", Number(t.amount || 0));
+    if (t.animalType) setLoadedTaxAnimalName(String(t.animalType));
+  }, [isEditing, editTaxData, form]);
 
-  // Charger les détails d'une taxe en mode édition et pré-remplir
-  useEffect(() => {
-    const fetchTaxForEdit = async () => {
-      if (!isEditing || !taxId || !open) return;
-      try {
-        const resp = await apiRequest<any>({ url: `/api/taxes/${taxId}`, method: "GET" });
-        const t = (resp && (resp as any).data) ? (resp as any).data : resp;
-        if (t && typeof t === 'object') {
-          // Pré-remplir champs de base
-          form.setValue('taxNumber', String(t.taxNumber || ''));
-          form.setValue('hunterId', Number(t.hunterId || 0));
-          // Ne pas permettre de changer permitId en PUT, mais pré-remplir pour cohérence UI
-          form.setValue('permitId', Number(t.permitId || 0));
-          form.setValue('quantity', Number(t.quantity || 1));
-          form.setValue('receiptNumber', String(t.receiptNumber || ''));
-          const dt = t.issueDate ? new Date(t.issueDate) : new Date();
-          form.setValue('issueDate', format(dt, 'yyyy-MM-dd'));
-          form.setValue('amount', Number(t.amount || 0));
-          // Mémoriser le nom d'animal pour mapper vers animalTypeId quand la liste est chargée
-          if (t.animalType) setLoadedTaxAnimalName(String(t.animalType));
-        }
-      } catch (e) {
-        console.error('Erreur chargement taxe pour édition:', e);
-      }
-    };
-    fetchTaxForEdit();
-  }, [isEditing, taxId, open]);
-
-  // Quand la liste animalTypes est disponible, mapper le nom de l'animal chargé vers un ID
+  // Mapper le nom de l'animal chargé vers son ID en mode édition
   useEffect(() => {
     if (!loadedTaxAnimalName || animalTypes.length === 0) return;
     const target = loadedTaxAnimalName.trim().toLowerCase();
-    const match = animalTypes.find(a => a.name.trim().toLowerCase() === target);
+    const match = animalTypes.find((a) => a.name.trim().toLowerCase() === target);
     if (match) {
-      form.setValue('animalTypeId', match.id);
-      // recalcule montant basé sur quantité actuelle
-      const qty = form.getValues('quantity') || 1;
-      form.setValue('amount', (match.price || 0) * qty);
+      form.setValue("animalTypeId", match.id, { shouldValidate: true });
+      const qty = Number(form.getValues("quantity")) || 1;
+      form.setValue("amount", (match.price || 0) * qty, { shouldValidate: true });
     }
-  }, [loadedTaxAnimalName, animalTypes]);
+  }, [loadedTaxAnimalName, animalTypes, form]);
 
-  useEffect(() => {
-    // Charger la liste selon le flag
-    const fetchHunters = async () => {
-      setLoading(true);
-      try {
-        if (nationalOverride?.enabled) {
-          // nationalHunters est déjà alimenté par react-query
-          const base = Array.isArray(nationalHunters) ? nationalHunters : [];
-          const filtered = await filterHuntersWithPermits(base);
-          setHunters(filtered);
-        } else {
-          const data = await apiRequest<Hunter[]>({ url: "/api/hunters", method: "GET" });
-          const filtered = await filterHuntersWithPermits(Array.isArray(data) ? data : []);
-          setHunters(filtered);
-        }
-      } catch (err) {
-        console.error("Error fetching hunters:", err);
-        toast({
-          title: "Erreur",
-          description: "Impossible de charger la liste des chasseurs",
-          variant: "destructive",
-        });
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchHunters();
-  }, [toast, nationalOverride?.enabled, nationalHunters]);
-
-  // Utilitaire: garder uniquement les chasseurs ayant au moins un permis
-  async function filterHuntersWithPermits(list: Hunter[]): Promise<Hunter[]> {
-    if (!Array.isArray(list) || list.length === 0) return [];
-    const concurrency = 8;
-    const result: Hunter[] = [];
-    let index = 0;
-
-    async function worker() {
-      while (index < list.length) {
-        const i = index++;
-        const h = list[i];
-        try {
-          const permits = await apiRequest<any[]>({ url: `/api/permits/hunter/${h.id}`, method: 'GET' });
-          if (Array.isArray(permits) && permits.length > 0) {
-            result.push(h);
-          }
-        } catch (_) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', _);
-          // ignorer les erreurs individuelles
-         }
-      }
-    }
-
-    const workers = Array.from({ length: Math.min(concurrency, list.length) }, () => worker());
-    await Promise.all(workers);
-    return result;
-  }
-
-  useEffect(() => {
-    // When hunter changes, fetch their permits
-    const fetchPermits = async () => {
-      if (hunterId > 0) {
-        try {
-          const allPermits = await apiRequest<Permit[]>({ url: `/api/permits/hunter/${hunterId}` , method: "GET" });
-
-          // Ne conserver que les permis pertinents:
-          // - Actifs non expirés
-          // - Expirés mais n'ayant pas atteint 2 renouvellements (sinon ils sont bloqués)
-          const today = new Date();
-          const relevantPermits = (Array.isArray(allPermits) ? allPermits : []).filter((permit: any) => {
-            const isExpired = new Date(permit.expiryDate) < new Date();
-            const renewalsLen = Array.isArray(permit?.metadata?.renewals) ? permit.metadata.renewals.length : 0;
-            const blocked = isExpired && renewalsLen >= 2;
-            if (blocked) return false;
-            // Exclure suspendu
-            if (String(permit.status) === 'suspended') return false;
-            // Exclure les permis de gibier d'eau du formulaire de taxe
-            const t = String(permit.type || '').toLowerCase();
-            const c = String(permit.categoryId || '').toLowerCase();
-            if (t === 'gibier-eau' || c.includes('gibier-eau')) return false;
-            // Autoriser actif (même si proche d'expiration) et expiré (si non bloqué)
-            return ['active', 'expired'].includes(String(permit.status));
-          });
-
-          setPermits(relevantPermits as Permit[]);
-
-          // Reset permit selection if previous selection is no longer valid
-          const currentPermitId = form.getValues("permitId");
-          if (currentPermitId && !(relevantPermits as any[]).some((p: any) => p.id === currentPermitId)) {
-            form.setValue("permitId", 0);
-            setSelectedPermit(null);
-          }
-        } catch (err) {
-          console.error("Error fetching permits:", err);
-          toast({
-            title: "Erreur",
-            description: "Impossible de charger les permis du chasseur",
-            variant: "destructive",
-          });
-        }
-      } else {
-        setPermits([]);
-        form.setValue("permitId", 0);
-        setSelectedPermit(null);
-      }
-    };
-
-    fetchPermits();
-  }, [hunterId, form, toast]);
-
-  // Charger les détails du permis sélectionné (pour disposer de metadata.renewals)
-  useEffect(() => {
-    const loadSelectedPermit = async () => {
-      if (!watchedPermitId) {
-        setSelectedPermit(null);
-        return;
-      }
-      const p = permits.find(p => p.id === Number(watchedPermitId));
-      // Si le permis dans la liste contient déjà metadata, on l'utilise
-      if (p && (p as any)?.metadata) {
-        setSelectedPermit(p);
-        return;
-      }
-      // Sinon, on récupère le détail du permis pour obtenir metadata
-      try {
-        const detail = await apiRequest<Permit>({ url: `/api/permits/${watchedPermitId}`, method: "GET" });
-        setSelectedPermit(detail);
-      } catch (e) {
-        console.error('Erreur chargement détail permis:', e);
-        setSelectedPermit(p || null);
-      }
-    };
-    loadSelectedPermit();
-  }, [watchedPermitId, permits]);
-
-  // Function to generate a tax number
-  function generateTaxNumber() {
-    const year = new Date().getFullYear();
-    const random = Math.floor(Math.random() * 10000).toString().padStart(4, '0');
-    const randomLetter = String.fromCharCode(65 + Math.floor(Math.random() * 26)); // A-Z
-    return `T-SN-${year}-${random}${randomLetter}`;
-  }
+  const isInitialLoading =
+    (isLoadingHunters && !rawHunters) ||
+    (isLoadingAllPermits && !allScopedPermits) ||
+    (isEditing && isLoadingEditTax && !editTaxData);
 
   async function onSubmit(data: TaxFormData) {
     setIsSubmitting(true);
     try {
-      // Validation date d'abattage dans la campagne (hunting_campaigns)
       if (campaignStart && campaignEnd) {
         const d = new Date(data.issueDate);
         if (isNaN(d.getTime()) || d < campaignStart || d > campaignEnd) {
@@ -417,32 +387,34 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
           return;
         }
       }
-      // Règles frontend: empêcher cas inéligibles
+
       if (selectedPermit) {
         if (isWaterfowlPermit(selectedPermit)) {
-          toast({ title: 'Permis inéligible', description: "Les permis de Gibier d'Eau ne sont pas éligibles aux taxes d'abattage.", variant: 'destructive' });
+          toast({
+            title: "Permis inéligible",
+            description: "Les permis de Gibier d'Eau ne sont pas éligibles aux taxes d'abattage.",
+            variant: "destructive",
+          });
           setIsSubmitting(false);
           return;
         }
         if (isPetiteChassePermit(selectedPermit)) {
-          const chosen = animalTypes.find(a => a.id === data.animalTypeId)?.name?.toLowerCase() || '';
-          if (!chosen.includes('phacoch')) {
-            toast({ title: 'Règle métier', description: "Pour les permis de Petite Chasse, seules les taxes de Phacochère sont autorisées.", variant: 'destructive' });
+          const chosen = animalTypes.find((a) => a.id === data.animalTypeId)?.name?.toLowerCase() || "";
+          if (!chosen.includes("phacoch")) {
+            toast({
+              title: "Règle métier",
+              description: "Pour les permis de Petite Chasse, seules les taxes de Phacochère sont autorisées.",
+              variant: "destructive",
+            });
             setIsSubmitting(false);
             return;
           }
         }
-      }
-      // Garde-fou: si le permis a déjà 2 renouvellements ET est arrivé à expiration (fin 2e renouvellement), bloquer
-      if (selectedPermit) {
-        const renewalsLen = Array.isArray((selectedPermit as any)?.metadata?.renewals)
-          ? (selectedPermit as any).metadata.renewals.length
-          : 0;
-        const isExpired = new Date(selectedPermit.expiryDate) < new Date();
-        if (renewalsLen >= 2 && isExpired) {
+        if (isPermitBlocked) {
           toast({
             title: "Association interdite",
-            description: "Ce permis a atteint 2 renouvellements et est expiré. Aucune taxe d'abattage ne peut y être associée.",
+            description:
+              "Ce permis a atteint 2 renouvellements et est expiré. Aucune taxe d'abattage ne peut y être associée.",
             variant: "destructive",
           });
           setIsSubmitting(false);
@@ -450,43 +422,35 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
         }
       }
 
-      // Prepare data for API
-      const selectedAnimal = animalTypes.find(a => a.id === data.animalTypeId);
+      const selectedAnimal = animalTypes.find((a) => a.id === data.animalTypeId);
       const basePayload = {
         amount: data.amount,
-        issueDate: new Date(data.issueDate).toISOString().split('T')[0],
-        // Backend expects a descriptive string (e.g., "Phacochère"), not un ID
+        issueDate: new Date(data.issueDate).toISOString().split("T")[0],
         animalType: selectedAnimal?.name || data.animalTypeId,
         quantity: data.quantity,
         receiptNumber: data.receiptNumber,
       } as const;
 
       const taxData = isEditing
-        ? basePayload // PUT: ne pas envoyer permitId ni hunterId (le backend les refuse/modifie)
+        ? basePayload
         : {
             hunterId: data.hunterId,
             permitId: data.permitId,
             ...basePayload,
           };
 
-      const endpoint = isEditing ? `/api/taxes/${taxId}` : "/api/taxes";
-      const method = isEditing ? "PUT" : "POST";
-
-      // Utiliser apiRequest pour inclure automatiquement credentials + Authorization
-      const result = await apiRequest<any>({
-        url: endpoint,
-        method,
+      await apiRequest<any>({
+        url: isEditing ? `/api/taxes/${taxId}` : "/api/taxes",
+        method: isEditing ? "PUT" : "POST",
         data: taxData,
       });
 
-      // Invalidate queries
       queryClient.invalidateQueries({ queryKey: ["/api/taxes"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
 
       toast({
         title: isEditing ? "Taxe mise à jour" : "Taxe créée",
         description: `La taxe ${data.taxNumber} a été ${isEditing ? "mise à jour" : "créée"} avec succès.`,
-        variant: "default",
       });
 
       onClose();
@@ -494,7 +458,7 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
       console.error("Error saving tax:", error);
       toast({
         title: "Erreur",
-        description: `Une erreur est survenue lors de l'enregistrement de la taxe. ${error instanceof Error ? error.message : ''}`,
+        description: `Impossible d'enregistrer la taxe. ${error instanceof Error ? error.message : ""}`,
         variant: "destructive",
       });
     } finally {
@@ -503,66 +467,132 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
   }
 
   return (
-    <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-[90%] md:max-w-[560px] max-h-[85vh] overflow-y-auto">
+    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
+      <DialogContent className="w-[95vw] max-w-[560px] max-h-[90dvh] overflow-y-auto p-4 sm:p-6 rounded-2xl">
         <DialogHeader>
-          <DialogTitle className="text-xl font-bold flex items-center">
+          <DialogTitle className="text-lg sm:text-xl font-bold text-slate-900">
             {isEditing ? "Modifier une Taxe d'Abattage" : "Ajouter une Taxe d'Abattage"}
           </DialogTitle>
         </DialogHeader>
 
-        <div>
-        {loading ? (
-          <div className="py-4 text-center">Chargement des données...</div>
+        {isInitialLoading ? (
+          <div className="py-10 flex flex-col items-center justify-center gap-2 text-slate-500">
+            <Loader2 className="h-6 w-6 animate-spin text-emerald-700" />
+            <span className="text-sm">Chargement des données...</span>
+          </div>
+        ) : huntersError ? (
+          <div className="py-6 text-center space-y-3">
+            <p className="text-sm text-red-600">
+              Impossible de charger la liste des chasseurs. Veuillez réessayer.
+            </p>
+            <Button variant="outline" size="sm" onClick={onClose}>
+              Fermer
+            </Button>
+          </div>
         ) : (
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-              <FormField
-                control={form.control}
-                name="hunterId"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Sélection du chasseur</FormLabel>
-                    <Select
-                      onValueChange={(value) => field.onChange(parseInt(value))}
-                      value={field.value > 0 ? field.value.toString() : ""}
-                    >
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue placeholder="Ou sélectionner dans la liste complète" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        {hunters.map((hunter) => (
-                          <SelectItem key={hunter.id} value={hunter.id.toString()}>
-                            {hunter.firstName} {hunter.lastName} - {hunter.idNumber}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
+              {/* Recherche rapide + Sélection du chasseur */}
+              <div className="space-y-2">
+                {!isEditing && hunters.length > 6 && (
+                  <div className="relative">
+                    <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Input
+                      type="text"
+                      value={hunterSearch}
+                      onChange={(e) => setHunterSearch(e.target.value)}
+                      placeholder="Filtrer un chasseur (nom, N° pièce)..."
+                      className="h-9 pl-8 pr-8 text-xs sm:text-sm bg-slate-50"
+                    />
+                    {hunterSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setHunterSearch("")}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                        aria-label="Effacer le filtre"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 )}
-              />
 
-              <FormField
-                control={form.control}
-                name="taxNumber"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Numéro de Taxe</FormLabel>
-                    <FormControl>
-                      <Input
-                        {...field}
-                        readOnly
-                        aria-readonly
-                        className="bg-gray-100 text-gray-800 font-semibold cursor-not-allowed text-center font-bold text-lg md:text-xl"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+                <FormField
+                  control={form.control}
+                  name="hunterId"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        Chasseur{" "}
+                        <span className="text-xs font-normal text-slate-500">
+                          ({filteredHunters.length} disponible{filteredHunters.length > 1 ? "s" : ""})
+                        </span>
+                      </FormLabel>
+                      <Select
+                        onValueChange={(value) => field.onChange(parseInt(value, 10))}
+                        value={field.value > 0 ? field.value.toString() : ""}
+                        disabled={isEditing}
+                      >
+                        <FormControl>
+                          <SelectTrigger>
+                            <SelectValue placeholder="Sélectionner un chasseur" />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent className="max-h-60">
+                          {filteredHunters.length === 0 ? (
+                            <SelectItem value="__empty__" disabled>
+                              Aucun chasseur avec permis trouvé
+                            </SelectItem>
+                          ) : (
+                            filteredHunters.map((hunter) => (
+                              <SelectItem key={hunter.id} value={hunter.id.toString()}>
+                                {hunter.firstName} {hunter.lastName}
+                                {hunter.idNumber ? ` — ${hunter.idNumber}` : ""}
+                              </SelectItem>
+                            ))
+                          )}
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <FormField
+                  control={form.control}
+                  name="taxNumber"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Numéro de Taxe</FormLabel>
+                      <FormControl>
+                        <Input
+                          {...field}
+                          readOnly
+                          aria-readonly
+                          className="bg-slate-100 text-slate-800 cursor-not-allowed text-center font-bold text-sm sm:text-base"
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
+                  name="issueDate"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Date d&apos;émission</FormLabel>
+                      <FormControl>
+                        <Input type="date" {...field} className="text-sm" />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
 
               <FormField
                 control={form.control}
@@ -571,34 +601,47 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
                   <FormItem>
                     <FormLabel>Permis</FormLabel>
                     <Select
-                      onValueChange={(v) => field.onChange(parseInt(v))}
+                      onValueChange={(v) => field.onChange(parseInt(v, 10))}
                       value={field.value > 0 ? field.value.toString() : ""}
+                      disabled={isEditing || hunterId <= 0 || isFetchingSingleHunterPermits}
                     >
                       <FormControl>
                         <SelectTrigger>
-                          <SelectValue placeholder="Sélectionner un permis" />
+                          <SelectValue
+                            placeholder={
+                              hunterId <= 0
+                                ? "Choisissez d'abord un chasseur"
+                                : isFetchingSingleHunterPermits
+                                  ? "Chargement des permis..."
+                                  : permits.length === 0
+                                    ? "Aucun permis éligible"
+                                    : "Sélectionner un permis"
+                            }
+                          />
                         </SelectTrigger>
                       </FormControl>
-                      <SelectContent>
-                        {permits.length > 0 && (
-                          permits.map((permit) => {
-                            const isExpired = permit.expiryDate ? new Date(permit.expiryDate) < new Date() : false;
-                            const status = isExpired ? 'Expiré' : (permit.status === 'active' ? 'Actif' : permit.status === 'suspended' ? 'Suspendu' : String(permit.status));
-                            return (
-                              <SelectItem key={permit.id} value={permit.id.toString()}>
-                                {permit.permitNumber}
-                                {permit.categoryId ? ` · ${permit.categoryId}` : ''}
-                                {` · ${status} · expire: `}
-                                {permit.expiryDate ? format(new Date(permit.expiryDate), "dd/MM/yyyy") : '—'}
-                              </SelectItem>
-                            );
-                          })
-                        )}
+                      <SelectContent className="max-h-60">
+                        {permits.map((permit) => {
+                          const isExpired = permit.expiryDate ? new Date(permit.expiryDate) < new Date() : false;
+                          const status = isExpired
+                            ? "Expiré"
+                            : permit.status === "active"
+                              ? "Actif"
+                              : String(permit.status || "");
+                          return (
+                            <SelectItem key={permit.id} value={permit.id.toString()}>
+                              {permit.permitNumber}
+                              {permit.categoryId ? ` · ${permit.categoryId}` : ""}
+                              {` · ${status}`}
+                              {permit.expiryDate ? ` · exp. ${format(new Date(permit.expiryDate), "dd/MM/yyyy")}` : ""}
+                            </SelectItem>
+                          );
+                        })}
                       </SelectContent>
                     </Select>
                     {isPermitBlocked && (
-                      <div className="mt-2 rounded-md border border-red-300 bg-red-50 p-2 text-sm text-red-700">
-                        Ce permis a atteint 2 renouvellements et est expiré. Aucune taxe d'abattage ne peut y être associée.
+                      <div className="mt-2 rounded-lg border border-red-300 bg-red-50 p-2 text-xs text-red-700">
+                        Ce permis a atteint 2 renouvellements et est expiré. Aucune taxe d&apos;abattage ne peut y être associée.
                       </div>
                     )}
                     <FormMessage />
@@ -611,10 +654,10 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
                 name="animalTypeId"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Type d'Animal</FormLabel>
+                    <FormLabel>Type d&apos;Animal</FormLabel>
                     <Select
                       onValueChange={field.onChange}
-                      defaultValue={field.value}
+                      value={field.value || ""}
                       disabled={isWaterfowlPermit(selectedPermit)}
                     >
                       <FormControl>
@@ -622,25 +665,27 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
                           <SelectValue placeholder="Sélectionner un type d'animal" />
                         </SelectTrigger>
                       </FormControl>
-                      <SelectContent>
+                      <SelectContent className="max-h-60">
                         {filteredAnimalTypes.length === 0 ? (
                           <SelectItem value="__none__" disabled>
                             Aucun type disponible
                           </SelectItem>
-                        ) : filteredAnimalTypes.map((animal) => (
-                          <SelectItem key={animal.id} value={animal.id}>
-                            {animal.name} - {animal.price.toLocaleString()} FCFA
-                          </SelectItem>
-                        ))}
+                        ) : (
+                          filteredAnimalTypes.map((animal) => (
+                            <SelectItem key={animal.id} value={animal.id}>
+                              {animal.name} — {animal.price.toLocaleString("fr-FR")} FCFA
+                            </SelectItem>
+                          ))
+                        )}
                       </SelectContent>
                     </Select>
                     {isWaterfowlPermit(selectedPermit) && (
-                      <div className="mt-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1">
-                        Les permis de Gibier d'Eau ne sont pas éligibles aux taxes d'abattage. Veuillez sélectionner un autre permis.
+                      <div className="mt-1.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                        Les permis de Gibier d&apos;Eau ne sont pas éligibles aux taxes d&apos;abattage.
                       </div>
                     )}
                     {isPetiteChassePermit(selectedPermit) && (
-                      <div className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                      <div className="mt-1.5 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
                         Pour les permis de Petite Chasse, seules les taxes de Phacochère sont autorisées.
                       </div>
                     )}
@@ -649,92 +694,85 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
                 )}
               />
 
-              <FormField
-                control={form.control}
-                name="quantity"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Quantité</FormLabel>
-                    <FormControl>
-                      <Input type="number" min="1" {...field} className="text-center font-bold text-lg md:text-xl max-w-[140px] mx-auto" />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+              <div className="grid grid-cols-2 gap-3">
+                <FormField
+                  control={form.control}
+                  name="quantity"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Quantité</FormLabel>
+                      <FormControl>
+                        <Input
+                          type="number"
+                          min="1"
+                          {...field}
+                          className="text-center font-bold text-base sm:text-lg"
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
 
-              <FormField
-                control={form.control}
-                name="amount"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Montant Total (FCFA)</FormLabel>
-                    <FormControl>
-                      {(() => {
-                        const n = Number(field.value || 0);
-                        const formatted = Number.isFinite(n)
-                          ? new Intl.NumberFormat('fr-FR').format(n)
-                          : '';
-                        return (
-                          <Input
-                            type="text"
-                            readOnly
-                            aria-readonly
-                            value={formatted}
-                            className="bg-gray-100 text-gray-600 placeholder:text-gray-400 cursor-not-allowed text-center font-bold text-lg md:text-xl"
-                          />
-                        );
-                      })()}
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+                <FormField
+                  control={form.control}
+                  name="amount"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Montant (FCFA)</FormLabel>
+                      <FormControl>
+                        <Input
+                          type="text"
+                          readOnly
+                          aria-readonly
+                          value={
+                            Number.isFinite(Number(field.value || 0))
+                              ? new Intl.NumberFormat("fr-FR").format(Number(field.value || 0))
+                              : ""
+                          }
+                          className="bg-emerald-50 border-emerald-200 text-emerald-900 cursor-not-allowed text-center font-bold text-base sm:text-lg"
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
 
               <FormField
                 control={form.control}
                 name="receiptNumber"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Numéro quittance</FormLabel>
+                    <FormLabel>Numéro de quittance</FormLabel>
                     <FormControl>
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-gray-700 select-none">N°</span>
+                        <span className="text-sm font-semibold text-slate-600 select-none">N°</span>
                         <Input
                           placeholder="Exemple: 1234567/24 AB"
-                          className="bg-yellow-50 border-yellow-200 focus:border-yellow-300 tracking-wider font-bold text-lg md:text-xl placeholder:font-normal placeholder:text-sm md:placeholder:text-base text-center"
+                          className="bg-amber-50/70 border-amber-200 focus:border-amber-400 tracking-wider font-bold text-base sm:text-lg placeholder:font-normal placeholder:text-sm text-center"
                           {...field}
                           onPaste={(e) => e.preventDefault()}
                           onChange={(e) => {
                             let raw = e.target.value.toUpperCase();
-                            // Autoriser chiffres, lettres, '/', ' ', '.'
-                            raw = raw.replace(/[^0-9A-Z\/. ]/g, '');
-                            // Supprimer les points, normaliser espaces
-                            raw = raw.replace(/[.]/g, '');
-                            raw = raw.replace(/\s+/g, ' ');
-                            // Construire format canonique NNNNNNN/NN LL
-                            const only = raw.replace(/[^0-9A-Z]/g, '');
-                            let digits = only.replace(/[^0-9]/g, '');
-                            let letters = only.replace(/[^A-Z]/g, '');
-                            digits = digits.slice(0, 9);
-                            letters = letters.slice(0, 2);
-                            let formatted = '';
-                            const first7 = digits.slice(0, 7);
-                            formatted += first7;
-                            if (first7.length === 7) {
-                              formatted += '/';
+                            raw = raw.replace(/[^0-9A-Z/. ]/g, "");
+                            raw = raw.replace(/[.]/g, "").replace(/\s+/g, " ");
+                            const only = raw.replace(/[^0-9A-Z]/g, "");
+                            const digits = only.replace(/[^0-9]/g, "").slice(0, 9);
+                            const letters = only.replace(/[^A-Z]/g, "").slice(0, 2);
+                            let formatted = digits.slice(0, 7);
+                            if (digits.length >= 7) {
+                              formatted += "/";
                               const next2 = digits.slice(7, 9);
                               formatted += next2;
                               if (next2.length === 2) {
-                                formatted += ' ';
-                                formatted += letters;
+                                formatted += ` ${letters}`;
                               }
                             }
                             field.onChange(formatted);
                           }}
                           autoComplete="off"
                         />
-                        <span className="animate-pulse text-amber-600 select-none">|</span>
                       </div>
                     </FormControl>
                     <FormMessage />
@@ -742,23 +780,26 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
                 )}
               />
 
-              <DialogFooter className="mt-6">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={onClose}
-                  disabled={isSubmitting}
-                >
+              <DialogFooter className="pt-2 gap-2 sm:gap-0">
+                <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
                   Annuler
                 </Button>
-                <Button type="submit" disabled={isSubmitting || isPermitBlocked || isWaterfowlPermit(selectedPermit) || !form.formState.isValid}>
-                  {isSubmitting ? "Enregistrement..." : "Enregistrer"}
+                <Button
+                  type="submit"
+                  className="bg-emerald-700 hover:bg-emerald-800"
+                  disabled={
+                    isSubmitting ||
+                    isPermitBlocked ||
+                    isWaterfowlPermit(selectedPermit) ||
+                    !form.formState.isValid
+                  }
+                >
+                  {isSubmitting ? "Enregistrement..." : isEditing ? "Mettre à jour" : "Enregistrer"}
                 </Button>
               </DialogFooter>
             </form>
           </Form>
         )}
-        </div>
       </DialogContent>
     </Dialog>
   );

@@ -182,16 +182,17 @@ function isAgentLikeRole(role: unknown): boolean {
 
 function formatAgentDisplayName(u: {
   grade?: unknown;
+  lastName?: unknown;
   agentPrenom?: unknown;
   firstName?: unknown;
   username?: unknown;
 }): string {
   const grade = String(u.grade || '').trim();
-  const prenom = String(u.agentPrenom || u.firstName || '').trim();
-  if (grade && prenom) return `${grade} ${prenom}`;
-  if (prenom) return prenom;
+  const nom = String(u.lastName || '').trim() || String(u.agentPrenom || u.firstName || '').trim();
+  if (grade && nom) return `${grade} ${nom}`;
+  if (nom) return nom;
   if (grade) return grade;
-  return String(u.username || 'Agent').trim();
+  return 'Agent';
 }
 
 function resolveContactDisplay(
@@ -227,24 +228,12 @@ function resolveContactDisplay(
     };
   }
   if (viewerIsAmodiataire && isAgentLikeRole(u.role)) {
-    const r = String(u.role || '').toLowerCase();
-    let roleLabel = 'Agent';
-    if (isSousSecteurRow(u)) {
-      roleLabel = u.departement ? `Agent Sous-Secteur (${u.departement})` : 'Agent Sous-Secteur';
-    } else if (r === 'sub-agent') {
-      roleLabel = u.departement ? `Agent Secteur (${u.departement})` : 'Agent Secteur';
-    } else if (r === 'agent') {
-      roleLabel = u.region ? `Agent Régional (${u.region})` : 'Agent Régional';
-    } else if (r === 'admin') {
-      roleLabel = 'Administrateur de la Chasse';
-    } else {
-      roleLabel = roleToFrenchLabel(u.role, u.grade, u.roleMetier);
-    }
+    // Règle de confidentialité : un amodiataire ne voit que le Grade et le Nom de l'agent
     return {
       name: formatAgentDisplayName(u),
-      roleLabel,
-      region: u.region ? String(u.region) : null,
-      departement: u.departement ? String(u.departement) : null,
+      roleLabel: '',
+      region: null,
+      departement: null,
     };
   }
   return {
@@ -797,13 +786,13 @@ router.get('/bootstrap', async (req: Request, res: Response) => {
           officialContacts.push({
             id: cid,
             name: formatAgentDisplayName(chosen),
-            username: chosen.username,
+            username: '',
             role: chosen.role,
-            roleLabel: chosenRoleLabel,
+            roleLabel: '',
             category: chosenCategory,
-            region: chosen.region || null,
-            departement: chosen.departement || null,
-            phone: chosen.phone || null,
+            region: null,
+            departement: null,
+            phone: null,
           });
         }
       }
@@ -889,16 +878,17 @@ router.get('/bootstrap', async (req: Request, res: Response) => {
           const u = userById.get(conv.peerId);
           if (!u) return null;
           const display = resolveContactDisplay(u, viewerIsAmodiataire);
+          const hideAgentMeta = viewerIsAmodiataire && isAgentLikeRole(u.role);
           return {
             peerId: conv.peerId,
             name: display.name,
-            username: u.username,
+            username: hideAgentMeta || u.isSuperAdmin ? '' : u.username,
             role: u.role,
             roleLabel: display.roleLabel,
             region: display.region,
             departement: display.departement,
-            phone: u.isSuperAdmin ? null : u.phone || null,
-            photo: u.isSuperAdmin ? null : toAmodiataireFileUrl(u.amoPhoto),
+            phone: hideAgentMeta || u.isSuperAdmin ? null : u.phone || null,
+            photo: hideAgentMeta || u.isSuperAdmin ? null : toAmodiataireFileUrl(u.amoPhoto),
             lastMessage: conv.lastMessage,
             lastMessageAt: conv.lastMessageAt,
             unreadCount: conv.unreadCount,
@@ -997,16 +987,17 @@ router.get('/contacts/search', async (req: Request, res: Response) => {
 
     const contacts = rows.map((u) => {
       const display = resolveContactDisplay(u, viewerIsAmodiataire);
+      const hideAgentMeta = viewerIsAmodiataire && isAgentLikeRole(u.role);
       return {
         id: Number(u.id),
         name: display.name,
-        username: u.username,
+        username: hideAgentMeta || u.isSuperAdmin ? '' : u.username,
         role: u.role,
         roleLabel: display.roleLabel,
         region: display.region,
         departement: display.departement,
-        phone: u.isSuperAdmin ? null : u.phone || null,
-        photo: u.isSuperAdmin ? null : toAmodiataireFileUrl(u.amoPhoto),
+        phone: hideAgentMeta || u.isSuperAdmin ? null : u.phone || null,
+        photo: hideAgentMeta || u.isSuperAdmin ? null : toAmodiataireFileUrl(u.amoPhoto),
       };
     });
 
@@ -1290,18 +1281,19 @@ router.get('/direct/:peerUserId/messages', async (req: Request, res: Response) =
     );
 
     const peerDisplay = resolveContactDisplay(peer, viewerIsAmodiataire);
+    const hidePeerAgentMeta = viewerIsAmodiataire && isAgentLikeRole(peer.role);
 
     res.json({
       peer: {
         id: peerId,
         name: peerDisplay.name,
-        username: peer.username,
+        username: hidePeerAgentMeta || peer.isSuperAdmin ? '' : peer.username,
         role: peer.role,
         roleLabel: peerDisplay.roleLabel,
         region: peerDisplay.region,
         departement: peerDisplay.departement,
-        phone: peer.isSuperAdmin ? null : peer.phone || null,
-        photo: peer.isSuperAdmin ? null : toAmodiataireFileUrl(peer.amoPhoto),
+        phone: hidePeerAgentMeta || peer.isSuperAdmin ? null : peer.phone || null,
+        photo: hidePeerAgentMeta || peer.isSuperAdmin ? null : toAmodiataireFileUrl(peer.amoPhoto),
       },
       messages: msgRows.map((m) => {
         const rawPath = typeof m.attachmentPath === 'string' ? m.attachmentPath.trim() : '';
