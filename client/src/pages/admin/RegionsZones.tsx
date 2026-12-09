@@ -2259,8 +2259,8 @@ export default function RegionsZones() {
   }, [filteredZones]);
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-blue-50/30">
-      <div className="container mx-auto px-3 sm:px-6 py-6 sm:py-8 space-y-6 sm:space-y-8">
+    <div className="w-full">
+      <div className="container mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6">
         {/* Header avec titre et statistiques */}
         <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6">
           <div className="space-y-2">
@@ -2335,8 +2335,10 @@ export default function RegionsZones() {
                     <circle cx="4" cy="6" r="1.2" fill="currentColor" stroke="none" />
                   </svg>
                 </div>
-                <div>
-                  <p className="text-2xl font-bold text-slate-800">{stats.totalAreaHa.toFixed(0)}</p>
+                <div className="min-w-0">
+                  <p className="text-xl sm:text-2xl font-bold text-slate-800 tabular-nums truncate">
+                    {stats.totalAreaHa.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </p>
                   <p className="text-sm text-slate-600">ha</p>
                 </div>
               </div>
@@ -2349,8 +2351,8 @@ export default function RegionsZones() {
         {/* Barre de recherche et actions */}
         <div className="flex flex-col gap-3 lg:gap-4">
           {/* Ligne 1: affichage + filtre type + recherche + exports */}
-          <div className="flex items-center gap-3 w-full">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 w-full">
+            <div className="flex items-center gap-2 shrink-0">
               <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden bg-white/70 backdrop-blur">
                 <Button
                   type="button"
@@ -2374,7 +2376,7 @@ export default function RegionsZones() {
             </div>
 
             {/* Filtre par type */}
-            <div className="w-48">
+            <div className="w-[calc(50%-0.375rem)] sm:w-44">
               <Select value={typeFilter} onValueChange={setTypeFilter}>
                 <SelectTrigger className="rounded-lg h-10 bg-white/80 backdrop-blur-sm">
                   <SelectValue placeholder="Tous les types" />
@@ -2394,7 +2396,7 @@ export default function RegionsZones() {
             </div>
 
             {/* Filtre par statut */}
-            <div className="w-48">
+            <div className="w-[calc(50%-0.375rem)] sm:w-44">
               <Select value={statusFilter} onValueChange={setStatusFilter}>
                 <SelectTrigger className="rounded-lg h-10 bg-white/80 backdrop-blur-sm">
                   <SelectValue placeholder="Tous les statuts" />
@@ -2412,7 +2414,7 @@ export default function RegionsZones() {
             </div>
 
             {/* Filtre par région */}
-            <div className="w-48">
+            <div className="w-full sm:w-44">
               <Select value={regionFilter} onValueChange={setRegionFilter}>
                 <SelectTrigger className="rounded-lg h-10 bg-white/80 backdrop-blur-sm">
                   <SelectValue placeholder="Toutes les régions" />
@@ -2426,7 +2428,7 @@ export default function RegionsZones() {
               </Select>
             </div>
 
-            <div className="relative w-full max-w-[420px]">
+            <div className="relative flex-1 min-w-[200px] max-w-full sm:max-w-[420px]">
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-slate-400 h-4 w-4" />
               <Input
                 type="search"
@@ -2440,8 +2442,8 @@ export default function RegionsZones() {
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
             </div>
-            <Button onClick={() => setOpenAdd(true)} className="h-10 px-5 rounded-xl bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg shadow-blue-500/25 flex items-center gap-2">
-              <Plus className="h-4 w-4" />
+            <Button onClick={() => setOpenAdd(true)} className="h-10 px-4 sm:px-5 rounded-xl bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg shadow-blue-500/25 flex items-center justify-center gap-2 shrink-0 w-full sm:w-auto">
+              <Plus className="h-4 w-4 shrink-0" />
               Nouvelle Zone
             </Button>
             {showExportCsv && (
@@ -3072,7 +3074,7 @@ export default function RegionsZones() {
               }}
             >
               {/* Bouton Importer CSV (supprimé à la demande) */}
-              <DialogContent className="max-w-2xl rounded-2xl" aria-describedby="import-dialog-description">
+              <DialogContent className="w-[calc(100vw-1.5rem)] sm:w-full sm:max-w-2xl max-h-[88dvh] overflow-y-auto rounded-2xl" aria-describedby="import-dialog-description">
                 <DialogHeader>
                   <DialogTitle className="text-xl font-bold">Importer une Zone</DialogTitle>
                   <DialogDescription id="import-dialog-description" className="text-slate-600">
@@ -3973,7 +3975,7 @@ export default function RegionsZones() {
             }
           }}
         >
-          <DialogContent className="max-w-2xl rounded-2xl">
+          <DialogContent className="w-[calc(100vw-1.5rem)] sm:w-full sm:max-w-2xl max-h-[88dvh] overflow-y-auto rounded-2xl">
             <DialogHeader>
               <DialogTitle className="text-xl font-bold">Modifier les Coordonnées</DialogTitle>
               <DialogDescription className="text-slate-600">
@@ -4156,32 +4158,37 @@ export default function RegionsZones() {
             }
           }}
         >
-          <DialogContent className="max-w-2xl rounded-2xl">
-            <DialogHeader>
-              <DialogTitle className="text-xl font-bold">Gestion des Pièces Jointes</DialogTitle>
-              <DialogDescription className="text-slate-600">
+          <DialogContent className="w-[calc(100vw-1.5rem)] sm:w-full sm:max-w-xl max-h-[88dvh] p-0 gap-0 rounded-2xl flex flex-col overflow-hidden">
+            <DialogHeader className="px-4 sm:px-6 pt-5 pb-3 border-b border-slate-100 shrink-0 text-left">
+              <DialogTitle className="text-lg sm:text-xl font-bold text-slate-900 pr-6">
+                Gestion des Pièces Jointes
+              </DialogTitle>
+              <DialogDescription className="text-xs sm:text-sm text-slate-500">
                 Gérez les documents et pièces jointes de la zone
               </DialogDescription>
             </DialogHeader>
-            <div className="space-y-4 py-4">
+
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
               {/* Zone d'upload avec drag & drop */}
               <div
-                className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors ${
+                className={`border-2 border-dashed rounded-xl p-4 sm:p-5 text-center transition-colors ${
                   dragActive
                     ? 'border-blue-400 bg-blue-50'
-                    : 'border-slate-300 hover:border-slate-400'
+                    : 'border-slate-300 hover:border-slate-400 bg-slate-50/40'
                 }`}
                 onDragEnter={handleDrag}
                 onDragLeave={handleDrag}
                 onDragOver={handleDrag}
                 onDrop={handleDrop}
               >
-                <Upload className="h-8 w-8 text-slate-400 mx-auto mb-2" />
-                <p className="text-slate-600 mb-2">
+                <Upload className="h-7 w-7 text-slate-400 mx-auto mb-2" />
+                <p className="text-sm font-medium text-slate-700 mb-1">
                   {dragActive ? 'Déposez les fichiers ici' : 'Glissez-déposez vos fichiers ici'}
                 </p>
-                <p className="text-xs text-slate-500 mb-4">Formats supportés: PDF, images, documents (max 10MB)</p>
-                <div className="flex gap-2 justify-center">
+                <p className="text-xs text-slate-500 mb-3">
+                  Formats supportés : PDF, images, documents (max 10 MB)
+                </p>
+                <div className="flex justify-center">
                   <input
                     type="file"
                     multiple
@@ -4191,8 +4198,10 @@ export default function RegionsZones() {
                     id="file-upload"
                   />
                   <Button
+                    type="button"
                     variant="outline"
-                    className="rounded-lg"
+                    size="sm"
+                    className="rounded-lg w-full sm:w-auto"
                     onClick={() => document.getElementById('file-upload')?.click()}
                   >
                     Parcourir les fichiers
@@ -4202,97 +4211,109 @@ export default function RegionsZones() {
 
               {/* Nouveaux fichiers à uploader */}
               {newAttachments.length > 0 && (
-                <div className="space-y-2">
-                  <Label className="text-slate-700 font-medium">Nouveaux fichiers à ajouter</Label>
-                  <div className="space-y-2 max-h-32 overflow-y-auto">
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Label className="text-sm text-slate-700 font-semibold">
+                      Nouveaux fichiers à ajouter ({newAttachments.length})
+                    </Label>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={uploadAttachments}
+                      disabled={uploadingAttachments}
+                      className="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white w-full sm:w-auto"
+                    >
+                      {uploadingAttachments ? 'Upload en cours...' : `Uploader ${newAttachments.length} fichier(s)`}
+                    </Button>
+                  </div>
+                  <div className="space-y-2 max-h-40 overflow-y-auto pr-0.5">
                     {newAttachments.map((file, index) => (
-                      <div key={index} className="flex items-center justify-between p-3 bg-blue-50 rounded-lg border border-blue-200">
-                        <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 bg-blue-100 rounded flex items-center justify-center">
-                            <span className="text-blue-600 text-xs font-bold">
+                      <div key={index} className="flex items-center justify-between gap-2.5 p-2.5 bg-blue-50/80 rounded-xl border border-blue-200 min-w-0">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <div className="w-8 h-8 bg-blue-100 rounded-lg flex items-center justify-center shrink-0">
+                            <span className="text-blue-700 text-[11px] font-bold">
                               {file.type.startsWith('image/') ? 'IMG' : 'PDF'}
                             </span>
                           </div>
-                          <div>
-                            <p className="font-medium text-slate-700">{file.name}</p>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium text-slate-800 truncate" title={file.name}>{file.name}</p>
                             <p className="text-xs text-slate-500">{(file.size / 1024 / 1024).toFixed(2)} MB</p>
                           </div>
                         </div>
                         <Button
+                          type="button"
                           variant="outline"
                           size="sm"
                           onClick={() => removeNewAttachment(index)}
-                          className="h-8 w-8 p-0 rounded-md"
+                          className="h-8 w-8 p-0 rounded-lg shrink-0"
+                          aria-label="Retirer ce fichier"
                         >
-                          <Trash2 className="h-3 w-3" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </Button>
                       </div>
                     ))}
-                  </div>
-                  <div className="flex gap-2">
-                    <Button
-                      onClick={uploadAttachments}
-                      disabled={uploadingAttachments}
-                      className="rounded-lg bg-gradient-to-r from-green-600 to-green-700"
-                    >
-                      {uploadingAttachments ? 'Upload en cours...' : `Uploader ${newAttachments.length} fichier(s)`}
-                    </Button>
                   </div>
                 </div>
               )}
 
               {/* Pièces jointes existantes */}
               <div className="space-y-2">
-                <Label className="text-slate-700 font-medium">
+                <Label className="text-sm text-slate-700 font-semibold">
                   Pièces jointes existantes ({existingAttachments.length})
                 </Label>
-                <div className="space-y-2 max-h-48 overflow-y-auto">
+                <div className="space-y-2">
                   {existingAttachments.length === 0 ? (
-                    <div className="text-center py-8 text-slate-500">
-                      <Upload className="h-8 w-8 mx-auto mb-2 text-slate-300" />
-                      <p>Aucune pièce jointe pour cette zone</p>
+                    <div className="text-center py-6 px-3 rounded-xl border border-slate-100 bg-slate-50/60 text-slate-500">
+                      <Upload className="h-6 w-6 mx-auto mb-1.5 text-slate-300" />
+                      <p className="text-xs sm:text-sm">Aucune pièce jointe pour cette zone</p>
                     </div>
                   ) : (
                     existingAttachments.map((att, index) => (
-                      <div key={index} className="flex items-center justify-between p-3 bg-slate-50 rounded-lg border border-slate-200">
-                        <div className="flex items-center gap-3">
-                          <div className={`w-8 h-8 rounded flex items-center justify-center ${
+                      <div key={index} className="flex items-center justify-between gap-2.5 p-2.5 bg-slate-50 rounded-xl border border-slate-200 min-w-0">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
                             att.mime?.startsWith('image/') ? 'bg-green-100' :
                             att.mime === 'application/pdf' ? 'bg-red-100' :
                             'bg-blue-100'
                           }`}>
-                            <span className={`text-xs font-bold ${
-                              att.mime?.startsWith('image/') ? 'text-green-600' :
-                              att.mime === 'application/pdf' ? 'text-red-600' :
-                              'text-blue-600'
+                            <span className={`text-[11px] font-bold ${
+                              att.mime?.startsWith('image/') ? 'text-green-700' :
+                              att.mime === 'application/pdf' ? 'text-red-700' :
+                              'text-blue-700'
                             }`}>
                               {att.mime?.startsWith('image/') ? 'IMG' :
                                att.mime === 'application/pdf' ? 'PDF' : 'DOC'}
                             </span>
                           </div>
-                          <div>
-                            <p className="font-medium text-slate-700">{att.name || 'Document sans nom'}</p>
-                            <p className="text-xs text-slate-500">
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium text-slate-800 truncate" title={att.name || 'Document sans nom'}>
+                              {att.name || 'Document sans nom'}
+                            </p>
+                            <p className="text-xs text-slate-500 truncate">
                               {att.mime || 'Type inconnu'} • {new Date().toLocaleDateString('fr-FR')}
                             </p>
                           </div>
                         </div>
-                        <div className="flex gap-2">
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <Button
+                            type="button"
                             variant="outline"
                             size="sm"
                             onClick={() => openAttachmentPreview(att)}
-                            className="h-8 px-3"
+                            className="h-8 w-8 p-0 rounded-lg"
+                            aria-label="Aperçu"
                           >
-                            <Eye className="h-3 w-3" />
+                            <Eye className="h-3.5 w-3.5" />
                           </Button>
                           <Button
+                            type="button"
                             variant="destructive"
                             size="sm"
                             onClick={() => deleteExistingAttachment(att.url)}
-                            className="h-8 px-3"
+                            className="h-8 w-8 p-0 rounded-lg"
+                            aria-label="Supprimer"
                           >
-                            <Trash2 className="h-3 w-3" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </Button>
                         </div>
                       </div>
@@ -4301,15 +4322,17 @@ export default function RegionsZones() {
                 </div>
               </div>
             </div>
-            <DialogFooter className="pt-4">
+
+            <DialogFooter className="px-4 sm:px-6 py-3 border-t border-slate-100 bg-slate-50/70 shrink-0 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
               <Button
+                type="button"
                 variant="outline"
                 onClick={() => {
                   setOpenAttachmentsZoneId(null);
                   setNewAttachments([]);
                   setDragActive(false);
                 }}
-                className="rounded-lg"
+                className="rounded-lg w-full sm:w-auto"
               >
                 Fermer
               </Button>
@@ -4324,7 +4347,7 @@ export default function RegionsZones() {
             if (!open) setPreviewAttachment(null);
           }}
         >
-          <DialogContent className="max-w-4xl max-h-[80vh] rounded-2xl">
+          <DialogContent className="w-[calc(100vw-1.5rem)] sm:w-full sm:max-w-4xl max-h-[88dvh] overflow-y-auto rounded-2xl">
             <DialogHeader>
               <DialogTitle className="text-xl font-bold">
                 {previewAttachment?.name || 'Aperçu du document'}
