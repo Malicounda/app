@@ -254,8 +254,7 @@ export default function GestiondesAgents() {
   return (
     <ResponsivePage>
       <div className="space-y-6">
-        <div className="flex justify-between items-center mb-6">
-        <h1 className="text-2xl font-bold">Gestion des Agents</h1>
+        <div className="flex justify-end items-center mb-6">
         <div className="flex gap-2">
           <Button onClick={handleRefresh} variant="outline" size="sm">
             <RefreshCw className="h-4 w-4 mr-2" />

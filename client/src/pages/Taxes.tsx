@@ -151,23 +151,18 @@ export default function Taxes() {
       <div className="w-full max-w-full min-w-0 space-y-4 pb-6">
         {/* En-tête responsive (jamais tronqué horizontalement) */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
-          <div className="min-w-0">
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 truncate">
-              Taxes d&apos;Abattage
-            </h1>
-            <div className="flex flex-wrap items-center gap-2 mt-1">
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">
-                {scopeLabel}
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">
+              {scopeLabel}
+            </span>
+            <span className="text-xs text-slate-600 font-medium">
+              {filteredTaxes.length} taxe{filteredTaxes.length > 1 ? "s" : ""}
+            </span>
+            {filteredTaxes.length > 0 && (
+              <span className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                Total : {totalAmount.toLocaleString("fr-FR")} FCFA
               </span>
-              <span className="text-xs text-slate-600 font-medium">
-                {filteredTaxes.length} taxe{filteredTaxes.length > 1 ? "s" : ""}
-              </span>
-              {filteredTaxes.length > 0 && (
-                <span className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                  Total : {totalAmount.toLocaleString("fr-FR")} FCFA
-                </span>
-              )}
-            </div>
+            )}
           </div>
 
           {canManageTaxes && (

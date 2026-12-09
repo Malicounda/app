@@ -303,48 +303,41 @@ export default function GuidesPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <div className="flex items-center justify-between">
-        <h2 className="text-3xl font-bold mb-2">
-          Gestion des Guides de Chasse
-        </h2>
-
-        {!showAddForm && (
-          <Button onClick={() => setShowAddForm(true)}>
-            <Plus className="mr-2 h-4 w-4" /> Ajouter un guide
-          </Button>
-        )}
-      </div>
-
       {showAddForm ? (
         <div className="mb-6">
           <HuntingGuideForm onCancel={() => setShowAddForm(false)} />
         </div>
       ) : (
-        <Tabs defaultValue="all" value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-          <div className="flex justify-between">
-            <TabsList>
-              <TabsTrigger value="all">Tous</TabsTrigger>
-              <TabsTrigger value="active">Actifs</TabsTrigger>
-              <TabsTrigger value="inactive">Inactifs</TabsTrigger>
-            </TabsList>
+        <Card>
+          <Tabs defaultValue="all" value={activeTab} onValueChange={setActiveTab}>
+            <CardHeader className="pb-3 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <TabsList className="w-full sm:w-auto">
+                  <TabsTrigger value="all" className="flex-1 sm:flex-initial">Tous</TabsTrigger>
+                  <TabsTrigger value="active" className="flex-1 sm:flex-initial">Actifs</TabsTrigger>
+                  <TabsTrigger value="inactive" className="flex-1 sm:flex-initial">Inactifs</TabsTrigger>
+                </TabsList>
 
-            <div className="relative w-64">
-              <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Rechercher un guide..."
-                className="pl-8"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
-            </div>
-          </div>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+                  <div className="relative w-full sm:w-64">
+                    <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      placeholder="Rechercher un guide..."
+                      className="pl-8 w-full"
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                    />
+                  </div>
+                  <Button onClick={() => setShowAddForm(true)} className="shrink-0">
+                    <Plus className="mr-2 h-4 w-4" /> Ajouter un guide
+                  </Button>
+                </div>
+              </div>
+            </CardHeader>
 
-          <TabsContent value="all" className="space-y-4">
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-3xl font-bold mb-2">Liste des guides de chasse</CardTitle>
-              </CardHeader>
-              <CardContent>
+            <CardContent className="pt-0">
+              <TabsContent value="all" className="mt-0 space-y-4">
+                <CardTitle className="text-xl font-semibold">Liste des guides de chasse</CardTitle>
                 {isLoading ? (
                   <div className="flex justify-center py-8">
                     <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -356,16 +349,10 @@ export default function GuidesPage() {
                     <p className="text-muted-foreground">Aucun guide de chasse trouvé</p>
                   </div>
                 )}
-              </CardContent>
-            </Card>
-          </TabsContent>
+              </TabsContent>
 
-          <TabsContent value="active" className="space-y-4">
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-3xl font-bold mb-2">Guides de chasse actifs</CardTitle>
-              </CardHeader>
-              <CardContent>
+              <TabsContent value="active" className="mt-0 space-y-4">
+                <CardTitle className="text-xl font-semibold">Guides de chasse actifs</CardTitle>
                 {isLoading ? (
                   <div className="flex justify-center py-8">
                     <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -377,16 +364,10 @@ export default function GuidesPage() {
                     <p className="text-muted-foreground">Aucun guide de chasse actif trouvé</p>
                   </div>
                 )}
-              </CardContent>
-            </Card>
-          </TabsContent>
+              </TabsContent>
 
-          <TabsContent value="inactive" className="space-y-4">
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-3xl font-bold mb-2">Guides de chasse inactifs</CardTitle>
-              </CardHeader>
-              <CardContent>
+              <TabsContent value="inactive" className="mt-0 space-y-4">
+                <CardTitle className="text-xl font-semibold">Guides de chasse inactifs</CardTitle>
                 {isLoading ? (
                   <div className="flex justify-center py-8">
                     <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -398,10 +379,10 @@ export default function GuidesPage() {
                     <p className="text-muted-foreground">Aucun guide de chasse inactif trouvé</p>
                   </div>
                 )}
-              </CardContent>
-            </Card>
-          </TabsContent>
-        </Tabs>
+              </TabsContent>
+            </CardContent>
+          </Tabs>
+        </Card>
       )}
 
       {/* Dialogue d'édition d'un guide (réutilise le formulaire de création) */}

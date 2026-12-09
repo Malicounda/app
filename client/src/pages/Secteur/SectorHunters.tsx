@@ -198,15 +198,12 @@ export default function SectorHunters() {
 
   return (
     <div className="container mx-auto px-3 sm:px-6 py-4 sm:py-6 max-w-full overflow-x-hidden">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-2">
-        <div className="min-w-0">
-          <h1 className="text-2xl sm:text-3xl font-bold">Gestion des Chasseurs</h1>
-          <p className="text-sm sm:text-base text-muted-foreground">
-            {activeTab === "zone"
-              ? "Consultez les chasseurs enregistrés par votre secteur (portée selon vos autorisations)"
-              : "Consultez la liste nationale des chasseurs"}
-          </p>
-        </div>
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 gap-2">
+        <p className="text-sm sm:text-base text-muted-foreground min-w-0">
+          {activeTab === "zone"
+            ? "Consultez les chasseurs enregistrés par votre secteur (portée selon vos autorisations)"
+            : "Consultez la liste nationale des chasseurs"}
+        </p>
       </div>
 
       <Tabs defaultValue="zone" value={activeTab} onValueChange={setActiveTab} className="w-full">

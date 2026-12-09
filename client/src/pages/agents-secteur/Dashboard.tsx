@@ -230,8 +230,7 @@ const SectorAgentDashboard = () => {
     <div className="space-y-4 sm:space-y-6 p-3 sm:p-6">
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Tableau de bord secteur</h1>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm font-medium text-muted-foreground">
             {(() => {
               const rawRegion = (user?.region || '').trim();
               const regionKey = rawRegion
@@ -249,7 +248,7 @@ const SectorAgentDashboard = () => {
               const label = found?.label?.replace(/^Secteur\s+/i, '');
               const fallback = sectorValue ? sectorValue.replace(/-/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()) : '';
               return (
-                <>Bienvenue, Agent {user?.firstName} - Secteur {label || fallback || 'Non spécifié'}</>
+                <>Agent {user?.firstName} - Secteur {label || fallback || 'Non spécifié'}</>
               );
             })()}
           </p>

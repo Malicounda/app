@@ -25,7 +25,6 @@ import { getMessagingDomaineIdForHook } from "@/utils/messagingDomain";
 import { formatSenegalPhone, isValidSenegalPhone } from "@/utils/phone";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Award,
   BarChart3,
   Bell,
   Building2,
@@ -2264,8 +2263,7 @@ export default function AmodiatairesPage() {
         {!isAmodiataireUser && (
         <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
           <div>
-            <h1 className="text-xl sm:text-3xl font-bold text-slate-900 flex items-center gap-2.5">
-              <Award className="h-6 w-6 text-emerald-700 shrink-0" />
+            <h1 className="text-xl sm:text-3xl font-bold text-slate-900">
               Gestion des Amodiataires
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 mt-0.5">

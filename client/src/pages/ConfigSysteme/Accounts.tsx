@@ -884,10 +884,6 @@ export default function Accounts() {
 
   return (
     <div className="space-y-6">
-        <div className="flex justify-between items-center">
-        <h1 className="text-3xl font-bold">Gestion des comptes</h1>
-      </div>
-
       {/* Administrative options card */}
       <Card className="min-w-0 overflow-hidden">
         <CardHeader className="p-4 sm:p-6">

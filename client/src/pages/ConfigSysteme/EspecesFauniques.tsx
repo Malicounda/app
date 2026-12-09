@@ -615,10 +615,7 @@ const EspecesFauniques: React.FC = () => {
     <main className="page-frame-container bg-gray-50">
   <div className="page-frame-inner container mx-auto px-3 sm:px-6 py-2 space-y-6">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">Espèces Fauniques</h1>
-            <p className="text-xs sm:text-sm text-gray-600 mt-1 sm:mt-2">Gestion complète des espèces de chasse (petite chasse, grande chasse, gibier d'eau, etc.)</p>
-          </div>
+          <p className="text-xs sm:text-sm text-gray-600">Gestion complète des espèces de chasse (petite chasse, grande chasse, gibier d'eau, etc.)</p>
           <Button onClick={() => setNewSpeciesOpen(true)} className="bg-black hover:bg-gray-800 text-white w-full sm:w-auto">
             <Plus className="h-4 w-4 mr-2" /> Nouvelle Espèce
           </Button>

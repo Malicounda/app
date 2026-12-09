@@ -70,16 +70,13 @@ export default function RegionalDashboard() {
   return (
     <div className="px-3 sm:px-6 py-4 sm:py-8">
         <div className="mb-6 sm:mb-8">
-          <div className="bg-green-50 border-l-4 border-green-400 rounded-xl px-4 sm:px-6 py-3 sm:py-4 shadow-sm flex flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-              <h1 className="text-xl sm:text-3xl font-bold text-green-900">Espace Agent Régional</h1>
-              <span className="bg-green-100 text-green-800 text-xs font-semibold px-3 py-1 rounded-lg">Administration</span>
-            </div>
-            <div className="mt-1 text-sm sm:text-lg flex flex-wrap items-center gap-x-2 gap-y-1">
+          <div className="bg-green-50 border-l-4 border-green-400 rounded-xl px-4 sm:px-6 py-3 sm:py-4 shadow-sm flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm sm:text-lg flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="font-semibold text-green-900 uppercase">{user?.firstName} {user?.lastName}</span>
               <span className="text-green-700">|</span>
               <span className="text-green-700">Région: <span className="font-bold lowercase text-green-800">{user?.region || "Non définie"}</span></span>
             </div>
+            <span className="bg-green-100 text-green-800 text-xs font-semibold px-3 py-1 rounded-lg">Administration</span>
           </div>
         </div>
 

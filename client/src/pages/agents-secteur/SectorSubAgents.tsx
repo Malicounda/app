@@ -173,12 +173,6 @@ export default function SectorSubAgentsPage() {
     !!password.trim() &&
     !!selectedLocation;
 
-  const titleLabel = useMemo(() => {
-    if (!user) return "Agents";
-    const dept = (user as any)?.departement || (user as any)?.zone || "";
-    return dept ? `Agents (${dept})` : "Agents";
-  }, [user]);
-
   const clearAutoFilledFields = () => {
     setFirstName("");
     setLastName("");
@@ -327,12 +321,9 @@ export default function SectorSubAgentsPage() {
     <ResponsivePage>
       <div className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-2xl font-bold">{titleLabel}</h1>
-            <p className="text-sm text-muted-foreground">
-              Gestion des agents Brigade / Triage / Poste de contrôle rattachés à votre département.
-            </p>
-          </div>
+          <p className="text-sm text-muted-foreground min-w-0">
+            Gestion des agents Brigade / Triage / Poste de contrôle rattachés à votre département.
+          </p>
           <Button onClick={() => setOpen(true)} className="w-full sm:w-auto justify-center shrink-0">
             <Plus className="mr-2 h-4 w-4" />
             Ajouter

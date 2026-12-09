@@ -293,10 +293,7 @@ export default function SubAccounts() {
     <ResponsivePage>
       <div className="space-y-6">
         <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-2xl font-bold">Chef de division</CardTitle>
-          </CardHeader>
-          <CardContent>
+          <CardContent className="pt-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
               <div className="min-w-0">
                 <div className="text-lg font-semibold">Agents Secteur de votre région</div>

@@ -397,8 +397,7 @@ export default function AgentsSecteur() {
       <Card className="border-none shadow-sm">
         <CardContent className="p-0">
           {/* En-tête */}
-          <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 p-4 border-b border-gray-200">
-            <h1 className="text-xl font-semibold">Agents Secteur de votre Région</h1>
+          <div className="flex flex-col sm:flex-row sm:justify-end sm:items-center gap-3 p-4 border-b border-gray-200">
             <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
               <Button variant="outline" className="flex items-center justify-center w-full sm:w-auto" onClick={() => refetch()}>
                 <RefreshCw className="h-4 w-4 mr-2 shrink-0" />

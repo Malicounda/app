@@ -311,8 +311,18 @@ export default function Permits() {
   return (
     <>
       <div className="space-y-6">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center">
-          <h1 className="text-2xl font-bold text-neutral-800 mb-4 md:mb-0">Gestion des Permis</h1>
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
+          {/* Scope badge + results count */}
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800">
+              {user?.role === 'agent'
+                ? `Portée: Régionale${user?.region ? ` (${user.region})` : ''}`
+                : user?.role === 'sub-agent'
+                  ? `Portée: Département${(user as any)?.departement || user?.zone ? ` (${(user as any)?.departement || user?.zone})` : ''}`
+                  : 'Portée: Nationale'}
+            </span>
+            <span className="text-xs text-gray-600">• Résultats: {filteredPermits?.length ?? 0}</span>
+          </div>
           <Button
             onClick={() => setShowAddForm(true)}
             className="flex items-center gap-2"
@@ -320,18 +330,6 @@ export default function Permits() {
             <BookPlus className="h-4 w-4" />
             Ajouter un Permis
           </Button>
-        </div>
-
-        {/* Scope badge + results count (above filters) */}
-        <div className="flex items-center gap-3 mt-1 mb-2">
-          <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800">
-            {user?.role === 'agent'
-              ? `Portée: Régionale${user?.region ? ` (${user.region})` : ''}`
-              : user?.role === 'sub-agent'
-                ? `Portée: Département${(user as any)?.departement || user?.zone ? ` (${(user as any)?.departement || user?.zone})` : ''}`
-                : 'Portée: Nationale'}
-          </span>
-          <span className="text-xs text-gray-600">• Résultats: {filteredPermits?.length ?? 0}</span>
         </div>
 
         <Card className="border border-gray-200">

@@ -2800,10 +2800,7 @@ export default function Settings() {
   return (
     <div className="space-y-4 sm:space-y-6 py-3 sm:py-4 w-full min-w-0 max-w-7xl mx-auto">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div className="space-y-1">
-            <h1 className="text-2xl sm:text-3xl font-bold">Configuration du Système</h1>
-            <div className="text-sm opacity-75">Administration centrale - Paramètres globaux</div>
-          </div>
+          <div className="text-sm opacity-75">Administration centrale - Paramètres globaux</div>
           <Button onClick={saveSettings} disabled={loading} className="w-full sm:w-auto">
             {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
             {loading ? "Sauvegarde en cours..." : "Sauvegarder les Paramètres"}

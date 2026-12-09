@@ -726,10 +726,7 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
   return (
     <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
-          <div>
-            <h1 className="text-3xl font-bold">Historique du système</h1>
-            <p className="text-sm opacity-75">Journal d&apos;audit global : qui fait quoi, connexions, déconnexions et actions sur tous les modules</p>
-          </div>
+          <p className="text-sm opacity-75">Journal d&apos;audit global : qui fait quoi, connexions, déconnexions et actions sur tous les modules</p>
           {showExportCsv && (
             <Button
               type="button"

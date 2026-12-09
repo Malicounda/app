@@ -437,7 +437,17 @@ export default function Hunters() {
     <main className="page-frame-container bg-white">
   <div className="page-frame-inner container mx-auto px-4 py-2 space-y-6">
         <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2">
-          <h1 className="text-2xl sm:text-3xl font-bold">Gestion des Chasseurs</h1>
+          {/* Scope badge + results count */}
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800">
+              {activeTab === 'all'
+                ? 'Portée: Nationale'
+                : activeTab === 'region'
+                  ? `Portée: Régionale${user?.region ? ` (${user.region})` : ''}`
+                  : `Portée: Département${(user as any)?.departement || user?.zone ? ` (${(user as any)?.departement || user?.zone})` : ''}`}
+            </span>
+            <span className="text-xs text-gray-600">• Résultats: {filteredHunters?.length ?? 0}</span>
+          </div>
           <Button
             onClick={() => setShowAddForm(true)}
             className="flex items-center gap-2 w-full sm:w-auto"
@@ -445,18 +455,6 @@ export default function Hunters() {
             <UserPlus className="h-4 w-4" />
             Ajouter un Chasseur
           </Button>
-        </div>
-
-        {/* Scope badge + results count (above toolbar) */}
-        <div className="flex flex-wrap items-center gap-3 mt-1 mb-2">
-          <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800">
-            {activeTab === 'all'
-              ? 'Portée: Nationale'
-              : activeTab === 'region'
-                ? `Portée: Régionale${user?.region ? ` (${user.region})` : ''}`
-                : `Portée: Département${(user as any)?.departement || user?.zone ? ` (${(user as any)?.departement || user?.zone})` : ''}`}
-          </span>
-          <span className="text-xs text-gray-600">• Résultats: {filteredHunters?.length ?? 0}</span>
         </div>
 
         {/* Tabs moved below the search/tools toolbar */}

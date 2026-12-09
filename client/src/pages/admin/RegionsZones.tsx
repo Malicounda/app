@@ -717,10 +717,7 @@ export default function RegionsZones() {
   const isRegionalAgent = !!(user && user.role === 'agent' && user.type !== 'secteur');
   const isSectorAgent = !!(user && ((user.role === 'agent' && user.type === 'secteur') || user.role === 'sub-agent') && user.departement);
 
-  // Titre et sous-titre dynamiques selon le rôle
-  const headerTitle = isRegionalAgent
-    ? 'Zones Région'
-    : (isSectorAgent ? 'Zones' : 'Régions et Zones');
+  // Sous-titre dynamique selon le rôle
   const headerSubtitle = isRegionalAgent
     ? 'Gérez et visualisez les zones de votre Région'
     : (isSectorAgent ? 'Gérez et visualisez les zones de votre département' : 'Gérez et visualisez les zones du Sénégal avec précision');
@@ -2267,10 +2264,7 @@ export default function RegionsZones() {
         {/* Header avec titre et statistiques */}
         <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6">
           <div className="space-y-2">
-            <h1 className="text-2xl sm:text-4xl font-bold bg-gradient-to-r from-slate-800 to-blue-700 bg-clip-text text-transparent">
-              {headerTitle}
-            </h1>
-            <p className="text-sm sm:text-lg text-slate-600 max-w-2xl">
+            <p className="text-sm sm:text-base text-slate-600 max-w-2xl">
               {headerSubtitle}
             </p>
             {!isRegionalAgent && !isSectorAgent && (

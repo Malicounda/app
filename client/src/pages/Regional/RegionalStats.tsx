@@ -1225,13 +1225,10 @@ export default function RegionalStatsPage() {
     <ResponsivePage>
       <div className="space-y-6">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-          <div>
-            <h1 className="text-3xl font-bold">Statistiques Régionales</h1>
-            <p className="text-muted-foreground mt-1">
-              <MapPin className="inline-block mr-1 h-4 w-4" />
-              {agent?.region ? `Région de ${agent.region}` : "Chargement..."}
-            </p>
-          </div>
+          <p className="text-sm font-medium text-muted-foreground">
+            <MapPin className="inline-block mr-1 h-4 w-4" />
+            {agent?.region ? `Région de ${agent.region}` : "Chargement..."}
+          </p>
           {showExportCsv && (
             <Button
               variant="outline"

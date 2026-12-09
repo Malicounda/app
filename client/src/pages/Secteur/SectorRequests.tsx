@@ -179,15 +179,12 @@ export default function SectorRequests() {
 
   return (
     <div className="container mx-auto px-3 sm:px-6 py-4 sm:py-6 max-w-full overflow-x-hidden">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-2">
-        <div className="min-w-0">
-          <h1 className="text-2xl sm:text-3xl font-bold">Demandes de Permis</h1>
-          <p className="text-sm sm:text-base text-muted-foreground">
-            {activeTab === "sector" 
-              ? "Gérez les demandes de permis pour votre secteur" 
-              : "Consultez toutes les demandes de permis"}
-          </p>
-        </div>
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 gap-2">
+        <p className="text-sm sm:text-base text-muted-foreground min-w-0">
+          {activeTab === "sector" 
+            ? "Gérez les demandes de permis pour votre secteur" 
+            : "Consultez toutes les demandes de permis"}
+        </p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">

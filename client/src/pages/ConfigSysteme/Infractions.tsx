@@ -3569,21 +3569,16 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
     <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5">
       {/* En-tête épuré + action principale directe */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-              Infractions &amp; Procès-Verbaux
-            </h1>
-            {user && (user.type === 'secteur' || user.type === 'regional') && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-slate-100 text-slate-700 border border-slate-200 rounded-full text-xs font-medium">
-                <Shield className="w-3.5 h-3.5 text-emerald-700" />
-                {user.type === 'secteur'
-                  ? `Département : ${user.departement || 'Non défini'}`
-                  : `Région : ${user.region || 'Non définie'}`}
-              </span>
-            )}
-          </div>
-          <p className="mt-0.5 text-xs sm:text-sm text-slate-500">
+        <div className="min-w-0 space-y-1">
+          {user && (user.type === 'secteur' || user.type === 'regional') && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-slate-100 text-slate-700 border border-slate-200 rounded-full text-xs font-medium">
+              <Shield className="w-3.5 h-3.5 text-emerald-700" />
+              {user.type === 'secteur'
+                ? `Département : ${user.departement || 'Non défini'}`
+                : `Région : ${user.region || 'Non définie'}`}
+            </span>
+          )}
+          <p className="text-xs sm:text-sm text-slate-500">
             Suivi des infractions constatées, registre des contrevenants, génération des PV et référentiel des codes.
           </p>
         </div>

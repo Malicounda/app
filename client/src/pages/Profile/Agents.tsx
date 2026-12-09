@@ -389,10 +389,6 @@ export default function AgentsPage() {
 
   return (
     <div className="space-y-6 main-content-area">
-      <div className="flex justify-between items-center">
-        <h1 className="text-3xl font-bold mb-2">Chef de Division Faune</h1>
-      </div>
-
       <Card>
         <CardHeader>
           <div className="flex justify-between items-center mb-2">
