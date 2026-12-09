@@ -1393,6 +1393,7 @@ function AppContent() {
       import("@/pages/SuperAdmin/RolesMetierPage").catch(() => {});
       import("@/pages/SuperAdmin/ThemePage").catch(() => {});
       import("@/pages/SuperAdmin/ApkHistoryPage").catch(() => {});
+      import("@/pages/SuperAdmin/DatabaseExplorerPage").catch(() => {});
       import("@/pages/SuperAdmin/MessagesPage").catch(() => {});
       import("@/pages/ConfigSysteme/Accounts").catch(() => {});
       import("@/pages/ConfigSysteme/Settings").catch(() => {});
