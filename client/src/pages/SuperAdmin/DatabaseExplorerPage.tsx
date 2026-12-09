@@ -58,6 +58,7 @@ interface TreeTableItem {
   totalSizePretty: string;
   columnCount: number;
   protectedFromTruncate: boolean;
+  preservesSuperAdmins?: boolean;
 }
 
 interface TreeSchemaItem {
@@ -103,6 +104,7 @@ interface TableDetailResponse {
   schema: string;
   table: string;
   protectedFromTruncate: boolean;
+  preservesSuperAdmins?: boolean;
   totalRows: number;
   filteredRows: number;
   page: number;
@@ -738,7 +740,13 @@ export default function DatabaseExplorerPage() {
                       {detail?.protectedFromTruncate && (
                         <Badge variant="outline" className="text-xs border-amber-500/50 text-amber-400 gap-1">
                           <Lock className="h-3 w-3" />
-                          Protégée
+                          Verrouillée (PostgreSQL)
+                        </Badge>
+                      )}
+                      {detail?.preservesSuperAdmins && (
+                        <Badge variant="outline" className="text-xs border-emerald-500/50 text-emerald-400 gap-1">
+                          <Lock className="h-3 w-3" />
+                          Super Admins préservés
                         </Badge>
                       )}
                     </div>
@@ -1169,6 +1177,18 @@ export default function DatabaseExplorerPage() {
           </DialogHeader>
 
           <div className="space-y-4 py-2">
+            {detail?.preservesSuperAdmins && (
+              <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-300 space-y-1">
+                <p className="font-semibold flex items-center gap-1.5">
+                  <Lock className="h-3.5 w-3.5 shrink-0" />
+                  Protection PostgreSQL active pour Super Admin
+                </p>
+                <p>
+                  Les comptes présents dans <code className="font-mono font-semibold">super_admins</code> sont verrouillés au niveau de la base de données : ils ne seront <strong>pas supprimés</strong> et resteront intacts dans <code className="font-mono font-semibold">users</code>.
+                </p>
+              </div>
+            )}
+
             <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive space-y-1">
               <p className="font-semibold">Action irréversible</p>
               <p>
@@ -1177,13 +1197,15 @@ export default function DatabaseExplorerPage() {
             </div>
 
             <div className="space-y-2.5">
-              <label className="flex items-center gap-2.5 text-xs cursor-pointer">
-                <Checkbox
-                  checked={restartIdentity}
-                  onCheckedChange={(v) => setRestartIdentity(Boolean(v))}
-                />
-                <span>Réinitialiser les compteurs auto-incrémentés (RESTART IDENTITY)</span>
-              </label>
+              {!detail?.preservesSuperAdmins && (
+                <label className="flex items-center gap-2.5 text-xs cursor-pointer">
+                  <Checkbox
+                    checked={restartIdentity}
+                    onCheckedChange={(v) => setRestartIdentity(Boolean(v))}
+                  />
+                  <span>Réinitialiser les compteurs auto-incrémentés (RESTART IDENTITY)</span>
+                </label>
+              )}
               <label className="flex items-start gap-2.5 text-xs cursor-pointer">
                 <Checkbox
                   checked={cascadeTruncate}
@@ -1191,7 +1213,9 @@ export default function DatabaseExplorerPage() {
                   className="mt-0.5"
                 />
                 <span>
-                  Activer <strong>CASCADE</strong> (vide également les tables liées par clé étrangère si nécessaire)
+                  {detail?.preservesSuperAdmins
+                    ? "Activer CASCADE (détache / nettoie aussi les enregistrements liés aux utilisateurs non-SuperAdmin)"
+                    : "Activer CASCADE (vide également les tables liées par clé étrangère si nécessaire)"}
                 </span>
               </label>
             </div>

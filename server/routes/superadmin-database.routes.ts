@@ -10,9 +10,11 @@ const router = Router();
 router.use(isAuthenticated);
 router.use(requireSuperAdmin);
 
+// Tables strictement verrouillées contre tout vidage (Super Admin + catalogues techniques PostGIS/Drizzle)
+// Toutes les autres tables (y compris `users`, avec préservation automatique des comptes `super_admins`)
+// peuvent être vidées par le Super Admin avec confirmation stricte du nom exact de la table.
 const PROTECTED_TRUNCATE_TABLES = new Set([
-  'users',
-  'roles_metier',
+  'super_admins',
   'spatial_ref_sys',
   'geometry_columns',
   'geography_columns',
@@ -243,6 +245,7 @@ router.get('/tree', async (_req: Request, res: Response) => {
         totalSizePretty: String(r.total_size_pretty || '0 bytes'),
         columnCount: Number(r.column_count || 0),
         protectedFromTruncate: PROTECTED_TRUNCATE_TABLES.has(tableName),
+        preservesSuperAdmins: schemaName === 'public' && tableName === 'users',
       });
     }
 
@@ -379,6 +382,7 @@ router.get('/tables/:schema/:table', async (req: Request, res: Response) => {
       schema,
       table,
       protectedFromTruncate: PROTECTED_TRUNCATE_TABLES.has(table),
+      preservesSuperAdmins: schema === 'public' && table === 'users',
       totalRows,
       filteredRows,
       page,
@@ -558,7 +562,10 @@ router.get('/export-all', async (req: Request, res: Response) => {
   }
 });
 
-// 5. Vider le contenu d'une table (TRUNCATE avec confirmation stricte du nom exact de la table)
+// 5. Vider le contenu d'une table (confirmation stricte par saisie exacte du nom de la table)
+// - `super_admins` est verrouillée au niveau applicatif ET PostgreSQL (trigger BEFORE TRUNCATE / DELETE).
+// - `users` peut être vidée par le Super Admin, mais tous les comptes présents dans `super_admins`
+//   sont automatiquement préservés (double garantie applicative + trigger PostgreSQL).
 router.post('/tables/:schema/:table/truncate', async (req: Request, res: Response) => {
   try {
     const validated = await resolveValidatedTable(req.params.schema, req.params.table);
@@ -569,7 +576,7 @@ router.post('/tables/:schema/:table/truncate', async (req: Request, res: Respons
 
     if (PROTECTED_TRUNCATE_TABLES.has(table)) {
       return res.status(403).json({
-        message: `La table système critique "${table}" est protégée et ne peut pas être vidée depuis l'interface.`,
+        message: `La table critique "${table}" est protégée au niveau de la base de données et ne peut pas être vidée.`,
       });
     }
 
@@ -583,6 +590,117 @@ router.post('/tables/:schema/:table/truncate', async (req: Request, res: Respons
     const restartIdentity = req.body?.restartIdentity !== false;
     const cascade = Boolean(req.body?.cascade);
     const fqtn = `${quoteIdent(schema)}.${quoteIdent(table)}`;
+
+    // Cas spécifique de la table `public.users` : supprimer tous les comptes SAUF les Super Admins
+    if (schema === 'public' && table === 'users') {
+      const result = await db.transaction(async (tx) => {
+        const superRes = await tx.execute(sql`SELECT COUNT(*)::bigint AS cnt FROM public.super_admins`);
+        const preservedSuperAdmins = Number(extractRows(superRes)[0]?.cnt || 0);
+
+        const targetRes = await tx.execute(sql`
+          SELECT COUNT(*)::bigint AS cnt
+          FROM public.users
+          WHERE id NOT IN (SELECT user_id FROM public.super_admins)
+        `);
+        const toDeleteCount = Number(extractRows(targetRes)[0]?.cnt || 0);
+
+        if (cascade && toDeleteCount > 0) {
+          // Détacher ou nettoyer les références directes aux utilisateurs non-SuperAdmin
+          // sans jamais toucher aux lignes appartenant à un Super Admin ni à `super_admins`.
+          const fkRefsRes = await tx.execute(sql`
+            SELECT
+              tc.table_schema AS child_schema,
+              tc.table_name AS child_table,
+              kcu.column_name AS child_col,
+              c.is_nullable AS col_nullable,
+              rc.delete_rule AS delete_rule
+            FROM information_schema.table_constraints tc
+            JOIN information_schema.key_column_usage kcu
+              ON tc.constraint_name = kcu.constraint_name
+             AND tc.table_schema = kcu.table_schema
+            JOIN information_schema.referential_constraints rc
+              ON tc.constraint_name = rc.constraint_name
+             AND tc.constraint_schema = rc.constraint_schema
+            JOIN information_schema.constraint_column_usage ccu
+              ON ccu.constraint_name = tc.constraint_name
+             AND ccu.table_schema = tc.table_schema
+            JOIN information_schema.columns c
+              ON c.table_schema = tc.table_schema
+             AND c.table_name = tc.table_name
+             AND c.column_name = kcu.column_name
+            WHERE tc.constraint_type = 'FOREIGN KEY'
+              AND ccu.table_schema = 'public'
+              AND ccu.table_name = 'users'
+              AND tc.table_name <> 'super_admins'
+          `);
+
+          const fkRefs = extractRows(fkRefsRes);
+          // Nettoyer d'abord les sous-dépendances connues des agents/guides si cascade demandé
+          await tx.execute(sql`
+            DELETE FROM public.affectations
+            WHERE agent_id IN (
+              SELECT id_agent FROM public.agents
+              WHERE user_id NOT IN (SELECT user_id FROM public.super_admins)
+            )
+          `).catch(() => {});
+
+          for (const ref of fkRefs) {
+            const cSchema = String(ref.child_schema);
+            const cTable = String(ref.child_table);
+            const cCol = String(ref.child_col);
+            const delRule = String(ref.delete_rule || '').toUpperCase();
+            if (delRule === 'CASCADE' || delRule === 'SET NULL') continue;
+
+            const childFqtn = `${quoteIdent(cSchema)}.${quoteIdent(cTable)}`;
+            const qCol = quoteIdent(cCol);
+            if (String(ref.col_nullable) === 'YES') {
+              await tx.execute(sql.raw(`
+                UPDATE ${childFqtn}
+                SET ${qCol} = NULL
+                WHERE ${qCol} IS NOT NULL
+                  AND ${qCol} NOT IN (SELECT user_id FROM public.super_admins)
+              `));
+            } else {
+              await tx.execute(sql.raw(`
+                DELETE FROM ${childFqtn}
+                WHERE ${qCol} NOT IN (SELECT user_id FROM public.super_admins)
+              `));
+            }
+          }
+        }
+
+        await tx.execute(sql`
+          DELETE FROM public.users
+          WHERE id NOT IN (SELECT user_id FROM public.super_admins)
+        `);
+
+        return { deletedRows: toDeleteCount, preservedSuperAdmins };
+      });
+
+      try {
+        const actor = (req as any).user;
+        await storage.createHistory({
+          operation: 'delete',
+          entityType: 'database_table',
+          entityId: 0,
+          userId: Number(actor?.id || 0) || null,
+          details: `Table public.users vidée par Super Admin (${result.deletedRows} utilisateur(s) supprimé(s), ${result.preservedSuperAdmins} Super Admin(s) préservé(s), cascade=${cascade})`,
+        } as any);
+      } catch (auditErr) {
+        console.warn('[SuperAdmin DB Explorer] Audit history warning:', auditErr);
+      }
+
+      return res.json({
+        ok: true,
+        schema,
+        table,
+        previousRows: result.deletedRows,
+        preservedSuperAdmins: result.preservedSuperAdmins,
+        restartIdentity: false,
+        cascade,
+        message: `Table "public.users" vidée avec succès (${result.deletedRows} utilisateur(s) supprimé(s) ; ${result.preservedSuperAdmins} compte(s) Super Admin conservé(s) intact(s)).`,
+      });
+    }
 
     const beforeRes = await db.execute(sql.raw(`SELECT COUNT(*)::bigint AS cnt FROM ${fqtn}`));
     const previousRows = Number(extractRows(beforeRes)[0]?.cnt || 0);
@@ -616,11 +734,19 @@ router.post('/tables/:schema/:table/truncate', async (req: Request, res: Respons
   } catch (error: any) {
     console.error('[SuperAdmin DB Explorer] Erreur truncate table:', error);
     const pgCode = error?.code || error?.cause?.code;
-    if (pgCode === '0A000') {
+    if (pgCode === '42501') {
+      return res.status(403).json({
+        code: 'PROTECTED_BY_DB_TRIGGER',
+        message:
+          error?.message ||
+          "Opération bloquée par la protection PostgreSQL : cette action affecterait la table super_admins.",
+      });
+    }
+    if (pgCode === '0A000' || pgCode === '23503') {
       return res.status(409).json({
         code: 'FK_CASCADE_REQUIRED',
         message:
-          "Cette table est référencée par d'autres tables (clés étrangères). Activez l'option CASCADE si vous souhaitez également vider les tables dépendantes.",
+          "Cette table est référencée par d'autres tables (clés étrangères). Activez l'option CASCADE pour nettoyer également les enregistrements liés.",
       });
     }
     return res.status(500).json({
