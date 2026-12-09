@@ -16,7 +16,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useActionPolicy } from '@/hooks/useActionPolicy';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import { Shield, Activity, MapPin, Search, Bell, MessageSquare, Trash2, Paperclip, Download, Bug, Smartphone } from 'lucide-react';
+import { Activity, MapPin, Search, Bell, MessageSquare, Trash2, Paperclip, Download, Bug, Smartphone } from 'lucide-react';
 import MessageAttachmentViewer from '@/components/messaging/MessageAttachmentViewer';
 import { parseUserAgentDevice } from '@/lib/deviceParser';
 import ApkDiagnosticsTab, { APK_ERROR_TYPE_LABELS, type ApkCrashRow } from './ApkDiagnosticsTab';
@@ -921,17 +921,9 @@ export default function ApkHistoryPage() {
 
   return (
     <div className="w-full min-w-0 mx-auto p-2 sm:p-4 md:p-8 max-w-7xl flex flex-col min-h-[calc(100dvh-110px)] md:h-[calc(100dvh-80px)]">
-      {/* Header avec bouton unique d'export classeur multi-onglets */}
-      <div className="mb-4 sm:mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-10 w-10 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-orange-600">
-            <Shield className="h-5 w-5 sm:h-6 sm:w-6" />
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Audit APK &amp; Alertes</h1>
-            <p className="text-xs sm:text-sm opacity-75">Suivi des sessions actives, alertes, messages et crashs techniques des APK</p>
-          </div>
-        </div>
+      {/* Barre supérieure compacte avec bouton unique d'export classeur multi-onglets */}
+      <div className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <p className="text-xs sm:text-sm opacity-75">Suivi des sessions actives, alertes, messages et crashs techniques des APK</p>
 
         {showExportCsv && (
           <Button

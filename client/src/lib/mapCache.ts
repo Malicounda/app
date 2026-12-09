@@ -4,6 +4,8 @@ export type MapCacheData = {
   regions: AnyFC;
   departements: AnyFC;
   communes: AnyFC;
+  localites: AnyFC;
+  localitesUserId: number | null;
   arrondissements: AnyFC;
   ecoZones: AnyFC;
   zics: AnyFC;
@@ -36,6 +38,8 @@ const initial: MapCacheData = {
   regions: null,
   departements: null,
   communes: null,
+  localites: null,
+  localitesUserId: null,
   arrondissements: null,
   ecoZones: null,
   zics: null,

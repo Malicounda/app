@@ -32,7 +32,6 @@ import {
   Flame,
   Gauge,
   Globe,
-  RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -170,11 +169,7 @@ export default function SecurityEventsJournal({
   const [nextStatus, setNextStatus] = useState<SecurityEventRow["status"]>("resolved");
   const [resolutionNote, setResolutionNote] = useState("");
 
-  const {
-    data: overview,
-    isLoading: overviewLoading,
-    refetch: refetchOverview,
-  } = useQuery<SecurityOverviewResponse>({
+  const { data: overview } = useQuery<SecurityOverviewResponse>({
     queryKey: ["/api/superadmin/security-events/overview", timeframe],
     queryFn: () =>
       apiRequest<SecurityOverviewResponse>({
@@ -198,7 +193,6 @@ export default function SecurityEventsJournal({
   const {
     data: listData,
     isLoading: listLoading,
-    refetch: refetchList,
   } = useQuery<{
     events: SecurityEventRow[];
     total: number;
@@ -435,19 +429,6 @@ export default function SecurityEventsJournal({
                   <SelectItem value="all">Tout</SelectItem>
                 </SelectContent>
               </Select>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
-                onClick={() => {
-                  void refetchOverview();
-                  void refetchList();
-                }}
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${overviewLoading || listLoading ? "animate-spin" : ""}`} />
-                Actualiser
-              </Button>
               {canExport && (
                 <Button
                   type="button"

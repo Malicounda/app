@@ -4,6 +4,7 @@ import {
     getCachedGeoLayer,
     getCommunes,
     getDepartements,
+    getLocalites,
     getRegions,
     invalidateGeoLayersCache,
     sendGeoJsonBuffer,
@@ -22,6 +23,7 @@ const router = Router();
 router.get('/regions', isAuthenticated, getRegions);
 router.get('/departements', isAuthenticated, getDepartements);
 router.get('/communes', isAuthenticated, getCommunes);
+router.get('/localites', isAuthenticated, getLocalites);
 router.get('/arrondissements', isAuthenticated, getArrondissements);
 
 // Routes pour détecter la région/département à partir de coordonnées (PostGIS)

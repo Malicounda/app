@@ -123,6 +123,7 @@ export interface MapComponentProps {
   regionsGeoJSON: GeoJSON.FeatureCollection<GeoJSON.Geometry, RegionProperties> | null;
   departementsGeoJSON?: GeoJSON.FeatureCollection<GeoJSON.Geometry, DepartementProperties> | null;
   communesGeoJSON?: GeoJSON.FeatureCollection | null;
+  localitesGeoJSON?: GeoJSON.FeatureCollection | null;
   arrondissementsGeoJSON?: GeoJSON.FeatureCollection | null;
   ecoZonesGeoJSON?: GeoJSON.FeatureCollection | null;
   protectedZonesGeoJSON?: GeoJSON.FeatureCollection | null;
@@ -170,6 +171,7 @@ export interface MapComponentProps {
   showRegionalAgents?: boolean;
   showDepartements: boolean;
   showCommunes?: boolean;
+  showLocalites?: boolean;
   showArrondissements?: boolean;
   useSatellite?: boolean;
   colorizeRegionsByStatus?: boolean;
@@ -255,6 +257,7 @@ interface LayersRef {
   regions?: L.GeoJSON;
   departements?: L.GeoJSON;
   communes?: L.GeoJSON;
+  localites?: L.LayerGroup;
   arrondissements?: L.GeoJSON;
   zics?: L.GeoJSON;
   amodiees?: L.GeoJSON;
@@ -288,6 +291,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       regionsGeoJSON,
       departementsGeoJSON,
       communesGeoJSON,
+      localitesGeoJSON,
       arrondissementsGeoJSON,
       ecoZonesGeoJSON,
       protectedZonesGeoJSON,
@@ -311,6 +315,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       showRegions,
       showDepartements,
       showCommunes = false,
+      showLocalites = false,
       showArrondissements = false,
       useSatellite = false,
       showZics,
@@ -3421,6 +3426,115 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         console.warn('[MapComponent] fitBounds arrondissements failed:', error);
       }
     }, [arrondissementsGeoJSON, showArrondissements, colorizeRegionsByStatus]);
+
+    // Localités layer from props/toggle (clustering haute performance filtré selon l'utilisateur connecté)
+    useEffect(() => {
+      const map = mapRef.current;
+      if (!map) return;
+
+      if (layersRef.current.localites) {
+        map.removeLayer(layersRef.current.localites);
+        layersRef.current.localites = undefined;
+      }
+
+      if (!showLocalites || !localitesGeoJSON || !Array.isArray(localitesGeoJSON.features) || localitesGeoJSON.features.length === 0) {
+        return;
+      }
+
+      const escapeHtmlLocalite = (val: unknown): string =>
+        String(val ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+
+      const clusterGroup = (L as any).markerClusterGroup({
+        chunkedLoading: true,
+        chunkInterval: 120,
+        chunkDelay: 25,
+        maxClusterRadius: 44,
+        disableClusteringAtZoom: 13,
+        showCoverageOnHover: false,
+        spiderfyOnMaxZoom: true,
+        iconCreateFunction: (cluster: any) => {
+          const count = cluster.getChildCount();
+          const size = count >= 1000 ? 38 : count >= 100 ? 34 : 28;
+          const label = count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
+          return L.divIcon({
+            html: `<div style="width:${size}px;height:${size}px;border-radius:9999px;background:#0f766e;color:#fff;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;">${label}</div>`,
+            className: 'localite-cluster-icon',
+            iconSize: L.point(size, size),
+          });
+        },
+      });
+
+      const dotIcon = L.divIcon({
+        html: '<div style="width:10px;height:10px;border-radius:9999px;background:#0d9488;border:2px solid #ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.4);"></div>',
+        className: 'localite-dot-icon',
+        iconSize: L.point(10, 10),
+        iconAnchor: L.point(5, 5),
+      });
+
+      const markers: L.Marker[] = [];
+      for (const f of localitesGeoJSON.features) {
+        const geom: any = f?.geometry;
+        if (!geom || geom.type !== 'Point' || !Array.isArray(geom.coordinates) || geom.coordinates.length < 2) continue;
+        const lon = Number(geom.coordinates[0]);
+        const lat = Number(geom.coordinates[1]);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+
+        const p: any = f.properties || {};
+        const nom = escapeHtmlLocalite(p.nom || p.name || 'Localité');
+        const commune = p.commune ? escapeHtmlLocalite(p.commune) : '';
+        const arrondissement = p.arrondissement ? escapeHtmlLocalite(p.arrondissement) : '';
+        const departement = p.departement ? escapeHtmlLocalite(p.departement) : '';
+        const region = p.region ? escapeHtmlLocalite(p.region) : '';
+
+        const marker = L.marker([lat, lon], { icon: dotIcon });
+        marker.bindTooltip(nom, { direction: 'top', offset: [0, -6] });
+
+        const rows: string[] = [];
+        if (commune) rows.push(`<div><strong>Commune :</strong> ${commune}</div>`);
+        if (arrondissement) rows.push(`<div><strong>Arrondissement :</strong> ${arrondissement}</div>`);
+        if (departement) rows.push(`<div><strong>Département :</strong> ${departement}</div>`);
+        if (region) rows.push(`<div><strong>Région :</strong> ${region}</div>`);
+        rows.push(`<div style="margin-top:4px;color:#475569;font-family:monospace;font-size:11px;">GPS : ${lat.toFixed(5)}, ${lon.toFixed(5)}</div>`);
+
+        marker.bindPopup(
+          `<div style="min-width:180px;font-size:12px;line-height:1.45;">
+            <div style="font-weight:700;font-size:13px;color:#0f766e;margin-bottom:4px;">${nom}</div>
+            ${rows.join('')}
+          </div>`
+        );
+        markers.push(marker);
+      }
+
+      if (markers.length > 0) {
+        clusterGroup.addLayers(markers);
+        clusterGroup.addTo(map);
+        layersRef.current.localites = clusterGroup;
+
+        // Centrer automatiquement sur les localités si le périmètre est restreint (non national)
+        try {
+          const scopeLevel = (localitesGeoJSON as any)?.scope?.level;
+          if (scopeLevel && scopeLevel !== 'national') {
+            const bounds = clusterGroup.getBounds();
+            if (bounds && bounds.isValid()) {
+              map.fitBounds(bounds, { padding: [36, 36], maxZoom: 12 });
+            }
+          }
+        } catch (err) {
+          console.warn('[MapComponent] fitBounds localites failed:', err);
+        }
+      }
+
+      return () => {
+        if (layersRef.current.localites && mapRef.current) {
+          mapRef.current.removeLayer(layersRef.current.localites);
+          layersRef.current.localites = undefined;
+        }
+      };
+    }, [localitesGeoJSON, showLocalites]);
 
     // Eco-zones layer from props/toggle
     useEffect(() => {

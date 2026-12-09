@@ -43,6 +43,7 @@ const FullMapPage: React.FC = () => {
       const [showRegions, setShowRegions] = useState(true);
   const [showDepartements, setShowDepartements] = useState(false);
   const [showCommunes, setShowCommunes] = useState(false);
+  const [showLocalites, setShowLocalites] = useState(false);
   const [showArrondissements, setShowArrondissements] = useState(false);
   const [showZics, setShowZics] = useState(false);
   const [showAmodiees, setShowAmodiees] = useState(false);
@@ -177,6 +178,8 @@ const FullMapPage: React.FC = () => {
   const [currentRegionsGeoJson, setCurrentRegionsGeoJson] = useState<GeoJSON.FeatureCollection<GeoJSON.Geometry, RegionProperties> | null>(null);
   const [currentDepartementsGeoJson, setCurrentDepartementsGeoJson] = useState<GeoJSON.FeatureCollection<GeoJSON.Geometry, DepartementProperties> | null>(null);
   const [currentCommunesGeoJson, setCurrentCommunesGeoJson] = useState<GeoJSON.FeatureCollection<GeoJSON.Geometry, GeoJSONProperties> | null>(null);
+  const [currentLocalitesGeoJson, setCurrentLocalitesGeoJson] = useState<GeoJSON.FeatureCollection<GeoJSON.Geometry, GeoJSONProperties> | null>(null);
+  const [loadingLocalites, setLoadingLocalites] = useState(false);
   const [currentArrondissementsGeoJson, setCurrentArrondissementsGeoJson] = useState<GeoJSON.FeatureCollection<GeoJSON.Geometry, GeoJSONProperties> | null>(null);
   const [currentEcoZonesGeoJson, setCurrentEcoZonesGeoJson] = useState<GeoJSON.FeatureCollection | null>(null);
   const [currentProtectedZonesGeoJson, setCurrentProtectedZonesGeoJson] = useState<GeoJSON.FeatureCollection | null>(null);
@@ -454,6 +457,9 @@ const FullMapPage: React.FC = () => {
     if (cached.regions) setCurrentRegionsGeoJson(cached.regions as any);
     if (cached.departements) setCurrentDepartementsGeoJson(cached.departements as any);
     if (cached.communes) setCurrentCommunesGeoJson(cached.communes as any);
+    if (cached.localites && cached.localitesUserId === (user?.id ?? null)) {
+      setCurrentLocalitesGeoJson(cached.localites as any);
+    }
     if (cached.arrondissements) setCurrentArrondissementsGeoJson(cached.arrondissements as any);
     if (cached.ecoZones) setCurrentEcoZonesGeoJson(cached.ecoZones as any);
     if (cached.zics) setCurrentZicsGeoJson(cached.zics as any);
@@ -485,6 +491,7 @@ const FullMapPage: React.FC = () => {
         if (typeof t.showRegions === 'boolean') setShowRegions(t.showRegions);
         if (typeof t.showDepartements === 'boolean') setShowDepartements(t.showDepartements);
         if (typeof t.showCommunes === 'boolean') setShowCommunes(t.showCommunes);
+        if (typeof t.showLocalites === 'boolean') setShowLocalites(t.showLocalites);
         if (typeof t.showArrondissements === 'boolean') setShowArrondissements(t.showArrondissements);
         if (typeof t.showZics === 'boolean') setShowZics(t.showZics);
         if (typeof t.showAmodiees === 'boolean') setShowAmodiees(t.showAmodiees);
@@ -506,6 +513,7 @@ const FullMapPage: React.FC = () => {
       showRegions,
       showDepartements,
       showCommunes,
+      showLocalites,
       showArrondissements,
       showZics,
       showAmodiees,
@@ -520,7 +528,7 @@ const FullMapPage: React.FC = () => {
       useSatellite,
     };
     try { localStorage.setItem('mapPage.toggles', JSON.stringify(t)); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-  }, [showRegions, showDepartements, showCommunes, showArrondissements, showZics, showAmodiees, showParcVisite, showRegulation, showEcoZones, showProtectedZones, showAgents, colorizeRegionsByStatus, showInfractions, showExploitationForestiere, useSatellite]);
+  }, [showRegions, showDepartements, showCommunes, showLocalites, showArrondissements, showZics, showAmodiees, showParcVisite, showRegulation, showEcoZones, showProtectedZones, showAgents, colorizeRegionsByStatus, showInfractions, showExploitationForestiere, useSatellite]);
 
   useEffect(() => {
     if (controlsCollapsed) {
@@ -781,6 +789,40 @@ const FullMapPage: React.FC = () => {
     fetchCommunes();
     return () => { cancelled = true; };
   }, [showCommunes, currentCommunesGeoJson]);
+
+  // Réinitialiser le cache localités si l'utilisateur connecté change
+  useEffect(() => {
+    const cached = mapCache.get();
+    if (cached.localites && cached.localitesUserId !== (user?.id ?? null)) {
+      setCurrentLocalitesGeoJson(null);
+      mapCache.set({ localites: null, localitesUserId: user?.id ?? null });
+    }
+  }, [user?.id]);
+
+  // Charger les localités à la demande selon le périmètre de l'utilisateur connecté
+  useEffect(() => {
+    if (!showLocalites || currentLocalitesGeoJson) return;
+    let cancelled = false;
+    const fetchLocalites = async () => {
+      try {
+        setLoadingLocalites(true);
+        const data = await apiRequest<GeoJSON.FeatureCollection<GeoJSON.Geometry, GeoJSONProperties>>({
+          url: '/api/localites',
+          method: 'GET'
+        });
+        if (!cancelled) {
+          setCurrentLocalitesGeoJson(data);
+          mapCache.set({ localites: data, localitesUserId: user?.id ?? null });
+        }
+      } catch (error) {
+        console.error('[MapPage] Échec chargement localités:', error);
+      } finally {
+        if (!cancelled) setLoadingLocalites(false);
+      }
+    };
+    fetchLocalites();
+    return () => { cancelled = true; };
+  }, [showLocalites, currentLocalitesGeoJson, user?.id]);
 
   // Charger les arrondissements à la demande (lors du toggle)
   useEffect(() => {
@@ -1885,6 +1927,20 @@ const FullMapPage: React.FC = () => {
                     })()}
                   </button>
                   <button
+                    className={`map-control-button ${showLocalites ? 'active' : ''}`}
+                    onClick={() => setShowLocalites(!showLocalites)}
+                    style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '6px', minWidth: 'auto', justifyContent: 'space-between' }}
+                    title="Afficher/Masquer les localités de votre périmètre"
+                  >
+                    <span>Localités</span>
+                    {(() => {
+                      if (loadingLocalites) return <span className="protected-badge">...</span>;
+                      const count = Array.isArray(currentLocalitesGeoJson?.features) ? currentLocalitesGeoJson!.features.length : 0;
+                      if (!count) return null;
+                      return <span className="protected-badge">{count}</span>;
+                    })()}
+                  </button>
+                  <button
                     className={`map-control-button ${showArrondissements ? 'active' : ''}`}
                     onClick={() => setShowArrondissements(!showArrondissements)}
                     style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '6px', minWidth: 'auto', justifyContent: 'space-between' }}
@@ -2383,6 +2439,7 @@ const FullMapPage: React.FC = () => {
           regionsGeoJSON={currentRegionsGeoJson}
           departementsGeoJSON={currentDepartementsGeoJson}
           communesGeoJSON={currentCommunesGeoJson}
+          localitesGeoJSON={currentLocalitesGeoJson}
           arrondissementsGeoJSON={currentArrondissementsGeoJson}
           zicsGeoJSON={currentZicsGeoJson}
           amodieesGeoJSON={currentAmodieesGeoJson}
@@ -2406,6 +2463,7 @@ const FullMapPage: React.FC = () => {
           showRegions={showRegions}
           showDepartements={showDepartements}
           showCommunes={showCommunes}
+          showLocalites={showLocalites}
           showArrondissements={showArrondissements}
           showZics={finalShowZics}
           showAmodiees={finalShowAmodiees}

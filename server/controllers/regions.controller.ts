@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { Request, Response } from 'express';
-import { db } from '../db.js';
+import { db, pg } from '../db.js';
 import { TtlCache } from '../lib/ttlCache.js';
 
 // Cache GeoJSON pré-sérialisé (Buffer UTF-8, TTL 2 min, borné à 64 entrées) :
@@ -427,5 +427,238 @@ export const getArrondissements = async (req: Request, res: Response) => {
   } catch (error) {
     console.error('Error fetching arrondissements:', error);
     res.status(200).json({ type: 'FeatureCollection', features: [] });
+  }
+};
+
+function sqlNormalizeGeoText(expr: string): string {
+  return `LOWER(TRIM(TRANSLATE(COALESCE(${expr}, ''), 'àáâãäåçèéêëìíîïñòóôõöùúûüýÿÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝ', 'aaaaaaceeeeiiiinooooouuuuyyAAAAAACEEEEIIIINOOOOOUUUUY')))`;
+}
+
+/**
+ * GET /api/localites
+ * Charge les localités (GeoJSON Point) filtrées automatiquement selon le périmètre territorial
+ * de l'utilisateur connecté (SuperAdmin/National = tout, IREF/Région = région, Secteur = département,
+ * Sous-Secteur/Brigade/Triage = arrondissement/commune ou département).
+ */
+export const getLocalites = async (req: Request, res: Response) => {
+  try {
+    const reqUser = (req as any).user || (req as any).session?.user || null;
+    const userId = reqUser?.id ? Number(reqUser.id) : null;
+
+    let isSuperAdmin = Boolean(reqUser?.isSuperAdmin);
+    let role = String(reqUser?.role || '').toLowerCase();
+    let userRegion = String(reqUser?.region || '').trim();
+    let userDepartement = String(reqUser?.departement || reqUser?.zone || '').trim();
+    let userArrondissement = String(reqUser?.arrondissement || '').trim();
+    let userCommune = String(reqUser?.commune || '').trim();
+    let serviceLocation = String(reqUser?.serviceLocation || '').toLowerCase();
+    let territorialScope = String(reqUser?.territorialScope || '').toUpperCase().trim();
+
+    // Enrichir depuis PostgreSQL pour toujours disposer du périmètre exact à jour
+    if (userId && Number.isFinite(userId)) {
+      try {
+        const uRes = await pg.query(
+          `
+          SELECT
+            u.role,
+            u.region,
+            u.departement,
+            u.arrondissement,
+            u.commune,
+            u.service_location,
+            EXISTS(SELECT 1 FROM super_admins sa WHERE sa.user_id = u.id) AS is_super_admin,
+            (
+              SELECT rm.territorial_scope
+              FROM agents ag
+              LEFT JOIN affectations af ON af.agent_id = ag.id_agent AND af.active = true
+              LEFT JOIN roles_metier rm ON rm.id = COALESCE(af.role_metier_id, ag.role_metier_id)
+              WHERE ag.user_id = u.id
+              ORDER BY af.date_affectation DESC NULLS LAST, af.id DESC NULLS LAST
+              LIMIT 1
+            ) AS territorial_scope
+          FROM users u
+          WHERE u.id = $1
+          LIMIT 1
+          `,
+          [userId]
+        );
+        const u = uRes.rows[0];
+        if (u) {
+          isSuperAdmin = Boolean(u.is_super_admin) || isSuperAdmin;
+          role = String(u.role || role).toLowerCase();
+          userRegion = String(u.region || userRegion || '').trim();
+          userDepartement = String(u.departement || userDepartement || '').trim();
+          userArrondissement = String(u.arrondissement || userArrondissement || '').trim();
+          userCommune = String(u.commune || userCommune || '').trim();
+          serviceLocation = String(u.service_location || serviceLocation || '').toLowerCase();
+          territorialScope = String(u.territorial_scope || territorialScope || '').toUpperCase().trim();
+        }
+      } catch (lookupErr) {
+        console.warn('[getLocalites] Fallback sur req.user:', lookupErr);
+      }
+    }
+
+    // Paramètres optionnels explicites (ex: pour filtres d'un admin national)
+    const qRegion = typeof req.query.region === 'string' ? req.query.region.trim() : '';
+    const qDept = typeof req.query.departement === 'string' ? req.query.departement.trim() : '';
+    const qCommune = typeof req.query.commune === 'string' ? req.query.commune.trim() : '';
+
+    // Détermination de la portée territoriale effective
+    const isNational =
+      isSuperAdmin ||
+      territorialScope === 'NATIONAL' ||
+      (role === 'admin' && !userRegion && !userDepartement);
+
+    let scopeLevel: 'national' | 'region' | 'departement' | 'arrondissement' | 'commune' = 'national';
+    let filterRegion = '';
+    let filterDept = '';
+    let filterArr = '';
+    let filterCommune = '';
+
+    if (isNational) {
+      if (qCommune) {
+        scopeLevel = 'commune';
+        filterCommune = qCommune;
+        filterDept = qDept;
+      } else if (qDept) {
+        scopeLevel = 'departement';
+        filterDept = qDept;
+      } else if (qRegion) {
+        scopeLevel = 'region';
+        filterRegion = qRegion;
+      } else {
+        scopeLevel = 'national';
+      }
+    } else if (territorialScope === 'REGIONAL' || (role === 'agent' && userRegion && !userDepartement)) {
+      scopeLevel = 'region';
+      filterRegion = userRegion;
+    } else {
+      const isSubSectorLike =
+        serviceLocation.includes('sous-secteur') ||
+        serviceLocation.includes('sous secteur') ||
+        serviceLocation.includes('brigade') ||
+        serviceLocation.includes('triage') ||
+        serviceLocation.includes('poste');
+
+      if (isSubSectorLike && userCommune) {
+        scopeLevel = 'commune';
+        filterCommune = userCommune;
+        filterDept = userDepartement;
+        filterRegion = userRegion;
+      } else if (isSubSectorLike && userArrondissement) {
+        scopeLevel = 'arrondissement';
+        filterArr = userArrondissement;
+        filterDept = userDepartement;
+        filterRegion = userRegion;
+      } else if (userDepartement) {
+        scopeLevel = 'departement';
+        filterDept = userDepartement;
+        filterRegion = userRegion;
+      } else if (userRegion) {
+        scopeLevel = 'region';
+        filterRegion = userRegion;
+      } else {
+        scopeLevel = 'national';
+      }
+    }
+
+    const cacheKey = `localites:${scopeLevel}:${filterRegion.toLowerCase()}:${filterDept.toLowerCase()}:${filterArr.toLowerCase()}:${filterCommune.toLowerCase()}`;
+    const cached = geoLayersCache.get(cacheKey);
+    if (cached) {
+      return sendGeoJsonBuffer(res, cached);
+    }
+
+    const runQuery = async (whereSql: string, params: any[]) => {
+      const sqlText = `
+        SELECT
+          id,
+          nom,
+          region,
+          departement,
+          commune,
+          arrondissement,
+          COALESCE(
+            longitude::double precision,
+            CASE WHEN geom IS NOT NULL THEN ST_X(ST_Transform(ST_Force2D(geom), 4326)) ELSE NULL END
+          ) AS lon,
+          COALESCE(
+            latitude::double precision,
+            CASE WHEN geom IS NOT NULL THEN ST_Y(ST_Transform(ST_Force2D(geom), 4326)) ELSE NULL END
+          ) AS lat
+        FROM localites
+        WHERE (
+          (longitude IS NOT NULL AND latitude IS NOT NULL)
+          OR geom IS NOT NULL
+        )
+        ${whereSql ? `AND (${whereSql})` : ''}
+        ORDER BY nom ASC
+      `;
+      const result = await pg.query(sqlText, params);
+      return result.rows || [];
+    };
+
+    let rows: any[] = [];
+    if (scopeLevel === 'commune' && filterCommune) {
+      rows = await runQuery(`${sqlNormalizeGeoText('commune')} = ${sqlNormalizeGeoText('$1')}`, [filterCommune]);
+      if (rows.length === 0 && filterDept) {
+        rows = await runQuery(`${sqlNormalizeGeoText('departement')} = ${sqlNormalizeGeoText('$1')}`, [filterDept]);
+      }
+    } else if (scopeLevel === 'arrondissement' && filterArr) {
+      rows = await runQuery(`${sqlNormalizeGeoText('arrondissement')} = ${sqlNormalizeGeoText('$1')}`, [filterArr]);
+      if (rows.length === 0 && filterDept) {
+        rows = await runQuery(`${sqlNormalizeGeoText('departement')} = ${sqlNormalizeGeoText('$1')}`, [filterDept]);
+      }
+    } else if (scopeLevel === 'departement' && filterDept) {
+      rows = await runQuery(`${sqlNormalizeGeoText('departement')} = ${sqlNormalizeGeoText('$1')}`, [filterDept]);
+      if (rows.length === 0 && filterRegion) {
+        rows = await runQuery(`${sqlNormalizeGeoText('region')} = ${sqlNormalizeGeoText('$1')}`, [filterRegion]);
+      }
+    } else if (scopeLevel === 'region' && filterRegion) {
+      rows = await runQuery(`${sqlNormalizeGeoText('region')} = ${sqlNormalizeGeoText('$1')}`, [filterRegion]);
+    } else {
+      rows = await runQuery('', []);
+    }
+
+    const features = rows
+      .filter((r) => Number.isFinite(Number(r.lon)) && Number.isFinite(Number(r.lat)))
+      .map((r) => {
+        const lon = Number(r.lon);
+        const lat = Number(r.lat);
+        return {
+          type: 'Feature',
+          geometry: {
+            type: 'Point',
+            coordinates: [lon, lat],
+          },
+          properties: {
+            id: r.id,
+            nom: r.nom || 'Localité',
+            region: r.region || null,
+            departement: r.departement || null,
+            commune: r.commune || null,
+            arrondissement: r.arrondissement || null,
+            latitude: lat,
+            longitude: lon,
+          },
+        };
+      });
+
+    const payload = {
+      type: 'FeatureCollection',
+      scope: {
+        level: scopeLevel,
+        region: filterRegion || null,
+        departement: filterDept || null,
+        arrondissement: filterArr || null,
+        commune: filterCommune || null,
+      },
+      features,
+    };
+
+    const buf = setCachedGeoLayer(cacheKey, payload);
+    return sendGeoJsonBuffer(res, buf);
+  } catch (error) {
+    console.error('[getLocalites] Erreur lors du chargement des localités:', error);
+    return res.status(200).json({ type: 'FeatureCollection', features: [] });
   }
 };

@@ -27,7 +27,6 @@ import {
   Copy,
   Eye,
   Filter,
-  RefreshCw,
   Search,
   Smartphone,
   Trash2,
@@ -165,11 +164,7 @@ export default function ApkDiagnosticsTab() {
   const [nextStatus, setNextStatus] = useState<ApkCrashRow["status"]>("resolved");
   const [resolutionNote, setResolutionNote] = useState("");
 
-  const {
-    data: overview,
-    isLoading: overviewLoading,
-    refetch: refetchOverview,
-  } = useQuery<ApkOverviewResponse>({
+  const { data: overview } = useQuery<ApkOverviewResponse>({
     queryKey: ["/api/superadmin/apk-diagnostics/overview", timeframe],
     queryFn: () =>
       apiRequest<ApkOverviewResponse>({
@@ -193,7 +188,6 @@ export default function ApkDiagnosticsTab() {
   const {
     data: listData,
     isLoading: listLoading,
-    refetch: refetchList,
   } = useQuery<{
     reports: ApkCrashRow[];
     total: number;
@@ -421,19 +415,6 @@ export default function ApkDiagnosticsTab() {
                   <SelectItem value="all">Tout</SelectItem>
                 </SelectContent>
               </Select>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
-                onClick={() => {
-                  void refetchOverview();
-                  void refetchList();
-                }}
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${overviewLoading || listLoading ? "animate-spin" : ""}`} />
-                Actualiser
-              </Button>
               {selectedIds.size > 0 && (
                 <Button
                   type="button"
