@@ -413,45 +413,48 @@ const FullMapPage: React.FC = () => {
     return (c.regions || c.zics || c.protectedZones) ? 100 : 0;
   });
 
-  // Mettre à jour la progression de chargement en fonction des couches reçues
+  // Mettre à jour la progression de chargement en fonction des couches de base réellement chargées au montage
   useEffect(() => {
-    if (!initialLoading) return;
-    const steps = [
+    if (!initialLoading) {
+      if (loadProgress < 100) setLoadProgress(100);
+      return;
+    }
+    const coreSteps = [
       !!currentRegionsGeoJson,
       !!currentDepartementsGeoJson,
       !!currentEcoZonesGeoJson,
-      !!currentZicsGeoJson,
-      !!currentAmodieesGeoJson,
-      !!currentParcVisiteGeoJson,
-      !!currentRegulationGeoJson,
       !!currentProtectedZonesGeoJson,
     ];
-    const total = steps.length;
-    const loaded = steps.filter(Boolean).length;
+    const total = coreSteps.length;
+    const loaded = coreSteps.filter(Boolean).length;
     const pct = Math.round((loaded / Math.max(1, total)) * 100);
     setLoadProgress((prev) => Math.max(prev, pct));
   }, [
     initialLoading,
+    loadProgress,
     currentRegionsGeoJson,
     currentDepartementsGeoJson,
     currentEcoZonesGeoJson,
-    currentZicsGeoJson,
-    currentAmodieesGeoJson,
-    currentParcVisiteGeoJson,
-    currentRegulationGeoJson,
     currentProtectedZonesGeoJson,
   ]);
 
-  // Fermer l'overlay initial quand la progression est suffisante ou après un délai de sécurité
+  // Fermer l'overlay initial dès que les couches de base sont prêtes ou après délai de sécurité (toujours à 100%)
   useEffect(() => {
     if (!initialLoading) return;
-    if (loadProgress >= 95) {
-      const t = setTimeout(() => setInitialLoading(false), 300);
+    const baseReady = !!currentRegionsGeoJson && !!currentDepartementsGeoJson;
+    if (loadProgress >= 95 || baseReady) {
+      const t = setTimeout(() => {
+        setLoadProgress(100);
+        setInitialLoading(false);
+      }, 250);
       return () => clearTimeout(t);
     }
-    const safety = setTimeout(() => setInitialLoading(false), 8000);
+    const safety = setTimeout(() => {
+      setLoadProgress(100);
+      setInitialLoading(false);
+    }, 6000);
     return () => clearTimeout(safety);
-  }, [initialLoading, loadProgress]);
+  }, [initialLoading, loadProgress, currentRegionsGeoJson, currentDepartementsGeoJson]);
 
   useEffect(() => {
     const cached = mapCache.get();
@@ -813,7 +816,9 @@ const FullMapPage: React.FC = () => {
         });
         if (!cancelled) {
           setCurrentLocalitesGeoJson(data);
-          mapCache.set({ localites: data, localitesUserId: user?.id ?? null });
+          if (Array.isArray(data?.features) && data.features.length > 0) {
+            mapCache.set({ localites: data, localitesUserId: user?.id ?? null });
+          }
         }
       } catch (error) {
         console.error('[MapPage] Échec chargement localités:', error);

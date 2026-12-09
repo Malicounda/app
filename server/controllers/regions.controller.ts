@@ -503,11 +503,28 @@ export const getLocalites = async (req: Request, res: Response) => {
     const qDept = typeof req.query.departement === 'string' ? req.query.departement.trim() : '';
     const qCommune = typeof req.query.commune === 'string' ? req.query.commune.trim() : '';
 
-    // Détermination de la portée territoriale effective
+    // Nettoyer les valeurs sentinelles globales ("national", "toutes", "all", "senegal")
+    const isGlobalSentinel = (val: string): boolean => {
+      const n = val
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      return !n || n === 'national' || n === 'nationale' || n === 'toutes' || n === 'tous' || n === 'all' || n === 'senegal';
+    };
+    if (isGlobalSentinel(userRegion)) userRegion = '';
+    if (isGlobalSentinel(userDepartement)) userDepartement = '';
+    if (isGlobalSentinel(userArrondissement)) userArrondissement = '';
+    if (isGlobalSentinel(userCommune)) userCommune = '';
+
+    // Détermination de la portée territoriale effective :
+    // - Admins & SuperAdmins & cadres NATIONAUX : voient TOUTES les localités (sauf filtre explicite)
+    // - Agents régionaux / secteur / sous-secteur / brigade / triage : filtrés selon leur circonscription
     const isNational =
       isSuperAdmin ||
-      territorialScope === 'NATIONAL' ||
-      (role === 'admin' && !userRegion && !userDepartement);
+      role === 'admin' ||
+      role === 'superadmin' ||
+      territorialScope === 'NATIONAL';
 
     let scopeLevel: 'national' | 'region' | 'departement' | 'arrondissement' | 'commune' = 'national';
     let filterRegion = '';
@@ -529,7 +546,12 @@ export const getLocalites = async (req: Request, res: Response) => {
       } else {
         scopeLevel = 'national';
       }
-    } else if (territorialScope === 'REGIONAL' || (role === 'agent' && userRegion && !userDepartement)) {
+    } else if (
+      territorialScope === 'REGIONAL' ||
+      role === 'regional-agent' ||
+      role === 'regional' ||
+      (role === 'agent' && userRegion && !userDepartement)
+    ) {
       scopeLevel = 'region';
       filterRegion = userRegion;
     } else {
@@ -562,7 +584,7 @@ export const getLocalites = async (req: Request, res: Response) => {
       }
     }
 
-    const cacheKey = `localites:v2:${scopeLevel}:${filterRegion.toLowerCase()}:${filterDept.toLowerCase()}:${filterArr.toLowerCase()}:${filterCommune.toLowerCase()}`;
+    const cacheKey = `localites:v3:${scopeLevel}:${filterRegion.toLowerCase()}:${filterDept.toLowerCase()}:${filterArr.toLowerCase()}:${filterCommune.toLowerCase()}`;
     const cached = geoLayersCache.get(cacheKey);
     if (cached) {
       return sendGeoJsonBuffer(res, cached);

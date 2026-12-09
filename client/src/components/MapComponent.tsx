@@ -3037,6 +3037,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         chunkedLoading: true,
         chunkInterval: 120,
         chunkDelay: 25,
+        removeOutsideVisibleBounds: true,
         maxClusterRadius: 44,
         disableClusteringAtZoom: 13,
         showCoverageOnHover: false,
