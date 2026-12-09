@@ -205,6 +205,7 @@ export default function Infractions() {
 
   // Dialog states
   const [openCreateInfraction, setOpenCreateInfraction] = useState(false);
+  const [summaryModalOpen, setSummaryModalOpen] = useState(false);
   const [openCreateCode, setOpenCreateCode] = useState(false);
   const [openManageCode, setOpenManageCode] = useState(false);
   const [editingCodeId, setEditingCodeId] = useState<number | null>(null);
@@ -3583,88 +3584,145 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setSummaryModalOpen(true)}
+            className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-3.5 py-2.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-sm font-semibold rounded-xl shadow-xs transition-colors"
+            title="Voir la synthèse des infractions, PV, contrevenants et montants recouvrés"
+          >
+            <BarChart3 className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>Synthèse</span>
+          </button>
           <button
             type="button"
             onClick={() => setOpenCreateInfraction(true)}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl shadow-xs transition-colors"
+            className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl shadow-xs transition-colors"
           >
-            <Plus className="w-4 h-4" />
-            Nouvelle infraction
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>Nouvelle infraction</span>
           </button>
         </div>
       </div>
 
-      {/* Cartes KPI alignées sur la structure institutionnelle Statistiques Nationales */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card
-          className={`text-center cursor-pointer transition-colors hover:border-slate-300 ${
-            activeTab === 'infractions' ? 'border-emerald-700/60' : ''
-          }`}
-          onClick={() => handleTabChange('infractions')}
-        >
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Infractions</CardTitle>
-            <AlertTriangle className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent className="text-center">
-            <div className="text-4xl font-bold tabular-nums">{filteredStats?.total_infractions || 0}</div>
-            <p className="text-xs text-muted-foreground mt-1">Dossiers enregistrés</p>
-          </CardContent>
-        </Card>
+      {/* Modale Synthèse KPI (Infractions, Procès-Verbaux, Contrevenants, Montant recouvré) */}
+      <Dialog open={summaryModalOpen} onOpenChange={setSummaryModalOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <BarChart3 className="h-4 w-4 text-emerald-700 shrink-0" />
+              Synthèse des Infractions
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Vue d&apos;ensemble des dossiers enregistrés, procès-verbaux, contrevenants et montants recouvrés. Cliquez sur une carte pour ouvrir l&apos;onglet associé.
+            </DialogDescription>
+          </DialogHeader>
 
-        <Card
-          className={`text-center cursor-pointer transition-colors hover:border-slate-300 ${
-            activeTab === 'pv' ? 'border-emerald-700/60' : ''
-          }`}
-          onClick={() => handleTabChange('pv')}
-        >
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Procès-Verbaux</CardTitle>
-            <FileText className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent className="text-center">
-            <div className="text-4xl font-bold tabular-nums">{filteredStats?.total_pv || 0}</div>
-            <p className="text-xs text-muted-foreground mt-1">
-              {pendingPvCount > 0 ? `${pendingPvCount} à générer` : 'Tous générés'}
-            </p>
-          </CardContent>
-        </Card>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-1">
+            <Card
+              className={`cursor-pointer shadow-none transition-all hover:border-amber-400 ${
+                activeTab === 'infractions'
+                  ? 'border-amber-500 ring-1 ring-amber-500/20 bg-amber-50/40'
+                  : 'border-amber-200/80 bg-amber-50/25'
+              }`}
+              onClick={() => {
+                handleTabChange('infractions');
+                setSummaryModalOpen(false);
+              }}
+            >
+              <CardContent className="p-4 flex items-center gap-3.5">
+                <div className="h-11 w-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium text-amber-900/80">Infractions</div>
+                  <div className="text-2xl sm:text-3xl font-bold text-slate-950 tabular-nums leading-tight mt-0.5">
+                    {filteredStats?.total_infractions || 0}
+                  </div>
+                  <p className="text-xs text-slate-600 mt-0.5">Dossiers enregistrés</p>
+                </div>
+              </CardContent>
+            </Card>
 
-        <Card
-          className={`text-center cursor-pointer transition-colors hover:border-slate-300 ${
-            activeTab === 'contrevenants' ? 'border-emerald-700/60' : ''
-          }`}
-          onClick={() => handleTabChange('contrevenants')}
-        >
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Contrevenants</CardTitle>
-            <Users className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent className="text-center">
-            <div className="text-4xl font-bold tabular-nums">{filteredStats?.total_contrevenants || 0}</div>
-            <p className="text-xs text-muted-foreground mt-1">Personnes identifiées</p>
-          </CardContent>
-        </Card>
+            <Card
+              className={`cursor-pointer shadow-none transition-all hover:border-blue-400 ${
+                activeTab === 'pv'
+                  ? 'border-blue-500 ring-1 ring-blue-500/20 bg-blue-50/40'
+                  : 'border-blue-200/80 bg-blue-50/25'
+              }`}
+              onClick={() => {
+                handleTabChange('pv');
+                setSummaryModalOpen(false);
+              }}
+            >
+              <CardContent className="p-4 flex items-center gap-3.5">
+                <div className="h-11 w-11 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+                  <FileText className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium text-blue-900/80">Procès-Verbaux</div>
+                  <div className="text-2xl sm:text-3xl font-bold text-slate-950 tabular-nums leading-tight mt-0.5">
+                    {filteredStats?.total_pv || 0}
+                  </div>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {pendingPvCount > 0 ? `${pendingPvCount} à générer` : 'Tous générés'}
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
 
-        <Card
-          className={`text-center cursor-pointer transition-colors hover:border-slate-300 ${
-            activeTab === 'stats' ? 'border-emerald-700/60' : ''
-          }`}
-          onClick={() => handleTabChange('stats')}
-        >
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Montant recouvré</CardTitle>
-            <BarChart3 className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent className="text-center">
-            <div className="text-3xl sm:text-4xl font-bold tabular-nums truncate">
-              {Math.round(Number(filteredStats?.montant_total || 0)).toLocaleString('fr-FR')} FCFA
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">Transactions &amp; amendes</p>
-          </CardContent>
-        </Card>
-      </div>
+            <Card
+              className={`cursor-pointer shadow-none transition-all hover:border-slate-400 ${
+                activeTab === 'contrevenants'
+                  ? 'border-slate-600 ring-1 ring-slate-600/20 bg-slate-100/60'
+                  : 'border-slate-200/90 bg-slate-50/50'
+              }`}
+              onClick={() => {
+                handleTabChange('contrevenants');
+                setSummaryModalOpen(false);
+              }}
+            >
+              <CardContent className="p-4 flex items-center gap-3.5">
+                <div className="h-11 w-11 rounded-xl bg-slate-200/80 text-slate-700 flex items-center justify-center shrink-0">
+                  <Users className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium text-slate-700">Contrevenants</div>
+                  <div className="text-2xl sm:text-3xl font-bold text-slate-950 tabular-nums leading-tight mt-0.5">
+                    {filteredStats?.total_contrevenants || 0}
+                  </div>
+                  <p className="text-xs text-slate-600 mt-0.5">Personnes identifiées</p>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card
+              className={`cursor-pointer shadow-none transition-all hover:border-emerald-400 ${
+                activeTab === 'stats'
+                  ? 'border-emerald-600 ring-1 ring-emerald-600/20 bg-emerald-50/50'
+                  : 'border-emerald-200/80 bg-emerald-50/30'
+              }`}
+              onClick={() => {
+                handleTabChange('stats');
+                setSummaryModalOpen(false);
+              }}
+            >
+              <CardContent className="p-4 flex items-center gap-3.5">
+                <div className="h-11 w-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                  <BarChart3 className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium text-emerald-900/80">Montant recouvré</div>
+                  <div className="text-xl sm:text-2xl font-bold text-emerald-950 tabular-nums leading-tight mt-0.5 break-words">
+                    {Math.round(Number(filteredStats?.montant_total || 0)).toLocaleString('fr-FR')} FCFA
+                  </div>
+                  <p className="text-xs text-slate-600 mt-0.5">Transactions &amp; amendes</p>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Conteneur principal unique à onglets (ordre métier naturel, sans cartes imbriquées) */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">

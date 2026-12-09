@@ -601,8 +601,14 @@ const startServer = async (): Promise<HttpServer> => {
         try {
           const user = seededUser || (await storage.getUserByUsername('reforest_admin'));
           if (user?.id) {
-            await storage.createUserDomain({ userId: user.id, domain: 'REBOISEMENT', role: 'admin', active: true } as any);
-            log('🔗 Domaine REBOISEMENT lié à reforest_admin', 'seed');
+            const existingDomains = await storage.getUserDomainsByUserId(user.id, { skipSuperAdminCheck: true });
+            const hasReforestDomain = existingDomains.some(
+              (d) => String(d.domain || '').toUpperCase() === 'REBOISEMENT'
+            );
+            if (!hasReforestDomain) {
+              await storage.createUserDomain({ userId: user.id, domain: 'REBOISEMENT', role: 'admin', active: true } as any);
+              log('🔗 Domaine REBOISEMENT lié à reforest_admin', 'seed');
+            }
           }
         } catch (linkErr) {
           log('⚠️ Impossible de lier le domaine REBOISEMENT à reforest_admin (peut déjà exister)', 'seed');

@@ -1,4 +1,5 @@
 import { loadEcoZones } from '@/components/data/data';
+import { AbattageIcon, FeuxBrousseIcon } from '@/components/icons/CustomIcons';
 import AmodiataireMapView from '@/components/map/AmodiataireMapView';
 import MapComponent from '@/components/MapComponent';
 import { useAuth } from '@/contexts/AuthContext';
@@ -1378,17 +1379,37 @@ const FullMapPage: React.FC = () => {
 
 
 
+  // Autorisation d'affichage du bouton Abattage :
+  // Visible pour admin, superadmin, agents secteur/sub-agent (circonscription), agents régionaux (région) et cadres pilotage territorial.
+  // Masqué uniquement pour chasseurs, guides et rôles Alerte purs hors périmètre Chasse.
+  const canViewAbattage = useMemo(() => {
+    if (!user) return false;
+    const roleLower = String(user.role || '').toLowerCase();
+    if (roleLower === 'hunter' || roleLower === 'hunting-guide') return false;
+    const isChasseStaffRole =
+      isUserSuperAdmin(user) ||
+      roleLower.includes('admin') ||
+      roleLower.includes('agent') ||
+      roleLower.includes('sub-agent') ||
+      roleLower.includes('sector') ||
+      roleLower.includes('secteur') ||
+      roleLower.includes('regional');
+    const hasTerritorialPilotage = Boolean((user as any)?.territorialScope);
+    const currentDomain = String((user as any)?.currentDomain || '').toUpperCase();
+    const isChasseDomain = currentDomain === 'CHASSE';
+    const isPureAlerteRole =
+      !isChasseStaffRole &&
+      !hasTerritorialPilotage &&
+      !isChasseDomain &&
+      Boolean((user as any)?.isDefaultRole || (user as any)?.isSupervisorRole);
+    return !isPureAlerteRole;
+  }, [user]);
+
   // Charger le nombre d'abattages en tâche de fond pour afficher le badge même sans clic
   useEffect(() => {
     const loadCount = async () => {
       try {
-        const hasTerritorialPilotage = Boolean((user as any)?.territorialScope);
-        if (
-          !user ||
-          user?.role === 'hunter' ||
-          user?.role === 'hunting-guide' ||
-          (!hasTerritorialPilotage && ((user as any)?.isDefaultRole || (user as any)?.isSupervisorRole))
-        ) {
+        if (!canViewAbattage) {
           setHuntingReportsCount(0);
           return;
         }
@@ -1396,9 +1417,10 @@ const FullMapPage: React.FC = () => {
         const role = (user?.role || '').toLowerCase();
         const isNationalPilotage = String((user as any)?.territorialScope || '').toLowerCase() === 'national';
         const isAdmin = role.includes('admin') || isUserSuperAdmin(user) || isNationalPilotage;
-        const isRegional = role.includes('regional');
+        const hasDept = Boolean((user as any)?.departement || (user as any)?.zone);
+        const isRegional = role.includes('regional') || (role === 'agent' && !hasDept);
         const isAgentGeneric = role.includes('agent');
-        const isSector = role.includes('sector') || role.includes('secteur') || role.includes('sub-agent') || (isAgentGeneric && !!(user as any)?.departement);
+        const isSector = role.includes('sector') || role.includes('secteur') || role.includes('sub-agent') || (isAgentGeneric && hasDept);
         if (isAdmin) {
           qs.push('scope=all');
         }
@@ -1479,7 +1501,7 @@ const FullMapPage: React.FC = () => {
     };
     // Charger au montage et lorsque la zone/role change
     loadCount();
-  }, [user?.role, (user as any)?.region, (user as any)?.departement, (user as any)?.territorialScope]);
+  }, [canViewAbattage, user?.role, (user as any)?.region, (user as any)?.departement, (user as any)?.zone, (user as any)?.territorialScope]);
 
   return (
     <div className="map-page-container">
@@ -1728,52 +1750,42 @@ const FullMapPage: React.FC = () => {
             }}
             title="Afficher/Masquer les infractions par région"
           >
-            <span style={{ position: 'relative', display: 'inline-block', width: 26, height: 26, marginRight: controlsCollapsed ? 0 : 6 }}>
-              <FaExclamationTriangle style={{ fontSize: 20, color: showInfractions ? '#f97316' : '#fdba74' }} />
-              {(() => {
-                const total = Object.values(infractionsCountsByRegion).reduce((a, b) => a + (b || 0), 0);
-                if (!total) return null;
-                return (
-                  <span
-                    style={{
-                      position: 'absolute',
-                      top: -6,
-                      right: -10,
-                      width: 20,
-                      height: 20,
-                      background: '#065f46',
-                      color: 'white',
-                      borderRadius: '50%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: 12,
-                      lineHeight: '20px'
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      // toggle panel from total badge
-                      if (infractionsPanel) { setInfractionsPanel(null); return; }
-                      // choose user's region if present with >0, else region with max count
-                      const pick = () => {
-                        const hasUserRegion = userRegion && infractionsCountsByRegion[userRegion] > 0;
-                        if (hasUserRegion) return getOriginalRegionName(userRegion);
-                        let bestKey: string | null = null; let bestVal = -1;
-                        for (const [k, v] of Object.entries(infractionsCountsByRegion)) {
-                          if ((v || 0) > bestVal) { bestVal = v || 0; bestKey = k; }
-                        }
-                        if (bestKey) return getOriginalRegionName(bestKey);
-                        return '';
-                      };
-                      const region = pick();
-                      if (region) handleInfractionsRegionClick(region);
-                    }}
-                    aria-label="Total des infractions"
-                  >{total}</span>
-                );
-              })()}
-            </span>
+            <FaExclamationTriangle style={{ fontSize: 18, color: '#d97706', marginRight: controlsCollapsed ? 0 : 6 }} />
             <span>Infractions</span>
+            {(() => {
+              const total = Object.values(infractionsCountsByRegion).reduce((a, b) => a + (b || 0), 0);
+              if (!total) return null;
+              return (
+                <span
+                  className="protected-badge"
+                  style={{
+                    marginLeft: 'auto',
+                    background: '#d97706',
+                    color: '#ffffff',
+                    fontWeight: 700,
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    // toggle panel from total badge
+                    if (infractionsPanel) { setInfractionsPanel(null); return; }
+                    // choose user's region if present with >0, else region with max count
+                    const pick = () => {
+                      const hasUserRegion = userRegion && infractionsCountsByRegion[userRegion] > 0;
+                      if (hasUserRegion) return getOriginalRegionName(userRegion);
+                      let bestKey: string | null = null; let bestVal = -1;
+                      for (const [k, v] of Object.entries(infractionsCountsByRegion)) {
+                        if ((v || 0) > bestVal) { bestVal = v || 0; bestKey = k; }
+                      }
+                      if (bestKey) return getOriginalRegionName(bestKey);
+                      return '';
+                    };
+                    const region = pick();
+                    if (region) handleInfractionsRegionClick(region);
+                  }}
+                  aria-label="Total des infractions"
+                >{total}</span>
+              );
+            })()}
           </button>
           </span>
           {/* Puis les autres boutons */}
@@ -2102,7 +2114,7 @@ const FullMapPage: React.FC = () => {
                     style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', minWidth: 'auto' }}
                     title="Feux de brousse"
                   >
-                    <FaFire style={{ color: '#dc2626', fontSize: '16px' }} />
+                    <FeuxBrousseIcon size={16} style={{ color: '#ea580c' }} />
                     <span className="protected-label">Feux de brousse</span>
                     {renderProtectedZoneCount(feuxBrousseGeoJSON)}
                   </button>
@@ -2290,8 +2302,8 @@ const FullMapPage: React.FC = () => {
               </button>
             </>
           )}
-          {/* Bouton Abattage: admin/agents et cadres pilotage territorial - masqué pour chasseurs/guides et rôles Alerte purs */}
-          {!(user?.role === 'hunter' || user?.role === 'hunting-guide') && (Boolean((user as any)?.territorialScope) || !((user as any)?.isDefaultRole || (user as any)?.isSupervisorRole)) && (
+          {/* Bouton Abattage: admin, agents secteur (circonscription), agents régionaux (région) et cadres pilotage territorial */}
+          {canViewAbattage && (
             <button
               className={`map-control-button ${showHuntingReports ? 'active' : ''}`}
               onClick={async () => {
@@ -2307,8 +2319,9 @@ const FullMapPage: React.FC = () => {
                     // Détection correcte des agents régionaux et secteur
                     const isAgentGeneric = role === 'agent';
                     const isSubAgent = role === 'sub-agent';
-                    const isRegional = role.includes('regional') || (isAgentGeneric && !(user as any)?.departement);
-                    const isSector = role.includes('sector') || role.includes('secteur') || isSubAgent || (isAgentGeneric && !!(user as any)?.departement);
+                    const hasDept = Boolean((user as any)?.departement || (user as any)?.zone);
+                    const isRegional = role.includes('regional') || (isAgentGeneric && !hasDept);
+                    const isSector = role.includes('sector') || role.includes('secteur') || isSubAgent || (isAgentGeneric && hasDept);
                     if (isAdmin) {
                       qs.push('scope=all');
                     }
@@ -2390,37 +2403,27 @@ const FullMapPage: React.FC = () => {
                   setHuntingReportsData([]);
                 }
               }}
-              title="Afficher/Masquer les abattages déclarés"
+              title="Afficher/Masquer les espèces abattues (selon votre circonscription)"
             >
-              {/* Icône avec badge circulaire conditionnel */}
-              <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: 6 }}>
-                <FaBullseye />
-                {(() => {
-                  const count = showHuntingReports ? huntingReportsData.length : huntingReportsCount;
-                  if (!count || count <= 0) return null;
-                  return (
-                    <span
-                      style={{
-                        position: 'absolute',
-                        top: -6,
-                        right: -10,
-                        width: 20,
-                        height: 20,
-                        background: '#065f46',
-                        color: 'white',
-                        borderRadius: '50%',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: 12,
-                        lineHeight: '20px'
-                      }}
-                      aria-label="Nombre d'abattages affichés"
-                    >{count}</span>
-                  );
-                })()}
-              </span>
+              {/* Icône Abattage alignée à l'identique des autres boutons */}
+              <AbattageIcon size={18} style={{ color: '#be123c', marginRight: controlsCollapsed ? 0 : 6 }} />
               <span>Abattage</span>
+              {(() => {
+                const count = showHuntingReports ? huntingReportsData.length : huntingReportsCount;
+                if (!count || count <= 0) return null;
+                return (
+                  <span
+                    className="protected-badge"
+                    style={{
+                      marginLeft: 'auto',
+                      background: '#be123c',
+                      color: '#ffffff',
+                      fontWeight: 700,
+                    }}
+                    aria-label="Nombre d'abattages affichés"
+                  >{count}</span>
+                );
+              })()}
             </button>
           )}
           <button

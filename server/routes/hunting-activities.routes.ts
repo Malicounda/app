@@ -16,13 +16,26 @@ router.get('/', async (req, res) => {
   try {
     const currentUser = req.user as any;
     const role = String(currentUser?.role || '').toLowerCase();
-    const isAdmin = role.includes('admin');
+    const isAdmin = role.includes('admin') || Boolean(currentUser?.isSuperAdmin);
+
+    const normalizeGeoValue = (val: unknown): string =>
+      String(val || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/['’\-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const sqlNormExpr = (col: any) =>
+      sql`LOWER(TRIM(REGEXP_REPLACE(TRANSLATE(COALESCE(${col}, ''), 'àáâãäåçèéêëìíîïñòóôõöùúûüýÿÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝ''’-', 'aaaaaaceeeeiiiinooooouuuuyyAAAAAACEEEEIIIINOOOOOUUUUY   '), '\\s+', ' ', 'g')))`;
     
     // Détection correcte des agents régionaux et secteur
     const isAgentGeneric = role === 'agent';
     const isSubAgent = role === 'sub-agent';
-    const isRegional = role.includes('regional') || (isAgentGeneric && !currentUser?.departement);
-    const isSector = role.includes('sector') || role.includes('secteur') || isSubAgent || (isAgentGeneric && !!currentUser?.departement);
+    const hasSessionDept = Boolean(currentUser?.departement || currentUser?.zone);
+    const isRegional = role.includes('regional') || (isAgentGeneric && !hasSessionDept);
+    const isSector = role.includes('sector') || role.includes('secteur') || isSubAgent || (isAgentGeneric && hasSessionDept);
     
     const scope = String(req.query.scope || '').toLowerCase();
     const limit = Math.min(Number(req.query.limit) || 500, 5000);
@@ -40,74 +53,78 @@ router.get('/', async (req, res) => {
       console.log('[GET /hunting-activities] Mode NATIONAL/ADMIN - Toutes les activités');
       whereClause = sql`TRUE`;
     } else if (pilotageLevel === 'regional' && pilotage?.region) {
-      const regionName = pilotage.region;
+      const regNorm = normalizeGeoValue(pilotage.region);
       whereClause = sql`
         ha.lat IS NOT NULL AND ha.lon IS NOT NULL
         AND (
-          LOWER(COALESCE(ha.region, '')) = LOWER(${regionName})
+          ${sqlNormExpr(sql`ha.region`)} = ${regNorm}
+          OR ${sqlNormExpr(sql`ha.region`)} LIKE ${'%' + regNorm + '%'}
           OR EXISTS (
             SELECT 1 FROM regions r 
-            WHERE LOWER(r.nom) = LOWER(${regionName})
+            WHERE ${sqlNormExpr(sql`r.nom`)} = ${regNorm}
               AND ST_Intersects(r.geom, ST_Transform(ST_SetSRID(ST_Point(ha.lon, ha.lat), 4326), ST_SRID(r.geom)))
           )
         )
       ` as any;
     } else if ((pilotageLevel === 'departemental' || pilotageLevel === 'arrondissement') && (pilotage?.departement || pilotage?.region)) {
-      const regionName = pilotage.region || '';
-      const deptName = pilotage.departement || '';
-      whereClause = deptName
+      const regNorm = normalizeGeoValue(pilotage.region || '');
+      const deptNorm = normalizeGeoValue(pilotage.departement || '');
+      whereClause = deptNorm
         ? (sql`
           ha.lat IS NOT NULL AND ha.lon IS NOT NULL
           AND (
-            LOWER(COALESCE(ha.departement, '')) = LOWER(${deptName})
+            ${sqlNormExpr(sql`ha.departement`)} = ${deptNorm}
+            OR ${sqlNormExpr(sql`ha.departement`)} LIKE ${'%' + deptNorm + '%'}
             OR EXISTS (
               SELECT 1 FROM departements d 
-              WHERE LOWER(d.nom) = LOWER(${deptName})
+              WHERE ${sqlNormExpr(sql`d.nom`)} = ${deptNorm}
                 AND ST_Intersects(d.geom, ST_Transform(ST_SetSRID(ST_Point(ha.lon, ha.lat), 4326), ST_SRID(d.geom)))
             )
           )
         ` as any)
-        : (sql`LOWER(COALESCE(ha.region, '')) = LOWER(${regionName})` as any);
+        : (sql`(${sqlNormExpr(sql`ha.region`)} = ${regNorm} OR ${sqlNormExpr(sql`ha.region`)} LIKE ${'%' + regNorm + '%'})` as any);
     } else if (isRegional || isSector) {
-      // Agents: filtrer par région/département via coordonnées GPS
+      // Agents: filtrer par circonscription (département pour secteur, région pour régional) - insensible aux accents + PostGIS
       const userRows: any[] = await db.execute(sql`
         SELECT region, departement FROM users WHERE id = ${currentUser.id} LIMIT 1
       ` as any);
       const userInfo = userRows?.[0];
-      console.log('[GET /hunting-activities] User info:', { region: userInfo?.region, departement: userInfo?.departement });
-      
-      if (userInfo?.region) {
-        const regionName = String(userInfo.region).trim();
-        
-        if (isSector && userInfo?.departement) {
-          const deptName = String(userInfo.departement).trim();
-          console.log(`[GET /hunting-activities] Filtrage SECTEUR: region=${regionName}, departement=${deptName}`);
-          // Filtrer par région ET département
-          whereClause = sql`
-            ha.lat IS NOT NULL AND ha.lon IS NOT NULL
-            AND EXISTS (
-              SELECT 1 FROM regions r 
-              WHERE LOWER(r.nom) = LOWER(${regionName})
-                AND ST_Intersects(r.geom, ST_Transform(ST_SetSRID(ST_Point(ha.lon, ha.lat), 4326), ST_SRID(r.geom)))
-            )
-            AND EXISTS (
+      const rawRegion = String(userInfo?.region || currentUser?.region || '').trim();
+      const rawDept = String(userInfo?.departement || currentUser?.departement || currentUser?.zone || '').trim();
+      const regionNorm = normalizeGeoValue(rawRegion);
+      const deptNorm = normalizeGeoValue(rawDept);
+      console.log('[GET /hunting-activities] User info:', { region: rawRegion, departement: rawDept });
+
+      if ((isSector || Boolean(deptNorm)) && deptNorm) {
+        console.log(`[GET /hunting-activities] Filtrage SECTEUR: region=${regionNorm}, departement=${deptNorm}`);
+        whereClause = sql`
+          ha.lat IS NOT NULL AND ha.lon IS NOT NULL
+          AND (
+            ${sqlNormExpr(sql`ha.departement`)} = ${deptNorm}
+            OR ${sqlNormExpr(sql`ha.departement`)} LIKE ${'%' + deptNorm + '%'}
+            OR EXISTS (
               SELECT 1 FROM departements d 
-              WHERE LOWER(d.nom) = LOWER(${deptName})
+              WHERE ${sqlNormExpr(sql`d.nom`)} = ${deptNorm}
                 AND ST_Intersects(d.geom, ST_Transform(ST_SetSRID(ST_Point(ha.lon, ha.lat), 4326), ST_SRID(d.geom)))
             )
-          ` as any;
-        } else {
-          console.log(`[GET /hunting-activities] Filtrage REGIONAL: region=${regionName}`);
-          // Filtrer par région uniquement
-          whereClause = sql`
-            ha.lat IS NOT NULL AND ha.lon IS NOT NULL
-            AND EXISTS (
+          )
+        ` as any;
+      } else if (regionNorm) {
+        console.log(`[GET /hunting-activities] Filtrage REGIONAL: region=${regionNorm}`);
+        whereClause = sql`
+          ha.lat IS NOT NULL AND ha.lon IS NOT NULL
+          AND (
+            ${sqlNormExpr(sql`ha.region`)} = ${regionNorm}
+            OR ${sqlNormExpr(sql`ha.region`)} LIKE ${'%' + regionNorm + '%'}
+            OR EXISTS (
               SELECT 1 FROM regions r 
-              WHERE LOWER(r.nom) = LOWER(${regionName})
+              WHERE ${sqlNormExpr(sql`r.nom`)} = ${regionNorm}
                 AND ST_Intersects(r.geom, ST_Transform(ST_SetSRID(ST_Point(ha.lon, ha.lat), 4326), ST_SRID(r.geom)))
             )
-          ` as any;
-        }
+          )
+        ` as any;
+      } else {
+        return res.json([]);
       }
     } else {
       // Chasseurs/guides: seulement leurs propres activités

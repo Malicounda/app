@@ -1,10 +1,10 @@
+import { AbattageIcon } from "@/components/icons/CustomIcons";
 import MapComponent from "@/components/MapComponent";
 import { useAuth } from "@/contexts/AuthContext";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import type { DepartementProperties, RegionProperties } from "@/lib/geoData";
 import React, { useEffect, useState } from "react";
 import {
-  FaBullseye,
   FaChevronDown,
   FaChevronLeft,
   FaChevronRight,
@@ -233,9 +233,12 @@ export default function AmodiataireMapView() {
               className={`${btnBase} ${showAbattages ? btnActive : btnInactive}`}
               onClick={() => setShowAbattages((v) => !v)}
             >
-              <FaBullseye className={`h-3.5 w-3.5 shrink-0 ${showAbattages ? "text-emerald-700" : "text-slate-500"}`} />
+              <AbattageIcon
+                size={15}
+                className={`shrink-0 ${showAbattages ? "text-rose-700" : "text-slate-500"}`}
+              />
               <span className="truncate">Abattages</span>
-              <span className="ml-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+              <span className="ml-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
                 {abattagesCount}
               </span>
             </button>

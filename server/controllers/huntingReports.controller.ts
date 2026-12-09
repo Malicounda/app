@@ -461,23 +461,33 @@ export const getHuntingReports = async (req: Request, res: Response) => {
   try {
     const authUser: any = (req as any).user || {};
     const role: string = String(authUser?.role || '').toLowerCase();
-    const isAdmin = role.includes('admin');
+    const isAdmin = role.includes('admin') || Boolean(authUser?.isSuperAdmin);
     const isRegional = role.includes('regional');
     const isSector = role.includes('sector') || role.includes('secteur') || role.includes('sub-agent');
     // Certains comptes ont le role générique "agent" sans qualifier "regional"; on les traite comme agents
     const isAgentGeneric = !isRegional && !isSector && role.includes('agent');
 
+    const normalizeGeoValue = (val: unknown): string =>
+      String(val || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/['’\-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const sqlNormExpr = (col: any) =>
+      sql`LOWER(TRIM(REGEXP_REPLACE(TRANSLATE(COALESCE(${col}, ''), 'àáâãäåçèéêëìíîïñòóôõöùúûüýÿÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝ''’-', 'aaaaaaceeeeiiiinooooouuuuyyAAAAAACEEEEIIIINOOOOOUUUUY   '), '\\s+', ' ', 'g')))`;
+
     // Query params
     const scope = String((req.query.scope as string) || '').toLowerCase();
-    const region = (req.query.region as string) || null;
-    const departement = (req.query.departement as string) || null;
     const limitRaw = Number((req.query.limit as string) || 500);
     const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 5000) : 500;
 
     // Backward compatibility: user's own reports by default
     const requestedUserId = Number((req.query.userId as string) || authUser?.id);
 
-    // Build WHERE conditions based on permissions (robuste)
+    // Build WHERE conditions based on permissions (robuste, insensible aux accents + fallback PostGIS)
     let whereSql: any = null;
     try {
       const pilotage =
@@ -489,46 +499,92 @@ export const getHuntingReports = async (req: Request, res: Response) => {
         // National (admin scope=all ou cadre Pilotage national): pas de filtre géographique
         whereSql = sql`TRUE`;
       } else if (pilotageLevel === 'regional' && pilotage?.region) {
-        whereSql = sql`(COALESCE(de.region, '') ILIKE '%' || ${pilotage.region.toLowerCase()} || '%')` as any;
+        const regNorm = normalizeGeoValue(pilotage.region);
+        whereSql = sql`(
+          ${sqlNormExpr(sql`de.region`)} = ${regNorm}
+          OR ${sqlNormExpr(sql`de.region`)} LIKE ${'%' + regNorm + '%'}
+          OR (
+            de.lat IS NOT NULL AND de.lon IS NOT NULL
+            AND EXISTS (
+              SELECT 1 FROM regions r
+              WHERE ${sqlNormExpr(sql`r.nom`)} = ${regNorm}
+                AND ST_Intersects(r.geom, ST_Transform(ST_SetSRID(ST_Point(de.lon, de.lat), 4326), ST_SRID(r.geom)))
+            )
+          )
+        )` as any;
       } else if (pilotageLevel === 'departemental' && pilotage?.departement) {
-        whereSql = sql`(COALESCE(de.departement, '') ILIKE '%' || ${pilotage.departement.toLowerCase()} || '%')` as any;
+        const deptNorm = normalizeGeoValue(pilotage.departement);
+        whereSql = sql`(
+          ${sqlNormExpr(sql`de.departement`)} = ${deptNorm}
+          OR ${sqlNormExpr(sql`de.departement`)} LIKE ${'%' + deptNorm + '%'}
+          OR (
+            de.lat IS NOT NULL AND de.lon IS NOT NULL
+            AND EXISTS (
+              SELECT 1 FROM departements d
+              WHERE ${sqlNormExpr(sql`d.nom`)} = ${deptNorm}
+                AND ST_Intersects(d.geom, ST_Transform(ST_SetSRID(ST_Point(de.lon, de.lat), 4326), ST_SRID(d.geom)))
+            )
+          )
+        )` as any;
       } else if (pilotageLevel === 'arrondissement' && (pilotage?.arrondissement || pilotage?.departement)) {
+        const targetNorm = normalizeGeoValue(pilotage.arrondissement || pilotage.departement);
         whereSql = pilotage.arrondissement
-          ? (sql`(COALESCE(de.arrondissement, '') ILIKE '%' || ${pilotage.arrondissement.toLowerCase()} || '%')` as any)
-          : (sql`(COALESCE(de.departement, '') ILIKE '%' || ${String(pilotage.departement).toLowerCase()} || '%')` as any);
+          ? (sql`(${sqlNormExpr(sql`de.arrondissement`)} = ${targetNorm} OR ${sqlNormExpr(sql`de.arrondissement`)} LIKE ${'%' + targetNorm + '%'})` as any)
+          : (sql`(
+              ${sqlNormExpr(sql`de.departement`)} = ${targetNorm}
+              OR ${sqlNormExpr(sql`de.departement`)} LIKE ${'%' + targetNorm + '%'}
+              OR (
+                de.lat IS NOT NULL AND de.lon IS NOT NULL
+                AND EXISTS (
+                  SELECT 1 FROM departements d
+                  WHERE ${sqlNormExpr(sql`d.nom`)} = ${targetNorm}
+                    AND ST_Intersects(d.geom, ST_Transform(ST_SetSRID(ST_Point(de.lon, de.lat), 4326), ST_SRID(d.geom)))
+                )
+              )
+            )` as any);
       } else if (isRegional || isSector || isAgentGeneric) {
-        // Récupérer la zone de l'agent
+        // Récupérer la circonscription de l'agent depuis PostgreSQL (avec fallback sur req.user)
         const agentRows: any[] = await db.execute(sql`
           SELECT region, departement FROM users WHERE id = ${authUser.id} LIMIT 1
         ` as any);
         const agent = agentRows?.[0];
+        const rawRegion = String(agent?.region || authUser?.region || '').trim();
+        const rawDept = String(agent?.departement || authUser?.departement || authUser?.zone || '').trim();
+        const regionNorm = normalizeGeoValue(rawRegion);
+        const deptNorm = normalizeGeoValue(rawDept);
 
-        if (agent?.region) {
-          const agentRegion = String(agent.region || '').toLowerCase().trim();
-          const hasDept = !!agent?.departement;
-          const agentDept = hasDept ? String(agent.departement || '').toLowerCase().trim() : null;
-
-          // Filtrage TEXTE avec ILIKE (insensible à la casse)
-          if ((isSector || hasDept) && agentDept) {
-            // Agent de secteur: contraindre à la région ET au département
-            whereSql = sql`
-              (
-                COALESCE(de.region, '') ILIKE '%' || ${agentRegion} || '%'
-                AND COALESCE(de.departement, '') ILIKE '%' || ${agentDept} || '%'
+        if ((isSector || Boolean(deptNorm)) && deptNorm) {
+          // Agent de secteur : uniquement les espèces abattues dans sa circonscription (département)
+          whereSql = sql`(
+            ${sqlNormExpr(sql`de.departement`)} = ${deptNorm}
+            OR ${sqlNormExpr(sql`de.departement`)} LIKE ${'%' + deptNorm + '%'}
+            OR (
+              de.lat IS NOT NULL AND de.lon IS NOT NULL
+              AND EXISTS (
+                SELECT 1 FROM departements d
+                WHERE ${sqlNormExpr(sql`d.nom`)} = ${deptNorm}
+                  AND ST_Intersects(d.geom, ST_Transform(ST_SetSRID(ST_Point(de.lon, de.lat), 4326), ST_SRID(d.geom)))
               )
-            ` as any;
-            console.log(`[getHuntingReports] Using ILIKE filter for sector agent. region=${agentRegion}, departement=${agentDept}`);
-          } else {
-            // Agent régional: contraindre à la région
-            whereSql = sql`
-              (
-                COALESCE(de.region, '') ILIKE '%' || ${agentRegion} || '%'
+            )
+          )` as any;
+          console.log(`[getHuntingReports] Sector filter: region=${regionNorm}, departement=${deptNorm}`);
+        } else if (regionNorm) {
+          // Agent régional : uniquement les espèces abattues dans sa région
+          whereSql = sql`(
+            ${sqlNormExpr(sql`de.region`)} = ${regionNorm}
+            OR ${sqlNormExpr(sql`de.region`)} LIKE ${'%' + regionNorm + '%'}
+            OR (
+              de.lat IS NOT NULL AND de.lon IS NOT NULL
+              AND EXISTS (
+                SELECT 1 FROM regions r
+                WHERE ${sqlNormExpr(sql`r.nom`)} = ${regionNorm}
+                  AND ST_Intersects(r.geom, ST_Transform(ST_SetSRID(ST_Point(de.lon, de.lat), 4326), ST_SRID(r.geom)))
               )
-            ` as any;
-            console.log(`[getHuntingReports] Using ILIKE filter for regional agent. region=${agentRegion}`);
-          }
+            )
+          )` as any;
+          console.log(`[getHuntingReports] Regional filter: region=${regionNorm}`);
         } else {
-          console.warn(`[getHuntingReports] Agent ${authUser.id} has no region defined, returning no results.`);
+          console.warn(`[getHuntingReports] Agent ${authUser.id} has no region/departement defined, returning no results.`);
           return res.json([]);
         }
       } else {

@@ -1,4 +1,6 @@
 import React from 'react';
+import { Flame, Trees } from 'lucide-react';
+import { GiWinchesterRifle } from 'react-icons/gi';
 import {
     MdArrowDownward,
     MdArrowUpward,
@@ -27,7 +29,7 @@ import {
     MdWork
 } from 'react-icons/md';
 
-interface IconProps { className?: string; size?: number }
+interface IconProps { className?: string; size?: number; style?: React.CSSProperties }
 
 // Icône Profil Utilisateur
 export const UserProfileIcon: React.FC<IconProps> = ({ className = "", size = 24 }) => (
@@ -124,9 +126,48 @@ export const ThemeIcon: React.FC<IconProps> = ({ className = "", size = 24 }) =>
   <MdPalette className={className} size={size} />
 );
 
+// Icône Abattage / Prélèvements : fusil de chasse réaliste
+export const AbattageIcon: React.FC<IconProps> = ({ className = "", size = 20, style }) => (
+  <GiWinchesterRifle className={className} size={size} style={style} />
+);
+
+// Icône Feux de brousse (flamme simple et lisible)
+export const FeuxBrousseIcon: React.FC<IconProps> = ({ className = "", size = 16, style }) => (
+  <Flame className={className} size={size} strokeWidth={2.2} style={style} />
+);
+
+// Icône Braconnage (viseur barré simple et distinct)
+export const BraconnageIcon: React.FC<IconProps> = ({ className = "", size = 16, style }) => (
+  <svg
+    viewBox="0 0 24 24"
+    width={size}
+    height={size}
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2.2}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    style={style}
+    aria-hidden="true"
+  >
+    <circle cx="12" cy="12" r="8" />
+    <line x1="12" y1="2" x2="12" y2="5.5" />
+    <line x1="12" y1="18.5" x2="12" y2="22" />
+    <line x1="2" y1="12" x2="5.5" y2="12" />
+    <line x1="18.5" y1="12" x2="22" y2="12" />
+    <line x1="6.3" y1="6.3" x2="17.7" y2="17.7" />
+  </svg>
+);
+
+// Icône Coupe de bois / Trafic de bois
+export const CoupeBoisIcon: React.FC<IconProps> = ({ className = "", size = 16, style }) => (
+  <Trees className={className} size={size} strokeWidth={2.2} style={style} />
+);
+
 // Icône Rapports de Chasse
-export const HuntingReportsIcon: React.FC<IconProps> = ({ className = "", size = 24 }) => (
-  <MdGpsFixed className={className} size={size} />
+export const HuntingReportsIcon: React.FC<IconProps> = ({ className = "", size = 24, style }) => (
+  <AbattageIcon className={className} size={Math.max(14, Math.round(size * 0.72))} style={style} />
 );
 
 // Icône Activités de Chasse

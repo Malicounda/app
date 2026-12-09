@@ -1,5 +1,4 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { useAuth } from "@/contexts/AuthContext";
 import { Link } from "wouter";
 import {
   Bell,
@@ -62,19 +61,8 @@ const NAV_CARDS = [
 ];
 
 export default function SousSecteurDashboard() {
-  const { user } = useAuth();
-
   return (
     <div className="flex-1 space-y-6 p-3 sm:p-6 md:p-8 max-w-full overflow-x-hidden">
-      <div className="flex items-center gap-3 mb-2 min-w-0">
-        <div className="h-9 w-9 rounded-full bg-teal-100 flex items-center justify-center shrink-0">
-          <User className="h-4 w-4 text-teal-700" />
-        </div>
-        <p className="text-sm font-medium text-gray-600 truncate">
-          {user?.firstName || user?.username || ""}
-        </p>
-      </div>
-
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {NAV_CARDS.map((card) => (
           <Link key={card.href} href={card.href}>

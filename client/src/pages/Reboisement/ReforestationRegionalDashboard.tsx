@@ -175,9 +175,7 @@ export default function ReforestationRegionalDashboard() {
             <span className="bg-green-100 text-green-800 text-xs font-semibold px-3 py-1 rounded-lg ml-2">Division REBOISEMENT</span>
           </div>
           <div className="mt-1 text-lg">
-            <span className="font-semibold text-green-900 uppercase">{user?.firstName} {user?.lastName}</span>
-            <span className="mx-2 text-green-700">|</span>
-            <span className="text-green-700">Région: <span className="font-bold lowercase text-green-800">{user?.region || "Non définie"}</span></span>
+            <span className="text-green-700">Région : <span className="font-bold uppercase text-green-900">{user?.region || "Non définie"}</span></span>
           </div>
         </div>
       </div>

@@ -3215,8 +3215,8 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
         return result[0];
       } catch (error) {
         const anyErr = error as any;
-        // 23505: unique_violation
-        if (anyErr?.code === '23505') {
+        // 23505: unique_violation (Drizzle 0.45+ encapsule PostgresError dans error.cause)
+        if (anyErr?.code === '23505' || anyErr?.cause?.code === '23505') {
           try {
             const existing = await db
               .select()

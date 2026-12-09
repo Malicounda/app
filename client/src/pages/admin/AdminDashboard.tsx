@@ -4,7 +4,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Download, FileSpreadsheet, Printer } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { differenceInDays } from "date-fns";
+import { CampaignStatusBanner } from "@/components/campaign/CampaignStatusBanner";
 
 // Type partagé pour les données de répartition par catégorie
 type BreakdownRow = {
@@ -59,11 +59,11 @@ function CategoryRowItem({
   const hasSubItems = section.items.length > 0;
 
   return (
-    <div className="border-b border-slate-100 last:border-b-0">
+    <div className="border-b border-slate-200 last:border-b-0">
       <button
         type="button"
         onClick={() => hasSubItems && setOpen((v) => !v)}
-        className="w-full flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 hover:bg-slate-50/80 transition-colors text-left"
+        className="w-full flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 hover:bg-slate-100 transition-colors text-left"
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <span
@@ -71,27 +71,27 @@ function CategoryRowItem({
             style={{ backgroundColor: dotColor }}
             aria-hidden
           />
-          <span className="text-sm font-bold text-slate-900 tracking-tight truncate">
+          <span className="text-sm font-bold text-slate-950 tracking-tight truncate">
             {formatCategoryDisplay(section.header)}
           </span>
-          <span className="text-xs sm:text-sm text-slate-500 whitespace-nowrap">
+          <span className="text-xs sm:text-sm font-medium text-slate-800 whitespace-nowrap">
             ({hunters.toLocaleString("fr-FR")} {hunters > 1 ? "chasseurs" : "chasseur"} - {permits.toLocaleString("fr-FR")} permis)
           </span>
           {hasSubItems && (
-            <span className="text-slate-400 shrink-0 ml-0.5">
+            <span className="text-slate-800 shrink-0 ml-0.5">
               {open ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
             </span>
           )}
         </div>
-        <span className="text-sm sm:text-base font-bold text-slate-900 whitespace-nowrap shrink-0">
+        <span className="text-sm sm:text-base font-bold text-slate-950 whitespace-nowrap shrink-0 tabular-nums">
           {amount.toLocaleString("fr-FR")} XOF
         </span>
       </button>
 
       {open && hasSubItems && (
-        <div className="bg-slate-50/70 border-t border-slate-100 px-4 sm:px-6 py-2 overflow-x-auto">
+        <div className="bg-slate-50 border-t border-slate-200 px-4 sm:px-6 py-2 overflow-x-auto">
           <div className="min-w-[420px] space-y-1">
-            <div className="grid grid-cols-[1fr_76px_76px_120px] gap-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            <div className="grid grid-cols-[1fr_76px_76px_120px] gap-2 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-900">
               <span>Sous-catégorie</span>
               <span className="text-right">Chasseurs</span>
               <span className="text-right">Permis</span>
@@ -100,21 +100,21 @@ function CategoryRowItem({
             {section.items.map((it) => (
               <div
                 key={it.categoryKey}
-                className="grid grid-cols-[1fr_76px_76px_120px] gap-2 py-1.5 border-t border-slate-200/60 text-xs sm:text-sm"
+                className="grid grid-cols-[1fr_76px_76px_120px] gap-2 py-1.5 border-t border-slate-200 text-xs sm:text-sm"
               >
                 <div className="min-w-0">
-                  <span className="font-medium text-slate-800">{it.labelFr}</span>
+                  <span className="font-semibold text-slate-950">{it.labelFr}</span>
                   {it.sousCategorie && (
-                    <span className="ml-1.5 text-xs text-slate-500">({it.sousCategorie})</span>
+                    <span className="ml-1.5 text-xs font-medium text-slate-800">({it.sousCategorie})</span>
                   )}
                 </div>
-                <span className="text-right text-slate-700 whitespace-nowrap">
+                <span className="text-right font-medium text-slate-900 whitespace-nowrap tabular-nums">
                   {Number(it.huntersCount || 0).toLocaleString("fr-FR")}
                 </span>
-                <span className="text-right text-slate-700 whitespace-nowrap">
+                <span className="text-right font-medium text-slate-900 whitespace-nowrap tabular-nums">
                   {Number(it.permitsCount || 0).toLocaleString("fr-FR")}
                 </span>
-                <span className="text-right font-semibold text-slate-900 whitespace-nowrap">
+                <span className="text-right font-bold text-slate-950 whitespace-nowrap tabular-nums">
                   {Number(it.totalAmount || 0).toLocaleString("fr-FR")} XOF
                 </span>
               </div>
@@ -508,63 +508,24 @@ const AdminDashboard = () => {
     };
   }, []);
 
-  const campaignBannerNode = useMemo(() => {
-    if (!activeCampaign) return null;
-    const text = activeCampaign.isActive
-      ? activeCampaign.notes || ""
-      : activeCampaign.inactiveNotes || "";
-    if (!text) return null;
-    const diffDays = Math.max(0, differenceInDays(new Date(activeCampaign.endDate), new Date())).toString();
-    const year = activeCampaign.year || "";
-    const parts = text.split(/(\[ANNEE\]|\[COMPTEUR\])/g);
-
-    return (
-      <div
-        className={`border px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium leading-relaxed ${
-          activeCampaign.isActive
-            ? "bg-emerald-50/80 border-emerald-200 text-emerald-900"
-            : "bg-red-50 border-red-200 text-red-800"
-        }`}
-      >
-        {parts.map((part: string, index: number) => {
-          if (part === "[ANNEE]") {
-            return (
-              <span key={index} className="text-red-600 font-bold">
-                {year}
-              </span>
-            );
-          }
-          if (part === "[COMPTEUR]") {
-            return (
-              <span key={index} className="text-red-600 font-bold">
-                {diffDays}
-              </span>
-            );
-          }
-          return <span key={index}>{part}</span>;
-        })}
-      </div>
-    );
-  }, [activeCampaign]);
-
   return (
-    <div ref={rootRef} className="flex flex-col w-full p-3 sm:p-5 space-y-4 sm:space-y-5">
-      {campaignBannerNode}
+    <div ref={rootRef} className="flex flex-col w-full p-3 sm:p-5 space-y-4 sm:space-y-5 text-slate-950">
+      <CampaignStatusBanner campaign={activeCampaign} />
 
       {/* Bandeau KPI unifié : Agents | Bloc fusionné (Coutumiers, Résidents, Touristes, Amodiataires, Guides) | Prélèvements | Taxes | Alertes */}
-      <div className="bg-white rounded-xl border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
-        <div className="grid grid-cols-1 lg:grid-cols-[0.95fr_2.5fr_0.85fr_0.85fr_0.85fr] divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80">
+      <div className="bg-white rounded-xl border border-slate-300 shadow-none overflow-hidden">
+        <div className="grid grid-cols-1 lg:grid-cols-[0.95fr_2.5fr_0.85fr_0.85fr_0.85fr] divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
           <div className="flex flex-col items-center justify-center py-4 px-3 text-center">
-            <span className="text-xs font-medium text-slate-500">
+            <span className="text-xs font-semibold text-slate-900">
               Agents du domaine
             </span>
-            <span className="mt-1 text-2xl font-semibold text-slate-900 tracking-tight tabular-nums">
+            <span className="mt-1 text-2xl font-bold text-slate-950 tracking-tight tabular-nums">
               {loadingOverview ? "..." : adminOverview?.counts?.agents ?? 0}
             </span>
           </div>
 
-          <div className="bg-slate-50/75 px-3 sm:px-4 py-3.5 flex items-center">
-            <div className="w-full grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-1 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
+          <div className="bg-slate-50 px-3 sm:px-4 py-3.5 flex items-center">
+            <div className="w-full grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-1 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
               {[
                 { label: "Coutumiers", value: adminOverview?.counts?.coutumiers ?? 0 },
                 { label: "Résidents", value: adminOverview?.counts?.residents ?? 0 },
@@ -576,10 +537,10 @@ const AdminDashboard = () => {
                   key={item.label}
                   className="flex flex-col items-center justify-center pt-1.5 sm:pt-0 px-1.5 text-center"
                 >
-                  <span className="text-[11px] sm:text-xs font-medium text-slate-500 whitespace-nowrap">
+                  <span className="text-[11px] sm:text-xs font-semibold text-slate-900 whitespace-nowrap">
                     {item.label}
                   </span>
-                  <span className="mt-1 text-xl font-semibold text-emerald-800 tracking-tight tabular-nums">
+                  <span className="mt-1 text-xl font-bold text-emerald-800 tracking-tight tabular-nums">
                     {loadingOverview ? "..." : item.value}
                   </span>
                 </div>
@@ -588,28 +549,28 @@ const AdminDashboard = () => {
           </div>
 
           <div className="flex flex-col items-center justify-center py-4 px-3 text-center">
-            <span className="text-xs font-medium text-slate-500">
+            <span className="text-xs font-semibold text-slate-900">
               Prélèvements
             </span>
-            <span className="mt-1 text-2xl font-semibold text-amber-700 tracking-tight tabular-nums">
+            <span className="mt-1 text-2xl font-bold text-amber-800 tracking-tight tabular-nums">
               {loadingOverview ? "..." : prelevementsCount.toLocaleString("fr-FR")}
             </span>
           </div>
 
           <div className="flex flex-col items-center justify-center py-4 px-3 text-center">
-            <span className="text-xs font-medium text-slate-500">
+            <span className="text-xs font-semibold text-slate-900">
               Taxes
             </span>
-            <span className="mt-1 text-2xl font-semibold text-slate-900 tracking-tight tabular-nums">
+            <span className="mt-1 text-2xl font-bold text-slate-950 tracking-tight tabular-nums">
               {loadingOverview ? "..." : totalTaxesCount.toLocaleString("fr-FR")}
             </span>
           </div>
 
           <div className="flex flex-col items-center justify-center py-4 px-3 text-center">
-            <span className="text-xs font-medium text-slate-500">
+            <span className="text-xs font-semibold text-slate-900">
               Alertes
             </span>
-            <span className="mt-1 text-2xl font-semibold text-rose-700 tracking-tight tabular-nums">
+            <span className="mt-1 text-2xl font-bold text-rose-800 tracking-tight tabular-nums">
               {loadingOverview ? "..." : adminOverview?.counts?.alerts ?? 0}
             </span>
           </div>
@@ -619,18 +580,18 @@ const AdminDashboard = () => {
       {/* Corps principal 2 colonnes : Répartition par catégories (gauche) + Recettes totales (droite) */}
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px] gap-4 sm:gap-5 items-start">
         {/* Colonne gauche : Répartition par catégories */}
-        <div className="bg-white rounded-xl border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
-          <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-[15px] font-semibold text-slate-900 tracking-tight">
+        <div className="bg-white rounded-xl border border-slate-300 shadow-none overflow-hidden">
+          <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-[15px] font-bold text-slate-950 tracking-tight">
               Répartition par catégories
             </h2>
             <div className="flex items-center gap-2">
-              <label htmlFor="region" className="text-xs sm:text-sm text-slate-600 font-medium">
+              <label htmlFor="region" className="text-xs sm:text-sm text-slate-900 font-semibold">
                 Région :
               </label>
               <select
                 id="region"
-                className="border border-slate-300 rounded-md px-2.5 py-1.5 text-xs sm:text-sm bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
+                className="border border-slate-300 rounded-md px-2.5 py-1.5 text-xs sm:text-sm font-medium bg-white text-slate-950 focus:outline-none focus:border-emerald-700"
                 value={selectedRegion}
                 onChange={(e) => setSelectedRegion(e.target.value)}
               >
@@ -645,9 +606,9 @@ const AdminDashboard = () => {
           </div>
 
           {loadingBreakdown ? (
-            <div className="px-5 py-8 text-sm text-slate-500">Chargement de la répartition...</div>
+            <div className="px-5 py-8 text-sm font-medium text-slate-800">Chargement de la répartition...</div>
           ) : visibleSections.length === 0 ? (
-            <div className="px-5 py-8 text-sm text-slate-500 text-center">
+            <div className="px-5 py-8 text-sm font-medium text-slate-800 text-center">
               Aucune recette enregistrée pour ce périmètre.
             </div>
           ) : (
@@ -659,28 +620,28 @@ const AdminDashboard = () => {
                   dotColor={
                     section.totals.amount > 0
                       ? CATEGORY_COLORS[idx % CATEGORY_COLORS.length]
-                      : "#94a3b8"
+                      : "#64748b"
                   }
                 />
               ))}
             </div>
           )}
 
-          <div className="px-4 sm:px-5 py-3.5 border-t border-slate-100 bg-slate-50/50 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+          <div className="px-4 sm:px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
             {zeroSections.length > 0 ? (
               <button
                 type="button"
                 onClick={() => setShowZeroCategories((v) => !v)}
-                className="text-slate-700 hover:text-emerald-700 underline underline-offset-2 font-medium transition-colors"
+                className="text-slate-900 hover:text-emerald-800 underline underline-offset-2 font-semibold transition-colors"
               >
                 {showZeroCategories
                   ? `Masquer les catégories sans recette (${zeroSections.length})`
                   : `Afficher / masquer les catégories sans recette (${zeroSections.length})`}
               </button>
             ) : (
-              <span className="text-slate-400">Toutes les catégories ont des recettes</span>
+              <span className="font-medium text-slate-800">Toutes les catégories ont des recettes</span>
             )}
-            <span className="font-semibold text-slate-800 whitespace-nowrap">
+            <span className="font-bold text-slate-950 whitespace-nowrap tabular-nums">
               Total : {grandTotals.hunters.toLocaleString("fr-FR")} chasseurs -{" "}
               {grandTotals.permits.toLocaleString("fr-FR")} permis
             </span>
@@ -689,10 +650,10 @@ const AdminDashboard = () => {
 
         {/* Colonne droite : Recettes totales Permis + Recettes totales Taxes */}
         <div className="space-y-4">
-          <div className="bg-white rounded-xl border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-5 space-y-3.5">
+          <div className="bg-white rounded-xl border border-slate-300 shadow-none p-5 space-y-3.5">
             <div>
-              <h2 className="text-[15px] font-semibold text-slate-900 tracking-tight">Recettes totales Permis</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <h2 className="text-[15px] font-bold text-slate-950 tracking-tight">Recettes totales Permis</h2>
+              <p className="text-xs font-medium text-slate-800 mt-0.5">
                 {selectedRegion
                   ? `Périmètre : ${selectedRegion}`
                   : activeCampaign?.year
@@ -702,13 +663,13 @@ const AdminDashboard = () => {
             </div>
 
             <div className="text-center py-1">
-              <div className="text-2xl sm:text-[28px] font-semibold text-emerald-800 tracking-tight tabular-nums">
+              <div className="text-2xl sm:text-[28px] font-bold text-emerald-800 tracking-tight tabular-nums">
                 {grandTotals.amount.toLocaleString("fr-FR")} XOF
               </div>
             </div>
 
             {/* Barre horizontale proportionnelle */}
-            <div className="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden flex">
+            <div className="w-full h-2.5 rounded-full bg-slate-200 overflow-hidden flex">
               {revenueSlices.length > 0 ? (
                 revenueSlices.map((slice) => (
                   <div
@@ -722,16 +683,16 @@ const AdminDashboard = () => {
                   />
                 ))
               ) : (
-                <div className="w-full h-full bg-slate-200/70" />
+                <div className="w-full h-full bg-slate-200" />
               )}
             </div>
           </div>
 
           {/* Carte Recettes totales Taxes */}
-          <div className="bg-white rounded-xl border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-5 space-y-3">
+          <div className="bg-white rounded-xl border border-slate-300 shadow-none p-5 space-y-3">
             <div>
-              <h2 className="text-[15px] font-semibold text-slate-900 tracking-tight">Recettes totales Taxes d&apos;abattage</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <h2 className="text-[15px] font-bold text-slate-950 tracking-tight">Recettes totales Taxes d&apos;abattage</h2>
+              <p className="text-xs font-medium text-slate-800 mt-0.5">
                 {selectedRegion
                   ? `Périmètre : ${selectedRegion}`
                   : activeCampaign?.year
@@ -743,7 +704,7 @@ const AdminDashboard = () => {
             </div>
 
             <div className="text-center py-1">
-              <div className="text-2xl sm:text-[28px] font-semibold text-slate-900 tracking-tight tabular-nums">
+              <div className="text-2xl sm:text-[28px] font-bold text-slate-950 tracking-tight tabular-nums">
                 {displayedTaxesAmount.toLocaleString("fr-FR")} XOF
               </div>
             </div>
@@ -756,7 +717,7 @@ const AdminDashboard = () => {
                 type="button"
                 disabled={!canExportCsv}
                 onClick={() => setExportMenuOpen((v) => !v)}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#166534] hover:bg-[#14532d] active:scale-[0.99] text-white font-semibold text-sm py-2.5 px-4 shadow-xs transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#166534] hover:bg-[#14532d] text-white font-semibold text-sm py-2.5 px-4 shadow-none transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 title={!canExportCsv ? "Export désactivé par l'administrateur" : "Exporter le rapport"}
               >
                 <Download className="w-4 h-4 shrink-0" />
@@ -764,21 +725,21 @@ const AdminDashboard = () => {
               </button>
 
               {exportMenuOpen && (
-                <div className="absolute left-0 right-0 bottom-full mb-2 rounded-lg border border-slate-200 bg-white shadow-lg overflow-hidden z-20">
+                <div className="absolute left-0 right-0 bottom-full mb-2 rounded-lg border border-slate-300 bg-white shadow-md overflow-hidden z-20">
                   <button
                     type="button"
                     onClick={handleExportPdf}
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-medium text-slate-800 hover:bg-emerald-50 hover:text-emerald-800 transition-colors text-left"
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-50 hover:text-emerald-900 transition-colors text-left"
                   >
-                    <Printer className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <Printer className="w-4 h-4 text-emerald-800 shrink-0" />
                     <span>Exporter en PDF (Impression)</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleExportExcel}
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-medium text-slate-800 hover:bg-emerald-50 hover:text-emerald-800 transition-colors text-left border-t border-slate-100"
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-50 hover:text-emerald-900 transition-colors text-left border-t border-slate-200"
                   >
-                    <FileSpreadsheet className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-800 shrink-0" />
                     <span>Exporter en Excel (.csv)</span>
                   </button>
                 </div>

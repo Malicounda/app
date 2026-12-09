@@ -1,4 +1,5 @@
 import { amodieesData, zicsData } from '@/components/data/data'; // Assuming these are exported
+import { BraconnageIcon, CoupeBoisIcon, FeuxBrousseIcon } from '@/components/icons/CustomIcons';
 import Legend from '@/components/Legend';
 import { RadiusControl } from '@/components/RadiusControl';
 import '@/components/RadiusControl.css';
@@ -1115,10 +1116,10 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
             btn.style.display = 'inline-block';
             btn.style.padding = '6px 10px';
             btn.style.fontSize = '12px';
-            btn.style.color = '#065f46';
-            btn.style.background = '#ecfdf5';
-            btn.style.borderBottom = '1px solid #d1fae5';
-            btn.innerHTML = 'Abattage';
+            btn.style.color = '#9f1239';
+            btn.style.background = '#fff1f2';
+            btn.style.borderBottom = '1px solid #fecdd3';
+            btn.innerHTML = '<span style="display:inline-flex;align-items:center;gap:5px;font-weight:600;"><span style="width:8px;height:8px;border-radius:9999px;background:#be123c;display:inline-block;"></span>Abattage</span>';
             L.DomEvent.on(btn, 'click', async (e: any) => {
               L.DomEvent.stop(e);
               try {
@@ -1690,342 +1691,71 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
 
       if (!show || !data.length) return;
 
-      // Regrouper les alertes par région
-      const alertsByRegion = new Map<string, typeof data>();
-      data.forEach(alert => {
-        const region = (alert.region || 'Inconnu').trim();
-        if (!alertsByRegion.has(region)) {
-          alertsByRegion.set(region, []);
-        }
-        alertsByRegion.get(region)!.push(alert);
-      });
-
-      const getAlertIcon = (nature?: string | null, isOld: boolean = false) => {
+      type AlertKind = 'feux_de_brousse' | 'braconnage' | 'trafic-bois' | 'other';
+      const classifyAlertKind = (nature?: string | null): AlertKind => {
         const n = (nature || '').toLowerCase();
-        const isFire = n.includes('feu') || n.includes('incendi') || n.includes('fire') || n.includes('brousse');
-        const isWoodTraffic = n.includes('trafic') || n.includes('traffic') || n.includes('bois') || n.includes('wood');
-        const isPoaching = n.includes('braconn') || n.includes('poach');
-        const isDefrichement = n.includes('defriche');
-        const isEmpietement = n.includes('empiete');
-        const isSpotrep = n.includes('spotrep');
+        if (n.includes('feu') || n.includes('incendi') || n.includes('fire') || n.includes('brousse')) return 'feux_de_brousse';
+        if (n.includes('braconn') || n.includes('poach')) return 'braconnage';
+        if (n.includes('trafic') || n.includes('traffic') || n.includes('bois') || n.includes('wood')) return 'trafic-bois';
+        return 'other';
+      };
 
-        if (isWoodTraffic) {
-          // Icône "bûches" (coupe de bois) avec anneau marron. Pulse si <24h, gris/no pulse si >24h
-          const grayFilter = isOld ? 'grayscale(1) opacity(0.85)' : 'none';
+      const ALERT_STYLE: Record<AlertKind, {
+        color: string;
+        halo: string;
+        label: string;
+        miniSvg: string;
+      }> = {
+        feux_de_brousse: {
+          color: '#ea580c',
+          halo: 'rgba(234, 88, 12, 0.24)',
+          label: 'Feux de brousse',
+          miniSvg: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>',
+        },
+        braconnage: {
+          color: '#dc2626',
+          halo: 'rgba(220, 38, 38, 0.24)',
+          label: 'Braconnage',
+          miniSvg: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><circle cx="12" cy="12" r="8"/><line x1="12" y1="2" x2="12" y2="5.5"/><line x1="12" y1="18.5" x2="12" y2="22"/><line x1="2" y1="12" x2="5.5" y2="12"/><line x1="18.5" y1="12" x2="22" y2="12"/><line x1="6.3" y1="6.3" x2="17.7" y2="17.7"/></svg>',
+        },
+        'trafic-bois': {
+          color: '#8B5A2B',
+          halo: 'rgba(139, 90, 43, 0.24)',
+          label: 'Coupe de bois',
+          miniSvg: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#ffffff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M10 10v.2A3 3 0 0 1 8.9 16H5a3 3 0 0 1-1-5.8V10a3 3 0 0 1 6 0Z"/><path d="M7 16v6"/><path d="M13 19v3"/><path d="M12 19h8.3a1 1 0 0 0 .7-1.7L18 14h.3a1 1 0 0 0 .7-1.7L16 9h.2a1 1 0 0 0 .8-1.7L13 3l-1.4 1.5"/></svg>',
+        },
+        other: {
+          color: '#3b82f6',
+          halo: 'rgba(59, 130, 246, 0.24)',
+          label: 'Alerte',
+          miniSvg: '',
+        },
+      };
+
+      // Petits points colorés (même principe que Localités & Abattage : point net + halo discret si actif <24h, gris si >24h)
+      const getAlertIcon = (nature?: string | null, isOld: boolean = false) => {
+        const kind = classifyAlertKind(nature);
+        const cfg = ALERT_STYLE[kind];
+        const dotColor = isOld ? '#9ca3af' : cfg.color;
+        if (isOld) {
           return L.divIcon({
-            className: 'custom-marker',
-            html: `
-              <div class="marker-container" style="position: relative; width:34px; height:34px;">
-                <!-- Anneau -->
-                <div style="
-                  position:absolute; inset:0;
-                  border-radius: 50%;
-                  background: transparent; border: 4px solid ${isOld ? '#9CA3AF' : '#8B5A2B'};
-                  box-shadow: 0 2px 6px rgba(0,0,0,0.15);
-                "></div>
-                ${isOld ? '' : `
-                <!-- Pulsation marron discrète -->
-                <svg viewBox="0 0 32 32" width="32" height="32" style="position:absolute; inset:0;">
-                  <circle cx="16" cy="16" r="8" fill="none" stroke="#8B5A2B" stroke-width="2" opacity="0.7">
-                    <animate attributeName="r" values="8;13;8" dur="1.6s" repeatCount="indefinite"/>
-                    <animate attributeName="opacity" values="0.7;0;0.7" dur="1.6s" repeatCount="indefinite"/>
-                  </circle>
-                </svg>`}
-                <!-- Icône bûches (3 pièces) -->
-                <div style="position:absolute; top:50%; left:50%; transform: translate(-50%, -50%); filter:${grayFilter};">
-                  <svg viewBox="0 0 84 60" width="26" height="26" aria-hidden="true">
-                    <defs>
-                      <linearGradient id="woodGrad" x1="0" y1="0" x2="1" y2="0">
-                        <stop offset="0%" stop-color="#7c5b3e"/>
-                        <stop offset="100%" stop-color="#5a3f2a"/>
-                      </linearGradient>
-                    </defs>
-                    <!-- Bûche 1 (bas) -->
-                    <rect x="12" y="32" width="52" height="12" rx="6" fill="url(#woodGrad)"/>
-                    <circle cx="12" cy="38" r="6" fill="#f4d7a3" stroke="#7c5b3e" stroke-width="2"/>
-                    <circle cx="64" cy="38" r="6" fill="#f4d7a3" stroke="#7c5b3e" stroke-width="2"/>
-                    <circle cx="12" cy="38" r="4" fill="none" stroke="#caa873" stroke-width="1"/>
-                    <circle cx="64" cy="38" r="4" fill="none" stroke="#caa873" stroke-width="1"/>
-                    <!-- Bûche 2 (milieu, décalée) -->
-                    <rect x="16" y="22" width="52" height="12" rx="6" fill="url(#woodGrad)"/>
-                    <circle cx="16" cy="28" r="6" fill="#f4d7a3" stroke="#7c5b3e" stroke-width="2"/>
-                    <circle cx="68" cy="28" r="6" fill="#f4d7a3" stroke="#7c5b3e" stroke-width="2"/>
-                    <circle cx="16" cy="28" r="4" fill="none" stroke="#caa873" stroke-width="1"/>
-                    <circle cx="68" cy="28" r="4" fill="none" stroke="#caa873" stroke-width="1"/>
-                    <!-- Bûche 3 (haut, courte) -->
-                    <rect x="20" y="12" width="44" height="10" rx="5" fill="url(#woodGrad)"/>
-                    <circle cx="20" cy="17" r="5" fill="#f4d7a3" stroke="#7c5b3e" stroke-width="2"/>
-                    <circle cx="64" cy="17" r="5" fill="#f4d7a3" stroke="#7c5b3e" stroke-width="2"/>
-                    <circle cx="20" cy="17" r="3.5" fill="none" stroke="#caa873" stroke-width="1"/>
-                    <circle cx="64" cy="17" r="3.5" fill="none" stroke="#caa873" stroke-width="1"/>
-                  </svg>
-                </div>
-              </div>
-            `,
-            iconSize: [34, 34],
-            iconAnchor: [17, 17],
-            popupAnchor: [0, -20]
+            className: `alert-dot-icon alert-dot-${kind}`,
+            html: `<div style="width:11px;height:11px;border-radius:9999px;background:${dotColor};border:2px solid #ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.4);"></div>`,
+            iconSize: L.point(11, 11),
+            iconAnchor: L.point(5.5, 5.5),
+            popupAnchor: [0, -8],
           });
         }
-
-        if (isPoaching) {
-          // Icône "braconnage" réaliste: viseur rouge vif + cervidé stylisé. Pas de pulsation. Gris si >24h
-          const grayFilter = isOld ? 'grayscale(1) opacity(0.85)' : 'none';
-          return L.divIcon({
-            className: 'custom-marker',
-            html: `
-              <div class="marker-container" style="position: relative; width:34px; height:34px;">
-                <div style="
-                  position:absolute; inset:0;
-                  border-radius: 50%;
-                  background: transparent; border: 4px solid ${isOld ? '#9CA3AF' : '#FF1F3D'};
-                  box-shadow: 0 2px 6px rgba(0,0,0,0.15);
-                "></div>
-                ${isOld ? '' : `
-                <!-- Pulsation rouge vif -->
-                <svg viewBox="0 0 32 32" width="32" height="32" style="position:absolute; inset:0;">
-                  <circle cx="16" cy="16" r="8" fill="none" stroke="#FF1F3D" stroke-width="2" opacity="0.7">
-                    <animate attributeName="r" values="8;13;8" dur="1.6s" repeatCount="indefinite"/>
-                    <animate attributeName="opacity" values="0.7;0;0.7" dur="1.6s" repeatCount="indefinite"/>
-                  </circle>
-                </svg>`}
-                <div style="position:absolute; top:50%; left:50%; transform: translate(-50%, -50%); filter:${grayFilter};">
-                  <!-- SVG viseur + cervidé plus réaliste -->
-                  <svg viewBox="0 0 64 64" width="26" height="26" aria-hidden="true">
-                    <defs>
-                      <linearGradient id="sightGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stop-color="#ff6b6b"/>
-                        <stop offset="100%" stop-color="#FF1F3D"/>
-                      </linearGradient>
-                    </defs>
-                    <circle cx="32" cy="32" r="22" fill="none" stroke="url(#sightGrad)" stroke-width="5"/>
-                    <line x1="32" y1="8" x2="32" y2="18" stroke="#FF1F3D" stroke-width="4" stroke-linecap="round"/>
-                    <line x1="8" y1="32" x2="18" y2="32" stroke="#FF1F3D" stroke-width="4" stroke-linecap="round"/>
-                    <line x1="46" y1="32" x2="56" y2="32" stroke="#FF1F3D" stroke-width="4" stroke-linecap="round"/>
-                    <line x1="32" y1="46" x2="32" y2="56" stroke="#FF1F3D" stroke-width="4" stroke-linecap="round"/>
-                    <g transform="translate(0,2)">
-                      <path d="M28 42 C28 36, 36 36, 36 42 Q32 45 28 42 Z" fill="#8b5e34"/>
-                      <path d="M24 30 C22 26, 18 24, 18 22 C21 22, 25 24, 27 28" fill="none" stroke="#8b5e34" stroke-width="3" stroke-linecap="round"/>
-                      <path d="M40 30 C42 26, 46 24, 46 22 C43 22, 39 24, 37 28" fill="none" stroke="#8b5e34" stroke-width="3" stroke-linecap="round"/>
-                      <circle cx="30" cy="38" r="1.6" fill="#1f2937"/>
-                      <circle cx="34" cy="38" r="1.6" fill="#1f2937"/>
-                    </g>
-                  </svg>
-                </div>
-              </div>
-            `,
-            iconSize: [34, 34],
-            iconAnchor: [17, 17],
-            popupAnchor: [0, -20]
-          });
-        }
-
-        if (isFire) {
-          if (isOld) {
-            // Fire icon without pulse, gray color when resolved/older than 24h
-            return L.divIcon({
-              className: 'custom-marker',
-              html: `
-                <div class="marker-container" style="position: relative; width:32px; height:32px;">
-                  <div style="
-                    position:absolute; inset:0;
-                    border-radius: 50%;
-                    background: transparent; border: 4px solid #9CA3AF;
-                    box-shadow: 0 2px 6px rgba(0,0,0,0.15);
-                  "></div>
-                  <div style="
-                    position:absolute; top:50%; left:50%; transform: translate(-50%, -50%);
-                    display:flex; align-items:center; justify-content:center;
-                  ">
-                    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-                      <path d="M12 2 C12 2, 16 8, 16 11 C16 13.761 13.761 16 11 16 C8.239 16 6 13.761 6 11 C6 8 12 2 12 2 Z" fill="#9CA3AF"></path>
-                      <ellipse cx="11" cy="12.2" rx="2.8" ry="2.2" fill="#D1D5DB"></ellipse>
-                    </svg>
-                  </div>
-                </div>
-              `,
-              iconSize: [32, 32],
-              iconAnchor: [16, 16],
-              popupAnchor: [0, -20]
-            });
-          }
-          // Icône spéciale: anneau ROUGE, centre transparent, flamme visible, avec clignotement/pulse via SVG animate
-          return L.divIcon({
-            className: 'custom-marker',
-            html: `
-              <div class="marker-container" style="position: relative; width:32px; height:32px;">
-                <!-- Anneau rouge -->
-                <div style="
-                  position:absolute; inset:0;
-                  border-radius: 50%;
-                  background: transparent; border: 4px solid #ef4444;
-                  box-shadow: 0 2px 6px rgba(0,0,0,0.15);
-                "></div>
-                <!-- Pulsation (cercle rouge animé) -->
-                <svg viewBox="0 0 32 32" width="32" height="32" style="position:absolute; inset:0;">
-                  <circle cx="16" cy="16" r="8" fill="none" stroke="#ef4444" stroke-width="2" opacity="0.7">
-                    <animate attributeName="r" values="8;13;8" dur="1.6s" repeatCount="indefinite"/>
-                    <animate attributeName="opacity" values="0.7;0;0.7" dur="1.6s" repeatCount="indefinite"/>
-                  </circle>
-                </svg>
-                <!-- Flamme -->
-                <div style="
-                  position:absolute; top:50%; left:50%; transform: translate(-50%, -50%);
-                  display:flex; align-items:center; justify-content:center;
-                ">
-                  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-                    <path d="M12 2 C12 2, 16 8, 16 11 C16 13.761 13.761 16 11 16 C8.239 16 6 13.761 6 11 C6 8 12 2 12 2 Z" fill="#f97316">
-                      <animate attributeName="opacity" values="1;0.8;1" dur="1.2s" repeatCount="indefinite"/>
-                    </path>
-                    <ellipse cx="11" cy="12.2" rx="2.8" ry="2.2" fill="#fde047">
-                      <animate attributeName="opacity" values="1;0.6;1" dur="1.2s" repeatCount="indefinite"/>
-                    </ellipse>
-                  </svg>
-                </div>
-              </div>
-            `,
-            iconSize: [32, 32],
-            iconAnchor: [16, 16],
-            popupAnchor: [0, -20]
-          });
-        }
-
-        if (isDefrichement) {
-          const grayFilter = isOld ? 'grayscale(1) opacity(0.85)' : 'none';
-          return L.divIcon({
-            className: 'custom-marker',
-            html: `
-              <div class="marker-container" style="position: relative; width:34px; height:34px;">
-                <div style="
-                  position:absolute; inset:0;
-                  border-radius: 50%;
-                  background: transparent; border: 4px solid ${isOld ? '#9CA3AF' : '#10B981'};
-                  box-shadow: 0 2px 6px rgba(0,0,0,0.15);
-                "></div>
-                ${isOld ? '' : `
-                <!-- Pulsation verte -->
-                <svg viewBox="0 0 32 32" width="32" height="32" style="position:absolute; inset:0;">
-                  <circle cx="16" cy="16" r="8" fill="none" stroke="#10B981" stroke-width="2" opacity="0.7">
-                    <animate attributeName="r" values="8;13;8" dur="1.6s" repeatCount="indefinite"/>
-                    <animate attributeName="opacity" values="0.7;0;0.7" dur="1.6s" repeatCount="indefinite"/>
-                  </circle>
-                </svg>`}
-                <div style="position:absolute; top:50%; left:50%; transform: translate(-50%, -50%); filter:${grayFilter};">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="${isOld ? '#9CA3AF' : '#10B981'}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 2L2 22h20L12 2z"></path>
-                    <path d="M12 18v-8"></path>
-                  </svg>
-                </div>
-              </div>
-            `,
-            iconSize: [34, 34],
-            iconAnchor: [17, 17],
-            popupAnchor: [0, -20]
-          });
-        }
-
-        if (isEmpietement) {
-          const grayFilter = isOld ? 'grayscale(1) opacity(0.85)' : 'none';
-          return L.divIcon({
-            className: 'custom-marker',
-            html: `
-              <div class="marker-container" style="position: relative; width:34px; height:34px;">
-                <div style="
-                  position:absolute; inset:0;
-                  border-radius: 50%;
-                  background: transparent; border: 4px solid ${isOld ? '#9CA3AF' : '#8B5CF6'};
-                  box-shadow: 0 2px 6px rgba(0,0,0,0.15);
-                "></div>
-                ${isOld ? '' : `
-                <!-- Pulsation violette -->
-                <svg viewBox="0 0 32 32" width="32" height="32" style="position:absolute; inset:0;">
-                  <circle cx="16" cy="16" r="8" fill="none" stroke="#8B5CF6" stroke-width="2" opacity="0.7">
-                    <animate attributeName="r" values="8;13;8" dur="1.6s" repeatCount="indefinite"/>
-                    <animate attributeName="opacity" values="0.7;0;0.7" dur="1.6s" repeatCount="indefinite"/>
-                  </circle>
-                </svg>`}
-                <div style="position:absolute; top:50%; left:50%; transform: translate(-50%, -50%); filter:${grayFilter};">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="${isOld ? '#9CA3AF' : '#8B5CF6'}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                    <path d="M9 9h6v6H9z"></path>
-                  </svg>
-                </div>
-              </div>
-            `,
-            iconSize: [34, 34],
-            iconAnchor: [17, 17],
-            popupAnchor: [0, -20]
-          });
-        }
-
-        if (isSpotrep) {
-          const grayFilter = isOld ? 'grayscale(1) opacity(0.85)' : 'none';
-          return L.divIcon({
-            className: 'custom-marker',
-            html: `
-              <div class="marker-container" style="position: relative; width:34px; height:34px;">
-                <div style="
-                  position:absolute; inset:0;
-                  border-radius: 50%;
-                  background: transparent; border: 4px solid ${isOld ? '#9CA3AF' : '#06B6D4'};
-                  box-shadow: 0 2px 6px rgba(0,0,0,0.15);
-                "></div>
-                ${isOld ? '' : `
-                <!-- Pulsation cyan -->
-                <svg viewBox="0 0 32 32" width="32" height="32" style="position:absolute; inset:0;">
-                  <circle cx="16" cy="16" r="8" fill="none" stroke="#06B6D4" stroke-width="2" opacity="0.7">
-                    <animate attributeName="r" values="8;13;8" dur="1.6s" repeatCount="indefinite"/>
-                    <animate attributeName="opacity" values="0.7;0;0.7" dur="1.6s" repeatCount="indefinite"/>
-                  </circle>
-                </svg>`}
-                <div style="position:absolute; top:50%; left:50%; transform: translate(-50%, -50%); filter:${grayFilter};">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="${isOld ? '#9CA3AF' : '#06B6D4'}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"></path>
-                    <polyline points="14 2 14 8 20 8"></polyline>
-                    <line x1="16" y1="13" x2="8" y2="13"></line>
-                    <line x1="16" y1="17" x2="8" y2="17"></line>
-                  </svg>
-                </div>
-              </div>
-            `,
-            iconSize: [34, 34],
-            iconAnchor: [17, 17],
-            popupAnchor: [0, -20]
-          });
-        }
-
-        // Icône pour les informations ("autre" ou par défaut)
-        const grayFilter = isOld ? 'grayscale(1) opacity(0.85)' : 'none';
-        const bgColor = isOld ? '#9CA3AF' : '#3b82f6'; // Bleu
-        
         return L.divIcon({
-          className: 'custom-marker',
-          html: `
-            <div class="marker-container" style="position: relative; width:30px; height:30px; filter: ${grayFilter};">
-              <div style="
-                position:absolute; inset:0;
-                border-radius: 6px;
-                background: ${bgColor};
-                box-shadow: 0 2px 6px rgba(0,0,0,0.2);
-                display: flex; align-items: center; justify-content: center;
-                color: white; font-family: serif; font-size: 20px; font-weight: bold; font-style: italic;
-              ">
-                i
-              </div>
-              ${isOld ? '' : `
-              <!-- Pulsation bleue -->
-              <svg viewBox="-4 -4 38 38" width="38" height="38" style="position:absolute; top:-4px; left:-4px;">
-                <rect x="0" y="0" width="30" height="30" rx="6" fill="none" stroke="#3b82f6" stroke-width="2" opacity="0.7">
-                  <animate attributeName="opacity" values="0.7;0;0.7" dur="1.6s" repeatCount="indefinite"/>
-                </rect>
-              </svg>`}
-            </div>
-          `,
-          iconSize: [30, 30],
-          iconAnchor: [15, 15],
-          popupAnchor: [0, -18]
+          className: `alert-dot-icon alert-dot-${kind} alert-dot-active`,
+          html: `<div style="position:relative;width:13px;height:13px;display:flex;align-items:center;justify-content:center;"><div style="position:absolute;inset:-3px;border-radius:9999px;background:${cfg.halo};"></div><div style="position:relative;width:11px;height:11px;border-radius:9999px;background:${dotColor};border:2px solid #ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.45);"></div></div>`,
+          iconSize: L.point(13, 13),
+          iconAnchor: L.point(6.5, 6.5),
+          popupAnchor: [0, -9],
         });
       };
+
+      const markersByKind = new Map<AlertKind, L.Marker[]>();
 
       const now = Date.now();
       const twentyFourH = 24 * 60 * 60 * 1000;
@@ -2195,154 +1925,55 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           </div>
         `;
 
+        const kind = classifyAlertKind(a.nature);
+        const cfg = ALERT_STYLE[kind];
+        const tooltipText = `${displayNature || cfg.label}${departement ? ` · ${departement}` : region && region !== 'N/A' ? ` · ${region}` : ''}`;
+        m.bindTooltip(tooltipText, { direction: 'top', offset: [0, -7] });
         m.bindPopup(html, {
           maxWidth: 250,
           minWidth: 200,
           className: 'custom-alert-popup'
         });
-        // Ajouter le marqueur au cluster de sa région
-        const alertRegion = (a.region || 'Inconnu').trim();
-        if (!alertsClustersRef.current.has(alertRegion)) {
-          // Créer un cluster group pour cette région avec icône rouge clair compacte
-          const clusterGroup = (L as any).markerClusterGroup({
-            maxClusterRadius: 35,
-            spiderfyOnMaxZoom: true,
-            showCoverageOnHover: false,
-            zoomToBoundsOnClick: false, // Désactiver le zoom automatique
-            // Toujours conserver les clusters à tous les niveaux de zoom
-            // (les branches sont visibles via spiderfy au clic)
-            disableClusteringAtZoom: 22,
-            pane: 'alertsPane',
-            iconCreateFunction: (cluster: any) => {
-              const count = cluster.getChildCount();
-              // Taille adaptative selon le nombre
-              let size = 28;
-              let fontSize = 11;
-              if (count >= 100) {
-                size = 32;
-                fontSize = 10;
-              } else if (count >= 10) {
-                size = 30;
-                fontSize = 11;
-              }
-              return L.divIcon({
-                html: `<div style="
-                  background: #ff6b6b;
-                  border: 2px solid #ff4444;
-                  border-radius: 50%;
-                  width: ${size}px;
-                  height: ${size}px;
-                  display: flex;
-                  align-items: center;
-                  justify-content: center;
-                  color: white;
-                  font-weight: bold;
-                  font-size: ${fontSize}px;
-                  box-shadow: 0 1px 4px rgba(255,68,68,0.35);
-                ">${count}</div>`,
-                className: 'custom-cluster-icon',
-                iconSize: L.point(size, size)
-              });
-            }
-          });
 
-          clusterGroup.on('layeradd', (e: any) => {
-            ensureLayerOnTop(e?.layer);
-          });
-          clusterGroup.on('animationend', () => {
-            clusterGroup.eachLayer((layer: any) => ensureLayerOnTop(layer));
-          });
-          clusterGroup.on('spiderfied unspiderfied', () => {
-            clusterGroup.eachLayer((layer: any) => ensureLayerOnTop(layer));
-          });
+        if (!markersByKind.has(kind)) markersByKind.set(kind, []);
+        markersByKind.get(kind)!.push(m);
+      });
 
-          // Empêcher TOUS les clics de se propager vers la carte
-          clusterGroup.on('click', (e: any) => {
-            console.log('[Cluster] Generic click intercepted');
-            try {
-              if (e?.originalEvent) {
-                L.DomEvent.preventDefault(e.originalEvent);
-                L.DomEvent.stopPropagation(e.originalEvent);
-              }
-              L.DomEvent.stop(e);
-            } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-            return false;
-          });
+      // Créer un cluster group par catégorie d'alerte (Feux de brousse, Braconnage, Coupe de bois) avec style cohérent et distinct
+      markersByKind.forEach((markers, kind) => {
+        if (!markers.length) return;
+        const cfg = ALERT_STYLE[kind];
+        const clusterGroup = (L as any).markerClusterGroup({
+          chunkedLoading: true,
+          chunkInterval: 120,
+          chunkDelay: 25,
+          maxClusterRadius: 44,
+          disableClusteringAtZoom: 14,
+          spiderfyOnMaxZoom: true,
+          showCoverageOnHover: false,
+          clusterPane: 'alertsPane',
+          spiderLegPolylineOptions: { weight: 2, color: cfg.color, opacity: 0.75 },
+          iconCreateFunction: (cluster: any) => {
+            const count = cluster.getChildCount();
+            const label = count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
+            const hasMiniIcon = Boolean(cfg.miniSvg);
+            const height = count >= 100 ? 30 : 28;
+            const width = hasMiniIcon ? Math.max(40, 24 + label.length * 8) : (count >= 1000 ? 38 : count >= 100 ? 34 : 28);
+            return L.divIcon({
+              html: `<div title="${count} ${cfg.label.toLowerCase()} - cliquer pour zoomer" style="height:${height}px;min-width:${width}px;padding:0 ${hasMiniIcon ? '8px' : '6px'};border-radius:9999px;background:${cfg.color};color:#fff;border:2px solid #fff;box-shadow:0 0 0 3px ${cfg.halo},0 2px 6px rgba(0,0,0,0.3);display:inline-flex;align-items:center;justify-content:center;gap:4px;font-size:11px;font-weight:700;line-height:1;box-sizing:border-box;">${cfg.miniSvg}<span>${label}</span></div>`,
+              className: `alert-cluster-icon alert-cluster-${kind}`,
+              iconSize: L.point(width, height),
+            });
+          },
+        });
 
-          // Effet de chargement circulaire au survol du cluster
-          clusterGroup.on('clustermouseover', (e: any) => {
-            const clusterIcon = e.layer.getElement();
-            if (clusterIcon) {
-              clusterIcon.style.cursor = 'pointer';
-              // Ajouter un cercle de chargement autour du cluster
-              const loadingRing = document.createElement('div');
-              loadingRing.className = 'cluster-loading-ring';
-              loadingRing.style.cssText = `
-                position: absolute;
-                top: -4px;
-                left: -4px;
-                width: calc(100% + 8px);
-                height: calc(100% + 8px);
-                border: 2px solid transparent;
-                border-top: 2px solid #ff4444;
-                border-radius: 50%;
-                animation: cluster-spin 1s linear infinite;
-                pointer-events: none;
-                z-index: 1000;
-              `;
-              clusterIcon.style.position = 'relative';
-              clusterIcon.appendChild(loadingRing);
-            }
-          });
+        clusterGroup.on('layeradd', (e: any) => ensureLayerOnTop(e?.layer));
+        clusterGroup.on('animationend', () => clusterGroup.eachLayer((layer: any) => ensureLayerOnTop(layer)));
+        clusterGroup.on('spiderfied unspiderfied', () => clusterGroup.eachLayer((layer: any) => ensureLayerOnTop(layer)));
 
-          clusterGroup.on('clustermouseout', (e: any) => {
-            const clusterIcon = e.layer.getElement();
-            if (clusterIcon) {
-              // Retirer le cercle de chargement
-              const loadingRing = clusterIcon.querySelector('.cluster-loading-ring');
-              if (loadingRing) {
-                loadingRing.remove();
-              }
-            }
-          });
-
-          // Forcer le déploiement en branches au clic (spiderfy)
-          clusterGroup.on('clusterclick', (e: any) => {
-            console.log('[Cluster] Cluster click - triggering spiderfy');
-            try {
-              if (e?.originalEvent) {
-                L.DomEvent.preventDefault(e.originalEvent);
-                L.DomEvent.stopPropagation(e.originalEvent);
-              }
-              L.DomEvent.stop(e);
-            } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-            try {
-              if (e?.layer?.spiderfy) {
-                e.layer.spiderfy();
-                console.log('[Cluster] Spiderfy executed');
-              }
-            } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-            return false;
-          });
-
-          // Gestionnaire supplémentaire pour intercepter mousedown/mouseup
-          clusterGroup.on('mousedown mouseup', (e: any) => {
-            try {
-              if (e?.originalEvent) {
-                L.DomEvent.preventDefault(e.originalEvent);
-                L.DomEvent.stopPropagation(e.originalEvent);
-              }
-              L.DomEvent.stop(e);
-            } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-            return false;
-          });
-
-          alertsClustersRef.current.set(alertRegion, clusterGroup);
-          map.addLayer(clusterGroup);
-        }
-        const clusterGroup = alertsClustersRef.current.get(alertRegion)!;
-        clusterGroup.addLayer(m);
-        ensureLayerOnTop(m);
+        clusterGroup.addLayers(markers);
+        alertsClustersRef.current.set(kind, clusterGroup);
+        map.addLayer(clusterGroup);
       });
 
       // Cleanup: retirer tous les clusters au démontage
@@ -2514,7 +2145,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       };
     }, [props.showReforestationZones, props.reforestationZones]);
 
-    // Rendu des étiquettes d'infractions par région
+    // Rendu des infractions par région en style cluster ambre (cohérent avec Localités & Abattage)
     useEffect(() => {
       const map = mapRef.current;
       if (!map) return;
@@ -2527,7 +2158,6 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       layersRef.current.infractionsCounts = undefined as any;
       if (!show || !props.regionsGeoJSON || !props.regionsGeoJSON.features?.length) return;
 
-      const layer = L.layerGroup();
       // pane dédié pour contrôle du zIndex
       const paneName = 'infractionsCountsPane';
       if (!map.getPane(paneName)) {
@@ -2542,7 +2172,6 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         );
       };
 
-      // Utiliser centroïde approximatif des polygones
       const featureCenter = (geom: any): L.LatLng | null => {
         try {
           const gj = L.geoJSON({ type: 'Feature', properties: {}, geometry: geom } as any);
@@ -2550,51 +2179,75 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           const c = b.getCenter();
           (gj as any).remove();
           return c;
-        } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  return null;  }
+        } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); return null; }
       };
 
+      const buildInfractionClusterHtml = (total: number, titleAttr: string) => {
+        const size = total >= 1000 ? 38 : total >= 100 ? 34 : 28;
+        const label = total >= 1000 ? `${(total / 1000).toFixed(1)}k` : String(total);
+        return {
+          size,
+          html: `<div title="${titleAttr}" style="width:${size}px;height:${size}px;border-radius:9999px;background:#d97706;color:#ffffff;border:2px solid #ffffff;box-shadow:0 0 0 3px rgba(217,119,6,0.25),0 2px 6px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;cursor:pointer;">${label}</div>`,
+        };
+      };
+
+      const clusterGroup = (L as any).markerClusterGroup({
+        maxClusterRadius: 34,
+        disableClusteringAtZoom: 7,
+        showCoverageOnHover: false,
+        spiderfyOnMaxZoom: false,
+        clusterPane: paneName,
+        iconCreateFunction: (cluster: any) => {
+          const total = cluster
+            .getAllChildMarkers()
+            .reduce((sum: number, child: any) => sum + Number(child?.options?.infractionCount || 0), 0);
+          const { size, html } = buildInfractionClusterHtml(
+            total,
+            `${total} infraction${total > 1 ? 's' : ''} - cliquer pour zoomer`
+          );
+          return L.divIcon({
+            html,
+            className: 'infraction-cluster-icon',
+            iconSize: L.point(size, size),
+          });
+        },
+      });
+
+      const markers: L.Marker[] = [];
       for (const f of (props.regionsGeoJSON.features as any[])) {
-        const name = String(getRegionName(f.properties) || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+        const originalName = String(getRegionName(f.properties) || '').trim();
+        const name = originalName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
         if (!name) continue;
-        const count = counts[name] ?? counts[(getRegionName(f.properties) || '').trim()] ?? 0;
+        const count = counts[name] ?? counts[originalName] ?? 0;
         if (!count || count <= 0) continue;
         const center = featureCenter(f.geometry);
         if (!center) continue;
-        const html = `
-          <svg width="28" height="26" viewBox="0 0 28 26" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 1px 4px rgba(0,0,0,0.25));">
-            <polygon points="14,2 26,24 2,24" fill="#d97706" stroke="#ef4444" stroke-width="2" />
-            <text x="14" y="18" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff">${count}</text>
-          </svg>`;
-        const icon = L.divIcon({ html, className: 'infraction-count-label', iconSize: [28, 26] as any });
-        const m = L.marker(center, { icon, pane: paneName } as any);
-        // Hover blink effect (slight)
-        m.on('mouseover', () => {
-          const el = (m as any).getElement?.();
-          if (!el) return;
-          if ((el as any)._blinkTimer) return;
-          (el as any)._blinkTimer = setInterval(() => {
-            const cur = parseFloat(String(el.style.opacity || '1'));
-            el.style.opacity = cur > 0.8 ? '0.6' : '1';
-          }, 260);
+
+        const { size, html } = buildInfractionClusterHtml(
+          count,
+          `${originalName} : ${count} infraction${count > 1 ? 's' : ''} - cliquer pour les détails`
+        );
+        const icon = L.divIcon({
+          html,
+          className: 'infraction-cluster-icon',
+          iconSize: L.point(size, size),
         });
-        m.on('mouseout', () => {
-          const el = (m as any).getElement?.();
-          if (!el) return;
-          if ((el as any)._blinkTimer) {
-            clearInterval((el as any)._blinkTimer);
-            (el as any)._blinkTimer = null;
-          }
-          el.style.opacity = '1';
+        const m = L.marker(center, { icon, pane: paneName, infractionCount: count } as any);
+        m.bindTooltip(`${originalName} : ${count} infraction${count > 1 ? 's' : ''}`, {
+          direction: 'top',
+          offset: [0, -Math.round(size / 2)],
         });
         if (props.onInfractionsRegionClick) {
-          const originalName = String(getRegionName(f.properties) || '').trim();
           m.on('click', () => props.onInfractionsRegionClick!(originalName));
         }
-        layer.addLayer(m);
+        markers.push(m);
       }
 
-      layer.addTo(map);
-      layersRef.current.infractionsCounts = layer;
+      if (markers.length > 0) {
+        clusterGroup.addLayers(markers);
+        clusterGroup.addTo(map);
+        layersRef.current.infractionsCounts = clusterGroup;
+      }
 
       return () => {
         if (layersRef.current.infractionsCounts && map.hasLayer(layersRef.current.infractionsCounts)) {
@@ -2604,7 +2257,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       };
     }, [props.showInfractionsCounts, props.infractionsCountsByRegion, props.regionsGeoJSON, mapReady]);
 
-    // Rendu des prélèvements (déclarations d'espèces) en tant que marqueurs avec OMS si dispo, sinon spiderfier manuel
+    // Rendu des abattages / prélèvements en petits points + clusters dynamiques selon le zoom (style Localités, différencié en bordeaux)
     useEffect(() => {
       const map = mapRef.current;
       if (!map) return;
@@ -2612,7 +2265,12 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       const data = (props.huntingReports && props.huntingReports.length ? props.huntingReports : internalHuntingReports) || [];
 
       if (layersRef.current.huntingReports) {
-        layersRef.current.huntingReports.clearLayers();
+        try {
+          map.removeLayer(layersRef.current.huntingReports);
+        } catch (e) {
+          if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
+        }
+        layersRef.current.huntingReports = undefined;
       }
 
       // Gestion de la bannière "Aucune déclaration": ne pas l'afficher avant rendu/fitBounds pour éviter le flicker
@@ -2628,7 +2286,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
               div.style.boxShadow = '0 1px 5px rgba(0,0,0,0.2)';
               div.style.fontSize = '13px';
               div.style.color = '#374151';
-              div.innerHTML = `<strong>Aucune déclaration</strong><br/><span style=\"font-size:12px;color:#6b7280;\">${message}</span>`;
+              div.innerHTML = `<strong>Aucune déclaration</strong><br/><span style="font-size:12px;color:#6b7280;">${message}</span>`;
               noReportsElRef.current = div;
               L.DomEvent.disableClickPropagation(div);
               L.DomEvent.disableScrollPropagation(div);
@@ -2642,7 +2300,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       };
       const hideNoReportsBanner = () => {
         if (noReportsControlRef.current) {
-          try { (noReportsControlRef.current as any).remove(); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
+          try { (noReportsControlRef.current as any).remove(); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
           noReportsControlRef.current = null;
           noReportsElRef.current = null;
         }
@@ -2652,7 +2310,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       const updateNoReportsBanner = () => {
         if (!show) { hideNoReportsBanner(); return; }
         const hasData = data.length > 0;
-        if (!hasData) { showNoReportsBanner('Aucune déclaration disponible'); return; }
+        if (!hasData) { showNoReportsBanner('Aucun abattage disponible pour ce périmètre'); return; }
         try {
           const bounds = map.getBounds();
           const visibleCount = data.reduce((acc, r) => {
@@ -2665,47 +2323,40 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           } else {
             hideNoReportsBanner();
           }
-        } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  /* ignore */  }
+        } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
       };
 
-      if (!show || !data.length) return;
+      if (!show) {
+        hideNoReportsBanner();
+        return;
+      }
+      if (!data.length) {
+        hideNoReportsBanner();
+        return;
+      }
 
-      const getHarvestIconHtml = (opts?: { badge?: number; recent?: boolean }) => {
-        const badge = opts?.badge;
-        const recent = !!opts?.recent;
-        return `
-        <div class="marker-container" style="position:relative;">
-          ${recent ? '<div class="marker-blink-red"></div>' : ''}
-          <!-- Cercle extérieur fin -->
-          <div style="position:absolute; width:30px; height:30px; border-radius:9999px; border:2px solid rgba(16,185,129,0.7);"></div>
-          <svg viewBox="0 0 24 24" class="marker-icon" width="28" height="28">
-            <!-- Disque vert émeraude -->
-            <circle cx="12" cy="12" r="11" fill="#10B981"/>
-            <!-- Réticule blanc -->
-            <circle cx="12" cy="12" r="3" fill="none" stroke="#FFFFFF" stroke-width="2"/>
-            <line x1="12" y1="3" x2="12" y2="7" stroke="#FFFFFF" stroke-width="2"/>
-            <line x1="12" y1="17" x2="12" y2="21" stroke="#FFFFFF" stroke-width="2"/>
-            <line x1="3" y1="12" x2="7" y2="12" stroke="#FFFFFF" stroke-width="2"/>
-            <line x1="17" y1="12" x2="21" y2="12" stroke="#FFFFFF" stroke-width="2"/>
-          </svg>
-          ${badge && badge > 1 ? `<div style="position:absolute; top:-6px; right:-6px; background:#065f46; color:#fff; font-size:10px; padding:2px 5px; border-radius:9999px; border:1px solid #ecfdf5;">${badge}</div>` : ''}
-        </div>`;
-      };
+      const escapeHtmlReport = (val: unknown): string =>
+        String(val ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
 
-      const buildCenterIcon = (count: number, recent: boolean) => L.divIcon({
-        className: 'custom-marker',
-        html: getHarvestIconHtml({ badge: count, recent }),
-        iconSize: [28, 28],
-        iconAnchor: [14, 14],
-        popupAnchor: [0, -18],
+      // Petits points bordeaux (distincts des points bleu-vert des localités)
+      const abattageDotIcon = L.divIcon({
+        html: '<div style="width:11px;height:11px;border-radius:9999px;background:#be123c;border:2px solid #ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.45);"></div>',
+        className: 'abattage-dot-icon',
+        iconSize: L.point(11, 11),
+        iconAnchor: L.point(5.5, 5.5),
+        popupAnchor: [0, -8],
       });
 
-      const makeReportIcon = (recent: boolean) => L.divIcon({
-        className: 'custom-marker',
-        html: getHarvestIconHtml({ recent }),
-        iconSize: [28, 28],
-        iconAnchor: [14, 14],
-        popupAnchor: [0, -18],
+      const abattageRecentDotIcon = L.divIcon({
+        html: '<div style="position:relative;width:13px;height:13px;display:flex;align-items:center;justify-content:center;"><div style="position:absolute;inset:-3px;border-radius:9999px;background:rgba(190,18,60,0.28);"></div><div style="position:relative;width:11px;height:11px;border-radius:9999px;background:#be123c;border:2px solid #ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.45);"></div></div>',
+        className: 'abattage-dot-icon abattage-dot-recent',
+        iconSize: L.point(13, 13),
+        iconAnchor: L.point(6.5, 6.5),
+        popupAnchor: [0, -9],
       });
 
       // Type des éléments de prélèvement utilisés pour les popups
@@ -2714,188 +2365,122 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       const mkPopup = (r: ReportItem, lat: number, lon: number) => {
         const role = (props.userRole || '').toLowerCase();
         const isHunter = role === 'hunter' || role === 'hunting-guide';
-        const species = (r.species || '').toString();
-        const scientificName = ((r as any).scientificName || '').toString();
-        const qty = (r.quantity ?? '').toString();
+        const species = escapeHtmlReport(r.species || '');
+        const scientificName = escapeHtmlReport((r as any).scientificName || '');
+        const qty = escapeHtmlReport(r.quantity ?? '');
         const iso = (r.date || '').toString();
         const dt = iso ? new Date(iso) : null;
-        const heure = dt ? dt.toLocaleTimeString() : '';
-        const dateStr = dt ? dt.toLocaleDateString() : '';
-        const commune = r.commune || '';
-        const permit = r.permitNumber || '';
+        const heure = dt && !Number.isNaN(dt.getTime()) ? escapeHtmlReport(dt.toLocaleTimeString()) : '';
+        const dateStr = dt && !Number.isNaN(dt.getTime()) ? escapeHtmlReport(dt.toLocaleDateString()) : '';
+        const commune = escapeHtmlReport(r.commune || '');
+        const permit = escapeHtmlReport(r.permitNumber || '');
         const niceCoords = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
-        const photoHtml = r.photoUrl ? `<div style="margin-top:8px;"><img src="${r.photoUrl}" alt="photo" style="max-width:160px; height:auto; border-radius:6px; border:1px solid #e5e7eb; display:block;"/></div>` : '';
+        const photoHtml = r.photoUrl
+          ? `<div style="margin-top:8px;"><img src="${escapeHtmlReport(r.photoUrl)}" alt="photo" style="max-width:160px; height:auto; border-radius:6px; border:1px solid #e5e7eb; display:block;"/></div>`
+          : '';
 
         if (isHunter) {
-          // Version simplifiée pour chasseur/guide
           return `
-            <div style="font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica Neue, Arial, 'Apple Color Emoji', 'Segoe UI Emoji';">
-              <div style="font-weight:700; font-size:14px; margin-bottom:6px; display:flex; align-items:center; gap:8px;">
-                <span>Prélèvement</span>
-                ${heure ? `<span style="color:#065f46; font-weight:600;">• ${heure}</span>` : ''}
+            <div style="font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica Neue, Arial, sans-serif; font-size:12px; line-height:1.45;">
+              <div style="font-weight:700; font-size:13px; color:#9f1239; margin-bottom:6px; display:flex; align-items:center; gap:6px;">
+                <span style="width:8px;height:8px;border-radius:9999px;background:#be123c;display:inline-block;"></span>
+                <span>Abattage</span>
+                ${heure ? `<span style="color:#475569; font-weight:600;">• ${heure}</span>` : ''}
               </div>
-              <div><strong>Espèce:</strong> ${species || '-'}</div>
-              <div><strong>Quantité:</strong> ${qty || '-'}${dateStr ? ` - <strong>Date:</strong> <span style="color:#dc2626;">${dateStr}</span>` : ''}</div>
+              <div><strong>Espèce :</strong> ${species || '-'}</div>
+              <div><strong>Quantité :</strong> ${qty || '-'}${dateStr ? ` · <strong>Date :</strong> <span style="color:#be123c;">${dateStr}</span>` : ''}</div>
               ${photoHtml}
             </div>
           `;
         }
 
-        // Version Agents/Admins: Nom, Photo, Quantité, Commune, N° pièce (permis), Heure (dans le titre), GPS
         return `
-          <div style="font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica Neue, Arial, 'Apple Color Emoji', 'Segoe UI Emoji';">
-            <div style="font-weight:700; font-size:14px; margin-bottom:6px; display:flex; align-items:center; gap:8px;">
-              <span>Prélèvement</span>
-              ${heure ? `<span style=\"color:#065f46; font-weight:600;\">• ${heure}</span>` : ''}
+          <div style="font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica Neue, Arial, sans-serif; font-size:12px; line-height:1.45;">
+            <div style="font-weight:700; font-size:13px; color:#9f1239; margin-bottom:6px; display:flex; align-items:center; gap:6px;">
+              <span style="width:8px;height:8px;border-radius:9999px;background:#be123c;display:inline-block;"></span>
+              <span>Abattage</span>
+              ${heure ? `<span style="color:#475569; font-weight:600;">• ${heure}</span>` : ''}
             </div>
-            <div><strong>Espèce:</strong> ${species || '-'}</div>
+            <div><strong>Espèce :</strong> ${species || '-'}</div>
             ${scientificName ? `<div style="color:#6b7280; margin-top:2px; font-style:italic;">${scientificName}</div>` : ''}
             ${photoHtml}
-            <div><strong>Quantité:</strong> ${qty || '-'}${dateStr ? ` - <strong>Date:</strong> <span style="color:#dc2626;">${dateStr}</span>` : ''}</div>
-            <div><strong>Commune:</strong> ${commune || '-'}</div>
-            <div><strong>Numéro de permis:</strong> ${permit || '-'}</div>
-            <div><strong>GPS:</strong> ${niceCoords}</div>
+            <div style="margin-top:4px;"><strong>Quantité :</strong> ${qty || '-'}${dateStr ? ` · <strong>Date :</strong> <span style="color:#be123c;">${dateStr}</span>` : ''}</div>
+            <div><strong>Commune :</strong> ${commune || '-'}</div>
+            <div><strong>Numéro de permis :</strong> ${permit || '-'}</div>
+            <div style="margin-top:4px;color:#475569;font-family:monospace;font-size:11px;">GPS : ${niceCoords}</div>
           </div>
         `;
       };
 
-      (async () => {
-        // ...
-        // Tenter d'utiliser OverlappingMarkerSpiderfier
+      const clusterGroup = (L as any).markerClusterGroup({
+        chunkedLoading: true,
+        chunkInterval: 120,
+        chunkDelay: 25,
+        maxClusterRadius: 44,
+        disableClusteringAtZoom: 14,
+        showCoverageOnHover: false,
+        spiderfyOnMaxZoom: true,
+        clusterPane: 'huntingReportsPane',
+        spiderLegPolylineOptions: { weight: 2, color: '#be123c', opacity: 0.75 },
+        iconCreateFunction: (cluster: any) => {
+          const count = cluster.getChildCount();
+          const size = count >= 1000 ? 38 : count >= 100 ? 34 : 28;
+          const label = count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
+          return L.divIcon({
+            html: `<div title="${count} abattage${count > 1 ? 's' : ''} - cliquer pour zoomer" style="width:${size}px;height:${size}px;border-radius:9999px;background:#be123c;color:#fff;border:2px solid #fff;box-shadow:0 0 0 3px rgba(190,18,60,0.22),0 2px 6px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;">${label}</div>`,
+            className: 'abattage-cluster-icon',
+            iconSize: L.point(size, size),
+          });
+        },
+      });
+
+      const markers: L.Marker[] = [];
+      const now = Date.now();
+      for (const r of data) {
+        const lat = Number(r.lat);
+        const lon = Number(r.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        const t = r.date ? new Date(String(r.date)).getTime() : 0;
+        const recent = !!t && (now - t) <= 2 * 60 * 60 * 1000;
+        const marker = L.marker([lat, lon], {
+          icon: recent ? abattageRecentDotIcon : abattageDotIcon,
+          pane: 'huntingReportsPane' as any,
+        });
+        const spLabel = r.species ? String(r.species) : 'Abattage';
+        const qtyVal = Number(r.quantity);
+        const tooltipLabel = Number.isFinite(qtyVal) && qtyVal > 0 ? `${spLabel} (×${qtyVal})` : spLabel;
+        marker.bindTooltip(escapeHtmlReport(tooltipLabel), { direction: 'top', offset: [0, -7] });
+        marker.bindPopup(mkPopup(r, lat, lon), { maxWidth: 320, minWidth: 220, className: 'custom-popup-container' });
+        markers.push(marker);
+      }
+
+      if (markers.length > 0) {
+        clusterGroup.addLayers(markers);
+        clusterGroup.addTo(map);
+        layersRef.current.huntingReports = clusterGroup;
+
         try {
-          // @ts-ignore - import dynamique sans types
-          const mod = await import('overlapping-marker-spiderfier-leaflet');
-          const OMS = (mod as any).default || (mod as any).OverlappingMarkerSpiderfier || (mod as any);
-          if (OMS && typeof OMS === 'function') {
-            const oms = new OMS(map, {
-              keepSpiderfied: true,
-              nearbyDistance: 40, // ~40m
-              circleSpiralSwitchover: 9,
-              legWeight: 4,
-              legColors: { usual: '#059669', highlighted: '#047857' },
-            });
-
-            const latlngs: L.LatLng[] = [];
-            const now = Date.now();
-            data.forEach((r) => {
-              const lat = Number(r.lat);
-              const lon = Number(r.lon);
-              if (!isFinite(lat) || !isFinite(lon)) return;
-              const t = r.date ? new Date(String(r.date)).getTime() : 0;
-              const recent = !!t && (now - t) <= 2 * 60 * 60 * 1000; // 2h
-              const marker = L.marker([lat, lon], { icon: makeReportIcon(recent), pane: 'huntingReportsPane' as any });
-              marker.bindPopup(mkPopup(r, lat, lon), { maxWidth: 320, minWidth: 220, className: 'custom-popup-container' });
-              layersRef.current.huntingReports!.addLayer(marker);
-              oms.addMarker(marker);
-              latlngs.push(L.latLng(lat, lon));
-            });
-
-            // Ouvrir popup et zoomer au clic
-            oms.addListener('click', function(marker: L.Marker) {
-              try { map.setView((marker as any).getLatLng(), 16, { animate: true }); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-              marker.openPopup();
-            });
-            // Fit bounds sur l'ensemble des points
-            if (latlngs.length > 0) {
-              const bounds = L.latLngBounds(latlngs);
-              map.fitBounds(bounds, { padding: [40, 40], maxZoom: 12 });
-              // La vue s'est ajustée, retirer la bannière si elle était affichée
-              if (noReportsControlRef.current) {
-                try { (noReportsControlRef.current as any).remove(); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-                noReportsControlRef.current = null;
-                noReportsElRef.current = null;
-              }
-            }
-            // Recalcul après rendu
-            bannerTimer = setTimeout(() => updateNoReportsBanner(), 50);
-            map.once('moveend', updateNoReportsBanner);
-            return; // Utilisation OMS réussie, on sort sans fallback
+          const bounds = clusterGroup.getBounds();
+          if (bounds && bounds.isValid()) {
+            map.fitBounds(bounds, { padding: [40, 40], maxZoom: 12 });
+            hideNoReportsBanner();
           }
-        } catch (e) {
-          console.warn('OMS non disponible, fallback sur spiderfier manuel.', e);
+        } catch (err) {
+          console.warn('[MapComponent] fitBounds abattages failed:', err);
         }
+      }
 
-        // Fallback: spiderfier manuel (groupe par proximité)
-        const distanceMeters = (a: L.LatLng, b: L.LatLng) => a.distanceTo(b);
-        const THRESHOLD_M = 40;
-        const groups: Array<{ center: L.LatLng; items: ReportItem[] }> = [];
-        data.forEach((r) => {
-          const lat = Number(r.lat);
-          const lon = Number(r.lon);
-          if (!isFinite(lat) || !isFinite(lon)) return;
-          const pt = L.latLng(lat, lon);
-          let found = false;
-          for (const g of groups) {
-            if (distanceMeters(g.center, pt) <= THRESHOLD_M) { g.items.push(r); found = true; break; }
-          }
-          if (!found) { groups.push({ center: pt, items: [r] }); }
-        });
+      bannerTimer = setTimeout(() => updateNoReportsBanner(), 50);
+      map.once('moveend', updateNoReportsBanner);
 
-        const latlngs: L.LatLng[] = [];
-        const now = Date.now();
-        groups.forEach(({ center, items }) => {
-          if (!items.length) return;
-          const first = items[0];
-          const anyRecent = items.some((it) => {
-            const t = it.date ? new Date(String(it.date)).getTime() : 0;
-            return !!t && (now - t) <= 2 * 60 * 60 * 1000;
-          });
-          const centerMarker = L.marker(center, { icon: buildCenterIcon(items.length, anyRecent), pane: 'huntingReportsPane' as any });
-          centerMarker.bindPopup(mkPopup(first, center.lat, center.lng), { maxWidth: 320, minWidth: 220, className: 'custom-popup-container' });
-          latlngs.push(center);
-          const branchMarkers: L.Marker[] = [];
-          const branchLines: L.Polyline[] = [];
-          const n = items.length - 1;
-          if (n > 0) {
-            const radiusDeg = 0.0012; // plus d'espacement pour mieux voir les branches
-            const angleStep = (2 * Math.PI) / n;
-            for (let i = 0; i < n; i++) {
-              const angle = i * angleStep;
-              const lat = center.lat + radiusDeg * Math.sin(angle);
-              const lon = center.lng + radiusDeg * Math.cos(angle);
-              const item = items[i + 1];
-              const t = item.date ? new Date(String(item.date)).getTime() : 0;
-              const recent = !!t && (now - t) <= 2 * 60 * 60 * 1000;
-              const m = L.marker([lat, lon], { icon: makeReportIcon(recent), pane: 'huntingReportsPane' as any });
-              m.bindPopup(mkPopup(item, lat, lon), { maxWidth: 320, minWidth: 220, className: 'custom-popup-container' });
-              const line = L.polyline([[center.lat, center.lng], [lat, lon]], { color: '#059669', weight: 4, opacity: 1, pane: 'huntingReportsPane' as any });
-              branchMarkers.push(m);
-              branchLines.push(line);
-              latlngs.push(L.latLng(lat, lon));
-            }
-          }
-          let expanded = false;
-          const addBranches = () => { if (expanded) return; branchLines.forEach(l => layersRef.current.huntingReports!.addLayer(l)); branchMarkers.forEach(m => { try { (m as any).setZIndexOffset?.(1000); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  } layersRef.current.huntingReports!.addLayer(m); }); expanded = true; };
-          const removeBranches = () => { if (!expanded) return; branchLines.forEach(l => layersRef.current.huntingReports!.removeLayer(l)); branchMarkers.forEach(m => layersRef.current.huntingReports!.removeLayer(m)); expanded = false; };
-          centerMarker.on('click', () => {
-            // Zoomer sur la zone, déployer les branches et ouvrir la popup du premier prélèvement
-            try { map.setView(center, 16, { animate: true }); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-            if (!expanded) addBranches(); else addBranches();
-            centerMarker.openPopup();
-          });
-          map.on('zoomstart movestart', removeBranches);
-          layersRef.current.huntingReports!.addLayer(centerMarker);
-          if (branchMarkers.length > 0) { addBranches(); }
-        });
-        if (latlngs.length > 0) {
-          const bounds = L.latLngBounds(latlngs);
-          map.fitBounds(bounds, { padding: [40, 40], maxZoom: 12 });
-          // La vue s'est ajustée, retirer la bannière si elle était affichée
-          if (noReportsControlRef.current) {
-            try { (noReportsControlRef.current as any).remove(); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-            noReportsControlRef.current = null;
-            noReportsElRef.current = null;
-          }
-        }
-        // Recalcul après rendu
-        bannerTimer = setTimeout(() => updateNoReportsBanner(), 50);
-        map.once('moveend', updateNoReportsBanner);
-      })();
-
-      // Cleanup: timer et listener
       return () => {
-        try { if (bannerTimer) clearTimeout(bannerTimer); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-        try { map.off('moveend', updateNoReportsBanner as any); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
+        try { if (bannerTimer) clearTimeout(bannerTimer); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
+        try { map.off('moveend', updateNoReportsBanner as any); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
+        hideNoReportsBanner();
+        if (layersRef.current.huntingReports && mapRef.current) {
+          try { mapRef.current.removeLayer(layersRef.current.huntingReports); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
+          layersRef.current.huntingReports = undefined;
+        }
       };
     }, [props.showHuntingReports, props.huntingReports, internalHuntingReports, reportsVisible, props.userRole]);
 
@@ -4656,9 +4241,9 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
             >
               <div style={{ display: 'flex', width: 'max-content', gap: '6px', margin: '0 auto', padding: '0 2px', pointerEvents: 'auto' }}>
                 {[
-                  { key: 'feux_de_brousse', label: 'Feux', color: '#ea580c', icon: '🔥' },
-                  { key: 'trafic-bois', label: 'Bois', color: '#8B5A2B', icon: '🪵' },
-                  { key: 'braconnage', label: 'Braconn.', color: '#dc2626', icon: '🎯' },
+                  { key: 'feux_de_brousse', label: 'Feux', color: '#ea580c', icon: <FeuxBrousseIcon size={15} /> },
+                  { key: 'trafic-bois', label: 'Bois', color: '#8B5A2B', icon: <CoupeBoisIcon size={15} /> },
+                  { key: 'braconnage', label: 'Braconn.', color: '#dc2626', icon: <BraconnageIcon size={15} /> },
                 ].map(({ key, label, color, icon }) => {
                   const count = counts[key as keyof typeof counts];
                   const isActive = alertTypeFilters[key as keyof typeof alertTypeFilters];
@@ -4674,13 +4259,14 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
                         borderRadius: '20px',
                         border: `1.5px solid ${color}`,
                         background: 'white',
-                        opacity: isActive ? 1 : 0.7,
+                        color,
+                        opacity: isActive ? 1 : 0.65,
                         boxShadow: '0 2px 6px rgba(0,0,0,0.15)',
                         transition: 'all 0.2s',
                         cursor: 'pointer'
                       }}
                     >
-                      <span style={{ fontSize: '16px', lineHeight: 1 }}>{icon}</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', color, lineHeight: 1 }}>{icon}</span>
                       <span style={{
                         background: color,
                         color: 'white',
@@ -4726,11 +4312,12 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
                 ⠿ Filtrer alertes
               </div>
               {[
-                { key: 'feux_de_brousse', label: 'Feux de brousse', color: '#ef4444', icon: '🔥' },
-                { key: 'trafic-bois', label: 'Coupe de bois', color: '#8B5A2B', icon: '🪵' },
-                { key: 'braconnage', label: 'Braconnage', color: '#FF1F3D', icon: '🎯' },
+                { key: 'feux_de_brousse', label: 'Feux de brousse', color: '#ea580c', icon: <FeuxBrousseIcon size={15} /> },
+                { key: 'trafic-bois', label: 'Coupe de bois', color: '#8B5A2B', icon: <CoupeBoisIcon size={15} /> },
+                { key: 'braconnage', label: 'Braconnage', color: '#dc2626', icon: <BraconnageIcon size={15} /> },
               ].map(({ key, label, color, icon }) => {
                 const count = counts[key as keyof typeof counts];
+                const isActive = alertTypeFilters[key as keyof typeof alertTypeFilters];
                 return (
                   <button
                     key={key}
@@ -4740,26 +4327,27 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
                       alignItems: 'center',
                       gap: '8px',
                       padding: '6px 10px',
-                      border: `2px solid ${color}`,
-                      borderRadius: '6px',
-                      background: alertTypeFilters[key as keyof typeof alertTypeFilters] ? color : 'white',
-                      color: alertTypeFilters[key as keyof typeof alertTypeFilters] ? 'white' : color,
+                      border: `1.5px solid ${color}`,
+                      borderRadius: '8px',
+                      background: isActive ? '#f8fafc' : 'white',
+                      color: '#0f172a',
                       fontSize: '12px',
                       fontWeight: '600',
                       cursor: 'pointer',
                       transition: 'all 0.2s',
-                      opacity: alertTypeFilters[key as keyof typeof alertTypeFilters] ? 1 : 0.6,
+                      opacity: isActive ? 1 : 0.55,
                     }}
                   >
-                    <span style={{ fontSize: '16px' }}>{icon}</span>
-                    <span style={{ flex: 1 }}>{label}</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', color }}>{icon}</span>
+                    <span style={{ flex: 1, textAlign: 'left' }}>{label}</span>
                     <span style={{
-                      background: alertTypeFilters[key as keyof typeof alertTypeFilters] ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.1)',
-                      padding: '2px 6px',
-                      borderRadius: '10px',
+                      background: color,
+                      color: '#ffffff',
+                      padding: '2px 7px',
+                      borderRadius: '9999px',
                       fontSize: '11px',
-                      fontWeight: 'bold',
-                      minWidth: '20px',
+                      fontWeight: '700',
+                      minWidth: '22px',
                       textAlign: 'center',
                     }}>
                       {count}
