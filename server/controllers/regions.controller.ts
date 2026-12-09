@@ -431,7 +431,7 @@ export const getArrondissements = async (req: Request, res: Response) => {
 };
 
 function sqlNormalizeGeoText(expr: string): string {
-  return `LOWER(TRIM(TRANSLATE(COALESCE(${expr}, ''), 'àáâãäåçèéêëìíîïñòóôõöùúûüýÿÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝ', 'aaaaaaceeeeiiiinooooouuuuyyAAAAAACEEEEIIIINOOOOOUUUUY')))`;
+  return `REGEXP_REPLACE(LOWER(TRIM(TRANSLATE(COALESCE(${expr}, ''), 'àáâãäåçèéêëìíîïñòóôõöùúûüýÿÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝ', 'aaaaaaceeeeiiiinooooouuuuyyAAAAAACEEEEIIIINOOOOOUUUUY'))), '[^a-z0-9]+', '', 'g')`;
 }
 
 /**
@@ -562,7 +562,7 @@ export const getLocalites = async (req: Request, res: Response) => {
       }
     }
 
-    const cacheKey = `localites:${scopeLevel}:${filterRegion.toLowerCase()}:${filterDept.toLowerCase()}:${filterArr.toLowerCase()}:${filterCommune.toLowerCase()}`;
+    const cacheKey = `localites:v2:${scopeLevel}:${filterRegion.toLowerCase()}:${filterDept.toLowerCase()}:${filterArr.toLowerCase()}:${filterCommune.toLowerCase()}`;
     const cached = geoLayersCache.get(cacheKey);
     if (cached) {
       return sendGeoJsonBuffer(res, cached);
@@ -571,50 +571,86 @@ export const getLocalites = async (req: Request, res: Response) => {
     const runQuery = async (whereSql: string, params: any[]) => {
       const sqlText = `
         SELECT
-          id,
-          nom,
-          region,
-          departement,
-          commune,
-          arrondissement,
+          l.id,
+          l.nom,
+          l.region,
+          l.departement,
+          l.commune,
+          l.arrondissement,
           COALESCE(
-            longitude::double precision,
-            CASE WHEN geom IS NOT NULL THEN ST_X(ST_Transform(ST_Force2D(geom), 4326)) ELSE NULL END
+            l.longitude::double precision,
+            CASE WHEN l.geom IS NOT NULL THEN ST_X(ST_Transform(ST_Force2D(l.geom), 4326)) ELSE NULL END
           ) AS lon,
           COALESCE(
-            latitude::double precision,
-            CASE WHEN geom IS NOT NULL THEN ST_Y(ST_Transform(ST_Force2D(geom), 4326)) ELSE NULL END
+            l.latitude::double precision,
+            CASE WHEN l.geom IS NOT NULL THEN ST_Y(ST_Transform(ST_Force2D(l.geom), 4326)) ELSE NULL END
           ) AS lat
-        FROM localites
+        FROM localites l
         WHERE (
-          (longitude IS NOT NULL AND latitude IS NOT NULL)
-          OR geom IS NOT NULL
+          (l.longitude IS NOT NULL AND l.latitude IS NOT NULL)
+          OR l.geom IS NOT NULL
         )
         ${whereSql ? `AND (${whereSql})` : ''}
-        ORDER BY nom ASC
+        ORDER BY l.nom ASC
       `;
       const result = await pg.query(sqlText, params);
       return result.rows || [];
     };
 
+    const runSpatialQuery = async (polyTable: 'communes' | 'arrondissements' | 'departements' | 'regions', targetName: string) => {
+      const sqlText = `
+        SELECT DISTINCT ON (l.id)
+          l.id,
+          l.nom,
+          COALESCE(NULLIF(TRIM(l.region), ''), ${polyTable === 'regions' ? 'p.nom' : 'NULL'}) AS region,
+          COALESCE(NULLIF(TRIM(l.departement), ''), ${polyTable === 'departements' ? 'p.nom' : 'NULL'}) AS departement,
+          COALESCE(NULLIF(TRIM(l.commune), ''), ${polyTable === 'communes' ? 'p.nom' : 'NULL'}) AS commune,
+          COALESCE(NULLIF(TRIM(l.arrondissement), ''), ${polyTable === 'arrondissements' ? 'p.nom' : 'NULL'}) AS arrondissement,
+          COALESCE(
+            l.longitude::double precision,
+            CASE WHEN l.geom IS NOT NULL THEN ST_X(ST_Transform(ST_Force2D(l.geom), 4326)) ELSE NULL END
+          ) AS lon,
+          COALESCE(
+            l.latitude::double precision,
+            CASE WHEN l.geom IS NOT NULL THEN ST_Y(ST_Transform(ST_Force2D(l.geom), 4326)) ELSE NULL END
+          ) AS lat
+        FROM localites l
+        INNER JOIN ${polyTable} p
+          ON l.geom IS NOT NULL
+          AND p.geom IS NOT NULL
+          AND ${sqlNormalizeGeoText('p.nom')} = ${sqlNormalizeGeoText('$1')}
+          AND ST_Intersects(p.geom, ST_Transform(ST_Force2D(l.geom), ST_SRID(p.geom)))
+        ORDER BY l.id, l.nom ASC
+      `;
+      const result = await pg.query(sqlText, [targetName]);
+      return result.rows || [];
+    };
+
     let rows: any[] = [];
     if (scopeLevel === 'commune' && filterCommune) {
-      rows = await runQuery(`${sqlNormalizeGeoText('commune')} = ${sqlNormalizeGeoText('$1')}`, [filterCommune]);
+      rows = await runQuery(`${sqlNormalizeGeoText('l.commune')} = ${sqlNormalizeGeoText('$1')}`, [filterCommune]);
+      if (rows.length === 0) rows = await runSpatialQuery('communes', filterCommune);
       if (rows.length === 0 && filterDept) {
-        rows = await runQuery(`${sqlNormalizeGeoText('departement')} = ${sqlNormalizeGeoText('$1')}`, [filterDept]);
+        rows = await runQuery(`${sqlNormalizeGeoText('l.departement')} = ${sqlNormalizeGeoText('$1')}`, [filterDept]);
+        if (rows.length === 0) rows = await runSpatialQuery('departements', filterDept);
       }
     } else if (scopeLevel === 'arrondissement' && filterArr) {
-      rows = await runQuery(`${sqlNormalizeGeoText('arrondissement')} = ${sqlNormalizeGeoText('$1')}`, [filterArr]);
+      rows = await runQuery(`${sqlNormalizeGeoText('l.arrondissement')} = ${sqlNormalizeGeoText('$1')}`, [filterArr]);
+      if (rows.length === 0) rows = await runSpatialQuery('arrondissements', filterArr);
       if (rows.length === 0 && filterDept) {
-        rows = await runQuery(`${sqlNormalizeGeoText('departement')} = ${sqlNormalizeGeoText('$1')}`, [filterDept]);
+        rows = await runQuery(`${sqlNormalizeGeoText('l.departement')} = ${sqlNormalizeGeoText('$1')}`, [filterDept]);
+        if (rows.length === 0) rows = await runSpatialQuery('departements', filterDept);
       }
     } else if (scopeLevel === 'departement' && filterDept) {
-      rows = await runQuery(`${sqlNormalizeGeoText('departement')} = ${sqlNormalizeGeoText('$1')}`, [filterDept]);
+      rows = await runQuery(`${sqlNormalizeGeoText('l.departement')} = ${sqlNormalizeGeoText('$1')}`, [filterDept]);
+      if (rows.length === 0) rows = await runSpatialQuery('departements', filterDept);
       if (rows.length === 0 && filterRegion) {
-        rows = await runQuery(`${sqlNormalizeGeoText('region')} = ${sqlNormalizeGeoText('$1')}`, [filterRegion]);
+        rows = await runQuery(`${sqlNormalizeGeoText('l.region')} = ${sqlNormalizeGeoText('$1')}`, [filterRegion]);
+        if (rows.length === 0) rows = await runSpatialQuery('regions', filterRegion);
       }
     } else if (scopeLevel === 'region' && filterRegion) {
-      rows = await runQuery(`${sqlNormalizeGeoText('region')} = ${sqlNormalizeGeoText('$1')}`, [filterRegion]);
+      rows = await runQuery(`${sqlNormalizeGeoText('l.region')} = ${sqlNormalizeGeoText('$1')}`, [filterRegion]);
+      if (rows.length === 0) rows = await runSpatialQuery('regions', filterRegion);
     } else {
       rows = await runQuery('', []);
     }

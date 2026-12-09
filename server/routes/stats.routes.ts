@@ -2284,12 +2284,12 @@ router.get('/sector/dashboard', isAuthenticated, async (req, res) => {
 
     const userRows = extractRows(
       await db.execute(
-        sql`SELECT id, region, departement, zone, arrondissement, service_location, role FROM users WHERE id = ${userId} LIMIT 1` as any
+        sql`SELECT id, region, departement, arrondissement, service_location, role FROM users WHERE id = ${userId} LIMIT 1` as any
       )
     );
     const dbUser = userRows[0] || {};
     const userRegion = String(dbUser.region || reqUser?.region || '').trim();
-    const userDept = String(dbUser.departement || dbUser.zone || reqUser?.departement || reqUser?.zone || '').trim();
+    const userDept = String(dbUser.departement || reqUser?.departement || reqUser?.zone || '').trim();
     const deptNorm = norm(userDept);
     const regionNorm = norm(userRegion);
 
@@ -2321,6 +2321,11 @@ router.get('/sector/dashboard', isAuthenticated, async (req, res) => {
       return 't7';
     };
 
+    const logQueryErr = (label: string) => (err: any) => {
+      console.error(`[sector/dashboard] Erreur requête ${label}:`, err?.message || err);
+      return [] as any[];
+    };
+
     const [
       permitRows,
       hunterRows,
@@ -2350,25 +2355,26 @@ router.get('/sector/dashboard', isAuthenticated, async (req, res) => {
           COALESCE(pc.label_fr, '') AS pc_label,
           pc.default_validity_days AS pc_default_validity_days,
           COALESCE(h.category, '') AS hunter_category,
-          COALESCE(h.region, u.region, '') AS region,
-          COALESCE(NULLIF(TRIM(h.zone), ''), NULLIF(TRIM(u.departement), ''), '') AS dept_hint,
+          COALESCE(NULLIF(TRIM(h.region), ''), NULLIF(TRIM(u.region), ''), '') AS region,
+          COALESCE(NULLIF(TRIM(h.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), NULLIF(TRIM(u.departement), ''), '') AS dept_hint,
           COALESCE(u.departement, '') AS creator_dept
         FROM permits p
         LEFT JOIN permit_categories pc ON pc.key = p.category_id
         LEFT JOIN hunters h ON h.id = p.hunter_id
         LEFT JOIN users u ON u.id = p.created_by
-      ` as any).then(extractRows).catch(() => []),
+      ` as any).then(extractRows).catch(logQueryErr('permits')),
 
       db.execute(sql`
         SELECT
           h.id,
           COALESCE(h.category, '') AS category,
-          COALESCE(h.region, '') AS region,
-          COALESCE(h.zone, '') AS zone,
+          COALESCE(NULLIF(TRIM(h.region), ''), NULLIF(TRIM(h.created_by_region_snapshot), ''), '') AS region,
+          COALESCE(NULLIF(TRIM(h.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), '') AS departement,
+          h.created_by_user_id AS created_by,
           h.created_at
         FROM hunters h
         WHERE COALESCE(h.is_active, true) = true
-      ` as any).then(extractRows).catch(() => []),
+      ` as any).then(extractRows).catch(logQueryErr('hunters')),
 
       db.execute(sql`
         SELECT
@@ -2376,55 +2382,56 @@ router.get('/sector/dashboard', isAuthenticated, async (req, res) => {
           t.amount,
           t.created_by,
           COALESCE(t.issue_date::timestamp, t.created_at) AS issued_at,
-          COALESCE(u.region, h.region, '') AS region,
-          COALESCE(u.departement, h.zone, '') AS dept_hint
+          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), ''), '') AS region,
+          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), '') AS dept_hint
         FROM taxes t
         LEFT JOIN users u ON u.id = t.created_by
         LEFT JOIN hunters h ON h.id = t.hunter_id
-      ` as any).then(extractRows).catch(() => []),
+      ` as any).then(extractRows).catch(logQueryErr('taxes')),
 
       db.execute(sql`
         SELECT
           ha.id,
           COALESCE(ha.quantity, 1) AS quantity,
           ha.created_at,
-          COALESCE(ha.region, hu.region, '') AS region,
-          COALESCE(ha.departement, hu.zone, '') AS dept_hint
+          COALESCE(NULLIF(TRIM(ha.region), ''), NULLIF(TRIM(hu.region), ''), '') AS region,
+          COALESCE(NULLIF(TRIM(ha.departement), ''), NULLIF(TRIM(hu.departement), ''), NULLIF(TRIM(hu.created_by_departement_snapshot), ''), '') AS dept_hint
         FROM hunting_activities ha
         LEFT JOIN hunters hu ON hu.id = ha.hunter_id
-      ` as any).then(extractRows).catch(() => []),
+      ` as any).then(extractRows).catch(logQueryErr('hunting_activities')),
 
       db.execute(sql`
         SELECT
           inf.id,
           COALESCE(inf.montant_chiffre, 0) AS montant,
           COALESCE(inf.date_infraction::timestamp, inf.created_at) AS inf_date,
-          COALESCE(inf.region, u.region, '') AS region,
-          COALESCE(inf.departement, u.departement, '') AS dept_hint,
-          inf.created_by,
+          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(ag.region), ''), '') AS region,
+          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(ag.departement), ''), '') AS dept_hint,
+          COALESCE(inf.created_by, inf.agent_id) AS created_by,
           (SELECT COUNT(DISTINCT ic.id)::int FROM infraction_contrevenants ic WHERE ic.infraction_id = inf.id) AS contr_count
         FROM infractions inf
         LEFT JOIN users u ON u.id = inf.created_by
-      ` as any).then(extractRows).catch(() => []),
+        LEFT JOIN users ag ON ag.id = inf.agent_id
+      ` as any).then(extractRows).catch(logQueryErr('infractions')),
 
       db.execute(sql`
-        SELECT id, region, departement, zone, service_location
+        SELECT id, region, departement, service_location
         FROM users
         WHERE LOWER(COALESCE(role::text, '')) = 'sub-agent'
           AND COALESCE(is_active, true) = true
           AND id <> ${userId}
-      ` as any).then(extractRows).catch(() => []),
+      ` as any).then(extractRows).catch(logQueryErr('sub_agents')),
 
       db.execute(sql`
         SELECT
           pr.id,
           pr.status,
-          COALESCE(pr.region, h.region, '') AS region,
-          COALESCE(h.zone, '') AS dept_hint
+          COALESCE(NULLIF(TRIM(pr.region), ''), NULLIF(TRIM(h.region), ''), '') AS region,
+          COALESCE(NULLIF(TRIM(h.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), '') AS dept_hint
         FROM permit_requests pr
         LEFT JOIN hunters h ON h.id = pr.hunter_id
         WHERE LOWER(COALESCE(pr.status, '')) IN ('pending', 'en_attente', 'en attente')
-      ` as any).then(extractRows).catch(() => []),
+      ` as any).then(extractRows).catch(logQueryErr('permit_requests')),
 
       // Licences d'amodiation : attribuées STRICTEMENT au secteur/département d'enregistrement de l'amodiataire (zéro double comptage)
       db.execute(sql`
@@ -2438,7 +2445,7 @@ router.get('/sector/dashboard', isAuthenticated, async (req, res) => {
         INNER JOIN amodiataires a ON a.id = al.amodiataire_id
         LEFT JOIN users u ON u.id = a.created_by
         WHERE LOWER(COALESCE(al.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
-      ` as any).then(extractRows).catch(() => []),
+      ` as any).then(extractRows).catch(logQueryErr('amodiataire_licences')),
 
       // Taxes d'amodiation : attribuées STRICTEMENT au secteur/département d'enregistrement de l'amodiataire (fallback zone uniquement si non renseigné)
       db.execute(sql`
@@ -2452,19 +2459,19 @@ router.get('/sector/dashboard', isAuthenticated, async (req, res) => {
         INNER JOIN amodiataires a ON a.id = zap.amodiataire_id
         LEFT JOIN users u ON u.id = a.created_by
         WHERE LOWER(COALESCE(zap.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
-      ` as any).then(extractRows).catch(() => []),
+      ` as any).then(extractRows).catch(logQueryErr('zone_amodiation_payments')),
     ]);
 
     const sectorPermits = permitRows.filter((p) =>
       matchesSector(p.creator_dept, p.dept_hint, p.region, p.created_by)
     );
-    const sectorHunters = hunterRows.filter((h) => matchesSector(h.zone, h.zone, h.region));
+    const sectorHunters = hunterRows.filter((h) => matchesSector(h.departement, h.departement, h.region, h.created_by));
     const sectorTaxes = taxRows.filter((t) => matchesSector(t.dept_hint, t.dept_hint, t.region, t.created_by));
     const sectorPrelevements = prelevementRows.filter((pr) => matchesSector(pr.dept_hint, pr.dept_hint, pr.region));
     const sectorInfractions = infractionRows.filter((inf) =>
       matchesSector(inf.dept_hint, inf.dept_hint, inf.region, inf.created_by)
     );
-    const sectorSubAgents = subAgentRows.filter((u) => matchesSector(u.departement, u.zone, u.region));
+    const sectorSubAgents = subAgentRows.filter((u) => matchesSector(u.departement, u.departement, u.region));
     const sectorPendingReqs = pendingReqRows.filter((r) => matchesSector(r.dept_hint, r.dept_hint, r.region));
 
     // Attribution unique par département d'enregistrement de l'amodiataire (aucun double comptage possible)
