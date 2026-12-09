@@ -12,9 +12,7 @@ import {
   GitBranch,
   KeyRound,
   Lock,
-  RefreshCw,
   Search,
-  Server,
   ShieldCheck,
   WifiOff,
   XCircle,
@@ -364,42 +362,17 @@ export default function ApiCenterPage() {
     }));
   }, [performanceQuery.data]);
 
-  const refreshAll = () => {
-    void overviewQuery.refetch();
-    void endpointsQuery.refetch();
-    void authDomainsQuery.refetch();
-    void idempotencyQuery.refetch();
-    void conflictsQuery.refetch();
-    void syncQuery.refetch();
-    void eventsQuery.refetch();
-    void performanceQuery.refetch();
-    void queryClient.invalidateQueries({
-      predicate: (query) =>
-        typeof query.queryKey?.[0] === "string" &&
-        query.queryKey[0].startsWith("/api/v1/superadmin/api-center"),
-    });
-  };
-
   const overview = overviewQuery.data;
 
   return (
-    <div className="space-y-6 p-4 md:p-6 max-w-[1600px] mx-auto">
-      {/* En-tête */}
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <Server className="h-6 w-6 text-emerald-500" />
-            <h1 className="text-2xl font-bold tracking-tight">Centre de gestion des API</h1>
-            <Badge variant="outline" className="text-xs">
-              Super Admin
-            </Badge>
-          </div>
-          <p className="text-sm text-muted-foreground mt-1">
-            Supervision temps réel, versionnement `/api/v1` vs `/api`, idempotence, conflits 409 et OpenAPI 3.1.
-          </p>
-        </div>
+    <div className="space-y-5 w-full px-2 sm:px-4 py-3">
+      {/* En-tête épuré */}
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <p className="text-sm text-muted-foreground">
+          Supervision temps réel, versionnement `/api/v1` vs `/api`, idempotence, conflits 409 et OpenAPI 3.1.
+        </p>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Select value={windowHours} onValueChange={setWindowHours}>
             <SelectTrigger className="w-[155px]">
               <SelectValue placeholder="Fenêtre" />
@@ -412,11 +385,6 @@ export default function ApiCenterPage() {
               <SelectItem value="720">30 jours</SelectItem>
             </SelectContent>
           </Select>
-
-          <Button variant="outline" size="sm" onClick={refreshAll}>
-            <RefreshCw className="h-4 w-4 mr-2" />
-            Actualiser
-          </Button>
         </div>
       </div>
 

@@ -26,6 +26,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   ArrowUpDown,
   ChevronDown,
@@ -38,11 +39,11 @@ import {
   FileSpreadsheet,
   FolderOpen,
   HardDrive,
+  Home,
   KeyRound,
   Layers,
   Loader2,
   Lock,
-  RefreshCw,
   Search,
   Server,
   Table2,
@@ -105,6 +106,7 @@ interface TableDetailResponse {
   table: string;
   protectedFromTruncate: boolean;
   preservesSuperAdmins?: boolean;
+  protectedPrimaryKeyValues?: Array<string | number>;
   totalRows: number;
   filteredRows: number;
   page: number;
@@ -154,7 +156,14 @@ export default function DatabaseExplorerPage() {
 
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
 
-  // Modale de vidage sécurisé (TRUNCATE)
+  // Sélection ciblée de lignes pour suppression (avec effet cascade)
+  const [selectedRowKeys, setSelectedRowKeys] = useState<Set<string>>(new Set());
+  const [deleteRowsModalOpen, setDeleteRowsModalOpen] = useState(false);
+  const [pendingDeleteValues, setPendingDeleteValues] = useState<Array<string | number>>([]);
+  const [pendingDeletePreviews, setPendingDeletePreviews] = useState<string[]>([]);
+  const [deleteRowsCascade, setDeleteRowsCascade] = useState(true);
+
+  // Modale de vidage sécurisé (TRUNCATE / purge complète)
   const [truncateModalOpen, setTruncateModalOpen] = useState(false);
   const [confirmTableInput, setConfirmTableInput] = useState("");
   const [restartIdentity, setRestartIdentity] = useState(true);
@@ -207,6 +216,33 @@ export default function DatabaseExplorerPage() {
     },
   });
 
+  const tree = treeQuery.data;
+  const detail = tableDetailQuery.data;
+
+  const pkColumn = useMemo(() => {
+    if (!detail) return null;
+    return detail.columns.find((c) => c.isPrimaryKey)?.name || null;
+  }, [detail]);
+
+  const protectedPkSet = useMemo(() => {
+    return new Set((detail?.protectedPrimaryKeyValues ?? []).map((v) => String(v)));
+  }, [detail?.protectedPrimaryKeyValues]);
+
+  const canDeleteRows = Boolean(pkColumn && detail && !detail.protectedFromTruncate);
+
+  const deletableRowsOnPage = useMemo(() => {
+    if (!detail || !pkColumn || !canDeleteRows) return [];
+    return detail.rows.filter((row) => {
+      const val = row[pkColumn];
+      return val !== null && val !== undefined && !protectedPkSet.has(String(val));
+    });
+  }, [detail, pkColumn, canDeleteRows, protectedPkSet]);
+
+  const allDeletableSelectedOnPage =
+    deletableRowsOnPage.length > 0 &&
+    pkColumn !== null &&
+    deletableRowsOnPage.every((r) => selectedRowKeys.has(String(r[pkColumn])));
+
   const truncateMutation = useMutation({
     mutationFn: async () => {
       if (!selectedTable) throw new Error("Aucune table sélectionnée");
@@ -236,6 +272,7 @@ export default function DatabaseExplorerPage() {
       setTruncateModalOpen(false);
       setConfirmTableInput("");
       setCascadeTruncate(false);
+      setSelectedRowKeys(new Set());
       setPage(1);
       queryClient.invalidateQueries({ queryKey: ["/api/superadmin/database/tree"] });
       queryClient.invalidateQueries({ queryKey: ["/api/superadmin/database/table"] });
@@ -249,8 +286,49 @@ export default function DatabaseExplorerPage() {
     },
   });
 
-  const tree = treeQuery.data;
-  const detail = tableDetailQuery.data;
+  const deleteRowsMutation = useMutation({
+    mutationFn: async () => {
+      if (!selectedTable || !pkColumn || pendingDeleteValues.length === 0) {
+        throw new Error("Aucune ligne sélectionnée.");
+      }
+      const res = await authenticatedFetch(
+        `/api/superadmin/database/tables/${encodeURIComponent(selectedTable.schema)}/${encodeURIComponent(selectedTable.table)}/delete-rows`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            primaryKeyColumn: pkColumn,
+            values: pendingDeleteValues,
+            cascade: deleteRowsCascade,
+          }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || `Échec de la suppression (HTTP ${res.status})`);
+      }
+      return data;
+    },
+    onSuccess: (data) => {
+      toast({
+        title: "Suppression effectuée",
+        description: data?.message || "Ligne(s) supprimée(s) avec succès.",
+      });
+      setDeleteRowsModalOpen(false);
+      setPendingDeleteValues([]);
+      setPendingDeletePreviews([]);
+      setSelectedRowKeys(new Set());
+      queryClient.invalidateQueries({ queryKey: ["/api/superadmin/database/tree"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/superadmin/database/table"] });
+    },
+    onError: (err: Error) => {
+      toast({
+        title: "Impossible de supprimer",
+        description: err.message,
+        variant: "destructive",
+      });
+    },
+  });
 
   const filteredSchemas = useMemo(() => {
     if (!tree) return [];
@@ -271,11 +349,20 @@ export default function DatabaseExplorerPage() {
     return tree.schemas
       .flatMap((s) => s.tables)
       .sort((a, b) => b.totalBytes - a.totalBytes)
-      .slice(0, 10);
+      .slice(0, 12);
   }, [tree]);
+
+  const handleBackToOverview = () => {
+    setSelectedTable(null);
+    setSelectedRowKeys(new Set());
+    setRowSearch("");
+    setRowSearchInput("");
+    setPage(1);
+  };
 
   const handleSelectTable = (schema: string, table: string) => {
     setSelectedTable({ schema, table });
+    setSelectedRowKeys(new Set());
     setPage(1);
     setRowSearch("");
     setRowSearchInput("");
@@ -293,6 +380,72 @@ export default function DatabaseExplorerPage() {
     });
   };
 
+  const toggleRowSelection = (pkStr: string) => {
+    setSelectedRowKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(pkStr)) next.delete(pkStr);
+      else next.add(pkStr);
+      return next;
+    });
+  };
+
+  const toggleAllRowsOnPage = () => {
+    if (!pkColumn) return;
+    setSelectedRowKeys((prev) => {
+      const next = new Set(prev);
+      if (allDeletableSelectedOnPage) {
+        for (const r of deletableRowsOnPage) next.delete(String(r[pkColumn]));
+      } else {
+        for (const r of deletableRowsOnPage) next.add(String(r[pkColumn]));
+      }
+      return next;
+    });
+  };
+
+  const buildRowPreviewLabel = (row: Record<string, unknown>, pkVal: unknown): string => {
+    const labelCol =
+      row.username ??
+      row.email ??
+      row.name ??
+      row.nom ??
+      row.title ??
+      row.code ??
+      row.permit_number ??
+      null;
+    const base = `${pkColumn}=${String(pkVal)}`;
+    return labelCol ? `${base} (${String(labelCol).slice(0, 40)})` : base;
+  };
+
+  const openSingleRowDelete = (row: Record<string, unknown>) => {
+    if (!pkColumn) return;
+    const pkVal = row[pkColumn];
+    if (pkVal === null || pkVal === undefined) return;
+    const typedVal = typeof pkVal === "number" ? pkVal : String(pkVal);
+    setPendingDeleteValues([typedVal]);
+    setPendingDeletePreviews([buildRowPreviewLabel(row, pkVal)]);
+    setDeleteRowsCascade(true);
+    setDeleteRowsModalOpen(true);
+  };
+
+  const openBulkRowDelete = () => {
+    if (!detail || !pkColumn || selectedRowKeys.size === 0) return;
+    const values: Array<string | number> = [];
+    const previews: string[] = [];
+    for (const row of detail.rows) {
+      const pkVal = row[pkColumn];
+      if (pkVal === null || pkVal === undefined) continue;
+      if (selectedRowKeys.has(String(pkVal)) && !protectedPkSet.has(String(pkVal))) {
+        values.push(typeof pkVal === "number" ? pkVal : String(pkVal));
+        previews.push(buildRowPreviewLabel(row, pkVal));
+      }
+    }
+    if (values.length === 0) return;
+    setPendingDeleteValues(values);
+    setPendingDeletePreviews(previews);
+    setDeleteRowsCascade(true);
+    setDeleteRowsModalOpen(true);
+  };
+
   const toggleSort = (colName: string) => {
     if (sortBy === colName) {
       setSortDir((d) => (d === "asc" ? "desc" : "asc"));
@@ -301,6 +454,7 @@ export default function DatabaseExplorerPage() {
       setSortDir("asc");
     }
     setPage(1);
+    setSelectedRowKeys(new Set());
   };
 
   const triggerDownload = async (url: string, fallbackFilename: string, key: string) => {
@@ -355,33 +509,44 @@ export default function DatabaseExplorerPage() {
     triggerDownload(url, `${tree?.databaseName || "scodi"}_${tag}.${format}`, `${tag}-${format}`);
   };
 
-  const refreshAll = () => {
-    treeQuery.refetch();
-    if (selectedTable) tableDetailQuery.refetch();
-  };
-
   return (
-    <div className="space-y-5 p-3 sm:p-5 max-w-[1680px] mx-auto">
-      {/* En-tête & Actions d'export global */}
-      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Database className="h-6 w-6 text-teal-400 shrink-0" />
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
-              Explorateur Base de Données PostgreSQL
-            </h1>
-            <Badge variant="outline" className="text-xs">
-              Super Admin
-            </Badge>
-          </div>
-          <p className="text-xs sm:text-sm text-muted-foreground mt-1">
+    <div className="w-full px-2 sm:px-4 py-2.5 sm:py-3 space-y-3">
+      {/* Barre supérieure épurée : métadonnées DB + actions d'export global */}
+      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0 space-y-1">
+          <p className="text-xs sm:text-sm text-muted-foreground truncate">
             {tree
               ? `${tree.databaseName} · ${tree.postgresVersion} · ${tree.totalTables} table(s) · ${tree.totalSizePretty}`
-              : "Arborescence complète des schémas, consultation des tables, sauvegarde SQL/JSON/CSV et vidage sécurisé."}
+              : "Chargement du catalogue PostgreSQL..."}
           </p>
+
+          {/* Fil d'Ariane cliquable pour retrouver immédiatement la vue globale des tables */}
+          <nav aria-label="Fil d'Ariane" className="flex flex-wrap items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              onClick={handleBackToOverview}
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md transition-colors ${
+                !selectedTable
+                  ? "bg-teal-500/15 text-teal-400 font-semibold"
+                  : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
+              }`}
+            >
+              <Home className="h-3.5 w-3.5" />
+              <span>Vue globale (Tables principales)</span>
+            </button>
+
+            {selectedTable && (
+              <>
+                <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/70" />
+                <span className="text-muted-foreground font-mono">{selectedTable.schema}</span>
+                <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/70" />
+                <span className="font-mono font-semibold text-teal-400">{selectedTable.table}</span>
+              </>
+            )}
+          </nav>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {checkedTables.size > 0 && (
             <>
               <Button
@@ -452,19 +617,14 @@ export default function DatabaseExplorerPage() {
             )}
             Tout en JSON
           </Button>
-
-          <Button variant="outline" size="sm" onClick={refreshAll} disabled={treeQuery.isFetching}>
-            <RefreshCw className={`h-4 w-4 mr-1.5 ${treeQuery.isFetching ? "animate-spin" : ""}`} />
-            Actualiser
-          </Button>
         </div>
       </div>
 
-      {/* Mise en page pgAdmin : Arborescence à gauche + Inspecteur de table à droite */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      {/* Mise en page pleine largeur responsive : Arborescence à gauche + Inspecteur à droite */}
+      <div className="grid grid-cols-1 lg:grid-cols-[270px_minmax(0,1fr)] gap-3 items-start w-full">
         {/* Volet Arborescence PostgreSQL */}
-        <Card className="lg:col-span-4 xl:col-span-3 overflow-hidden">
-          <CardHeader className="p-3.5 pb-2.5 border-b border-border/60 space-y-2.5">
+        <Card className="overflow-hidden w-full">
+          <CardHeader className="p-3 pb-2.5 border-b border-border/60 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <CardTitle className="text-sm font-semibold flex items-center gap-2">
                 <Server className="h-4 w-4 text-teal-400" />
@@ -485,7 +645,7 @@ export default function DatabaseExplorerPage() {
             </div>
           </CardHeader>
 
-          <CardContent className="p-2 max-h-[68vh] overflow-y-auto text-xs select-none">
+          <CardContent className="p-2 max-h-[68vh] lg:max-h-[calc(100vh-14.5rem)] overflow-y-auto text-xs select-none">
             {treeQuery.isLoading ? (
               <div className="flex items-center justify-center py-10 text-muted-foreground gap-2">
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -497,23 +657,33 @@ export default function DatabaseExplorerPage() {
               </div>
             ) : (
               <div className="space-y-1">
-                {/* Noeud racine Base de données */}
-                <button
-                  type="button"
-                  onClick={() => setExpandedDb((v) => !v)}
-                  className="w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md hover:bg-muted/70 font-semibold text-left"
-                >
-                  {expandedDb ? (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  )}
-                  <Database className="h-3.5 w-3.5 shrink-0 text-teal-400" />
-                  <span className="truncate">{tree?.databaseName || "scodi_prod"}</span>
-                  <span className="ml-auto text-[10px] text-muted-foreground font-normal">
-                    {tree?.totalSizePretty}
-                  </span>
-                </button>
+                {/* Noeud racine Base de données (clic sur le nom = retour Vue globale) */}
+                <div className="w-full flex items-center gap-1 px-1.5 py-1 rounded-md hover:bg-muted/70">
+                  <button
+                    type="button"
+                    onClick={() => setExpandedDb((v) => !v)}
+                    className="p-0.5 text-muted-foreground hover:text-foreground"
+                    aria-label="Déplier ou replier la base"
+                  >
+                    {expandedDb ? (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBackToOverview}
+                    className="flex items-center gap-1.5 flex-1 min-w-0 font-semibold text-left"
+                    title="Revenir à la vue globale (Tables principales)"
+                  >
+                    <Database className="h-3.5 w-3.5 shrink-0 text-teal-400" />
+                    <span className="truncate">{tree?.databaseName || "scodi_prod"}</span>
+                    <span className="ml-auto text-[10px] text-muted-foreground font-normal">
+                      {tree?.totalSizePretty}
+                    </span>
+                  </button>
+                </div>
 
                 {/* Noeuds Schémas */}
                 {expandedDb && (
@@ -546,7 +716,7 @@ export default function DatabaseExplorerPage() {
 
                           {/* Liste des Tables du schéma */}
                           {isSchemaOpen && (
-                            <div className="pl-3 space-y-0.5 border-l border-border/40 ml-3">
+                            <div className="pl-2.5 space-y-0.5 border-l border-border/40 ml-3">
                               {schemaObj.tables.map((tbl) => {
                                 const fqtn = `${tbl.schema}.${tbl.name}`;
                                 const isActive =
@@ -558,7 +728,7 @@ export default function DatabaseExplorerPage() {
                                     key={fqtn}
                                     className={`group flex items-center gap-1.5 px-1.5 py-1 rounded-md transition-colors ${
                                       isActive
-                                        ? "bg-teal-500/15 text-teal-300 border border-teal-500/35 font-semibold"
+                                        ? "bg-teal-500/15 text-teal-400 border border-teal-500/35 font-semibold"
                                         : "hover:bg-muted/60 border border-transparent"
                                     }`}
                                   >
@@ -611,12 +781,12 @@ export default function DatabaseExplorerPage() {
           </CardContent>
         </Card>
 
-        {/* Panneau droit : Synthèse ou Explorateur de la table cliquée */}
-        <div className="lg:col-span-8 xl:col-span-9 space-y-4 min-w-0">
+        {/* Panneau droit pleine largeur : Vue globale ou Inspecteur de la table sélectionnée */}
+        <div className="space-y-3 min-w-0 w-full">
           {!selectedTable ? (
-            <div className="space-y-4">
+            <div className="space-y-3">
               {/* Cartes de synthèse PostgreSQL */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <Card>
                   <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
                     <CardTitle className="text-sm font-medium">Tables utilisateur</CardTitle>
@@ -668,7 +838,7 @@ export default function DatabaseExplorerPage() {
                 <CardHeader className="pb-3">
                   <CardTitle className="text-base">Tables principales par volume disque</CardTitle>
                   <CardDescription>
-                    Sélectionnez une table dans l&apos;arborescence de gauche ou ci-dessous pour inspecter ses lignes, sa structure, l&apos;exporter ou la vider.
+                    Sélectionnez une table dans l&apos;arborescence de gauche ou ci-dessous pour inspecter ses lignes, supprimer des entrées ciblées, l&apos;exporter ou la vider.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -717,13 +887,24 @@ export default function DatabaseExplorerPage() {
               </Card>
             </div>
           ) : (
-            <Card className="overflow-hidden">
+            <Card className="overflow-hidden w-full">
               {/* En-tête de la table sélectionnée */}
-              <CardHeader className="p-4 border-b border-border/60 space-y-3">
+              <CardHeader className="p-3.5 sm:p-4 border-b border-border/60 space-y-2.5">
                 <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Table2 className="h-5 w-5 text-teal-400 shrink-0" />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleBackToOverview}
+                        className="h-7 px-2 text-xs gap-1 text-muted-foreground hover:text-foreground"
+                        title="Retour à la vue globale des tables"
+                      >
+                        <ArrowLeft className="h-3.5 w-3.5" />
+                        Tables
+                      </Button>
+                      <Table2 className="h-4 w-4 text-teal-400 shrink-0" />
                       <CardTitle className="text-base sm:text-lg font-mono truncate">
                         {selectedTable.schema}.{selectedTable.table}
                       </CardTitle>
@@ -825,12 +1006,12 @@ export default function DatabaseExplorerPage() {
                 </div>
               </CardHeader>
 
-              <CardContent className="p-4 space-y-4">
+              <CardContent className="p-3.5 sm:p-4 space-y-3">
                 <Tabs
                   value={activeSubTab}
                   onValueChange={(v) => setActiveSubTab(v as "data" | "structure")}
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
                     <TabsList>
                       <TabsTrigger value="data" className="text-xs gap-1.5">
                         <Table2 className="h-3.5 w-3.5" />
@@ -844,11 +1025,25 @@ export default function DatabaseExplorerPage() {
 
                     {activeSubTab === "data" && (
                       <div className="flex flex-wrap items-center gap-2">
+                        {canDeleteRows && selectedRowKeys.size > 0 && (
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            size="sm"
+                            onClick={openBulkRowDelete}
+                            className="h-8 text-xs gap-1.5"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Supprimer ({selectedRowKeys.size})
+                          </Button>
+                        )}
+
                         <form
                           className="flex items-center gap-1.5"
                           onSubmit={(e) => {
                             e.preventDefault();
                             setRowSearch(rowSearchInput.trim());
+                            setSelectedRowKeys(new Set());
                             setPage(1);
                           }}
                         >
@@ -858,7 +1053,7 @@ export default function DatabaseExplorerPage() {
                               value={rowSearchInput}
                               onChange={(e) => setRowSearchInput(e.target.value)}
                               placeholder="Rechercher dans la table..."
-                              className="pl-8 h-8 text-xs w-48 sm:w-60"
+                              className="pl-8 h-8 text-xs w-44 sm:w-56"
                             />
                           </div>
                           <Button type="submit" variant="secondary" size="sm" className="h-8 text-xs">
@@ -873,6 +1068,7 @@ export default function DatabaseExplorerPage() {
                               onClick={() => {
                                 setRowSearchInput("");
                                 setRowSearch("");
+                                setSelectedRowKeys(new Set());
                                 setPage(1);
                               }}
                             >
@@ -885,6 +1081,7 @@ export default function DatabaseExplorerPage() {
                           value={String(pageSize)}
                           onValueChange={(v) => {
                             setPageSize(Number(v));
+                            setSelectedRowKeys(new Set());
                             setPage(1);
                           }}
                         >
@@ -921,10 +1118,21 @@ export default function DatabaseExplorerPage() {
                       </div>
                     ) : detail ? (
                       <>
-                        <div className="overflow-x-auto border border-border/60 rounded-lg max-h-[58vh]">
+                        <div className="overflow-x-auto border border-border/60 rounded-lg max-h-[60vh] lg:max-h-[calc(100vh-21rem)]">
                           <table className="w-full text-xs border-collapse">
                             <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border/70">
                               <tr>
+                                {canDeleteRows && (
+                                  <th className="w-9 px-2.5 py-2 text-center border-r border-border/40">
+                                    <Checkbox
+                                      checked={allDeletableSelectedOnPage}
+                                      disabled={deletableRowsOnPage.length === 0}
+                                      onCheckedChange={toggleAllRowsOnPage}
+                                      aria-label="Sélectionner toutes les lignes de cette page"
+                                      className="h-3.5 w-3.5"
+                                    />
+                                  </th>
+                                )}
                                 {detail.columns.map((col) => {
                                   const isSorted = sortBy === col.name;
                                   return (
@@ -958,49 +1166,105 @@ export default function DatabaseExplorerPage() {
                                     </th>
                                   );
                                 })}
+                                {canDeleteRows && (
+                                  <th className="w-12 px-2 py-2 text-center sticky right-0 bg-muted/95 backdrop-blur border-l border-border/50">
+                                    Act.
+                                  </th>
+                                )}
                               </tr>
                             </thead>
                             <tbody>
-                              {detail.rows.map((row, idx) => (
-                                <tr
-                                  key={idx}
-                                  className="border-b border-border/40 hover:bg-muted/40 transition-colors"
-                                >
-                                  {detail.columns.map((col) => {
-                                    const val = row[col.name];
-                                    const isNull = val === null || val === undefined;
-                                    return (
-                                      <td
-                                        key={col.name}
-                                        className="px-3 py-1.5 font-mono max-w-[280px] truncate border-r border-border/30 last:border-r-0"
-                                        title={
-                                          isNull
-                                            ? "NULL"
-                                            : typeof val === "object"
-                                              ? JSON.stringify(val)
-                                              : String(val)
-                                        }
-                                      >
-                                        {isNull ? (
-                                          <span className="italic text-muted-foreground/60">NULL</span>
-                                        ) : typeof val === "boolean" ? (
-                                          <span
-                                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                                              val
-                                                ? "bg-emerald-500/15 text-emerald-400"
-                                                : "bg-rose-500/15 text-rose-400"
-                                            }`}
-                                          >
-                                            {String(val)}
-                                          </span>
+                              {detail.rows.map((row, idx) => {
+                                const pkVal = pkColumn ? row[pkColumn] : null;
+                                const pkStr = pkVal !== null && pkVal !== undefined ? String(pkVal) : "";
+                                const isProtectedRow = Boolean(pkStr && protectedPkSet.has(pkStr));
+                                const isRowSelected = Boolean(pkStr && selectedRowKeys.has(pkStr));
+                                return (
+                                  <tr
+                                    key={pkStr || idx}
+                                    className={`border-b border-border/40 transition-colors ${
+                                      isRowSelected ? "bg-destructive/10" : "hover:bg-muted/40"
+                                    }`}
+                                  >
+                                    {canDeleteRows && (
+                                      <td className="px-2.5 py-1.5 text-center border-r border-border/30">
+                                        {isProtectedRow ? (
+                                          <Lock
+                                            className="h-3.5 w-3.5 text-emerald-500 mx-auto"
+                                            aria-label="Compte Super Admin protégé"
+                                          />
                                         ) : (
-                                          formatCellValue(val)
+                                          <Checkbox
+                                            checked={isRowSelected}
+                                            disabled={!pkStr}
+                                            onCheckedChange={() => pkStr && toggleRowSelection(pkStr)}
+                                            aria-label={`Sélectionner la ligne ${pkStr}`}
+                                            className="h-3.5 w-3.5"
+                                          />
                                         )}
                                       </td>
-                                    );
-                                  })}
-                                </tr>
-                              ))}
+                                    )}
+                                    {detail.columns.map((col) => {
+                                      const val = row[col.name];
+                                      const isNull = val === null || val === undefined;
+                                      return (
+                                        <td
+                                          key={col.name}
+                                          className="px-3 py-1.5 font-mono max-w-[280px] truncate border-r border-border/30 last:border-r-0"
+                                          title={
+                                            isNull
+                                              ? "NULL"
+                                              : typeof val === "object"
+                                                ? JSON.stringify(val)
+                                                : String(val)
+                                          }
+                                        >
+                                          {isNull ? (
+                                            <span className="italic text-muted-foreground/60">NULL</span>
+                                          ) : typeof val === "boolean" ? (
+                                            <span
+                                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                                val
+                                                  ? "bg-emerald-500/15 text-emerald-400"
+                                                  : "bg-rose-500/15 text-rose-400"
+                                              }`}
+                                            >
+                                              {String(val)}
+                                            </span>
+                                          ) : (
+                                            formatCellValue(val)
+                                          )}
+                                        </td>
+                                      );
+                                    })}
+                                    {canDeleteRows && (
+                                      <td className="px-2 py-1 text-center sticky right-0 bg-card/95 backdrop-blur border-l border-border/40">
+                                        {isProtectedRow ? (
+                                          <span
+                                            className="inline-flex items-center justify-center h-6 w-6 text-emerald-500"
+                                            title="Compte Super Admin protégé au niveau PostgreSQL"
+                                          >
+                                            <Lock className="h-3.5 w-3.5" />
+                                          </span>
+                                        ) : (
+                                          <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            disabled={!pkStr}
+                                            onClick={() => openSingleRowDelete(row)}
+                                            className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                                            title={`Supprimer cette ligne (${pkColumn}=${pkStr})`}
+                                            aria-label={`Supprimer la ligne ${pkStr}`}
+                                          >
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                          </Button>
+                                        )}
+                                      </td>
+                                    )}
+                                  </tr>
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>
@@ -1019,7 +1283,10 @@ export default function DatabaseExplorerPage() {
                               size="sm"
                               className="h-7 text-xs"
                               disabled={detail.page <= 1}
-                              onClick={() => setPage((p) => Math.max(1, p - 1))}
+                              onClick={() => {
+                                setPage((p) => Math.max(1, p - 1));
+                                setSelectedRowKeys(new Set());
+                              }}
                             >
                               <ChevronLeft className="h-3.5 w-3.5 mr-1" />
                               Précédent
@@ -1032,7 +1299,10 @@ export default function DatabaseExplorerPage() {
                               size="sm"
                               className="h-7 text-xs"
                               disabled={detail.page >= detail.totalPages}
-                              onClick={() => setPage((p) => Math.min(detail.totalPages, p + 1))}
+                              onClick={() => {
+                                setPage((p) => Math.min(detail.totalPages, p + 1));
+                                setSelectedRowKeys(new Set());
+                              }}
                             >
                               Suivant
                               <ChevronRight className="h-3.5 w-3.5 ml-1" />
@@ -1152,6 +1422,85 @@ export default function DatabaseExplorerPage() {
         </div>
       </div>
 
+      {/* Modale de suppression ciblée de ligne(s) avec effet cascade */}
+      <Dialog
+        open={deleteRowsModalOpen}
+        onOpenChange={(open) => {
+          setDeleteRowsModalOpen(open);
+          if (!open) {
+            setPendingDeleteValues([]);
+            setPendingDeletePreviews([]);
+          }
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-1.5rem)] sm:max-w-lg rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-destructive">
+              <Trash2 className="h-5 w-5 shrink-0" />
+              Supprimer {pendingDeleteValues.length} ligne(s) ciblée(s)
+            </DialogTitle>
+            <DialogDescription>
+              Suppression ciblée dans{" "}
+              <code className="font-mono font-semibold text-foreground">
+                {selectedTable?.schema}.{selectedTable?.table}
+              </code>
+              . Cette opération est irréversible.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div className="rounded-lg border border-border/60 bg-muted/40 p-2.5 max-h-36 overflow-y-auto space-y-1">
+              {pendingDeletePreviews.slice(0, 15).map((label, idx) => (
+                <div key={idx} className="text-xs font-mono truncate">
+                  • {label}
+                </div>
+              ))}
+              {pendingDeletePreviews.length > 15 && (
+                <div className="text-xs text-muted-foreground">
+                  ... et {pendingDeletePreviews.length - 15} autre(s) ligne(s)
+                </div>
+              )}
+            </div>
+
+            <label className="flex items-start gap-2.5 text-xs cursor-pointer">
+              <Checkbox
+                checked={deleteRowsCascade}
+                onCheckedChange={(v) => setDeleteRowsCascade(Boolean(v))}
+                className="mt-0.5"
+              />
+              <span>
+                <strong>Respecter l&apos;effet cascade</strong> (détache automatiquement les clés étrangères optionnelles et supprime les enregistrements enfants obligatoires liés à ces lignes, sans jamais toucher à <code className="font-mono">super_admins</code>).
+              </span>
+            </label>
+          </div>
+
+          <DialogFooter className="flex flex-col-reverse sm:flex-row gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDeleteRowsModalOpen(false)}
+              disabled={deleteRowsMutation.isPending}
+            >
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={pendingDeleteValues.length === 0 || deleteRowsMutation.isPending}
+              onClick={() => deleteRowsMutation.mutate()}
+              className="gap-1.5"
+            >
+              {deleteRowsMutation.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Trash2 className="h-4 w-4" />
+              )}
+              Supprimer {pendingDeleteValues.length} ligne(s)
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Modale de confirmation stricte pour vider une table */}
       <Dialog
         open={truncateModalOpen}
@@ -1167,12 +1516,12 @@ export default function DatabaseExplorerPage() {
               Vider définitivement la table
             </DialogTitle>
             <DialogDescription>
-              Cette action exécute <code className="font-mono font-semibold">TRUNCATE TABLE</code> sur{" "}
+              Cette action supprime irréversiblement toutes les{" "}
+              <strong>{detail?.totalRows?.toLocaleString("fr-FR") ?? 0}</strong> ligne(s) de{" "}
               <code className="font-mono font-semibold text-foreground">
                 {selectedTable?.schema}.{selectedTable?.table}
-              </code>{" "}
-              et supprime irréversiblement toutes ses{" "}
-              <strong>{detail?.totalRows?.toLocaleString("fr-FR") ?? 0}</strong> ligne(s).
+              </code>
+              .
             </DialogDescription>
           </DialogHeader>
 

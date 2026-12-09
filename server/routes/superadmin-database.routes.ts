@@ -378,11 +378,20 @@ router.get('/tables/:schema/:table', async (req: Request, res: Response) => {
       return sanitized;
     });
 
+    let protectedPrimaryKeyValues: Array<string | number> = [];
+    if (schema === 'public' && table === 'users') {
+      const saRes = await db.execute(sql`SELECT user_id FROM public.super_admins`);
+      protectedPrimaryKeyValues = extractRows(saRes)
+        .map((r) => Number(r.user_id))
+        .filter((n) => Number.isFinite(n));
+    }
+
     return res.json({
       schema,
       table,
       protectedFromTruncate: PROTECTED_TRUNCATE_TABLES.has(table),
       preservesSuperAdmins: schema === 'public' && table === 'users',
+      protectedPrimaryKeyValues,
       totalRows,
       filteredRows,
       page,
@@ -751,6 +760,252 @@ router.post('/tables/:schema/:table/truncate', async (req: Request, res: Respons
     }
     return res.status(500).json({
       message: error?.message || 'Erreur lors du vidage de la table.',
+    });
+  }
+});
+
+/**
+ * Nettoie récursivement les enregistrements dépendants (NO ACTION / RESTRICT) pointant
+ * vers les valeurs ciblées d'une table parente, sans jamais toucher à `public.super_admins`
+ * ni aux lignes protégées des Super Admins dans `public.users`.
+ */
+async function cascadeCleanupIncomingReferences(
+  tx: any,
+  parentSchema: string,
+  parentTable: string,
+  parentCol: string,
+  parentValues: Array<string | number>,
+  depth: number,
+  visited: Set<string>,
+  stats: { detachedRows: number; deletedChildRows: number; touchedTables: Set<string> }
+): Promise<void> {
+  if (depth > 4 || parentValues.length === 0) return;
+
+  const fkRefsRes = await tx.execute(sql`
+    SELECT
+      tc.table_schema AS child_schema,
+      tc.table_name AS child_table,
+      kcu.column_name AS child_col,
+      c.is_nullable AS col_nullable,
+      rc.delete_rule AS delete_rule
+    FROM information_schema.table_constraints tc
+    JOIN information_schema.key_column_usage kcu
+      ON tc.constraint_name = kcu.constraint_name
+     AND tc.table_schema = kcu.table_schema
+    JOIN information_schema.referential_constraints rc
+      ON tc.constraint_name = rc.constraint_name
+     AND tc.constraint_schema = rc.constraint_schema
+    JOIN information_schema.constraint_column_usage ccu
+      ON ccu.constraint_name = tc.constraint_name
+     AND ccu.table_schema = tc.table_schema
+    JOIN information_schema.columns c
+      ON c.table_schema = tc.table_schema
+     AND c.table_name = tc.table_name
+     AND c.column_name = kcu.column_name
+    WHERE tc.constraint_type = 'FOREIGN KEY'
+      AND ccu.table_schema = ${parentSchema}
+      AND ccu.table_name = ${parentTable}
+      AND ccu.column_name = ${parentCol}
+  `);
+
+  const inList = parentValues.map((v) => formatSqlLiteral(v)).join(', ');
+
+  for (const ref of extractRows(fkRefsRes)) {
+    const cSchema = String(ref.child_schema);
+    const cTable = String(ref.child_table);
+    const cCol = String(ref.child_col);
+    const delRule = String(ref.delete_rule || '').toUpperCase();
+
+    // Ne jamais toucher à super_admins ; si CASCADE ou SET NULL natif PostgreSQL, laisser le moteur gérer
+    if (cTable === 'super_admins' || delRule === 'CASCADE' || delRule === 'SET NULL') continue;
+
+    const visitKey = `${cSchema}.${cTable}.${cCol}`;
+    if (visited.has(visitKey)) continue;
+    visited.add(visitKey);
+
+    const childFqtn = `${quoteIdent(cSchema)}.${quoteIdent(cTable)}`;
+    const qChildCol = quoteIdent(cCol);
+
+    if (String(ref.col_nullable) === 'YES') {
+      const updRes = await tx.execute(sql.raw(`
+        UPDATE ${childFqtn}
+        SET ${qChildCol} = NULL
+        WHERE ${qChildCol} IN (${inList})
+        RETURNING 1
+      `));
+      const updCount = extractRows(updRes).length;
+      if (updCount > 0) {
+        stats.detachedRows += updCount;
+        stats.touchedTables.add(`${cSchema}.${cTable}`);
+      }
+      continue;
+    }
+
+    // Colonne NOT NULL : vérifier si la table enfant a elle-même des dépendants via sa clé primaire
+    const childCols = await getTableColumns(cSchema, cTable);
+    const childPk = childCols.find((col) => col.isPrimaryKey)?.name;
+    const guardSuperAdmin =
+      cSchema === 'public' && cTable === 'users'
+        ? ` AND id NOT IN (SELECT user_id FROM public.super_admins)`
+        : '';
+
+    if (childPk) {
+      const childPkRes = await tx.execute(sql.raw(`
+        SELECT ${quoteIdent(childPk)} AS pk_val
+        FROM ${childFqtn}
+        WHERE ${qChildCol} IN (${inList})${guardSuperAdmin}
+      `));
+      const childPkVals = extractRows(childPkRes)
+        .map((r) => r.pk_val)
+        .filter((v) => v !== null && v !== undefined);
+
+      if (childPkVals.length > 0) {
+        await cascadeCleanupIncomingReferences(
+          tx,
+          cSchema,
+          cTable,
+          childPk,
+          childPkVals,
+          depth + 1,
+          visited,
+          stats
+        );
+      }
+    }
+
+    const delRes = await tx.execute(sql.raw(`
+      DELETE FROM ${childFqtn}
+      WHERE ${qChildCol} IN (${inList})${guardSuperAdmin}
+      RETURNING 1
+    `));
+    const delCount = extractRows(delRes).length;
+    if (delCount > 0) {
+      stats.deletedChildRows += delCount;
+      stats.touchedTables.add(`${cSchema}.${cTable}`);
+    }
+  }
+}
+
+// 6. Suppression ciblée d'une ou plusieurs lignes d'une table (avec effet cascade sécurisé)
+router.post('/tables/:schema/:table/delete-rows', async (req: Request, res: Response) => {
+  try {
+    const validated = await resolveValidatedTable(req.params.schema, req.params.table);
+    if (!validated) {
+      return res.status(404).json({ message: 'Table introuvable dans la base de données.' });
+    }
+    const { schema, table } = validated;
+
+    if (PROTECTED_TRUNCATE_TABLES.has(table)) {
+      return res.status(403).json({
+        message: `La table critique "${table}" est protégée au niveau PostgreSQL et ses lignes ne peuvent pas être supprimées depuis cette interface.`,
+      });
+    }
+
+    const primaryKeyColumn = String(req.body?.primaryKeyColumn || '').trim();
+    const rawValues = Array.isArray(req.body?.values) ? req.body.values : [];
+    const cascade = req.body?.cascade !== false;
+
+    if (!primaryKeyColumn || rawValues.length === 0) {
+      return res.status(400).json({ message: 'Colonne clé et valeurs à supprimer requises.' });
+    }
+    if (rawValues.length > 200) {
+      return res.status(400).json({ message: 'Maximum 200 lignes par suppression ciblée.' });
+    }
+
+    const columns = await getTableColumns(schema, table);
+    const validCol = columns.find((c) => c.name === primaryKeyColumn);
+    if (!validCol) {
+      return res.status(400).json({ message: `Colonne "${primaryKeyColumn}" introuvable dans ${schema}.${table}.` });
+    }
+
+    const values: Array<string | number> = rawValues
+      .filter((v: unknown) => v !== null && v !== undefined && String(v).trim() !== '')
+      .map((v: unknown) => (typeof v === 'number' ? v : String(v)));
+    if (values.length === 0) {
+      return res.status(400).json({ message: 'Aucune valeur valide à supprimer.' });
+    }
+
+    // Bloquer explicitement toute tentative de suppression d'un compte Super Admin dans `users`
+    if (schema === 'public' && table === 'users' && primaryKeyColumn === 'id') {
+      const saRes = await db.execute(sql`SELECT user_id FROM public.super_admins`);
+      const saIds = new Set(extractRows(saRes).map((r) => String(r.user_id)));
+      const hitSuperAdmin = values.find((v) => saIds.has(String(v)));
+      if (hitSuperAdmin !== undefined) {
+        return res.status(403).json({
+          message: `Impossible de supprimer l'utilisateur id=${hitSuperAdmin} : ce compte est protégé par public.super_admins.`,
+        });
+      }
+    }
+
+    const fqtn = `${quoteIdent(schema)}.${quoteIdent(table)}`;
+    const qPk = quoteIdent(primaryKeyColumn);
+    const inList = values.map((v) => formatSqlLiteral(v)).join(', ');
+
+    const outcome = await db.transaction(async (tx) => {
+      const stats = { detachedRows: 0, deletedChildRows: 0, touchedTables: new Set<string>() };
+      if (cascade) {
+        await cascadeCleanupIncomingReferences(
+          tx,
+          schema,
+          table,
+          primaryKeyColumn,
+          values,
+          0,
+          new Set<string>(),
+          stats
+        );
+      }
+      const delRes = await tx.execute(sql.raw(`
+        DELETE FROM ${fqtn}
+        WHERE ${qPk} IN (${inList})
+        RETURNING 1
+      `));
+      return {
+        deletedCount: extractRows(delRes).length,
+        detachedRows: stats.detachedRows,
+        deletedChildRows: stats.deletedChildRows,
+        touchedTables: Array.from(stats.touchedTables),
+      };
+    });
+
+    try {
+      const actor = (req as any).user;
+      await storage.createHistory({
+        operation: 'delete',
+        entityType: 'database_row',
+        entityId: 0,
+        userId: Number(actor?.id || 0) || null,
+        details: `Suppression ciblée dans ${schema}.${table} (${outcome.deletedCount} ligne(s), ${primaryKeyColumn} IN [${values.slice(0, 10).join(', ')}], cascade=${cascade}, enfants supprimés=${outcome.deletedChildRows}, références détachées=${outcome.detachedRows})`,
+      } as any);
+    } catch (auditErr) {
+      console.warn('[SuperAdmin DB Explorer] Audit history warning:', auditErr);
+    }
+
+    const extraParts: string[] = [];
+    if (outcome.deletedChildRows > 0) extraParts.push(`${outcome.deletedChildRows} dépendance(s) supprimée(s)`);
+    if (outcome.detachedRows > 0) extraParts.push(`${outcome.detachedRows} référence(s) détachée(s)`);
+
+    return res.json({
+      ok: true,
+      ...outcome,
+      message: `${outcome.deletedCount} ligne(s) supprimée(s) dans ${schema}.${table}${extraParts.length > 0 ? ` (${extraParts.join(', ')})` : ''}.`,
+    });
+  } catch (error: any) {
+    console.error('[SuperAdmin DB Explorer] Erreur delete-rows:', error);
+    const pgCode = error?.code || error?.cause?.code;
+    if (pgCode === '42501') {
+      return res.status(403).json({
+        message: error?.message || 'Suppression refusée par la protection PostgreSQL (super_admins).',
+      });
+    }
+    if (pgCode === '23503') {
+      return res.status(409).json({
+        message:
+          "Cette ligne est référencée par une autre table (clé étrangère). Activez l'option Effet cascade pour nettoyer automatiquement les enregistrements liés.",
+      });
+    }
+    return res.status(500).json({
+      message: error?.message || 'Erreur lors de la suppression des lignes sélectionnées.',
     });
   }
 });

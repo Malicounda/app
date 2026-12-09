@@ -580,12 +580,9 @@ export function HunterProfilesManagement() {
   return (
     <div className="space-y-4 w-full min-w-0">
       <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold">Gestion des profils chasseurs</h1>
-          <p className="text-sm opacity-75">
-            Vérification des dossiers, contrôle d&apos;accès aux comptes et règles d&apos;auto-validation
-          </p>
-        </div>
+        <p className="text-sm opacity-75">
+          Vérification des dossiers, contrôle d&apos;accès aux comptes et règles d&apos;auto-validation
+        </p>
         {activeView === 'dossiers' && (
           <div className="flex items-center space-x-2 w-full sm:w-auto">
             <Input
