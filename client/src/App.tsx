@@ -119,6 +119,7 @@ const RolesMetierPage = lazy(() => import("@/pages/SuperAdmin/RolesMetierPage"))
 const ThemePage = lazy(() => import("@/pages/SuperAdmin/ThemePage"));
 const ApkHistoryPage = lazy(() => import("@/pages/SuperAdmin/ApkHistoryPage"));
 const ApiCenterPage = lazy(() => import("@/pages/SuperAdmin/ApiCenterPage"));
+const DatabaseExplorerPage = lazy(() => import("@/pages/SuperAdmin/DatabaseExplorerPage"));
 const SuperAdminMessagesPage = lazy(() => import("@/pages/SuperAdmin/MessagesPage"));
 const TerritorialDashboardPage = lazy(() => import("@/pages/Pilotage/TerritorialDashboardPage"));
 const SupervisorPage = lazy(() => import("@/pages/Supervisor/SupervisorPage"));
@@ -894,6 +895,13 @@ function Router() {
           <ChasseRoute>
             <ProtectedRoute adminOnly superAdminOnly>
               <ApiCenterPage />
+            </ProtectedRoute>
+          </ChasseRoute>
+        </Route>
+        <Route path="/superadmin/database">
+          <ChasseRoute>
+            <ProtectedRoute adminOnly superAdminOnly>
+              <DatabaseExplorerPage />
             </ProtectedRoute>
           </ChasseRoute>
         </Route>

@@ -1,0 +1,632 @@
+import { Router, Request, Response } from 'express';
+import { sql } from 'drizzle-orm';
+import { db } from '../db.js';
+import { storage } from '../storage.js';
+import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { requireSuperAdmin } from './superadmin-api-center.routes.js';
+
+const router = Router();
+
+router.use(isAuthenticated);
+router.use(requireSuperAdmin);
+
+const PROTECTED_TRUNCATE_TABLES = new Set([
+  'users',
+  'roles_metier',
+  'spatial_ref_sys',
+  'geometry_columns',
+  'geography_columns',
+  '__drizzle_migrations',
+  'drizzle_migrations',
+]);
+
+function extractRows(result: unknown): Record<string, any>[] {
+  if (Array.isArray(result)) return result as Record<string, any>[];
+  if (result && typeof result === 'object' && Array.isArray((result as any).rows)) {
+    return (result as any).rows as Record<string, any>[];
+  }
+  return [];
+}
+
+function quoteIdent(ident: string): string {
+  return `"${String(ident).replace(/"/g, '""')}"`;
+}
+
+function formatSqlLiteral(val: unknown): string {
+  if (val === null || val === undefined) return 'NULL';
+  if (typeof val === 'boolean') return val ? 'TRUE' : 'FALSE';
+  if (typeof val === 'number') return Number.isFinite(val) ? String(val) : 'NULL';
+  if (val instanceof Date) {
+    return `'${val.toISOString().replace(/'/g, "''")}'`;
+  }
+  if (Buffer.isBuffer(val)) {
+    return `'\\x${val.toString('hex')}'::bytea`;
+  }
+  if (typeof val === 'object') {
+    return `'${JSON.stringify(val).replace(/'/g, "''")}'`;
+  }
+  return `'${String(val).replace(/'/g, "''")}'`;
+}
+
+function escapeCsvCell(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  let str: string;
+  if (val instanceof Date) str = val.toISOString();
+  else if (Buffer.isBuffer(val)) str = `\\x${val.toString('hex')}`;
+  else if (typeof val === 'object') str = JSON.stringify(val);
+  else str = String(val);
+  if (/[",\r\n;]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function sanitizeCellForPreview(val: unknown): unknown {
+  if (val === null || val === undefined) return null;
+  if (val instanceof Date) return val.toISOString();
+  if (Buffer.isBuffer(val)) return `<binary ${val.length} bytes>`;
+  if (typeof val === 'string' && val.length > 500) {
+    return `${val.slice(0, 500)}... (${val.length} car.)`;
+  }
+  return val;
+}
+
+function sanitizeRowForJson(row: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(row)) {
+    if (v instanceof Date) out[k] = v.toISOString();
+    else if (Buffer.isBuffer(v)) out[k] = `\\x${v.toString('hex')}`;
+    else out[k] = v;
+  }
+  return out;
+}
+
+function formatDateStamp(): string {
+  return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+}
+
+/**
+ * Vérifie que (schema, table) correspond exactement à une vraie table utilisateur PostgreSQL.
+ * Empêche toute injection SQL via les paramètres de route.
+ */
+async function resolveValidatedTable(
+  schemaName: string,
+  tableName: string
+): Promise<{ schema: string; table: string } | null> {
+  const s = String(schemaName || '').trim();
+  const t = String(tableName || '').trim();
+  if (!s || !t || s.length > 128 || t.length > 128) return null;
+  const res = await db.execute(sql`
+    SELECT table_schema, table_name
+    FROM information_schema.tables
+    WHERE table_type = 'BASE TABLE'
+      AND table_schema = ${s}
+      AND table_name = ${t}
+      AND table_schema NOT IN ('pg_catalog', 'information_schema')
+      AND table_schema NOT LIKE 'pg_toast%'
+      AND table_schema NOT LIKE 'pg_temp%'
+    LIMIT 1
+  `);
+  const row = extractRows(res)[0];
+  if (!row) return null;
+  return { schema: String(row.table_schema), table: String(row.table_name) };
+}
+
+async function listAllUserTables(): Promise<Array<{ schema: string; table: string }>> {
+  const res = await db.execute(sql`
+    SELECT table_schema, table_name
+    FROM information_schema.tables
+    WHERE table_type = 'BASE TABLE'
+      AND table_schema NOT IN ('pg_catalog', 'information_schema')
+      AND table_schema NOT LIKE 'pg_toast%'
+      AND table_schema NOT LIKE 'pg_temp%'
+    ORDER BY table_schema ASC, table_name ASC
+  `);
+  return extractRows(res).map((r) => ({
+    schema: String(r.table_schema),
+    table: String(r.table_name),
+  }));
+}
+
+async function getTableColumns(schema: string, table: string) {
+  const res = await db.execute(sql`
+    SELECT
+      c.column_name,
+      c.data_type,
+      c.udt_name,
+      c.is_nullable,
+      c.column_default,
+      c.ordinal_position,
+      EXISTS (
+        SELECT 1
+        FROM information_schema.table_constraints tc
+        JOIN information_schema.key_column_usage kcu
+          ON tc.constraint_name = kcu.constraint_name
+         AND tc.table_schema = kcu.table_schema
+        WHERE tc.constraint_type = 'PRIMARY KEY'
+          AND tc.table_schema = c.table_schema
+          AND tc.table_name = c.table_name
+          AND kcu.column_name = c.column_name
+      ) AS is_primary_key
+    FROM information_schema.columns c
+    WHERE c.table_schema = ${schema}
+      AND c.table_name = ${table}
+    ORDER BY c.ordinal_position ASC
+  `);
+  return extractRows(res).map((r) => ({
+    name: String(r.column_name),
+    dataType: String(r.data_type),
+    udtName: String(r.udt_name),
+    isNullable: String(r.is_nullable) === 'YES',
+    defaultValue: r.column_default !== null && r.column_default !== undefined ? String(r.column_default) : null,
+    isPrimaryKey: Boolean(r.is_primary_key),
+  }));
+}
+
+async function buildTableSqlDump(schema: string, table: string): Promise<{ sqlText: string; rowCount: number }> {
+  const cols = await getTableColumns(schema, table);
+  const colNames = cols.map((c) => c.name);
+  const fqtn = `${quoteIdent(schema)}.${quoteIdent(table)}`;
+  const rowsRes = await db.execute(sql.raw(`SELECT * FROM ${fqtn}`));
+  const rows = extractRows(rowsRes);
+
+  const lines: string[] = [
+    `-- ------------------------------------------------------------`,
+    `-- Table: ${schema}.${table} (${rows.length} ligne(s))`,
+    `-- ------------------------------------------------------------`,
+  ];
+
+  if (rows.length > 0 && colNames.length > 0) {
+    const colList = colNames.map(quoteIdent).join(', ');
+    for (const row of rows) {
+      const vals = colNames.map((c) => formatSqlLiteral(row[c])).join(', ');
+      lines.push(`INSERT INTO ${fqtn} (${colList}) VALUES (${vals});`);
+    }
+  } else {
+    lines.push(`-- (Table vide)`);
+  }
+  lines.push('');
+  return { sqlText: lines.join('\n'), rowCount: rows.length };
+}
+
+// 1. Arborescence PostgreSQL (Base -> Schémas -> Tables + statistiques de taille/lignes)
+router.get('/tree', async (_req: Request, res: Response) => {
+  try {
+    const metaRes = await db.execute(sql`
+      SELECT
+        current_database() AS db_name,
+        version() AS pg_version,
+        pg_database_size(current_database())::bigint AS db_size_bytes,
+        pg_size_pretty(pg_database_size(current_database())) AS db_size_pretty
+    `);
+    const meta = extractRows(metaRes)[0] || {};
+
+    const tablesRes = await db.execute(sql`
+      SELECT
+        n.nspname AS schema_name,
+        c.relname AS table_name,
+        GREATEST(COALESCE(s.n_live_tup, c.reltuples, 0), 0)::bigint AS approx_rows,
+        pg_total_relation_size(c.oid)::bigint AS total_bytes,
+        pg_size_pretty(pg_total_relation_size(c.oid)) AS total_size_pretty,
+        (
+          SELECT COUNT(*)::int
+          FROM information_schema.columns cols
+          WHERE cols.table_schema = n.nspname
+            AND cols.table_name = c.relname
+        ) AS column_count
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
+      WHERE c.relkind = 'r'
+        AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+        AND n.nspname NOT LIKE 'pg_toast%'
+        AND n.nspname NOT LIKE 'pg_temp%'
+      ORDER BY n.nspname ASC, c.relname ASC
+    `);
+
+    const schemaMap = new Map<string, any[]>();
+    let totalTables = 0;
+    let totalApproxRows = 0;
+
+    for (const r of extractRows(tablesRes)) {
+      const schemaName = String(r.schema_name);
+      const tableName = String(r.table_name);
+      const approxRows = Number(r.approx_rows || 0);
+      totalTables++;
+      totalApproxRows += approxRows;
+      if (!schemaMap.has(schemaName)) schemaMap.set(schemaName, []);
+      schemaMap.get(schemaName)!.push({
+        schema: schemaName,
+        name: tableName,
+        approxRows,
+        totalBytes: Number(r.total_bytes || 0),
+        totalSizePretty: String(r.total_size_pretty || '0 bytes'),
+        columnCount: Number(r.column_count || 0),
+        protectedFromTruncate: PROTECTED_TRUNCATE_TABLES.has(tableName),
+      });
+    }
+
+    const schemas = Array.from(schemaMap.entries()).map(([name, tables]) => ({
+      name,
+      tableCount: tables.length,
+      tables,
+    }));
+
+    return res.json({
+      databaseName: String(meta.db_name || 'postgresql'),
+      postgresVersion: String(meta.pg_version || '').split(' on ')[0] || 'PostgreSQL',
+      totalSizeBytes: Number(meta.db_size_bytes || 0),
+      totalSizePretty: String(meta.db_size_pretty || '0 bytes'),
+      totalTables,
+      totalApproxRows,
+      schemas,
+    });
+  } catch (error) {
+    console.error('[SuperAdmin DB Explorer] Erreur /tree:', error);
+    return res.status(500).json({ message: "Impossible de charger l'arborescence de la base de données." });
+  }
+});
+
+// 2. Consultation paginée d'une table + structure (colonnes, index, clés étrangères)
+router.get('/tables/:schema/:table', async (req: Request, res: Response) => {
+  try {
+    const validated = await resolveValidatedTable(req.params.schema, req.params.table);
+    if (!validated) {
+      return res.status(404).json({ message: 'Table introuvable dans le catalogue PostgreSQL.' });
+    }
+    const { schema, table } = validated;
+    const fqtn = `${quoteIdent(schema)}.${quoteIdent(table)}`;
+
+    const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+    const pageSize = Math.min(200, Math.max(10, parseInt(String(req.query.pageSize || '50'), 10) || 50));
+    const search = String(req.query.search || '').trim();
+    const sortByRaw = String(req.query.sortBy || '').trim();
+    const sortDir = String(req.query.sortDir || 'asc').toLowerCase() === 'desc' ? 'DESC' : 'ASC';
+
+    const columns = await getTableColumns(schema, table);
+    const validColNames = new Set(columns.map((c) => c.name));
+
+    // Taille disque + index + clés étrangères
+    const [sizeRes, indexesRes, fkRes, totalCountRes] = await Promise.all([
+      db.execute(sql`
+        SELECT
+          pg_size_pretty(pg_total_relation_size(c.oid)) AS total_size,
+          pg_size_pretty(pg_relation_size(c.oid)) AS table_size,
+          pg_size_pretty(pg_indexes_size(c.oid)) AS index_size
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ${schema} AND c.relname = ${table}
+        LIMIT 1
+      `),
+      db.execute(sql`
+        SELECT
+          i.relname AS index_name,
+          ix.indisunique AS is_unique,
+          ix.indisprimary AS is_primary,
+          pg_get_indexdef(ix.indexrelid) AS definition
+        FROM pg_class t
+        JOIN pg_namespace n ON n.oid = t.relnamespace
+        JOIN pg_index ix ON t.oid = ix.indrelid
+        JOIN pg_class i ON i.oid = ix.indexrelid
+        WHERE n.nspname = ${schema} AND t.relname = ${table}
+        ORDER BY ix.indisprimary DESC, i.relname ASC
+      `),
+      db.execute(sql`
+        SELECT
+          kcu.column_name,
+          ccu.table_schema AS foreign_schema,
+          ccu.table_name AS foreign_table,
+          ccu.column_name AS foreign_column
+        FROM information_schema.table_constraints AS tc
+        JOIN information_schema.key_column_usage AS kcu
+          ON tc.constraint_name = kcu.constraint_name
+         AND tc.table_schema = kcu.table_schema
+        JOIN information_schema.constraint_column_usage AS ccu
+          ON ccu.constraint_name = tc.constraint_name
+         AND ccu.table_schema = tc.table_schema
+        WHERE tc.constraint_type = 'FOREIGN KEY'
+          AND tc.table_schema = ${schema}
+          AND tc.table_name = ${table}
+        ORDER BY kcu.column_name ASC
+      `),
+      db.execute(sql.raw(`SELECT COUNT(*)::bigint AS cnt FROM ${fqtn}`)),
+    ]);
+
+    const totalRows = Number(extractRows(totalCountRes)[0]?.cnt || 0);
+    const sizeInfo = extractRows(sizeRes)[0] || {};
+
+    // Construction du filtre recherche sur colonnes (cast TEXT sécurisé)
+    let whereClause = '';
+    if (search && columns.length > 0) {
+      const escapedPattern = `%${search.replace(/'/g, "''")}%`;
+      const searchableCols = columns.slice(0, 25);
+      const predicates = searchableCols.map(
+        (c) => `CAST(${quoteIdent(c.name)} AS TEXT) ILIKE '${escapedPattern}'`
+      );
+      whereClause = `WHERE (${predicates.join(' OR ')})`;
+    }
+
+    let filteredRows = totalRows;
+    if (whereClause) {
+      const fRes = await db.execute(sql.raw(`SELECT COUNT(*)::bigint AS cnt FROM ${fqtn} ${whereClause}`));
+      filteredRows = Number(extractRows(fRes)[0]?.cnt || 0);
+    }
+
+    let orderClause = '';
+    if (sortByRaw && validColNames.has(sortByRaw)) {
+      orderClause = `ORDER BY ${quoteIdent(sortByRaw)} ${sortDir} NULLS LAST`;
+    } else {
+      const pkCol = columns.find((c) => c.isPrimaryKey)?.name;
+      if (pkCol) {
+        orderClause = `ORDER BY ${quoteIdent(pkCol)} DESC NULLS LAST`;
+      }
+    }
+
+    const offset = (page - 1) * pageSize;
+    const dataRes = await db.execute(
+      sql.raw(`SELECT * FROM ${fqtn} ${whereClause} ${orderClause} LIMIT ${pageSize} OFFSET ${offset}`)
+    );
+
+    const rows = extractRows(dataRes).map((row) => {
+      const sanitized: Record<string, unknown> = {};
+      for (const col of columns) {
+        sanitized[col.name] = sanitizeCellForPreview(row[col.name]);
+      }
+      return sanitized;
+    });
+
+    return res.json({
+      schema,
+      table,
+      protectedFromTruncate: PROTECTED_TRUNCATE_TABLES.has(table),
+      totalRows,
+      filteredRows,
+      page,
+      pageSize,
+      totalPages: Math.max(1, Math.ceil(filteredRows / pageSize)),
+      sizePretty: String(sizeInfo.total_size || '0 bytes'),
+      tableSizePretty: String(sizeInfo.table_size || '0 bytes'),
+      indexSizePretty: String(sizeInfo.index_size || '0 bytes'),
+      columns,
+      indexes: extractRows(indexesRes).map((r) => ({
+        name: String(r.index_name),
+        isUnique: Boolean(r.is_unique),
+        isPrimary: Boolean(r.is_primary),
+        definition: String(r.definition || ''),
+      })),
+      foreignKeys: extractRows(fkRes).map((r) => ({
+        columnName: String(r.column_name),
+        foreignSchema: String(r.foreign_schema),
+        foreignTable: String(r.foreign_table),
+        foreignColumn: String(r.foreign_column),
+      })),
+      rows,
+    });
+  } catch (error) {
+    console.error('[SuperAdmin DB Explorer] Erreur GET table:', error);
+    return res.status(500).json({ message: 'Impossible de charger les données de cette table.' });
+  }
+});
+
+// 3. Export d'une table spécifique (CSV / JSON / SQL)
+router.get('/tables/:schema/:table/export', async (req: Request, res: Response) => {
+  try {
+    const validated = await resolveValidatedTable(req.params.schema, req.params.table);
+    if (!validated) {
+      return res.status(404).json({ message: 'Table introuvable.' });
+    }
+    const { schema, table } = validated;
+    const format = String(req.query.format || 'csv').toLowerCase();
+    const stamp = formatDateStamp();
+    const baseName = `${schema}_${table}_${stamp}`;
+
+    if (format === 'sql') {
+      const { sqlText, rowCount } = await buildTableSqlDump(schema, table);
+      const header = [
+        `-- SYSCoDi PostgreSQL Table Export`,
+        `-- Table: ${schema}.${table}`,
+        `-- Date UTC: ${new Date().toISOString()}`,
+        `-- Lignes: ${rowCount}`,
+        `BEGIN;`,
+        ``,
+      ].join('\n');
+      const fullSql = `${header}${sqlText}\nCOMMIT;\n`;
+      res.setHeader('Content-Type', 'application/sql; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${baseName}.sql"`);
+      return res.send(fullSql);
+    }
+
+    const columns = await getTableColumns(schema, table);
+    const colNames = columns.map((c) => c.name);
+    const fqtn = `${quoteIdent(schema)}.${quoteIdent(table)}`;
+    const rowsRes = await db.execute(sql.raw(`SELECT * FROM ${fqtn}`));
+    const rows = extractRows(rowsRes);
+
+    if (format === 'json') {
+      const payload = {
+        schema,
+        table,
+        exportedAt: new Date().toISOString(),
+        rowCount: rows.length,
+        columns: colNames,
+        rows: rows.map(sanitizeRowForJson),
+      };
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${baseName}.json"`);
+      return res.send(JSON.stringify(payload, null, 2));
+    }
+
+    // Par défaut : CSV UTF-8 BOM (compatible Excel & pgAdmin)
+    const csvLines: string[] = [];
+    csvLines.push(colNames.map(escapeCsvCell).join(';'));
+    for (const row of rows) {
+      csvLines.push(colNames.map((c) => escapeCsvCell(row[c])).join(';'));
+    }
+    const csvContent = `\uFEFF${csvLines.join('\r\n')}`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${baseName}.csv"`);
+    return res.send(csvContent);
+  } catch (error) {
+    console.error('[SuperAdmin DB Explorer] Erreur export table:', error);
+    return res.status(500).json({ message: "Échec de l'export de la table." });
+  }
+});
+
+// 4. Export complet de toute la base ou d'une sélection spécifique de tables (façon pgAdmin Backup)
+router.get('/export-all', async (req: Request, res: Response) => {
+  try {
+    const format = String(req.query.format || 'sql').toLowerCase();
+    const tablesParam = String(req.query.tables || '').trim();
+    const allTables = await listAllUserTables();
+
+    let targetTables = allTables;
+    if (tablesParam) {
+      const requested = new Set(
+        tablesParam
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      );
+      targetTables = allTables.filter(
+        (t) => requested.has(`${t.schema}.${t.table}`) || requested.has(t.table)
+      );
+      if (targetTables.length === 0) {
+        return res.status(400).json({ message: 'Aucune table valide sélectionnée pour le téléchargement.' });
+      }
+    }
+
+    const dbNameRes = await db.execute(sql`SELECT current_database() AS db_name`);
+    const dbName = String(extractRows(dbNameRes)[0]?.db_name || 'scodi');
+    const stamp = formatDateStamp();
+    const scopeTag = tablesParam ? `selection_${targetTables.length}tables` : 'full';
+    const baseName = `${dbName}_${scopeTag}_${stamp}`;
+
+    if (format === 'json') {
+      const tablesData: Record<string, any[]> = {};
+      let totalRows = 0;
+      for (const t of targetTables) {
+        const fqtn = `${quoteIdent(t.schema)}.${quoteIdent(t.table)}`;
+        const rowsRes = await db.execute(sql.raw(`SELECT * FROM ${fqtn}`));
+        const rows = extractRows(rowsRes).map(sanitizeRowForJson);
+        tablesData[`${t.schema}.${t.table}`] = rows;
+        totalRows += rows.length;
+      }
+
+      const payload = {
+        database: dbName,
+        exportedAt: new Date().toISOString(),
+        tableCount: targetTables.length,
+        totalRows,
+        tables: tablesData,
+      };
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${baseName}.json"`);
+      return res.send(JSON.stringify(payload, null, 2));
+    }
+
+    // Par défaut : Dump SQL complet PostgreSQL (compatible pgAdmin / psql)
+    const parts: string[] = [
+      `-- ============================================================`,
+      `-- SYSCoDi PostgreSQL Export (${tablesParam ? 'Sélection de tables' : 'Base complète'})`,
+      `-- Base: ${dbName}`,
+      `-- Date UTC: ${new Date().toISOString()}`,
+      `-- Tables incluses (${targetTables.length}): ${targetTables.map((t) => `${t.schema}.${t.table}`).join(', ')}`,
+      `-- ============================================================`,
+      `SET client_encoding = 'UTF8';`,
+      `SET standard_conforming_strings = on;`,
+      `BEGIN;`,
+      ``,
+    ];
+
+    let totalRows = 0;
+    for (const t of targetTables) {
+      const { sqlText, rowCount } = await buildTableSqlDump(t.schema, t.table);
+      parts.push(sqlText);
+      totalRows += rowCount;
+    }
+
+    parts.push(`-- Fin de l'export (${targetTables.length} table(s), ${totalRows} ligne(s))`);
+    parts.push(`COMMIT;`);
+    parts.push('');
+
+    res.setHeader('Content-Type', 'application/sql; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${baseName}.sql"`);
+    return res.send(parts.join('\n'));
+  } catch (error) {
+    console.error('[SuperAdmin DB Explorer] Erreur export-all:', error);
+    return res.status(500).json({ message: "Échec de l'export global de la base de données." });
+  }
+});
+
+// 5. Vider le contenu d'une table (TRUNCATE avec confirmation stricte du nom exact de la table)
+router.post('/tables/:schema/:table/truncate', async (req: Request, res: Response) => {
+  try {
+    const validated = await resolveValidatedTable(req.params.schema, req.params.table);
+    if (!validated) {
+      return res.status(404).json({ message: 'Table introuvable dans la base de données.' });
+    }
+    const { schema, table } = validated;
+
+    if (PROTECTED_TRUNCATE_TABLES.has(table)) {
+      return res.status(403).json({
+        message: `La table système critique "${table}" est protégée et ne peut pas être vidée depuis l'interface.`,
+      });
+    }
+
+    const confirmTableName = String(req.body?.confirmTableName || '').trim();
+    if (confirmTableName !== table) {
+      return res.status(400).json({
+        message: `Confirmation invalide : veuillez saisir exactement "${table}" pour vider cette table.`,
+      });
+    }
+
+    const restartIdentity = req.body?.restartIdentity !== false;
+    const cascade = Boolean(req.body?.cascade);
+    const fqtn = `${quoteIdent(schema)}.${quoteIdent(table)}`;
+
+    const beforeRes = await db.execute(sql.raw(`SELECT COUNT(*)::bigint AS cnt FROM ${fqtn}`));
+    const previousRows = Number(extractRows(beforeRes)[0]?.cnt || 0);
+
+    const truncateSql = `TRUNCATE TABLE ${fqtn}${restartIdentity ? ' RESTART IDENTITY' : ''}${cascade ? ' CASCADE' : ''}`;
+    await db.execute(sql.raw(truncateSql));
+
+    // Journaliser dans l'historique d'audit
+    try {
+      const actor = (req as any).user;
+      await storage.createHistory({
+        operation: 'delete',
+        entityType: 'database_table',
+        entityId: 0,
+        userId: Number(actor?.id || 0) || null,
+        details: `Table ${schema}.${table} vidée par Super Admin (${previousRows} ligne(s) supprimée(s), restartIdentity=${restartIdentity}, cascade=${cascade})`,
+      } as any);
+    } catch (auditErr) {
+      console.warn('[SuperAdmin DB Explorer] Audit history warning:', auditErr);
+    }
+
+    return res.json({
+      ok: true,
+      schema,
+      table,
+      previousRows,
+      restartIdentity,
+      cascade,
+      message: `Table "${schema}.${table}" vidée avec succès (${previousRows} ligne(s) supprimée(s)).`,
+    });
+  } catch (error: any) {
+    console.error('[SuperAdmin DB Explorer] Erreur truncate table:', error);
+    const pgCode = error?.code || error?.cause?.code;
+    if (pgCode === '0A000') {
+      return res.status(409).json({
+        code: 'FK_CASCADE_REQUIRED',
+        message:
+          "Cette table est référencée par d'autres tables (clés étrangères). Activez l'option CASCADE si vous souhaitez également vider les tables dépendantes.",
+      });
+    }
+    return res.status(500).json({
+      message: error?.message || 'Erreur lors du vidage de la table.',
+    });
+  }
+});
+
+export default router;

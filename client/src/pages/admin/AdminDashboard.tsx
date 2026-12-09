@@ -730,7 +730,7 @@ const AdminDashboard = () => {
           {/* Carte Recettes totales Taxes */}
           <div className="bg-white rounded-xl border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-5 space-y-3">
             <div>
-              <h2 className="text-[15px] font-semibold text-slate-900 tracking-tight">Recettes totales Taxes</h2>
+              <h2 className="text-[15px] font-semibold text-slate-900 tracking-tight">Recettes totales Taxes d&apos;abattage</h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 {selectedRegion
                   ? `Périmètre : ${selectedRegion}`

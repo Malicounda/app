@@ -60,6 +60,7 @@ import weaponsRoutes from './weapons.routes.js';
 import zonesRoutes from './zones.routes.js';
 import superadminCommsRoutes from './superadmin-comms.routes.js';
 import superadminApiCenterRoutes from './superadmin-api-center.routes.js';
+import superadminDatabaseRoutes from './superadmin-database.routes.js';
 import partnerGatewayRoutes from './partner-gateway.routes.js';
 import territorialKpiRoutes from './territorialKpi.routes.js';
 import themesRoutes from './themes.routes.js';
@@ -204,6 +205,9 @@ export function createApiRouter(): Router {
 
   // Routes pour le Centre de gestion et de supervision des API (SuperAdmin uniquement)
   api.use('/superadmin/api-center', superadminApiCenterRoutes);
+
+  // Routes pour l'Explorateur PostgreSQL (arborescence, export SQL/CSV/JSON, vidage sécurisé - SuperAdmin uniquement)
+  api.use('/superadmin/database', superadminDatabaseRoutes);
 
   // Routes pour le système de thèmes
   api.use('/themes', themesRoutes);

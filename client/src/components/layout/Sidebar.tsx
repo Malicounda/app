@@ -34,7 +34,7 @@ import { SLOW_POLLING_FALLBACK_MS, useSocketConnected } from '@/hooks/use-notifi
 import { cn } from '@/lib/utils';
 import { getUserSubType, isUserSuperAdmin } from '@/utils/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, Activity, Server } from 'lucide-react';
+import { FileText, Activity, Server, Database } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
@@ -641,6 +641,17 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
               <span className={labelCls}>Centre API</span>
             </Link>
 
+            <Link
+              href="/superadmin/database"
+              onClick={handleLinkClick}
+              className={location === '/superadmin/database' ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                <Database className={cn('text-teal-400', iconSize)} />
+              </span>
+              <span className={labelCls}>Base de données</span>
+            </Link>
+
             {!collapsed && (
               <div className="mt-3 rounded-lg border border-[#3d4947] bg-[#171f33] p-2 shadow-sm">
                 <div className="text-xs font-semibold text-slate-400 mb-2">Super-Admin Tools</div>
@@ -893,7 +904,7 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
               className={location === '/sector-agents' ? activeLinkStyle : linkStyle}
             >
               <span className={iconWrapCls}>
-                <AgentIcon className={cn('text-gray-600', iconSize)} />
+                <AgentIcon className={cn('text-green-600', iconSize)} />
               </span>
               <span className={labelCls}>Agents</span>
             </Link>
