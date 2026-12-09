@@ -367,11 +367,24 @@ export const getMapAlerts = async (req: Request, res: Response, next: NextFuncti
                     }
                 }
                 if (!(isFinite(latVal as number) && isFinite(lonVal as number))) return null;
+                const rawNature = String(a.nature || '').trim();
+                const rawNatureLow = rawNature.toLowerCase();
+                const titleLow = String(a.title || '').toLowerCase();
+                let effectiveNature = rawNature;
+                if (!rawNatureLow || rawNatureLow === 'autre') {
+                    if (titleLow.includes('feu') || titleLow.includes('brousse') || titleLow.includes('incendi')) {
+                        effectiveNature = 'feux_de_brousse';
+                    } else if (titleLow.includes('braconn')) {
+                        effectiveNature = 'braconnage';
+                    } else if (titleLow.includes('trafic') || titleLow.includes('bois') || titleLow.includes('coupe')) {
+                        effectiveNature = 'trafic-bois';
+                    }
+                }
                 return {
                     id: a.id,
                     title: a.title,
                     message: a.message,
-                    nature: a.nature,
+                    nature: effectiveNature,
                     region: a.region,
                     departement: a.departement ?? null,
                     arrondissement: a.arrondissement ?? null,
@@ -761,10 +774,9 @@ export const createAlert = async (req: Request, res: Response, next: NextFunctio
             return res.status(403).json({ message: "Vous n'êtes pas autorisé à créer des alertes." });
         }
 
-        // Restriction: chasseurs et guides ne peuvent envoyer que des messages de nature 'autre'.
-        const natureToPersist = (normalizedRole === 'hunter' || normalizedRole === 'hunting_guide')
-            ? 'autre'
-            : nature;
+        // Conserver la vraie nature critique (feux_de_brousse, braconnage, trafic-bois, etc.) y compris pour les chasseurs et guides
+        const normalizedSubmittedNature = String(nature || '').trim();
+        const natureToPersist = normalizedSubmittedNature || 'autre';
 
         const titleToPersist = rawTitle !== '' ? rawTitle : `Alerte: ${natureToPersist}`;
 

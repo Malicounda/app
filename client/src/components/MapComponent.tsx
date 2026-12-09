@@ -676,9 +676,13 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         }
       }
 
-      // Limiter le zoom maximum pour l'image satellitaire à 100m (zoom 17),
-      // tout en gardant 50m (zoom 18) pour la carte de base (terrain/osm)
-      map.setMaxZoom(useSatellite ? 17 : 18);
+      // En ligne : Satellite jusqu'à 10m (zoom 21, maxNativeZoom 18), OSM jusqu'à 5m (zoom 22, maxNativeZoom 19).
+      // Hors ligne : limité aux paliers de sécurité sur tuiles locales (17 / 18).
+      const targetMaxZoom = isOnlineMap ? (useSatellite ? 21 : 22) : (useSatellite ? 17 : 18);
+      map.setMaxZoom(targetMaxZoom);
+      if (map.getZoom() > targetMaxZoom) {
+        map.setZoom(targetMaxZoom);
+      }
     }, [useSatellite, isOnlineMap]);
 
     useImperativeHandle(ref, () => ({
@@ -740,7 +744,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         maxBounds: bounds,
         maxBoundsViscosity: 0.8,
         minZoom: 7,
-        maxZoom: 18,
+        maxZoom: 22,
         zoom: 7,
         center: [14.5, -14.45],
         // Options de contrôle
@@ -781,24 +785,26 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         layersRef.current.alerts.addTo(map);
       }
 
-      // Couche en ligne OSM
+      // Couche en ligne OSM (jusqu'à échelle 5m = zoom 22, tuiles natives jusqu'à 19)
       const osmLayer = L.tileLayer(
         'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
         {
           minZoom: 5,
-          maxZoom: 18,
+          maxNativeZoom: 19,
+          maxZoom: 22,
           attribution: '© OpenStreetMap contributors',
           zIndex: 2,
           crossOrigin: true
         }
       );
 
-      // Couche en ligne Satellite
+      // Couche en ligne Satellite (jusqu'à échelle 10m = zoom 21, tuiles natives Esri jusqu'à 18)
       const satelliteLayer = L.tileLayer(
         'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
         {
           minZoom: 5,
-          maxZoom: 17, // Limité à 100m
+          maxNativeZoom: 18,
+          maxZoom: 21,
           attribution: '© Esri',
           zIndex: 2,
           crossOrigin: true
@@ -822,7 +828,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       const offlineSatelliteLayer = L.tileLayer('/tiles/satellite/{z}/{x}/{y}.png', {
         minZoom: 5,
         maxNativeZoom: 9,
-        maxZoom: 17, // Limité à 100m
+        maxZoom: 17,
         zIndex: 1
       });
       layersRef.current.baseOfflineSatellite = offlineSatelliteLayer;
@@ -841,6 +847,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           osmLayer.addTo(map);
         }
       }
+      map.setMaxZoom(navigator.onLine ? (useSatellite ? 21 : 22) : (useSatellite ? 17 : 18));
 
       // Pane pour les zones protégées
       map.createPane('protectedZonesPane');
@@ -1666,11 +1673,16 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       const show = !!props.showAlerts;
       const allData = props.alerts || [];
 
-      // Filtrer les alertes selon les types sélectionnés
-      const data = allData.filter(alert => {
+      // Filtrer les alertes selon les types sélectionnés (fallback sur le titre si nature='autre')
+      const getAlertLookupText = (alert: { nature?: string | null; title?: string | null }) => {
         const n = (alert.nature || '').toLowerCase();
+        const t = (alert.title || '').toLowerCase();
+        return (!n || n === 'autre') ? `${n} ${t}` : n;
+      };
+      const data = allData.filter(alert => {
+        const n = getAlertLookupText(alert);
         if (n.includes('feu') || n.includes('brousse')) return alertTypeFilters.feux_de_brousse;
-        if (n.includes('trafic') || n.includes('bois')) return alertTypeFilters['trafic-bois'];
+        if (n.includes('trafic') || n.includes('bois') || n.includes('coupe')) return alertTypeFilters['trafic-bois'];
         if (n.includes('braconn')) return alertTypeFilters.braconnage;
         return false;
       });
@@ -1692,11 +1704,12 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       if (!show || !data.length) return;
 
       type AlertKind = 'feux_de_brousse' | 'braconnage' | 'trafic-bois' | 'other';
-      const classifyAlertKind = (nature?: string | null): AlertKind => {
-        const n = (nature || '').toLowerCase();
+      const classifyAlertKind = (nature?: string | null, title?: string | null): AlertKind => {
+        const rawN = (nature || '').toLowerCase();
+        const n = (!rawN || rawN === 'autre') ? `${rawN} ${(title || '').toLowerCase()}` : rawN;
         if (n.includes('feu') || n.includes('incendi') || n.includes('fire') || n.includes('brousse')) return 'feux_de_brousse';
         if (n.includes('braconn') || n.includes('poach')) return 'braconnage';
-        if (n.includes('trafic') || n.includes('traffic') || n.includes('bois') || n.includes('wood')) return 'trafic-bois';
+        if (n.includes('trafic') || n.includes('traffic') || n.includes('bois') || n.includes('coupe') || n.includes('wood')) return 'trafic-bois';
         return 'other';
       };
 
@@ -1733,8 +1746,8 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       };
 
       // Petits points colorés (même principe que Localités & Abattage : point net + halo discret si actif <24h, gris si >24h)
-      const getAlertIcon = (nature?: string | null, isOld: boolean = false) => {
-        const kind = classifyAlertKind(nature);
+      const getAlertIcon = (nature?: string | null, isOld: boolean = false, title?: string | null) => {
+        const kind = classifyAlertKind(nature, title);
         const cfg = ALERT_STYLE[kind];
         const dotColor = isOld ? '#9ca3af' : cfg.color;
         if (isOld) {
@@ -1782,7 +1795,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         const isOld = (now - new Date(a.created_at).getTime()) >= twentyFourH;
         // Place alert markers into the dedicated alerts pane (z-index élevé, prioritaire au-dessus des régions)
         const m = L.marker([lat, lon], {
-          icon: getAlertIcon(a.nature, isOld),
+          icon: getAlertIcon(a.nature, isOld, a.title),
           pane: 'alertsPane',
           zIndexOffset: 2000,
         } as any);
@@ -1925,7 +1938,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           </div>
         `;
 
-        const kind = classifyAlertKind(a.nature);
+        const kind = classifyAlertKind(a.nature, a.title);
         const cfg = ALERT_STYLE[kind];
         const tooltipText = `${displayNature || cfg.label}${departement ? ` · ${departement}` : region && region !== 'N/A' ? ` · ${region}` : ''}`;
         m.bindTooltip(tooltipText, { direction: 'top', offset: [0, -7] });
@@ -4207,18 +4220,22 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
 
         {props.showAlerts && !props.minimal && (() => {
           const allAlerts = props.alerts || [];
-          // Compter les alertes par type
+          // Compter les alertes par type (fallback sur le titre si nature='autre')
+          const alertText = (a: { nature?: string | null; title?: string | null }) => {
+            const n = (a.nature || '').toLowerCase();
+            return (!n || n === 'autre') ? `${n} ${(a.title || '').toLowerCase()}` : n;
+          };
           const counts = {
             feux_de_brousse: allAlerts.filter(a => {
-              const n = (a.nature || '').toLowerCase();
+              const n = alertText(a);
               return n.includes('feu') || n.includes('brousse');
             }).length,
             'trafic-bois': allAlerts.filter(a => {
-              const n = (a.nature || '').toLowerCase();
-              return n.includes('trafic') || n.includes('bois');
+              const n = alertText(a);
+              return n.includes('trafic') || n.includes('bois') || n.includes('coupe');
             }).length,
             braconnage: allAlerts.filter(a => {
-              const n = (a.nature || '').toLowerCase();
+              const n = alertText(a);
               return n.includes('braconn');
             }).length,
           };

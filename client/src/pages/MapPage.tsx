@@ -241,26 +241,31 @@ const FullMapPage: React.FC = () => {
     }).length;
   }, [alertsForMap]);
 
+  const isCriticalAlertItem = (alert: { nature?: string | null; title?: string | null }) => {
+    const n = (alert.nature || '').toLowerCase();
+    const t = (alert.title || '').toLowerCase();
+    const text = (!n || n === 'autre') ? `${n} ${t}` : n;
+    return (
+      text.includes('feu') ||
+      text.includes('brousse') ||
+      text.includes('braconn') ||
+      text.includes('coupe') ||
+      text.includes('bois') ||
+      text.includes('trafic')
+    );
+  };
+
   const criticalAlertsCount = useMemo(() => {
     const now = new Date().getTime();
     const twentyFourHours = 24 * 60 * 60 * 1000;
     return (alertsForMap || []).filter(alert => {
       const time = new Date(alert.created_at).getTime();
-      const nature = (alert.nature || '').toLowerCase();
-      const isCriticalNature = nature.includes('feu') || nature.includes('brousse') || 
-             nature.includes('braconn') || 
-             nature.includes('coupe') || nature.includes('bois') || nature.includes('trafic');
-      return isCriticalNature && (now - time) < twentyFourHours;
+      return isCriticalAlertItem(alert) && (now - time) < twentyFourHours;
     }).length;
   }, [alertsForMap]);
 
   const totalCriticalAlertsCount = useMemo(() => {
-    return (alertsForMap || []).filter(alert => {
-      const nature = (alert.nature || '').toLowerCase();
-      return nature.includes('feu') || nature.includes('brousse') || 
-             nature.includes('braconn') || 
-             nature.includes('coupe') || nature.includes('bois') || nature.includes('trafic');
-    }).length;
+    return (alertsForMap || []).filter(alert => isCriticalAlertItem(alert)).length;
   }, [alertsForMap]);
 
   const threeDaysAlertsCount = useMemo(() => {
@@ -268,11 +273,7 @@ const FullMapPage: React.FC = () => {
     const threeDays = 3 * 24 * 60 * 60 * 1000;
     return (alertsForMap || []).filter(alert => {
       const time = new Date(alert.created_at).getTime();
-      const nature = (alert.nature || '').toLowerCase();
-      const isCriticalNature = nature.includes('feu') || nature.includes('brousse') || 
-             nature.includes('braconn') || 
-             nature.includes('coupe') || nature.includes('bois') || nature.includes('trafic');
-      return isCriticalNature && (now - time) < threeDays;
+      return isCriticalAlertItem(alert) && (now - time) < threeDays;
     }).length;
   }, [alertsForMap]);
 
@@ -281,11 +282,7 @@ const FullMapPage: React.FC = () => {
     const oneWeek = 7 * 24 * 60 * 60 * 1000;
     return (alertsForMap || []).filter(alert => {
       const time = new Date(alert.created_at).getTime();
-      const nature = (alert.nature || '').toLowerCase();
-      const isCriticalNature = nature.includes('feu') || nature.includes('brousse') || 
-             nature.includes('braconn') || 
-             nature.includes('coupe') || nature.includes('bois') || nature.includes('trafic');
-      return isCriticalNature && (now - time) < oneWeek;
+      return isCriticalAlertItem(alert) && (now - time) < oneWeek;
     }).length;
   }, [alertsForMap]);
 
@@ -302,11 +299,7 @@ const FullMapPage: React.FC = () => {
     const count = (alertsForMap || []).filter(alert => {
       if (!alert.created_at) return false;
       const ad = new Date(alert.created_at);
-      const nature = (alert.nature || '').toLowerCase();
-      const isCriticalNature = nature.includes('feu') || nature.includes('brousse') || 
-             nature.includes('braconn') || 
-             nature.includes('coupe') || nature.includes('bois') || nature.includes('trafic');
-      return isCriticalNature && ad.getFullYear() === year && ad.getMonth() === month;
+      return isCriticalAlertItem(alert) && ad.getFullYear() === year && ad.getMonth() === month;
     }).length;
 
     return {
@@ -330,11 +323,7 @@ const FullMapPage: React.FC = () => {
     const count = (alertsForMap || []).filter(alert => {
       if (!alert.created_at) return false;
       const ad = new Date(alert.created_at);
-      const nature = (alert.nature || '').toLowerCase();
-      const isCriticalNature = nature.includes('feu') || nature.includes('brousse') || 
-             nature.includes('braconn') || 
-             nature.includes('coupe') || nature.includes('bois') || nature.includes('trafic');
-      return isCriticalNature && ad.getFullYear() === year && ad.getMonth() === month;
+      return isCriticalAlertItem(alert) && ad.getFullYear() === year && ad.getMonth() === month;
     }).length;
 
     return {
@@ -347,12 +336,7 @@ const FullMapPage: React.FC = () => {
     let list = alertsForMap || [];
 
     // Ne garder que les alertes critiques (Feux de brousse, Braconnage, Coupe de bois, Trafic)
-    list = list.filter(alert => {
-      const nature = (alert.nature || '').toLowerCase();
-      return nature.includes('feu') || nature.includes('brousse') || 
-             nature.includes('braconn') || 
-             nature.includes('coupe') || nature.includes('bois') || nature.includes('trafic');
-    });
+    list = list.filter(alert => isCriticalAlertItem(alert));
 
     const now = new Date().getTime();
     const twentyFourHours = 24 * 60 * 60 * 1000;
