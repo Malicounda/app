@@ -29,17 +29,18 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowUpDown,
+  BarChart3,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Database,
   Download,
+  Eye,
   FileCode2,
   FileJson,
   FileSpreadsheet,
   FolderOpen,
   HardDrive,
-  Home,
   KeyRound,
   Layers,
   Loader2,
@@ -50,6 +51,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import DbRowViewModal from "./DbRowViewModal";
 
 interface TreeTableItem {
   schema: string;
@@ -162,6 +164,44 @@ export default function DatabaseExplorerPage() {
   const [pendingDeleteValues, setPendingDeleteValues] = useState<Array<string | number>>([]);
   const [pendingDeletePreviews, setPendingDeletePreviews] = useState<string[]>([]);
   const [deleteRowsCascade, setDeleteRowsCascade] = useState(true);
+
+  // Modale de synthèse DB (déplacée dans la barre d'actions supérieure)
+  const [summaryModalOpen, setSummaryModalOpen] = useState(false);
+
+  // Mode View pour photos, géométries, documents & pièces jointes
+  const [rowViewTarget, setRowViewTarget] = useState<{
+    pkCol: string;
+    pkVal: string;
+    focusColumn?: string | null;
+  } | null>(null);
+
+  const isViewableCell = (col: TableColumnMeta, val: unknown): boolean => {
+    if (val === null || val === undefined) return false;
+    if (col.udtName === "geometry" || col.udtName === "geography") return true;
+    if (col.udtName === "bytea") return true;
+    if (typeof val === "string") {
+      const s = val.trim();
+      if (
+        s.startsWith("<binary ") ||
+        s.startsWith("data:") ||
+        s.startsWith("s3://") ||
+        s.startsWith("/uploads/") ||
+        /^https?:\/\/.+\.(png|jpe?g|webp|gif|svg|pdf|docx?|xlsx?)(\?.*)?$/i.test(s)
+      ) {
+        return true;
+      }
+      if (
+        /photo|image|avatar|signature|geom|doc|file|piece|pdf|blob|attachment|justif|cni|passeport/i.test(
+          col.name
+        ) &&
+        s.length > 40
+      ) {
+        return true;
+      }
+    }
+    if (typeof val === "object") return true;
+    return false;
+  };
 
   // Modale de vidage sécurisé (TRUNCATE / purge complète)
   const [truncateModalOpen, setTruncateModalOpen] = useState(false);
@@ -520,18 +560,17 @@ export default function DatabaseExplorerPage() {
               : "Chargement du catalogue PostgreSQL..."}
           </p>
 
-          {/* Fil d'Ariane cliquable pour retrouver immédiatement la vue globale des tables */}
-          <nav aria-label="Fil d'Ariane" className="flex flex-wrap items-center gap-1.5 text-xs">
+          {/* Fil d'Ariane cliquable avec soulignement jaune sur la position active */}
+          <nav aria-label="Fil d'Ariane" className="flex flex-wrap items-center gap-1.5 text-xs pt-0.5">
             <button
               type="button"
               onClick={handleBackToOverview}
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md transition-colors ${
+              className={`inline-flex items-center px-1 py-0.5 transition-colors border-b-2 ${
                 !selectedTable
-                  ? "bg-teal-500/15 text-teal-400 font-semibold"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
+                  ? "border-amber-400 text-foreground font-semibold"
+                  : "border-transparent text-muted-foreground hover:text-foreground hover:border-amber-300/60"
               }`}
             >
-              <Home className="h-3.5 w-3.5" />
               <span>Vue globale (Tables principales)</span>
             </button>
 
@@ -540,7 +579,9 @@ export default function DatabaseExplorerPage() {
                 <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/70" />
                 <span className="text-muted-foreground font-mono">{selectedTable.schema}</span>
                 <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/70" />
-                <span className="font-mono font-semibold text-teal-400">{selectedTable.table}</span>
+                <span className="font-mono font-semibold text-foreground border-b-2 border-amber-400 pb-0.5">
+                  {selectedTable.table}
+                </span>
               </>
             )}
           </nav>
@@ -587,6 +628,18 @@ export default function DatabaseExplorerPage() {
               </Button>
             </>
           )}
+
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={treeQuery.isLoading}
+            onClick={() => setSummaryModalOpen(true)}
+            className="gap-1.5"
+            title="Voir les statistiques de la base (tables, taille disque, lignes estimées)"
+          >
+            <BarChart3 className="h-4 w-4 text-teal-600" />
+            Synthèse DB
+          </Button>
 
           <Button
             variant="default"
@@ -781,59 +834,11 @@ export default function DatabaseExplorerPage() {
           </CardContent>
         </Card>
 
-        {/* Panneau droit pleine largeur : Vue globale ou Inspecteur de la table sélectionnée */}
+        {/* Panneau droit pleine largeur : Vue globale alignée ou Inspecteur de la table sélectionnée */}
         <div className="space-y-3 min-w-0 w-full">
           {!selectedTable ? (
             <div className="space-y-3">
-              {/* Cartes de synthèse PostgreSQL */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <Card>
-                  <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
-                    <CardTitle className="text-sm font-medium">Tables utilisateur</CardTitle>
-                    <Layers className="h-4 w-4 text-teal-400" />
-                  </CardHeader>
-                  <CardContent>
-                    <div className="text-2xl font-bold tabular-nums">
-                      {tree?.totalTables ?? "..."}
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Réparties dans {tree?.schemas.length ?? 0} schéma(s)
-                    </p>
-                  </CardContent>
-                </Card>
-
-                <Card>
-                  <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
-                    <CardTitle className="text-sm font-medium">Taille totale DB</CardTitle>
-                    <HardDrive className="h-4 w-4 text-sky-400" />
-                  </CardHeader>
-                  <CardContent>
-                    <div className="text-2xl font-bold tabular-nums">
-                      {tree?.totalSizePretty ?? "..."}
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Base : {tree?.databaseName || "-"}
-                    </p>
-                  </CardContent>
-                </Card>
-
-                <Card>
-                  <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
-                    <CardTitle className="text-sm font-medium">Lignes estimées</CardTitle>
-                    <Table2 className="h-4 w-4 text-amber-400" />
-                  </CardHeader>
-                  <CardContent>
-                    <div className="text-2xl font-bold tabular-nums">
-                      {(tree?.totalApproxRows ?? 0).toLocaleString("fr-FR")}
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Cliquez une table dans l&apos;arborescence
-                    </p>
-                  </CardContent>
-                </Card>
-              </div>
-
-              {/* Accès rapide aux plus grosses tables */}
+              {/* Accès rapide aux plus grosses tables (aligné avec le Navigateur d'objets) */}
               <Card>
                 <CardHeader className="pb-3">
                   <CardTitle className="text-base">Tables principales par volume disque</CardTitle>
@@ -1166,9 +1171,9 @@ export default function DatabaseExplorerPage() {
                                     </th>
                                   );
                                 })}
-                                {canDeleteRows && (
-                                  <th className="w-12 px-2 py-2 text-center sticky right-0 bg-muted/95 backdrop-blur border-l border-border/50">
-                                    Act.
+                                {pkColumn && (
+                                  <th className="w-20 px-2 py-2 text-center sticky right-0 bg-muted/95 backdrop-blur border-l border-border/50">
+                                    Actions
                                   </th>
                                 )}
                               </tr>
@@ -1207,6 +1212,7 @@ export default function DatabaseExplorerPage() {
                                     {detail.columns.map((col) => {
                                       const val = row[col.name];
                                       const isNull = val === null || val === undefined;
+                                      const viewable = Boolean(pkColumn && pkStr && isViewableCell(col, val));
                                       return (
                                         <td
                                           key={col.name}
@@ -1231,35 +1237,76 @@ export default function DatabaseExplorerPage() {
                                             >
                                               {String(val)}
                                             </span>
+                                          ) : viewable ? (
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setRowViewTarget({
+                                                    pkCol: pkColumn!,
+                                                    pkVal: pkStr,
+                                                    focusColumn: col.name,
+                                                  })
+                                                }
+                                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-600/10 text-teal-700 hover:bg-teal-600/20 font-sans text-[10px] font-semibold shrink-0 transition-colors"
+                                                title={`Ouvrir le mode View sur ${col.name}`}
+                                              >
+                                                <Eye className="h-3 w-3" />
+                                                Voir
+                                              </button>
+                                              <span className="truncate">{formatCellValue(val)}</span>
+                                            </div>
                                           ) : (
                                             formatCellValue(val)
                                           )}
                                         </td>
                                       );
                                     })}
-                                    {canDeleteRows && (
+                                    {pkColumn && (
                                       <td className="px-2 py-1 text-center sticky right-0 bg-card/95 backdrop-blur border-l border-border/40">
-                                        {isProtectedRow ? (
-                                          <span
-                                            className="inline-flex items-center justify-center h-6 w-6 text-emerald-500"
-                                            title="Compte Super Admin protégé au niveau PostgreSQL"
-                                          >
-                                            <Lock className="h-3.5 w-3.5" />
-                                          </span>
-                                        ) : (
+                                        <div className="inline-flex items-center justify-center gap-1">
                                           <Button
                                             type="button"
                                             variant="ghost"
                                             size="sm"
                                             disabled={!pkStr}
-                                            onClick={() => openSingleRowDelete(row)}
-                                            className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                                            title={`Supprimer cette ligne (${pkColumn}=${pkStr})`}
-                                            aria-label={`Supprimer la ligne ${pkStr}`}
+                                            onClick={() =>
+                                              setRowViewTarget({
+                                                pkCol: pkColumn,
+                                                pkVal: pkStr,
+                                                focusColumn: null,
+                                              })
+                                            }
+                                            className="h-6 w-6 p-0 text-teal-700 hover:text-teal-800 hover:bg-teal-500/10"
+                                            title="Mode View (photos, documents, géométries & détails)"
+                                            aria-label={`Voir la ligne ${pkStr}`}
                                           >
-                                            <Trash2 className="h-3.5 w-3.5" />
+                                            <Eye className="h-3.5 w-3.5" />
                                           </Button>
-                                        )}
+                                          {canDeleteRows && (
+                                            isProtectedRow ? (
+                                              <span
+                                                className="inline-flex items-center justify-center h-6 w-6 text-emerald-500"
+                                                title="Compte Super Admin protégé au niveau PostgreSQL"
+                                              >
+                                                <Lock className="h-3.5 w-3.5" />
+                                              </span>
+                                            ) : (
+                                              <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="sm"
+                                                disabled={!pkStr}
+                                                onClick={() => openSingleRowDelete(row)}
+                                                className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                                                title={`Supprimer cette ligne (${pkColumn}=${pkStr})`}
+                                                aria-label={`Supprimer la ligne ${pkStr}`}
+                                              >
+                                                <Trash2 className="h-3.5 w-3.5" />
+                                              </Button>
+                                            )
+                                          )}
+                                        </div>
                                       </td>
                                     )}
                                   </tr>
@@ -1617,6 +1664,106 @@ export default function DatabaseExplorerPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Modale taille moyenne : Synthèse PostgreSQL (3 cartes déplacées pour aligner l'interface) */}
+      <Dialog open={summaryModalOpen} onOpenChange={setSummaryModalOpen}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <BarChart3 className="h-4 w-4 text-teal-600" />
+              Synthèse de la base PostgreSQL
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {tree
+                ? `${tree.databaseName} - ${tree.postgresVersion}`
+                : "Informations globales du serveur PostgreSQL"}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 py-2">
+            <Card className="shadow-none">
+              <CardHeader className="pb-1.5 pt-3 px-3.5 flex flex-row items-center justify-between space-y-0">
+                <CardTitle className="text-xs font-medium text-muted-foreground">
+                  Tables utilisateur
+                </CardTitle>
+                <Layers className="h-4 w-4 text-teal-500" />
+              </CardHeader>
+              <CardContent className="px-3.5 pb-3">
+                <div className="text-xl font-bold tabular-nums">{tree?.totalTables ?? "..."}</div>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  {tree?.schemas.length ?? 0} schéma(s)
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card className="shadow-none">
+              <CardHeader className="pb-1.5 pt-3 px-3.5 flex flex-row items-center justify-between space-y-0">
+                <CardTitle className="text-xs font-medium text-muted-foreground">
+                  Taille totale DB
+                </CardTitle>
+                <HardDrive className="h-4 w-4 text-sky-500" />
+              </CardHeader>
+              <CardContent className="px-3.5 pb-3">
+                <div className="text-xl font-bold tabular-nums">{tree?.totalSizePretty ?? "..."}</div>
+                <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                  Base : {tree?.databaseName || "-"}
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card className="shadow-none">
+              <CardHeader className="pb-1.5 pt-3 px-3.5 flex flex-row items-center justify-between space-y-0">
+                <CardTitle className="text-xs font-medium text-muted-foreground">
+                  Lignes estimées
+                </CardTitle>
+                <Table2 className="h-4 w-4 text-amber-500" />
+              </CardHeader>
+              <CardContent className="px-3.5 pb-3">
+                <div className="text-xl font-bold tabular-nums">
+                  {(tree?.totalApproxRows ?? 0).toLocaleString("fr-FR")}
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-0.5">Total estimé</p>
+              </CardContent>
+            </Card>
+          </div>
+
+          {tree && (
+            <div className="rounded-lg border bg-muted/30 p-3 text-xs space-y-1.5">
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Moteur</span>
+                <span className="font-mono font-medium">{tree.postgresVersion}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Table la plus volumineuse</span>
+                <span className="font-mono font-medium">
+                  {topTablesBySize[0]
+                    ? `${topTablesBySize[0].schema}.${topTablesBySize[0].name} (${topTablesBySize[0].totalSizePretty})`
+                    : "-"}
+                </span>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={() => setSummaryModalOpen(false)}>
+              Fermer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Mode View : prévisualisation photos, documents, pièces jointes & géométries PostGIS */}
+      {selectedTable && rowViewTarget && (
+        <DbRowViewModal
+          open={Boolean(rowViewTarget)}
+          onOpenChange={(o) => !o && setRowViewTarget(null)}
+          schema={selectedTable.schema}
+          table={selectedTable.table}
+          pkCol={rowViewTarget.pkCol}
+          pkVal={rowViewTarget.pkVal}
+          focusColumn={rowViewTarget.focusColumn}
+        />
+      )}
     </div>
   );
 }

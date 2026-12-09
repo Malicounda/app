@@ -5,6 +5,7 @@ import { storage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { requireSuperAdmin } from './superadmin-api-center.routes.js';
 import { recordCriticalDbAction } from '../lib/securityMonitor.js';
+import { isS3Pointer, resolveStoredBinary } from '../lib/objectStorage.js';
 
 const router = Router();
 
@@ -1048,6 +1049,374 @@ router.post('/tables/:schema/:table/delete-rows', async (req: Request, res: Resp
     return res.status(500).json({
       message: error?.message || 'Erreur lors de la suppression des lignes sélectionnées.',
     });
+  }
+});
+
+function detectMimeFromBuffer(buf: Buffer): string {
+  if (buf.length >= 4) {
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+    if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) return 'image/gif';
+    if (buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46) return 'application/pdf';
+    if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+      return 'image/webp';
+    }
+    if (buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04) {
+      return 'application/zip';
+    }
+  }
+  return 'application/octet-stream';
+}
+
+function guessMimeFromName(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.docx') || lower.endsWith('.doc')) return 'application/msword';
+  if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) return 'application/vnd.ms-excel';
+  return 'application/octet-stream';
+}
+
+// 7. Mode View d'une ligne (photos, pièces jointes, PDF, géométries PostGIS & champs complets non tronqués)
+router.get('/tables/:schema/:table/row-view', async (req: Request, res: Response) => {
+  try {
+    const validated = await resolveValidatedTable(req.params.schema, req.params.table);
+    if (!validated) {
+      return res.status(404).json({ message: 'Table introuvable.' });
+    }
+    const { schema, table } = validated;
+    const pkCol = String(req.query.pkCol || '').trim();
+    const pkVal = String(req.query.pkVal || '').trim();
+    if (!pkCol || pkVal === '') {
+      return res.status(400).json({ message: 'Paramètres pkCol et pkVal requis.' });
+    }
+
+    const columns = await getTableColumns(schema, table);
+    const validPk = columns.find((c) => c.name === pkCol);
+    if (!validPk) {
+      return res.status(400).json({ message: `Colonne "${pkCol}" invalide.` });
+    }
+
+    const fqtn = `${quoteIdent(schema)}.${quoteIdent(table)}`;
+    const selectParts: string[] = [];
+    const geoColNames = new Set<string>();
+
+    for (const col of columns) {
+      const q = quoteIdent(col.name);
+      if (col.udtName === 'geometry' || col.udtName === 'geography') {
+        geoColNames.add(col.name);
+        selectParts.push(`ST_AsGeoJSON(ST_Transform(ST_Force2D(${q}::geometry), 4326)) AS ${quoteIdent(`__geo_${col.name}`)}`);
+        selectParts.push(`ST_GeometryType(${q}::geometry) AS ${quoteIdent(`__geotype_${col.name}`)}`);
+        selectParts.push(`ST_NPoints(${q}::geometry) AS ${quoteIdent(`__geopts_${col.name}`)}`);
+      } else {
+        selectParts.push(q);
+      }
+    }
+
+    const numVal = /^\d+$/.test(pkVal) ? Number(pkVal) : pkVal;
+    const whereLit = formatSqlLiteral(numVal);
+    const rowRes = await db.execute(
+      sql.raw(`SELECT ${selectParts.join(', ')} FROM ${fqtn} WHERE ${quoteIdent(pkCol)} = ${whereLit} LIMIT 1`)
+    );
+    const rawRow = extractRows(rowRes)[0];
+    if (!rawRow) {
+      return res.status(404).json({ message: 'Ligne introuvable.' });
+    }
+
+    const rowMimeHint = String(
+      rawRow.mime_type || rawRow.mime || rawRow.content_type || rawRow.file_type || ''
+    ).toLowerCase();
+    const rowFilenameHint = String(
+      rawRow.file_name || rawRow.filename || rawRow.original_name || rawRow.attachment_name || rawRow.name || rawRow.nom || ''
+    );
+
+    const items: Array<Record<string, unknown>> = [];
+    const fields: Array<{ column: string; udtName: string; value: unknown }> = [];
+
+    for (const col of columns) {
+      // 1. Géométries PostGIS
+      if (geoColNames.has(col.name)) {
+        const rawGeo = rawRow[`__geo_${col.name}`];
+        if (rawGeo) {
+          try {
+            const geojson = typeof rawGeo === 'string' ? JSON.parse(rawGeo) : rawGeo;
+            items.push({
+              kind: 'geometry',
+              column: col.name,
+              label: col.name,
+              geometryType: String(rawRow[`__geotype_${col.name}`] || geojson?.type || 'Geometry'),
+              pointsCount: Number(rawRow[`__geopts_${col.name}`] || 0),
+              geojson,
+            });
+            fields.push({
+              column: col.name,
+              udtName: col.udtName,
+              value: `${rawRow[`__geotype_${col.name}`] || 'Geometry'} (${rawRow[`__geopts_${col.name}`] || 0} pts)`,
+            });
+          } catch {
+            fields.push({ column: col.name, udtName: col.udtName, value: String(rawGeo).slice(0, 200) });
+          }
+        } else {
+          fields.push({ column: col.name, udtName: col.udtName, value: null });
+        }
+        continue;
+      }
+
+      const val = rawRow[col.name];
+      if (val === null || val === undefined) {
+        fields.push({ column: col.name, udtName: col.udtName, value: null });
+        continue;
+      }
+
+      // 2. Buffer (bytea) -> Image / PDF / Fichier téléchargeable
+      if (Buffer.isBuffer(val)) {
+        const detectedMime = detectMimeFromBuffer(val);
+        const mime =
+          detectedMime !== 'application/octet-stream'
+            ? detectedMime
+            : rowMimeHint || guessMimeFromName(rowFilenameHint);
+        const isImage = mime.startsWith('image/');
+        const isPdf = mime === 'application/pdf';
+        const dataUrl =
+          val.length <= 8 * 1024 * 1024 ? `data:${mime};base64,${val.toString('base64')}` : null;
+        items.push({
+          kind: isImage ? 'image' : isPdf ? 'pdf' : 'file',
+          column: col.name,
+          label: rowFilenameHint || col.name,
+          mime,
+          sizeBytes: val.length,
+          dataUrl,
+        });
+        fields.push({
+          column: col.name,
+          udtName: col.udtName,
+          value: `<${mime} · ${(val.length / 1024).toFixed(1)} Ko>`,
+        });
+        continue;
+      }
+
+      // 3. Chaînes (data URL, s3://, /uploads/..., base64 photo, GeoJSON string)
+      if (typeof val === 'string') {
+        const trimmed = val.trim();
+
+        // Pointeur S3 (résolu en mémoire pour affichage direct)
+        if (isS3Pointer(trimmed as unknown)) {
+          try {
+            const buf = await resolveStoredBinary(trimmed);
+            if (buf) {
+              const detected = detectMimeFromBuffer(buf);
+              const mime =
+                detected !== 'application/octet-stream' ? detected : guessMimeFromName(trimmed);
+              const isImage = mime.startsWith('image/');
+              const isPdf = mime === 'application/pdf';
+              items.push({
+                kind: isImage ? 'image' : isPdf ? 'pdf' : 'file',
+                column: col.name,
+                label: trimmed.split('/').pop() || col.name,
+                mime,
+                sizeBytes: buf.length,
+                dataUrl: buf.length <= 8 * 1024 * 1024 ? `data:${mime};base64,${buf.toString('base64')}` : null,
+                sourceRef: trimmed,
+              });
+            }
+          } catch {
+            // ignore S3 fetch error
+          }
+          fields.push({ column: col.name, udtName: col.udtName, value: trimmed });
+          continue;
+        }
+
+        // Data URL (image / PDF / document)
+        if (/^data:([^;,]+);base64,/i.test(trimmed)) {
+          const mimeMatch = trimmed.match(/^data:([^;,]+);base64,/i);
+          const mime = (mimeMatch?.[1] || 'application/octet-stream').toLowerCase();
+          const isImage = mime.startsWith('image/');
+          const isPdf = mime === 'application/pdf';
+          items.push({
+            kind: isImage ? 'image' : isPdf ? 'pdf' : 'file',
+            column: col.name,
+            label: col.name,
+            mime,
+            sizeBytes: Math.round((trimmed.length * 3) / 4),
+            dataUrl: trimmed.length <= 10 * 1024 * 1024 ? trimmed : null,
+          });
+          fields.push({
+            column: col.name,
+            udtName: col.udtName,
+            value: `<data-url ${mime} · ${(trimmed.length / 1024).toFixed(1)} Ko>`,
+          });
+          continue;
+        }
+
+        // Chemin /uploads/... ou URL image/document
+        if (
+          (/^\/uploads\//i.test(trimmed) || /^https?:\/\/.+\.(png|jpe?g|webp|gif|svg|pdf|docx?|xlsx?)(\?.*)?$/i.test(trimmed)) &&
+          trimmed.length < 1000
+        ) {
+          const mime = guessMimeFromName(trimmed.split('?')[0]);
+          const isImage = mime.startsWith('image/');
+          const isPdf = mime === 'application/pdf';
+          items.push({
+            kind: isImage ? 'image' : isPdf ? 'pdf' : 'file',
+            column: col.name,
+            label: trimmed.split('/').pop() || col.name,
+            mime,
+            url: trimmed,
+          });
+          fields.push({ column: col.name, udtName: col.udtName, value: trimmed });
+          continue;
+        }
+
+        // Base64 brut dans une colonne photo / document / data
+        const isMediaColName = /photo|image|avatar|signature|doc|file|piece|pdf|blob|data|carte|permis|justif|cni|passeport|attestation|quittance/i.test(
+          col.name
+        );
+        if (isMediaColName && trimmed.length > 200 && /^[A-Za-z0-9+/=\r\n]+$/.test(trimmed.slice(0, 400))) {
+          try {
+            const sampleBuf = Buffer.from(trimmed.slice(0, 128), 'base64');
+            const detected = detectMimeFromBuffer(sampleBuf);
+            const mime = detected !== 'application/octet-stream' ? detected : rowMimeHint || 'image/jpeg';
+            const isImage = mime.startsWith('image/');
+            const isPdf = mime === 'application/pdf';
+            items.push({
+              kind: isImage ? 'image' : isPdf ? 'pdf' : 'file',
+              column: col.name,
+              label: rowFilenameHint || col.name,
+              mime,
+              sizeBytes: Math.round((trimmed.length * 3) / 4),
+              dataUrl: trimmed.length <= 10 * 1024 * 1024 ? `data:${mime};base64,${trimmed}` : null,
+            });
+            fields.push({
+              column: col.name,
+              udtName: col.udtName,
+              value: `<base64 ${mime} · ${(trimmed.length / 1024).toFixed(1)} Ko>`,
+            });
+            continue;
+          } catch {
+            // fallback texte
+          }
+        }
+
+        // GeoJSON texte
+        if ((trimmed.startsWith('{') && /"type"\s*:\s*"(Point|Polygon|MultiPolygon|LineString|Feature|FeatureCollection)"/.test(trimmed))) {
+          try {
+            const parsed = JSON.parse(trimmed);
+            items.push({
+              kind: 'geometry',
+              column: col.name,
+              label: col.name,
+              geometryType: parsed?.type || 'GeoJSON',
+              pointsCount: 0,
+              geojson: parsed,
+            });
+          } catch {
+            // ignore
+          }
+        }
+
+        fields.push({
+          column: col.name,
+          udtName: col.udtName,
+          value: trimmed.length > 2000 ? `${trimmed.slice(0, 2000)}... (${trimmed.length} car.)` : trimmed,
+        });
+        continue;
+      }
+
+      // 4. JSONB / Objets (ex: attachments[], coordinates, geojson)
+      if (typeof val === 'object') {
+        if (Array.isArray(val)) {
+          for (let i = 0; i < Math.min(val.length, 15); i++) {
+            const entry = val[i];
+            if (entry && typeof entry === 'object') {
+              const rawUrl = entry.url || entry.path || entry.dataUrl || entry.data || entry.base64;
+              if (typeof rawUrl === 'string' && rawUrl.trim()) {
+                const u = rawUrl.trim();
+                const entryName = String(entry.name || entry.filename || `${col.name}[${i + 1}]`);
+                const mime = String(entry.mime || entry.mimeType || entry.type || guessMimeFromName(entryName || u)).toLowerCase();
+                if (u.startsWith('data:')) {
+                  items.push({
+                    kind: mime.startsWith('image/') ? 'image' : mime === 'application/pdf' ? 'pdf' : 'file',
+                    column: col.name,
+                    label: entryName,
+                    mime,
+                    dataUrl: u,
+                  });
+                } else if (u.startsWith('/uploads/') || u.startsWith('http')) {
+                  items.push({
+                    kind: mime.startsWith('image/') ? 'image' : mime === 'application/pdf' ? 'pdf' : 'file',
+                    column: col.name,
+                    label: entryName,
+                    mime,
+                    url: u,
+                  });
+                }
+              }
+            }
+          }
+        } else if ((val as any).type && ['Point', 'Polygon', 'MultiPolygon', 'LineString', 'Feature', 'FeatureCollection'].includes((val as any).type)) {
+          items.push({
+            kind: 'geometry',
+            column: col.name,
+            label: col.name,
+            geometryType: String((val as any).type),
+            pointsCount: 0,
+            geojson: val,
+          });
+        }
+        items.push({
+          kind: 'json',
+          column: col.name,
+          label: col.name,
+          json: val,
+        });
+        fields.push({ column: col.name, udtName: col.udtName, value: val });
+        continue;
+      }
+
+      fields.push({
+        column: col.name,
+        udtName: col.udtName,
+        value: val instanceof Date ? val.toISOString() : val,
+      });
+    }
+
+    // Détection bonus : latitude + longitude numériques sans colonne geom explicite
+    const latNum = Number(rawRow.latitude ?? rawRow.lat);
+    const lonNum = Number(rawRow.longitude ?? rawRow.lon ?? rawRow.lng);
+    if (
+      !items.some((i) => i.kind === 'geometry') &&
+      Number.isFinite(latNum) &&
+      Number.isFinite(lonNum) &&
+      latNum !== 0 &&
+      lonNum !== 0 &&
+      Math.abs(latNum) <= 90 &&
+      Math.abs(lonNum) <= 180
+    ) {
+      items.push({
+        kind: 'geometry',
+        column: 'latitude / longitude',
+        label: 'Position GPS',
+        geometryType: 'Point',
+        pointsCount: 1,
+        geojson: { type: 'Point', coordinates: [lonNum, latNum] },
+      });
+    }
+
+    return res.json({
+      schema,
+      table,
+      pkCol,
+      pkVal,
+      items,
+      fields,
+    });
+  } catch (err: any) {
+    console.error('[SuperAdmin DB Explorer] Erreur /row-view:', err);
+    return res.status(500).json({ message: err?.message || 'Impossible de charger la prévisualisation de la ligne.' });
   }
 });
 

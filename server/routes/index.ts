@@ -62,6 +62,7 @@ import superadminCommsRoutes from './superadmin-comms.routes.js';
 import superadminApiCenterRoutes from './superadmin-api-center.routes.js';
 import superadminDatabaseRoutes from './superadmin-database.routes.js';
 import superadminSecurityEventsRoutes from './superadmin-security-events.routes.js';
+import superadminVpsRoutes from './superadmin-vps.routes.js';
 import {
   clientDiagnosticsPublicRoutes,
   superadminApkDiagnosticsRoutes,
@@ -220,6 +221,9 @@ export function createApiRouter(): Router {
 
   // Routes Diagnostics & Crashs APK (SuperAdmin uniquement)
   api.use('/superadmin/apk-diagnostics', superadminApkDiagnosticsRoutes);
+
+  // Routes Supervision VPS, Domaine, Abonnements, Disque & Console (SuperAdmin uniquement)
+  api.use('/superadmin/vps', superadminVpsRoutes);
 
   // Routes pour le système de thèmes
   api.use('/themes', themesRoutes);

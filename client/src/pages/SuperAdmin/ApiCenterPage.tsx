@@ -38,6 +38,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiRequest } from "@/lib/queryClient";
 import PartnerApiControlTab from "@/components/superadmin/PartnerApiControlTab";
 import DbSessionsHealthTab from "@/components/superadmin/DbSessionsHealthTab";
+import VpsInfraSection from "./VpsInfraSection";
 
 interface OverviewResponse {
   windowHours: number;
@@ -473,82 +474,90 @@ export default function ApiCenterPage() {
 
         {/* 1. Vue générale */}
         <TabsContent value="overview" className="space-y-4">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base flex items-center gap-2">
-                  <Database className="h-4 w-4" />
-                  Collecteur de télémétrie (Buffer mémoire)
-                </CardTitle>
-                <CardDescription>
-                  Collecte asynchrone non bloquante vers `api_telemetry_events`
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
-                <div className="p-3 rounded-md border">
-                  <div className="text-muted-foreground text-xs">En attente (buffer)</div>
-                  <div className="text-lg font-semibold">
-                    {overview?.health.telemetryCollector.buffered ?? 0}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+            {/* Colonne gauche : Collecteur de télémétrie + Répartition des statuts HTTP descendue en dessous */}
+            <div className="xl:col-span-5 space-y-4">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <Database className="h-4 w-4" />
+                    Collecteur de télémétrie (Buffer mémoire)
+                  </CardTitle>
+                  <CardDescription>
+                    Collecte asynchrone non bloquante vers `api_telemetry_events`
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
+                  <div className="p-3 rounded-md border">
+                    <div className="text-muted-foreground text-xs">En attente (buffer)</div>
+                    <div className="text-lg font-semibold">
+                      {overview?.health.telemetryCollector.buffered ?? 0}
+                    </div>
                   </div>
-                </div>
-                <div className="p-3 rounded-md border">
-                  <div className="text-muted-foreground text-xs">Capturés</div>
-                  <div className="text-lg font-semibold">
-                    {overview?.health.telemetryCollector.enqueued ?? 0}
+                  <div className="p-3 rounded-md border">
+                    <div className="text-muted-foreground text-xs">Capturés</div>
+                    <div className="text-lg font-semibold">
+                      {overview?.health.telemetryCollector.enqueued ?? 0}
+                    </div>
                   </div>
-                </div>
-                <div className="p-3 rounded-md border">
-                  <div className="text-muted-foreground text-xs">Persistés (flush)</div>
-                  <div className="text-lg font-semibold">
-                    {overview?.health.telemetryCollector.flushed ?? 0}
+                  <div className="p-3 rounded-md border">
+                    <div className="text-muted-foreground text-xs">Persistés (flush)</div>
+                    <div className="text-lg font-semibold">
+                      {overview?.health.telemetryCollector.flushed ?? 0}
+                    </div>
                   </div>
-                </div>
-                <div className="p-3 rounded-md border">
-                  <div className="text-muted-foreground text-xs">Évictions (buffer plein)</div>
-                  <div className="text-lg font-semibold">
-                    {overview?.health.telemetryCollector.dropped ?? 0}
+                  <div className="p-3 rounded-md border">
+                    <div className="text-muted-foreground text-xs">Évictions (buffer plein)</div>
+                    <div className="text-lg font-semibold">
+                      {overview?.health.telemetryCollector.dropped ?? 0}
+                    </div>
                   </div>
-                </div>
-                <div className="p-3 rounded-md border">
-                  <div className="text-muted-foreground text-xs">Échecs flush SQL</div>
-                  <div className="text-lg font-semibold">
-                    {overview?.health.telemetryCollector.failedFlushes ?? 0}
+                  <div className="p-3 rounded-md border">
+                    <div className="text-muted-foreground text-xs">Échecs flush SQL</div>
+                    <div className="text-lg font-semibold">
+                      {overview?.health.telemetryCollector.failedFlushes ?? 0}
+                    </div>
                   </div>
-                </div>
-                <div className="p-3 rounded-md border">
-                  <div className="text-muted-foreground text-xs">Purgés</div>
-                  <div className="text-lg font-semibold">
-                    {overview?.health.telemetryCollector.purged ?? 0}
+                  <div className="p-3 rounded-md border">
+                    <div className="text-muted-foreground text-xs">Purgés</div>
+                    <div className="text-lg font-semibold">
+                      {overview?.health.telemetryCollector.purged ?? 0}
+                    </div>
                   </div>
-                </div>
-              </CardContent>
-            </Card>
+                </CardContent>
+              </Card>
 
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Répartition des statuts HTTP</CardTitle>
-                <CardDescription>Fenêtre de {windowHours}h</CardDescription>
-              </CardHeader>
-              <CardContent>
-                {overview?.byStatus && overview.byStatus.length > 0 ? (
-                  <div className="flex flex-wrap gap-2">
-                    {overview.byStatus.map((st) => (
-                      <div
-                        key={st.statusCode}
-                        className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
-                      >
-                        <Badge variant={statusBadgeVariant(st.statusCode)}>{st.statusCode}</Badge>
-                        <span className="font-semibold">{st.count}</span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground">
-                    Aucun événement HTTP enregistré sur cette fenêtre.
-                  </p>
-                )}
-              </CardContent>
-            </Card>
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">Répartition des statuts HTTP</CardTitle>
+                  <CardDescription>Fenêtre de {windowHours}h</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {overview?.byStatus && overview.byStatus.length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {overview.byStatus.map((st) => (
+                        <div
+                          key={st.statusCode}
+                          className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
+                        >
+                          <Badge variant={statusBadgeVariant(st.statusCode)}>{st.statusCode}</Badge>
+                          <span className="font-semibold">{st.count}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      Aucun événement HTTP enregistré sur cette fenêtre.
+                    </p>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+
+            {/* Colonne droite : Supervision complète VPS, Domaine, Abonnements, Évolution Go & Console */}
+            <div className="xl:col-span-7">
+              <VpsInfraSection />
+            </div>
           </div>
         </TabsContent>
 

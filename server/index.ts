@@ -57,6 +57,7 @@ import {
   securityInspectionMiddleware,
   startSecurityMonitorTimers,
 } from './lib/securityMonitor.js';
+import { startVpsSnapshotScheduler } from './routes/superadmin-vps.routes.js';
 
 // Configuration des chemins de fichiers pour les modules ES
 const __filename = fileURLToPath(import.meta.url);
@@ -754,6 +755,7 @@ const startServer = async (): Promise<HttpServer> => {
       log(`🌐 Accessible via réseau sur http://${HOST}:${PORT}`, 'server');
       log(`🌍 Environnement: ${process.env.NODE_ENV || 'development'}`, 'server');
       startSecurityMonitorTimers();
+      startVpsSnapshotScheduler();
 
       // Démarrer le cron job pour l'auto-validation des déclarations (verrou distribué Redis anti-doublon)
       // Exécuter toutes les 30 minutes (désactivable sur instances secondaires via ENABLE_CRON=false)
