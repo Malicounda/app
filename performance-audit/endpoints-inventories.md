@@ -1,11 +1,11 @@
-# Cartographie Exhaustive des Endpoints Réels — SYSCoDi
+# Cartographie Exhaustive des Endpoints Réels - SYSCoDi
 
 **Date de l'extraction :** 2026-12-01  
 **Source vérifiée :** Code source réel (`server/index.ts`, `server/routes/index.ts`, et l'ensemble des 44 routeurs dans `server/routes/*.ts`).  
 **Convention de montage :** Toutes les routes API ci-dessous sont exposées en double montage sous `/api/v1/...` (recommandé) et `/api/...` (rétrocompatibilité Web/Android/iOS).  
 **Règle respectée :** Aucun endpoint inventé ; les routes administratives, destructives ou sensibles sont explicitement marquées **`EXCLU DES TESTS DE CHARGE`**.
 
-> **Légende Coût estimé :** `Faible` (< 10 ms, 1–2 requêtes indexées) · `Moyen` (10–80 ms, jointures/agrégations) · `Élevé` (80–500 ms, PostGIS, N+1, bcryptjs, scans) · `Critique` (> 500 ms ou saturation pool `max=10`).
+> **Légende Coût estimé :** `Faible` (< 10 ms, 1-2 requêtes indexées) · `Moyen` (10-80 ms, jointures/agrégations) · `Élevé` (80-500 ms, PostGIS, N+1, bcryptjs, scans) · `Critique` (> 500 ms ou saturation pool `max=10`).
 
 ---
 
@@ -13,7 +13,7 @@
 
 | Méthode | URL | Auth requise | Type de données | Coût estimé | Risque forte charge / Cible k6 |
 | --- | --- | --- | --- | --- | --- |
-| `POST` | `/api/v1/auth/login` | Public (rate-limit 20/15m/IP) | JSON (credentials → JWT + session) | **Élevé** | **Critique** : `bcryptjs` JS pur bloque l'Event Loop (~60–120 ms) + ~10 requêtes SQL + `authLimiter` bloque les IP NAT partagées. Cible Scénario B (setup / préprod). |
+| `POST` | `/api/v1/auth/login` | Public (rate-limit 20/15m/IP) | JSON (credentials → JWT + session) | **Élevé** | **Critique** : `bcryptjs` JS pur bloque l'Event Loop (~60-120 ms) + ~10 requêtes SQL + `authLimiter` bloque les IP NAT partagées. Cible Scénario B (setup / préprod). |
 | `POST` | `/api/v1/auth/register` | Public (rate-limit 20/15m/IP) | JSON (création compte) | **Élevé** | **EXCLU** (mutation comptes utilisateurs). |
 | `POST` | `/api/v1/auth/logout` | Session/JWT | JSON | Faible | Écriture `session`/`active_sessions`. Préprod uniquement. |
 | `GET` | `/api/v1/auth/heartbeat` | Authentifié | JSON (`active`, `expiresAt`) | **Moyen** | **Élevé** : exécuté toutes les 60s/utilisateur + `UPDATE active_sessions` + réécriture `session` (`rolling:true`). Cible Scénarios B & E. |
@@ -38,7 +38,7 @@
 | `GET` | `/api/v1/themes/active` | Public | JSON (thème actif) | Faible | Sans cache (`no-store`). Cible Scénario A. |
 | `POST` | `/api/v1/public/support-contact` | Public | JSON (création message support + email) | Moyen | **EXCLU** (spam / envoi email). |
 | `GET` | `/api/v1/weapons/types`, `/brands`, `/calibers` | Public | JSON (référentiels armes) | Faible | Sans cache. Cible Scénario A. |
-| `GET` | `/api/v1/settings/campaign`, `/campaign-periods`, `/species`, `/species/huntable`, `/weapon-*`, `/zone-types`, `/zone-statuses`, `/protected-zone-types`, `/national-override`, `/agent-permit-access`, `/regional-filter-protected-zones` | Authentifié (certains publics) | JSON (paramètres référentiels) | Faible–Moyen | Sans cache HTTP/Redis, requêtes répétitives. Cible Scénario B. |
+| `GET` | `/api/v1/settings/campaign`, `/campaign-periods`, `/species`, `/species/huntable`, `/weapon-*`, `/zone-types`, `/zone-statuses`, `/protected-zone-types`, `/national-override`, `/agent-permit-access`, `/regional-filter-protected-zones` | Authentifié (certains publics) | JSON (paramètres référentiels) | Faible-Moyen | Sans cache HTTP/Redis, requêtes répétitives. Cible Scénario B. |
 | `GET` | `/api/v1/species`, `/api/v1/species/:id` | Authentifié | JSON (espèces taxables) | **Élevé (concurrence)** | **Critique** : utilise un pool séparé **`max: 1`** (`species.routes.ts:9`) sérialisant toutes les requêtes ! Cible Scénario B. |
 | `GET` | `/api/v1/messages/inbox` | Authentifié | JSON (boîte de réception enrichie) | **Élevé** | **Critique** : appelé toutes les 5s quand la messagerie est ouverte (`useInternalMessaging.ts`), sans pagination. Cible Scénario B. |
 | `GET` | `/api/v1/messages/sent` | Authentifié | JSON (messages envoyés + fils) | **Critique** | **Critique (N+1)** : `Promise.all(getMessagesByParent)` sur tous les messages envoyés, appelé toutes les 5s ! |
@@ -50,7 +50,7 @@
 | `GET` | `/api/v1/stats`, `/stats/national/*`, `/stats/regional/*`, `/stats/region/:region`, `/stats/sector/revenue-by-month`, `/stats/admin/overview` (29 routes) | Authentifié | JSON (agrégats multi-tables) | **Critique** | **Critique** : multiples `Promise.all` parallèles sur `hunters`, `permits`, `taxes`, `infractions`, `history`, sans cache ni vue matérialisée. |
 | `GET` | `/api/v1/territorial-kpi/overview` | Authentifié (rôle pilotage) | JSON (KPI multi-domaines) | **Critique** | **Critique** : charge 8+ tables complètes en parallèle (`Promise.all`) + filtrage territorial en JS (sature seul les 10 connexions DB). |
 | `GET` | `/api/v1/history`, `/history/regional`, `/history/hunting-declarations`, `/history/:entityType/:entityId`, `/history/user/:userId` | Authentifié / Admin | JSON (journal d'audit) | **Élevé** | Scans de la table `history` volumineuse sans index composites complets. |
-| `GET` | `/api/v1/infractions/*` (codes, items, units, saisie-items, agents, contrevenants, infractions, pv, stats — 24 routes GET) | Authentifié + `checkDomain` | JSON / fichiers | **Moyen–Élevé** | Amplifié par 7 requêtes SQL auth+domaine avant contrôleur. |
+| `GET` | `/api/v1/infractions/*` (codes, items, units, saisie-items, agents, contrevenants, infractions, pv, stats - 24 routes GET) | Authentifié + `checkDomain` | JSON / fichiers | **Moyen-Élevé** | Amplifié par 7 requêtes SQL auth+domaine avant contrôleur. |
 | `POST`/`PUT`/`PATCH`/`DELETE` | `/api/v1/infractions/*` (24 routes mutation) | Admin/Agent + `checkDomain` | Multipart / JSON | Élevé | **EXCLU** (opérations métier pénales / PV / quittances). |
 
 ---
@@ -65,7 +65,7 @@
 | `GET` | `/api/v1/alerts/sent/:userId` | Authentifié | JSON (alertes envoyées) | Moyen | Sans pagination. Cible Scénario C. |
 | `GET` | `/api/v1/alerts/recipients`, `/:alertId/recipients` | Authentifié | JSON (destinataires) | Moyen | Requêtes utilisateurs/rôles par zone. |
 | `POST` | `/api/v1/alerts` | Authentifié | Multipart (audio/image + GPS) | **Critique** | **EXCLU en prod** : création alerte + fan-out notifications SQL + Socket.IO + FCM/WebPush + upload média. |
-| `PATCH`/`DELETE` | `/api/v1/alerts/:alertId/read`, `/read-all`, `/user/:userId/read-all`, `/:alertId` | Authentifié | JSON | Faible–Moyen | **EXCLU** (mutation/suppression). |
+| `PATCH`/`DELETE` | `/api/v1/alerts/:alertId/read`, `/read-all`, `/user/:userId/read-all`, `/:alertId` | Authentifié | JSON | Faible-Moyen | **EXCLU** (mutation/suppression). |
 | `GET` | `/api/v1/alerts/attachment/:key` | Authentifié | Binaire (audio/image) | Élevé | Lecture disque/PostgreSQL BYTEA via Node.js. |
 | `GET` | `/api/v1/push/key` | Authentifié | JSON (clé publique VAPID) | Faible | Référentiel statique sans cache. |
 | `POST` | `/api/v1/push/subscribe`, `/unsubscribe` | Authentifié | JSON (token FCM/WebPush) | Faible | **EXCLU** (mutation abonnements push). |
@@ -84,14 +84,14 @@
 
 | Méthode | URL | Auth requise | Type de données | Coût estimé | Risque forte charge / Cible k6 |
 | --- | --- | --- | --- | --- | --- |
-| `GET` | `/api/v1/permits` | Authentifié + `checkDomain('CHASSE')` | JSON (liste permis) | **Critique** | **Critique (N+1 explosif)** : pas de `LIMIT` + `Promise.all(computeValidityAndExpiry)` lançant 2–3 requêtes SQL par permis ! |
-| `GET` | `/api/v1/permits/search`, `/hunter/active`, `/hunter/my-permits`, `/hunter/:hunterId`, `/region/:region`, `/suspended`, `/:id`, `/:id/reactivation-eligibility` | Authentifié + `checkDomain('CHASSE')` | JSON | Moyen–Élevé | `search` limité à 10 ; `my-permits` et `hunter/active` adaptés aux tests de charge (Scénario C). |
+| `GET` | `/api/v1/permits` | Authentifié + `checkDomain('CHASSE')` | JSON (liste permis) | **Critique** | **Critique (N+1 explosif)** : pas de `LIMIT` + `Promise.all(computeValidityAndExpiry)` lançant 2-3 requêtes SQL par permis ! |
+| `GET` | `/api/v1/permits/search`, `/hunter/active`, `/hunter/my-permits`, `/hunter/:hunterId`, `/region/:region`, `/suspended`, `/:id`, `/:id/reactivation-eligibility` | Authentifié + `checkDomain('CHASSE')` | JSON | Moyen-Élevé | `search` limité à 10 ; `my-permits` et `hunter/active` adaptés aux tests de charge (Scénario C). |
 | `GET` | `/api/v1/permits/debug/count` | `checkDomain('CHASSE')` | JSON | Faible | Endpoint de debug encore exposé. |
 | `POST`/`PUT`/`PATCH`/`DELETE` | `/api/v1/permits` (`/` , `/:id`, `/:id/renew`, `/generate-number`, `/:id/suspend`, `/suspended/all`, `/batch/delete`, `/sync-status`) | Authentifié + `checkDomain('CHASSE')` | JSON | Élevé | **EXCLU** (émission/renouvellement/suspension de permis officiels + triggers `receipt_registry`). |
 | `GET` | `/api/v1/permit-categories`, `/permit-categories/prices` | Authentifié | JSON | **Élevé (concurrence)** | **Critique** : pool dédié **`max: 1`** (`permitCategories.routes.ts:7`) ! Cible Scénario C. |
 | `POST`/`PUT`/`DELETE` | `/api/v1/permit-categories/*` | Admin | JSON | Faible | **EXCLU** (tarification officielle). |
 | `GET` | `/api/v1/hunters`, `/hunters/all`, `/hunters/region/:region`, `/hunters/departement/:departement` | Authentifié | JSON (liste chasseurs) | **Critique** | **Critique** : pas de pagination + sous-requête `IN (SELECT entity_id FROM history ...)` + `attachRegisteredBy`. |
-| `GET` | `/api/v1/hunters/search`, `/me`, `/me/completion-status`, `/me/active-guide`, `/me/dossier-status`, `/my-documents`, `/me/permit-requests`, `/eligible-for-permit`, `/:id` | Authentifié | JSON | Faible–Moyen | `/hunters/search` limité à 25 ; `/hunters/me*` adaptés aux tests chasseurs. |
+| `GET` | `/api/v1/hunters/search`, `/me`, `/me/completion-status`, `/me/active-guide`, `/me/dossier-status`, `/my-documents`, `/me/permit-requests`, `/eligible-for-permit`, `/:id` | Authentifié | JSON | Faible-Moyen | `/hunters/search` limité à 25 ; `/hunters/me*` adaptés aux tests chasseurs. |
 | `GET` | `/api/v1/hunters/check-id/:id` | Public | JSON | Faible | Utilisé à l'inscription. |
 | `POST`/`PUT`/`DELETE` | `/api/v1/hunters/*` | Authentifié | JSON | Moyen | **EXCLU** (création/suspension/suppression dossiers chasseurs). |
 | `GET` | `/api/v1/guides`, `/:id`, `/by-departement/:departement`, `/:id/hunters` | Authentifié | JSON | Moyen | Sans pagination sur la liste globale. |
@@ -105,15 +105,15 @@
 
 ---
 
-## 6. Reboisement et pépinières (`/api/v1/reboisement/*` — 27 routes)
+## 6. Reboisement et pépinières (`/api/v1/reboisement/*` - 27 routes)
 
 > Toutes protégées par `isAuthenticated` + `checkDomain('REBOISEMENT')` (amplification : **7 à 9 requêtes SQL** par appel avant exécution du contrôleur).
 
 | Méthode | URL | Auth requise | Type de données | Coût estimé | Risque forte charge / Cible k6 |
 | --- | --- | --- | --- | --- | --- |
 | `GET` | `/api/v1/reboisement/pepinieres/map`, `/zones/map` | Auth + `REBOISEMENT` | JSON (points/zones carte) | Moyen | Sans cache. Cible Scénarios C & D. |
-| `GET` | `/api/v1/reboisement/stats/regional`, `/regional/my-sector-agents`, `/activities` | Auth + `REBOISEMENT` | JSON (agrégats régionaux) | Moyen–Élevé | Sans cache. Cible Scénario C. |
-| `GET` | `/api/v1/reboisement/reports`, `/reports/consolidation`, `/reports/last`, `/reports/:id` | Auth + `REBOISEMENT` | JSON (rapports CNR quinzaine) | Moyen–Élevé | `/reports/consolidation` consolide production/plants/espèces/terrain. Cible Scénario C. |
+| `GET` | `/api/v1/reboisement/stats/regional`, `/regional/my-sector-agents`, `/activities` | Auth + `REBOISEMENT` | JSON (agrégats régionaux) | Moyen-Élevé | Sans cache. Cible Scénario C. |
+| `GET` | `/api/v1/reboisement/reports`, `/reports/consolidation`, `/reports/last`, `/reports/:id` | Auth + `REBOISEMENT` | JSON (rapports CNR quinzaine) | Moyen-Élevé | `/reports/consolidation` consolide production/plants/espèces/terrain. Cible Scénario C. |
 | `GET` | `/api/v1/reboisement/localites`, `/species-catalog`, `/species-categories`, `/nursery-types` | Auth + `REBOISEMENT` | JSON (catalogues référentiels) | Faible | Sans cache. Cible Scénario C. |
 | `POST`/`PUT`/`PATCH`/`DELETE` | `/api/v1/reboisement/reports*`, `/localites*`, `/species-catalog*`, `/species-categories*`, `/nursery-types*` (15 routes) | Auth + `REBOISEMENT` | JSON | Moyen | **EXCLU** (mutations rapports CNR et catalogues). |
 
@@ -129,7 +129,7 @@
 | `GET` | `/api/v1/regions`, `/departements`, `/communes`, `/arrondissements` | Authentifié | GeoJSON FeatureCollection | **Critique** | **Critique** : `information_schema.columns` à chaque appel + `ST_AsGeoJSON(ST_Transform(ST_Force2D))` **sans simplification** sur toutes les entités (+ `ST_Intersects` sur 550+ communes si `withArrondissement=true`). |
 | `GET` | `/api/v1/regions/detect-from-point`, `/departements/detect-from-point` | Authentifié | JSON (point-in-polygon PostGIS) | Moyen | Utilise l'index GIST si `geom` aligné SRID. Cible Scénario D. |
 | `GET` | `/api/v1/eco-zones` | Authentifié (masqué par `regions.routes.ts:79` avant `ecoZones.routes.ts`!) | GeoJSON FeatureCollection | **Élevé** | `ST_AsGeoJSON(ST_Transform(geometry, 4326))` sans simplification ni cache. |
-| `GET` | `/api/v1/statuses/regions`, `/regions-geojson`, `/departements`, `/communes`, `/arrondissements` | Authentifié | JSON / GeoJSON | **Moyen–Élevé** | **Pollution logs** : `console.log('[DEBUG]...', JSON.stringify(...))` dans les boucles (`statuses.controller.ts:106-250`) ! Cible Scénario D. |
+| `GET` | `/api/v1/statuses/regions`, `/regions-geojson`, `/departements`, `/communes`, `/arrondissements` | Authentifié | JSON / GeoJSON | **Moyen-Élevé** | **Pollution logs** : `console.log('[DEBUG]...', JSON.stringify(...))` dans les boucles (`statuses.controller.ts:106-250`) ! Cible Scénario D. |
 | `GET` | `/api/v1/infractions/resolve-areas` | Auth + `checkDomain` | JSON (résolution spatiale PostGIS) | Moyen | Point-in-polygon administratif. |
 | `PUT` | `/api/v1/users/:id/location` | Authentifié | JSON (lat/lon agent) | Faible | **EXCLU** (mutation profil agent). |
 | `POST`/`PUT`/`DELETE` | `/api/v1/zones/*`, `/protected-zones/:id`, `/statuses/*`, `/regions/:id`, `/departements/:id`, `/communes/:id`, `/arrondissements/:id`, `/eco-zones/:id`, `/shapefile/*` | Admin | Multipart (SHP/DBF) / JSON | **Critique** | **EXCLU** (CPU/RAM `proj4`/`shapefile` + modifications géométries de référence). |
@@ -164,7 +164,7 @@
 | --- | --- | --- | --- | --- | --- |
 | `WS` / `Polling` | `/socket.io/?EIO=4&transport=websocket` | Handshake CORS + événement `authenticate` | Trames Engine.IO v4 | **Élevé (concurrence)** | `pingInterval: 10000` (200 pings/s à 2 000 connexions) + `Map` RAM mono-processus + limite `worker_connections` Nginx (défaut 768) + `ulimit -n`. Cible Scénario F. |
 | Event C→S | `authenticate` (`userId`) | Aucune vérification JWT côté serveur (risque sécurité documenté) | Entier `userId` | Faible | Cible Scénario F (préprod). |
-| Event S→C | `notification` | Émis par `NotificationService.sendToUser` | JSON (`title`, `body`, `data`, `timestamp`) | Faible–Moyen | Fan-out synchrone vers `userSockets` + appels réseau WebPush/FCM en parallèle. |
+| Event S→C | `notification` | Émis par `NotificationService.sendToUser` | JSON (`title`, `body`, `data`, `timestamp`) | Faible-Moyen | Fan-out synchrone vers `userSockets` + appels réseau WebPush/FCM en parallèle. |
 
 ---
 
@@ -178,5 +178,5 @@
 - **Domaines & Droits multi-domaines (`/api/v1/domaines/*`, `/user-domains/*`, 23 routes admin) :** création/suppression domaines, `POST /domaines/reset-stats` (**hautement destructif**), gestion `action-policies`, `user-domains`.
 - **Localités de référence (`/api/v1/admin/localites/*`, 6 routes) :** CRUD + import shapefile/CSV.
 - **SuperAdmin Communications (`/api/v1/superadmin/comms/*`, 4 routes) :** lecture et suppression globale d'alertes et messages.
-- **SuperAdmin API Center (`/api/v1/superadmin/api-center/*`, 9 routes) :** `/overview`, `/endpoints`, `/auth-domains`, `/idempotency`, `/conflicts`, `/sync`, `/events`, `/openapi`, `/performance` (requêtes `PERCENTILE_CONT` lourdes sur `api_telemetry_events` — à ne jamais exposer en charge).
+- **SuperAdmin API Center (`/api/v1/superadmin/api-center/*`, 9 routes) :** `/overview`, `/endpoints`, `/auth-domains`, `/idempotency`, `/conflicts`, `/sync`, `/events`, `/openapi`, `/performance` (requêtes `PERCENTILE_CONT` lourdes sur `api_telemetry_events` - à ne jamais exposer en charge).
 - **Thèmes & Paramètres système (`POST/PUT/DELETE /api/v1/themes*`, `/settings/*`, `/weapons/*`) :** modification des référentiels et campagnes de chasse.

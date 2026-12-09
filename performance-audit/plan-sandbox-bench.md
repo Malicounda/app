@@ -1,7 +1,7 @@
-# Plan Technique Corrigé — Sandbox Isolée `scodi_bench` sur VPS Existant (Option 2, v2)
+# Plan Technique Corrigé - Sandbox Isolée `scodi_bench` sur VPS Existant (Option 2, v2)
 
-- **Date :** 2026-12-01 (révisé après revue technique — 8 corrections obligatoires appliquées)
-- **Statut :** **PRÉPARATION LOCALE UNIQUEMENT — ZÉRO CONNEXION ET ZÉRO COMMANDE SUR LE VPS `51.161.161.181`**
+- **Date :** 2026-12-01 (révisé après revue technique - 8 corrections obligatoires appliquées)
+- **Statut :** **PRÉPARATION LOCALE UNIQUEMENT - ZÉRO CONNEXION ET ZÉRO COMMANDE SUR LE VPS `51.161.161.181`**
 - **Objectif :** Mesurer la **capacité réelle de SYSCoDi** (`10 → 50 → 100 → 200 → 300+` VUs) sur le VPS existant (**8 vCPU / 24 Go RAM / 200 Go SSD / Ubuntu 24.04**) à coût **`0 €`**, **sans modifier `scodi_prod`, sans changer `postgresql.conf`, et sans arrêter/redémarrer aucun service de production**.
 
 ---
@@ -16,7 +16,7 @@
 | **4** | **Compatibilité réelle `IORead/WriteBandwidthMax`** | Détection dynamique du disque racine (`lsblk -no PKNAME`) ; état honnête **non vérifié tant que non lu sur le VPS** ; ajout dans `verify-bench-isolation.sh` (`T2`) de la lecture réelle de `/sys/fs/cgroup/system.slice/scodi-bench.service/io.max` et `/sys/block/<dev>/queue/scheduler` (avertissement explicite si non appliqué par le noyau, rappel que cela ne plafonne pas PostgreSQL). | `create-scodi-bench.sh`, `verify-bench-isolation.sh` (`T2`) |
 | **5** | **Correction des affirmations nettoyage / SSD / délai** | Suppression de toute promesse d'effacement physique par `shred` sur SSD/ext4 et de toute promesse non mesurée `< 10 s`. Secrets éphémères maintenus en RAM `tmpfs` (`/dev/shm`), sécurité des secrets bench assurée par leur invalidation immédiate (`DROP ROLE scodi_bench_app`) et leur caractère jetable ; durée mesurée et affichée par `destroy-scodi-bench.sh`. | `create-scodi-bench.sh`, `destroy-scodi-bench.sh`, `run-bench-campaign.sh` |
 | **6** | **Watchdog : saturation PG + disque + arrêt garanti de tous les `k6`** | Détection ajoutée : `pg_stat_activity` (`active >= 30`, `total >= 70`, **tout `Lock` sur `scodi_prod` > 0**), `/proc/diskstats` (`%util > 80 %` ou `await > 50 ms` sur 3 checks), espace libre `/` (`< 20 Go`). Scope systemd nommé `--unit="scodi-bench-k6-stage-..."` tué atomiquement par **`systemctl kill --kill-who=all -s SIGTERM/SIGKILL`**. | `prod-watchdog.sh`, `run-bench-campaign.sh` |
-| **7** | **Cohérence mathématique alertes / notifications** | Vérification arithmétique exacte documentée ci-dessous : `5 000` alertes × `10` destinataires distincts = `50 000` notifications (`50` comptes Pool A × **`300`** = `15 000` + `450` comptes Pool B × **`77–78`** = `35 000`, `0` doublon vérifié en `T4`). | `verify-bench-isolation.sh` (`T4`), `plan-sandbox-bench.md` |
+| **7** | **Cohérence mathématique alertes / notifications** | Vérification arithmétique exacte documentée ci-dessous : `5 000` alertes × `10` destinataires distincts = `50 000` notifications (`50` comptes Pool A × **`300`** = `15 000` + `450` comptes Pool B × **`77-78`** = `35 000`, `0` doublon vérifié en `T4`). | `verify-bench-isolation.sh` (`T4`), `plan-sandbox-bench.md` |
 | **8** | **Scripts complets + tableau exhaustif des commandes modifiant le VPS** | Section 6 ci-dessous recense **100 % des commandes qui écrivent/modifient l'état du VPS** (fichiers, PostgreSQL, systemd, `/dev/shm`), leur impact prod (`AUCUN`) et leur commande d'annulation. | `plan-sandbox-bench.md` + 5 scripts `sandbox-bench/` |
 
 ---
@@ -46,9 +46,9 @@
 | Scénario | VUs progressifs | Pause (*think time*) | Requêtes / itération & débit théorique | Sessions actives & IP | Contenu métier exact |
 |---|---|---|---|---|---|
 | **`scenario-g-mixed-realistic.js`** *(principal)* | `10 → 50 → 100 → 200 → 300` *(puis `500+` si validé)* | `2 à 4 s` (moy. **`3,0 s`**) | `~3,2 req/itér` (`http.batch` d'écran) ≈ **`1,0 RPS / VU`** (`50 → 300 RPS`) | **`300` comptes distincts** (`synth_user_0011..0310`), 1 compte + 1 IP (`10.250.<hi>.<lo>`) par VU jusqu'à 300 VUs ; 2 logins `bcrypt` réels par VU/palier (`__ITER 0` et `40`) | 40 % permis/chasseurs/catégories (`?limit=50`), 30 % alertes reçues (`?limit=50`) + messagerie inbox/sent, 15 % PostGIS (`eco-zones`, `zones`, `statuses/regions`), 15 % `/auth/me`, `/auth/heartbeat`, badges non-lus. |
-| **`scenario-f-socketio.js`** *(WebSockets)* | `10 → 50 → 100 → 200 → 300` *(puis `500`)* | Maintien continu **`SOCKET_HOLD_MS=60000`** (60 s) | 1 handshake WS + 2–3 pings Engine.IO (`pingInterval=25s`) / minute / socket | 1 socket JWT authentifié par VU (`300` à `500` WebSockets ouverts simultanément) | Vérifie tenue mémoire par socket, handshake JWT `createSocketAuthMiddleware`, stabilité ping/pong et absence d'erreurs `44*`. |
-| **`scenario-d-geolocalisation.js`** *(PostGIS)* | `10 → 50 → 100 → 200` | `1 à 3 s` (moy. `2,0 s`) | `3–4` requêtes SIG / itération | IP distincte par VU | Charge spatiale PostGIS (`eco-zones`, `protected-zones`, `zones`, `statuses/regions`). |
-| **`scenario-c-metier.js`** *(métier ciblé)* | `10 → 50 → 100 → 200` | `3 à 5 s` (moy. `4,0 s`) | `5–6` requêtes / itération (`~1,3 RPS/VU`) | `300` comptes distincts | Alertes reçues **sans `?limit=`** (300 alertes pour Pool A, 78 pour Pool B) + activités chasse + rapports + taxes. |
+| **`scenario-f-socketio.js`** *(WebSockets)* | `10 → 50 → 100 → 200 → 300` *(puis `500`)* | Maintien continu **`SOCKET_HOLD_MS=60000`** (60 s) | 1 handshake WS + 2-3 pings Engine.IO (`pingInterval=25s`) / minute / socket | 1 socket JWT authentifié par VU (`300` à `500` WebSockets ouverts simultanément) | Vérifie tenue mémoire par socket, handshake JWT `createSocketAuthMiddleware`, stabilité ping/pong et absence d'erreurs `44*`. |
+| **`scenario-d-geolocalisation.js`** *(PostGIS)* | `10 → 50 → 100 → 200` | `1 à 3 s` (moy. `2,0 s`) | `3-4` requêtes SIG / itération | IP distincte par VU | Charge spatiale PostGIS (`eco-zones`, `protected-zones`, `zones`, `statuses/regions`). |
+| **`scenario-c-metier.js`** *(métier ciblé)* | `10 → 50 → 100 → 200` | `3 à 5 s` (moy. `4,0 s`) | `5-6` requêtes / itération (`~1,3 RPS/VU`) | `300` comptes distincts | Alertes reçues **sans `?limit=`** (300 alertes pour Pool A, 78 pour Pool B) + activités chasse + rapports + taxes. |
 
 - **Rate limiters 100 % préservés :** `authLimiter` (`20/15m/IP`) et `apiLimiter` (`300/min/IP`) ne sont ni désactivés ni modifiés. `verify-bench-isolation.sh` (`T6`) le prouve en déclenchant réellement `HTTP 429`.
 
@@ -66,7 +66,7 @@ Dans `performance-audit/scripts-monitoring/seed-preprod-synthetic.sql` :
   2. **Pool B (`seq_no 51..500` : `450` autres agents/sub-agents `synth_user_0051..0500`) :**
      - Reçoivent `fanout = 4..10` (`7` destinataires distincts par alerte dans un pool disjoint de `450`, pas premier `53`, `6 × 53 = 318 < 450` → zéro collision).
      - `5 000 × 7 = 35 000` notifications → **`77` ou `78` alertes reçues chacun** (moyenne `77,78`).
-  - **Somme vérifiée :** `15 000 + 35 000 = 50 000` notifications exactes ; dans le pool k6 de `300` comptes (`synth_user_0011..0310`), `40` comptes ont `300` alertes (superviseurs/IREF) et `260` comptes ont `77–78` alertes (secteurs).
+  - **Somme vérifiée :** `15 000 + 35 000 = 50 000` notifications exactes ; dans le pool k6 de `300` comptes (`synth_user_0011..0310`), `40` comptes ont `300` alertes (superviseurs/IREF) et `260` comptes ont `77-78` alertes (secteurs).
 
 ---
 
@@ -77,10 +77,10 @@ Dans `performance-audit/scripts-monitoring/seed-preprod-synthetic.sql` :
 | # | Script | Commande qui modifie l'état du VPS | Objet modifié | Impact `scodi_prod` / services prod | Annulation exacte (`destroy-scodi-bench.sh`) |
 |---|---|---|---|---|---|
 | 1 | `create-scodi-bench.sh` | `mktemp -d /dev/shm/scodi_bench_init_XXXXXX` | Dossier temporaire en RAM `tmpfs` | **AUCUN** | `rm -rf` automatique dans `trap EXIT` |
-| 2 | `create-scodi-bench.sh` | `mkdir` / `rsync` / `chown` / `npm ci && build` dans `/opt/scodi-bench/app` + `/var/lib/scodi-bench/uploads` | Fichiers applicatifs bench séparés | **AUCUN** (espace disque ~400–600 Mo sur 160 Go libres) | `rm -rf /opt/scodi-bench /var/lib/scodi-bench` |
+| 2 | `create-scodi-bench.sh` | `mkdir` / `rsync` / `chown` / `npm ci && build` dans `/opt/scodi-bench/app` + `/var/lib/scodi-bench/uploads` | Fichiers applicatifs bench séparés | **AUCUN** (espace disque ~400-600 Mo sur 160 Go libres) | `rm -rf /opt/scodi-bench /var/lib/scodi-bench` |
 | 3 | `create-scodi-bench.sh` | Écriture `/etc/scodi-bench/scodi-bench.env` (`chmod 640 root:scodi`) | Fichier `.env` bench (secrets jetables) | **AUCUN** | `rm -rf /etc/scodi-bench` (+ `DROP ROLE` invalide le mdp) |
 | 4 | `create-scodi-bench.sh` | `CREATE/ALTER ROLE scodi_bench_app ... CONNECTION LIMIT 25` + `ALTER ROLE scodi_bench_app SET ...` | Rôle PG dédié dans `pg_authid` | **AUCUN** (`0` modif sur `scodi_prod` ni `scodi_app`) | `DROP ROLE IF EXISTS scodi_bench_app` |
-| 5 | `create-scodi-bench.sh` | `DROP/CREATE DATABASE scodi_bench OWNER scodi_bench_app CONNECTION LIMIT 30` + `CREATE EXTENSION postgis, unaccent` + `pg_restore` + `anonymize-preprod.sql` + `seed-preprod-synthetic.sql` | Base dédiée `scodi_bench` (~150–300 Mo sur SSD) | **AUCUN** sur les données/ACL de `scodi_prod` (partage CPU/I/O PG durant les quelques secondes de création) | `pg_terminate_backend` (`datname='scodi_bench'`) + `DROP DATABASE IF EXISTS scodi_bench` |
+| 5 | `create-scodi-bench.sh` | `DROP/CREATE DATABASE scodi_bench OWNER scodi_bench_app CONNECTION LIMIT 30` + `CREATE EXTENSION postgis, unaccent` + `pg_restore` + `anonymize-preprod.sql` + `seed-preprod-synthetic.sql` | Base dédiée `scodi_bench` (~150-300 Mo sur SSD) | **AUCUN** sur les données/ACL de `scodi_prod` (partage CPU/I/O PG durant les quelques secondes de création) | `pg_terminate_backend` (`datname='scodi_bench'`) + `DROP DATABASE IF EXISTS scodi_bench` |
 | 6 | `create-scodi-bench.sh` | Écriture `/etc/systemd/system/scodi-bench.service` + `systemctl daemon-reload` + `systemctl start scodi-bench` | Nouvelle unité systemd dédiée (`127.0.0.1:3001`) | **AUCUN** (`daemon-reload` recharge uniquement les descripteurs ; ne redémarre aucun service existant) | `systemctl stop/disable scodi-bench` + `rm -f /etc/systemd/system/scodi-bench.service` + `systemctl daemon-reload` |
 | 7 | `run-bench-campaign.sh` | `mktemp /dev/shm/scodi_bench_users_XXXXXX.json` + `mkdir resultats-tests/<DATE>` | Fichier comptes RAM + résultats JSON/CSV | **AUCUN** | `rm -f` dans `trap EXIT` (résultats conservés pour rapport) |
 | 8 | `run-bench-campaign.sh` | `systemd-run --scope --unit=scodi-bench-k6-stage-* k6 run ...` | Scope systemd éphémère le temps du palier | Partage CPU/I/O/PG contrôlé par watchdog 2 s | `systemctl kill --kill-who=all -s SIGKILL <scope>` (automatique fin palier ou watchdog) |

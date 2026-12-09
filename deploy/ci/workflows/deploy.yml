@@ -1,10 +1,10 @@
-# INACTIF VOLONTAIREMENT — Ne déplacer vers .github/workflows/deploy.yml qu'après validation explicite.
-name: CD — Staging (auto) & Production (manual approval)
+# INACTIF VOLONTAIREMENT - Ne déplacer vers .github/workflows/deploy.yml qu'après validation explicite.
+name: CD - Staging (auto) & Production (manual approval)
 
 on:
   workflow_run:
     workflows:
-      - 'CI — Build, Tests & Security'
+      - 'CI - Build, Tests & Security'
     types:
       - completed
     branches:

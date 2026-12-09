@@ -1,4 +1,4 @@
-# Suite de tests de charge k6 — SYSCoDi
+# Suite de tests de charge k6 - SYSCoDi
 
 > **RÈGLE ABSOLUE :** Ces scripts disposent d'un garde-fou natif (`lib/config.js`) qui **bloque automatiquement** toute exécution ciblant `syscodi.org`, `51.161.161.181`, `malicounda-api.onrender.com` ou `eforets.pages.dev`. Exécutez-les **exclusivement** contre un environnement de **préproduction isolé** représentatif de la production.
 
@@ -13,12 +13,12 @@
 
 | Fichier | Scénario | Authentification | Écriture DB |
 | --- | --- | --- | --- |
-| `scenario-a-public.js` | A — Consultation publique (vitrine, statiques, API publiques) | Non | Non |
-| `scenario-b-auth.js` | B — Utilisateurs authentifiés (`/auth/me`, `/heartbeat`, badges, navigation) | Comptes de test | Session/heartbeat uniquement |
-| `scenario-c-metier.js` | C — Consultation métier (alertes, produits forestiers, chasse/permis, reboisement) | Comptes de test | Non |
-| `scenario-d-geolocalisation.js` | D — Géolocalisation & PostGIS (`zones`, `protected-zones`, `detect-from-point`, `alerts/map`) | Comptes de test | Non |
-| `scenario-e-sync-mobile.js` | E — Synchronisation mobile (OTA + polling fond + `/sync/batch` optionnel) | Comptes de test | Uniquement si `ALLOW_WRITE_TESTS=true` |
-| `scenario-f-socketio.js` | F — Socket.IO WebSocket (connexions simultanées, auth, ping/pong, déconnexion propre) | Comptes de test | Non |
+| `scenario-a-public.js` | A - Consultation publique (vitrine, statiques, API publiques) | Non | Non |
+| `scenario-b-auth.js` | B - Utilisateurs authentifiés (`/auth/me`, `/heartbeat`, badges, navigation) | Comptes de test | Session/heartbeat uniquement |
+| `scenario-c-metier.js` | C - Consultation métier (alertes, produits forestiers, chasse/permis, reboisement) | Comptes de test | Non |
+| `scenario-d-geolocalisation.js` | D - Géolocalisation & PostGIS (`zones`, `protected-zones`, `detect-from-point`, `alerts/map`) | Comptes de test | Non |
+| `scenario-e-sync-mobile.js` | E - Synchronisation mobile (OTA + polling fond + `/sync/batch` optionnel) | Comptes de test | Uniquement si `ALLOW_WRITE_TESTS=true` |
+| `scenario-f-socketio.js` | F - Socket.IO WebSocket (connexions simultanées, auth, ping/pong, déconnexion propre) | Comptes de test | Non |
 
 ## Paliers progressifs (Phase 4)
 
@@ -35,11 +35,11 @@
 ## Exemple d'exécution sur préproduction
 
 ```bash
-# 1. Consultation publique — paliers 1 à 4 (10 -> 200 VUs)
+# 1. Consultation publique - paliers 1 à 4 (10 -> 200 VUs)
 BASE_URL="https://preprod.syscodi.local" \
   ./run-progressive-stages.sh scenario-a-public.js 4
 
-# 2. Consultation métier authentifiée — avec un pool de comptes de test
+# 2. Consultation métier authentifiée - avec un pool de comptes de test
 export BASE_URL="https://preprod.syscodi.local"
 export TEST_USERS_JSON='[
   {"identifier":"test_chasse_01","password":"<TEST_PWD>","domain":"CHASSE"},
@@ -48,7 +48,7 @@ export TEST_USERS_JSON='[
 ]'
 ./run-progressive-stages.sh scenario-c-metier.js 4
 
-# 3. Socket.IO — palier 3 (100 connexions simultanées)
+# 3. Socket.IO - palier 3 (100 connexions simultanées)
 STAGE=3 k6 run --summary-export=../resultats-tests/socketio-stage3.json scenario-f-socketio.js
 ```
 

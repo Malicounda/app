@@ -1,8 +1,8 @@
-# Plan d'Architecture & de Sécurité — Préproduction Isolée SYSCoDi (Mission P1 — Étape 3, Révisé Audit Sécurité)
+# Plan d'Architecture & de Sécurité - Préproduction Isolée SYSCoDi (Mission P1 - Étape 3, Révisé Audit Sécurité)
 
 - **Date :** 2026-12-01 (révisé après audit statique de sécurité pré-provisionnement)
-- **Profil retenu :** **Option A** — VPS dédié Ubuntu 24.04 LTS (**4 vCPU / 8 Go RAM / 80 à 160 Go NVMe**) + **générateur k6 séparé** (2 vCPU / 4 Go RAM, instancié uniquement lors de l'Étape 5)
-- **Statut :** **ARCHITECTURE & SCRIPTS DURCIS — AUCUN SERVEUR PROVISIONNÉ, AUCUNE EXÉCUTION LANCÉE**
+- **Profil retenu :** **Option A** - VPS dédié Ubuntu 24.04 LTS (**4 vCPU / 8 Go RAM / 80 à 160 Go NVMe**) + **générateur k6 séparé** (2 vCPU / 4 Go RAM, instancié uniquement lors de l'Étape 5)
+- **Statut :** **ARCHITECTURE & SCRIPTS DURCIS - AUCUN SERVEUR PROVISIONNÉ, AUCUNE EXÉCUTION LANCÉE**
 - **Règle absolue :** isolation réseau, système, cryptographique et applicative totale vis-à-vis de la production (`https://syscodi.org` / VPS `51.161.161.181` / hostname `vps-8fcd4844` / base `scodi_prod`).
 
 ---
@@ -10,13 +10,13 @@
 ## 1. Architecture Cible & Isolation Réseau Stricte (Option A)
 
 ```text
-  [Poste Admin]                      [Générateur k6 séparé — Étape 5 uniquement]
+  [Poste Admin]                      [Générateur k6 séparé - Étape 5 uniquement]
    (<IP_ADMIN>)                       (2 vCPU / 4 Go RAM, <IP_GENERATEUR_K6>)
           │                                            │
           │ SSH 22/tcp (clé ed25519 dédiée préprod)    │ HTTPS 443/tcp (allowlist)
           ▼                                            ▼
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│  VPS PRÉPRODUCTION ISOLÉE — Option A (Ubuntu 24.04 LTS, 4 vCPU, 8 Go RAM)   │
+│  VPS PRÉPRODUCTION ISOLÉE - Option A (Ubuntu 24.04 LTS, 4 vCPU, 8 Go RAM)   │
 │  IP dédiée ≠ 51.161.161.181 | Hostname : scodi-preprod-01                   │
 │                                                                              │
 │  UFW : default DENY incoming  |  default DENY outgoing (EGRESS VERROUILLÉ)  │
@@ -45,7 +45,7 @@
 
 ## 2. Politique Firewall UFW (Entrant + Sortant Restrictif) & Cohérence Nginx
 
-### 2.1 Politique UFW — `default deny incoming` ET `default deny outgoing`
+### 2.1 Politique UFW - `default deny incoming` ET `default deny outgoing`
 
 | Direction | Règle UFW | Statut en phase install | Statut en phase active / k6 | Justification |
 |---|---|---|---|---|
@@ -88,7 +88,7 @@ Le dump `scodi_prod.dump` contient potentiellement des données personnelles (em
 | **Accès applicatif avant anonymisation** | `run-preprod-prepare.sh` **refuse de démarrer** si `systemctl is-active scodi-api` est actif. L'application ne démarre qu'**après** succès complet de `verify-preprod-isolation.sh --pre-start`. | Verrou bloquant dans `run-preprod-prepare.sh:91`. |
 | **Interruption en cours d'anonymisation** | `trap cleanup_on_exit EXIT INT TERM` : si le script s'interrompt entre `pg_restore` et la fin validée d'`anonymize-preprod.sql` (`ANON_COMPLETED=0`), il **exécute immédiatement `DROP DATABASE scodi_preprod`**. | Zéro base partiellement restaurée non anonymisée. |
 | **Accès public à PostgreSQL** | `listen_addresses = 'localhost'`, `pg_hba.conf` limité à `127.0.0.1/32` (`scram-sha-256`), port `5432` fermé par UFW. | Vérifié par `ss -tlnp` & UFW. |
-| **Sauvegarde automatique contenant des données brutes** | **Aucun cron `scodi-pg-backup.sh` n'est activé avant la validation `V2`–`V3`.** Le snapshot de référence `/var/backups/scodi-preprod/baseline-seeded.dump` n'est généré qu'**après** succès de `verify-preprod-isolation.sh --pre-start` (données 100 % anonymisées + synthétiques). | Vérifié dans `V8`. |
+| **Sauvegarde automatique contenant des données brutes** | **Aucun cron `scodi-pg-backup.sh` n'est activé avant la validation `V2`-`V3`.** Le snapshot de référence `/var/backups/scodi-preprod/baseline-seeded.dump` n'est généré qu'**après** succès de `verify-preprod-isolation.sh --pre-start` (données 100 % anonymisées + synthétiques). | Vérifié dans `V8`. |
 | **Fuite de pièces jointes disque (`uploads.tar.gz`)** | `uploads.tar.gz` n'est **jamais transféré** vers la préproduction ; `/var/lib/scodi/uploads` reste vide. | Vérifié dans `V2` (`UPLOADS_COUNT = 0`). |
 
 ---
@@ -109,7 +109,7 @@ Corrige les 2 goulots critiques identifiés à l'Étape 2 :
 - `upstream scodi_api_preprod { server 127.0.0.1:3000; keepalive 64; }`
 - Restriction IP (`allow 127.0.0.1; allow ::1; allow <IP_ADMIN>; allow <IP_GENERATEUR_K6>; deny all;`) + `X-Robots-Tag "noindex, nofollow, noarchive" always;`.
 
-### 4.3 Node.js 22 LTS & `/etc/scodi/scodi-preprod.env` (placeholders — ZÉRO secret réel)
+### 4.3 Node.js 22 LTS & `/etc/scodi/scodi-preprod.env` (placeholders - ZÉRO secret réel)
 - Unité `/etc/systemd/system/scodi-api.service` pointant exclusivement sur `EnvironmentFile=/etc/scodi/scodi-preprod.env` (`chmod 640`, `root:scodi`), `LimitNOFILE=65535`.
 - Swap anti-OOM de `2 Go` (`/swapfile`, `vm.swappiness=10`).
 - Variables `/etc/scodi/scodi-preprod.env` :
@@ -127,7 +127,7 @@ Corrige les 2 goulots critiques identifiés à l'Étape 2 :
 
 > **NE RIEN EXÉCUTER AVANT AUTORISATION.** Exécution exclusive sur le nouveau VPS `<IP_PREPROD>` (jamais sur `51.161.161.181`).
 
-### Phase A — Système, UFW egress restrictif (fenêtre d'installation) & paquets
+### Phase A - Système, UFW egress restrictif (fenêtre d'installation) & paquets
 ```bash
 sudo hostnamectl set-hostname scodi-preprod-01
 
@@ -163,7 +163,7 @@ echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-syscodi-preprod.conf
 sudo sysctl --system
 ```
 
-### Phase B — PostgreSQL dédié, déploiement `syscodi-seo-mobile-step7` & fermeture egress 80/443
+### Phase B - PostgreSQL dédié, déploiement `syscodi-seo-mobile-step7` & fermeture egress 80/443
 ```bash
 # 1. Base et rôle applicatif dédiés (aucune base scodi_prod sur ce serveur)
 sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE scodi_preprod_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '<PG_PASS_PREPROD>';"
@@ -186,7 +186,7 @@ sudo ufw delete allow out 443/tcp
 sudo ufw status verbose
 ```
 
-### Phase C — Restauration chiffrée + anonymisation + seeding + contrôles V1–V8
+### Phase C - Restauration chiffrée + anonymisation + seeding + contrôles V1-V8
 ```bash
 # 1. S'assurer que scodi-api est arrêté
 sudo systemctl stop scodi-api 2>/dev/null || true
@@ -196,18 +196,18 @@ umask 077
 read -r -s -p "Mot de passe synthétique préprod (>=12 chars): " PW && printf '%s' "$PW" > /dev/shm/preprod_pw.txt && unset PW; echo ""
 
 # 3. Exécuter l'orchestrateur (vérifie SHA-256, déchiffre en /dev/shm, restaure, anonymise,
-#    détruit le dump brut par shred, seede 2k/2k/3k/20k/5k/50k, exécute V1–V5 --pre-start)
+#    détruit le dump brut par shred, seede 2k/2k/3k/20k/5k/50k, exécute V1-V5 --pre-start)
 sudo bash /opt/scodi/current/performance-audit/scripts-monitoring/run-preprod-prepare.sh \
   --confirm-preprod \
   --backup-dir /var/backups/scodi-preprod-import/<TS> \
   --password-file /dev/shm/preprod_pw.txt
 
-# 4. Snapshot de référence propre (uniquement APRÈS V1–V5 PASS)
+# 4. Snapshot de référence propre (uniquement APRÈS V1-V5 PASS)
 sudo -u postgres pg_dump --format=custom --compress=9 \
   --file=/var/backups/scodi-preprod/baseline-seeded.dump scodi_preprod
 sudo chmod 600 /var/backups/scodi-preprod/baseline-seeded.dump
 
-# 5. Démarrer scodi-api et Nginx, puis exécuter la suite complète V1–V8 (--post-start)
+# 5. Démarrer scodi-api et Nginx, puis exécuter la suite complète V1-V8 (--post-start)
 sudo systemctl enable --now scodi-api
 sudo nginx -t && sudo systemctl reload nginx
 sudo bash /opt/scodi/current/performance-audit/scripts-monitoring/verify-preprod-isolation.sh \
@@ -221,9 +221,9 @@ shred -u -n 3 /dev/shm/preprod_pw.txt 2>/dev/null || rm -f /dev/shm/preprod_pw.t
 
 ---
 
-## 6. Matrice Exécutable des Contrôles V1–V8 (Arrêt Automatique sur FAIL)
+## 6. Matrice Exécutable des Contrôles V1-V8 (Arrêt Automatique sur FAIL)
 
-Tous les contrôles `V1`–`V8` sont automatisés dans `performance-audit/scripts-monitoring/verify-preprod-isolation.sh` (qui termine avec **`exit 1`** dès qu'au moins 1 contrôle échoue, bloquant automatiquement le passage aux Étapes 4 et 5) :
+Tous les contrôles `V1`-`V8` sont automatisés dans `performance-audit/scripts-monitoring/verify-preprod-isolation.sh` (qui termine avec **`exit 1`** dès qu'au moins 1 contrôle échoue, bloquant automatiquement le passage aux Étapes 4 et 5) :
 
 | ID | Contrôle | Commande exacte exécutable | Résultat attendu précis | Critère PASS / FAIL |
 |---|---|---|---|---|

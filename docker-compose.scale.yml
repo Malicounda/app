@@ -1,5 +1,5 @@
 # ==============================================================================
-# SCODI Scale 5000+ — Banc de test local / staging (Redis + MinIO S3 + PgBouncer)
+# SCODI Scale 5000+ - Banc de test local / staging (Redis + MinIO S3 + PgBouncer)
 # Usage : docker compose -f docker-compose.scale.yml up -d
 # ==============================================================================
 

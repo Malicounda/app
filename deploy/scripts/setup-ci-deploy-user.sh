@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SCoDi — Provisionnement d'un compte SSH CI/CD dédié à privilèges minimaux
+# SCoDi - Provisionnement d'un compte SSH CI/CD dédié à privilèges minimaux
 # À exécuter MANUELLEMENT en root sur le VPS uniquement après approbation du plan CI/CD.
 # Ne crée pas de clé privée sur le serveur : fournir la clé publique CI dédiée.
 # ==============================================================================

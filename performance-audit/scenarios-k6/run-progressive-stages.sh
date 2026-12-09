@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SYSCoDi — Orchestrateur de tests progressifs k6 (Étapes 1 à 8 : 10 -> 50 -> 100 -> 200 -> 300 -> 500 -> 1 000 -> 2 000 VUs)
+# SYSCoDi - Orchestrateur de tests progressifs k6 (Étapes 1 à 8 : 10 -> 50 -> 100 -> 200 -> 300 -> 500 -> 1 000 -> 2 000 VUs)
 # RÈGLE ABSOLUE : exécuter UNIQUEMENT sur un environnement de préproduction isolé.
 # Chaque palier doit être validé (code retour 0 + métriques saines) avant le suivant.
 # ==============================================================================
@@ -38,7 +38,7 @@ RUN_DIR="${OUT_DIR}/${DATE_TAG}_${SCENARIO_BASE}"
 mkdir -p "${RUN_DIR}"
 
 echo "==================================================================="
-echo " Campagne k6 SYSCoDi — ${SCENARIO_BASE}"
+echo " Campagne k6 SYSCoDi - ${SCENARIO_BASE}"
 echo " Cible      : ${BASE_URL}"
 echo " Paliers    : 1 à ${MAX_STAGE}"
 echo " Résultats  : ${RUN_DIR}"
@@ -57,7 +57,7 @@ for STAGE in $(seq 1 "${MAX_STAGE}"); do
         "${SCENARIO_PATH}" | tee "${LOG_FILE}"; then
     echo "✅ Palier ${STAGE} : PASS (résumé exporté : ${SUMMARY_FILE})"
   else
-    echo "❌ Palier ${STAGE} : FAIL — ARRÊT IMMÉDIAT DE LA MONTÉE EN CHARGE." >&2
+    echo "❌ Palier ${STAGE} : FAIL - ARRÊT IMMÉDIAT DE LA MONTÉE EN CHARGE." >&2
     echo "   Inspectez ${LOG_FILE} et les métriques serveur avant toute poursuite." >&2
     exit 1
   fi

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SYSCoDi — Orchestrateur sécurisé de campagne k6 sur `scodi_bench` (Option 2, v2)
+# SYSCoDi - Orchestrateur sécurisé de campagne k6 sur `scodi_bench` (Option 2, v2)
 # ==============================================================================
 # Verrous absolus :
 #   - Cible STRICTEMENT verrouillée sur http://127.0.0.1:3001 (jamais syscodi.org).
@@ -8,7 +8,7 @@
 #     borné (CPUQuota=100%, MemoryMax=1536M, IOWeight=20) afin que prod-watchdog.sh
 #     puisse tuer atomiquement TOUS les processus k6 via `systemctl kill --kill-who=all`.
 #   - Pool par défaut de 300 comptes synthétiques distincts (synth_user_0011..0310 :
-#     40 Pool A à 300 alertes + 260 Pool B à 77–78 alertes, tous CHASSE + ALERTE).
+#     40 Pool A à 300 alertes + 260 Pool B à 77-78 alertes, tous CHASSE + ALERTE).
 #   - Arrêt immédiat dès le 1er palier FAIL ou déclenchement watchdog.
 #
 # Usage (UNIQUEMENT après verify-bench-isolation.sh = PASS et autorisation humaine) :
@@ -89,7 +89,7 @@ fi
 [ "$(curl -s -o /dev/null -w '%{http_code}' "${TARGET_URL}/api/v1/health" || echo 000)" = "200" ] \
   || { echo "❌ scodi-bench (${TARGET_URL}) indisponible." >&2; exit 1; }
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3000/api/health" || echo 000)" = "200" ] \
-  || { echo "❌ Production indisponible — campagne annulée." >&2; exit 1; }
+  || { echo "❌ Production indisponible - campagne annulée." >&2; exit 1; }
 
 DATE_TAG="$(date -u +%Y%m%dT%H%M%SZ)"
 SCENARIO_BASE="$(basename "${SCENARIO}" .js)"
@@ -118,7 +118,7 @@ node -e "
 " "${ACCOUNT_COUNT}" "${PASSWORD_FILE}" > "${USERS_JSON_TMP}"
 
 echo "==================================================================="
-echo " Campagne k6 ISOLÉE scodi_bench — ${SCENARIO_BASE}"
+echo " Campagne k6 ISOLÉE scodi_bench - ${SCENARIO_BASE}"
 echo " Cible verrouillée : ${TARGET_URL}"
 echo " Paliers           : ${MIN_STAGE} à ${MAX_STAGE} (10 -> 50 -> 100 -> 200 -> 300+)"
 echo " Comptes pool      : ${ACCOUNT_COUNT} comptes distincts (synth_user_0011..)"
@@ -134,7 +134,7 @@ for STAGE in $(seq "${MIN_STAGE}" "${MAX_STAGE}"); do
   SCOPE_UNIT="scodi-bench-k6-stage-${STAGE}-${DATE_TAG}.scope"
 
   echo ""
-  echo ">>> Palier ${STAGE} ($(date -u +%FT%TZ)) — scope ${SCOPE_UNIT}..."
+  echo ">>> Palier ${STAGE} ($(date -u +%FT%TZ)) - scope ${SCOPE_UNIT}..."
 
   # Lancer k6 dans un scope cgroup nommé (arrêt atomique garanti par systemctl kill --kill-who=all)
   TEST_USERS_FILE="${USERS_JSON_TMP}" \
@@ -172,7 +172,7 @@ for STAGE in $(seq "${MIN_STAGE}" "${MAX_STAGE}"); do
   fi
 
   if [ "${K6_RC}" -ne 0 ]; then
-    echo "❌ Palier ${STAGE} : FAIL (code k6=${K6_RC}) — ARRÊT DE LA MONTÉE EN CHARGE." >&2
+    echo "❌ Palier ${STAGE} : FAIL (code k6=${K6_RC}) - ARRÊT DE LA MONTÉE EN CHARGE." >&2
     echo "   Voir ${LOG_FILE} et ${SUMMARY_FILE}." >&2
     exit 1
   fi

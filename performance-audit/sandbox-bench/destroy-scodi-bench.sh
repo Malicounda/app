@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SYSCoDi — Suppression propre et complète de la sandbox `scodi_bench` (v2)
+# SYSCoDi - Suppression propre et complète de la sandbox `scodi_bench` (v2)
 # ==============================================================================
 # GARANTIES :
 #   - NE TOUCHE JAMAIS scodi_prod, scodi_app, /opt/scodi, /etc/scodi,

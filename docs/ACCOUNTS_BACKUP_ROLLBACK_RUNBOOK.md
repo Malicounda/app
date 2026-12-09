@@ -1,6 +1,6 @@
-# SCODI — Runbook Sauvegardes, Comptes Utilisateurs, Déploiement et Retour Arrière
+# SCODI - Runbook Sauvegardes, Comptes Utilisateurs, Déploiement et Retour Arrière
 
-> **Statut :** Lot 6D4 — Procédures préparées, non exécutées sur un VPS réel.  
+> **Statut :** Lot 6D4 - Procédures préparées, non exécutées sur un VPS réel.  
 > **Décision confirmée :** Base métier neuve et recréation sécurisée des comptes utilisateurs (**Scénario 2**). Aucune migration depuis Render ni reprise des anciens comptes ou mots de passe par défaut.
 
 ---
@@ -100,7 +100,7 @@ Le script `deploy/scripts/deploy-release.sh` orchestre le déploiement reproduct
 - **Santé applicative :** sonde régulière sur `https://<DOMAINE_SCODI>/api/v1/health` (et localement `http://127.0.0.1:3000/api/v1/health`).
 - **Ressources VPS :** surveillance espace disque (`/` et `/var/lib/scodi` et `/var/backups/scodi`), RAM/swap, charge CPU, et statut PostgreSQL (`pg_isready`).
 - **Politique de confidentialité des logs :** ne jamais journaliser `Authorization`, tokens JWT, cookies de session, mots de passe, `DATABASE_URL` ou secrets applicatifs dans les logs Nginx, Node.js ou scripts d'exploitation.
-- **Note cron interne (`server/index.ts`) :** au démarrage en production, `server/index.ts` exécute des tâches planifiées (`PgIdempotencyStore.purgeAllExpired` ainsi qu'un appel vers `scripts/auto-approve-declarations.ts`, actuellement absent du dépôt — voir section risques résiduels dans `docs/VALIDATION_SECURITE_ET_MOBILE.md`). Surveiller les logs `journalctl` après le premier démarrage.
+- **Note cron interne (`server/index.ts`) :** au démarrage en production, `server/index.ts` exécute des tâches planifiées (`PgIdempotencyStore.purgeAllExpired` ainsi qu'un appel vers `scripts/auto-approve-declarations.ts`, actuellement absent du dépôt - voir section risques résiduels dans `docs/VALIDATION_SECURITE_ET_MOBILE.md`). Surveiller les logs `journalctl` après le premier démarrage.
 
 ---
 

@@ -1,4 +1,4 @@
-name: CI — Build, Tests & Security
+name: CI - Build, Tests & Security
 
 on:
   push:

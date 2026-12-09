@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: SCODI — API Centrale (Système de Contrôle et de Digitalisation)
+  title: SCODI - API Centrale (Système de Contrôle et de Digitalisation)
   version: 1.0.0
   description: |
     Spécification OpenAPI 3.1 de l'API SCODI réellement implémentée dans le backend Express.

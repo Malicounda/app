@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SYSCoDi — Vérification automatisée V1 à V8 de l'isolation PRÉPRODUCTION
+# SYSCoDi - Vérification automatisée V1 à V8 de l'isolation PRÉPRODUCTION
 # ==============================================================================
 # 100 % LECTURE SEULE (en --post-start, effectue uniquement un login synthétique
 # de test et des requêtes GET en lecture sur 127.0.0.1 / Nginx préprod).
@@ -62,7 +62,7 @@ read_env_key() {
 }
 
 echo "========================================================================"
-echo " SYSCoDi — VALIDATION ISOLATION PRÉPRODUCTION (mode: ${MODE})"
+echo " SYSCoDi - VALIDATION ISOLATION PRÉPRODUCTION (mode: ${MODE})"
 echo " Date UTC : $(date -u +%FT%TZ)"
 echo " Hostname : $(hostname)"
 echo "========================================================================"
@@ -337,7 +337,7 @@ if [ "${FAILURES}" -eq 0 ]; then
   echo "========================================================================"
   exit 0
 else
-  echo " ❌ VALIDATION PRÉPRODUCTION (${MODE}) : FAIL (${FAILURES} contrôle(s) en échec — ARRÊT)."
+  echo " ❌ VALIDATION PRÉPRODUCTION (${MODE}) : FAIL (${FAILURES} contrôle(s) en échec - ARRÊT)."
   echo "========================================================================"
   exit 1
 fi

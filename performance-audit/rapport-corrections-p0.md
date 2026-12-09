@@ -1,9 +1,9 @@
-# RAPPORT DES CORRECTIONS P0 — SYSCoDi
+# RAPPORT DES CORRECTIONS P0 - SYSCoDi
 
 **Date :** 2026-12-01  
 **Branche Git :** `syscodi-seo-mobile-step7` (`HEAD` : `d0b113d`, aucune fusion dans `main`)  
 **Périmètre :** Corrections logicielles ciblées P0 dans le dépôt local uniquement.  
-**Protection de la production :** **100 % respectée** — aucune modification sur le VPS `51.161.161.181`, aucun déploiement sur `https://syscodi.org`, aucun redémarrage de service, aucune migration SQL exécutée en production, aucune modification d'APK publiés, aucun test de charge sur la production.
+**Protection de la production :** **100 % respectée** - aucune modification sur le VPS `51.161.161.181`, aucun déploiement sur `https://syscodi.org`, aucun redémarrage de service, aucune migration SQL exécutée en production, aucune modification d'APK publiés, aucun test de charge sur la production.
 
 ---
 
@@ -75,32 +75,32 @@ Chaque point signalé dans `performance-audit/rapport-performance-syscodi.md` a 
 ## 3. Fichiers modifiés et créés
 
 ### Fichiers applicatifs modifiés
-- `server/db.ts` — pool borné configurable `DB_POOL_MAX` (défaut `10`) + export `sqlClient`.
-- `server/index.ts` — filtre anti-double-compression, `rolling: false`, `express.static` hissé, Socket.IO `pingInterval: 25000 / pingTimeout: 20000`.
-- `server/storage.ts` — `getMessagesByParentIds`, `getGroupReadsWithUsersByMessageIds`, pagination optionnelle messages, `isSuperAdmin` en 1 requête `LEFT JOIN`, `skipSuperAdminCheck` sur `getUserDomainsByUserId`.
-- `server/utils/sessionStore.ts` — throttling `touch()` (5 min), cache borné, purge horaire `pruneExpired()`.
-- `server/lib/productionConfig.ts` — ajout `shouldCompressInNode()`.
-- `server/lib/messageAttachmentStorage.ts` — I/O disque 100 % asynchrone (`fs.promises`) + déduplication backfill `BYTEA`.
-- `server/controllers/auth.controller.ts` — migration vers `passwordHash.ts` (`bcrypt` natif + fallback `bcryptjs`).
-- `server/controllers/alerts.controller.ts` — pagination `getReceivedAlerts`/`getSentAlerts`, batch `readBy`, déduplication PostGIS en vol.
-- `server/controllers/statuses.controller.ts` — garde `DEBUG_STATUSES=true` autour des logs debug verbeux.
-- `server/routes/middlewares/auth.middleware.ts` — déduplication `isSuperAdmin` scopée requête (`__superAdminChecked`).
-- `server/routes/middlewares/domain.middleware.ts` — réutilisation `__superAdminChecked` + `__userDomainsChecked` + `skipSuperAdminCheck: true`.
-- `server/routes/permits.routes.ts` — élimination N+1 via `loadValidityBatchContext` + pagination optionnelle.
-- `server/routes/messages.routes.ts` — élimination double N+1 dans `GET /sent` + pagination optionnelle `/inbox` et `/sent`.
-- `server/routes/hunters.routes.ts` — pagination optionnelle `GET /` et `GET /all` + échappement SQL `region`.
-- `server/routes/territorialKpi.routes.ts` — déduplication promesses PostGIS (`speciesGeoPromiseCache`) + parallélisation `prodRes`/`plantRes`.
-- `server/routes/sync.routes.ts` — réutilisation `__superAdminChecked` + borne `MAX_SYNC_BATCH_ITEMS = 100`.
-- `server/routes/permitCategories.routes.ts` — suppression du pool `max: 1`, réutilisation `{ db, pg }`.
-- `server/routes/species.routes.ts` — suppression du pool `max: 1`, réutilisation `{ db, pg }`.
-- `client/src/hooks/useInternalMessaging.ts` — polling secours `5 s` → `45 s`, pause onglet caché + reprise sur `visibilitychange`.
+- `server/db.ts` - pool borné configurable `DB_POOL_MAX` (défaut `10`) + export `sqlClient`.
+- `server/index.ts` - filtre anti-double-compression, `rolling: false`, `express.static` hissé, Socket.IO `pingInterval: 25000 / pingTimeout: 20000`.
+- `server/storage.ts` - `getMessagesByParentIds`, `getGroupReadsWithUsersByMessageIds`, pagination optionnelle messages, `isSuperAdmin` en 1 requête `LEFT JOIN`, `skipSuperAdminCheck` sur `getUserDomainsByUserId`.
+- `server/utils/sessionStore.ts` - throttling `touch()` (5 min), cache borné, purge horaire `pruneExpired()`.
+- `server/lib/productionConfig.ts` - ajout `shouldCompressInNode()`.
+- `server/lib/messageAttachmentStorage.ts` - I/O disque 100 % asynchrone (`fs.promises`) + déduplication backfill `BYTEA`.
+- `server/controllers/auth.controller.ts` - migration vers `passwordHash.ts` (`bcrypt` natif + fallback `bcryptjs`).
+- `server/controllers/alerts.controller.ts` - pagination `getReceivedAlerts`/`getSentAlerts`, batch `readBy`, déduplication PostGIS en vol.
+- `server/controllers/statuses.controller.ts` - garde `DEBUG_STATUSES=true` autour des logs debug verbeux.
+- `server/routes/middlewares/auth.middleware.ts` - déduplication `isSuperAdmin` scopée requête (`__superAdminChecked`).
+- `server/routes/middlewares/domain.middleware.ts` - réutilisation `__superAdminChecked` + `__userDomainsChecked` + `skipSuperAdminCheck: true`.
+- `server/routes/permits.routes.ts` - élimination N+1 via `loadValidityBatchContext` + pagination optionnelle.
+- `server/routes/messages.routes.ts` - élimination double N+1 dans `GET /sent` + pagination optionnelle `/inbox` et `/sent`.
+- `server/routes/hunters.routes.ts` - pagination optionnelle `GET /` et `GET /all` + échappement SQL `region`.
+- `server/routes/territorialKpi.routes.ts` - déduplication promesses PostGIS (`speciesGeoPromiseCache`) + parallélisation `prodRes`/`plantRes`.
+- `server/routes/sync.routes.ts` - réutilisation `__superAdminChecked` + borne `MAX_SYNC_BATCH_ITEMS = 100`.
+- `server/routes/permitCategories.routes.ts` - suppression du pool `max: 1`, réutilisation `{ db, pg }`.
+- `server/routes/species.routes.ts` - suppression du pool `max: 1`, réutilisation `{ db, pg }`.
+- `client/src/hooks/useInternalMessaging.ts` - polling secours `5 s` → `45 s`, pause onglet caché + reprise sur `visibilitychange`.
 
 ### Nouveaux fichiers créés
-- `server/lib/pagination.ts` — utilitaire de pagination sécurisé et rétrocompatible.
-- `server/lib/passwordHash.ts` — wrapper `bcrypt` natif non bloquant avec fallback `bcryptjs`.
-- `server/__tests__/p0Performance.test.ts` — 8 tests automatisés de non-régression, sécurité et comptage SQL.
-- `performance-audit/scripts-monitoring/proposed-indexes-p0.sql` — proposition d'index `CONCURRENTLY` + `EXPLAIN (ANALYZE, BUFFERS)` + rollback.
-- `performance-audit/rapport-corrections-p0.md` — présent rapport.
+- `server/lib/pagination.ts` - utilitaire de pagination sécurisé et rétrocompatible.
+- `server/lib/passwordHash.ts` - wrapper `bcrypt` natif non bloquant avec fallback `bcryptjs`.
+- `server/__tests__/p0Performance.test.ts` - 8 tests automatisés de non-régression, sécurité et comptage SQL.
+- `performance-audit/scripts-monitoring/proposed-indexes-p0.sql` - proposition d'index `CONCURRENTLY` + `EXPLAIN (ANALYZE, BUFFERS)` + rollback.
+- `performance-audit/rapport-corrections-p0.md` - présent rapport.
 
 ---
 
@@ -150,7 +150,7 @@ Chaque point signalé dans `performance-audit/rapport-performance-syscodi.md` a 
 
 ## 7. Risques et limites
 
-1. **Absence de mesure sur PostgreSQL réel (`EXPLAIN ANALYZE`) et de tests de charge k6 :** le poste local ne dispose ni de PostgreSQL ni de k6, et aucun environnement de préproduction n'est encore provisionné. Les gains réels en latence p95 et en débit (100–300 utilisateurs simultanés) devront être confirmés sur une préproduction représentative.
+1. **Absence de mesure sur PostgreSQL réel (`EXPLAIN ANALYZE`) et de tests de charge k6 :** le poste local ne dispose ni de PostgreSQL ni de k6, et aucun environnement de préproduction n'est encore provisionné. Les gains réels en latence p95 et en débit (100-300 utilisateurs simultanés) devront être confirmés sur une préproduction représentative.
 2. **Avertissement Jest open-handles préexistant :** le message Jest *"A worker process has failed to exit gracefully"* provient des timers internes de certains tests existants (`idempotency.test.ts` / `apiTelemetry.test.ts`) et n'est pas introduit par les corrections P0 (`CustomPGStore` utilise `.unref()` et désactive les tâches de fond quand `NODE_ENV=test`).
 3. **Déploiement `bcrypt` natif sur VPS Ubuntu :** `bcrypt` est installé dans le `package.json` racine (`^6.0.0`). Si une image serveur minimale rencontrait un souci de binaire natif, `server/lib/passwordHash.ts` bascule automatiquement et silencieusement sur `bcryptjs` sans panne.
 4. **Pagination par défaut sur `GET /api/alerts/received/:userId` (`defaultLimit: 200`) :** si un utilisateur possède plus de 200 alertes reçues et que le frontend ne demande pas encore `?offset=200`, seules les 200 plus récentes sont retournées par défaut (aligné sur le comportement existant `LIMIT 100` de `getSentAlerts`).
@@ -170,7 +170,7 @@ Chaque point signalé dans `performance-audit/rapport-performance-syscodi.md` a 
 
 ---
 
-## 9. Recommandation pour la prochaine phase (Phase P1 — Préproduction & Validation réelle)
+## 9. Recommandation pour la prochaine phase (Phase P1 - Préproduction & Validation réelle)
 
 1. **Collecter les métriques passives du VPS de production** (`51.161.161.181`) avec les 3 scripts lecture seule de `performance-audit/scripts-monitoring/` (`audit-vps-passif.sh`, `audit-postgres-passif.sql`, `audit-nginx-passif.sh`).
 2. **Provisionner un environnement de préproduction isolé** (clone anonymisé de `scodi_prod`) et y déployer la branche courante incluant ces corrections P0.

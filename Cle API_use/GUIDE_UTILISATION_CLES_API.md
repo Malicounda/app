@@ -1,4 +1,4 @@
-# Guide d'utilisation des Clés API Partenaires — SYSCoDi
+# Guide d'utilisation des Clés API Partenaires - SYSCoDi
 
 Ce document explique comment configurer une application partenaire dans SYSCoDi, générer une clé API sécurisée (`scodi_live_...`) et interroger la passerelle de données contrôlée à **3 niveaux**.
 
@@ -20,9 +20,9 @@ Une permission accordée à une application partenaire ne permet jamais de conto
 
 ### Les 3 niveaux de contrôle
 
-1. **Niveau 1 — Domaine métier** : ex. autoriser uniquement `CHASSE` ou `TERRITOIRE`.
-2. **Niveau 2 — Module / Ressource** : ex. autoriser uniquement la lecture de `permits` et `declarations`.
-3. **Niveau 3 — Champs & Opérations** : ex. exposer uniquement `permitNumber`, `status`, `categoryId`, `expiryDate` tout en bloquant `idNumber`, `phone`, `hunterFirstName`, `hunterLastName`.
+1. **Niveau 1 - Domaine métier** : ex. autoriser uniquement `CHASSE` ou `TERRITOIRE`.
+2. **Niveau 2 - Module / Ressource** : ex. autoriser uniquement la lecture de `permits` et `declarations`.
+3. **Niveau 3 - Champs & Opérations** : ex. exposer uniquement `permitNumber`, `status`, `categoryId`, `expiryDate` tout en bloquant `idNumber`, `phone`, `hunterFirstName`, `hunterLastName`.
 
 ---
 
@@ -49,7 +49,7 @@ Dans l'interface d'administration SYSCoDi : **SuperAdmin → Centre de gestion d
 
 ## 3. En-têtes d'authentification HTTP
 
-### Cas A — Accès par clé API seule (mode partenaire serveur)
+### Cas A - Accès par clé API seule (mode partenaire serveur)
 
 Utilisez **l'un** des deux formats d'en-tête suivants :
 
@@ -63,7 +63,7 @@ ou :
 Authorization: ApiKey scodi_live_VOTRE_CLE_SECRETE
 ```
 
-### Cas B — Accès avec contexte utilisateur connecté (Intersection App ∩ Utilisateur ∩ SuperAdmin)
+### Cas B - Accès avec contexte utilisateur connecté (Intersection App ∩ Utilisateur ∩ SuperAdmin)
 
 Lorsque vous devez combiner la clé API de l'application **et** le jeton JWT de l'utilisateur connecté (obligatoire si `requireUserContext = true` sur l'application ou `enforceUserIntersection = true` dans la sécurité globale) :
 
@@ -243,7 +243,7 @@ def get_partner_data(module_key: str, limit: int = 50, offset: int = 0, user_jwt
 
 | Code HTTP | Code interne (`code`) | Signification |
 | --- | --- | --- |
-| `200` | — | Requête exécutée avec succès (seuls les champs de `_meta.exposedFields` sont retournés). |
+| `200` | - | Requête exécutée avec succès (seuls les champs de `_meta.exposedFields` sont retournés). |
 | `401` | `MISSING_API_KEY` / `INVALID_API_KEY` | En-tête `X-API-Key` absent ou clé inconnue. |
 | `401` | `REVOKED_API_KEY` / `EXPIRED_API_KEY` | La clé a été révoquée par le SuperAdmin ou sa date d'expiration est dépassée. |
 | `401` | `USER_CONTEXT_REQUIRED` / `INVALID_USER_TOKEN` | L'application (ou la politique globale) exige un JWT utilisateur valide. |

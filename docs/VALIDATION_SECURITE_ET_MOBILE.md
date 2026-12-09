@@ -1,6 +1,6 @@
-# SCODI — Plan de Validation Sécurité, API, PWA et Mobile (Post-Installation VPS)
+# SCODI - Plan de Validation Sécurité, API, PWA et Mobile (Post-Installation VPS)
 
-> **Statut :** Lot 6D4 — Matrice de tests à exécuter après mise en ligne sur un environnement PostgreSQL + PostGIS réel (avant bascule DNS définitive, Lot 6D5+).
+> **Statut :** Lot 6D4 - Matrice de tests à exécuter après mise en ligne sur un environnement PostgreSQL + PostGIS réel (avant bascule DNS définitive, Lot 6D5+).
 
 ---
 
@@ -11,7 +11,7 @@
 > **Prérequis bloquant :** `deploy/sql/*` et `deploy/backup/*` ont été rédigés lors du Lot 6D4 mais **n'ont pas encore pu être exécutés contre un serveur PostgreSQL/PostGIS réel**.
 
 Checklist à valider impérativement sur base temporaire puis sur la cible :
-1. Exécution sans erreur de `00_extensions_superuser.sql`, du DDL Drizzle, de `01_post_drizzle_objects.sql`, des migrations `0075`–`0077` et de `03_seed_reference_data.sql`.
+1. Exécution sans erreur de `00_extensions_superuser.sql`, du DDL Drizzle, de `01_post_drizzle_objects.sql`, des migrations `0075`-`0077` et de `03_seed_reference_data.sql`.
 2. Succès complet de `deploy/sql/02_verify_schema.sql` (extensions, 9 colonnes `version`, vues `agents_regionaux` / `agents_secteurs` / `users_agents_labels`, triggers, index GIST, requête `PERCENTILE_CONT` sur `api_telemetry_events`).
 3. Exécution réussie de `deploy/backup/scodi-pg-backup.sh` puis restauration isolée sur `scodi_restore_test` via `deploy/backup/scodi-pg-restore.sh`, y compris vérification du refus catégorique si `scodi_prod` est passé en argument.
 
@@ -92,9 +92,9 @@ Cette section consigne de manière transparente les risques identifiés durant l
    - **Impact :** risque d'usurpation d'identité / d'abonnement à la room WebSocket d'un autre utilisateur.
    - **Statut :** documenté et **volontairement conservé intact dans le Lot 6D4** ; correction prévue dans un lot applicatif dédié avant exposition finale si requis par le niveau de risque accepté.
 2. **Scripts SQL et backup non exécutés sur PostgreSQL/PostGIS réel :**
-   - `deploy/sql/00`–`03` et `deploy/backup/scodi-pg-*.sh` n'ont pas pu être testés contre un moteur PostgreSQL réel faute d'instance locale disponible lors de la préparation.
+   - `deploy/sql/00`-`03` et `deploy/backup/scodi-pg-*.sh` n'ont pas pu être testés contre un moteur PostgreSQL réel faute d'instance locale disponible lors de la préparation.
 3. **Historique de migrations hétérogène :**
-   - `_journal.json` incomplet, doublons de préfixes (`0003`, `0046`), fichiers SQLite historiques (`0027`, `0028`, `0047`) et anciennes migrations de seed (`0053`, `0054`) — maîtrisés uniquement si la procédure hybride de `docs/POSTGRESQL_MIGRATIONS_RUNBOOK.md` est suivie strictement.
+   - `_journal.json` incomplet, doublons de préfixes (`0003`, `0046`), fichiers SQLite historiques (`0027`, `0028`, `0047`) et anciennes migrations de seed (`0053`, `0054`) - maîtrisés uniquement si la procédure hybride de `docs/POSTGRESQL_MIGRATIONS_RUNBOOK.md` est suivie strictement.
 4. **Cookies et CORS en WebView Capacitor :**
    - Selon la configuration `server.androidScheme` / origine WebView (`http://localhost` ou `capacitor://localhost`), le partage de cookies avec `SameSite=Lax` peut varier ; le recours au Bearer JWT reste déterminant et `CORS_ORIGIN` doit inclure les origines WebView autorisées si les requêtes proviennent de la WebView native.
 5. **Cohérence OTA et versions mobiles :**

@@ -60,7 +60,7 @@ flowchart TB
   - `/socket.io/` : `proxy_pass http://127.0.0.1:3000`, `Upgrade`/`Connection "upgrade"`, `proxy_read_timeout 86400s`.
 - **Points faibles identifiés dans la configuration modèle :**
   - **Absence de bloc `upstream` avec `keepalive` et `proxy_set_header Connection ""`** pour `/api/` : Nginx ouvre et ferme une nouvelle connexion TCP loopback vers `127.0.0.1:3000` à chaque requête API (risque d'accumulation `TIME_WAIT` et d'épuisement des ports éphémères à fort RPS).
-  - **Absence de réglage explicite `worker_connections` / `worker_rlimit_nofile`** dans le vhost (par défaut Ubuntu `worker_connections 768` : insuffisant pour 1 000–2 000 WebSockets simultanés, car chaque connexion proxifiée consomme 2 descripteurs de fichiers = 4 000 FD minimum).
+  - **Absence de réglage explicite `worker_connections` / `worker_rlimit_nofile`** dans le vhost (par défaut Ubuntu `worker_connections 768` : insuffisant pour 1 000-2 000 WebSockets simultanés, car chaque connexion proxifiée consomme 2 descripteurs de fichiers = 4 000 FD minimum).
   - **Absence de `proxy_cache`** pour les endpoints référentiels publics (`/api/v1/domaines/public/active`, `/api/v1/zones?lite=1`, `/api/v1/themes/active`).
 
 ### 2.3 Backend Node.js (`scodi-api`) (`deploy/systemd/scodi-api.service` & `server/`)

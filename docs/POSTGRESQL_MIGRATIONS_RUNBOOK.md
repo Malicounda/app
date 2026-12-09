@@ -1,6 +1,6 @@
-# SCODI — Runbook d'initialisation PostgreSQL, PostGIS et Migrations SQL
+# SCODI - Runbook d'initialisation PostgreSQL, PostGIS et Migrations SQL
 
-> **Statut :** Lot 6D4 — Procédure et scripts SQL validés en environnement isolé temporaire (`PostgreSQL 17.6` + `PostGIS 3.5.3` sur `scodi_dryrun_test` / `scodi_restore_test`). Aucune base réelle ni aucun VPS de production n'ont été touchés dans ce lot.
+> **Statut :** Lot 6D4 - Procédure et scripts SQL validés en environnement isolé temporaire (`PostgreSQL 17.6` + `PostGIS 3.5.3` sur `scodi_dryrun_test` / `scodi_restore_test`). Aucune base réelle ni aucun VPS de production n'ont été touchés dans ce lot.
 
 ---
 
@@ -32,9 +32,9 @@ L'audit du répertoire `migrations/`, de `shared/schema.ts` et du DDL généré 
 
 > **Règle impérative :** Tester d'abord l'intégralité de la séquence sur une base temporaire (ex. `scodi_dryrun_test`) avant de l'appliquer sur `scodi_prod`.
 
-### Étape 1 — Préparation superuser PostgreSQL (`postgres`) en deux temps
+### Étape 1 - Préparation superuser PostgreSQL (`postgres`) en deux temps
 
-#### Étape 1A — Sur la base système `postgres` : créer le rôle puis la base cible
+#### Étape 1A - Sur la base système `postgres` : créer le rôle puis la base cible
 
 Exécuter en tant que `postgres` connecté à la base `postgres` (le rôle `scodi_app` doit exister **avant** `CREATE DATABASE ... OWNER scodi_app`) :
 
@@ -46,7 +46,7 @@ CREATE DATABASE scodi_prod OWNER scodi_app ENCODING 'UTF8' TEMPLATE template0;
 SQL
 ```
 
-#### Étape 1B — Connecté à la base cible (`scodi_prod`) : extensions, droits et privilèges par défaut
+#### Étape 1B - Connecté à la base cible (`scodi_prod`) : extensions, droits et privilèges par défaut
 
 Exécuter `deploy/sql/00_extensions_superuser.sql` **en étant connecté à la base cible** (le script refuse toute exécution sur `postgres`, `template0` ou `template1`) :
 
@@ -59,7 +59,7 @@ Ce script :
 - Attribue la propriété du schéma `public` et les droits applicatifs à `scodi_app` (`NOSUPERUSER`).
 - Configure explicitement `ALTER DEFAULT PRIVILEGES` **avec `FOR ROLE postgres` et `FOR ROLE scodi_app`** sur le schéma `public`, sans supposer que les privilèges par défaut d'un rôle couvrent les objets créés par un autre rôle.
 
-### Étape 2 — Génération et filtrage explicite du DDL Drizzle (`shared/schema.ts`)
+### Étape 2 - Génération et filtrage explicite du DDL Drizzle (`shared/schema.ts`)
 
 **Ne jamais lancer `npm run db:push` directement en aveugle.**  
 La version installée dans le dépôt (`drizzle-kit@0.24.2`) utilise `drizzle-kit generate` (la sous-commande `export` n'existe pas dans cette version). Générer le DDL dans un dossier temporaire hors `migrations/` :
@@ -81,20 +81,20 @@ Appliquer ensuite le DDL filtré en tant que `scodi_app` :
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f /tmp/scodi_drizzle_out/0000_filtered.sql
 ```
 
-### Étape 3 — Objets complémentaires post-Drizzle
+### Étape 3 - Objets complémentaires post-Drizzle
 
 Exécuter `deploy/sql/01_post_drizzle_objects.sql` sur la base cible (sous `scodi_app`) :
-- **Section A — Tables runtime hors `shared/schema.ts` :** `session` (`IDX_session_expire`), `receipt_registry`, `hunter_dossier_verifications`, `hunter_autovalidation_rules`.
-- **Section B — Gestion sécurisée des vues (`agents_regionaux`, `agents_secteurs`, `users_agents_labels`) et nettoyage des éventuelles tables-stubs legacy :** aucune instruction `DROP TABLE` générique ; chaque contrôle vérifie au préalable `pg_class.relkind = 'r'`, `count(*) = 0`, `pg_constraint` (FK entrantes) et l'ensemble des dépendances `pg_depend` avant conversion ou suppression. Les 3 vues legacy (`0002`) ne sont jamais recréées.
-- **Section C — Fonctions PL/pgSQL métier** (triggers `updated_at`, protection rôles/admins, dissociation permis, synchronisation registre agents, métriques zones protégées).
-- **Section D — Triggers applicatifs** (`0001`, `0007`, `0018`, `0019`, `0044`, `0058`, `0059`, `0060`).
-- **Section E — Index spécifiques, GIST PostGIS et unicité métier vérifiée `roles_metier_code_unique`.**
+- **Section A - Tables runtime hors `shared/schema.ts` :** `session` (`IDX_session_expire`), `receipt_registry`, `hunter_dossier_verifications`, `hunter_autovalidation_rules`.
+- **Section B - Gestion sécurisée des vues (`agents_regionaux`, `agents_secteurs`, `users_agents_labels`) et nettoyage des éventuelles tables-stubs legacy :** aucune instruction `DROP TABLE` générique ; chaque contrôle vérifie au préalable `pg_class.relkind = 'r'`, `count(*) = 0`, `pg_constraint` (FK entrantes) et l'ensemble des dépendances `pg_depend` avant conversion ou suppression. Les 3 vues legacy (`0002`) ne sont jamais recréées.
+- **Section C - Fonctions PL/pgSQL métier** (triggers `updated_at`, protection rôles/admins, dissociation permis, synchronisation registre agents, métriques zones protégées).
+- **Section D - Triggers applicatifs** (`0001`, `0007`, `0018`, `0019`, `0044`, `0058`, `0059`, `0060`).
+- **Section E - Index spécifiques, GIST PostGIS et unicité métier vérifiée `roles_metier_code_unique`.**
 
 ```bash
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f deploy/sql/01_post_drizzle_objects.sql
 ```
 
-### Étape 4 — Migrations contractuelles Lot 1 / Lot 3 / Lot 6 (`0075`, `0076`, `0077`)
+### Étape 4 - Migrations contractuelles Lot 1 / Lot 3 / Lot 6 (`0075`, `0076`, `0077`)
 
 Appliquer **explicitement et dans l'ordre** les 3 migrations de socle API conservées intactes :
 
@@ -109,7 +109,7 @@ Objets attendus :
 - `0076` : colonnes `version` sur les 9 tables soumises au verrouillage optimiste (Lot 3).
 - `0077` : table `api_telemetry_events` pour le centre de supervision API (Lot 6B).
 
-### Étape 5 — Référentiels métier idempotents et vérification complète
+### Étape 5 - Référentiels métier idempotents et vérification complète
 
 1. Charger les référentiels strictement issus du dépôt :
 

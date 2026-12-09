@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SYSCoDi — Création de la sandbox de benchmark isolée `scodi_bench` (Option 2, v2)
+# SYSCoDi - Création de la sandbox de benchmark isolée `scodi_bench` (Option 2, v2)
 # ==============================================================================
 # GARANTIES ABSOLUES DE PROTECTION DE LA PRODUCTION :
 #   1. AUCUNE MODIFICATION (même indirecte) SUR `scodi_prod` :
@@ -420,7 +420,7 @@ fi
 
 cat > "${BENCH_UNIT}" <<EOF
 [Unit]
-Description=SYSCoDi Benchmark Sandbox ISOLÉE (scodi_bench — 127.0.0.1:${BENCH_PORT})
+Description=SYSCoDi Benchmark Sandbox ISOLÉE (scodi_bench - 127.0.0.1:${BENCH_PORT})
 After=network-online.target postgresql.service
 
 [Service]
@@ -488,7 +488,7 @@ echo "  Sandbox http://127.0.0.1:${BENCH_PORT}/api/v1/health : HTTP ${BENCH_HTTP
 echo "  Production ${PROD_HEALTH_URL} : HTTP ${PROD_HTTP_AFTER}"
 
 if [ "${BENCH_HTTP}" != "200" ] || [ "${PROD_HTTP_AFTER}" != "200" ]; then
-  echo "❌ Échec de vérification santé — exécutez destroy-scodi-bench.sh" >&2
+  echo "❌ Échec de vérification santé - exécutez destroy-scodi-bench.sh" >&2
   exit 1
 fi
 

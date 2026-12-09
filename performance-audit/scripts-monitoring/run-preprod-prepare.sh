@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SYSCoDi — Orchestrateur sécurisé de restauration + anonymisation + seeding PRÉPROD
+# SYSCoDi - Orchestrateur sécurisé de restauration + anonymisation + seeding PRÉPROD
 # ==============================================================================
 # NE JAMAIS EXÉCUTER SUR LA PRODUCTION (51.161.161.181 / vps-8fcd4844 / scodi_prod).
 # Destiné EXCLUSIVEMENT au VPS de PRÉPRODUCTION ISOLÉE après validation humaine.
@@ -246,6 +246,6 @@ sudo -u postgres env -i PATH=/usr/bin:/bin psql -d "${TARGET_DB}" -v ON_ERROR_ST
   -f "${PSQL_VARS_FILE}" \
   -f "${SCRIPT_DIR}/seed-preprod-synthetic.sql"
 
-echo "=== 6. Validation pré-démarrage (V1–V5) ==="
+echo "=== 6. Validation pré-démarrage (V1-V5) ==="
 bash "${SCRIPT_DIR}/verify-preprod-isolation.sh" --pre-start
 echo "✅ Préparation préproduction terminée. Démarrez scodi-api puis exécutez verify-preprod-isolation.sh --post-start."

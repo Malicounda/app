@@ -1,4 +1,4 @@
-# Pipeline CI/CD SCoDi — Modèles prêts (VOLONTAIREMENT INACTIFS)
+# Pipeline CI/CD SCoDi - Modèles prêts (VOLONTAIREMENT INACTIFS)
 
 > **Statut actuel :** Les fichiers workflows sont stockés dans `deploy/ci/workflows/` afin de **ne pas être déclenchés automatiquement** par GitHub Actions avant votre approbation explicite.
 
@@ -14,7 +14,7 @@
 | `deploy/scripts/run-sql-migration.sh` | Exécuteur SQL verrouillé + backup préalable + vérification schéma | Prêt |
 | `deploy/scripts/setup-ci-deploy-user.sh` | Provisionnement SSH `scodi-deploy` à droits restreints + sudoers limité | Prêt |
 
-## 2. Secrets & Variables GitHub requis (noms uniquement — ne jamais stocker de valeurs dans Git)
+## 2. Secrets & Variables GitHub requis (noms uniquement - ne jamais stocker de valeurs dans Git)
 
 ### Secrets Repository / Environnements (`Staging`, `Production`)
 - `VPS_HOST` : IP ou nom d'hôte du VPS OVHcloud

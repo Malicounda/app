@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SYSCoDi — Tests d'isolation complets de la sandbox `scodi_bench` (T1 à T6, v2)
+# SYSCoDi - Tests d'isolation complets de la sandbox `scodi_bench` (T1 à T6, v2)
 # ==============================================================================
 # À exécuter IMPÉRATIVEMENT et obtenir 100 % PASS avant le premier tir k6.
 # Ne modifie aucune donnée ni permission de production ; exit 1 au moindre FAIL.
@@ -39,7 +39,7 @@ read_env() {
 }
 
 echo "========================================================================"
-echo " SYSCoDi — VÉRIFICATION ISOLATION SANDBOX scodi_bench (T1 à T6)"
+echo " SYSCoDi - VÉRIFICATION ISOLATION SANDBOX scodi_bench (T1 à T6)"
 echo " Date UTC : $(date -u +%FT%TZ)"
 echo "========================================================================"
 
@@ -74,7 +74,7 @@ PROD_TABLE_PRIVS="$(sudo -u postgres env -i PATH=/usr/bin:/bin psql -d "${PROD_D
 " 2>/dev/null || echo ERR)"
 [ "${PROD_TABLE_PRIVS}" = "0" ] \
   && pass "T1: 0 privilège SELECT/INSERT/UPDATE/DELETE de ${BENCH_ROLE} sur les tables métier de ${PROD_DB} (tous schémas)" \
-  || fail "T1: CRITIQUE — ${BENCH_ROLE} dispose de privilèges sur ${PROD_TABLE_PRIVS} table(s) métier de ${PROD_DB} !"
+  || fail "T1: CRITIQUE - ${BENCH_ROLE} dispose de privilèges sur ${PROD_TABLE_PRIVS} table(s) métier de ${PROD_DB} !"
 
 # 2) Vérifie 0 ACL explicite accordée directement à scodi_bench_app dans scodi_prod, et que spatial_ref_sys n'a aucun droit d'écriture
 PROD_EXPLICIT_ACL="$(sudo -u postgres env -i PATH=/usr/bin:/bin psql -d "${PROD_DB}" -Atc "
@@ -94,7 +94,7 @@ PROD_EXPLICIT_ACL="$(sudo -u postgres env -i PATH=/usr/bin:/bin psql -d "${PROD_
 " 2>/dev/null || echo ERR)"
 [ "${PROD_EXPLICIT_ACL}" = "0" ] \
   && pass "T1: 0 ACL explicite pour ${BENCH_ROLE} dans ${PROD_DB} (spatial_ref_sys PostGIS strictement lecture seule)" \
-  || fail "T1: CRITIQUE — ACL explicite ou écriture spatial_ref_sys détectée (${PROD_EXPLICIT_ACL}) !"
+  || fail "T1: CRITIQUE - ACL explicite ou écriture spatial_ref_sys détectée (${PROD_EXPLICIT_ACL}) !"
 
 PROD_SEQ_SCHEMA_PRIVS="$(sudo -u postgres env -i PATH=/usr/bin:/bin psql -d "${PROD_DB}" -Atc "
   SELECT (
@@ -132,7 +132,7 @@ ROLE_MEMBERSHIPS="$(sudo -u postgres env -i PATH=/usr/bin:/bin psql -d postgres 
 " 2>/dev/null || echo ERR)"
 [ "${ROLE_MEMBERSHIPS}" = "0" ] \
   && pass "T1: 0 membership direct ou indirect (pg_auth_members) pour ${BENCH_ROLE}" \
-  || fail "T1: CRITIQUE — ${BENCH_ROLE} hérite de ${ROLE_MEMBERSHIPS} rôle(s) !"
+  || fail "T1: CRITIQUE - ${BENCH_ROLE} hérite de ${ROLE_MEMBERSHIPS} rôle(s) !"
 
 LO_PRIVS="$(sudo -u postgres env -i PATH=/usr/bin:/bin psql -d "${PROD_DB}" -Atc "
   SELECT (
@@ -144,7 +144,7 @@ LO_PRIVS="$(sudo -u postgres env -i PATH=/usr/bin:/bin psql -d "${PROD_DB}" -Atc
 " 2>/dev/null || echo ERR)"
 [ "${LO_PRIVS}" = "0" ] \
   && pass "T1: 0 privilège/propriété de ${BENCH_ROLE} sur les large objects de ${PROD_DB}" \
-  || fail "T1: CRITIQUE — Privilèges détectés sur large objects (${LO_PRIVS}) !"
+  || fail "T1: CRITIQUE - Privilèges détectés sur large objects (${LO_PRIVS}) !"
 
 PUBLIC_PRIVS="$(sudo -u postgres env -i PATH=/usr/bin:/bin psql -d "${PROD_DB}" -Atc "
   SELECT (
@@ -167,7 +167,7 @@ PUBLIC_PRIVS="$(sudo -u postgres env -i PATH=/usr/bin:/bin psql -d "${PROD_DB}" 
 " 2>/dev/null || echo ERR)"
 [ "${PUBLIC_PRIVS}" = "0" ] \
   && pass "T1: 0 privilège PUBLIC sur tables métier, séquences et fonctions SECURITY DEFINER de ${PROD_DB}" \
-  || fail "T1: CRITIQUE — PUBLIC dispose de ${PUBLIC_PRIVS} privilège(s) métier sur ${PROD_DB} !"
+  || fail "T1: CRITIQUE - PUBLIC dispose de ${PUBLIC_PRIVS} privilège(s) métier sur ${PROD_DB} !"
 
 # Privilèges sur les autres bases : 0 CREATE partout, 0 ACL explicite pour scodi_bench_app, et 0 TEMP hors défaut PUBLIC sur base système 'postgres'
 OTHER_DB_PRIVS="$(sudo -u postgres env -i PATH=/usr/bin:/bin psql -d postgres -Atc "
@@ -221,13 +221,13 @@ BPF_ATTACH="$(command -v bpftool >/dev/null 2>&1 && bpftool cgroup show "${CGROU
 if printf '%s' "${BPF_ATTACH}" | grep -q "sd_fw_ingress" && printf '%s' "${BPF_ATTACH}" | grep -q "sd_fw_egress"; then
   pass "T2: Programmes eBPF noyau sd_fw_ingress + sd_fw_egress attachés sur ${CGROUP_BENCH}"
 else
-  warn "T2: NON VÉRIFIÉ — attachement eBPF sd_fw_ingress/egress non confirmé par bpftool sur ${CGROUP_BENCH}"
+  warn "T2: NON VÉRIFIÉ - attachement eBPF sd_fw_ingress/egress non confirmé par bpftool sur ${CGROUP_BENCH}"
   FAILURES=$((FAILURES + 1))
 fi
 
 # 2) Preuve fonctionnelle dans un scope isolé (localhost=200, hôte externe!=000, scope externe bloqué)
 if ! systemd-run --wait --pipe --quiet -p IPAddressDeny=any -p IPAddressAllow=localhost /bin/true 2>/dev/null; then
-  warn "T2: NON VÉRIFIÉ — systemd-run n'a pas pu démarrer le processus de test eBPF"
+  warn "T2: NON VÉRIFIÉ - systemd-run n'a pas pu démarrer le processus de test eBPF"
   FAILURES=$((FAILURES + 1))
 else
   LOCAL_EBPF_CODE="$(systemd-run --wait --pipe --quiet -p IPAddressDeny=any -p IPAddressAllow=localhost \
@@ -238,7 +238,7 @@ else
 
   HOST_EXT_CODE="$(/usr/bin/curl -s --max-time 3 -o /dev/null -w '%{http_code}' http://1.1.1.1 2>/dev/null || echo 000)"
   if [ "${HOST_EXT_CODE}" = "000" ]; then
-    warn "T2: NON VÉRIFIÉ — Référence hôte http://1.1.1.1 inaccessible (HTTP 000)"
+    warn "T2: NON VÉRIFIÉ - Référence hôte http://1.1.1.1 inaccessible (HTTP 000)"
     FAILURES=$((FAILURES + 1))
   else
     set +e
@@ -251,7 +251,7 @@ else
     elif [ "${EBPF_RC}" -eq 28 ] && printf '%s' "${BPF_ATTACH}" | grep -q "sd_fw_egress"; then
       pass "T2: Sortie http://1.1.1.1 droppée (rc=28 timeout avec sd_fw_egress attaché sur cgroup ; hôte=${HOST_EXT_CODE})"
     else
-      warn "T2: NON VÉRIFIÉ — Blocage eBPF externe non prouvé (rc=${EBPF_RC}, hôte=${HOST_EXT_CODE})"
+      warn "T2: NON VÉRIFIÉ - Blocage eBPF externe non prouvé (rc=${EBPF_RC}, hôte=${HOST_EXT_CODE})"
       FAILURES=$((FAILURES + 1))
     fi
   fi
@@ -265,7 +265,7 @@ DISK_SCHED="$(cat "/sys/block/${ROOT_DISK_DEV}/queue/scheduler" 2>/dev/null || e
 IO_MAX_VAL="$(cat "${CGROUP_IO_MAX}" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//' || true)"
 IO_WEIGHT_VAL="$(cat "${CGROUP_IO_WEIGHT}" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//' || true)"
 if [ -n "${IO_MAX_VAL}" ]; then
-  pass "T2: Limitation I/O stricte Node.js (${IO_MAX_VAL}) + poids relatif (${IO_WEIGHT_VAL:-inconnu}) sur /dev/${ROOT_DISK_DEV} (scheduler=${DISK_SCHED}) — ABSENCE de limitation I/O sur postgresql.service"
+  pass "T2: Limitation I/O stricte Node.js (${IO_MAX_VAL}) + poids relatif (${IO_WEIGHT_VAL:-inconnu}) sur /dev/${ROOT_DISK_DEV} (scheduler=${DISK_SCHED}) - ABSENCE de limitation I/O sur postgresql.service"
 else
   warn "T2: Limitation stricte io.max ABSENTE sur Node.js (/dev/${ROOT_DISK_DEV}, scheduler=${DISK_SCHED}) ; poids relatif=${IO_WEIGHT_VAL:-inconnu} ; ABSENCE de limitation I/O sur postgresql.service."
 fi
@@ -389,11 +389,11 @@ fi
 echo ""
 echo "========================================================================"
 if [ "${FAILURES}" -eq 0 ]; then
-  echo " ✅ ISOLATION SANDBOX scodi_bench VALIDÉE (T1–T6 : 0 échec)."
+  echo " ✅ ISOLATION SANDBOX scodi_bench VALIDÉE (T1-T6 : 0 échec)."
   echo "========================================================================"
   exit 0
 else
-  echo " ❌ ISOLATION SANDBOX NON CONFORME (${FAILURES} échec(s)) — NE PAS LANCER k6."
+  echo " ❌ ISOLATION SANDBOX NON CONFORME (${FAILURES} échec(s)) - NE PAS LANCER k6."
   echo "========================================================================"
   exit 1
 fi

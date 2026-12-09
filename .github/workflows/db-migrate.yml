@@ -1,4 +1,4 @@
-name: DB — Controlled SQL Migration (backup + manual approval)
+name: DB - Controlled SQL Migration (backup + manual approval)
 
 on:
   workflow_dispatch:

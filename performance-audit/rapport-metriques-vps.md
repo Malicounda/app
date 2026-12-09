@@ -1,11 +1,11 @@
-# Rapport de Collecte Passive du VPS de Production — SYSCoDi (Mission P1 — Étape 2)
+# Rapport de Collecte Passive du VPS de Production - SYSCoDi (Mission P1 - Étape 2)
 
-- **Cible :** VPS OVHcloud `51.161.161.181` (hostname `vps-8fcd4844`) — `https://syscodi.org`
+- **Cible :** VPS OVHcloud `51.161.161.181` (hostname `vps-8fcd4844`) - `https://syscodi.org`
 - **Horodatage UTC de la collecte :**
   - `audit-vps-passif.sh` : `2026-12-01T12:20:42Z` (code retour `0`)
   - `audit-nginx-passif.sh` : `2026-12-01T12:21:03Z` (code retour `0`)
   - `audit-postgres-passif.sql` (base `scodi_prod`) : `2026-12-01T12:21:41Z` → `2026-12-01T12:22:02Z` (code retour `0`)
-- **Mode d'exécution :** 100 % lecture seule, scripts exécutés par flux `stdin` SSH (`sudo bash -s` et `sudo -u postgres psql -d scodi_prod -X -f -`) — **aucun fichier écrit sur le VPS, aucune installation, aucune modification, aucune migration, aucun redémarrage de service, aucun test de charge**.
+- **Mode d'exécution :** 100 % lecture seule, scripts exécutés par flux `stdin` SSH (`sudo bash -s` et `sudo -u postgres psql -d scodi_prod -X -f -`) - **aucun fichier écrit sur le VPS, aucune installation, aucune modification, aucune migration, aucun redémarrage de service, aucun test de charge**.
 - **Confidentialité :** aucun mot de passe, token, clé privée, secret applicatif ni donnée personnelle collecté ou affiché (`/etc/scodi/scodi.env` jamais lu).
 
 ---
@@ -28,12 +28,12 @@ Avant toute exécution sur `51.161.161.181`, les trois scripts ont été relus i
 
 | Ressource | Valeur mesurée | Utilisation actuelle | État |
 |---|---|---|---|
-| **OS / Noyau** | Ubuntu 24.04.5 LTS — Linux `6.8.0-136-generic x86_64` | Uptime `1 day, 18:02` | Sain |
-| **CPU** | **8 vCPU** (`Intel Core Haswell no TSX @ 2.0 GHz`, KVM) | Load `0.00, 0.00, 0.00` — `99,88 % idle` | **Très large marge** |
+| **OS / Noyau** | Ubuntu 24.04.5 LTS - Linux `6.8.0-136-generic x86_64` | Uptime `1 day, 18:02` | Sain |
+| **CPU** | **8 vCPU** (`Intel Core Haswell no TSX @ 2.0 GHz`, KVM) | Load `0.00, 0.00, 0.00` - `99,88 % idle` | **Très large marge** |
 | **RAM** | **22 GiB utilisables (`24 026 872 kB`, offre 24 Go)** | **1,1 GiB utilisés** / **21 GiB disponibles** (`18,1 GiB` page cache) | **Très large marge** |
 | **Swap** | **0 B** (désactivé) | 0 B | **À surveiller** (risque OOM Killer sur pic brutal) |
 | **Stockage `/`** | **193 GiB** (`ext4` sur `/dev/sda` 200 Go) | **34 GiB utilisés (18 %)** / **160 GiB libres** | Sain (26 releases à purger plus tard) |
-| **Latence I/O disque** | `r_await = 0,20 ms`, `w_await = 0,20–0,38 ms`, `%util = 0,05–0,50 %` | Quasi nulle | **Rapide (SSD/NVMe virtualisé)** |
+| **Latence I/O disque** | `r_await = 0,20 ms`, `w_await = 0,20-0,38 ms`, `%util = 0,05-0,50 %` | Quasi nulle | **Rapide (SSD/NVMe virtualisé)** |
 | **Réseau & pare-feu** | Ports publics : `22`, `80`, `443` uniquement ; `3000` et `5432` strictement sur `127.0.0.1` | 10 connexions TCP `ESTAB`, 10 `TIME-WAIT` | **Durcissement réseau conforme** |
 | **Services critiques** | `nginx`, `postgresql`, `scodi-api`, `fail2ban`, `chrony`, `ufw` | Tous `active` | Sain |
 | **Sauvegardes & Rollback** | Dernière sauvegarde `20261201T021501Z` (`scodi_prod.dump`, `uploads.tar.gz`, configs) | **SHA-256 : 5/5 `OK`** ; 26 releases disponibles | **Intégrité vérifiée** |
@@ -58,10 +58,10 @@ Avant toute exécution sur `51.161.161.181`, les trois scripts ont été relus i
 | **Connexions actuelles** | `2` (`1 active` + `1 idle ClientRead`), `0` transaction longue `> 5s`, `0` deadlock | Charge instantanée quasi nulle |
 | **Cache Hit Ratio** | **99,94 %** (`8 357 231` hits / `4 994` reads) | Excellent (toute la base de 73 Mo tient en RAM) |
 | **`max_connections`** | `100` (`configuration file`) | Correct pour 1 process (`DB_POOL_MAX=20`), insuffisant sans PgBouncer en multi-workers |
-| **`shared_buffers`** | **`128 MB`** (`16384 × 8 kB`, valeur par défaut Ubuntu) | **Sous-dimensionné** (0,5 % de la RAM au lieu de 4–6 Go) |
-| **`effective_cache_size`** | `4 GB` (`default`) | **Sous-dimensionné** (vs 16–18 Go disponibles) |
+| **`shared_buffers`** | **`128 MB`** (`16384 × 8 kB`, valeur par défaut Ubuntu) | **Sous-dimensionné** (0,5 % de la RAM au lieu de 4-6 Go) |
+| **`effective_cache_size`** | `4 GB` (`default`) | **Sous-dimensionné** (vs 16-18 Go disponibles) |
 | **`work_mem` / `maintenance_work_mem`** | `4 MB` / `64 MB` (`default`) | Conservateur pour agrégations & tris PostGIS sous charge |
-| **`random_page_cost` / `effective_io_concurrency`** | `4` / `1` (`default`, profil HDD) | **Profil HDD** alors que la latence disque mesurée est `0,20–0,38 ms` (profil SSD/NVMe : `1.1` / `200`) |
+| **`random_page_cost` / `effective_io_concurrency`** | `4` / `1` (`default`, profil HDD) | **Profil HDD** alors que la latence disque mesurée est `0,20-0,38 ms` (profil SSD/NVMe : `1.1` / `200`) |
 | **`statement_timeout` / `idle_in_transaction_session_timeout`** | `0` / `0` (`default`) | **Aucune protection** contre requête ou transaction bloquée |
 | **`log_min_duration_statement` / `shared_preload_libraries`** | `-1` / vide | **`pg_stat_statements` inactif**, requêtes lentes non journalisées |
 
@@ -74,9 +74,9 @@ Avant toute exécution sur `51.161.161.181`, les trois scripts ont été relus i
 
 | Paramètre / Métrique | Valeur mesurée | Observation |
 |---|---|---|
-| **Syntaxe & workers** | `nginx -t` OK — `worker_processes auto;` (**8 workers actifs**, ~13 Mo RSS chacun) | Aligné sur les 8 vCPU |
-| **`worker_connections`** | **`768`** (défaut Ubuntu) | **Plafond bas** pour 1 000–2 000 connexions + WebSockets |
-| **FD limit par worker** | **Soft `1 024`** / Hard `524 288` (`21–23` FDs ouverts actuellement) | **`worker_rlimit_nofile` absent** → plafond effectif **~380–500 connexions proxifiées/worker** |
+| **Syntaxe & workers** | `nginx -t` OK - `worker_processes auto;` (**8 workers actifs**, ~13 Mo RSS chacun) | Aligné sur les 8 vCPU |
+| **`worker_connections`** | **`768`** (défaut Ubuntu) | **Plafond bas** pour 1 000-2 000 connexions + WebSockets |
+| **FD limit par worker** | **Soft `1 024`** / Hard `524 288` (`21-23` FDs ouverts actuellement) | **`worker_rlimit_nofile` absent** → plafond effectif **~380-500 connexions proxifiées/worker** |
 | **`multi_accept`** | Commenté (`# multi_accept on;`) | Non optimisé pour rafales de connexions |
 | **`gzip` / `gzip_types`** | `gzip on;` **mais `gzip_types` est commenté !** | **CRITIQUE :** Nginx ne compresse actuellement **que `text/html`**, pas `application/json` ni `application/javascript` ni GeoJSON ! |
 | **Codes HTTP (`scodi_access.log`, 9 572 requêtes récentes)** | `7 124`×`200`, `1 547`×`304`, `158`×`101` (WS), `479`×`401`, **`195`×`502`**, `12`×`404`, `9`×`400`, `8`×`500`, `4`×`499`, `4`×`403` | **`195` erreurs `502` = `195` erreurs upstream (`scodi_error.log`)**, très probablement causées par les redémarrages lors des 26 déploiements récents ; `479`×`401` concentrés sur `/api/messages/unread-count` (`106`) et `/api/alerts/unread-count` (`48`) |
@@ -86,24 +86,24 @@ Avant toute exécution sur `51.161.161.181`, les trois scripts ont été relus i
 
 ## 3. Limites & Goulots Réels Observés (Preuves Factuelles)
 
-1. **Goulot critique #1 — `gzip_types` commenté dans `/etc/nginx/nginx.conf` (interaction directe avec P0) :**
+1. **Goulot critique #1 - `gzip_types` commenté dans `/etc/nginx/nginx.conf` (interaction directe avec P0) :**
    - Dans `nginx.conf`, seul `gzip on;` est actif ; `gzip_types` est commenté, donc les réponses JSON (`/api/...`) et JS ne sont **pas compressées par Nginx**.
    - **Action obligatoire avant déploiement P0 en production :** comme la correction P0 `shouldCompressInNode()` coupe la compression Node.js derrière Nginx (`x-forwarded-for`), il faudra **impérativement activer `gzip_types` dans Nginx** (validé d'abord en préproduction) ou définir temporairement `ENABLE_APP_COMPRESSION=true` tant que Nginx ne compresse pas `application/json`.
-2. **Goulot critique #2 — Nginx bridé à `worker_connections 768` et `Max open files 1024` (soft) :**
-   - En mode reverse proxy (1 socket client + 1 socket upstream + Socket.IO persistant), la limite soft `1 024` FDs/worker et `768` connexions/worker créera des rejets `502` / `too many open files` lors de montées à 1 000–2 000 utilisateurs simultanés (même si le VPS a 8 vCPU / 24 Go RAM).
-3. **Goulot critique #3 — PostgreSQL 16 sur réglages d'usine (`shared_buffers = 128 MB`, `random_page_cost = 4`, `statement_timeout = 0`, `pg_stat_statements` absent) :**
+2. **Goulot critique #2 - Nginx bridé à `worker_connections 768` et `Max open files 1024` (soft) :**
+   - En mode reverse proxy (1 socket client + 1 socket upstream + Socket.IO persistant), la limite soft `1 024` FDs/worker et `768` connexions/worker créera des rejets `502` / `too many open files` lors de montées à 1 000-2 000 utilisateurs simultanés (même si le VPS a 8 vCPU / 24 Go RAM).
+3. **Goulot critique #3 - PostgreSQL 16 sur réglages d'usine (`shared_buffers = 128 MB`, `random_page_cost = 4`, `statement_timeout = 0`, `pg_stat_statements` absent) :**
    - Le VPS dispose de **24 Go de RAM**, mais PostgreSQL n'en utilise que `128 Mo` pour `shared_buffers`.
    - Déjà observables sur la petite base actuelle :
-     - `api_telemetry_events` (`21 700` lignes) : **`601` `seq_scan` / `8 322 325` lignes scannées** (`13 847` lignes/scan) — nécessitera un index adapté (`created_at`, `path_pattern`, etc.) validé en préproduction.
-     - `public.session` (`34 783` `seq_scan`) et `public.users` (`28 425` `seq_scan`) — confirment l'intérêt majeur des correctifs P0 (`CustomPGStore` throttlé + déduplication `isSuperAdmin`).
+     - `api_telemetry_events` (`21 700` lignes) : **`601` `seq_scan` / `8 322 325` lignes scannées** (`13 847` lignes/scan) - nécessitera un index adapté (`created_at`, `path_pattern`, etc.) validé en préproduction.
+     - `public.session` (`34 783` `seq_scan`) et `public.users` (`28 425` `seq_scan`) - confirment l'intérêt majeur des correctifs P0 (`CustomPGStore` throttlé + déduplication `isSuperAdmin`).
      - **4 index GiST en doublon** (`departements`, `protected_zones`, `regions`, `zones`) qui doublent le coût des écritures spatiales.
      - `public.hunting_guides` : **15 MB pour 1 seule ligne** (`6 dead_rows`) → présence probable d'images binaires/base64 volumineuses en base (`photo` + TOAST).
-4. **Goulot critique #4 — Node.js mono-processus sur 8 vCPU :**
-   - Le matériel (8 vCPU / 24 Go RAM) est sous-exploité à 12,5 % côté applicatif ; 1 seul processus Node.js plafonnera sur son Event Loop unique bien avant la saturation matérielle du VPS (notamment sur login `bcrypt`, sérialisation JSON et Socket.IO au-delà de 300–500 VUs).
-5. **Observation critique #5 — Volumétrie actuelle de production insuffisante pour des tests de charge réalistes :**
+4. **Goulot critique #4 - Node.js mono-processus sur 8 vCPU :**
+   - Le matériel (8 vCPU / 24 Go RAM) est sous-exploité à 12,5 % côté applicatif ; 1 seul processus Node.js plafonnera sur son Event Loop unique bien avant la saturation matérielle du VPS (notamment sur login `bcrypt`, sérialisation JSON et Socket.IO au-delà de 300-500 VUs).
+5. **Observation critique #5 - Volumétrie actuelle de production insuffisante pour des tests de charge réalistes :**
    - `scodi_prod` ne contient aujourd'hui que **8 utilisateurs, 1 chasseur, 1 permis, 41 messages et 0 alerte**. Une préproduction restaurée depuis le dump seul ne permettrait pas de mesurer le comportement à **2 000 utilisateurs**. Il faudra **générer un jeu de données synthétiques réaliste en préproduction** (2 000 comptes, chasseurs, permis, messages, alertes, notifications) en plus de l'anonymisation.
 6. **Points opérationnels secondaires :**
-   - `Swap: 0B` (recommandation : prévoir un swap minimal de 2–4 Go avec `vm.swappiness=10` en filet de sécurité anti-OOM lors d'une fenêtre de maintenance ultérieure).
+   - `Swap: 0B` (recommandation : prévoir un swap minimal de 2-4 Go avec `vm.swappiness=10` en filet de sécurité anti-OOM lors d'une fenêtre de maintenance ultérieure).
    - **26 releases** accumulées dans `/opt/scodi/releases` (prévoir la rotation automatique à 5 releases).
    - **479 erreurs `401`** dans `scodi_access.log` dominées par le polling `/api/messages/unread-count` (`106`) et `/api/alerts/unread-count` (`48`) → vérifier côté client que ces pollings s'arrêtent proprement dès réception d'un `401`.
 
@@ -114,19 +114,19 @@ Avant toute exécution sur `51.161.161.181`, les trois scripts ont été relus i
 ### 4.1 Production actuelle (`51.161.161.181`)
 - **Matériel actuel mesuré : 8 vCPU / 24 Go RAM / 200 Go disque rapide.**
 - **Conclusion capacitaire (estimation technique à valider par k6 en préprod) :**
-  - **Aucun upgrade matériel du VPS de production n'est nécessaire** pour la cible **100 à 300 utilisateurs simultanés** (et probablement jusqu'à **500–1 000 VUs** après optimisation logicielle + configuration).
+  - **Aucun upgrade matériel du VPS de production n'est nécessaire** pour la cible **100 à 300 utilisateurs simultanés** (et probablement jusqu'à **500-1 000 VUs** après optimisation logicielle + configuration).
   - La priorité absolue est **logicielle et de configuration** (à valider d'abord intégralement en préproduction) :
     1. Déploiement des correctifs P0 + pré-P1 (`syscodi-seo-mobile-step7`).
     2. Tuning **Nginx** (`worker_rlimit_nofile 65535`, `worker_connections 4096`, `multi_accept on`, activation `gzip_types` pour JSON/JS/CSS/GeoJSON, `keepalive` upstream).
     3. Tuning **PostgreSQL 16** adapté à 24 Go RAM (`shared_buffers = 4GB`, `effective_cache_size = 16GB`, `work_mem = 16MB`, `maintenance_work_mem = 512MB`, `random_page_cost = 1.1`, `effective_io_concurrency = 200`, `statement_timeout = 30s`, `idle_in_transaction_session_timeout = 60s`, `log_min_duration_statement = 250ms`, `pg_stat_statements`), plus création `CONCURRENTLY` des index validés en Étape 4.
     4. Pour le palier **500 → 2 000 utilisateurs simultanés (Phase P2)** : multi-instances Node.js (ex. 4 workers sur les 8 vCPU) + **PgBouncer** (transaction pooling) + **Redis** (sessions + `@socket.io/redis-adapter`), sans même avoir besoin de changer immédiatement de serveur si les tests P1/P2 confirment la marge CPU/RAM.
 
-### 4.2 Environnement de Préproduction Isolée (Prochaine étape — NON provisionnée)
+### 4.2 Environnement de Préproduction Isolée (Prochaine étape - NON provisionnée)
 - **Option A recommandée pour Étapes 4 & 5 (10 → 300 VUs) :**
-  - **VPS Ubuntu 24.04 LTS isolé : 4 vCPU / 8 Go RAM / 80–160 Go NVMe** (~12–25 € HT/mois) + petite instance séparée générateur k6 (2 vCPU / 4 Go RAM, facturation horaire ~2–5 €).
+  - **VPS Ubuntu 24.04 LTS isolé : 4 vCPU / 8 Go RAM / 80-160 Go NVMe** (~12-25 € HT/mois) + petite instance séparée générateur k6 (2 vCPU / 4 Go RAM, facturation horaire ~2-5 €).
   - **Indispensable :** restauration du dump anonymisé (`anonymize-preprod.sql`) **+ script de seeding synthétique** (2 000 utilisateurs, ~2 000 chasseurs, ~3 000 permis, ~20 000 messages, ~5 000 alertes / 50 000 notifications) pour que les plans `EXPLAIN (ANALYZE, BUFFERS)` et les tirs k6 soient représentatifs de l'objectif 2 000 utilisateurs.
-- **Option A+ (si souhait d'un test à l'échelle 1:1 jusqu'à 1 000–2 000 VUs dès la préprod) :**
-  - Clone temporaire **8 vCPU / 24 Go RAM** (identique à `vps-8fcd4844`, ~35–55 € HT pour 1 mois, résilié après campagne).
+- **Option A+ (si souhait d'un test à l'échelle 1:1 jusqu'à 1 000-2 000 VUs dès la préprod) :**
+  - Clone temporaire **8 vCPU / 24 Go RAM** (identique à `vps-8fcd4844`, ~35-55 € HT pour 1 mois, résilié après campagne).
 
 ---
 
@@ -136,7 +136,7 @@ Avant toute exécution sur `51.161.161.181`, les trois scripts ont été relus i
 
 ```text
 ========================================================================
- SYSCoDi — AUDIT PASSIF VPS & NODE.JS (LECTURE SEULE)
+ SYSCoDi - AUDIT PASSIF VPS & NODE.JS (LECTURE SEULE)
  Date UTC : 2026-12-01T12:20:42Z
  Hostname : vps-8fcd4844
 ========================================================================
@@ -301,14 +301,14 @@ users=8 | session=26 | active_sessions=131 | api_telemetry_events=21700 | idempo
 message_attachment_blobs=4 | alerts=0 | notifications=0 | messages=41 | permits=1 | hunters=1
 
 === 10. pg_stat_statements ===
-NOTICE: pg_stat_statements NON activé — activer en préproduction pour profiler les requêtes lentes.
+NOTICE: pg_stat_statements NON activé - activer en préproduction pour profiler les requêtes lentes.
 ```
 
 ### 5.3 Sortie `audit-nginx-passif.sh` (`2026-12-01T12:21:03Z`)
 
 ```text
 ========================================================================
- SYSCoDi — AUDIT PASSIF NGINX (LECTURE SEULE)
+ SYSCoDi - AUDIT PASSIF NGINX (LECTURE SEULE)
  Date UTC : 2026-12-01T12:21:03Z
 ========================================================================
 
@@ -330,8 +330,8 @@ worker_processes auto;
   # gzip_types text/plain text/css application/json application/javascript text/xml application/xml application/xml+rss text/javascript;
 
 ### 3. WORKERS & FD LIMITS
-1 master (8000 kB RSS) + 8 workers www-data (~12.6–13.4 MB RSS chacun)
-Open files par worker : 21–23 | Max open files : Soft 1024 / Hard 524288
+1 master (8000 kB RSS) + 8 workers www-data (~12.6-13.4 MB RSS chacun)
+Open files par worker : 21-23 | Max open files : Soft 1024 / Hard 524288
 
 ### 4. DIRECTIVES VHOST
 (aucune ligne retournée dans /etc/nginx/sites-enabled/ par grep -r)
@@ -363,7 +363,7 @@ Occurrences upstream timed out / connection refused / too many open files : 195
 
 ---
 
-## 6. Point d'Arrêt — Validation Humaine Requise
+## 6. Point d'Arrêt - Validation Humaine Requise
 
 Conformément aux consignes, **toutes les opérations s'arrêtent ici** :
 - **Aucune modification** n'a été apportée au VPS `51.161.161.181`.
@@ -371,5 +371,5 @@ Conformément aux consignes, **toutes les opérations s'arrêtent ici** :
 - **Aucun test de charge** n'a été lancé.
 
 Prochaines décisions attendues après votre validation de ce rapport :
-1. Validation du profil de préproduction isolée (**Option A : 4 vCPU / 8 Go RAM** ~12–25 € HT/mois, ou **Option A+ : 8 vCPU / 24 Go RAM** à l'identique du VPS de production pour tests 1:1).
+1. Validation du profil de préproduction isolée (**Option A : 4 vCPU / 8 Go RAM** ~12-25 € HT/mois, ou **Option A+ : 8 vCPU / 24 Go RAM** à l'identique du VPS de production pour tests 1:1).
 2. Autorisation de préparer le **script de seeding synthétique préprod** (2 000 utilisateurs + données métier réalistes, exécuté uniquement en préprod après `anonymize-preprod.sql`) afin que les **Étapes 4 (`EXPLAIN` + 9 index) et 5 (k6 10→300 VUs)** reflètent une vraie charge de 2 000 utilisateurs.

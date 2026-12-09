@@ -1,4 +1,4 @@
-# Scripts de monitoring et d'audit passif — SYSCoDi
+# Scripts de monitoring et d'audit passif - SYSCoDi
 
 Ces scripts sont conçus pour **protéger la production** : les 3 scripts d'audit (`audit-vps-passif.sh`, `audit-postgres-passif.sql`, `audit-nginx-passif.sh`) sont **strictement en lecture seule** (aucun redémarrage, aucune modification de fichier ou de paramètre, aucun secret affiché).
 

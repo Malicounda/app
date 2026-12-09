@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SCODI Lot 6D4 — Déploiement reproductible par release atomique & rollback
+# SCODI Lot 6D4 - Déploiement reproductible par release atomique & rollback
 # Source officielle : https://github.com/Malicounda/app.git (branche main)
 # Usage :
 #   ./deploy-release.sh deploy [<GIT_REF>]

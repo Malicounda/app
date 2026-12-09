@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SYSCoDi — Moniteur temps réel durant un palier de test k6 (Environnement de TEST)
+# SYSCoDi - Moniteur temps réel durant un palier de test k6 (Environnement de TEST)
 # Collecte toutes les 5s : CPU, RAM, Load, TCP, Node.js RSS/CPU, connexions PostgreSQL
 # Sortie : CSV horodaté exploitable pour graphiques CPU/RAM et corrélation k6.
 # Usage : ./monitor-load-test.sh [OUT_CSV] [INTERVAL_SEC] [PG_DB]

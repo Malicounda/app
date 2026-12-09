@@ -1,4 +1,4 @@
-# SCODI — Runbook d'infrastructure VPS (Indépendant du fournisseur)
+# SCODI - Runbook d'infrastructure VPS (Indépendant du fournisseur)
 
 > **Statut :** Infrastructure OVHcloud active (`https://syscodi.org`). Les anciens services Render et Supabase ont été décommissionnés définitivement le `2026-12-04`.
 
@@ -77,7 +77,7 @@ Créer les répertoires système et appliquer des permissions strictes :
 | Chemin | Propriétaire | Permissions | Rôle |
 | --- | --- | --- | --- |
 | `/opt/scodi/releases` | `scodi:scodi` | `0750` | Releases horodatées (conservation N et N-1) |
-| `/opt/scodi/current` | symlink `scodi:scodi` | — | Pointeur atomique vers la release active |
+| `/opt/scodi/current` | symlink `scodi:scodi` | - | Pointeur atomique vers la release active |
 | `/var/lib/scodi/uploads` | `scodi:scodi` | `0750` | Stockage persistant des pièces jointes et uploads (`STORAGE_PATH`) |
 | `/var/backups/scodi` | `postgres:scodi` (ou `root:scodi`) | `0750` | Sauvegardes PostgreSQL, uploads et copies masquées de config |
 | `/etc/scodi` | `root:scodi` | `0750` | Répertoire de configuration système |

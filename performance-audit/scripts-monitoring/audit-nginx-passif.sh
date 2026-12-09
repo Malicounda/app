@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SYSCoDi — Audit passif Nginx (100 % LECTURE SEULE)
+# SYSCoDi - Audit passif Nginx (100 % LECTURE SEULE)
 # Inspecte workers, keep-alive, gzip, limites, codes HTTP 4xx/5xx et latences
 # sans modifier aucun fichier et sans exposer de secrets ni tokens.
 # Usage : sudo bash audit-nginx-passif.sh > nginx-audit-$(date -u +%Y%m%dT%H%M%SZ).txt
@@ -8,7 +8,7 @@
 set -euo pipefail
 
 echo "========================================================================"
-echo " SYSCoDi — AUDIT PASSIF NGINX (LECTURE SEULE)"
+echo " SYSCoDi - AUDIT PASSIF NGINX (LECTURE SEULE)"
 echo " Date UTC : $(date -u +%FT%TZ)"
 echo "========================================================================"
 
@@ -52,7 +52,7 @@ else
 fi
 
 echo ""
-echo "### 6. ERREURS RÉCENTES NGINX (ERROR LOG — COMPTE PAR NIVEAU)"
+echo "### 6. ERREURS RÉCENTES NGINX (ERROR LOG - COMPTE PAR NIVEAU)"
 ERROR_LOG="/var/log/nginx/scodi_error.log"
 [ ! -f "${ERROR_LOG}" ] && ERROR_LOG="/var/log/nginx/error.log"
 if [ -f "${ERROR_LOG}" ]; then

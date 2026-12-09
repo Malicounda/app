@@ -1,8 +1,8 @@
-# Rapport d'Audit Indépendant de Sécurité Pré-Provisionnement — SYSCoDi (Mission P1)
+# Rapport d'Audit Indépendant de Sécurité Pré-Provisionnement - SYSCoDi (Mission P1)
 
 - **Date :** 2026-12-01
 - **Objet :** Audit statique indépendant de l'architecture de préproduction (Option A) et des 4 scripts d'exécution (`anonymize-preprod.sql`, `seed-preprod-synthetic.sql`, `run-preprod-prepare.sh`, `verify-preprod-isolation.sh`) avant tout achat ou provisionnement.
-- **Périmètre strict respecté :** 100 % audit statique local — aucun VPS provisionné, aucune commande exécutée sur `51.161.161.181`, aucune restauration/anonymisation/seeding exécuté, aucun test k6 lancé.
+- **Périmètre strict respecté :** 100 % audit statique local - aucun VPS provisionné, aucune commande exécutée sur `51.161.161.181`, aucune restauration/anonymisation/seeding exécuté, aucun test k6 lancé.
 
 ---
 
@@ -24,7 +24,7 @@
 | **SEC-03** | **CRITIQUE** | `run-preprod-prepare.sh` & `verify-preprod-isolation.sh` | Variables d'environnement PostgreSQL (`PGHOST`, `PGDATABASE`, `PGPORT`, `PGSERVICE`, etc.) non purgées et appel recommandé via `sudo -E`. | **Contournement de garde-fou :** un opérateur ayant `PGHOST=51.161.161.181` dans son shell pouvait rediriger `psql`/`pg_restore` vers un hôte distant. | Ajout de `unset PGHOST PGPORT PGDATABASE PGUSER PGPASSWORD PGPASSFILE PGSERVICE PGSERVICEFILE PGOPTIONS` + `sudo -u postgres env -i PATH=/usr/bin:/bin ...` + garde SQL `inet_server_addr()` strictement local (`NULL`/loopback, ≠ `51.161.161.181`) + refus absolu si `scodi_prod` existe sur le cluster PostgreSQL local. |
 | **SEC-04** | **CRITIQUE** | `run-preprod-prepare.sh` & `plan-preproduction.md` | (1) Ne vérifiait pas que `scodi-api` était arrêté avant `pg_restore` ; (2) aucun `trap` de nettoyage de `scodi_preprod` en cas d'interruption avant fin d'anonymisation ; (3) aucune suppression sécurisée du dump brut ni support de déchiffrement en mémoire `tmpfs`. | Fenêtre d'exposition de données personnelles réelles à l'application ou persistance de données non anonymisées après un `Ctrl+C`/erreur. | Verrou `systemctl is-active --quiet scodi-api` → `exit 2` ; déchiffrement `.dump.gpg`/`.dump.age` en `/dev/shm` (`0700`) ; `trap cleanup_on_exit` exécutant **`DROP DATABASE scodi_preprod`** si `RESTORE_STARTED=1 && ANON_COMPLETED=0` ; **`shred -u -n 3`** automatique du dump brut après anonymisation réussie. |
 | **SEC-05** | **HAUTE** | `run-preprod-prepare.sh:68,98,104` | Mot de passe passé via `PREPROD_TEST_PASSWORD='...' sudo -E` (exposé dans `~/.bash_history`) et hash bcrypt passé en argument `-v preprod_pw_hash=...` (visible dans `ps aux` / `/proc/<pid>/cmdline`). | Fuite du secret de test dans l'historique shell et la table des processus. | Lecture via `--password-file` (`chmod 600` en `/dev/shm`) ou `read -r -s` silencieux ; passage du hash à `node` par `stdin` et à `psql` via un fichier temporaire `\set` en `/dev/shm` (`chown postgres`, `chmod 600`), détruit par `shred` dans le `trap EXIT`. |
-| **SEC-06** | **HAUTE** | `verify-preprod-isolation.sh:14,169` & `run-preprod-prepare.sh:109` | (1) `ENV_FILE` surchargeable par variable d'environnement (contournement vers un faux fichier `.env`) et aucune vérification que `scodi-api.service` pointe bien vers `/etc/scodi/scodi-preprod.env` ; (2) `run-preprod-prepare.sh` appelait `verify-preprod-isolation.sh` alors que `scodi-api` doit être arrêté → échec garanti du `curl` health check. | Faux positif/négatif de validation et blocage du pipeline de préparation. | Chemins verrouillés en `readonly` (`/etc/scodi/scodi-preprod.env`, `scodi_preprod`, `/opt/scodi/current`), contrôle de `systemctl cat scodi-api`, et séparation propre `--pre-start` (`V1`–`V5`) vs `--post-start` (`V1`–`V8`). |
+| **SEC-06** | **HAUTE** | `verify-preprod-isolation.sh:14,169` & `run-preprod-prepare.sh:109` | (1) `ENV_FILE` surchargeable par variable d'environnement (contournement vers un faux fichier `.env`) et aucune vérification que `scodi-api.service` pointe bien vers `/etc/scodi/scodi-preprod.env` ; (2) `run-preprod-prepare.sh` appelait `verify-preprod-isolation.sh` alors que `scodi-api` doit être arrêté → échec garanti du `curl` health check. | Faux positif/négatif de validation et blocage du pipeline de préparation. | Chemins verrouillés en `readonly` (`/etc/scodi/scodi-preprod.env`, `scodi_preprod`, `/opt/scodi/current`), contrôle de `systemctl cat scodi-api`, et séparation propre `--pre-start` (`V1`-`V5`) vs `--post-start` (`V1`-`V8`). |
 | **SEC-07** | **HAUTE** | `seed-preprod-synthetic.sql:591` | Répartition `fanout <= 2` donnait **exactement `200`** notifications par agent dans `1..50` (pas `> 200` !) et `fanout 3..10` pouvait occasionnellement dupliquer un destinataire `(user_id, alert_id)`. | Échec du test `V6` (`ALL_CNT -gt 200` aurait retourné `200`) et doublons possibles de notifications sur une même alerte. | Corrigé : `fanout <= 3` → pool `1..50` (**exactement `300` alertes/agent**), `fanout 4..10` → pool disjoint `51..500` avec pas premier `53` (`6 × 53 = 318 < 450` → **0 doublon garanti**). |
 | **SEC-08** | **HAUTE** | `plan-preproduction.md` (`V7`) | Test `gzip` initialement prévu sur `/api/v1/health` (~30 octets), inférieur à `gzip_min_length 1024`. De plus, `curl https://<DOMAINE_PREPROD>` depuis le VPS lui-même serait bloqué sous `UFW default deny outgoing`. | Test `V7` **irréaliste** (échec systématique garanti). | Corrigé dans `verify-preprod-isolation.sh` (`V7`) : `curl --resolve <HOST>:443:127.0.0.1` sur `/api/v1/eco-zones` (public, > 100 Ko) avec `allow 127.0.0.1; allow ::1;` dans Nginx préprod. |
 | **SEC-09** | **HAUTE** | `anonymize-preprod.sql` (couverture PII & assertions) | `users.public_id`, `permits.metadata` et `hunter_dossier_verifications` n'étaient pas nettoyés ; `agents.matricule_sol` divergeait de `users.matricule` après le trigger `0044` ; absence d'assertion finale avant `COMMIT`. | Données résiduelles possibles ou incohérence `users`/`agents`. | Couverture ajoutée pour `public_id`, `permits.metadata`, `hunter_dossier_verifications` ; alignement `agents.matricule_sol = COALESCE(upper(users.matricule), ...)` ; bloc d'assertion bloquant avant `COMMIT` (rollback complet si `bad_emails > 0` ou `rem_push > 0`). |
@@ -34,7 +34,7 @@
 
 ---
 
-## 3. Audit Détaillé — Sécurité Réseau (Entrant & Sortant)
+## 3. Audit Détaillé - Sécurité Réseau (Entrant & Sortant)
 
 - **Défaut précédent :** `UFW default allow outgoing` laissait toute sortie libre (incompatible avec la promesse d'isolation réseau).
 - **Politique corrigée :**
@@ -42,7 +42,7 @@
   - `insert 1 deny out to 51.161.161.181` (priorité absolue : impossible d'atteindre la production même durant la fenêtre d'installation).
   - `deny out 25/tcp`, `465/tcp`, `587/tcp` (blocage noyau SMTP).
   - **Exceptions permanentes minimales :** `lo` (loopback), `53/udp` + `53/tcp` (DNS), `123/udp` (NTP `chrony`).
-  - **Exceptions temporaires de déploiement :** `80/tcp` et `443/tcp` sortants autorisés **uniquement** pendant les Phases A–B (`apt`, NodeSource, GitHub, `npm ci`, Certbot), puis **supprimés (`ufw delete allow out 80/tcp && ufw delete allow out 443/tcp`) avant restauration et démarrage de `scodi-api`**.
+  - **Exceptions temporaires de déploiement :** `80/tcp` et `443/tcp` sortants autorisés **uniquement** pendant les Phases A-B (`apt`, NodeSource, GitHub, `npm ci`, Certbot), puis **supprimés (`ufw delete allow out 80/tcp && ufw delete allow out 443/tcp`) avant restauration et démarrage de `scodi-api`**.
 - **Cohérence UFW ↔ Nginx :**
   - UFW n'accepte `443/tcp` entrant que depuis `<IP_ADMIN>` et `<IP_GENERATEUR_K6>` (port `80/tcp` fermé ; privilégier Certbot DNS-01).
   - Nginx applique la même liste blanche (`allow 127.0.0.1; allow ::1; allow <IP_ADMIN>; allow <IP_GENERATEUR_K6>; deny all;`) + `X-Robots-Tag "noindex, nofollow, noarchive"`.
@@ -50,7 +50,7 @@
 
 ---
 
-## 4. Audit Détaillé — Protection du Dump & Contournements `sudo`/Env
+## 4. Audit Détaillé - Protection du Dump & Contournements `sudo`/Env
 
 - **Chiffrement :** le dump de production est chiffré (`gpg --symmetric --cipher-algo AES256` ou `age`) avant transport SSH (`scp` avec clé dédiée préprod), déchiffré exclusivement en `tmpfs` (`/dev/shm`, `chmod 700`) et détruit par `shred -u -n 3` dès la fin de l'anonymisation.
 - **Anti-contournement `sudo` / variables d'environnement :**
@@ -62,10 +62,10 @@
 
 ---
 
-## 5. Audit des Contrôles `V1`–`V8`
+## 5. Audit des Contrôles `V1`-`V8`
 
 Tous les contrôles `V1` à `V8` ont été vérifiés contre les routes et comportements réels du code (`server/index.ts`, `server/controllers/alerts.controller.ts`, `server/lib/socketAuth.ts`, `server/lib/passwordHash.ts`, `server/services/notification.service.ts`) :
-- Chaque contrôle est désormais **exécutable sans intervention manuelle** via `verify-preprod-isolation.sh --pre-start` (`V1`–`V5`) et `--post-start` (`V1`–`V8`).
+- Chaque contrôle est désormais **exécutable sans intervention manuelle** via `verify-preprod-isolation.sh --pre-start` (`V1`-`V5`) et `--post-start` (`V1`-`V8`).
 - Chaque contrôle dispose d'un **résultat attendu mesurable**, d'un **critère binaire `PASS`/`FAIL`** et provoque un **arrêt automatique (`exit 1`)** au moindre échec.
 - Les deux hypothèses irréalistes détectées (`gzip` sur `/api/v1/health` < 1 Ko, et `ALL_CNT > 200` alors que `fanout <= 2` produisait exactement `200`) ont été corrigées.
 
@@ -73,12 +73,12 @@ Tous les contrôles `V1` à `V8` ont été vérifiés contre les routes et compo
 
 ## 6. Conditions Non Négociables au Moment du Provisionnement (Checklist GO)
 
-Le **GO pour le provisionnement du VPS Option A (4 vCPU / 8 Go RAM / 80–160 Go NVMe)** est valide **sous réserve** de respecter strictement ces 5 conditions lors de la mise en œuvre :
+Le **GO pour le provisionnement du VPS Option A (4 vCPU / 8 Go RAM / 80-160 Go NVMe)** est valide **sous réserve** de respecter strictement ces 5 conditions lors de la mise en œuvre :
 
 1. **Identités & secrets neufs :** paire SSH `id_ed25519_scodi_preprod`, mot de passe PostgreSQL `scodi_preprod_app`, `SESSION_SECRET` et `JWT_SECRET` générés ex nihilo (zéro réutilisation de production).
 2. **Fermeture egress avant restauration :** exécuter `ufw delete allow out 80/tcp && ufw delete allow out 443/tcp` **avant** de lancer `run-preprod-prepare.sh` et **avant** tout démarrage de `scodi-api`.
-3. **Transfert chiffré du `.dump` seul :** transférer uniquement `scodi_prod.dump.gpg` (ou `.age`) + `SHA256SUMS` — **jamais** `uploads.tar.gz`, `/etc/scodi/scodi.env` ni `serviceAccountKey.json`.
+3. **Transfert chiffré du `.dump` seul :** transférer uniquement `scodi_prod.dump.gpg` (ou `.age`) + `SHA256SUMS` - **jamais** `uploads.tar.gz`, `/etc/scodi/scodi.env` ni `serviceAccountKey.json`.
 4. **Validation bloquante en deux temps :**
    - `verify-preprod-isolation.sh --pre-start` = `PASS` (0 échec) **avant** le premier démarrage de `scodi-api` et **avant** la création du snapshot `baseline-seeded.dump`.
    - `verify-preprod-isolation.sh --post-start` = `PASS` (0 échec) **avant** d'autoriser les Étapes 4 (`EXPLAIN` + 9 index) et 5 (k6 10→300 VUs).
-5. **Destruction du secret temporaire :** `shred -u -n 3 /dev/shm/preprod_pw.txt` immédiatement après `V1`–`V8`.
+5. **Destruction du secret temporaire :** `shred -u -n 3 /dev/shm/preprod_pw.txt` immédiatement après `V1`-`V8`.

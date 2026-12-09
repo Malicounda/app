@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SCoDi — Déploiement CI/CD versionné, sauvegarde pré-déploiement, health check,
+# SCoDi - Déploiement CI/CD versionné, sauvegarde pré-déploiement, health check,
 # surveillance HTTP 5xx (> 2 %) et rollback automatique.
 # Usage :
 #   ./deploy-ci-release.sh deploy-artifact /tmp/scodi-release-<TAG>.tar.gz

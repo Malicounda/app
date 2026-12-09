@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SCODI Lot 6D4 — Sauvegarde quotidienne automatisée (PostgreSQL + Uploads + Config)
+# SCODI Lot 6D4 - Sauvegarde quotidienne automatisée (PostgreSQL + Uploads + Config)
 # Ne jamais exécuter en dehors du serveur cible autorisé.
 # ==============================================================================
 set -euo pipefail

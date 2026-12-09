@@ -1,4 +1,4 @@
-# Continuité des applications mobiles (EF Alerte & SN Chasse) — Architecture OVHcloud
+# Continuité des applications mobiles (EF Alerte & SN Chasse) - Architecture OVHcloud
 
 ## 1. Statut de la migration (complétée côté backend)
 

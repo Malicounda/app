@@ -1,5 +1,5 @@
-# INACTIF VOLONTAIREMENT — Ne déplacer vers .github/workflows/db-migrate.yml qu'après validation explicite.
-name: DB — Controlled SQL Migration (backup + manual approval)
+# INACTIF VOLONTAIREMENT - Ne déplacer vers .github/workflows/db-migrate.yml qu'après validation explicite.
+name: DB - Controlled SQL Migration (backup + manual approval)
 
 on:
   workflow_dispatch:

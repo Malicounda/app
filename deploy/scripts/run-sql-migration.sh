@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SCoDi — Exécution contrôlée d'une migration SQL (sauvegarde préalable + vérif)
+# SCoDi - Exécution contrôlée d'une migration SQL (sauvegarde préalable + vérif)
 # Usage :
 #   PG_DATABASE=scodi_prod VERIFY_ONLY=false ./run-sql-migration.sh <MIGRATION_SQL> <VERIFY_SQL>
 # ==============================================================================

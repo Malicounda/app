@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SYSCoDi — Watchdog indépendant de protection de la production (Option 2, v2)
+# SYSCoDi - Watchdog indépendant de protection de la production (Option 2, v2)
 # ==============================================================================
 # Tourne en arrière-plan pendant chaque palier k6 sur `scodi_bench`.
 # Sonde toutes les 2 secondes :

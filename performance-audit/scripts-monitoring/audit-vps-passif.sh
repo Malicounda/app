@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SYSCoDi — Audit passif VPS, Node.js, Services & Sauvegardes (100 % LECTURE SEULE)
+# SYSCoDi - Audit passif VPS, Node.js, Services & Sauvegardes (100 % LECTURE SEULE)
 # Ne redémarre aucun service, ne modifie aucun fichier, n'affiche aucun secret.
 # Usage sur le VPS : sudo bash audit-vps-passif.sh > vps-audit-$(date -u +%Y%m%dT%H%M%SZ).txt
 # ==============================================================================
 set -euo pipefail
 
 echo "========================================================================"
-echo " SYSCoDi — AUDIT PASSIF VPS & NODE.JS (LECTURE SEULE)"
+echo " SYSCoDi - AUDIT PASSIF VPS & NODE.JS (LECTURE SEULE)"
 echo " Date UTC : $(date -u +%FT%TZ)"
 echo " Hostname : $(hostname)"
 echo "========================================================================"
@@ -33,7 +33,7 @@ lsblk -d -o NAME,ROTA,SIZE,TYPE,MODEL 2>/dev/null || lsblk -o NAME,SIZE,TYPE,MOU
 if command -v iostat >/dev/null 2>&1; then
   iostat -xz 1 2
 else
-  echo "(sysstat/iostat non installé — lecture /proc/diskstats)"
+  echo "(sysstat/iostat non installé - lecture /proc/diskstats)"
   head -n 20 /proc/diskstats
 fi
 

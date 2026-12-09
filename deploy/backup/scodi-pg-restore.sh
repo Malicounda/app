@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SCODI Lot 6D4 — Script de test de restauration isolée (base test uniquement)
+# SCODI Lot 6D4 - Script de test de restauration isolée (base test uniquement)
 # GARDE DE SÉCURITÉ : refuse catégoriquement scodi_prod et toute base non test.
 # Usage : ./scodi-pg-restore.sh /var/backups/scodi/daily/<TIMESTAMP> [scodi_restore_test]
 # ==============================================================================

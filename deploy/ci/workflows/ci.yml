@@ -1,5 +1,5 @@
-# INACTIF VOLONTAIREMENT — Ne déplacer vers .github/workflows/ci.yml qu'après validation explicite.
-name: CI — Build, Tests & Security
+# INACTIF VOLONTAIREMENT - Ne déplacer vers .github/workflows/ci.yml qu'après validation explicite.
+name: CI - Build, Tests & Security
 
 on:
   push:

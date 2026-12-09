@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SCoDi — Surveillance post-déploiement du taux HTTP 5xx sur fenêtre définie
+# SCoDi - Surveillance post-déploiement du taux HTTP 5xx sur fenêtre définie
 # Retourne 0 si sain, 1 si health échoue ou taux 5xx > MAX_5XX_PERCENT.
 # ==============================================================================
 set -euo pipefail
