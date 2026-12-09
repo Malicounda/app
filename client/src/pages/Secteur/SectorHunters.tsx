@@ -386,7 +386,7 @@ export default function SectorHunters() {
               ) : nationalError ? (
                 <div className="flex justify-center items-center h-32">
                   <p className="text-destructive text-center">
-                    Erreur lors du chargement des chasseurs. Il est possible que l'accès à la liste nationale soit désactivé par l'administrateur.
+                    Erreur lors du chargement de la liste nationale des chasseurs. Veuillez réessayer.
                   </p>
                 </div>
               ) : filteredNationalHunters.length === 0 ? (

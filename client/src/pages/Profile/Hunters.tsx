@@ -542,7 +542,7 @@ export default function Hunters() {
             <div className="p-8 text-center">Chargement des chasseurs...</div>
           ) : error ? (
             <div className="p-8 text-center text-red-500">
-              Erreur: Impossible de charger les chasseurs{activeTab === 'all' ? " (l'accès national peut être désactivé par l'administrateur)." : ''}
+              Erreur : impossible de charger la liste des chasseurs. Veuillez réessayer.
             </div>
           ) : filteredHunters && filteredHunters.length > 0 ? (
             <div className="overflow-x-auto rounded-lg print:overflow-visible">

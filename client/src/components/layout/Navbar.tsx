@@ -101,19 +101,6 @@ export default function Navbar() {
     navItems = isSuperAdmin ? [] : adminNavItems;
   }
 
-  const roleLabel =
-    normalizedRole === "admin"
-      ? (isSuperAdmin ? "Super Administrateur" : "Administrateur")
-      : normalizedRole === "agent" || normalizedRole.includes("regional")
-        ? "Agent Régional"
-        : normalizedRole === "sub-agent" || normalizedRole.includes("secteur")
-          ? "Agent Secteur"
-          : normalizedRole === "hunter"
-            ? "Chasseur"
-            : normalizedRole.includes("guide")
-              ? "Guide de chasse"
-              : "";
-
   return (
     <nav className="sticky top-0 z-50 w-full bg-[#e9edf3] pt-2.5 pb-1.5 px-2 sm:px-4">
       <div className="w-full max-w-7xl mx-auto">
@@ -170,12 +157,6 @@ export default function Navbar() {
             </ul>
           </div>
           <div className="hidden md:flex flex-1 justify-end items-center gap-2">
-            {roleLabel && (
-              <div className="hidden md:flex px-3 py-1.5 bg-white/95 border border-slate-200/90 text-slate-600 rounded-xl shadow-xs text-xs font-medium items-center whitespace-nowrap">
-                <span>{roleLabel}</span>
-              </div>
-            )}
-
             {normalizedRole === "admin" && isSuperAdmin && (
               <button
                 type="button"

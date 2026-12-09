@@ -55,9 +55,22 @@ const baseHunterSchema = z.object({
 // Récupérer la liste nationale complète des chasseurs (tous)
 router.get('/all', isAuthenticated, async (req: Request, res: Response) => {
   try {
-    // Autoriser admin, agent, sub-agent à consulter la liste nationale
-    const role = (req.user as any)?.role as string | undefined;
-    if (!role || !['admin', 'agent', 'sub-agent'].includes(role)) {
+    // Autoriser tous les comptes opérationnels (admin, agent régional, agent secteur, sous-secteur, brigade, triage, poste de contrôle)
+    // à consulter la liste nationale des chasseurs sans blocage par un ancien flag désactivé.
+    const rawRole = String((req.user as any)?.role || '').trim().toLowerCase().replace(/[_\s]+/g, '-');
+    const isSuperAdmin = Boolean((req.user as any)?.isSuperAdmin);
+    const allowedRoles = new Set([
+      'admin',
+      'agent',
+      'sub-agent',
+      'agent-secteur',
+      'sous-secteur',
+      'brigade',
+      'triage',
+      'poste-control',
+      'poste-controle',
+    ]);
+    if (!isSuperAdmin && !allowedRoles.has(rawRole)) {
       return res.status(403).json({ message: "Accès refusé" });
     }
 
@@ -66,32 +79,6 @@ router.get('/all', isAuthenticated, async (req: Request, res: Response) => {
       if (pagination.limit === null) return items;
       return items.slice(pagination.offset, pagination.offset + pagination.limit);
     };
-
-    // Admin: toujours autorisé
-    if (role === 'admin') {
-      const list = sliceIfPaginated(await storage.getAllHunters());
-      const withMeta = await attachRegisteredBy(list as any);
-      setPaginationHeaders(res, pagination, withMeta.length);
-      return res.json(withMeta);
-    }
-
-    // Pour agent et sub-agent: vérifier le flag national
-    let nationalOverride = false;
-    try {
-      const rows: any[] = await db.execute(sql`SELECT value FROM settings WHERE key = 'national_agent_override' LIMIT 1`);
-      if (rows && rows.length > 0) {
-        const raw = (rows[0] as any).value;
-        if (typeof raw === 'string') {
-          try { nationalOverride = raw === 'true' ? true : !!JSON.parse(raw)?.enabled; } catch { nationalOverride = raw === 'true'; }
-        } else if (typeof raw === 'object' && raw !== null) {
-          nationalOverride = !!raw.enabled;
-        }
-      }
-    } catch {}
-
-    if (!nationalOverride) {
-      return res.status(403).json({ message: "Accès refusé: l'accès national est désactivé par l'administrateur" });
-    }
 
     const list = sliceIfPaginated(await storage.getAllHunters());
     const withMeta = await attachRegisteredBy(list as any);
@@ -341,24 +328,26 @@ router.get('/search', isAuthenticated, async (req: Request, res: Response) => {
       return res.status(400).json({ message: "Paramètre 'q' requis" });
     }
 
-    // Déterminer périmètre si override national désactivé
-    const role = String((req.user as any)?.role || '');
-    const isGuideCaller = role.toLowerCase() === 'hunting-guide' || role.toLowerCase() === 'guide';
+    // Déterminer périmètre de recherche (les agents opérationnels accèdent à la liste nationale)
+    const role = String((req.user as any)?.role || '').trim().toLowerCase().replace(/[_\s]+/g, '-');
+    const isSuperAdmin = Boolean((req.user as any)?.isSuperAdmin);
+    const isGuideCaller = role === 'hunting-guide' || role === 'guide';
+    const hasNationalSearchAccess =
+      isSuperAdmin ||
+      isGuideCaller ||
+      [
+        'admin',
+        'agent',
+        'sub-agent',
+        'agent-secteur',
+        'sous-secteur',
+        'brigade',
+        'triage',
+        'poste-control',
+        'poste-controle',
+      ].includes(role);
     const userRegion = String((req.user as any)?.region || '');
     const userDepartement = String((req.user as any)?.departement || (req.user as any)?.zone || '');
-
-    let nationalOverride = false;
-    try {
-      const rows: any[] = await db.execute(sql`SELECT value FROM settings WHERE key = 'national_agent_override' LIMIT 1`);
-      if (rows && rows.length > 0) {
-        const rawV = (rows[0] as any).value;
-        if (typeof rawV === 'string') {
-          try { nationalOverride = rawV === 'true' ? true : !!JSON.parse(rawV)?.enabled; } catch { nationalOverride = rawV === 'true'; }
-        } else if (typeof rawV === 'object' && rawV !== null) {
-          nationalOverride = !!rawV.enabled;
-        }
-      }
-    } catch {}
 
     // Construire le WHERE (inclut nom complet, CNI, téléphone et n° permis)
     const escaped = q.replace(/'/g, "''");
@@ -375,10 +364,10 @@ router.get('/search', isAuthenticated, async (req: Request, res: Response) => {
         )`;
 
     let scopeFilter = '';
-    if (!nationalOverride && role && role !== 'admin' && !isGuideCaller) {
-      if (role === 'agent' && userRegion) {
+    if (!hasNationalSearchAccess && role) {
+      if (userRegion) {
         scopeFilter = ` AND (h.region IS NOT NULL AND lower(h.region) = lower('${userRegion.replace(/'/g, "''")}'))`;
-      } else if ((role === 'sub-agent' || role === 'sub_agent') && userDepartement) {
+      } else if (userDepartement) {
         scopeFilter = ` AND (h.departement IS NOT NULL AND lower(h.departement) = lower('${userDepartement.replace(/'/g, "''")}'))`;
       }
     }
