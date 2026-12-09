@@ -6,6 +6,7 @@ import App from "./App";
 import "./index.css";
 import "./styles/responsive.css";
 import { initPWA } from "./lib/pwaUtils";
+import { initApkCrashReporter } from "./lib/apkCrashReporter";
 import { logEnvironmentInfo } from "./utils/environment";
 import { tryReloadOnceForStaleChunk } from "./utils/lazyWithRetry";
 import { Preferences } from "@capacitor/preferences";
@@ -19,8 +20,9 @@ if (typeof window !== "undefined") {
   });
 }
 
-// Initialiser les fonctionnalités PWA (Service Worker + offline fetch)
+// Initialiser les fonctionnalités PWA (Service Worker + offline fetch) et le collecteur de crashs APK/client
 initPWA();
+initApkCrashReporter();
 
 // Imposer le domaine selon l'APK dès le démarrage
 try {

@@ -1,5 +1,6 @@
 import { isCapacitorNative, isChasseAPK } from '@/utils/environment';
 import { OTA_BASE_URL, OTA_BUILTIN_BUNDLE_ID } from './otaBuildInfo';
+import { reportApkCrash } from './apkCrashReporter';
 
 export type OtaChannel = 'alerte' | 'chasse';
 
@@ -66,6 +67,18 @@ export async function markOtaReady(): Promise<void> {
     readyCalled = true;
     if (result.rollback) {
       console.warn('[OTA] Rollback effectué vers le bundle par défaut après échec du bundle précédent:', result.previousBundleId);
+      void reportApkCrash({
+        errorType: 'ota_error',
+        severity: 'error',
+        isFatal: false,
+        errorName: 'OTA_ROLLBACK',
+        errorMessage: `Rollback OTA automatique après échec du bundle ${result.previousBundleId || 'inconnu'}`,
+        extraContext: {
+          previousBundleId: result.previousBundleId || null,
+          currentBundleId: result.currentBundleId || null,
+          channel: getOtaChannel(),
+        },
+      });
     } else if (result.currentBundleId) {
       console.log('[OTA] Bundle actif prêt:', result.currentBundleId);
     }

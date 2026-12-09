@@ -50,6 +50,13 @@ import {
 import { isObjectStorageConfigured } from './lib/objectStorage.js';
 import { closeBackgroundQueues } from './lib/jobQueue.js';
 import { handleMetricsRequest, metricsMiddleware } from './lib/metrics.js';
+import {
+  recordInvalidJwt,
+  recordRateLimitHit,
+  recordUnhandledServerException,
+  securityInspectionMiddleware,
+  startSecurityMonitorTimers,
+} from './lib/securityMonitor.js';
 
 // Configuration des chemins de fichiers pour les modules ES
 const __filename = fileURLToPath(import.meta.url);
@@ -259,6 +266,9 @@ const sessionConfig: session.SessionOptions = {
 const sessionMiddleware = session(sessionConfig);
 app.use(sessionMiddleware);
 
+// Sonde SOC & WAF applicatif non bloquante (détection SQLi/XSS/Traversal/Scanners/Surcharge/Latence/5xx)
+app.use(securityInspectionMiddleware);
+
 // ── Route publique de health-check (pour cron-job.org / UptimeRobot / OVH) ──
 // Placée AVANT tout middleware d'authentification pour éviter le 401
 app.get(['/api/health', '/api/v1/health'], (_req: Request, res: Response) => {
@@ -310,7 +320,10 @@ const authLimiter = rateLimit({
   legacyHeaders: false,
   passOnStoreError: true,
   ...(authRateStore ? { store: authRateStore } : {}),
-  message: { message: 'Trop de tentatives échouées. Veuillez réessayer dans 15 minutes.' },
+  handler: (req, res) => {
+    recordRateLimitHit(req, 'auth');
+    res.status(429).json({ message: 'Trop de tentatives échouées. Veuillez réessayer dans 15 minutes.' });
+  },
 });
 
 const apiLimiter = rateLimit({
@@ -320,7 +333,10 @@ const apiLimiter = rateLimit({
   legacyHeaders: false,
   passOnStoreError: true,
   ...(apiRateStore ? { store: apiRateStore } : {}),
-  message: { message: 'Trop de requêtes. Veuillez patienter un instant.' },
+  handler: (req, res) => {
+    recordRateLimitHit(req, 'api');
+    res.status(429).json({ message: 'Trop de requêtes. Veuillez patienter un instant.' });
+  },
 });
 
 app.use(['/api/auth/login', '/api/v1/auth/login'], authLimiter);
@@ -365,10 +381,11 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     // Armes (types, marques, calibres) pour formulaires publics
     if (p.startsWith('/api/weapons')) return true;
 
-    // Domaines publics et contact support public (accueil / vitrine)
+    // Domaines publics, contact support public et télémétrie crashs APK/client (rate-limitée)
     if (p === '/api/domaines/public/active' && r.method === 'GET') return true;
     if (p === '/api/themes/active' && r.method === 'GET') return true;
     if ((p === '/api/public/support-contact' || p === '/api/v1/public/support-contact') && r.method === 'POST') return true;
+    if ((p === '/api/client-diagnostics/report' || p === '/api/v1/client-diagnostics/report') && r.method === 'POST') return true;
 
     // Routes qui ont leur propre middleware d'authentification - les laisser passer
     if (p.startsWith('/api/hunters/')) return true;
@@ -408,8 +425,9 @@ app.use((req: Request, res: Response, next: NextFunction) => {
       try {
         const decoded: any = jwt.verify(token, JWT_SECRET);
         (req as any).user = decoded;
-      } catch (e) {
+      } catch (e: any) {
         // Token invalide: ignorer, on laissera la règle suivante gérer le 401
+        recordInvalidJwt(req, e?.message || 'JWT verify failed');
         console.warn(`[GLOBAL AUTH] JWT verify failed for ${req.path}:`, e);
       }
     }
@@ -735,6 +753,7 @@ const startServer = async (): Promise<HttpServer> => {
       log(`🚀 Serveur démarré sur http://localhost:${PORT}`, 'server');
       log(`🌐 Accessible via réseau sur http://${HOST}:${PORT}`, 'server');
       log(`🌍 Environnement: ${process.env.NODE_ENV || 'development'}`, 'server');
+      startSecurityMonitorTimers();
 
       // Démarrer le cron job pour l'auto-validation des déclarations (verrou distribué Redis anti-doublon)
       // Exécuter toutes les 30 minutes (désactivable sur instances secondaires via ENABLE_CRON=false)
@@ -870,10 +889,12 @@ startServer().catch((error: Error) => {
 process.on('uncaughtException', (error: Error) => {
   log(`🚨 Erreur non capturée: ${error.message}`, 'uncaught');
   console.error(error.stack);
+  recordUnhandledServerException('uncaughtException', error);
   process.exit(1);
 });
 
 process.on('unhandledRejection', (reason: any, promise) => {
   log(`🚨 Rejet de promesse non géré: ${reason}`, 'unhandled');
   console.error('Promesse rejetée:', promise);
+  recordUnhandledServerException('unhandledRejection', reason);
 });

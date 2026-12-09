@@ -16,8 +16,10 @@ import { useToast } from '@/hooks/use-toast';
 import { useActionPolicy } from '@/hooks/useActionPolicy';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import { Shield, Activity, MapPin, Search, Bell, MessageSquare, Trash2, Paperclip, Download } from 'lucide-react';
+import { Shield, Activity, MapPin, Search, Bell, MessageSquare, Trash2, Paperclip, Download, Bug, Smartphone } from 'lucide-react';
 import MessageAttachmentViewer from '@/components/messaging/MessageAttachmentViewer';
+import { parseUserAgentDevice } from '@/lib/deviceParser';
+import ApkDiagnosticsTab, { APK_ERROR_TYPE_LABELS, type ApkCrashRow } from './ApkDiagnosticsTab';
 
 // ═══════════════ Types ═══════════════
 type AlertItem = {
@@ -296,8 +298,26 @@ function SessionsTab({ sessions, isLoading, error }: { sessions: any[]; isLoadin
                       )}
                     </div>
                   </TableCell>
-                  <TableCell className="text-slate-600 font-mono text-xs max-w-[280px] truncate" title={session.deviceId || ''}>
-                    {session.deviceId || 'N/A'}
+                  <TableCell className="text-slate-700 text-xs max-w-[290px]" title={session.deviceId || ''}>
+                    {(() => {
+                      const parsed = parseUserAgentDevice(session.deviceId);
+                      return (
+                        <div className="flex items-start gap-1.5 min-w-0">
+                          <Smartphone className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-800 truncate">
+                              {parsed.appLabel ? `${parsed.appLabel} - ` : ''}
+                              {parsed.manufacturer && !parsed.model.toLowerCase().startsWith(parsed.manufacturer.toLowerCase())
+                                ? `${parsed.manufacturer} ${parsed.model}`
+                                : parsed.model}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate">
+                              {parsed.osName}{parsed.osVersion ? ` ${parsed.osVersion}` : ''} - {parsed.browserOrWebview}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </TableCell>
                   <TableCell>
                     {session.lat && session.lon ? (
@@ -767,7 +787,7 @@ function MessagesTab({ messages, isLoading }: { messages: MessageItem[]; isLoadi
 }
 
 // ═══════════════ Main Page ═══════════════
-type TabKey = "sessions" | "alertes" | "messages";
+type TabKey = "sessions" | "alertes" | "messages" | "diagnostics";
 
 export default function ApkHistoryPage() {
   const { toast } = useToast();
@@ -796,9 +816,22 @@ export default function ApkHistoryPage() {
     queryFn: () => apiRequest<MessageItem[]>({ url: "/api/superadmin/comms/messages", method: "GET" }),
   });
 
+  const { data: crashSummaryData } = useQuery<{ reports?: ApkCrashRow[]; total?: number }>({
+    queryKey: ["/api/superadmin/apk-diagnostics", "export-summary"],
+    queryFn: () =>
+      apiRequest<{ reports?: ApkCrashRow[]; total?: number }>({
+        url: "/api/superadmin/apk-diagnostics?page=1&limit=200&timeframe=all",
+        method: "GET",
+      }),
+    refetchInterval: 30000,
+    retry: false,
+  });
+
   const sessionsList: any[] = Array.isArray(sessionsData) ? sessionsData : [];
   const alertsList: AlertItem[] = Array.isArray(alertsData) ? alertsData : [];
   const messagesList: MessageItem[] = Array.isArray(messagesData) ? messagesData : [];
+  const crashList: ApkCrashRow[] = Array.isArray(crashSummaryData?.reports) ? crashSummaryData.reports : [];
+  const unresolvedCrashCount = crashList.filter((c) => c.status === "new").length;
 
   const handleExportWorkbook = () => {
     exportMultiSheetExcel(
@@ -811,7 +844,7 @@ export default function ApkHistoryPage() {
             s.username || '-',
             sessionRoleLabel(s.role) || '-',
             s.agentMatricule || '-',
-            s.deviceId || 'N/A',
+            parseUserAgentDevice(s.deviceId).displayLabel,
             s.lat && s.lon ? `${s.lat}, ${s.lon}` : 'Non disponible',
             s.isActive ? 'Active' : 'Inactive',
             fmtDate(s.lastActivity),
@@ -850,19 +883,40 @@ export default function ApkHistoryPage() {
             m.attachment ? `${m.attachment.name} (${fmtSize(m.attachment.size)})` : 'Aucune',
           ]),
         },
+        {
+          name: 'Crashs APK',
+          headers: ['Dernière date', 'Occurrences', 'APK', 'Version', 'Bundle OTA', 'Téléphone', 'OS', 'Utilisateur', 'Matricule', 'Type Erreur', 'Gravité', 'Message', 'Écran / Route', 'Statut'],
+          rows: crashList.map((c) => [
+            fmtDate(c.lastSeenAt),
+            c.occurrenceCount,
+            c.appName,
+            c.appVersion || '-',
+            c.otaBundleId || '-',
+            [c.deviceManufacturer, c.deviceModel].filter(Boolean).join(' ') || 'Inconnu',
+            [c.osName, c.osVersion].filter(Boolean).join(' ') || '-',
+            c.userFullName || c.username || 'Non connecté',
+            c.userMatricule || '-',
+            APK_ERROR_TYPE_LABELS[c.errorType] || c.errorType,
+            c.severity,
+            c.errorMessage,
+            c.route || '-',
+            c.status,
+          ]),
+        },
       ],
       `audit_apk_complet_${format(new Date(), 'yyyy-MM-dd')}.xls`
     );
     toast({
       title: 'Classeur exporté',
-      description: 'Export complet généré avec 3 onglets : Sessions APK, Alertes et Messages.',
+      description: 'Export complet généré avec 4 onglets : Sessions APK, Alertes, Messages et Crashs APK.',
     });
   };
 
-  const tabs: { key: TabKey; label: string; count: number; icon: React.ReactNode }[] = [
+  const tabs: { key: TabKey; label: string; count: number; alertCount?: number; icon: React.ReactNode }[] = [
     { key: "sessions", label: "Sessions APK", count: sessionsList.length, icon: <Activity className="h-4 w-4" /> },
     { key: "alertes", label: "Alertes", count: alertsList.length, icon: <Bell className="h-4 w-4" /> },
     { key: "messages", label: "Messages", count: messagesList.length, icon: <MessageSquare className="h-4 w-4" /> },
+    { key: "diagnostics", label: "Crashs & Diagnostics APK", count: crashSummaryData?.total ?? crashList.length, alertCount: unresolvedCrashCount, icon: <Bug className="h-4 w-4 text-red-600" /> },
   ];
 
   return (
@@ -875,7 +929,7 @@ export default function ApkHistoryPage() {
           </div>
           <div className="min-w-0">
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Audit APK &amp; Alertes</h1>
-            <p className="text-xs sm:text-sm opacity-75">Suivi des sessions actives, alertes et messages du système</p>
+            <p className="text-xs sm:text-sm opacity-75">Suivi des sessions actives, alertes, messages et crashs techniques des APK</p>
           </div>
         </div>
 
@@ -889,7 +943,7 @@ export default function ApkHistoryPage() {
             size="sm"
           >
             <Download className="h-4 w-4" />
-            Exporter tout (Classeur 3 onglets)
+            Exporter tout (Classeur 4 onglets)
           </Button>
         )}
       </div>
@@ -908,7 +962,13 @@ export default function ApkHistoryPage() {
           >
             {t.icon}
             {t.label}
-            <span className="text-[11px] px-1.5 py-0.2 rounded-full bg-slate-200/80 text-slate-700">
+            <span
+              className={`text-[11px] px-1.5 py-0.2 rounded-full ${
+                t.alertCount && t.alertCount > 0
+                  ? "bg-red-600 text-white font-bold"
+                  : "bg-slate-200/80 text-slate-700"
+              }`}
+            >
               {t.count}
             </span>
           </button>
@@ -920,6 +980,7 @@ export default function ApkHistoryPage() {
         {activeTab === "sessions" && <SessionsTab sessions={sessionsList} isLoading={sessionsLoading} error={sessionsError} />}
         {activeTab === "alertes" && <AlertesTab alerts={alertsList} isLoading={alertsLoading} />}
         {activeTab === "messages" && <MessagesTab messages={messagesList} isLoading={messagesLoading} />}
+        {activeTab === "diagnostics" && <ApkDiagnosticsTab />}
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import { getApiBaseUrl } from "@/utils/environment";
+import { reportApiFailure } from "./apkCrashReporter";
 
 export const authenticatedFetch = async (url: string, init?: RequestInit): Promise<Response> => {
   let fullUrl = url || '';
@@ -21,9 +22,15 @@ export const authenticatedFetch = async (url: string, init?: RequestInit): Promi
     headers.set('X-Domain', domain);
   }
   
-  return fetch(fullUrl, {
+  const response = await fetch(fullUrl, {
     credentials: 'include',
     ...init,
     headers,
   });
+
+  if (response.status >= 500) {
+    reportApiFailure(url || fullUrl, response.status, `Erreur HTTP ${response.status} sur ${init?.method || 'GET'} ${url}`);
+  }
+
+  return response;
 };

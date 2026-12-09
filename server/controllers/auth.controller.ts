@@ -12,6 +12,8 @@ import { countVisibleActiveDomaines, isDomainSelfRegistrationAllowed } from './d
 import { getSessionInactivityLockMs, getSessionMaxAgeMs } from '../sessionConfig.js';
 import { loadPersistedSessionPolicy } from '../lib/sessionHealth.js';
 import { getJwtSecret } from '../lib/securitySecrets.js';
+import { extractClientIp } from '../lib/clientIp.js';
+import { recordAuthFailure } from '../lib/securityMonitor.js';
 import { disconnectReplacedUserSockets, disconnectSessionSockets } from '../lib/socketAuth.js';
 import {
     activateSingleUserSession,
@@ -103,6 +105,7 @@ export const login = async (req: Request, res: Response) => {
 
         if (!user) {
             console.log('[LOGIN] Utilisateur non trouvé:', idValue);
+            recordAuthFailure(req, idValue, 'identifiant inexistant');
             // Historique : tentative de connexion avec identifiant inconnu
             try {
                 await storage.createHistory({
@@ -110,7 +113,7 @@ export const login = async (req: Request, res: Response) => {
                     operation: 'login_failed',
                     entityType: 'auth',
                     entityId: 0,
-                    details: `Tentative de connexion échouée : identifiant "${idValue}" non trouvé`,
+                    details: `Tentative de connexion échouée : identifiant "${idValue}" non trouvé - IP: ${extractClientIp(req)}`,
                 });
             } catch { }
             return res.status(401).json({ message: "Connexion impossible" });
@@ -207,8 +210,9 @@ export const login = async (req: Request, res: Response) => {
                     console.log(`[LOGIN] Comparaison bcrypt pour ${user.username}: résultat=${passwordOk}`);
                     if (!passwordOk) {
                         console.log('[LOGIN] Mot de passe (bcrypt) incorrect pour:', user.username);
+                        recordAuthFailure(req, user.username || idValue, 'mot de passe incorrect');
                         try {
-                            await storage.createHistory({ userId: user.id, operation: 'login_failed', entityType: 'auth', entityId: user.id, details: `Mot de passe incorrect pour ${user.username}` });
+                            await storage.createHistory({ userId: user.id, operation: 'login_failed', entityType: 'auth', entityId: user.id, details: `Mot de passe incorrect pour ${user.username} - IP: ${extractClientIp(req)}` });
                         } catch { }
                         return res.status(401).json({ message: "Connexion impossible" });
                     }
@@ -217,8 +221,9 @@ export const login = async (req: Request, res: Response) => {
                     console.log(`[LOGIN] Comparaison plain text pour ${user.username}`);
                     if (password !== storedPwd) {
                         console.log(`[LOGIN] Mot de passe (plain) incorrect pour: ${user.username}`);
+                        recordAuthFailure(req, user.username || idValue, 'mot de passe incorrect');
                         try {
-                            await storage.createHistory({ userId: user.id, operation: 'login_failed', entityType: 'auth', entityId: user.id, details: `Mot de passe incorrect pour ${user.username}` });
+                            await storage.createHistory({ userId: user.id, operation: 'login_failed', entityType: 'auth', entityId: user.id, details: `Mot de passe incorrect pour ${user.username} - IP: ${extractClientIp(req)}` });
                         } catch { }
                         return res.status(401).json({ message: "Connexion impossible" });
                     }
@@ -263,12 +268,13 @@ export const login = async (req: Request, res: Response) => {
         // 2) Lorsque 0 domaine actif n'est marqué visible, seul le Super-Administrateur peut se connecter.
         if (!isSuperAdmin) {
             if (isSystemLogin) {
+                recordAuthFailure(req, user.username || idValue, 'accès SYSTEM refusé (non Super-Admin)');
                 void storage.createHistory({
                     userId: user.id,
                     operation: 'login_failed',
                     entityType: 'auth',
                     entityId: user.id,
-                    details: `Tentative d'accès SYSTEM refusée pour ${user.username} (non Super-Admin)`,
+                    details: `Tentative d'accès SYSTEM refusée pour ${user.username} (non Super-Admin) - IP: ${extractClientIp(req)}`,
                 }).catch(() => {});
                 return res.status(401).json({
                     message: "Connexion impossible",
@@ -383,7 +389,7 @@ export const login = async (req: Request, res: Response) => {
         } as any;
 
         // Paralléliser les écritures indépendantes : last_login, activation session unique (Redis+PG), insertion active_sessions
-        const loginIp = req.headers['x-forwarded-for']?.toString().split(',')[0] || req.socket?.remoteAddress || '-';
+        const loginIp = extractClientIp(req);
         const userAgent = req.headers['user-agent'] || 'Unknown';
         const lat = (req.body as any)?.lat ? parseFloat((req.body as any).lat) : null;
         const lon = (req.body as any)?.lon ? parseFloat((req.body as any).lon) : null;

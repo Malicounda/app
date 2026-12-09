@@ -1,6 +1,7 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { MdError } from 'react-icons/md';
 import { isChunkLoadError, tryReloadOnceForStaleChunk } from '@/utils/lazyWithRetry';
+import { reportApkCrash } from '@/lib/apkCrashReporter';
 
 interface Props {
   children: ReactNode;
@@ -24,7 +25,17 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('ErrorBoundary caught an error:', error, errorInfo);
-    if (isChunkLoadError(error) && tryReloadOnceForStaleChunk()) {
+    const isChunk = isChunkLoadError(error);
+    void reportApkCrash({
+      errorType: isChunk ? 'chunk_load_error' : 'react_crash',
+      severity: isChunk ? 'warning' : 'fatal',
+      isFatal: !isChunk,
+      errorName: error?.name || 'ReactRenderError',
+      errorMessage: error?.message || 'Erreur fatale de rendu React',
+      stackTrace: error?.stack || null,
+      componentStack: errorInfo?.componentStack || null,
+    });
+    if (isChunk && tryReloadOnceForStaleChunk()) {
       return;
     }
     this.setState({

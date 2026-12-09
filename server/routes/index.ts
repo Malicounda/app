@@ -61,6 +61,11 @@ import zonesRoutes from './zones.routes.js';
 import superadminCommsRoutes from './superadmin-comms.routes.js';
 import superadminApiCenterRoutes from './superadmin-api-center.routes.js';
 import superadminDatabaseRoutes from './superadmin-database.routes.js';
+import superadminSecurityEventsRoutes from './superadmin-security-events.routes.js';
+import {
+  clientDiagnosticsPublicRoutes,
+  superadminApkDiagnosticsRoutes,
+} from './apk-diagnostics.routes.js';
 import partnerGatewayRoutes from './partner-gateway.routes.js';
 import territorialKpiRoutes from './territorialKpi.routes.js';
 import themesRoutes from './themes.routes.js';
@@ -80,8 +85,9 @@ export function createApiRouter(): Router {
     res.status(200).json({ status: 'ok', uptime: process.uptime() });
   });
 
-  // Endpoints publics (ex: contact support direct)
+  // Endpoints publics (ex: contact support direct, télémétrie crashs APK/Client)
   api.use('/public', publicRoutes);
+  api.use('/client-diagnostics', clientDiagnosticsPublicRoutes);
 
   // Passerelle API Partenaires contrôlée à 3 niveaux (avant les routeurs '/' protégés par session utilisateur)
   api.use('/partner/v1', partnerGatewayRoutes);
@@ -208,6 +214,12 @@ export function createApiRouter(): Router {
 
   // Routes pour l'Explorateur PostgreSQL (arborescence, export SQL/CSV/JSON, vidage sécurisé - SuperAdmin uniquement)
   api.use('/superadmin/database', superadminDatabaseRoutes);
+
+  // Routes SOC : Journal d'événements sécurité, surcharge & santé système (SuperAdmin uniquement)
+  api.use('/superadmin/security-events', superadminSecurityEventsRoutes);
+
+  // Routes Diagnostics & Crashs APK (SuperAdmin uniquement)
+  api.use('/superadmin/apk-diagnostics', superadminApkDiagnosticsRoutes);
 
   // Routes pour le système de thèmes
   api.use('/themes', themesRoutes);

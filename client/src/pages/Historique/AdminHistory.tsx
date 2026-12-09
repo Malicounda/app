@@ -21,8 +21,9 @@ import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
-import { AlertCircle, AlertTriangle, Banknote, Calendar, Clock, Download, Edit, Eye, Filter, PenTool, Scale, Search, Send, ShieldAlert, Trash, Upload, UserIcon } from "lucide-react";
+import { AlertCircle, AlertTriangle, Banknote, Calendar, Clock, Download, Edit, Eye, Filter, PenTool, Scale, Search, Send, ShieldAlert, ShieldCheck, Trash, Upload, UserIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import SecurityEventsJournal from "./SecurityEventsJournal";
 
 interface HistoryEvent {
   id: number;
@@ -184,6 +185,7 @@ export default function AdminHistory() {
   const ALL_OPERATIONS_VALUE = "__ALL_OPERATIONS__";
   const ALL_ENTITY_TYPES_VALUE = "__ALL_ENTITY_TYPES__";
 
+  const [journalView, setJournalView] = useState<"activity" | "security">("activity");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedOperation, setSelectedOperation] = useState<string>("");
   const [selectedEntityType, setSelectedEntityType] = useState<string>("");
@@ -206,6 +208,19 @@ export default function AdminHistory() {
     queryFn: getQueryFn({ on401: "throw" }),
     staleTime: 1000 * 60 * 5, // 5 minutes
   });
+
+  // Badge temps réel des alertes sécurité / surcharge ouvertes
+  const { data: secOverviewBadge } = useQuery<{ kpis?: { openHighCritical?: number; totalEvents?: number } }>({
+    queryKey: ["/api/superadmin/security-events/overview", "24h"],
+    queryFn: () =>
+      apiRequest({
+        url: "/api/superadmin/security-events/overview?timeframe=24h",
+        method: "GET",
+      }),
+    refetchInterval: 30_000,
+    retry: false,
+  });
+  const openSecurityAlertsCount = secOverviewBadge?.kpis?.openHighCritical ?? 0;
 
   // Charger les chasseurs (pour résoudre les ID -> Nom/Prénom dans les détails)
   const { data: huntersData = [] } = useQuery<Hunter[]>({
@@ -725,9 +740,43 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
 
   return (
     <div className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
-          <p className="text-sm opacity-75">Journal d&apos;audit global : qui fait quoi, connexions, déconnexions et actions sur tous les modules</p>
-          {showExportCsv && (
+        <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-3">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 w-full sm:w-fit overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => setJournalView("activity")}
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-all ${
+                journalView === "activity"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
+              }`}
+            >
+              <Clock className="h-4 w-4" />
+              Journal d&apos;activités métier
+              <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                {systemHistory.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setJournalView("security")}
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-all ${
+                journalView === "security"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
+              }`}
+            >
+              <ShieldCheck className="h-4 w-4 text-emerald-700" />
+              Journal Sécurité, Surcharge &amp; Système
+              {openSecurityAlertsCount > 0 && (
+                <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-red-600 text-white font-bold">
+                  {openSecurityAlertsCount}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {journalView === "activity" && showExportCsv && (
             <Button
               type="button"
               size="sm"
@@ -742,6 +791,9 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
           )}
         </div>
 
+      {journalView === "security" ? (
+        <SecurityEventsJournal canExport={showExportCsv && canExportCsv} />
+      ) : (
       <Card className="overflow-hidden border-0 shadow-md min-w-0">
         <CardHeader className="p-4 sm:p-6 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -1010,6 +1062,7 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
           </>)}
         </CardContent>
       </Card>
+      )}
       </div>
   );
 }

@@ -4,6 +4,7 @@ import { db } from '../db.js';
 import { storage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { requireSuperAdmin } from './superadmin-api-center.routes.js';
+import { recordCriticalDbAction } from '../lib/securityMonitor.js';
 
 const router = Router();
 
@@ -718,6 +719,14 @@ router.post('/tables/:schema/:table/truncate', async (req: Request, res: Respons
     await db.execute(sql.raw(truncateSql));
 
     // Journaliser dans l'historique d'audit
+    recordCriticalDbAction({
+      req,
+      eventType: 'CRITICAL_DB_MUTATION',
+      severity: 'high',
+      riskScore: 72,
+      summary: `Vidage complet de la table ${schema}.${table} (${previousRows} ligne(s) supprimée(s))`,
+      evidence: { schema, table, previousRows, restartIdentity, cascade },
+    });
     try {
       const actor = (req as any).user;
       await storage.createHistory({
@@ -744,6 +753,14 @@ router.post('/tables/:schema/:table/truncate', async (req: Request, res: Respons
     console.error('[SuperAdmin DB Explorer] Erreur truncate table:', error);
     const pgCode = error?.code || error?.cause?.code;
     if (pgCode === '42501') {
+      recordCriticalDbAction({
+        req,
+        eventType: 'PROTECTED_TABLE_BLOCKED',
+        severity: 'critical',
+        riskScore: 95,
+        summary: `Tentative bloquée par trigger PostgreSQL : protection de la table super_admins (${req.params.schema}.${req.params.table})`,
+        evidence: { pgCode, pgMessage: error?.message || null },
+      });
       return res.status(403).json({
         code: 'PROTECTED_BY_DB_TRIGGER',
         message:
@@ -968,6 +985,22 @@ router.post('/tables/:schema/:table/delete-rows', async (req: Request, res: Resp
       };
     });
 
+    recordCriticalDbAction({
+      req,
+      eventType: 'CRITICAL_DB_MUTATION',
+      severity: 'warning',
+      riskScore: 55,
+      summary: `Suppression ciblée dans ${schema}.${table} (${outcome.deletedCount} ligne(s), ${outcome.deletedChildRows} dépendance(s))`,
+      evidence: {
+        schema,
+        table,
+        primaryKeyColumn,
+        deletedCount: outcome.deletedCount,
+        deletedChildRows: outcome.deletedChildRows,
+        detachedRows: outcome.detachedRows,
+        touchedTables: outcome.touchedTables,
+      },
+    });
     try {
       const actor = (req as any).user;
       await storage.createHistory({
@@ -994,6 +1027,14 @@ router.post('/tables/:schema/:table/delete-rows', async (req: Request, res: Resp
     console.error('[SuperAdmin DB Explorer] Erreur delete-rows:', error);
     const pgCode = error?.code || error?.cause?.code;
     if (pgCode === '42501') {
+      recordCriticalDbAction({
+        req,
+        eventType: 'PROTECTED_TABLE_BLOCKED',
+        severity: 'critical',
+        riskScore: 95,
+        summary: `Tentative bloquée par trigger PostgreSQL : protection de la table super_admins (${req.params.schema}.${req.params.table})`,
+        evidence: { pgCode, pgMessage: error?.message || null },
+      });
       return res.status(403).json({
         message: error?.message || 'Suppression refusée par la protection PostgreSQL (super_admins).',
       });
