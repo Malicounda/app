@@ -266,7 +266,7 @@ export default function ProfilePage() {
       className={
         isAlerteDomain
           ? "fixed inset-0 flex flex-col overflow-hidden bg-slate-50"
-          : "w-full min-h-[calc(100vh-4rem)] bg-slate-50/70 pb-12"
+          : "w-full pb-12"
       }
     >
       {isAlerteDomain && <AgentTopHeader />}
