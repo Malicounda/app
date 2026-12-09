@@ -40,7 +40,7 @@ const buildEnv = {
 };
 
 console.log('==============================================================');
-console.log('SYSCoDi — Build Android Release reproductible (cible OVHcloud)');
+console.log('SYSCoDi - Build Android Release reproductible (cible OVHcloud)');
 console.log(`  Targets : ${targets.join(', ')}`);
 console.log(`  API     : ${buildEnv.VITE_API_BASE_URL}`);
 console.log(`  OTA     : ${buildEnv.VITE_OTA_BASE_URL}`);

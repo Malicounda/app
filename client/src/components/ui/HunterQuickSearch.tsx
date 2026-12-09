@@ -240,7 +240,7 @@ export default function HunterQuickSearch({
                             <div className="text-xs text-muted-foreground flex items-center gap-2 mt-0.5">
                               <span>Permis: <span className="font-semibold">{result.permit.permitNumber}</span></span>
                               <span className="inline-flex items-center rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200">
-                                {(result.permit as any).categoryId || (result.permit as any).type || '—'}
+                                {(result.permit as any).categoryId || (result.permit as any).type || '-'}
                               </span>
                             </div>
                           )}

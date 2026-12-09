@@ -433,7 +433,7 @@ export default function ShapefileImportPanel({
                           <SelectValue placeholder="Choisir colonne .dbf" />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="__none__">— Aucune (utiliser valeur fixe) —</SelectItem>
+                          <SelectItem value="__none__">- Aucune (utiliser valeur fixe) -</SelectItem>
                           {preview.dbfColumns.map((col) => (
                             <SelectItem key={col} value={col}>
                               {col}

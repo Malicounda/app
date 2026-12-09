@@ -905,7 +905,7 @@ export default function Accounts() {
                 {agentPermitAccessData?.enabled ? "Activé" : "Désactivé"}
               </Badge>
               {agentPermitAccessUnavailable && (
-                <div className="text-xs text-yellow-700 ml-2">(Paramètre stocké localement — backend indisponible)</div>
+                <div className="text-xs text-yellow-700 ml-2">(Paramètre stocké localement - backend indisponible)</div>
               )}
               <Switch
                 id="agent-permit-access"

@@ -175,7 +175,7 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
     setUsernameAvailability(null);
   }, [embedded, form, userType]);
 
-  // Vérifications asynchrones de disponibilité (username/email) avec debounce – seulement en mode public
+  // Vérifications asynchrones de disponibilité (username/email) avec debounce - seulement en mode public
   const usernameCheckRef = useRef(
     debounce(async (value: string) => {
       try {

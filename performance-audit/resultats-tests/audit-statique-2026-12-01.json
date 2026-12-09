@@ -26,7 +26,7 @@
     "controllersCount": 23,
     "sqlMigrationsCount": 80,
     "produitsForestiersBackendEndpoints": 0,
-    "produitsForestiersStatus": "Vitrine frontend uniquement (client/src/pages/ProduitsForestiers.tsx — Module en cours de développement)"
+    "produitsForestiersStatus": "Vitrine frontend uniquement (client/src/pages/ProduitsForestiers.tsx - Module en cours de développement)"
   },
   "measuredCodeBottlenecks": {
     "dbPoolMaxConnectionsMain": {
@@ -62,7 +62,7 @@
         "endpoint": "GET /api/messages/sent",
         "file": "server/routes/messages.routes.ts",
         "lines": "460-495",
-        "pattern": "Promise.all(storage.getMessagesByParent(m.id)) — N+1 appelé toutes les 5 secondes par useInternalMessaging.ts"
+        "pattern": "Promise.all(storage.getMessagesByParent(m.id)) - N+1 appelé toutes les 5 secondes par useInternalMessaging.ts"
       },
       {
         "endpoint": "GET /api/territorial-kpi/overview",

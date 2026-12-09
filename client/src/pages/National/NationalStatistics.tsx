@@ -1903,13 +1903,13 @@ export default function NationalStatistics({
 
     // 2b. Onglet "Recettes par catégorie" (recettes générées par chaque catégorie de permis)
     const permitCatDefs: Array<{ section: RevenueChasseMatrixItem['section']; rowLabel: string; display: string }> = [
-      { section: 'petite_chasse', rowLabel: 'Coutumier', display: 'Petite chasse — Coutumier' },
-      { section: 'petite_chasse', rowLabel: 'Résident', display: 'Petite chasse — Résident' },
-      { section: 'petite_chasse', rowLabel: 'Touriste', display: 'Petite chasse — Touriste' },
-      { section: 'gibier_eau', rowLabel: 'Résident', display: "Gibier d'eau — Résident" },
-      { section: 'gibier_eau', rowLabel: 'Touriste', display: "Gibier d'eau — Touriste" },
-      { section: 'grande_chasse', rowLabel: 'Résident', display: 'Grande chasse — Résident' },
-      { section: 'grande_chasse', rowLabel: 'Touriste', display: 'Grande chasse — Touriste' },
+      { section: 'petite_chasse', rowLabel: 'Coutumier', display: 'Petite chasse - Coutumier' },
+      { section: 'petite_chasse', rowLabel: 'Résident', display: 'Petite chasse - Résident' },
+      { section: 'petite_chasse', rowLabel: 'Touriste', display: 'Petite chasse - Touriste' },
+      { section: 'gibier_eau', rowLabel: 'Résident', display: "Gibier d'eau - Résident" },
+      { section: 'gibier_eau', rowLabel: 'Touriste', display: "Gibier d'eau - Touriste" },
+      { section: 'grande_chasse', rowLabel: 'Résident', display: 'Grande chasse - Résident' },
+      { section: 'grande_chasse', rowLabel: 'Touriste', display: 'Grande chasse - Touriste' },
     ];
     const recCatTotals = permitCatDefs.map((def) => {
       const amount = regionCols.reduce((sum, col) => sum + getCellAmount(def.section, def.rowLabel, col.key), 0);
@@ -2106,7 +2106,7 @@ export default function NationalStatistics({
     if (role === 'admin' || role === 'super-admin') return 'Administrateur';
     if (role === 'agent') return 'Agent régional';
     if (role === 'sub-agent') return 'Agent secteur';
-    return role ? role : '—';
+    return role ? role : '-';
   };
 
   const exportAlertsCsv = () => {
@@ -2833,13 +2833,13 @@ export default function NationalStatistics({
         ];
 
         const ovPermitCatDefs = [
-          { section: 'petite_chasse', rowLabel: 'Coutumier', display: 'Petite chasse — Coutumier' },
-          { section: 'petite_chasse', rowLabel: 'Résident', display: 'Petite chasse — Résident' },
-          { section: 'petite_chasse', rowLabel: 'Touriste', display: 'Petite chasse — Touriste' },
-          { section: 'gibier_eau', rowLabel: 'Résident', display: "Gibier d'eau — Résident" },
-          { section: 'gibier_eau', rowLabel: 'Touriste', display: "Gibier d'eau — Touriste" },
-          { section: 'grande_chasse', rowLabel: 'Résident', display: 'Grande chasse — Résident' },
-          { section: 'grande_chasse', rowLabel: 'Touriste', display: 'Grande chasse — Touriste' },
+          { section: 'petite_chasse', rowLabel: 'Coutumier', display: 'Petite chasse - Coutumier' },
+          { section: 'petite_chasse', rowLabel: 'Résident', display: 'Petite chasse - Résident' },
+          { section: 'petite_chasse', rowLabel: 'Touriste', display: 'Petite chasse - Touriste' },
+          { section: 'gibier_eau', rowLabel: 'Résident', display: "Gibier d'eau - Résident" },
+          { section: 'gibier_eau', rowLabel: 'Touriste', display: "Gibier d'eau - Touriste" },
+          { section: 'grande_chasse', rowLabel: 'Résident', display: 'Grande chasse - Résident' },
+          { section: 'grande_chasse', rowLabel: 'Touriste', display: 'Grande chasse - Touriste' },
         ];
         const ovRecCatItems = ovPermitCatDefs.map((def) => ({
           display: def.display,
@@ -4228,7 +4228,7 @@ export default function NationalStatistics({
                     const primaryPhoto = getBlobUrl(fullPrimary?.photo);
                     const primaryPiece = getBlobUrl(fullPrimary?.piece_identite);
                     const primaryBio = getBlobUrl(fullPrimary?.donnees_biometriques);
-                    const dateStr = vi.date_infraction ? new Date(vi.date_infraction).toLocaleString('fr-FR') : '—';
+                    const dateStr = vi.date_infraction ? new Date(vi.date_infraction).toLocaleString('fr-FR') : '-';
                     const createdStr = vi.created_at ? new Date(vi.created_at).toLocaleString('fr-FR') : null;
                     return (
                       <div className="space-y-4">
@@ -4276,7 +4276,7 @@ export default function NationalStatistics({
                                 </div>
                                 {/* Card-side info */}
                                 <div className="text-xs text-muted-foreground text-center">
-                                  {fullPrimary?.type_piece || '—'} • {fullPrimary?.numero_piece || primary?.numero_piece || '—'}
+                                  {fullPrimary?.type_piece || '-'} • {fullPrimary?.numero_piece || primary?.numero_piece || '-'}
                                 </div>
                                 {fullPrimary?.filiation && (
                                   <div className="text-xs text-center">Filiation: {fullPrimary.filiation}</div>
@@ -4293,19 +4293,19 @@ export default function NationalStatistics({
                             <div className="space-y-2 text-sm">
                               <div className="flex justify-between">
                                 <span className="text-muted-foreground">Nature:</span>
-                                <span className="font-medium">{vi.nature || '—'}</span>
+                                <span className="font-medium">{vi.nature || '-'}</span>
                               </div>
                               <div className="flex justify-between">
                                 <span className="text-muted-foreground">Code visé:</span>
-                                <span className="font-medium">{vi.code || '—'}</span>
+                                <span className="font-medium">{vi.code || '-'}</span>
                               </div>
                               <div className="flex justify-between">
                                 <span className="text-muted-foreground">Article:</span>
-                                <span className="font-medium">{vi.article_code || '—'}</span>
+                                <span className="font-medium">{vi.article_code || '-'}</span>
                               </div>
                               <div className="flex justify-between">
                                 <span className="text-muted-foreground">Agent verbalisateur:</span>
-                                <span className="font-medium">{[vi.agent_prenom, vi.agent_nom].filter(Boolean).join(' ') || '—'}</span>
+                                <span className="font-medium">{[vi.agent_prenom, vi.agent_nom].filter(Boolean).join(' ') || '-'}</span>
                               </div>
                               <div className="flex justify-between">
                                 <span className="text-muted-foreground">Date infraction:</span>
@@ -4313,11 +4313,11 @@ export default function NationalStatistics({
                               </div>
                               <div className="flex justify-between">
                                 <span className="text-muted-foreground">Enregistré le:</span>
-                                <span className="font-medium">{createdStr || '—'}</span>
+                                <span className="font-medium">{createdStr || '-'}</span>
                               </div>
                               <div className="flex justify-between">
                                 <span className="text-muted-foreground">Lieu:</span>
-                                <span className="font-medium">{[vi.region, vi.departement, vi.commune].filter(Boolean).join(' / ') || '—'}</span>
+                                <span className="font-medium">{[vi.region, vi.departement, vi.commune].filter(Boolean).join(' / ') || '-'}</span>
                               </div>
                               <hr className="my-2" />
                               <div className="flex justify-between">
@@ -4326,7 +4326,7 @@ export default function NationalStatistics({
                               </div>
                               <div className="flex justify-between">
                                 <span className="text-muted-foreground">N° Quittance:</span>
-                                <span className="font-semibold">{vi.numero_quittance || '—'}</span>
+                                <span className="font-semibold">{vi.numero_quittance || '-'}</span>
                               </div>
                             </div>
                           </div>
@@ -4534,7 +4534,7 @@ export default function NationalStatistics({
                       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                         <div className="bg-white p-4 rounded-lg border">
                           <p className="text-sm text-muted-foreground">
-                            Total (Permis + Taxes + Licences + Infractions){revenueRegion !== 'toutes' ? ` — ${revenueRegion}` : ''}
+                            Total (Permis + Taxes + Licences + Infractions){revenueRegion !== 'toutes' ? ` - ${revenueRegion}` : ''}
                           </p>
                           <div className="text-2xl font-bold">
                             {selectedRegionRevenueBreakdown.total.toLocaleString('fr-FR')} FCFA
@@ -4542,7 +4542,7 @@ export default function NationalStatistics({
                         </div>
                         <div className="bg-white p-4 rounded-lg border">
                           <p className="text-sm text-muted-foreground">
-                            Permis + Taxe d'abattage{revenueRegion !== 'toutes' ? ` — ${revenueRegion}` : ''}
+                            Permis + Taxe d'abattage{revenueRegion !== 'toutes' ? ` - ${revenueRegion}` : ''}
                           </p>
                           <div className="text-2xl font-bold">
                             {selectedRegionRevenueBreakdown.permitTax.toLocaleString('fr-FR')} FCFA
@@ -4550,7 +4550,7 @@ export default function NationalStatistics({
                         </div>
                         <div className="bg-white p-4 rounded-lg border">
                           <p className="text-sm text-muted-foreground">
-                            Licence + Taxe d'amodiation{revenueRegion !== 'toutes' ? ` — ${revenueRegion}` : ''}
+                            Licence + Taxe d'amodiation{revenueRegion !== 'toutes' ? ` - ${revenueRegion}` : ''}
                           </p>
                           <div className="text-2xl font-bold">
                             {selectedRegionRevenueBreakdown.licenceAmodiation.toLocaleString('fr-FR')} FCFA
@@ -4558,7 +4558,7 @@ export default function NationalStatistics({
                         </div>
                         <div className="bg-white p-4 rounded-lg border">
                           <p className="text-sm text-muted-foreground">
-                            Infractions{revenueRegion !== 'toutes' ? ` — ${revenueRegion}` : ''}
+                            Infractions{revenueRegion !== 'toutes' ? ` - ${revenueRegion}` : ''}
                           </p>
                           <div className="text-2xl font-bold">
                             {selectedRegionRevenueBreakdown.infractions.toLocaleString('fr-FR')} FCFA
@@ -4832,7 +4832,7 @@ export default function NationalStatistics({
                               <p className="text-xs text-muted-foreground mt-0.5">
                                 {isSubZoneMode
                                   ? `Suivi mensuel par catégorie de chasseur et comparaison avec les permis délivrés par ${geoUnitLower}`
-                                  : `Vue nationale — suivi mensuel par catégorie de chasseur et comparaison avec les permis délivrés par ${geoUnitLower}`}
+                                  : `Vue nationale - suivi mensuel par catégorie de chasseur et comparaison avec les permis délivrés par ${geoUnitLower}`}
                               </p>
                             </div>
                             {!territorialScope && (
@@ -5532,8 +5532,8 @@ export default function NationalStatistics({
                             </thead>
                             <tbody className="bg-white divide-y divide-gray-200">
                               {speciesList.map(sp => {
-                                const categoryDisplay = Array.from(sp.categories).join(' / ') || '—';
-                                const permitDisplay = Array.from(sp.permits).join(', ') || '—';
+                                const categoryDisplay = Array.from(sp.categories).join(' / ') || '-';
+                                const permitDisplay = Array.from(sp.permits).join(', ') || '-';
                                 const declarantDisplay = Array.from(sp.declarants).join(' / ') || 'Chasseur';
                                 return (
                                   <tr key={sp.key}>

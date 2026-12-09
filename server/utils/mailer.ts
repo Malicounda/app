@@ -88,7 +88,7 @@ export function buildSupportContactMailOptions(
   const safeContact = stripHeaderBreaks(input.senderContact);
   const safeSubject = stripHeaderBreaks(input.subject || '');
   const mailSubject = safeSubject
-    ? `[SYSCoDi Support] ${safeSubject} — ${safeName}`
+    ? `[SYSCoDi Support] ${safeSubject} - ${safeName}`
     : `[SYSCoDi Support] Message de ${safeName}`;
 
   const submittedAtIso = (input.submittedAt || new Date()).toISOString();
@@ -113,7 +113,7 @@ export function buildSupportContactMailOptions(
 <body style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;padding:24px;">
   <div style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
     <div style="background:#064e3b;color:#ffffff;padding:18px 22px;">
-      <h2 style="margin:0;font-size:18px;">SYSCoDi — Nouveau message Contact Support</h2>
+      <h2 style="margin:0;font-size:18px;">SYSCoDi - Nouveau message Contact Support</h2>
     </div>
     <div style="padding:20px 22px;font-size:14px;line-height:1.6;">
       <p style="margin:0 0 8px;"><strong>Nom complet :</strong> ${escapeHtml(safeName)}</p>

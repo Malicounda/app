@@ -62,15 +62,15 @@ export default function RegionalSMSPage() {
         };
         const toLabel = (u: any, roleLabel: string) => {
           if (u?.isSuperAdmin || u?.role === 'support') {
-            return 'Support Technique — Équipe Support';
+            return 'Support Technique - Équipe Support';
           }
           const fullName = toName(u);
           const username = String(u?.username || '').trim();
           const name = fullName || username || roleLabel;
           const usernameSuffix = fullName && username ? ` (${username})` : '';
-          const dept = u?.departement ? ` — ${u.departement}` : '';
+          const dept = u?.departement ? ` - ${u.departement}` : '';
 
-          return `${name}${usernameSuffix} — ${roleLabel}${dept}`;
+          return `${name}${usernameSuffix} - ${roleLabel}${dept}`;
         };
 
         const opts = [

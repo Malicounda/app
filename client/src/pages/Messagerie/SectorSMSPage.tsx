@@ -84,22 +84,22 @@ export default function SectorSMSPage() {
         };
         const toLabel = (u: any, roleLabel: string) => {
           if (u?.isSuperAdmin || u?.role === 'support') {
-            return 'Support Technique — Équipe Support';
+            return 'Support Technique - Équipe Support';
           }
           const fullName = toName(u);
           const username = String(u?.username || '').trim();
           const name = fullName || username || roleLabel;
           const usernameSuffix = fullName && username ? ` (${username})` : '';
-          const dept = u?.departement ? ` — ${u.departement}` : '';
-          const region = u?.region ? ` — ${u.region}` : '';
+          const dept = u?.departement ? ` - ${u.departement}` : '';
+          const region = u?.region ? ` - ${u.region}` : '';
 
           if (roleLabel === 'Secteur') {
-            return `${name}${usernameSuffix} — ${roleLabel}${dept}`;
+            return `${name}${usernameSuffix} - ${roleLabel}${dept}`;
           }
           if (roleLabel === 'Agent régional') {
-            return `${name}${usernameSuffix} — ${roleLabel}${region}`;
+            return `${name}${usernameSuffix} - ${roleLabel}${region}`;
           }
-          return `${name}${usernameSuffix} — ${roleLabel}`;
+          return `${name}${usernameSuffix} - ${roleLabel}`;
         };
 
         const optsRaw = [

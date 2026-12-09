@@ -28,26 +28,26 @@ function loadForetsLogoOnce(): Promise<HTMLImageElement | null> {
 }
 
 function formatSafeDate(dateVal?: string | Date | null): string {
-  if (!dateVal) return "—";
+  if (!dateVal) return "-";
   const d = new Date(dateVal);
-  if (Number.isNaN(d.getTime())) return "—";
+  if (Number.isNaN(d.getTime())) return "-";
   return format(d, "dd/MM/yyyy");
 }
 
 function formatPermitTypeLabel(permit: any): string {
   const raw = String(permit?.categoryName || permit?.categoryLabel || permit?.categoryId || permit?.type || "").trim();
-  if (!raw) return "—";
+  if (!raw) return "-";
   const slugMap: Record<string, string> = {
     "petite-chasse": "Petite Chasse",
     "grande-chasse": "Grande Chasse",
     "gibier-eau": "Gibier d'Eau",
-    "resident-petite": "Résident — Petite chasse",
-    "resident-grande": "Résident — Grande chasse",
-    "resident-gibier-eau": "Résident — Gibier d'eau",
-    "coutumier-petite": "Coutumier — Petite chasse",
-    "touriste-petite": "Touriste — Petite chasse",
-    "touriste-grande": "Touriste — Grande chasse",
-    "touriste-gibier-eau": "Touriste — Gibier d'eau",
+    "resident-petite": "Résident - Petite chasse",
+    "resident-grande": "Résident - Grande chasse",
+    "resident-gibier-eau": "Résident - Gibier d'eau",
+    "coutumier-petite": "Coutumier - Petite chasse",
+    "touriste-petite": "Touriste - Petite chasse",
+    "touriste-grande": "Touriste - Grande chasse",
+    "touriste-gibier-eau": "Touriste - Gibier d'eau",
   };
   const key = raw.toLowerCase();
   if (slugMap[key]) return slugMap[key];

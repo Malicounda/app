@@ -2813,11 +2813,11 @@ export default function RegionsZones() {
                           ) : (
                             <>
                               <div className="flex-1">
-                                <Label className="text-xs text-slate-500">Easting (X) — Sénégal</Label>
+                                <Label className="text-xs text-slate-500">Easting (X) - Sénégal</Label>
                                 <Input
                                   type="number"
                                   step="any"
-                                  placeholder="≈ 200000–800000"
+                                  placeholder="≈ 200000-800000"
                                   min={200000}
                                   max={800000}
                                   value={(coord as any).easting || ""}
@@ -2826,11 +2826,11 @@ export default function RegionsZones() {
                                 />
                               </div>
                               <div className="flex-1">
-                                <Label className="text-xs text-slate-500">Northing (Y) — Sénégal</Label>
+                                <Label className="text-xs text-slate-500">Northing (Y) - Sénégal</Label>
                                 <Input
                                   type="number"
                                   step="any"
-                                  placeholder="≈ 1400000–1700000"
+                                  placeholder="≈ 1400000-1700000"
                                   min={1400000}
                                   max={1700000}
                                   value={(coord as any).northing || ""}
@@ -2870,7 +2870,7 @@ export default function RegionsZones() {
                         <p className="text-xs text-slate-500">
                           {form.coordinateSystem === "geographic"
                             ? "Minimum 3 points requis pour former un polygone. Le polygone sera automatiquement fermé."
-                            : "Saisissez les coordonnées UTM pour le Sénégal. Zone 28N fixe. Easting ≈ 200000–800000 • Northing ≈ 1400000–1700000."
+                            : "Saisissez les coordonnées UTM pour le Sénégal. Zone 28N fixe. Easting ≈ 200000-800000 • Northing ≈ 1400000-1700000."
                           }
                         </p>
                         {form.coordinates.some(coord => {
@@ -3269,8 +3269,8 @@ export default function RegionsZones() {
                               </div>
                             </td>
                             <td className="px-3 sm:px-4 py-2 text-slate-600">{getZoneTypeLabel(zone.type || '')}</td>
-                            <td className="px-3 sm:px-4 py-2 text-slate-600 hidden md:table-cell">{zone.region || '—'}</td>
-                            <td className="px-3 sm:px-4 py-2 text-slate-600 hidden lg:table-cell">{zone.departement || '—'}</td>
+                            <td className="px-3 sm:px-4 py-2 text-slate-600 hidden md:table-cell">{zone.region || '-'}</td>
+                            <td className="px-3 sm:px-4 py-2 text-slate-600 hidden lg:table-cell">{zone.departement || '-'}</td>
                             <td className="px-3 sm:px-4 py-2 text-slate-600 hidden lg:table-cell">
                               {getZoneAreaHa(zone) != null
                                 ? `${getZoneAreaHa(zone)!.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} ha`
@@ -3833,7 +3833,7 @@ export default function RegionsZones() {
                       <SelectValue placeholder="Choisir un amodiataire ou saisir manuellement..." />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="none">— Aucun (saisie manuelle) —</SelectItem>
+                      <SelectItem value="none">- Aucun (saisie manuelle) -</SelectItem>
                       {amodiatairesOptions.map((a) => (
                         <SelectItem key={a.id} value={String(a.id)}>
                           {a.name}{a.companyName ? ` (${a.companyName})` : ""}
@@ -4041,11 +4041,11 @@ export default function RegionsZones() {
                     ) : (
                       <>
                         <div className="flex-1">
-                          <Label className="text-xs text-slate-500">Easting (X) — Sénégal</Label>
+                          <Label className="text-xs text-slate-500">Easting (X) - Sénégal</Label>
                           <Input
                             type="number"
                             step="any"
-                            placeholder="≈ 200000–800000"
+                            placeholder="≈ 200000-800000"
                             min={200000}
                             max={800000}
                             value={(coord as any).easting || ''}
@@ -4054,11 +4054,11 @@ export default function RegionsZones() {
                           />
                         </div>
                         <div className="flex-1">
-                          <Label className="text-xs text-slate-500">Northing (Y) — Sénégal</Label>
+                          <Label className="text-xs text-slate-500">Northing (Y) - Sénégal</Label>
                           <Input
                             type="number"
                             step="any"
-                            placeholder="≈ 1400000–1700000"
+                            placeholder="≈ 1400000-1700000"
                             min={1400000}
                             max={1700000}
                             value={(coord as any).northing || ''}
@@ -4111,7 +4111,7 @@ export default function RegionsZones() {
               {editCoordinateSystem === 'utm' && (
                 <div className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-md p-2">
                   Indications UTM Sénégal:
-                  <span className="ml-1">Zone typique 28N à 30N • Easting ≈ 200000–800000 • Northing ≈ 1400000–1700000.</span>
+                  <span className="ml-1">Zone typique 28N à 30N • Easting ≈ 200000-800000 • Northing ≈ 1400000-1700000.</span>
                 </div>
               )}
             </div>

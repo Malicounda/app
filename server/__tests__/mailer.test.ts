@@ -53,7 +53,7 @@ describe('SMTP OVHcloud Contact Support mailer', () => {
     expect(mail.to).toBe('contact@syscodi.org');
     expect(mail.from).toEqual({ name: 'SYSCoDi Contact Support', address: 'contact@syscodi.org' });
     expect(mail.replyTo).toEqual({ name: 'Moussa Diop', address: 'moussa@exemple.sn' });
-    expect(mail.subject).toBe('[SYSCoDi Support] Demande info — Moussa Diop');
+    expect(mail.subject).toBe('[SYSCoDi Support] Demande info - Moussa Diop');
     expect(mail.subject).not.toMatch(/[\r\n]/);
     expect(mail.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
   });

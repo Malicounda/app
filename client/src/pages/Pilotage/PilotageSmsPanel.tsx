@@ -219,7 +219,7 @@ export default function PilotageSmsPanel({
           const identifier = String(u?.username || u?.email || u?.matricule || u?.id || "").trim();
           if (!identifier) return;
 
-          // Une seule entrée "Support Technique — Équipe Support" (zéro doublon)
+          // Une seule entrée "Support Technique - Équipe Support" (zéro doublon)
           const dedupKey = isSup ? "__support__" : `user:${u?.id ?? identifier.toLowerCase()}`;
           if (dedup.has(dedupKey)) return;
 

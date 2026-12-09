@@ -24,7 +24,7 @@ const {
   resolveEffectiveFields,
 } = await import('../lib/partnerApiControl.js');
 
-describe('Partner API Billing — core logic (Wave & PI-SPI)', () => {
+describe('Partner API Billing - core logic (Wave & PI-SPI)', () => {
   describe('computeExtendedExpiry', () => {
     it('prolonge depuis NOW lorsque la clé est déjà expirée', () => {
       const now = new Date('2026-06-01T10:00:00.000Z');

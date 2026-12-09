@@ -72,7 +72,7 @@ export function useLauncherBadge(enabled: boolean) {
   }, [enabled, user, refreshBadge]);
 
   // 2. Polling indépendant toutes les 8 secondes (fonctionne même en arrière-plan)
-  //    C'est un setInterval natif, pas un hook React — il persiste tant que le composant est monté
+  //    C'est un setInterval natif, pas un hook React - il persiste tant que le composant est monté
   useEffect(() => {
     if (!enabled || !user) return;
 

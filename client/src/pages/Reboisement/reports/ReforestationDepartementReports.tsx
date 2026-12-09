@@ -219,10 +219,10 @@ export default function ReforestationDepartementReports() {
                           return (
                             <TableRow key={`q-${period}`} className="bg-slate-50/30">
                               <TableCell className="pl-8 text-slate-500">{label}</TableCell>
-                              <TableCell className="text-slate-400 text-xs">—</TableCell>
+                              <TableCell className="text-slate-400 text-xs">-</TableCell>
                               <TableCell className="text-slate-400 text-xs italic">Aucun rapport</TableCell>
-                              <TableCell className="text-slate-400 text-xs">—</TableCell>
-                              <TableCell className="text-slate-400 text-xs">—</TableCell>
+                              <TableCell className="text-slate-400 text-xs">-</TableCell>
+                              <TableCell className="text-slate-400 text-xs">-</TableCell>
                               <TableCell /><TableCell />
                             </TableRow>
                           );
@@ -238,7 +238,7 @@ export default function ReforestationDepartementReports() {
                                   <span className="text-slate-400 font-normal ml-1">(Matricule: {report.creatorMatricule || "N/A"})</span>
                                 </span>
                                 <span className="text-[9px] text-slate-500 mt-0.5 block leading-none">
-                                  Genre: <span className="font-medium text-slate-700">{report.creatorGenre || "—"}</span>
+                                  Genre: <span className="font-medium text-slate-700">{report.creatorGenre || "-"}</span>
                                 </span>
                               </div>
                             </TableCell>

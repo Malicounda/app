@@ -14,7 +14,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
 
-describe('SCODI Lot 6D3 — Configuration production, CORS, DB & continuité URL', () => {
+describe('SCODI Lot 6D3 - Configuration production, CORS, DB & continuité URL', () => {
   const originalEnv = { ...process.env };
 
   afterEach(() => {

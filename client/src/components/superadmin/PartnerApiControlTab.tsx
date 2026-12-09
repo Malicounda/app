@@ -173,7 +173,7 @@ const CLIENT_TYPE_LABELS: Record<string, string> = {
 };
 
 function formatDateTime(v?: string | null): string {
-  if (!v) return "—";
+  if (!v) return "-";
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) return String(v);
   return d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
@@ -1089,19 +1089,19 @@ export default function PartnerApiControlTab() {
               </CardHeader>
               <CardContent className="space-y-2.5 text-xs sm:text-sm">
                 <div className="p-3 rounded-lg border bg-emerald-50/40">
-                  <div className="font-semibold text-emerald-900">Niveau 1 — Domaine métier</div>
+                  <div className="font-semibold text-emerald-900">Niveau 1 - Domaine métier</div>
                   <p className="text-muted-foreground mt-0.5">
                     Ex: autoriser uniquement <code className="px-1 bg-muted rounded">CHASSE</code> ou <code className="px-1 bg-muted rounded">TERRITOIRE</code> pour l'application partenaire.
                   </p>
                 </div>
                 <div className="p-3 rounded-lg border bg-blue-50/40">
-                  <div className="font-semibold text-blue-900">Niveau 2 — Module & ressources</div>
+                  <div className="font-semibold text-blue-900">Niveau 2 - Module & ressources</div>
                   <p className="text-muted-foreground mt-0.5">
                     Ex: ouvrir <code className="px-1 bg-muted rounded">permits</code> et <code className="px-1 bg-muted rounded">declarations</code> en lecture tout en verrouillant les autres tables.
                   </p>
                 </div>
                 <div className="p-3 rounded-lg border bg-amber-50/40">
-                  <div className="font-semibold text-amber-900">Niveau 3 — Champs exacts & opérations</div>
+                  <div className="font-semibold text-amber-900">Niveau 3 - Champs exacts & opérations</div>
                   <p className="text-muted-foreground mt-0.5">
                     Ex: exposer <code className="px-1 bg-muted rounded">permitNumber</code> et <code className="px-1 bg-muted rounded">status</code> sans divulguer <code className="px-1 bg-muted rounded">idNumber</code>, <code className="px-1 bg-muted rounded">phone</code> ni <code className="px-1 bg-muted rounded">address</code>.
                   </p>
@@ -1375,7 +1375,7 @@ export default function PartnerApiControlTab() {
               </div>
             ) : (
               <>
-                {/* Niveau 1 — Domaines */}
+                {/* Niveau 1 - Domaines */}
                 <div className="rounded-xl border p-4 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
@@ -1407,7 +1407,7 @@ export default function PartnerApiControlTab() {
                         >
                           <Checkbox checked={checked} onCheckedChange={() => toggleDomainInDraft(dom.code)} className="mt-0.5" />
                           <div>
-                            <div className="font-medium text-xs sm:text-sm">{dom.code} — {dom.label}</div>
+                            <div className="font-medium text-xs sm:text-sm">{dom.code} - {dom.label}</div>
                             <div className="text-[11px] text-muted-foreground">{dom.description}</div>
                           </div>
                         </label>
@@ -1416,7 +1416,7 @@ export default function PartnerApiControlTab() {
                   </div>
                 </div>
 
-                {/* Niveau 2 & 3 — Modules et Champs */}
+                {/* Niveau 2 & 3 - Modules et Champs */}
                 <div className="rounded-xl border p-4 space-y-3">
                   <div>
                     <h3 className="font-semibold text-sm flex items-center gap-2">
@@ -1807,7 +1807,7 @@ export default function PartnerApiControlTab() {
                       {l.exposedFields.length > 0 ? (
                         <span className="font-mono text-[11px] break-words">{l.exposedFields.join(", ")}</span>
                       ) : (
-                        "—"
+                        "-"
                       )}
                     </TableCell>
                     <TableCell className="text-xs">

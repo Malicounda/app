@@ -319,7 +319,7 @@ router.use(isAuthenticated, async (_req, res, next) => {
 // Sous-routeur dédié à la messagerie WhatsApp Web (groupes zone/région + contacts officiels + recherche)
 router.use('/chat', amodiataireChatRoutes);
 
-// GET /api/amodiataires/files/:filename — service sécurisé des photos et pièces jointes (passe par /api/* sous Nginx)
+// GET /api/amodiataires/files/:filename - service sécurisé des photos et pièces jointes (passe par /api/* sous Nginx)
 router.get('/files/:filename', (req: Request, res: Response) => {
   try {
     const rawName = decodeURIComponent(String(req.params.filename || '')).trim();
@@ -351,7 +351,7 @@ router.get('/files/:filename', (req: Request, res: Response) => {
   }
 });
 
-// GET /api/amodiataires/locations — régions et départements depuis la base
+// GET /api/amodiataires/locations - régions et départements depuis la base
 router.get('/locations', async (_req: Request, res: Response) => {
   try {
     const [regColsRes, depColsRes] = await Promise.all([
@@ -403,7 +403,7 @@ router.get('/locations', async (_req: Request, res: Response) => {
   }
 });
 
-// GET /api/amodiataires/zones-options — liste dynamique des zones amodiées NON encore attribuées à un responsable
+// GET /api/amodiataires/zones-options - liste dynamique des zones amodiées NON encore attribuées à un responsable
 router.get('/zones-options', async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);
@@ -458,7 +458,7 @@ router.get('/zones-options', async (req: Request, res: Response) => {
   }
 });
 
-// GET /api/amodiataires/me — pour un amodiataire connecté
+// GET /api/amodiataires/me - pour un amodiataire connecté
 router.get('/me', async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);
@@ -497,7 +497,7 @@ router.get('/me', async (req: Request, res: Response) => {
   }
 });
 
-// PUT /api/amodiataires/me/profile — mise à jour sécurisée (téléphone, email, mot de passe ; photo verrouillée en lecture seule)
+// PUT /api/amodiataires/me/profile - mise à jour sécurisée (téléphone, email, mot de passe ; photo verrouillée en lecture seule)
 router.put('/me/profile', async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);
@@ -563,7 +563,7 @@ router.put('/me/profile', async (req: Request, res: Response) => {
   }
 });
 
-// GET /api/amodiataires/me/map-data — données cartographiques strictement filtrées pour l'amodiataire connecté
+// GET /api/amodiataires/me/map-data - données cartographiques strictement filtrées pour l'amodiataire connecté
 // Retourne uniquement : sa/ses zone(s) amodiée(s), son département, ses communes, les abattages dans sa zone,
 // et les zones protégées de son département (Forêt classée, AMP, Réserve, Zone tampon).
 router.get('/me/map-data', async (req: Request, res: Response) => {
@@ -1032,7 +1032,7 @@ router.get('/me/map-data', async (req: Request, res: Response) => {
   }
 });
 
-// GET /api/amodiataires — liste avec résumé par amodiataire et filtrage géographique strict (Région -> Département)
+// GET /api/amodiataires - liste avec résumé par amodiataire et filtrage géographique strict (Région -> Département)
 router.get('/', async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);
@@ -1206,7 +1206,7 @@ router.get('/', async (req: Request, res: Response) => {
   }
 });
 
-// GET /api/amodiataires/:id/dashboard — fiche complète (6 onglets)
+// GET /api/amodiataires/:id/dashboard - fiche complète (6 onglets)
 router.get('/:id/dashboard', async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);
@@ -1651,7 +1651,7 @@ router.get('/:id/dashboard', async (req: Request, res: Response) => {
   }
 });
 
-// POST /api/amodiataires — création (Agent/Admin)
+// POST /api/amodiataires - création (Agent/Admin)
 router.post('/', upload.single('photo'), async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);
@@ -1766,7 +1766,7 @@ router.post('/', upload.single('photo'), async (req: Request, res: Response) => 
   }
 });
 
-// PUT /api/amodiataires/:id — mise à jour profil, zones et compte associé
+// PUT /api/amodiataires/:id - mise à jour profil, zones et compte associé
 router.put('/:id', upload.single('photo'), async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);
@@ -1891,7 +1891,7 @@ router.put('/:id', upload.single('photo'), async (req: Request, res: Response) =
   }
 });
 
-// POST /api/amodiataires/:id/licences — Agent enregistre & confirme la Licence + pièces jointes
+// POST /api/amodiataires/:id/licences - Agent enregistre & confirme la Licence + pièces jointes
 router.post('/:id/licences', upload.array('files', 10), async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);
@@ -1944,7 +1944,7 @@ router.delete('/:id/licences/:licenceId', async (req: Request, res: Response) =>
   }
 });
 
-// POST /api/amodiataires/:id/amodiation-payments — Agent enregistre & confirme la Taxe d'amodiation + pièces jointes
+// POST /api/amodiataires/:id/amodiation-payments - Agent enregistre & confirme la Taxe d'amodiation + pièces jointes
 router.post('/:id/amodiation-payments', upload.array('files', 10), async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);
@@ -1998,7 +1998,7 @@ router.delete('/:id/amodiation-payments/:paymentId', async (req: Request, res: R
   }
 });
 
-// POST /api/amodiataires/:id/pisteurs — ajout pisteur sur une zone
+// POST /api/amodiataires/:id/pisteurs - ajout pisteur sur une zone
 router.post('/:id/pisteurs', async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);
@@ -2038,7 +2038,7 @@ router.delete('/pisteurs/:pisteurId', async (req: Request, res: Response) => {
   }
 });
 
-// POST /api/amodiataires/:id/habitat — soumettre activité habitat faune + preuves
+// POST /api/amodiataires/:id/habitat - soumettre activité habitat faune + preuves
 router.post('/:id/habitat', upload.array('files', 10), async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);
@@ -2083,7 +2083,7 @@ router.post('/:id/habitat', upload.array('files', 10), async (req: Request, res:
   }
 });
 
-// PATCH /api/amodiataires/habitat/:activityId/review — Agent valide ou rejette
+// PATCH /api/amodiataires/habitat/:activityId/review - Agent valide ou rejette
 router.patch('/habitat/:activityId/review', async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);
@@ -2112,7 +2112,7 @@ router.patch('/habitat/:activityId/review', async (req: Request, res: Response) 
   }
 });
 
-// POST /api/amodiataires/:id/socio — soumettre investissement socio-économique + preuves
+// POST /api/amodiataires/:id/socio - soumettre investissement socio-économique + preuves
 router.post('/:id/socio', upload.array('files', 10), async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);
@@ -2158,7 +2158,7 @@ router.post('/:id/socio', upload.array('files', 10), async (req: Request, res: R
   }
 });
 
-// PATCH /api/amodiataires/socio/:investmentId/review — Agent valide ou rejette
+// PATCH /api/amodiataires/socio/:investmentId/review - Agent valide ou rejette
 router.patch('/socio/:investmentId/review', async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);

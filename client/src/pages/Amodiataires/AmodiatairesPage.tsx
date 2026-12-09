@@ -1174,7 +1174,7 @@ export default function AmodiatairesPage() {
             subTotal += amt;
             rows.push([
               t,
-              `${m.zoneName || ""}${m.description ? ` — ${m.description}` : ""}`,
+              `${m.zoneName || ""}${m.description ? ` - ${m.description}` : ""}`,
               amt > 0 ? amt : "",
               amoName,
               m.observations || (m.status === "validated" ? "Validé" : "En attente"),
@@ -1410,9 +1410,9 @@ export default function AmodiatairesPage() {
                         dashboard.zones.map((z: AmodiataireZone) => (
                           <TableRow key={z.id}>
                             <TableCell className="font-semibold">{z.name}</TableCell>
-                            <TableCell>{z.region || "—"}</TableCell>
-                            <TableCell>{z.departement || "—"}</TableCell>
-                            <TableCell>{z.commune || "—"}</TableCell>
+                            <TableCell>{z.region || "-"}</TableCell>
+                            <TableCell>{z.departement || "-"}</TableCell>
+                            <TableCell>{z.commune || "-"}</TableCell>
                             <TableCell className="text-right font-mono">
                               {Math.round(Number(z.superficieHa) || 0).toLocaleString("fr-FR")} Ha
                             </TableCell>
@@ -1468,10 +1468,10 @@ export default function AmodiatairesPage() {
                               <TableCell>
                                 <div className="font-semibold text-slate-900">{lic.licenceNumber}</div>
                                 <div className="text-xs text-slate-500">
-                                  {lic.licenceDate || "—"} • par {lic.confirmedByName || "Agent"}
+                                  {lic.licenceDate || "-"} • par {lic.confirmedByName || "Agent"}
                                 </div>
                               </TableCell>
-                              <TableCell className="text-xs">{lic.receiptNumber || "—"}</TableCell>
+                              <TableCell className="text-xs">{lic.receiptNumber || "-"}</TableCell>
                               <TableCell className="font-mono text-xs">{fmtFcfa(lic.amount)}</TableCell>
                               <TableCell>
                                 <AttachmentLinks items={lic.attachments} />
@@ -1522,7 +1522,7 @@ export default function AmodiatairesPage() {
                                 <div className="font-semibold">{p.zoneName || `Zone #${p.zoneId}`}</div>
                                 <div className="text-xs text-slate-500">
                                   {p.superficieHa ? `${Number(p.superficieHa).toLocaleString("fr-FR")} Ha • ` : ""}
-                                  {p.paidAt || "—"}
+                                  {p.paidAt || "-"}
                                 </div>
                               </TableCell>
                               <TableCell className="font-mono text-xs font-semibold">{fmtFcfa(p.amount)}</TableCell>
@@ -1567,8 +1567,8 @@ export default function AmodiatairesPage() {
                           dashboard.guides.map((g: any) => (
                             <TableRow key={g.id}>
                               <TableCell className="font-medium">{g.firstName} {g.lastName}</TableCell>
-                              <TableCell className="text-xs">{g.zoneName || g.departement || "—"}</TableCell>
-                              <TableCell className="text-xs">{g.phone || "—"}</TableCell>
+                              <TableCell className="text-xs">{g.zoneName || g.departement || "-"}</TableCell>
+                              <TableCell className="text-xs">{g.phone || "-"}</TableCell>
                             </TableRow>
                           ))
                         )}
@@ -1610,9 +1610,9 @@ export default function AmodiatairesPage() {
                                 {p.firstName} {p.lastName}
                                 {p.phone && <div className="text-xs text-slate-500">{p.phone}</div>}
                               </TableCell>
-                              <TableCell className="text-xs">{p.zoneName || "—"}</TableCell>
+                              <TableCell className="text-xs">{p.zoneName || "-"}</TableCell>
                               <TableCell className="text-xs">
-                                {p.attestationNumber || "—"}
+                                {p.attestationNumber || "-"}
                                 {p.receiptNumber && <div className="text-slate-500">Quit. {p.receiptNumber}</div>}
                               </TableCell>
                             </TableRow>
@@ -1664,9 +1664,9 @@ export default function AmodiatairesPage() {
                               </TableCell>
                               <TableCell className="text-xs">
                                 <Badge variant="outline">{h.category}</Badge>
-                                <div className="text-slate-500 mt-0.5">{h.nationality || h.pays || "—"}</div>
+                                <div className="text-slate-500 mt-0.5">{h.nationality || h.pays || "-"}</div>
                               </TableCell>
-                              <TableCell className="text-xs">{h.guideName || "—"}</TableCell>
+                              <TableCell className="text-xs">{h.guideName || "-"}</TableCell>
                               <TableCell className="text-xs">
                                 {(h.permits || []).length === 0
                                   ? "Aucun"
@@ -1679,7 +1679,7 @@ export default function AmodiatairesPage() {
                               <TableCell className="text-xs">
                                 {h.weaponType || h.weaponBrand
                                   ? `${h.weaponType || ""} ${h.weaponBrand || ""} ${h.weaponCaliber || ""}`.trim()
-                                  : "—"}
+                                  : "-"}
                               </TableCell>
                               <TableCell className="font-mono text-xs">{fmtFcfa(totalTax)}</TableCell>
                             </TableRow>
@@ -1909,7 +1909,7 @@ export default function AmodiatairesPage() {
                       {(dashboard.habitatActivities || []).length === 0 ? (
                         <TableRow>
                           <TableCell colSpan={isAgentOrAdmin ? 6 : 5} className="text-center text-slate-500 py-6">
-                            RAS — Aucune activité déclarée pour le moment.
+                            RAS - Aucune activité déclarée pour le moment.
                           </TableCell>
                         </TableRow>
                       ) : (
@@ -1920,7 +1920,7 @@ export default function AmodiatairesPage() {
                               <span className="font-medium">{act.activityType}</span>
                               {act.description && <div className="text-xs text-slate-500 mt-0.5">{act.description}</div>}
                             </TableCell>
-                            <TableCell className="text-xs">{act.zoneName || "—"}</TableCell>
+                            <TableCell className="text-xs">{act.zoneName || "-"}</TableCell>
                             <TableCell className="font-mono text-xs">{fmtFcfa(act.amountFcfa)}</TableCell>
                             <TableCell>
                               <AttachmentLinks items={act.attachments} />
@@ -2024,7 +2024,7 @@ export default function AmodiatairesPage() {
                       {(dashboard.socioInvestments || []).length === 0 ? (
                         <TableRow>
                           <TableCell colSpan={isAgentOrAdmin ? 6 : 5} className="text-center text-slate-500 py-6">
-                            RAS — Aucun investissement socio-économique déclaré.
+                            RAS - Aucun investissement socio-économique déclaré.
                           </TableCell>
                         </TableRow>
                       ) : (
@@ -2035,7 +2035,7 @@ export default function AmodiatairesPage() {
                               <span className="font-medium">{inv.realisation}</span>
                             </TableCell>
                             <TableCell className="text-xs">
-                              {inv.commune || "—"}
+                              {inv.commune || "-"}
                               {inv.village ? ` / ${inv.village}` : ""}
                             </TableCell>
                             <TableCell className="font-mono text-xs">{fmtFcfa(inv.amountFcfa)}</TableCell>
@@ -2141,7 +2141,7 @@ export default function AmodiatairesPage() {
               )}
             </div>
           ) : (
-            <span className="text-xs text-slate-400">—</span>
+            <span className="text-xs text-slate-400">-</span>
           )}
         </td>
 
@@ -2247,9 +2247,9 @@ export default function AmodiatairesPage() {
   };
 
   const scopeBadgeLabel = isSectorScopedAgent
-    ? `Portée : Secteur — ${lockedUserDepartement || "Non défini"}`
+    ? `Portée : Secteur - ${lockedUserDepartement || "Non défini"}`
     : isRegionalScopedAgent
-      ? `Portée : Régionale — ${lockedUserRegion}`
+      ? `Portée : Régionale - ${lockedUserRegion}`
       : regionFilter === "toutes"
         ? "Portée : Nationale"
         : departementFilter === "tous"
@@ -2576,7 +2576,7 @@ export default function AmodiatairesPage() {
                 <div>
                   <DialogTitle className="text-lg font-bold flex items-center gap-2 text-slate-900">
                     <FileSpreadsheet className="h-5 w-5 text-emerald-700" />
-                    Détails complets — {selectedAmo?.name || "Amodiataire"}
+                    Détails complets - {selectedAmo?.name || "Amodiataire"}
                   </DialogTitle>
                   <DialogDescription className="text-xs text-slate-500 mt-0.5">
                     Naviguez entre les feuilles pour consulter l&apos;ensemble des données de la licence et de la zone.
@@ -2765,7 +2765,7 @@ export default function AmodiatairesPage() {
                   <SelectContent>
                     {filteredZoneOptions.map((z) => (
                       <SelectItem key={z.id} value={String(z.id)}>
-                        {z.name} ({z.region || "—"}
+                        {z.name} ({z.region || "-"}
                         {z.departement ? ` • ${z.departement}` : ""} •{" "}
                         {Math.round(Number(z.superficieHa) || 0).toLocaleString("fr-FR")} Ha)
                       </SelectItem>
@@ -3201,7 +3201,7 @@ export default function AmodiatairesPage() {
           <DialogHeader className="pb-1">
             <DialogTitle className="text-lg flex items-center gap-2">
               <UserIcon className="h-4 w-4 text-emerald-700" />
-              Profil Amodiataire — {editProfileTarget?.name || ""}
+              Profil Amodiataire - {editProfileTarget?.name || ""}
             </DialogTitle>
             <DialogDescription className="text-xs">
               Consultez et mettez à jour les informations personnelles et la localisation géographique.

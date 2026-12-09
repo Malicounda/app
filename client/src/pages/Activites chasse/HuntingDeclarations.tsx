@@ -345,7 +345,7 @@ export default function HuntingDeclarationsPage() {
           <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-1.5 text-[11px] sm:text-xs text-amber-950">
             <Clock className="h-3.5 w-3.5 text-amber-600 shrink-0" />
             <span className="leading-snug">
-              <strong>Délai de validation : 24h</strong> — Validez ou rejetez chaque déclaration soumise par votre guide avant son ajout au carnet.
+              <strong>Délai de validation : 24h</strong> - Validez ou rejetez chaque déclaration soumise par votre guide avant son ajout au carnet.
             </span>
           </div>
         </div>

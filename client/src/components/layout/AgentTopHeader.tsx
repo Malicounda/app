@@ -149,7 +149,7 @@ export default function AgentTopHeader() {
   });
   const unreadMsg = unreadMsgCount?.total ?? 0;
 
-  const localisation = [(user as any)?.region, (user as any)?.departement].filter(Boolean).join(" — ") || null;
+  const localisation = [(user as any)?.region, (user as any)?.departement].filter(Boolean).join(" - ") || null;
   const roleUpper = (s?: string | null) => (s || "").toUpperCase();
 
   const _domain = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase();
@@ -161,7 +161,7 @@ export default function AgentTopHeader() {
   const isChromelessHome =
     location === "/supervisor" || location === "/default-home" || location === "/profile" || location.startsWith("/hunter") || location.startsWith("/guide") || location.includes("/hunting-declarations") || location.includes("/permit-request") || location.includes("/alerts") || location.includes("/sms");
 
-  /** Accueil plein écran (fixed) : décalage sous barre République. Profil : le parent MainLayout compense déjà — pas de double marge. */
+  /** Accueil plein écran (fixed) : décalage sous barre République. Profil : le parent MainLayout compense déjà - pas de double marge. */
   const headerPaddingTop = isChromelessHome
     ? "calc(4rem + env(safe-area-inset-top, 24px))"
     : "1.25rem";
@@ -228,7 +228,7 @@ export default function AgentTopHeader() {
 
           {isAlerteDomain && (
             <>
-              {/* Desktop : onglets inline dans le header — Masqué sur la page profil */}
+              {/* Desktop : onglets inline dans le header - Masqué sur la page profil */}
               {location !== '/profile' && !isChromelessHome && (
                 <div className="hidden md:flex items-center gap-3 mr-4">
                   <button
@@ -303,7 +303,7 @@ export default function AgentTopHeader() {
         </div>
       </div>
 
-      {/* Cartes statistiques — Mobile uniquement — Masqué sur la page profil et sur default-home */}
+      {/* Cartes statistiques - Mobile uniquement - Masqué sur la page profil et sur default-home */}
       {isAlerteDomain && location !== '/profile' && !isChromelessHome && (
         <div className="mx-auto w-full max-w-md px-4 md:hidden">
           <div className="relative z-10 grid grid-cols-2 gap-3 pb-1 pt-3">

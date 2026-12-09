@@ -5,7 +5,7 @@ import { useLocation } from 'wouter';
 
 /**
  * ═══════════════════════════════════════════════════════════════════
- * DashboardRedirector — Source UNIQUE de vérité pour la redirection
+ * DashboardRedirector - Source UNIQUE de vérité pour la redirection
  * ═══════════════════════════════════════════════════════════════════
  *
  * Priorité de redirection :
@@ -37,7 +37,7 @@ export default function DashboardRedirector() {
     let target = '/login';
 
     // ──────────────────────────────────────────────
-    // 1. SUPER ADMIN — priorité absolue
+    // 1. SUPER ADMIN - priorité absolue
     // ──────────────────────────────────────────────
     if (isSuperAdmin) {
       localStorage.removeItem('domain');

@@ -10,7 +10,7 @@ import {
 import { loadTestUsers, authenticateUser, authHeaders } from './lib/auth.js';
 
 /**
- * SCÉNARIO D — Géolocalisation & Requêtes PostGIS
+ * SCÉNARIO D - Géolocalisation & Requêtes PostGIS
  * Évalue les routes cartographiques / SIG réelles de SYSCoDi :
  * - GET /zones (GeoJSON PostGIS + ST_Area/ST_Perimeter/ST_SimplifyPreserveTopology)
  * - GET /protected-zones (GeoJSON PostGIS + LEFT JOIN LATERAL regions/departements + bbox)

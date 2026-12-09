@@ -187,7 +187,7 @@ async function injectRequest(
   });
 }
 
-describe('SYSCoDi Mission P0 — Corrections Performance, Anti-N+1 & Sécurité', () => {
+describe('SYSCoDi Mission P0 - Corrections Performance, Anti-N+1 & Sécurité', () => {
   const app = buildApp();
 
   beforeEach(() => {

@@ -74,8 +74,8 @@ const roleLabels: Record<string, string> = {
 };
 
 function agentName(s: any) {
-  if (!s) return "—";
-  return [s.grade, s.firstName, s.lastName].filter(Boolean).join(" ") || s.username || s.matricule || "—";
+  if (!s) return "-";
+  return [s.grade, s.firstName, s.lastName].filter(Boolean).join(" ") || s.username || s.matricule || "-";
 }
 
 function sessionDisplayName(session: any): string {
@@ -92,8 +92,8 @@ function sessionRoleLabel(role?: string | null): string {
 }
 
 function fmtDate(d: string | null) {
-  if (!d) return "—";
-  try { return format(new Date(d), 'dd MMM yyyy, HH:mm', { locale: fr }); } catch { return "—"; }
+  if (!d) return "-";
+  try { return format(new Date(d), 'dd MMM yyyy, HH:mm', { locale: fr }); } catch { return "-"; }
 }
 
 function fmtSize(bytes: number) {
@@ -189,7 +189,7 @@ function SessionsTab({ sessions, isLoading, error }: { sessions: any[]; isLoadin
               Sessions Actives et Historique GPS
             </CardTitle>
             <CardDescription className="mt-1">
-              {filteredSessions.length} session(s) enregistrée(s) — connexions et remontées GPS.
+              {filteredSessions.length} session(s) enregistrée(s) - connexions et remontées GPS.
             </CardDescription>
           </div>
 
@@ -518,18 +518,18 @@ function AlertesTab({ alerts, isLoading }: { alerts: AlertItem[]; isLoading: boo
                   </Badge>
                 </TableCell>
                 <TableCell className="max-w-[220px]">
-                  <div className="font-medium text-slate-900 truncate text-sm">{a.title || "—"}</div>
+                  <div className="font-medium text-slate-900 truncate text-sm">{a.title || "-"}</div>
                   <div className="text-xs text-slate-500 truncate">{a.message || ""}</div>
                 </TableCell>
                 <TableCell className="text-sm text-slate-900 whitespace-nowrap">{agentName(a.sender)}</TableCell>
                 <TableCell className="font-medium text-slate-900 whitespace-nowrap">
-                  <div className="font-mono text-teal-600 text-xs">{a.sender?.matricule || "—"}</div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">{[a.sender?.grade, a.sender?.genre].filter(Boolean).join(" / ") || "—"}</div>
+                  <div className="font-mono text-teal-600 text-xs">{a.sender?.matricule || "-"}</div>
+                  <div className="text-[10px] text-slate-500 mt-0.5">{[a.sender?.grade, a.sender?.genre].filter(Boolean).join(" / ") || "-"}</div>
                 </TableCell>
-                <TableCell className="text-xs text-teal-700 font-medium whitespace-nowrap">{a.sender?.roleMetier || "—"}</TableCell>
-                <TableCell className="text-xs text-slate-500 max-w-[140px] truncate">{a.sender?.region || "—"}</TableCell>
+                <TableCell className="text-xs text-teal-700 font-medium whitespace-nowrap">{a.sender?.roleMetier || "-"}</TableCell>
+                <TableCell className="text-xs text-slate-500 max-w-[140px] truncate">{a.sender?.region || "-"}</TableCell>
                 <TableCell className="text-xs text-slate-600 max-w-[160px]">
-                  <div className="truncate">{[a.commune, a.arrondissement, a.departement, a.region].filter(Boolean).join(", ") || "—"}</div>
+                  <div className="truncate">{[a.commune, a.arrondissement, a.departement, a.region].filter(Boolean).join(", ") || "-"}</div>
                   {a.lat && a.lon && <div className="text-[10px] text-slate-400 flex items-center gap-1 mt-0.5"><MapPin className="h-3 w-3" />{Number(a.lat).toFixed(4)}, {Number(a.lon).toFixed(4)}</div>}
                 </TableCell>
                 <TableCell>
@@ -713,8 +713,8 @@ function MessagesTab({ messages, isLoading }: { messages: MessageItem[]; isLoadi
                 </TableCell>
                 <TableCell className="text-sm text-slate-600 whitespace-nowrap">{fmtDate(m.createdAt)}</TableCell>
                 <TableCell className="text-sm text-slate-900 whitespace-nowrap">{agentName(m.sender)}</TableCell>
-                <TableCell className="text-xs text-teal-700 font-medium whitespace-nowrap">{m.sender?.roleMetier || "—"}</TableCell>
-                <TableCell className="text-xs text-slate-500 max-w-[120px] truncate">{m.sender?.serviceLocation || "—"}</TableCell>
+                <TableCell className="text-xs text-teal-700 font-medium whitespace-nowrap">{m.sender?.roleMetier || "-"}</TableCell>
+                <TableCell className="text-xs text-slate-500 max-w-[120px] truncate">{m.sender?.serviceLocation || "-"}</TableCell>
                 <TableCell className="text-sm text-slate-900 whitespace-nowrap">{agentName(m.recipient)}</TableCell>
                 <TableCell className="max-w-[260px]">
                   {m.subject && <div className="font-medium text-xs text-slate-700 truncate">{m.subject}</div>}
@@ -808,9 +808,9 @@ export default function ApkHistoryPage() {
           headers: ['Utilisateur', 'Identifiant', 'Rôle', 'Matricule', 'Appareil', 'Position GPS', 'Statut', 'Dernière Activité', 'Création'],
           rows: sessionsList.map((s: any) => [
             sessionDisplayName(s),
-            s.username || '—',
-            sessionRoleLabel(s.role) || '—',
-            s.agentMatricule || '—',
+            s.username || '-',
+            sessionRoleLabel(s.role) || '-',
+            s.agentMatricule || '-',
             s.deviceId || 'N/A',
             s.lat && s.lon ? `${s.lat}, ${s.lon}` : 'Non disponible',
             s.isActive ? 'Active' : 'Inactive',
@@ -824,14 +824,14 @@ export default function ApkHistoryPage() {
           rows: alertsList.map((a) => [
             fmtDate(a.createdAt),
             natureLabels[a.nature] || a.nature,
-            a.title || '—',
-            a.message || '—',
+            a.title || '-',
+            a.message || '-',
             agentName(a.sender),
-            a.sender?.matricule || '—',
-            a.sender?.grade || '—',
-            a.sender?.roleMetier || '—',
-            a.sender?.region || '—',
-            [a.commune, a.arrondissement, a.departement, a.region].filter(Boolean).join(', ') || '—',
+            a.sender?.matricule || '-',
+            a.sender?.grade || '-',
+            a.sender?.roleMetier || '-',
+            a.sender?.region || '-',
+            [a.commune, a.arrondissement, a.departement, a.region].filter(Boolean).join(', ') || '-',
           ]),
         },
         {
@@ -840,12 +840,12 @@ export default function ApkHistoryPage() {
           rows: messagesList.map((m) => [
             fmtDate(m.createdAt),
             agentName(m.sender),
-            m.sender?.matricule || '—',
-            m.sender?.roleMetier || '—',
-            m.sender?.serviceLocation || '—',
+            m.sender?.matricule || '-',
+            m.sender?.roleMetier || '-',
+            m.sender?.serviceLocation || '-',
             agentName(m.recipient),
             m.type === 'group' ? 'Groupe' : 'Individuel',
-            m.subject || '—',
+            m.subject || '-',
             m.content || '',
             m.attachment ? `${m.attachment.name} (${fmtSize(m.attachment.size)})` : 'Aucune',
           ]),

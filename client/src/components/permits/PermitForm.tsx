@@ -245,7 +245,7 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
     [permitCategories, selectedHunter?.category]
   );
 
-  // 7. Pièces jointes du chasseur sélectionné (1 seule requête mise en cache — plus de double appel)
+  // 7. Pièces jointes du chasseur sélectionné (1 seule requête mise en cache - plus de double appel)
   const { data: attachmentsStatus = null, isFetching: attachmentsLoading } = useQuery<AttachmentsStatusResponse | null>({
     queryKey: [`/api/attachments/${watchedHunterId}`],
     queryFn: () =>
@@ -317,7 +317,7 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
             : "Manquant";
     const tooltip =
       item.type === "treasuryStamp" && item.expiryDate
-        ? `${statusText} — Expire le ${item.expiryDate}${status === "dueSoon" && item.daysLeft !== undefined ? ` (${item.daysLeft} j)` : ""}`
+        ? `${statusText} - Expire le ${item.expiryDate}${status === "dueSoon" && item.daysLeft !== undefined ? ` (${item.daysLeft} j)` : ""}`
         : statusText;
 
     return (
@@ -532,7 +532,7 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
               {isEditing
                 ? "Modifiez les informations du permis de chasse"
                 : "Créez un nouveau permis de chasse pour un chasseur"}
-              {seasonYear ? ` — Saison ${seasonYear}` : ""}
+              {seasonYear ? ` - Saison ${seasonYear}` : ""}
             </DialogDescription>
           </DialogHeader>
 
@@ -602,7 +602,7 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
                               filteredHunters.map((hunter) => (
                                 <SelectItem key={hunter.id} value={hunter.id.toString()}>
                                   {hunter.firstName} {hunter.lastName}
-                                  {hunter.idNumber ? ` — ${hunter.idNumber}` : ""}
+                                  {hunter.idNumber ? ` - ${hunter.idNumber}` : ""}
                                 </SelectItem>
                               ))
                             ) : (
@@ -681,7 +681,7 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
                         <SelectContent className="max-h-60">
                           {filteredCategories.map((category) => (
                             <SelectItem key={category.id} value={category.id}>
-                              {category.name} —{" "}
+                              {category.name} -{" "}
                               {category.price > 0
                                 ? `${category.price.toLocaleString("fr-FR")} FCFA`
                                 : "Tarif non défini"}

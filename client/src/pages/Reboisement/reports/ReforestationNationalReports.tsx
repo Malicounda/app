@@ -276,7 +276,7 @@ export default function ReforestationNationalReports() {
                           <TableCell className="font-semibold whitespace-nowrap" colSpan={7}>
                             <div className="flex items-center gap-2 pl-4">
                               <Folder className="w-4 h-4 text-amber-600" />
-                              <span>Situation Régionale — {regName}</span>
+                              <span>Situation Régionale - {regName}</span>
                               <span className="text-[10px] text-slate-500 font-medium ml-2">
                                 {regOpen ? "(réduire)" : "(déplier)"}
                               </span>
@@ -299,7 +299,7 @@ export default function ReforestationNationalReports() {
                               return (
                                 <TableRow key={`q-${regName}-${period}`} className="bg-slate-50/30">
                                   <TableCell className="pl-12 text-slate-500">{label}</TableCell>
-                                  <TableCell className="text-slate-400 text-xs">—</TableCell>
+                                  <TableCell className="text-slate-400 text-xs">-</TableCell>
                                   <TableCell className="text-slate-400 text-xs italic">Aucun rapport</TableCell>
                                   <TableCell /><TableCell /><TableCell /><TableCell />
                                 </TableRow>
@@ -316,7 +316,7 @@ export default function ReforestationNationalReports() {
                                       <span className="text-slate-400 font-normal ml-1">(Matricule: {report.creatorMatricule || "N/A"})</span>
                                     </span>
                                     <span className="text-[9px] text-slate-500 mt-0.5 block leading-none">
-                                      Genre: <span className="font-medium text-slate-700">{report.creatorGenre || "—"}</span>
+                                      Genre: <span className="font-medium text-slate-700">{report.creatorGenre || "-"}</span>
                                     </span>
                                   </div>
                                 </TableCell>

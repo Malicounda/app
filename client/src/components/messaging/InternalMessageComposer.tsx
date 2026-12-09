@@ -214,10 +214,10 @@ export function InternalMessageComposer({
                     }}
                   >
                     <SelectTrigger className="h-10 w-full pl-9 pr-3 text-sm bg-white border-input">
-                      <SelectValue placeholder="— Sélectionner un destinataire —" />
+                      <SelectValue placeholder="- Sélectionner un destinataire -" />
                     </SelectTrigger>
                     <SelectContent className="w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-2rem)]">
-                      <SelectItem value="__none__">— Sélectionner un destinataire —</SelectItem>
+                      <SelectItem value="__none__">- Sélectionner un destinataire -</SelectItem>
                       {adminRecipients.map((opt) => (
                         <SelectItem key={opt.value} value={opt.value}>
                           {opt.label}

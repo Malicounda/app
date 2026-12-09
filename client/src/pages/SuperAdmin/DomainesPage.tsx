@@ -387,7 +387,7 @@ export default function DomainesPage() {
     ACTION_POLICY_PAGES.find((p) => p.key === key)?.label || key;
 
   const getRoleLabel = (role?: string | null) =>
-    ACTION_POLICY_ROLES.find((r) => r.value === role)?.label || role || "—";
+    ACTION_POLICY_ROLES.find((r) => r.value === role)?.label || role || "-";
 
   return (
     <div className="space-y-4 w-full min-w-0 max-w-7xl mx-auto py-3 sm:py-4">

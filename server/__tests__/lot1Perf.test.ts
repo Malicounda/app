@@ -118,7 +118,7 @@ async function invokeApp(
 // ---------------------------------------------------------------------------
 // 1. Tests imageCompression (1280px max, WebP / repli JPEG, qualité 0.75)
 // ---------------------------------------------------------------------------
-describe('Lot 1 — imageCompression (1280px, WebP/JPEG 0.75)', () => {
+describe('Lot 1 - imageCompression (1280px, WebP/JPEG 0.75)', () => {
   test('computeScaledDimensions redimensionne proportionnellement sans jamais agrandir', () => {
     expect(computeScaledDimensions(4032, 3024, 1280)).toEqual({ width: 1280, height: 960 });
     expect(computeScaledDimensions(3024, 4032, 1280)).toEqual({ width: 960, height: 1280 });
@@ -212,7 +212,7 @@ describe('Lot 1 — imageCompression (1280px, WebP/JPEG 0.75)', () => {
 // ---------------------------------------------------------------------------
 // 2. Tests httpMediaCache (ETag fort, 304 Not Modified, suppression no-store)
 // ---------------------------------------------------------------------------
-describe('Lot 1 — httpMediaCache (ETag / 304 / Cache-Control)', () => {
+describe('Lot 1 - httpMediaCache (ETag / 304 / Cache-Control)', () => {
   let app: express.Express;
   let currentPayload = Buffer.from('binary-photo-v1');
 
@@ -266,7 +266,7 @@ describe('Lot 1 — httpMediaCache (ETag / 304 / Cache-Control)', () => {
 // ---------------------------------------------------------------------------
 // 3. Tests includePhotos=false, ?v=hash, sécurité /api/attachments & 5xx guide
 // ---------------------------------------------------------------------------
-describe('Lot 1 — Endpoints Carnet (includePhotos=false, sécurité attachments, régression 5xx guide)', () => {
+describe('Lot 1 - Endpoints Carnet (includePhotos=false, sécurité attachments, régression 5xx guide)', () => {
   let app: express.Express;
 
   beforeAll(() => {

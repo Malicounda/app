@@ -500,7 +500,7 @@ export default function AffectationsPage() {
       toast({
         title: existingForPair ? "Affectation mise à jour" : "Affectation enregistrée",
         description: selectedAgent
-          ? `${selectedAgent.prenom || ""} ${selectedAgent.nom || ""} (${selectedAgent.matriculeSol}) — ${selectedDomaine?.nomDomaine || ""}`
+          ? `${selectedAgent.prenom || ""} ${selectedAgent.nom || ""} (${selectedAgent.matriculeSol}) - ${selectedDomaine?.nomDomaine || ""}`
           : undefined,
       });
       setSelectedDomaineId("");
@@ -846,7 +846,7 @@ export default function AffectationsPage() {
                   ) : (
                     filteredFormAgents.map((agent) => (
                       <SelectItem key={agent.idAgent} value={String(agent.idAgent)}>
-                        {agent.matriculeSol} — {[agent.nom, agent.prenom].filter(Boolean).join(" ") || "Sans nom"}
+                        {agent.matriculeSol} - {[agent.nom, agent.prenom].filter(Boolean).join(" ") || "Sans nom"}
                       </SelectItem>
                     ))
                   )}
@@ -877,7 +877,7 @@ export default function AffectationsPage() {
                       <SelectItem key={dom.id} value={String(dom.id)}>
                         {dom.nomDomaine}
                         {!dom.isActive ? " (Inactif)" : ""}
-                        {already ? " — Déjà affecté" : ""}
+                        {already ? " - Déjà affecté" : ""}
                       </SelectItem>
                     );
                   })}
@@ -1408,7 +1408,7 @@ export default function AffectationsPage() {
             <DialogTitle>Modifier l&apos;affectation</DialogTitle>
             <DialogDescription>
               {editingAffectation
-                ? `${getDisplayName(editingAffectation)} (${editingAffectation.agentMatricule || ""}) — ${
+                ? `${getDisplayName(editingAffectation)} (${editingAffectation.agentMatricule || ""}) - ${
                     editingAffectation.domaineNom || ""
                   }`
                 : ""}

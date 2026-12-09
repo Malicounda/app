@@ -244,7 +244,7 @@ function handlePgError(res: Response, error: any, fallbackMessage: string) {
   });
 }
 
-// GET /api/settings/layer-tables/:table — Charger le schéma et les données complètes de la table
+// GET /api/settings/layer-tables/:table - Charger le schéma et les données complètes de la table
 router.get('/:table', async (req: Request, res: Response) => {
   try {
     const { table } = req.params;
@@ -292,7 +292,7 @@ router.get('/:table', async (req: Request, res: Response) => {
   }
 });
 
-// PATCH /api/settings/layer-tables/:table/rows/:id — Modifier les valeurs d'une ligne
+// PATCH /api/settings/layer-tables/:table/rows/:id - Modifier les valeurs d'une ligne
 router.patch('/:table/rows/:id', async (req: Request, res: Response) => {
   try {
     const { table, id } = req.params;
@@ -364,7 +364,7 @@ router.patch('/:table/rows/:id', async (req: Request, res: Response) => {
   }
 });
 
-// POST /api/settings/layer-tables/:table/bulk-update — Modifier ou vider une colonne en masse
+// POST /api/settings/layer-tables/:table/bulk-update - Modifier ou vider une colonne en masse
 router.post('/:table/bulk-update', async (req: Request, res: Response) => {
   try {
     const { table } = req.params;
@@ -433,7 +433,7 @@ router.post('/:table/bulk-update', async (req: Request, res: Response) => {
   }
 });
 
-// DELETE /api/settings/layer-tables/:table/rows/:id — Supprimer une ligne
+// DELETE /api/settings/layer-tables/:table/rows/:id - Supprimer une ligne
 router.delete('/:table/rows/:id', async (req: Request, res: Response) => {
   try {
     const { table, id } = req.params;
@@ -476,7 +476,7 @@ router.delete('/:table/rows/:id', async (req: Request, res: Response) => {
   }
 });
 
-// POST /api/settings/layer-tables/:table/bulk-delete — Supprimer plusieurs lignes
+// POST /api/settings/layer-tables/:table/bulk-delete - Supprimer plusieurs lignes
 router.post('/:table/bulk-delete', async (req: Request, res: Response) => {
   try {
     const { table } = req.params;
@@ -514,7 +514,7 @@ router.post('/:table/bulk-delete', async (req: Request, res: Response) => {
   }
 });
 
-// POST /api/settings/layer-tables/:table/truncate — Vider complètement la table
+// POST /api/settings/layer-tables/:table/truncate - Vider complètement la table
 router.post('/:table/truncate', async (req: Request, res: Response) => {
   try {
     const { table } = req.params;

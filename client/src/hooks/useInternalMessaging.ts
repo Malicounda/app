@@ -728,7 +728,7 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
         const e = err as { message?: string; status?: number };
         const msg = String(e?.message || '').toLowerCase();
         if (e?.status === 404 || msg.includes('non trouvé')) {
-          // Déjà supprimé côté serveur — purger et retourner
+          // Déjà supprimé côté serveur - purger et retourner
           purgeStaleMessage(id, isGroup);
           queryClient.invalidateQueries({ queryKey: ['messages-unread-count'] });
           queryClient.invalidateQueries({ queryKey: ['messages-unread-count-supervisor-home'] });

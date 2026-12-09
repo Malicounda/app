@@ -41,7 +41,7 @@ export function buildSafeAttachmentKey(originalName: string): string {
 
 let blobsTableReady: Promise<void> | null = null;
 
-/** Table BYTEA dans PostgreSQL — persiste les PJ même si le stockage disque local est réinitialisé. */
+/** Table BYTEA dans PostgreSQL - persiste les PJ même si le stockage disque local est réinitialisé. */
 export function ensureAttachmentBlobsTable(): Promise<void> {
   if (!blobsTableReady) {
     blobsTableReady = pg

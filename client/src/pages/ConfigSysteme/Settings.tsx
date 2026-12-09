@@ -3680,7 +3680,7 @@ export default function Settings() {
         <TabsContent value="permit-prices">
           <Card className="min-w-0 overflow-hidden">
             <CardHeader>
-              <CardTitle>Tarifs des Permis (XOF) — Saison {seasonYear || computeSeason()}</CardTitle>
+              <CardTitle>Tarifs des Permis (XOF) - Saison {seasonYear || computeSeason()}</CardTitle>
               <CardDescription>Gérer dynamiquement les catégories et leurs prix par saison. Les modifications s'appliquent à la saison en cours.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
@@ -3706,7 +3706,7 @@ export default function Settings() {
               <div className="flex flex-col gap-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="font-semibold text-base">
-                    {activeSubTab === 'cynegetique' ? 'Permis Cynégétiques' : 'Autres Permis & Certificats'} — Saison {seasonYear || computeSeason()}
+                    {activeSubTab === 'cynegetique' ? 'Permis Cynégétiques' : 'Autres Permis & Certificats'} - Saison {seasonYear || computeSeason()}
                   </div>
                   <div className="flex flex-wrap items-center gap-3">
                     <div className="flex items-center gap-2">
@@ -6335,7 +6335,7 @@ export default function Settings() {
                     <DialogTitle>Unités de l'élément</DialogTitle>
                   </DialogHeader>
                   <div className="space-y-4">
-                    <div className="text-sm text-gray-700">{unitConfigItem ? `${unitConfigItem.nature} — ${unitConfigItem.article_code}` : ''}</div>
+                    <div className="text-sm text-gray-700">{unitConfigItem ? `${unitConfigItem.nature} - ${unitConfigItem.article_code}` : ''}</div>
                     <div className="flex items-center gap-4">
                       <label className="flex items-center gap-2 text-sm">
                         <input type="radio" name="unitMode" checked={unitConfigMode === 'choices'} onChange={() => setUnitConfigMode('choices')} />

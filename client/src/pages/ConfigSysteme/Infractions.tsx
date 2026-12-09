@@ -1164,7 +1164,7 @@ export default function Infractions() {
   }, [parseRawFiliation]);
 
   const formatDateTime = useCallback((value?: string | null) => {
-    if (!value) return '—';
+    if (!value) return '-';
     try {
       const date = new Date(value);
       if (Number.isNaN(date.getTime())) return String(value);
@@ -1175,7 +1175,7 @@ export default function Infractions() {
   }, []);
 
   const formatCurrency = useCallback((value?: number | string | null) => {
-    if (value === null || value === undefined || value === '') return '—';
+    if (value === null || value === undefined || value === '') return '-';
     const num = typeof value === 'number' ? value : Number(value);
     if (!Number.isFinite(num)) return String(value);
     return `${num.toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} F CFA`;
@@ -2577,7 +2577,7 @@ const associationDataFromInfractions = useMemo(() => {
   const enrichedInfractions = Array.isArray(infractionsComplete) ? infractionsComplete : [];
 
   enrichedInfractions.forEach((inf: any) => {
-    const agentName = [inf?.agent?.prenom, inf?.agent?.nom].filter(Boolean).join(' ').trim() || '—';
+    const agentName = [inf?.agent?.prenom, inf?.agent?.nom].filter(Boolean).join(' ').trim() || '-';
     const associatedAt = typeof inf?.date_infraction === 'string'
       ? new Date(inf.date_infraction).toISOString()
       : null;
@@ -3718,7 +3718,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
         </div>
 
         <div className="p-4 sm:p-6">
-          {/* Statistiques — uniquement la répartition géographique des infractions (sans doublon avec les KPI du haut) */}
+          {/* Statistiques - uniquement la répartition géographique des infractions (sans doublon avec les KPI du haut) */}
           {activeTab === 'stats' && (
             <div>
               {showGeoRepartition ? (
@@ -3764,7 +3764,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                         const dominantSlice = pieData.reduce((prev, current) => (current.value > prev.value ? current : prev), pieData[0]);
                         const dominantPercentage = totalPieValue > 0 ? Math.round((dominantSlice.value / totalPieValue) * 100) : 0;
                         const centerPrimaryValue = totalPieValue > 0 ? `${dominantPercentage}%` : `${dominantSlice.value}`;
-                        const centerSecondaryValue = (dominantSlice?.name ?? '—').toString();
+                        const centerSecondaryValue = (dominantSlice?.name ?? '-').toString();
                         const truncatedSecondaryValue = centerSecondaryValue.length > 26 ? `${centerSecondaryValue.slice(0, 26)}…` : centerSecondaryValue;
                         const centerTertiaryValue = totalPieValue > 0 ? `${dominantSlice.value} cas` : undefined;
 
@@ -4012,19 +4012,19 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                                     {infraction.code?.code || 'N/A'}
                                   </td>
                                   <td className="px-4 py-3.5 text-sm text-slate-700 max-w-xs">
-                                    {infraction.item_nature || infraction.nature || infraction.code?.nature || '—'}
+                                    {infraction.item_nature || infraction.nature || infraction.code?.nature || '-'}
                                   </td>
                                   <td className="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">
-                                    {infraction.item_article || infraction.article_code || infraction.code?.article_code || '—'}
+                                    {infraction.item_article || infraction.article_code || infraction.code?.article_code || '-'}
                                   </td>
                                   <td className="px-4 py-3.5 whitespace-nowrap text-sm text-slate-600 tabular-nums">
                                     {new Date(infraction.date_infraction).toLocaleDateString('fr-FR')}
                                   </td>
                                   <td className="px-4 py-3.5 text-sm text-slate-600">
-                                    {infraction.region && infraction.departement ? `${infraction.region} - ${infraction.departement}` : infraction.region || infraction.departement || '—'}
+                                    {infraction.region && infraction.departement ? `${infraction.region} - ${infraction.departement}` : infraction.region || infraction.departement || '-'}
                                   </td>
                                   <td className="px-4 py-3.5 whitespace-nowrap text-sm font-medium text-slate-900 tabular-nums">
-                                    {infraction.montant_chiffre ? `${infraction.montant_chiffre.toLocaleString('fr-FR')} FCFA` : '—'}
+                                    {infraction.montant_chiffre ? `${infraction.montant_chiffre.toLocaleString('fr-FR')} FCFA` : '-'}
                                   </td>
                                   <td className="px-4 py-3.5 whitespace-nowrap text-right text-sm">
                                     {canManageInfraction ? (
@@ -4037,7 +4037,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                                         <Trash2 className="w-4 h-4" />
                                       </button>
                                     ) : (
-                                      <span className="text-xs text-slate-400">—</span>
+                                      <span className="text-xs text-slate-400">-</span>
                                     )}
                                   </td>
                                 </tr>
@@ -4078,7 +4078,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
               </div>
             )}
 
-            {/* Codes d'infractions (gestion directe sur place — zéro redirection vers le Tableau de bord) */}
+            {/* Codes d'infractions (gestion directe sur place - zéro redirection vers le Tableau de bord) */}
             {activeTab === 'codes' && (() => {
               const safeCodes = Array.isArray(codes) ? codes : [];
               const filteredCodes = safeCodes.filter((code: any) => {
@@ -4348,7 +4348,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                                   {(() => {
                                     const meta = getAgentCreatorDetails(agent);
                                     if (!meta) {
-                                      return <span className="text-xs text-slate-400">—</span>;
+                                      return <span className="text-xs text-slate-400">-</span>;
                                     }
 
                                     return meta.displayName ? (
@@ -4652,7 +4652,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                                         );
                                       }
                                       const assocLabelRaw = String(effectiveAssoc.associatedBy || '').trim();
-                                      const assocLabel = assocLabelRaw === '—' ? '' : assocLabelRaw;
+                                      const assocLabel = (assocLabelRaw === '-' || assocLabelRaw === '\u2014') ? '' : assocLabelRaw;
 
                                       // Si aucune info d'association exploitable, on retombe sur le créateur
                                       if (!assocLabel) {
@@ -5106,7 +5106,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                                           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-green-100 text-green-900 text-sm font-semibold">
                                             <span>Région : {regionData.label}</span>
                                             <span className="text-xs text-green-800">
-                                              {regionData.items.length} élément(s) — {regionTotalContrevenants} contrevenant(s) — {regionAmountLabel} XOF
+                                              {regionData.items.length} élément(s) - {regionTotalContrevenants} contrevenant(s) - {regionAmountLabel} XOF
                                             </span>
                                           </div>
 
@@ -5124,7 +5124,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                                                     <div className="px-4 py-2 bg-gray-50 text-sm text-gray-700 flex flex-wrap items-center gap-2">
                                                       <span className="font-medium text-gray-800">Département : {depData.label}</span>
                                                       <span className="text-xs text-gray-500">
-                                                        {depItems.length} élément(s) — {depTotalContrevenants} contrevenant(s) — {depAmountLabel} XOF
+                                                        {depItems.length} élément(s) - {depTotalContrevenants} contrevenant(s) - {depAmountLabel} XOF
                                                       </span>
                                                     </div>
 
@@ -5183,7 +5183,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                                                                         <>
                                                                           <span className="font-medium text-gray-700">{creatorMeta.displayName ?? '-'}</span>
                                                                           {creatorMeta.description ? (
-                                                                            <span className="text-gray-500"> — {creatorMeta.description}</span>
+                                                                            <span className="text-gray-500"> - {creatorMeta.description}</span>
                                                                           ) : null}
                                                                         </>
                                                                       ) : (
@@ -5540,7 +5540,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                                 const parts: string[] = [];
                                 if (roleLabel) parts.push(roleLabel);
                                 if (region) parts.push(region);
-                                return parts.length ? parts.join(' • ') : '—';
+                                return parts.length ? parts.join(' • ') : '-';
                               })()}
                             </p>
                             <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
@@ -5836,7 +5836,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <Label>Nom</Label>
-                    <p className="mt-1 text-sm text-gray-900 font-medium">{contrevenantToDisplay?.nom || '—'}</p>
+                    <p className="mt-1 text-sm text-gray-900 font-medium">{contrevenantToDisplay?.nom || '-'}</p>
                   </div>
                   <div>
                     <Label>Prénom</Label>
@@ -6008,14 +6008,14 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                       return (
                         <div key={entry.id ?? `history-detail-${index}`} className="rounded-md border border-gray-200 bg-white p-4 text-sm text-gray-700 shadow-sm">
                           <div className="flex flex-col gap-1">
-                            <span className="font-semibold text-gray-900">Infraction #{entry.id ?? '—'}</span>
+                            <span className="font-semibold text-gray-900">Infraction #{entry.id ?? '-'}</span>
                             <span><span className="font-medium">Date :</span> {formatDateTime(entry.date_infraction)}</span>
-                            <span><span className="font-medium">Code :</span> {entry.code || '—'} {entry.nature ? `– ${entry.nature}` : ''}</span>
-                            <span><span className="font-medium">Article :</span> {entry.article_code || '—'}</span>
+                            <span><span className="font-medium">Code :</span> {entry.code || '-'} {entry.nature ? `- ${entry.nature}` : ''}</span>
+                            <span><span className="font-medium">Article :</span> {entry.article_code || '-'}</span>
                             <span><span className="font-medium">Zone :</span> {locationLabel}</span>
                             <span><span className="font-medium">Transaction :</span> {formatCurrency(entry.montant_chiffre)}</span>
-                            <span><span className="font-medium">Quittance :</span> {entry.numero_quittance || '—'}</span>
-                            <span><span className="font-medium">PV :</span> {entry.numero_pv || (entry.pv_id ? `PV #${entry.pv_id}` : '—')}</span>
+                            <span><span className="font-medium">Quittance :</span> {entry.numero_quittance || '-'}</span>
+                            <span><span className="font-medium">PV :</span> {entry.numero_pv || (entry.pv_id ? `PV #${entry.pv_id}` : '-')}</span>
                           </div>
                         </div>
                       );
@@ -6101,10 +6101,10 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                     Associez directement ce contrevenant à l'infraction ou consultez sa fiche détaillée.
                   </p>
                   <div className="mt-3 space-y-1 text-xs text-green-900">
-                    <p><span className="font-semibold">Nom :</span> {checkContrevenantResult.contrevenant?.nom || '—'} {checkContrevenantResult.contrevenant?.prenom || ''}</p>
-                    <p><span className="font-semibold">Numéro :</span> {checkContrevenantResult.contrevenant?.numero_piece || '—'}</p>
-                    <p><span className="font-semibold">Type :</span> {checkContrevenantResult.contrevenant?.type_piece || '—'}</p>
-                    <p><span className="font-semibold">Enregistré le :</span> {checkContrevenantResult.contrevenant?.date_creation ? new Date(checkContrevenantResult.contrevenant.date_creation).toLocaleString('fr-FR') : '—'}</p>
+                    <p><span className="font-semibold">Nom :</span> {checkContrevenantResult.contrevenant?.nom || '-'} {checkContrevenantResult.contrevenant?.prenom || ''}</p>
+                    <p><span className="font-semibold">Numéro :</span> {checkContrevenantResult.contrevenant?.numero_piece || '-'}</p>
+                    <p><span className="font-semibold">Type :</span> {checkContrevenantResult.contrevenant?.type_piece || '-'}</p>
+                    <p><span className="font-semibold">Enregistré le :</span> {checkContrevenantResult.contrevenant?.date_creation ? new Date(checkContrevenantResult.contrevenant.date_creation).toLocaleString('fr-FR') : '-'}</p>
                   </div>
                 </div>
               ) : null}
@@ -6282,10 +6282,10 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
               </p>
               {duplicateContrevenantInfo ? (
                 <div className="rounded-md border border-red-300 bg-white p-3 text-xs text-gray-800">
-                  <p><span className="font-semibold">Nom :</span> {duplicateContrevenantInfo?.nom || '—'} {duplicateContrevenantInfo?.prenom || ''}</p>
-                  <p><span className="font-semibold">Numéro de pièce :</span> {duplicateContrevenantInfo?.numero_piece || '—'}</p>
-                  <p><span className="font-semibold">Type de pièce :</span> {duplicateContrevenantInfo?.type_piece || '—'}</p>
-                  <p><span className="font-semibold">Date d'enregistrement :</span> {duplicateContrevenantInfo?.date_creation ? new Date(duplicateContrevenantInfo?.date_creation as string).toLocaleString('fr-FR') : '—'}</p>
+                  <p><span className="font-semibold">Nom :</span> {duplicateContrevenantInfo?.nom || '-'} {duplicateContrevenantInfo?.prenom || ''}</p>
+                  <p><span className="font-semibold">Numéro de pièce :</span> {duplicateContrevenantInfo?.numero_piece || '-'}</p>
+                  <p><span className="font-semibold">Type de pièce :</span> {duplicateContrevenantInfo?.type_piece || '-'}</p>
+                  <p><span className="font-semibold">Date d'enregistrement :</span> {duplicateContrevenantInfo?.date_creation ? new Date(duplicateContrevenantInfo?.date_creation as string).toLocaleString('fr-FR') : '-'}</p>
                 </div>
               ) : null}
               <p className="text-xs text-gray-700">Associez l'infraction à ce contrevenant existant pour suivre les récidives.</p>

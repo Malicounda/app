@@ -11,7 +11,7 @@ interface PermitCardProps {
   hunter: Hunter;
 }
 
-// Validité (jours) – utiliser la colonne si dispo, sinon calculer à partir des dates
+// Validité (jours) - utiliser la colonne si dispo, sinon calculer à partir des dates
 const msPerDay = 1000 * 60 * 60 * 24;
 
 // Helpers alignés avec PermitDetails pour afficher le Lieu de service

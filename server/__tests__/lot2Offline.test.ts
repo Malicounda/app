@@ -135,7 +135,7 @@ async function invokeApp(
   });
 }
 
-describe('Lot 2 — Étape 1 : Intégrité binaire photo hors-ligne & exclusion FormData outbox', () => {
+describe('Lot 2 - Étape 1 : Intégrité binaire photo hors-ligne & exclusion FormData outbox', () => {
   test('isOutboxManagedRequest identifie les routes carnet/chunk et le header X-Outbox-Managed', () => {
     expect(isOutboxManagedRequest('/api/hunting-reports')).toBe(true);
     expect(isOutboxManagedRequest('https://syscodi.org/api/v1/hunting-reports')).toBe(true);
@@ -190,7 +190,7 @@ describe('Lot 2 — Étape 1 : Intégrité binaire photo hors-ligne & exclusion 
   });
 });
 
-describe('Lot 2 — Étape 2 : Stockage local IndexedDB v7, quota 80 % et purge LRU 50 Mo', () => {
+describe('Lot 2 - Étape 2 : Stockage local IndexedDB v7, quota 80 % et purge LRU 50 Mo', () => {
   test('Schéma IndexedDB v7 déclare carnet_cache, harvest_outbox et harvest_photos sans supprimer les stores existants', () => {
     const pwaSource = fs.readFileSync(
       path.join(process.cwd(), 'client', 'src', 'lib', 'pwaUtils.ts'),
@@ -328,7 +328,7 @@ describe('Lot 2 — Étape 2 : Stockage local IndexedDB v7, quota 80 % et purge 
   });
 });
 
-describe('Lot 2 — Étape 3 : Ouverture instantanée, bootstrap/sync ETag 304, curseur et micro-optimisations', () => {
+describe('Lot 2 - Étape 3 : Ouverture instantanée, bootstrap/sync ETag 304, curseur et micro-optimisations', () => {
   beforeEach(() => {
     dbExecuteMock.mockReset();
     dbExecuteMock.mockResolvedValue([]);
@@ -432,7 +432,7 @@ describe('Lot 2 — Étape 3 : Ouverture instantanée, bootstrap/sync ETag 304, 
   });
 });
 
-describe('Lot 2 — Étape 4 : Enregistrement optimiste (< 200 ms, UUID clientId, zéro perte photo/saisie)', () => {
+describe('Lot 2 - Étape 4 : Enregistrement optimiste (< 200 ms, UUID clientId, zéro perte photo/saisie)', () => {
   test('HuntingReports enregistre via enqueueHarvestOptimistic sans mutation réseau bloquante et génère un UUID', async () => {
     const reportsSrc = fs.readFileSync(
       path.join(process.cwd(), 'client', 'src', 'pages', 'Activites chasse', 'HuntingReports.tsx'),
@@ -509,7 +509,7 @@ describe('Lot 2 — Étape 4 : Enregistrement optimiste (< 200 ms, UUID clientId
   });
 });
 
-describe('Lot 2 — Étape 5 : Outbox 2 étapes, mode JSON photoStorageKey, idempotence, conflits 409/422 et SEQUENCE SQL', () => {
+describe('Lot 2 - Étape 5 : Outbox 2 étapes, mode JSON photoStorageKey, idempotence, conflits 409/422 et SEQUENCE SQL', () => {
   beforeEach(() => {
     dbExecuteMock.mockReset();
     dbExecuteMock.mockResolvedValue([]);
@@ -656,7 +656,7 @@ describe('Lot 2 — Étape 5 : Outbox 2 étapes, mode JSON photoStorageKey, idem
   });
 });
 
-describe('Lot 2 — Étape 6 : Bandeau en-tête, badges par carte et résolution des conflits UI', () => {
+describe('Lot 2 - Étape 6 : Bandeau en-tête, badges par carte et résolution des conflits UI', () => {
   test('CarnetSyncBanner expose tous les badges requis, la progression, Corriger et Supprimer avec confirmation', () => {
     const bannerSrc = fs.readFileSync(
       path.join(process.cwd(), 'client', 'src', 'components', 'carnet', 'CarnetSyncBanner.tsx'),
@@ -686,7 +686,7 @@ describe('Lot 2 — Étape 6 : Bandeau en-tête, badges par carte et résolution
   });
 });
 
-describe('Lot 2 — Étape 7 : Réduction du polling par événements Socket.IO + fallback 120 s', () => {
+describe('Lot 2 - Étape 7 : Réduction du polling par événements Socket.IO + fallback 120 s', () => {
   test('emitSocketEventToUser émet sur tous les sockets ouverts d’un utilisateur sans jeter si io absent', async () => {
     const { emitSocketEventToUser } = await import('../lib/socketEvents.js');
     const emitted: Array<{ sid: string; ev: string; payload: any }> = [];
@@ -730,7 +730,7 @@ describe('Lot 2 — Étape 7 : Réduction du polling par événements Socket.IO 
   });
 });
 
-describe('Lot 2 — Étape 8 : Sécurité déconnexion, purge /api/attachments & 50 Mo LRU, zéro ?token= dans URL carnet', () => {
+describe('Lot 2 - Étape 8 : Sécurité déconnexion, purge /api/attachments & 50 Mo LRU, zéro ?token= dans URL carnet', () => {
   test('stripTokenQueryParam supprime ?token= et &token= en conservant les autres paramètres de cache', async () => {
     const { stripTokenQueryParam } = await import('../../shared/carnetOfflineHelpers.js');
     expect(

@@ -9,7 +9,7 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
 if (process.env.SKIP_OTA_PACKAGE === '1') {
-  console.log('[OTA] SKIP_OTA_PACKAGE=1 détecté — génération OTA ignorée pour ce build.');
+  console.log('[OTA] SKIP_OTA_PACKAGE=1 détecté - génération OTA ignorée pour ce build.');
   process.exit(0);
 }
 

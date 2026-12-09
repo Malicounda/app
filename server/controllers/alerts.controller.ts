@@ -1055,7 +1055,7 @@ export const createAlert = async (req: Request, res: Response, next: NextFunctio
                 operation: 'alert',
                 entityType: 'alert',
                 entityId: newAlert.id,
-                details: `${titleToPersist} (${natureToPersist})${regionName || alertRegion ? ` — ${regionName || alertRegion}` : ''}${alertDepartement ? ` / ${alertDepartement}` : ''}`,
+                details: `${titleToPersist} (${natureToPersist})${regionName || alertRegion ? ` - ${regionName || alertRegion}` : ''}${alertDepartement ? ` / ${alertDepartement}` : ''}`,
             });
         } catch (histErr) {
             console.warn('Avertissement: impossible de journaliser l\'alerte dans history:', histErr);

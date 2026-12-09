@@ -182,7 +182,7 @@ function injectRequest(
   });
 }
 
-describe('Single Active Session (Option A — Dernier appareil connecté gagne)', () => {
+describe('Single Active Session (Option A - Dernier appareil connecté gagne)', () => {
   const app = express();
   app.get('/api/protected', isAuthenticated, (req, res) => {
     res.json({ ok: true, userId: (req.user as any)?.id, sid: (req.user as any)?.sid ?? null });

@@ -9,7 +9,7 @@ import {
 } from './lib/config.js';
 
 /**
- * SCÉNARIO A — Consultation publique (sans authentification)
+ * SCÉNARIO A - Consultation publique (sans authentification)
  * Cibles réelles vérifiées dans server/index.ts, client/src/App.tsx et deploy/nginx/scodi.conf.example :
  * - Pages publiques vitrine : /, /chasse, /alertes, /reboisement-pepinieres, /produits-forestiers
  * - Ressources statiques / SEO / OTA : /robots.txt, /sitemap.xml, /ota/alerte/manifest.json, /ota/chasse/manifest.json

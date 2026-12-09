@@ -105,7 +105,7 @@ function buildStaticBody(siteData, page) {
   return `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;min-height:100vh;">
   <header style="background:#ffffff;border-bottom:1px solid #e2e8f0;padding:16px 24px;">
     <div style="max-width:1100px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
-      <a href="/" style="font-weight:800;font-size:1.15rem;color:#064e3b;text-decoration:none;">SYSCoDi — Système de Contrôle et de Digitalisation</a>
+      <a href="/" style="font-weight:800;font-size:1.15rem;color:#064e3b;text-decoration:none;">SYSCoDi - Système de Contrôle et de Digitalisation</a>
       <nav aria-label="Navigation principale">${navHtml}</nav>
     </div>
   </header>
@@ -156,7 +156,7 @@ function replaceMetaAndHead(baseHtml, siteData, page) {
 
 function buildNoIndexSpaShell(baseHtml) {
   let html = baseHtml;
-  html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>Espace sécurisé — SYSCoDi</title>`);
+  html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>Espace sécurisé - SYSCoDi</title>`);
   html = html.replace(
     /<meta\s+name="description"\s+content="[^"]*">/i,
     `<meta name="description" content="Espace applicatif réservé aux utilisateurs habilités SYSCoDi.">`
@@ -201,7 +201,7 @@ function precompressDist(dir) {
 
 function main() {
   if (process.env.SKIP_SEO_PRERENDER === '1') {
-    console.log('[SEO] SKIP_SEO_PRERENDER=1 détecté — pré-rendu Web ignoré pour build mobile.');
+    console.log('[SEO] SKIP_SEO_PRERENDER=1 détecté - pré-rendu Web ignoré pour build mobile.');
     return;
   }
   const indexPath = path.join(distDir, 'index.html');

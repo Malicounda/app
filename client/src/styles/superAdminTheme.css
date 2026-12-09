@@ -1,15 +1,15 @@
 /* ============================================================
-   Thème Super Admin – Design System "Direction des Eaux et Forêts"
+   Thème Super Admin - Design System "Direction des Eaux et Forêts"
    Généré via Stitch MCP : palette Navy/Teal institutionnelle
    Variables CSS centralisées (source unique de vérité)
    ============================================================ */
 
 :root {
   /* ---- Palette de fond par défaut SuperAdmin (Clair / Bleu) ---- */
-  --sa-bg:              #e0e0e0;   /* Level 0 – Page background */
-  --sa-surface:         #ffffff;   /* Level 1 – Card/Container */
-  --sa-surface-high:    #f8fafc;   /* Level 1.5 – Elevated surface */
-  --sa-surface-highest: #ffffff;   /* Level 2 – Popovers/Modals */
+  --sa-bg:              #e0e0e0;   /* Level 0 - Page background */
+  --sa-surface:         #ffffff;   /* Level 1 - Card/Container */
+  --sa-surface-high:    #f8fafc;   /* Level 1.5 - Elevated surface */
+  --sa-surface-highest: #ffffff;   /* Level 2 - Popovers/Modals */
 
   /* ---- Sidebar & Header ---- */
   --sa-sidebar-bg:      #19191a;   /* Sidebar background */

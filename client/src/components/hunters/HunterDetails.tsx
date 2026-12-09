@@ -1496,7 +1496,7 @@ const handleDocumentSubmit = () => {
                                         </span>
                                       </div>
                                     ) : (
-                                      <span className="text-gray-400">—</span>
+                                      <span className="text-gray-400">-</span>
                                     )}
                                   </td>
                                   <td className="px-3 py-3">
@@ -1511,7 +1511,7 @@ const handleDocumentSubmit = () => {
                                         Voir taxes
                                       </Button>
                                     ) : (
-                                      <span className="text-gray-400">—</span>
+                                      <span className="text-gray-400">-</span>
                                     )}
                                   </td>
                                 </tr>

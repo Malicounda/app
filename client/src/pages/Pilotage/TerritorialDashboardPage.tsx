@@ -344,39 +344,39 @@ export default function TerritorialDashboardPage() {
     ];
     if (chasse) {
       summaryRows.push(
-        ["Chasse — Chasseurs actifs", chasse.totalHunters],
-        ["Chasse — Guides actifs", chasse.totalGuides],
-        ["Chasse — Pisteurs (zones amodiées)", chasse.totalPisteurs ?? 0],
-        ["Chasse — Zones amodiées (nombre)", chasse.amodieesCount ?? 0],
-        ["Chasse — Zones amodiées (superficie ha)", chasse.amodieesSurfaceHa ?? 0],
-        ["Chasse — Permis actifs", chasse.activePermits],
-        ["Chasse — Demandes en attente", chasse.pendingRequests],
-        ["Chasse — Espèces abattues (pièces)", chasse.totalPiecesAbattues ?? 0],
-        ["Chasse — Armes à feu enregistrées", chasse.weapons?.totalWeapons ?? 0],
-        ["Chasse — Taxe d'amodiation (FCFA)", chasse.amodieesFinance?.taxeAmodiation ?? 0],
-        ["Chasse — Licences guides (FCFA)", chasse.amodieesFinance?.licencesGuides ?? 0],
-        ["Chasse — Attestations pisteurs (FCFA)", chasse.amodieesFinance?.attestationsPisteurs ?? 0],
-        ["Chasse — Recettes totales (FCFA)", chasse.totalRevenue],
-        ["Chasse — Infractions", chasse.infractionsCount],
-        ["Chasse — Contentieux (FCFA)", chasse.infractionsAmount]
+        ["Chasse - Chasseurs actifs", chasse.totalHunters],
+        ["Chasse - Guides actifs", chasse.totalGuides],
+        ["Chasse - Pisteurs (zones amodiées)", chasse.totalPisteurs ?? 0],
+        ["Chasse - Zones amodiées (nombre)", chasse.amodieesCount ?? 0],
+        ["Chasse - Zones amodiées (superficie ha)", chasse.amodieesSurfaceHa ?? 0],
+        ["Chasse - Permis actifs", chasse.activePermits],
+        ["Chasse - Demandes en attente", chasse.pendingRequests],
+        ["Chasse - Espèces abattues (pièces)", chasse.totalPiecesAbattues ?? 0],
+        ["Chasse - Armes à feu enregistrées", chasse.weapons?.totalWeapons ?? 0],
+        ["Chasse - Taxe d'amodiation (FCFA)", chasse.amodieesFinance?.taxeAmodiation ?? 0],
+        ["Chasse - Licences guides (FCFA)", chasse.amodieesFinance?.licencesGuides ?? 0],
+        ["Chasse - Attestations pisteurs (FCFA)", chasse.amodieesFinance?.attestationsPisteurs ?? 0],
+        ["Chasse - Recettes totales (FCFA)", chasse.totalRevenue],
+        ["Chasse - Infractions", chasse.infractionsCount],
+        ["Chasse - Contentieux (FCFA)", chasse.infractionsAmount]
       );
     }
     if (reboisement) {
       summaryRows.push(
-        ["Reboisement — Rapports", reboisement.totalReports],
-        ["Reboisement — Rapports validés", reboisement.validatedReports],
-        ["Reboisement — Plants produits", reboisement.totalPlantsProduced],
-        ["Reboisement — Plants plantés", reboisement.totalPlantsPlanted]
+        ["Reboisement - Rapports", reboisement.totalReports],
+        ["Reboisement - Rapports validés", reboisement.validatedReports],
+        ["Reboisement - Plants produits", reboisement.totalPlantsProduced],
+        ["Reboisement - Plants plantés", reboisement.totalPlantsPlanted]
       );
     }
     if (alerte) {
       summaryRows.push(
-        ["Alertes — Total", alerte.totalAlerts],
-        ["Alertes — Non lues", alerte.unreadAlerts]
+        ["Alertes - Total", alerte.totalAlerts],
+        ["Alertes - Non lues", alerte.unreadAlerts]
       );
     }
     for (const dom of extraDomains) {
-      summaryRows.push([`${dom.nomDomaine} — Agents affectés`, dom.agentsCount]);
+      summaryRows.push([`${dom.nomDomaine} - Agents affectés`, dom.agentsCount]);
     }
     sheets.push({ name: "Synthèse", headers: ["Indicateur", "Valeur"], rows: summaryRows });
 

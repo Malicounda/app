@@ -18,7 +18,7 @@ export default function ProduitsForestiers() {
             <Trees className="w-11 h-11 shrink-0" />
             <div>
               <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
-                Produits Forestiers — Circulation, Traçabilité &amp; Économie Forestière
+                Produits Forestiers - Circulation, Traçabilité &amp; Économie Forestière
               </h1>
               <p className="mt-2 text-teal-100 text-lg">
                 Circulation des produits forestiers, économie circulaire, CITES et gestion durable

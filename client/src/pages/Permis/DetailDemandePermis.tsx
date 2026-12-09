@@ -49,17 +49,17 @@ const typePermisLabels: Record<string, string> = {
   [TypePermisSpecial.GRANDE_CHASSE]: 'Grande Chasse',
   [TypePermisSpecial.GIBIER_EAU]: 'Gibier d\'Eau',
   // Touriste - 1 semaine
-  [TypePermisSpecial.TOURISTE_1SEM_PETITE]: 'Touriste (1 sem.) – Petite Chasse',
-  [TypePermisSpecial.TOURISTE_1SEM_GRANDE]: 'Touriste (1 sem.) – Grande Chasse',
-  [TypePermisSpecial.TOURISTE_1SEM_GIBIER_EAU]: 'Touriste (1 sem.) – Gibier d\'Eau',
+  [TypePermisSpecial.TOURISTE_1SEM_PETITE]: 'Touriste (1 sem.) - Petite Chasse',
+  [TypePermisSpecial.TOURISTE_1SEM_GRANDE]: 'Touriste (1 sem.) - Grande Chasse',
+  [TypePermisSpecial.TOURISTE_1SEM_GIBIER_EAU]: 'Touriste (1 sem.) - Gibier d\'Eau',
   // Touriste - 2 semaines
-  [TypePermisSpecial.TOURISTE_2SEM_PETITE]: 'Touriste (2 sem.) – Petite Chasse',
-  [TypePermisSpecial.TOURISTE_2SEM_GRANDE]: 'Touriste (2 sem.) – Grande Chasse',
-  [TypePermisSpecial.TOURISTE_2SEM_GIBIER_EAU]: 'Touriste (2 sem.) – Gibier d\'Eau',
+  [TypePermisSpecial.TOURISTE_2SEM_PETITE]: 'Touriste (2 sem.) - Petite Chasse',
+  [TypePermisSpecial.TOURISTE_2SEM_GRANDE]: 'Touriste (2 sem.) - Grande Chasse',
+  [TypePermisSpecial.TOURISTE_2SEM_GIBIER_EAU]: 'Touriste (2 sem.) - Gibier d\'Eau',
   // Touriste - 1 mois
-  [TypePermisSpecial.TOURISTE_1MOIS_PETITE]: 'Touriste (1 mois) – Petite Chasse',
-  [TypePermisSpecial.TOURISTE_1MOIS_GRANDE]: 'Touriste (1 mois) – Grande Chasse',
-  [TypePermisSpecial.TOURISTE_1MOIS_GIBIER_EAU]: 'Touriste (1 mois) – Gibier d\'Eau',
+  [TypePermisSpecial.TOURISTE_1MOIS_PETITE]: 'Touriste (1 mois) - Petite Chasse',
+  [TypePermisSpecial.TOURISTE_1MOIS_GRANDE]: 'Touriste (1 mois) - Grande Chasse',
+  [TypePermisSpecial.TOURISTE_1MOIS_GIBIER_EAU]: 'Touriste (1 mois) - Gibier d\'Eau',
   // Autres
   [TypePermisSpecial.SCIENTIFIQUE]: 'Scientifique',
   [TypePermisSpecial.CAPTURE_COMMERCIALE]: 'Capture Commerciale',

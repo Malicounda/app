@@ -191,7 +191,7 @@ afterEach(() => {
   delete process.env.METRICS_TOKEN;
 });
 
-describe('SCODI Scale 5000+ — Phase 1 : Redis (Sessions, Rate-Limit distribué, Verrou Cron)', () => {
+describe('SCODI Scale 5000+ - Phase 1 : Redis (Sessions, Rate-Limit distribué, Verrou Cron)', () => {
   test('1. createSessionStore bascule proprement entre RedisStore (connect-redis v8) et fallback PG/mémoire', () => {
     const fallback = new session.MemoryStore();
 
@@ -268,7 +268,7 @@ describe('SCODI Scale 5000+ — Phase 1 : Redis (Sessions, Rate-Limit distribué
   });
 });
 
-describe('SCODI Scale 5000+ — Phase 2 : Socket.IO multi-instances (Rooms + bus contrôle Redis)', () => {
+describe('SCODI Scale 5000+ - Phase 2 : Socket.IO multi-instances (Rooms + bus contrôle Redis)', () => {
   test('4. bindSocketHandlers joint la room user:<id> et emitSocketEventToUser diffuse par room en mode distribué', () => {
     const joinedRooms: string[] = [];
     const emittedRooms: Array<{ room: string; event: string; payload: any }> = [];
@@ -336,7 +336,7 @@ describe('SCODI Scale 5000+ — Phase 2 : Socket.IO multi-instances (Rooms + bus
   });
 });
 
-describe('SCODI Scale 5000+ — Phase 3 : Stockage objet S3 en double lecture (zéro perte)', () => {
+describe('SCODI Scale 5000+ - Phase 3 : Stockage objet S3 en double lecture (zéro perte)', () => {
   test('6. storeBinaryMedia stocke sur S3 un pointeur compact s3://<key> et resolveStoredBinary lit S3 + legacy PG', async () => {
     const s3Mock = createInMemoryS3Mock();
     _setS3ClientForTest(s3Mock, 'scodi-prod-media');
@@ -383,7 +383,7 @@ describe('SCODI Scale 5000+ — Phase 3 : Stockage objet S3 en double lecture (z
   });
 });
 
-describe('SCODI Scale 5000+ — Phase 4 : Workers BullMQ, Index SQL & Métriques Prometheus', () => {
+describe('SCODI Scale 5000+ - Phase 4 : Workers BullMQ, Index SQL & Métriques Prometheus', () => {
   test('8. enqueueBackgroundJob reste non bloquant sans Redis et empile proprement avec BullMQ + audit S3 worker', async () => {
     // Sans Redis : retour propre sans erreur
     const noRedis = await enqueueBackgroundJob('maintenance:purge-expired', {

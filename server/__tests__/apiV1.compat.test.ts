@@ -117,7 +117,7 @@ async function inject(
   });
 }
 
-describe('SCODI Lot 1 — Compatibilité /api/v1 et routes historiques /api/*', () => {
+describe('SCODI Lot 1 - Compatibilité /api/v1 et routes historiques /api/*', () => {
   const app = buildApp();
 
   beforeEach(() => {

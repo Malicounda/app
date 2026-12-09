@@ -100,7 +100,7 @@ export function F3SpeciesTable({ rows, isConsolidated, readOnly, nurseryTypes: p
                     const count = item.nurseries?.find(n => n.nurseryType === type)?.count || 0;
                     return (
                       <td key={type} className={`${tdCls} text-center ${count > 0 ? 'font-medium' : 'text-gray-300'}`}>
-                        {count > 0 ? count.toLocaleString() : "—"}
+                        {count > 0 ? count.toLocaleString() : "-"}
                       </td>
                     );
                   })}

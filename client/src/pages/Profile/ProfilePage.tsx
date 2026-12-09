@@ -232,13 +232,13 @@ export default function ProfilePage() {
   const perimeterLabel = (() => {
     if ((user as any)?.isSuperAdmin) return "Système Global";
     if (roleCode === "admin") return "National";
-    if (roleCode === "agent") return region ? `Région — ${region}` : "Régional";
+    if (roleCode === "agent") return region ? `Région - ${region}` : "Régional";
     if (roleCode === "sub-agent") {
       const isSousSecteur = serviceLoc.toLowerCase().includes("sous-secteur") || serviceLoc.toLowerCase().includes("sous secteur");
       if (isSousSecteur) {
-        return arrondissement || departement ? `Sous-secteur — ${arrondissement || departement}` : "Sous-secteur";
+        return arrondissement || departement ? `Sous-secteur - ${arrondissement || departement}` : "Sous-secteur";
       }
-      return departement ? `Secteur — ${departement}` : region ? `Secteur — ${region}` : "Secteur";
+      return departement ? `Secteur - ${departement}` : region ? `Secteur - ${region}` : "Secteur";
     }
     return region || "Non défini";
   })();

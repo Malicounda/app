@@ -213,10 +213,10 @@ router.get('/overview', async (req: Request, res: Response) => {
       posture.level === 'national'
         ? 'Sénégal (National)'
         : posture.level === 'regional'
-          ? `Région de ${posture.region || '—'}`
+          ? `Région de ${posture.region || '-'}`
           : posture.level === 'departemental'
-            ? `Département de ${posture.departement || '—'}${posture.region ? ` (${posture.region})` : ''}`
-            : `Arrondissement de ${posture.arrondissement || '—'}${posture.departement ? ` (${posture.departement})` : ''}`;
+            ? `Département de ${posture.departement || '-'}${posture.region ? ` (${posture.region})` : ''}`
+            : `Arrondissement de ${posture.arrondissement || '-'}${posture.departement ? ` (${posture.departement})` : ''}`;
 
     // Charger STRICTEMENT les domaines ajoutés et actifs dans la page Domaines
     let allDbDomains: Array<{ nomDomaine?: string | null; codeSlug?: string | null; isActive?: boolean | null }> = [];

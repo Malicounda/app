@@ -1325,7 +1325,7 @@ export default function PermitDetails({ permitId, open, onClose }: PermitDetails
               </div>
               <div>
                 <div className="text-xs text-gray-500">Validité</div>
-                <div className="text-sm font-semibold">{typeof validityDaysUI === 'number' && validityDaysUI > 0 ? `${validityDaysUI} jours` : '—'}</div>
+                <div className="text-sm font-semibold">{typeof validityDaysUI === 'number' && validityDaysUI > 0 ? `${validityDaysUI} jours` : '-'}</div>
               </div>
               <div>
                 <div className="text-xs text-gray-500">Expire le</div>
@@ -1440,7 +1440,7 @@ export default function PermitDetails({ permitId, open, onClose }: PermitDetails
                                       <span className="text-gray-400">{idx + 1}.</span>
                                       <div>
                                         <div className="font-medium">{dStr}</div>
-                                        <div className="text-xs text-gray-600">{who ? `Par: ${who}` : ''}{issuerLike ? (who ? ' — ' : '') + issuerLike : ''}</div>
+                                        <div className="text-xs text-gray-600">{who ? `Par: ${who}` : ''}{issuerLike ? (who ? ' - ' : '') + issuerLike : ''}</div>
                                       </div>
                                     </div>
                                   );

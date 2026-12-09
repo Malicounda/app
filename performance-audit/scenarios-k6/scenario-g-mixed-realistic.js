@@ -10,7 +10,7 @@ import {
 import { loadTestUsers, authenticateUser, authHeaders, vuClientIp } from './lib/auth.js';
 
 /**
- * SCÉNARIO G — Trafic mixte réaliste SYSCoDi (Web + EF Alerte + SN Chasse)
+ * SCÉNARIO G - Trafic mixte réaliste SYSCoDi (Web + EF Alerte + SN Chasse)
  * Paramètres de charge exacts :
  *   - Pause (think time) : sleep(2 + Math.random() * 2) => moyenne 3,0 s / itération
  *   - Volume par itération : ~3,2 requêtes HTTP en moyenne (http.batch par écran)

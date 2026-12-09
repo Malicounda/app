@@ -1574,7 +1574,7 @@ function AlertsPage() {
       setShowAlertForm(true);
     }
 
-    // Auto-capture de la localisation au chargement — UNE SEULE FOIS
+    // Auto-capture de la localisation au chargement - UNE SEULE FOIS
     if (canSendAlerts && !locationPermissionDenied && !geoAutoAttemptedRef.current) {
       geoAutoAttemptedRef.current = true;
 
@@ -2090,7 +2090,7 @@ function AlertsPage() {
                   </div>
                 )}
 
-                {/* Type d'alerte buttons — 3 visibles + scroll horizontal */}
+                {/* Type d'alerte buttons - 3 visibles + scroll horizontal */}
                 {!isFieldChasseReporter && location && (
                   <div className="relative mt-3">
                     <div 
@@ -2167,7 +2167,7 @@ function AlertsPage() {
                   </div>
                 )}
 
-                {/* Action Area (Send Button — toujours visible mais désactivé tant qu'aucune alerte n'est choisie) */}
+                {/* Action Area (Send Button - toujours visible mais désactivé tant qu'aucune alerte n'est choisie) */}
                 {location && (
                   <div className="mt-1">
                     <div className="pt-2">
@@ -2480,7 +2480,7 @@ function AlertsPage() {
                 )}
                 {!isAgentSummaryHome && (
                 <>
-                {/* Barre d'actions inbox (recherche/filtre/tri) — fixe */}
+                {/* Barre d'actions inbox (recherche/filtre/tri) - fixe */}
                 {activeTab === 'inbox' && (
                   <div className="shrink-0 px-4 py-3 border-b hidden md:flex flex-col gap-2 md:flex-row md:items-center md:justify-between bg-white">
                     <div className="w-full md:max-w-md relative">
@@ -2729,7 +2729,7 @@ function AlertsPage() {
         </div>
       </div>
 
-      {/* Modal détails alerte — compact, auto-marqué lu à l'ouverture */}
+      {/* Modal détails alerte - compact, auto-marqué lu à l'ouverture */}
       <Dialog
         open={detailsOpen}
         onOpenChange={(open) => {
@@ -2901,7 +2901,7 @@ function AlertsPage() {
                     <span><strong>Lat/Lon:</strong> {selectedLocation.lat.toFixed(6)}, {selectedLocation.lon.toFixed(6)}</span>
                     <span><strong>UTM:</strong> Zone {utm.zoneNumber}{utm.hemisphere} E {utm.easting} N {utm.northing}</span>
                     <span>
-                      <strong>Distance:</strong> {originLoading ? '...' : distanceKm != null ? `${distanceKm.toFixed(2)} km` : '—'}
+                      <strong>Distance:</strong> {originLoading ? '...' : distanceKm != null ? `${distanceKm.toFixed(2)} km` : '-'}
                     </span>
                   </>
                 );

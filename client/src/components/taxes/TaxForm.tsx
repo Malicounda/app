@@ -133,7 +133,7 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
   const hunterId = form.watch("hunterId");
   const watchedPermitId = form.watch("permitId");
 
-  // 1. Flag override national (mis en cache 5 min — zéro re-fetch inutile)
+  // 1. Flag override national (mis en cache 5 min - zéro re-fetch inutile)
   const { data: nationalOverride } = useQuery<{ enabled: boolean }>({
     queryKey: ["/api/settings/national-override"],
     queryFn: () => apiRequest<{ enabled: boolean }>({ url: "/api/settings/national-override", method: "GET" }),
@@ -144,7 +144,7 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
 
   const useNationalList = Boolean(nationalOverride?.enabled);
 
-  // 2. Liste des chasseurs (1 seule requête mise en cache — plus de boucle infinie)
+  // 2. Liste des chasseurs (1 seule requête mise en cache - plus de boucle infinie)
   const {
     data: rawHunters,
     isLoading: isLoadingHunters,
@@ -547,7 +547,7 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
                             filteredHunters.map((hunter) => (
                               <SelectItem key={hunter.id} value={hunter.id.toString()}>
                                 {hunter.firstName} {hunter.lastName}
-                                {hunter.idNumber ? ` — ${hunter.idNumber}` : ""}
+                                {hunter.idNumber ? ` - ${hunter.idNumber}` : ""}
                               </SelectItem>
                             ))
                           )}
@@ -673,7 +673,7 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
                         ) : (
                           filteredAnimalTypes.map((animal) => (
                             <SelectItem key={animal.id} value={animal.id}>
-                              {animal.name} — {animal.price.toLocaleString("fr-FR")} FCFA
+                              {animal.name} - {animal.price.toLocaleString("fr-FR")} FCFA
                             </SelectItem>
                           ))
                         )}

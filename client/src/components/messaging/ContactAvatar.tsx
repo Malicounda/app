@@ -43,7 +43,7 @@ export function ContactAvatar({
   );
 }
 
-/** Icône modale « Agent introuvable » — même style que l’avatar messagerie. */
+/** Icône modale « Agent introuvable » - même style que l’avatar messagerie. */
 export function AgentNotFoundAvatar({ className }: { className?: string }) {
   return (
     <div

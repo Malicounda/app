@@ -447,7 +447,7 @@ function makeMockRes() {
   return res;
 }
 
-describe('Sessions & Santé DB — Prévention, Heartbeat et Snapshots Campagne', () => {
+describe('Sessions & Santé DB - Prévention, Heartbeat et Snapshots Campagne', () => {
   beforeEach(() => {
     insertedSnapshots.length = 0;
     executedSqlLog.length = 0;

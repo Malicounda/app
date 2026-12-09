@@ -16,7 +16,7 @@ html, body, #root {
   height: 100%;
   margin: 0;
   padding: 0;
-  /* Permettre le scroll global — les pages spécifiques (ex: Map) gèrent leur propre overflow */
+  /* Permettre le scroll global - les pages spécifiques (ex: Map) gèrent leur propre overflow */
   overflow: auto;
   background-color: rgb(249 250 251);
   -webkit-font-smoothing: antialiased;

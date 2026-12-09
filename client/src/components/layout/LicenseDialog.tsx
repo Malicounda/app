@@ -52,8 +52,8 @@ Lt-Col Daniel MANGA
 VALIDATION
 En installant ou utilisant SCoDi, vous acceptez automatiquement cette licence.
 VERSION
-v1.0.0 — 2025-00-491
-© Abdoulaye SENE — Tous droits réservés
+v1.0.0 - 2025-00-491
+© Abdoulaye SENE - Tous droits réservés
 Contact : bisnetprofit@gmail.com`}
         </div>
 

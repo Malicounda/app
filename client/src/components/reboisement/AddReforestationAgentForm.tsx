@@ -220,7 +220,7 @@ export default function AddReforestationAgentForm({ open, onClose }: AddReforest
     mutationFn: async (data: AddReforestationAgentFormValues) => {
       setIsSaving(true);
       try {
-        // domain = "REBOISEMENT" est fixé ici — pas de choix possible
+        // domain = "REBOISEMENT" est fixé ici - pas de choix possible
         const agentData = {
           ...data,
           role: "agent",
@@ -327,7 +327,7 @@ export default function AddReforestationAgentForm({ open, onClose }: AddReforest
                 Ajouter un Agent Régional
               </DialogTitle>
               <p className="text-xs text-emerald-700 font-semibold tracking-wide uppercase mt-0.5">
-                Domaine — Reboisement / Reforestation
+                Domaine - Reboisement / Reforestation
               </p>
             </div>
           </div>
@@ -564,8 +564,8 @@ export default function AddReforestationAgentForm({ open, onClose }: AddReforest
                 )}
               />
 
-              {/* Lieu de service — calculé automatiquement, lecture seule */}
-              {/* Lieu de service — calculé automatiquement, lecture seule */}
+              {/* Lieu de service - calculé automatiquement, lecture seule */}
+              {/* Lieu de service - calculé automatiquement, lecture seule */}
               <FormField
                 control={form.control}
                 name="serviceLocation"
@@ -621,7 +621,7 @@ export default function AddReforestationAgentForm({ open, onClose }: AddReforest
                 )}
               />
 
-              {/* Champ serviceLocation caché — valeur calculée */}
+              {/* Champ serviceLocation caché - valeur calculée */}
             </div>
 
             <DialogFooter className="flex-col sm:flex-row gap-2 sm:gap-0 mt-4 sm:mt-6">

@@ -161,7 +161,7 @@ async function injectRequest(
   });
 }
 
-describe('SCODI — Sécurité Multi-Domaines, Routes et Pièces Jointes', () => {
+describe('SCODI - Sécurité Multi-Domaines, Routes et Pièces Jointes', () => {
   const app = buildTestApp();
 
   beforeEach(() => {

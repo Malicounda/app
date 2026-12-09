@@ -410,7 +410,7 @@ export function SpeciesCatalogManager() {
         <BookOpen className="w-6 h-6 text-green-700" />
         <div>
           <h2 className="text-xl font-bold text-green-900">Catalogue des espèces</h2>
-          <p className="text-sm text-gray-500">{species.length} espèces enregistrées — utilisées dans la Fiche F3</p>
+          <p className="text-sm text-gray-500">{species.length} espèces enregistrées - utilisées dans la Fiche F3</p>
         </div>
       </div>
 

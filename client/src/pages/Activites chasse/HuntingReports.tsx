@@ -147,7 +147,7 @@ export default function HuntingReports() {
       : EMPTY_ARRAY;
   const permitsLoading = permitsQueryLoading && hunterPermits.length === 0;
 
-  // Activités consolidées (déclarations+validées) du chasseur connecté — fusionnées avec l'outbox locale
+  // Activités consolidées (déclarations+validées) du chasseur connecté - fusionnées avec l'outbox locale
   const { data: queryMyActivities = EMPTY_ARRAY } = useQuery<any[]>({
     queryKey: ['/api/hunting-activities', 'hunter', user?.hunterId],
     enabled: !isGuide && !!user?.hunterId,
@@ -774,7 +774,7 @@ export default function HuntingReports() {
         description:
           typeof navigator !== 'undefined' && !navigator.onLine
             ? `En attente dans « Mes Prélèvements » (vous pouvez continuer à déclarer ici).`
-            : 'Synchronisation en arrière-plan — vous pouvez continuer à déclarer ici.',
+            : 'Synchronisation en arrière-plan - vous pouvez continuer à déclarer ici.',
       });
     } catch (error: any) {
       console.error('❌ Enregistrement local optimiste impossible:', error);
@@ -1037,7 +1037,7 @@ export default function HuntingReports() {
       setHasCaptured(false);
       setCameraRequested(false);
     } catch {
-      // L'erreur est déjà notifiée dans onError — on conserve la photo et la saisie pour réessayer
+      // L'erreur est déjà notifiée dans onError - on conserve la photo et la saisie pour réessayer
     }
   };
 
@@ -1183,7 +1183,7 @@ export default function HuntingReports() {
                             <SelectContent>
                               {eligibleHuntersSorted.map((h) => (
                                 <SelectItem key={h.id} value={String(h.hunterId)}>
-                                  {(h.hunter?.firstName || '') + ' ' + (h.hunter?.lastName || '')} — {getActiveCount(h.hunterId)} permis actif{getActiveCount(h.hunterId) > 1 ? 's' : ''}
+                                  {(h.hunter?.firstName || '') + ' ' + (h.hunter?.lastName || '')} - {getActiveCount(h.hunterId)} permis actif{getActiveCount(h.hunterId) > 1 ? 's' : ''}
                                 </SelectItem>
                               ))}
                             </SelectContent>
@@ -1684,7 +1684,7 @@ export default function HuntingReports() {
                     </div>
                   </div>
 
-                  {/* Position GPS — compacte 1 bloc, sans bouton flèche ambigu */}
+                  {/* Position GPS - compacte 1 bloc, sans bouton flèche ambigu */}
                   <div
                     className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${
                       geolocationStatus === 'error'

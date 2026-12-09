@@ -296,7 +296,7 @@ const DocumentCard = ({
             <span className="truncate">{getDocumentLabel(doc.documentType)}</span>
             {isInvalidated && (
               <span className="inline-flex items-center px-2 py-0.5 text-[10px] font-semibold rounded-full bg-red-100 text-red-700 border border-red-200">
-                Invalidée — à corriger
+                Invalidée - à corriger
               </span>
             )}
           </div>
@@ -855,7 +855,7 @@ export default function HunterDashboard() {
               </p>
             </div>
 
-            {/* Action Icons Grid — épuré sans cartes de fond, icônes agrandies proportionnellement */}
+            {/* Action Icons Grid - épuré sans cartes de fond, icônes agrandies proportionnellement */}
             <div className="relative z-10 mx-auto w-full max-w-md pt-1">
               <div className="grid grid-cols-2 gap-x-4 gap-y-4 sm:gap-x-6 sm:gap-y-5">
                 {(() => {
@@ -1170,10 +1170,10 @@ export default function HunterDashboard() {
 
                     <div className="flex flex-col items-start gap-1.5">
                       <span className="inline-flex items-center max-w-full px-2.5 py-1 text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-lg truncate">
-                        Permis : {tax.permitNumber || '—'}
+                        Permis : {tax.permitNumber || '-'}
                       </span>
                       <span className="inline-flex items-center max-w-full px-2.5 py-1 text-xs font-medium bg-white text-slate-700 border border-slate-200 rounded-lg truncate">
-                        Quittance : {tax.receiptNumber || '—'}
+                        Quittance : {tax.receiptNumber || '-'}
                       </span>
                     </div>
 

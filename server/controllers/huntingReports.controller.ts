@@ -119,7 +119,7 @@ export const createHuntingReport = async (req: Request, res: Response) => {
     const authUser: any = (req as any).user || {};
     const userId = Number(authUser?.id);
     if (!userId || Number.isNaN(userId)) {
-      console.log('❌ Utilisateur non authentifié — userId manquant');
+      console.log('❌ Utilisateur non authentifié - userId manquant');
       return res.status(401).json({ error: 'Utilisateur non authentifié' });
     }
     const permitNumber = req.body.permitNumber;

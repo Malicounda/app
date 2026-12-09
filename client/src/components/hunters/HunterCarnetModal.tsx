@@ -163,7 +163,7 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
               <p>
                 Chasseur:{' '}
                 <span className="font-bold text-emerald-100 text-lg sm:text-xl">
-                  {displayName || "—"}
+                  {displayName || "-"}
                 </span>
               </p>
             </div>

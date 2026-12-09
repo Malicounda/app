@@ -262,7 +262,7 @@ export default function AssociateHuntersPage() {
         )}
       </div>
 
-      {/* Zone de défilement indépendante — seule la liste des chasseurs défile (Web + APK) */}
+      {/* Zone de défilement indépendante - seule la liste des chasseurs défile (Web + APK) */}
       <div
         className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain touch-pan-y mt-2.5 pb-4"
         style={{ WebkitOverflowScrolling: "touch" }}
@@ -566,7 +566,7 @@ function HunterAssociationRow({
               </span>
             </div>
             <div className="text-xs text-slate-500 truncate mt-0.5">
-              Permis : <span className="font-medium text-slate-700">{displayPermitNumber || '—'}</span>
+              Permis : <span className="font-medium text-slate-700">{displayPermitNumber || '-'}</span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
               {loadingPermits ? (
@@ -644,7 +644,7 @@ function HunterAssociationRow({
               {assoc.hunter?.firstName} {assoc.hunter?.lastName}
             </DialogTitle>
             <DialogDescription className="text-sm text-slate-500 text-center mt-1">
-              N° Permis : {displayPermitNumber || '—'}
+              N° Permis : {displayPermitNumber || '-'}
             </DialogDescription>
           </div>
           
@@ -721,7 +721,7 @@ function HunterAssociationRow({
                   {taxes.map((t) => {
                     const key = normalize(t?.animalType);
                     const rem = remainingBySpecies[key];
-                    const remStr = rem === undefined || Number.isNaN(rem) ? "—" : String(rem);
+                    const remStr = rem === undefined || Number.isNaN(rem) ? "-" : String(rem);
                     return (
                       <div key={t.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1.5">
                         <div className="flex items-center justify-between gap-2">

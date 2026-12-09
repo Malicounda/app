@@ -41,9 +41,9 @@ interface TaxRecord {
 }
 
 function formatTaxDate(raw?: string | null): string {
-  if (!raw) return "—";
+  if (!raw) return "-";
   const d = new Date(raw);
-  return isNaN(d.getTime()) ? "—" : format(d, "dd/MM/yyyy");
+  return isNaN(d.getTime()) ? "-" : format(d, "dd/MM/yyyy");
 }
 
 export default function Taxes() {
@@ -247,7 +247,7 @@ export default function Taxes() {
                             {tax.taxNumber || `#${tax.id}`}
                           </div>
                           <div className="text-xs text-slate-500">
-                            {formatTaxDate(tax.issueDate)} · Quittance : {tax.receiptNumber || "—"}
+                            {formatTaxDate(tax.issueDate)} · Quittance : {tax.receiptNumber || "-"}
                           </div>
                         </div>
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 shrink-0">
@@ -257,7 +257,7 @@ export default function Taxes() {
 
                       <div className="flex flex-wrap items-center gap-1.5 text-xs">
                         <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 font-semibold capitalize">
-                          {tax.animalType || "—"}
+                          {tax.animalType || "-"}
                         </span>
                         <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
                           Qté : {tax.quantity ?? 1}
@@ -351,11 +351,11 @@ export default function Taxes() {
                             {formatTaxDate(tax.issueDate)}
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap text-sm text-slate-700">
-                            <span className="capitalize font-medium">{tax.animalType || "—"}</span>
+                            <span className="capitalize font-medium">{tax.animalType || "-"}</span>
                             <span className="ml-1.5 text-xs text-slate-500">×{tax.quantity ?? 1}</span>
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap text-sm text-slate-600 font-mono">
-                            {tax.receiptNumber || "—"}
+                            {tax.receiptNumber || "-"}
                           </td>
                           <td className="px-4 py-3 text-sm text-slate-600">
                             <div className="space-y-0.5">

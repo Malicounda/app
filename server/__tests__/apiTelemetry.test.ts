@@ -131,7 +131,7 @@ function createMemoryStore(overrides: Partial<ApiTelemetryStore> = {}): ApiTelem
   };
 }
 
-describe('SCODI Lot 6A — Télémétrie API (apiTelemetryMiddleware)', () => {
+describe('SCODI Lot 6A - Télémétrie API (apiTelemetryMiddleware)', () => {
   test('1. Normalisation des chemins (IDs numériques, UUIDs, tokens hex, query string, /api/v1 vs /api)', () => {
     expect(normalizeTelemetryPath('/api/v1/hunters/42?token=secret-jwt')).toBe('/hunters/:id');
     expect(normalizeTelemetryPath('/api/permits/109/suspend')).toBe('/permits/:id/suspend');

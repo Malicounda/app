@@ -494,7 +494,7 @@ export function HunterProfilesManagement() {
       header: 'Région / Zone',
       cell: ({ row }: { row: { original: HunterProfileRow } }) => {
         const loc = [row.original.region, row.original.zone].filter(Boolean).join(' · ');
-        return <span className="text-sm text-muted-foreground">{loc || '—'}</span>;
+        return <span className="text-sm text-muted-foreground">{loc || '-'}</span>;
       },
     },
     {
@@ -804,19 +804,19 @@ export function HunterProfilesManagement() {
                       {detailRow.verification?.status === 'validated' ? (
                         <>
                           <ShieldCheck className="h-4 w-4 text-emerald-700 shrink-0" />
-                          <span className="break-words">Dossier validé — Demande de permis autorisée</span>
+                          <span className="break-words">Dossier validé - Demande de permis autorisée</span>
                         </>
                       ) : detailRow.verification?.status === 'rejected' ? (
                         <>
                           <AlertTriangle className="h-4 w-4 text-red-700 shrink-0" />
                           <span className="break-words">
-                            Dossier invalidé — En attente de correction ({detailRow.verification.invalidatedDocs.length} pièce(s))
+                            Dossier invalidé - En attente de correction ({detailRow.verification.invalidatedDocs.length} pièce(s))
                           </span>
                         </>
                       ) : (
                         <>
                           <Clock className="h-4 w-4 text-amber-700 shrink-0" />
-                          <span className="break-words">En attente de vérification — Demande de permis bloquée</span>
+                          <span className="break-words">En attente de vérification - Demande de permis bloquée</span>
                         </>
                       )}
                     </div>

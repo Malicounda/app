@@ -198,7 +198,7 @@ const ENDPOINTS = [
   '/db-sessions-health',
 ];
 
-describe('SCODI Lot 6B — API Centre de supervision (/superadmin/api-center)', () => {
+describe('SCODI Lot 6B - API Centre de supervision (/superadmin/api-center)', () => {
   beforeEach(() => {
     executeMode = 'empty';
   });

@@ -333,7 +333,7 @@ export default function PilotageAlertsPanel({ scope, onReplyBySms }: PilotageAle
             </div>
             <div>
               <CardTitle className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
-                <span>Boîte des Alertes — {scope.territoryDisplay}</span>
+                <span>Boîte des Alertes - {scope.territoryDisplay}</span>
                 {unreadCount > 0 && (
                   <Badge variant="destructive" className="text-xs font-bold">
                     {unreadCount} non lue{unreadCount > 1 ? "s" : ""}

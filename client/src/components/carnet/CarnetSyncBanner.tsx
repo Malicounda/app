@@ -241,7 +241,7 @@ export function CarnetSyncBanner({
               <Clock className="w-4 h-4 text-amber-700 shrink-0" />
               <span>
                 {activePending.length} prélèvement{activePending.length > 1 ? 's' : ''} en attente
-                {workerState.isRunning ? ' — envoi en cours…' : ''}
+                {workerState.isRunning ? ' - envoi en cours…' : ''}
                 {workerState.authPaused ? ' (reconnexion requise)' : ''}
               </span>
             </div>
@@ -289,7 +289,7 @@ export function CarnetSyncBanner({
             <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
             <span>
               {conflictItems.length} action{conflictItems.length > 1 ? 's' : ''} requise
-              {conflictItems.length > 1 ? 's' : ''} (conflit quota/permis — données conservées)
+              {conflictItems.length > 1 ? 's' : ''} (conflit quota/permis - données conservées)
             </span>
           </div>
           <Button
@@ -360,7 +360,7 @@ export function CarnetSyncBanner({
                         {item.payload?.nom_espece || 'Espèce déclarée'} (×{item.payload?.quantity || 1})
                       </p>
                       <p className="text-xs text-stone-600">
-                        Permis : <span className="font-mono">{item.payload?.permitNumber || '—'}</span>
+                        Permis : <span className="font-mono">{item.payload?.permitNumber || '-'}</span>
                       </p>
                       <p className="text-xs text-red-700 font-medium break-words">
                         HTTP {item.conflictCode || 409} : {item.lastError || 'Conflit détecté par le serveur'}

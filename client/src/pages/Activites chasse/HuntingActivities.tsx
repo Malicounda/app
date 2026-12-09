@@ -928,7 +928,7 @@ export default function HuntingActivities() {
           )}
         </div>
       </div>
-      {/* Global Dialog for Activity Details — layout mobile fluide, sans Dialog imbriqué */}
+      {/* Global Dialog for Activity Details - layout mobile fluide, sans Dialog imbriqué */}
       <Dialog
         open={selectedActivityIndex !== null}
         onOpenChange={(open) => {

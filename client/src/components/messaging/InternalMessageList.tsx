@@ -201,7 +201,7 @@ export default function InternalMessageList({
           if (!resp.ok) throw new Error('Échec du chargement des agents de secteur');
           const data = await resp.json();
           const arr = Array.isArray(data) ? data : [];
-          setSectorAgents(arr.map((u: any) => ({ id: Number(u.id), label: String((u.label || `#${u.id}`) + (u.departement ? ` — ${u.departement}` : '')) })));
+          setSectorAgents(arr.map((u: any) => ({ id: Number(u.id), label: String((u.label || `#${u.id}`) + (u.departement ? ` - ${u.departement}` : '')) })));
           const depts = Array.from(new Set(arr.map((u: any) => String(u.departement || '').trim()).filter(Boolean)));
           setDeptOptions(depts);
         } catch (e: any) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
@@ -224,7 +224,7 @@ export default function InternalMessageList({
         if (!resp.ok) throw new Error('Échec du chargement des agents de secteur');
         const data = await resp.json();
         const arr = Array.isArray(data) ? data : [];
-        setSectorAgents(arr.map((u: any) => ({ id: Number(u.id), label: String((u.label || `#${u.id}`) + (u.departement ? ` — ${u.departement}` : '')) })));
+        setSectorAgents(arr.map((u: any) => ({ id: Number(u.id), label: String((u.label || `#${u.id}`) + (u.departement ? ` - ${u.departement}` : '')) })));
       } catch (e: any) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
         setSectorError(e?.message || 'Impossible de charger la liste des agents de secteur');
        } finally {
@@ -745,7 +745,7 @@ export default function InternalMessageList({
                       <div className="mt-1 flex items-start justify-between gap-2">
                         <p className={`text-xs sm:text-sm line-clamp-2 break-words leading-snug ${isUnread ? 'text-gray-800' : 'text-gray-500'}`}>
                           {hasCustomSubject && (
-                            <span className="font-medium text-gray-900 mr-1.5">{subject} —</span>
+                            <span className="font-medium text-gray-900 mr-1.5">{subject} -</span>
                           )}
                           {content}
                         </p>
@@ -840,7 +840,7 @@ export default function InternalMessageList({
                   </div>
                 </DialogHeader>
 
-                {/* Corps scrollable — zéro débordement sur téléphone */}
+                {/* Corps scrollable - zéro débordement sur téléphone */}
                 <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden subtle-scrollbar px-5 py-4 space-y-4">
                   {/* Rappel discret du message d'origine */}
                   {hasOriginalPreview && (

@@ -92,10 +92,10 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
   const userRegionLabel = String((user as any)?.region || '').trim();
   const userDeptLabel = String((user as any)?.departement || '').trim();
   const fallbackRecipientsLabel = isAlerteDomain
-    ? (userDeptLabel ? `Superviseur — ${userDeptLabel}` : userRegionLabel ? `Superviseur — ${userRegionLabel}` : 'Chargement du superviseur...')
+    ? (userDeptLabel ? `Superviseur - ${userDeptLabel}` : userRegionLabel ? `Superviseur - ${userRegionLabel}` : 'Chargement du superviseur...')
     : [
-      userRegionLabel ? `Agent régional — ${userRegionLabel}` : 'Agent régional',
-      userDeptLabel ? `Agent secteur — ${userDeptLabel}` : 'Agent secteur',
+      userRegionLabel ? `Agent régional - ${userRegionLabel}` : 'Agent régional',
+      userDeptLabel ? `Agent secteur - ${userDeptLabel}` : 'Agent secteur',
     ].join(' ; ');
   const inboxOnly = role === 'hunter' || role === 'hunting-guide';
   const domaineId = getMessagingDomaineIdForHook();
@@ -392,7 +392,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
               const name = grade ? `${grade} ${full || u?.username}` : (full || u?.username || value);
               const isRegionalSup = !u?.departement;
               const roleTag = isRegionalSup ? 'Superviseur régional' : 'Superviseur départemental';
-              const loc = u?.departement ? ` — ${u.departement}` : u?.region ? ` — ${u.region}` : '';
+              const loc = u?.departement ? ` - ${u.departement}` : u?.region ? ` - ${u.region}` : '';
               return { value, label: `${name}${loc} (${roleTag})`, roleTag };
             })
             .filter(o => Boolean(o.value));
@@ -425,7 +425,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
             const full = [u?.firstName, u?.lastName].filter(Boolean).join(' ').trim();
             const isSector = String(u?.role || '').toLowerCase().includes('sub-agent') || String(u?.role || '').toLowerCase().includes('sector');
             const roleTag = isSector ? 'Agent secteur' : 'Agent régional';
-            const loc = u?.departement ? ` — ${u.departement}` : u?.region ? ` — ${u.region}` : '';
+            const loc = u?.departement ? ` - ${u.departement}` : u?.region ? ` - ${u.region}` : '';
             return { value, label: `${full || value}${loc}`, roleTag };
           })
           .filter(o => Boolean(o.value));
@@ -542,8 +542,8 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
             return base;
           }
           const suffix = roleLabel === 'Secteur'
-            ? (u?.departement ? ` — ${u.departement}` : '')
-            : (u?.region ? ` — ${u.region}` : '');
+            ? (u?.departement ? ` - ${u.departement}` : '')
+            : (u?.region ? ` - ${u.region}` : '');
           return `${base}${suffix}`;
         };
 
@@ -949,7 +949,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                       ))}
                     </div>
                   )}
-                  {/* Empty state — shown only after loading finishes */}
+                  {/* Empty state - shown only after loading finishes */}
                   {!initialLoadRef.current && conversations.length === 0 && (
                     <div className="flex flex-col items-center justify-center h-full gap-2 py-12">
                       <p className="text-sm text-gray-400">Aucune conversation</p>

@@ -2730,7 +2730,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
                 ${heure ? `<span style="color:#065f46; font-weight:600;">• ${heure}</span>` : ''}
               </div>
               <div><strong>Espèce:</strong> ${species || '-'}</div>
-              <div><strong>Quantité:</strong> ${qty || '-'}${dateStr ? ` — <strong>Date:</strong> <span style="color:#dc2626;">${dateStr}</span>` : ''}</div>
+              <div><strong>Quantité:</strong> ${qty || '-'}${dateStr ? ` - <strong>Date:</strong> <span style="color:#dc2626;">${dateStr}</span>` : ''}</div>
               ${photoHtml}
             </div>
           `;
@@ -2746,7 +2746,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
             <div><strong>Espèce:</strong> ${species || '-'}</div>
             ${scientificName ? `<div style="color:#6b7280; margin-top:2px; font-style:italic;">${scientificName}</div>` : ''}
             ${photoHtml}
-            <div><strong>Quantité:</strong> ${qty || '-'}${dateStr ? ` — <strong>Date:</strong> <span style="color:#dc2626;">${dateStr}</span>` : ''}</div>
+            <div><strong>Quantité:</strong> ${qty || '-'}${dateStr ? ` - <strong>Date:</strong> <span style="color:#dc2626;">${dateStr}</span>` : ''}</div>
             <div><strong>Commune:</strong> ${commune || '-'}</div>
             <div><strong>Numéro de permis:</strong> ${permit || '-'}</div>
             <div><strong>GPS:</strong> ${niceCoords}</div>

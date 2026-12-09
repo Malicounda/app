@@ -50,7 +50,7 @@ export default function ApkFirstRunIntro({ onContinue }: ApkFirstRunIntroProps) 
                   Initiative numérique
                 </p>
                 <h1 className="text-xl font-extrabold text-slate-900 leading-tight mt-0.5">
-                  SYSCoDi — Système de Contrôle et de Digitalisation
+                  SYSCoDi - Système de Contrôle et de Digitalisation
                 </h1>
               </div>
             </div>

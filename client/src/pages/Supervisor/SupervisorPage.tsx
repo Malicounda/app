@@ -460,7 +460,7 @@ export default function SupervisorPage() {
                       adminScope.level === 'departement' ? 'Département' :
                       adminScope.level === 'arrondissement' ? 'Arrondissement' :
                       adminScope.level === 'commune' ? 'Commune' : 'Zone';
-    return `${levelName} ${adminScope.name || "administrative"} — Année ${new Date().getFullYear()}`;
+    return `${levelName} ${adminScope.name || "administrative"} - Année ${new Date().getFullYear()}`;
   }, [adminScope]);
 
   const normEqual = (a: string | null | undefined, b: string | null | undefined) => {
@@ -506,7 +506,7 @@ export default function SupervisorPage() {
       adminScope.level === 'departement' ? 'Département' :
         adminScope.level === 'arrondissement' ? 'Arrondissement' :
           adminScope.level === 'commune' ? 'Commune' : 'Zone';
-    return `${levelName} ${adminScope.name || "administrative"} — ${periodLabel}`;
+    return `${levelName} ${adminScope.name || "administrative"} - ${periodLabel}`;
   }, [adminScope, periodLabel]);
 
   const filteredAlerts = useMemo(() => {

@@ -76,8 +76,8 @@ async function ensureAndroidNotificationChannel(): Promise<void> {
         id: ANDROID_CHANNEL_ID,
         name: 'Alertes et messages',
         description: 'Son, vibration et notification en tête pour les alertes et messages',
-        importance: 5,     // MAX — heads-up notification
-        visibility: 1,     // PUBLIC — visible sur l'écran verrouillé
+        importance: 5,     // MAX - heads-up notification
+        visibility: 1,     // PUBLIC - visible sur l'écran verrouillé
         vibration: true,
         lights: true,
         lightColor: '#114B26',

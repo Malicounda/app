@@ -1821,16 +1821,16 @@ export function CNRReportForm({ onClose, existingReport, existingReports }: Prop
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList className="grid grid-cols-4 bg-green-100">
           <TabsTrigger value="f1" className="data-[state=active]:bg-green-700 data-[state=active]:text-white">
-            <Sprout className="w-4 h-4 mr-1" />F1 — Suivi/Pépinières
+            <Sprout className="w-4 h-4 mr-1" />F1 - Suivi/Pépinières
           </TabsTrigger>
           <TabsTrigger value="f2" className="data-[state=active]:bg-green-700 data-[state=active]:text-white">
-            <TreePine className="w-4 h-4 mr-1" />F2 — Plants/Pépinière
+            <TreePine className="w-4 h-4 mr-1" />F2 - Plants/Pépinière
           </TabsTrigger>
           <TabsTrigger value="f3" className="data-[state=active]:bg-green-700 data-[state=active]:text-white">
-            <BarChart3 className="w-4 h-4 mr-1" />F3 — Production par espèce
+            <BarChart3 className="w-4 h-4 mr-1" />F3 - Production par espèce
           </TabsTrigger>
           <TabsTrigger value="f4" className="data-[state=active]:bg-green-700 data-[state=active]:text-white">
-            <MapIcon className="w-4 h-4 mr-1" />F4 — Réalisations physiques
+            <MapIcon className="w-4 h-4 mr-1" />F4 - Réalisations physiques
           </TabsTrigger>
         </TabsList>
 
@@ -1839,7 +1839,7 @@ export function CNRReportForm({ onClose, existingReport, existingReports }: Prop
           <Card>
             <CardHeader className="pb-2 flex flex-row items-center justify-between">
               <div>
-                <CardTitle className="text-base text-green-800">Fiche F1 — Suivi de la préparation des pépinières</CardTitle>
+                <CardTitle className="text-base text-green-800">Fiche F1 - Suivi de la préparation des pépinières</CardTitle>
                 <CardDescription>Données par type de pépinière (Antérieur = cumul validé précédent)</CardDescription>
               </div>
               {!isReadOnly && (
@@ -1876,7 +1876,7 @@ export function CNRReportForm({ onClose, existingReport, existingReports }: Prop
           <Card>
             <CardHeader className="pb-2 flex flex-row items-center justify-between">
               <div>
-                <CardTitle className="text-base text-green-800">Fiche F2 — Suivi de la production de plants</CardTitle>
+                <CardTitle className="text-base text-green-800">Fiche F2 - Suivi de la production de plants</CardTitle>
               <CardDescription>Production par type d'initiateur pour chaque localité.</CardDescription>
             </div>
             {!isReadOnly && (
@@ -1948,7 +1948,7 @@ export function CNRReportForm({ onClose, existingReport, existingReports }: Prop
         <Card>
           <CardHeader className="pb-2 flex flex-row items-start justify-between">
             <div>
-              <CardTitle className="text-base text-green-800 mt-1">Fiche F3 — Production par espèce</CardTitle>
+              <CardTitle className="text-base text-green-800 mt-1">Fiche F3 - Production par espèce</CardTitle>
             </div>
 
             <div className="overflow-x-auto ml-4">
@@ -2082,7 +2082,7 @@ export function CNRReportForm({ onClose, existingReport, existingReports }: Prop
                             )} />
                           </td>
                           <td className={`${tdCls} text-center w-28`}>
-                            {form.watch(`species.${idx}.category`) || "—"}
+                            {form.watch(`species.${idx}.category`) || "-"}
                           </td>
                           {nurseryTypesToUse.map(type => {
                             const nIdx = (form.watch(`species.${idx}.nurseries`) || []).findIndex((n: any) => n.nurseryType === type.label);
@@ -2119,7 +2119,7 @@ export function CNRReportForm({ onClose, existingReport, existingReports }: Prop
                                     </FormItem>
                                   )} />
                                 ) : (
-                                  <div className="text-center text-gray-300">—</div>
+                                  <div className="text-center text-gray-300">-</div>
                                 )}
                               </td>
                             );
@@ -2189,7 +2189,7 @@ export function CNRReportForm({ onClose, existingReport, existingReports }: Prop
           <Card>
             <CardHeader className="pb-2 flex flex-row items-center justify-between">
               <div>
-                <CardTitle className="text-base text-green-800">Fiche F4 — Réalisations physiques</CardTitle>
+                <CardTitle className="text-base text-green-800">Fiche F4 - Réalisations physiques</CardTitle>
                 <CardDescription>
                   Plantations massives, linéaires, restauration/réhabilitation et distribution individuelle.
                   Chaque ligne = une localité de votre zone.

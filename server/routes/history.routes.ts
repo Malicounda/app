@@ -397,7 +397,7 @@ async function fetchScopedAlertsAsHistory(req: any, startDate?: string, endDate?
        TRIM(CONCAT(
          COALESCE(al.title, 'Alerte terrain'),
          CASE WHEN COALESCE(TRIM(al.nature), '') <> '' THEN ' (' || al.nature || ')' ELSE '' END,
-         CASE WHEN COALESCE(TRIM(al.region), '') <> '' THEN ' — ' || al.region ELSE '' END,
+         CASE WHEN COALESCE(TRIM(al.region), '') <> '' THEN ' - ' || al.region ELSE '' END,
          CASE WHEN COALESCE(TRIM(al.departement), '') <> '' AND LOWER(TRIM(COALESCE(al.departement, ''))) <> LOWER(TRIM(COALESCE(al.region, ''))) THEN ' / ' || al.departement ELSE '' END,
          CASE WHEN COALESCE(TRIM(al.message), '') <> '' THEN ' : ' || LEFT(TRIM(al.message), 140) ELSE '' END
        )) AS "details",

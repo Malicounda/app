@@ -928,7 +928,7 @@ export default function AmodiataireWhatsAppChat({
           {!groupsOnly && debouncedSearch.length >= 2 && (
             <div>
               <div className="px-3.5 py-1.5 bg-emerald-50/80 text-[10px] font-bold uppercase tracking-wider text-emerald-800 flex items-center justify-between">
-                <span>Annuaire — Envoyer un message</span>
+                <span>Annuaire - Envoyer un message</span>
                 {searchingContacts && <Loader2 className="h-3 w-3 animate-spin" />}
               </div>
               {searchResults.length === 0 && !searchingContacts ? (
@@ -1095,7 +1095,7 @@ export default function AmodiataireWhatsAppChat({
                 <div className="flex justify-center py-10">
                   <div className="rounded-xl bg-white/90 border border-slate-200/80 px-4 py-3 text-xs text-slate-600 shadow-2xs max-w-md text-center">
                     {activeThread.kind === "room"
-                      ? "Aucun message dans ce groupe pour le moment. Envoyez le premier message — tous les membres (et vos guides) pourront y répondre."
+                      ? "Aucun message dans ce groupe pour le moment. Envoyez le premier message - tous les membres (et vos guides) pourront y répondre."
                       : "Démarrez la conversation en envoyant votre premier message ci-dessous."}
                   </div>
                 </div>

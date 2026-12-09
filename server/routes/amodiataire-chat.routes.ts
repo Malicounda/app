@@ -396,7 +396,7 @@ export async function resolveUserAmodiataireRooms(
       rooms.push({
         roomKey: `zone:${amoId}`,
         roomType: 'zone',
-        title: `Groupe Zone — ${amodiataireRow.name}`,
+        title: `Groupe Zone - ${amodiataireRow.name}`,
         subtitle:
           zoneNames.length > 0
             ? `${zoneNames.slice(0, 2).join(', ')}${zoneNames.length > 2 ? ` +${zoneNames.length - 2}` : ''} • ${guideCount} guide(s)`
@@ -456,7 +456,7 @@ export async function resolveUserAmodiataireRooms(
         rooms.push({
           roomKey: `region:${regNorm.replace(/[^a-z0-9]+/g, '-')}`,
           roomType: 'region',
-          title: `Amodiataires — ${resolvedRegion}`,
+          title: `Amodiataires - ${resolvedRegion}`,
           subtitle: `Groupe régional • ${regMembersMap.size} amodiataire(s)`,
           memberIds: Array.from(regMembersMap.keys()),
           members: Array.from(regMembersMap.values()),
@@ -515,7 +515,7 @@ export async function resolveUserAmodiataireRooms(
       rooms.push({
         roomKey: `zone:${amoId}`,
         roomType: 'zone',
-        title: `Groupe Zone — ${amo.name}`,
+        title: `Groupe Zone - ${amo.name}`,
         subtitle: `Amodiataire & guides • ${membersMap.size} membre(s)`,
         memberIds: Array.from(membersMap.keys()),
         members: Array.from(membersMap.values()),
@@ -613,7 +613,7 @@ router.get('/bootstrap', async (req: Request, res: Response) => {
     );
 
     // Contacts officiels épinglés :
-    // 1) Support Technique (SuperAdmin uniquement — sans nom personnel ni sous-titre)
+    // 1) Support Technique (SuperAdmin uniquement - sans nom personnel ni sous-titre)
     // 2) Un SEUL agent territorial actif par ordre de proximité :
     //    Sous-Secteur -> Secteur (Département) -> Agent Régional -> Administrateur de la Chasse (repli uniquement)
     const officialContacts: Array<{
@@ -1139,7 +1139,7 @@ router.post(
       if (notificationService && targetMemberIds.length > 0) {
         notificationService
           .broadcastToUsers(targetMemberIds, {
-            title: `${room.title} — ${senderName}`,
+            title: `${room.title} - ${senderName}`,
             body: content || `📎 ${attachments[0]?.name || 'Pièce jointe'}`,
             data: { type: 'AMODIATAIRE_GROUP_MESSAGE', roomKey: room.roomKey, messageId: created?.id },
           })

@@ -1174,7 +1174,7 @@ export default function ApiCenterPage() {
                     Spécification OpenAPI {openApiQuery.data?.openapi ?? "3.1.0"}
                   </CardTitle>
                   <CardDescription>
-                    {openApiQuery.data?.info?.title ?? "SCODI API"} —{" "}
+                    {openApiQuery.data?.info?.title ?? "SCODI API"} -{" "}
                     {openApiQuery.data?.stats.paths ?? 0} chemins,{" "}
                     {openApiQuery.data?.stats.operations ?? 0} opérations,{" "}
                     {openApiQuery.data?.stats.schemas ?? 0} schémas

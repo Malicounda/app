@@ -9,7 +9,7 @@ import {
 import { loadTestUsers, authenticateUser } from './lib/auth.js';
 
 /**
- * SCÉNARIO F — Socket.IO (Engine.IO v4 / Socket.IO v4 WebSocket direct)
+ * SCÉNARIO F - Socket.IO (Engine.IO v4 / Socket.IO v4 WebSocket direct)
  * Vérifie la tenue des connexions WebSocket simultanées sur /socket.io/?EIO=4&transport=websocket :
  * - Handshake Engine.IO v4 (réception paquet "0{...}")
  * - Connexion namespace "/" (envoi "40", réception "40{...}")

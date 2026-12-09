@@ -27,7 +27,7 @@ let resolvedProvider: BcryptLike | null = null;
 let providerName: 'bcrypt-native' | 'bcryptjs-fallback' = 'bcryptjs-fallback';
 
 /**
- * Charge l'implémentation native `bcrypt` (libuv threadpool — non bloquante pour l'Event Loop)
+ * Charge l'implémentation native `bcrypt` (libuv threadpool - non bloquante pour l'Event Loop)
  * avec repli automatique et transparent vers `bcryptjs` si le binaire natif est indisponible.
  * Les hashes `$2a$` / `$2b$` sont 100 % compatibles entre les deux bibliothèques.
  */

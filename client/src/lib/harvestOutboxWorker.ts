@@ -1,5 +1,5 @@
 /**
- * Worker Outbox 2 étapes pour le Carnet de prélèvements (Lot 2 — Étape 5) :
+ * Worker Outbox 2 étapes pour le Carnet de prélèvements (Lot 2 - Étape 5) :
  *   1. UPLOAD_HARVEST_PHOTO -> POST /api/attachments/chunk (1 morceau direct si <= 500 Ko, reprise au morceau exact)
  *   2. CREATE_HARVEST_REPORT -> POST /api/hunting-reports (JSON + X-Idempotency-Key = clientId)
  * Concurrence stricte = 1 photo à la fois, backoff exponentiel 2s..5min ±20% jitter,
@@ -98,7 +98,7 @@ async function fetchWithTimeout(
     return await fetch(url, { ...init, signal: controller.signal });
   } catch (err: any) {
     if (err?.name === 'AbortError') {
-      throw Object.assign(new Error('Délai réseau dépassé — nouvelle tentative automatique'), {
+      throw Object.assign(new Error('Délai réseau dépassé - nouvelle tentative automatique'), {
         httpStatus: 0,
       });
     }
@@ -385,7 +385,7 @@ export async function flushHarvestOutbox(forceManual: boolean = false): Promise<
             status: 'pending',
             uploadProgress: idleProgress,
             nextRetryAt: null,
-            lastError: 'Authentification requise — reconnexion attendue',
+            lastError: 'Authentification requise - reconnexion attendue',
           });
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('sessionExpired'));
@@ -408,7 +408,7 @@ export async function flushHarvestOutbox(forceManual: boolean = false): Promise<
             uploadProgress: 0,
             attempts: nextAttempts,
             nextRetryAt: Date.now() + computeBackoffDelayMs(nextAttempts),
-            lastError: 'Photo à renvoyer — nouvelle tentative automatique',
+            lastError: 'Photo à renvoyer - nouvelle tentative automatique',
           });
           continue;
         }

@@ -485,7 +485,7 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
       const parsed = JSON.parse(ev.details);
       if (parsed && parsed.actorName) return parsed.actorName;
     } catch {
-      const match = String(ev.details || '').match(/Utilisateur\s*:\s*([^\s—-]+)/i);
+      const match = String(ev.details || '').match(/Utilisateur\s*:\s*([^\s\u2014-]+)/i);
       if (match?.[1] && match[1].toLowerCase() !== 'inconnu') return match[1];
     }
     return 'Système';
@@ -692,7 +692,7 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
     }
     const toRows = (list: HistoryEvent[]) =>
       list.map((ev) => [
-        ev.createdAt ? format(new Date(ev.createdAt), "dd/MM/yyyy HH:mm", { locale: fr }) : "—",
+        ev.createdAt ? format(new Date(ev.createdAt), "dd/MM/yyyy HH:mm", { locale: fr }) : "-",
         getOperationName(ev.operation),
         getEntityTypeName(ev.entityType),
         extractActor(ev) || "Système",

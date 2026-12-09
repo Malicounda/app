@@ -16,7 +16,7 @@ export default function AlertesPublicPage() {
             Domaine Eaux et Forêts · Solution SYSCoDi
           </p>
           <h1 className="mt-4 text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
-            Système d&apos;Alerte Terrain — Module EF Alerte
+            Système d&apos;Alerte Terrain - Module EF Alerte
           </h1>
           <p className="mt-4 max-w-3xl text-lg text-amber-50 leading-relaxed">
             Un dispositif numérique conçu par SYSCoDi pour signaler en temps réel les feux de brousse, les actes de

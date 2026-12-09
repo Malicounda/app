@@ -129,7 +129,7 @@ export default function AppErrorDialog() {
       return "Reconnectez-vous depuis la page de connexion, puis réessayez.";
     }
     const rawMsg = typeof detail?.message === "string"
-      ? detail.message.replace(/^\s*(?:Erreur\s*\(?\d{3}\)?|HTTP\s+\d{3}|\d{3})\s*[:\-–]\s*/i, "").trim()
+      ? detail.message.replace(/^\s*(?:Erreur\s*\(?\d{3}\)?|HTTP\s+\d{3}|\d{3})\s*[:\-\u2013]\s*/i, "").trim()
       : "";
     const hasRoleOrPrivilegeLeak =
       /\b(super[\s_-]*admin(?:istrateur)?|administrateur|admin|r[oô]le|fonction|privil[eè]ge|réserv[eé]e?\s+au(?:x)?|agent|chasseur|guide|observateur|cadre|secteur)\b/i.test(

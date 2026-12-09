@@ -1488,7 +1488,7 @@ const FullMapPage: React.FC = () => {
             className="map-controls-toggle"
             onClick={() => setControlsCollapsed(!controlsCollapsed)}
             aria-expanded={!controlsCollapsed}
-            title={controlsCollapsed ? 'Agrandir le panneau' : 'Réduire le panneau — glisser pour déplacer'}
+            title={controlsCollapsed ? 'Agrandir le panneau' : 'Réduire le panneau - glisser pour déplacer'}
             style={{ cursor: 'grab' }}
           >
             <span style={{ fontSize: 8, lineHeight: '10px', display: 'block', marginBottom: 2 }}>⠿</span>
@@ -2234,7 +2234,7 @@ const FullMapPage: React.FC = () => {
               </button>
             </>
           )}
-          {/* Bouton Abattage: admin/agents et cadres pilotage territorial — masqué pour chasseurs/guides et rôles Alerte purs */}
+          {/* Bouton Abattage: admin/agents et cadres pilotage territorial - masqué pour chasseurs/guides et rôles Alerte purs */}
           {!(user?.role === 'hunter' || user?.role === 'hunting-guide') && (Boolean((user as any)?.territorialScope) || !((user as any)?.isDefaultRole || (user as any)?.isSupervisorRole)) && (
             <button
               className={`map-control-button ${showHuntingReports ? 'active' : ''}`}
@@ -2452,7 +2452,7 @@ const FullMapPage: React.FC = () => {
           <div style={{ position: 'absolute', left: 16, bottom: (typeof window !== 'undefined' && window.innerWidth < 768) ? 80 : 16, zIndex: 9999, maxWidth: 'calc(100% - 32px)' }}>
             <div style={{ background: 'white', borderRadius: 8, boxShadow: '0 6px 24px rgba(0,0,0,0.18)', padding: 12, border: '1px solid #e5e7eb' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                <div style={{ fontWeight: 700 }}>Infractions – {infractionsPanel.region}</div>
+                <div style={{ fontWeight: 700 }}>Infractions - {infractionsPanel.region}</div>
                 <button onClick={() => setInfractionsPanel(null)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', fontWeight: 700 }}>×</button>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8, marginBottom: 8 }}>
@@ -2586,7 +2586,7 @@ const FullMapPage: React.FC = () => {
                             }}
                           >
                             <div style={{ fontSize: 22, fontWeight: 700, color: '#111827', lineHeight: 1 }}>{topPercent}%</div>
-                            <div style={{ fontSize: 10, color: '#4b5563', textAlign: 'center', padding: '0 6px' }}>{topSlice?.label || '—'}</div>
+                            <div style={{ fontSize: 10, color: '#4b5563', textAlign: 'center', padding: '0 6px' }}>{topSlice?.label || '-'}</div>
                           </div>
                         </div>
                       </div>

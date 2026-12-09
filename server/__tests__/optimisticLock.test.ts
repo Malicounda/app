@@ -234,7 +234,7 @@ async function inject(
   });
 }
 
-describe('SCODI Lot 3 — Verrouillage optimiste, concurrence et conflits HTTP 409', () => {
+describe('SCODI Lot 3 - Verrouillage optimiste, concurrence et conflits HTTP 409', () => {
   const app = express();
   app.use(express.json());
   app.use('/api/v1/hunters', huntersRoutes);

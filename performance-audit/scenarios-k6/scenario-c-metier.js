@@ -10,12 +10,12 @@ import {
 import { loadTestUsers, authenticateUser, authHeaders } from './lib/auth.js';
 
 /**
- * SCÉNARIO C — Consultation métier (lecture seule sur modules réels)
+ * SCÉNARIO C - Consultation métier (lecture seule sur modules réels)
  * - Alertes : /alerts/received/:userId, /alerts/sent/:userId, /alerts/unread-count
  * - Chasse & permis : /permits/hunter/my-permits (ou /permits), /permit-categories, /hunters/me, /hunting-activities, /taxes
  * - Infractions (si domaine autorisé) : /infractions/codes, /infractions/infractions, /infractions/stats
  * - Reboisement & pépinières (si domaine REBOISEMENT autorisé) : /reboisement/reports, /reboisement/species-catalog, /reboisement/nursery-types
- * - Produits forestiers : page vitrine /produits-forestiers (module API en cours de développement — aucun endpoint API dédié existant)
+ * - Produits forestiers : page vitrine /produits-forestiers (module API en cours de développement - aucun endpoint API dédié existant)
  */
 
 assertNonProductionTarget();

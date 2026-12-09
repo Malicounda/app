@@ -1,5 +1,5 @@
 /* ============================================================
-   Thème sombre Super Admin – "The Silent Sentinel"
+   Thème sombre Super Admin - "The Silent Sentinel"
    Design System: Direction des Eaux et Forêts, Sénégal
    Palette: Deep Navy (#0b1326) + Teal (#6bd8cb) + Amber (#ffb77d)
    Activé quand la classe .dark-superadmin est sur <html>
@@ -17,7 +17,7 @@ html.dark-superadmin .page-frame-inner {
 }
 
 /* ==========================================================
-   2. SIDEBAR – Navigation principale
+   2. SIDEBAR - Navigation principale
    ========================================================== */
 html.dark-superadmin .sidebar,
 html.dark-superadmin .sidebar-desktop {
@@ -65,7 +65,7 @@ html.dark-superadmin .sidebar .text-gray-400 {
 }
 
 /* ==========================================================
-   3. HEADER – Barre supérieure
+   3. HEADER - Barre supérieure
    ========================================================== */
 html.dark-superadmin #app-header {
   background-color: var(--sa-header-bg, #131b2e) !important;

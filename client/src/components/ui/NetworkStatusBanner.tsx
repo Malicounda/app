@@ -61,7 +61,7 @@ export default function NetworkStatusBanner() {
         {!isOnline ? (
           <>
             <WifiOff className="h-4 w-4 shrink-0 text-amber-400" />
-            <span className="whitespace-nowrap">Mode hors-ligne — Connexion perdue</span>
+            <span className="whitespace-nowrap">Mode hors-ligne - Connexion perdue</span>
             <button
               type="button"
               onClick={() => setDismissed(true)}

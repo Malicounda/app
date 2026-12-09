@@ -11,7 +11,7 @@ import {
 import { loadTestUsers, authenticateUser, authHeaders } from './lib/auth.js';
 
 /**
- * SCÉNARIO E — Synchronisation mobile (EF Alerte & SN Chasse)
+ * SCÉNARIO E - Synchronisation mobile (EF Alerte & SN Chasse)
  * Reproduit le trafic réel généré par les applications Capacitor :
  * 1) Vérification manifest OTA (/ota/alerte/manifest.json, /ota/chasse/manifest.json)
  * 2) Polling de fond réel identifié dans le code client :
@@ -68,7 +68,7 @@ export default function (data) {
     check(res[2], { 'heartbeat 200': (r) => r.status === 200 });
   });
 
-  // Synchronisation écriture offline — UNIQUEMENT en environnement isolé explicitement autorisé
+  // Synchronisation écriture offline - UNIQUEMENT en environnement isolé explicitement autorisé
   if (ALLOW_WRITE_TESTS) {
     group('mobile_offline_sync_batch_isolated', () => {
       const idempKey = `k6-sync-vu${__VU}-iter${__ITER}`;

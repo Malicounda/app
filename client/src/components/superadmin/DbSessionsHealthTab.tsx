@@ -618,7 +618,7 @@ export default function DbSessionsHealthTab() {
                   : health?.campaign.status === "open" && health.campaign.daysRemaining != null
                     ? `${health.campaign.daysRemaining} j restants`
                     : health?.campaign.status === "after_close"
-                      ? "Fermée — prêt pour bilan Après"
+                      ? "Fermée - prêt pour bilan Après"
                       : "Instantané manuel"}
               </div>
             </div>
@@ -794,7 +794,7 @@ export default function DbSessionsHealthTab() {
               </span>
             </div>
             <p className="text-xs text-muted-foreground pt-2 border-t">
-              Alerte configurée à 70–80 % de <code>max_connections</code>.
+              Alerte configurée à 70-80 % de <code>max_connections</code>.
             </p>
           </CardContent>
         </Card>
@@ -929,7 +929,7 @@ export default function DbSessionsHealthTab() {
                       </SelectItem>
                       {snapshots.map((s) => (
                         <SelectItem key={s.id} value={String(s.id)}>
-                          {s.label} — {formatDateTime(s.createdAt)}
+                          {s.label} - {formatDateTime(s.createdAt)}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -945,7 +945,7 @@ export default function DbSessionsHealthTab() {
                       <SelectItem value="live">État temps réel (actuel)</SelectItem>
                       {snapshots.map((s) => (
                         <SelectItem key={s.id} value={String(s.id)}>
-                          {s.label} — {formatDateTime(s.createdAt)}
+                          {s.label} - {formatDateTime(s.createdAt)}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -1303,8 +1303,8 @@ export default function DbSessionsHealthTab() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="minutes">Minutes (1–120)</SelectItem>
-                    <SelectItem value="seconds">Secondes (30–7200)</SelectItem>
+                    <SelectItem value="minutes">Minutes (1-120)</SelectItem>
+                    <SelectItem value="seconds">Secondes (30-7200)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

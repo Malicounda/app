@@ -6,7 +6,7 @@ type Props = {
   className?: string;
 };
 
-/** Carte horizontale — stylisée selon la nouvelle maquette (Capture 2) */
+/** Carte horizontale - stylisée selon la nouvelle maquette (Capture 2) */
 export default function SupervisorMapCard({ onClick, className }: Props) {
   return (
     <button

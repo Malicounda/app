@@ -432,9 +432,9 @@ export default function DemandePermisChasse() {
                       {dossierStatus.campaignOpen === false
                         ? 'Campagne de chasse fermée'
                         : dossierStatus.status === 'rejected'
-                        ? 'Pièces invalidées — Correction nécessaire'
+                        ? 'Pièces invalidées - Correction nécessaire'
                         : dossierStatus.expiredForNewCampaign
-                        ? 'Nouvelle campagne — Revalidation requise'
+                        ? 'Nouvelle campagne - Revalidation requise'
                         : 'Dossier en attente de validation'}
                     </CardTitle>
                     <CardDescription>
@@ -599,7 +599,7 @@ export default function DemandePermisChasse() {
                                   const conflict = getCategoryConflictReason(cat.id);
                                   return (
                                     <SelectItem key={cat.id} value={cat.id} disabled={Boolean(conflict)}>
-                                      {cat.name}{conflict ? ` — ${conflict}` : ''}
+                                      {cat.name}{conflict ? ` - ${conflict}` : ''}
                                     </SelectItem>
                                   );
                                 })
@@ -614,7 +614,7 @@ export default function DemandePermisChasse() {
                                   const conflict = getCategoryConflictReason(opt.id);
                                   return (
                                     <SelectItem key={opt.id} value={opt.id} disabled={Boolean(conflict)}>
-                                      {opt.name}{conflict ? ` — ${conflict}` : ''}
+                                      {opt.name}{conflict ? ` - ${conflict}` : ''}
                                     </SelectItem>
                                   );
                                 })

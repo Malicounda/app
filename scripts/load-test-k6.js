@@ -1,9 +1,9 @@
 /**
- * SCODI Scale 5000+ — Script de montée en charge k6 par paliers
+ * SCODI Scale 5000+ - Script de montée en charge k6 par paliers
  * Paliers conformes au plan de validation :
  *   100 -> 500 -> 1 000 -> pic 2 500 -> cible 5 000 utilisateurs virtuels
  *
- * Usage (en staging ou fenêtre isolée — NE PAS lancer sur prod sans autorisation) :
+ * Usage (en staging ou fenêtre isolée - NE PAS lancer sur prod sans autorisation) :
  *   k6 run -e BASE_URL=https://staging.scodi.sn -e MAX_VUS=1000 scripts/load-test-k6.js
  *   k6 run -e BASE_URL=https://staging.scodi.sn -e MAX_VUS=5000 -e AUTH_TOKEN=... scripts/load-test-k6.js
  */

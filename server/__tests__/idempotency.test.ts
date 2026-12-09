@@ -255,7 +255,7 @@ async function inject(
   });
 }
 
-describe('SCODI Lot 2 — Middleware global d’idempotence (X-Idempotency-Key, TTL 72h, Bail & Fencing)', () => {
+describe('SCODI Lot 2 - Middleware global d’idempotence (X-Idempotency-Key, TTL 72h, Bail & Fencing)', () => {
   let store: InMemoryIdempotencyStore;
   let execCount: number;
   let chunkCount: number;

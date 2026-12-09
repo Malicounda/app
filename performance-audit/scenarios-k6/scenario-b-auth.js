@@ -10,7 +10,7 @@ import {
 import { loadTestUsers, authenticateUser, authHeaders } from './lib/auth.js';
 
 /**
- * SCÉNARIO B — Utilisateurs authentifiés (parcours nominal sans écriture destructive)
+ * SCÉNARIO B - Utilisateurs authentifiés (parcours nominal sans écriture destructive)
  * Simule la connexion (en setup pour respecter authLimiter 20 req/15min/IP ou par VU si rate-limit adapté en préprod),
  * puis la consultation du profil, du heartbeat, des badges non-lus et la navigation entre modules autorisés.
  */

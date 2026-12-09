@@ -107,7 +107,7 @@ function formatXof(amount: number): string {
 }
 
 function formatDateTime(v?: string | null): string {
-  if (!v) return "—";
+  if (!v) return "-";
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) return String(v);
   return d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
@@ -366,7 +366,7 @@ export default function PartnerApiBillingSection(props: {
       }),
     onSuccess: async (res) => {
       toast({
-        title: "Paiement validé — même clé prolongée",
+        title: "Paiement validé - même clé prolongée",
         description: `Nouvelle expiration : ${formatDateTime(res.appliedExpiresTo)}`,
       });
       await invalidateBilling();
@@ -412,7 +412,7 @@ export default function PartnerApiBillingSection(props: {
     onSuccess: async (res) => {
       toast({
         title: "Paiement enregistré & clé prolongée",
-        description: `Même clé API conservée — valide jusqu'au ${formatDateTime(res.appliedExpiresTo)}`,
+        description: `Même clé API conservée - valide jusqu'au ${formatDateTime(res.appliedExpiresTo)}`,
       });
       setManualPayOpen(false);
       setManualTxRef("");
@@ -826,7 +826,7 @@ export default function PartnerApiBillingSection(props: {
                     <div>
                       <div className="text-xs font-medium text-slate-700">
                         {isPispi
-                          ? "Liens spécifiques par formule (optionnel — URL https://...)"
+                          ? "Liens spécifiques par formule (optionnel - URL https://...)"
                           : "Liens Wave par formule (générés automatiquement avec ?amount=...)"}
                       </div>
                       <p className="text-[11px] text-muted-foreground mt-0.5">
@@ -860,7 +860,7 @@ export default function PartnerApiBillingSection(props: {
                                   }
                                   placeholder={
                                     !isPispi && autoWaveUrl
-                                      ? `Auto (?amount=${plan.amountXof}) — ou coller https://...`
+                                      ? `Auto (?amount=${plan.amountXof}) - ou coller https://...`
                                       : "Vide = lien générique (coller uniquement une URL https://...)"
                                   }
                                 />
@@ -942,7 +942,7 @@ export default function PartnerApiBillingSection(props: {
                       <div className="text-[11px] text-muted-foreground space-y-1">
                         <div className="font-medium text-foreground">
                           {draft.pendingQrDataUrl
-                            ? "Nouvelle image prête — cliquez sur Enregistrer pour publier."
+                            ? "Nouvelle image prête - cliquez sur Enregistrer pour publier."
                             : "Carte QR actuellement visible sur le portail partenaire."}
                         </div>
                         <div>
@@ -1138,7 +1138,7 @@ export default function PartnerApiBillingSection(props: {
                 <SelectContent>
                   {activeKeys.map((k) => (
                     <SelectItem key={k.id} value={String(k.id)}>
-                      {k.appName} — {k.label} ({k.keyPrefix}•••)
+                      {k.appName} - {k.label} ({k.keyPrefix}•••)
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -1218,7 +1218,7 @@ export default function PartnerApiBillingSection(props: {
             <DialogTitle>Justificatif de paiement #{proofModal?.paymentId}</DialogTitle>
             <DialogDescription>
               {proofModal?.provider ? `${proofModal.provider.toUpperCase()}` : ""}
-              {proofModal?.transactionRef ? ` — Réf: ${proofModal.transactionRef}` : ""}
+              {proofModal?.transactionRef ? ` - Réf: ${proofModal.transactionRef}` : ""}
             </DialogDescription>
           </DialogHeader>
           <div className="py-2">

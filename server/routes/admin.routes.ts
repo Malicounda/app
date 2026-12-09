@@ -308,7 +308,7 @@ router.post('/hunter-profiles/:hunterId/validate', async (req, res) => {
     const notif = await sendDossierNotificationMessage(
       reviewerId,
       hunterIdNum,
-      'Dossier validé — Demande de permis disponible',
+      'Dossier validé - Demande de permis disponible',
       messageBody,
       (req.app as any).notificationService
     );
@@ -319,7 +319,7 @@ router.post('/hunter-profiles/:hunterId/validate', async (req, res) => {
         operation: 'validate_dossier',
         entityType: 'hunter',
         entityId: hunterIdNum,
-        details: `Validation du dossier chasseur${note ? ` — Note : ${note}` : ''}`,
+        details: `Validation du dossier chasseur${note ? ` - Note : ${note}` : ''}`,
       } as any);
     } catch {}
 
@@ -390,7 +390,7 @@ router.post('/hunter-profiles/:hunterId/invalidate', async (req, res) => {
         operation: 'invalidate_dossier',
         entityType: 'hunter',
         entityId: hunterIdNum,
-        details: `Invalidation de ${verification.invalidatedDocs.length} pièce(s) (${verification.invalidatedDocs.map((c) => HUNTER_DOC_LABELS[c] || c).join(', ')}) — Motif : ${reason}`,
+        details: `Invalidation de ${verification.invalidatedDocs.length} pièce(s) (${verification.invalidatedDocs.map((c) => HUNTER_DOC_LABELS[c] || c).join(', ')}) - Motif : ${reason}`,
       } as any);
     } catch {}
 

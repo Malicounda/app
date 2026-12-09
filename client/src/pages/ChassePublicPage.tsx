@@ -16,7 +16,7 @@ export default function ChassePublicPage() {
             Domaine Eaux et Forêts · Solution SYSCoDi
           </p>
           <h1 className="mt-4 text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
-            Gestion de la Chasse — Module SN Chasse
+            Gestion de la Chasse - Module SN Chasse
           </h1>
           <p className="mt-4 max-w-3xl text-lg text-emerald-100 leading-relaxed">
             Un environnement numérique conçu par SYSCoDi pour structurer les demandes de permis de chasse, le carnet de

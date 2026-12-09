@@ -632,7 +632,7 @@ export default function LayerTableManagerPanel({
       <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 space-y-1.5">
         <p className="text-amber-900 font-semibold flex items-center gap-2">
           <Database className="h-5 w-5 text-amber-700" />
-          Console SuperAdmin — Gestion complète des Tables SIG
+          Console SuperAdmin - Gestion complète des Tables SIG
         </p>
         <p className="text-sm text-amber-800">
           Chargez n&apos;importe quelle table pour inspecter toutes ses colonnes, modifier une cellule (double-clic) ou une ligne complète, supprimer des enregistrements précis, modifier une colonne en masse ou vider entièrement le tableau.

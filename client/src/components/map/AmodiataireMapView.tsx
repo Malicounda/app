@@ -73,7 +73,7 @@ export default function AmodiataireMapView() {
   const [useSatellite, setUseSatellite] = useState(false);
 
   useEffect(() => {
-    document.title = "Ma Carte — Zone Amodiée | SCoDiPP";
+    document.title = "Ma Carte - Zone Amodiée | SCoDiPP";
   }, []);
 
   useEffect(() => {
@@ -87,7 +87,7 @@ export default function AmodiataireMapView() {
           const body = await res.json().catch(() => ({}));
           if (res.status === 404) {
             throw new Error(
-              "Route carte amodiataire introuvable — redémarrez le serveur backend (npm run server) puis actualisez."
+              "Route carte amodiataire introuvable - redémarrez le serveur backend (npm run server) puis actualisez."
             );
           }
           throw new Error(

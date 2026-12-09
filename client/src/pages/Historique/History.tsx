@@ -142,7 +142,7 @@ function getActorDisplayName(event: HistoryEvent): string {
   }
 
   const raw = String(event.details || "");
-  const match = raw.match(/Utilisateur\s*:\s*([^\s—\-,]+)/i);
+  const match = raw.match(/Utilisateur\s*:\s*([^\s\u2014\-,]+)/i);
   if (match?.[1] && match[1].toLowerCase() !== "inconnu") {
     return match[1];
   }
@@ -166,13 +166,13 @@ function getActorAffectation(event: HistoryEvent): string | null {
 
 function formatCleanDetails(event: HistoryEvent): string {
   const raw = String(event.details || "").trim();
-  if (!raw) return "—";
+  if (!raw) return "-";
 
   const target = event.targetName?.trim();
   let cleaned = raw;
 
   if (event.operation === "complete_hunter_profile") {
-    return target ? `Profil chasseur complété — ${target}` : "Profil chasseur complété";
+    return target ? `Profil chasseur complété - ${target}` : "Profil chasseur complété";
   }
 
   if (target) {
@@ -190,7 +190,7 @@ function formatCleanDetails(event: HistoryEvent): string {
     .replace(/\s{2,}/g, " ")
     .trim();
 
-  return cleaned || "—";
+  return cleaned || "-";
 }
 
 export default function History() {
@@ -292,7 +292,7 @@ export default function History() {
     const role = String(user?.role || "").toLowerCase();
     if (role === "admin") {
       return {
-        title: `Historique — ${activeDomainLabel}`,
+        title: `Historique - ${activeDomainLabel}`,
         subtitle: `Journal des opérations du domaine ${activeDomainLabel} (périmètre national)`,
       };
     }
@@ -300,7 +300,7 @@ export default function History() {
       return {
         title: "Historique Régional",
         subtitle: user?.region
-          ? `Région : ${user.region} — Activités de votre région et de vos secteurs`
+          ? `Région : ${user.region} - Activités de votre région et de vos secteurs`
           : "Activités de votre région et de vos secteurs",
       };
     }
@@ -316,7 +316,7 @@ export default function History() {
       };
     }
     return {
-      title: `Historique — ${activeDomainLabel}`,
+      title: `Historique - ${activeDomainLabel}`,
       subtitle: "Journal des activités",
     };
   })();
@@ -777,7 +777,7 @@ export default function History() {
                             <div className="flex items-center gap-1.5">
                               <Clock className="h-4 w-4 text-gray-500 shrink-0" />
                               <span className="text-gray-800 font-medium">
-                                {dateVal ? format(new Date(dateVal), "dd/MM/yyyy à HH:mm", { locale: fr }) : "—"}
+                                {dateVal ? format(new Date(dateVal), "dd/MM/yyyy à HH:mm", { locale: fr }) : "-"}
                               </span>
                             </div>
                             {decl.activityNumber && (
@@ -840,7 +840,7 @@ export default function History() {
                         <td className="py-4 px-5 whitespace-nowrap">
                           <div className="flex flex-col gap-0.5">
                             <span className="font-medium text-gray-800">
-                              {decl.permitNumber || "—"}
+                              {decl.permitNumber || "-"}
                             </span>
                             {(decl.permitType || decl.permitCategory) && (
                               <span className="text-xs text-gray-500">
@@ -852,7 +852,7 @@ export default function History() {
                         <td className="py-4 px-5">
                           <div className="flex flex-col gap-0.5">
                             <span className="text-gray-800">
-                              {geoParts.length > 0 ? geoParts.join(" • ") : (decl.location || "—")}
+                              {geoParts.length > 0 ? geoParts.join(" • ") : (decl.location || "-")}
                             </span>
                             {hasGps && (
                               <span className="text-xs text-gray-500">

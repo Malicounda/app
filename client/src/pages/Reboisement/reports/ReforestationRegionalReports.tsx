@@ -354,7 +354,7 @@ export default function ReforestationRegionalReports() {
                                       <span className="text-slate-400 font-normal ml-1">(Matricule: {r.creatorMatricule || "N/A"})</span>
                                     </span>
                                     <span className="text-[9px] text-slate-500 mt-0.5 block leading-none">
-                                      Genre: <span className="font-medium text-slate-700">{r.creatorGenre || "—"}</span>
+                                      Genre: <span className="font-medium text-slate-700">{r.creatorGenre || "-"}</span>
                                     </span>
                                   </div>
                                 </TableCell>

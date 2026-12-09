@@ -1,5 +1,5 @@
 /**
- * Icônes dynamiques par domaine — lues depuis la config thème admin.
+ * Icônes dynamiques par domaine - lues depuis la config thème admin.
  *
  * L'admin définit l'icône de chaque domaine via la page Theme ;
  * elle est stockée dans localStorage('theme:superadmin').

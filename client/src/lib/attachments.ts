@@ -1,6 +1,6 @@
 import { getApiBaseUrl, resolveApiUrl } from "@/utils/environment";
 
-/** URL statique /uploads/{filename} — préférer buildMessageAttachmentUrl pour la messagerie. */
+/** URL statique /uploads/{filename} - préférer buildMessageAttachmentUrl pour la messagerie. */
 export function buildAttachmentUrl(fileName: string | null | undefined): string | null {
   if (!fileName) return null;
   const trimmed = fileName.trim();

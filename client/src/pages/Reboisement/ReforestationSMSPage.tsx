@@ -78,16 +78,16 @@ export default function ReforestationSMSPage() {
         };
         const toLabel = (u: any, roleLabel: string) => {
           if (u?.isSuperAdmin || u?.role === 'support') {
-            return 'Support Technique — Équipe Support';
+            return 'Support Technique - Équipe Support';
           }
           const fullName = toName(u);
           const name = fullName || String(u?.username || '').trim() || roleLabel;
-          const dept = u?.departement ? ` — ${u.departement}` : '';
-          const region = u?.region ? ` — ${u.region}` : '';
+          const dept = u?.departement ? ` - ${u.departement}` : '';
+          const region = u?.region ? ` - ${u.region}` : '';
           if (roleLabel === 'Secteur') {
-            return `${name} — ${roleLabel}${dept}`;
+            return `${name} - ${roleLabel}${dept}`;
           }
-          return `${name} — ${roleLabel}${region}`;
+          return `${name} - ${roleLabel}${region}`;
         };
 
         const optsRaw = [

@@ -1,6 +1,6 @@
 {
   "siteName": "SYSCoDi",
-  "siteFullName": "SYSCoDi — Système de Contrôle et de Digitalisation",
+  "siteFullName": "SYSCoDi - Système de Contrôle et de Digitalisation",
   "siteUrl": "https://syscodi.org",
   "ogImage": "https://syscodi.org/og-syscodi.png",
   "locale": "fr_SN",
@@ -9,7 +9,7 @@
     {
       "path": "/",
       "canonical": "https://syscodi.org/",
-      "title": "SYSCoDi (SCODI) — Gestion des ressources forestières, Chasse & Alertes",
+      "title": "SYSCoDi (SCODI) - Gestion des ressources forestières, Chasse & Alertes",
       "description": "SYSCoDi est une initiative numérique dédiée à la gestion des ressources forestières, la conservation de la biodiversité, le suivi de la chasse et les alertes (feux de brousse, braconnage, zoonoses).",
       "keywords": [
         "SYSCoDi",
@@ -24,7 +24,7 @@
         "braconnage",
         "zoonoses"
       ],
-      "h1": "SYSCoDi — Système de Contrôle et de Digitalisation",
+      "h1": "SYSCoDi - Système de Contrôle et de Digitalisation",
       "kicker": "Initiative numérique",
       "lead": "Des solutions numériques pour la gestion des ressources forestières, la conservation de la biodiversité et le suivi d'activités.",
       "sections": [

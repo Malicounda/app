@@ -106,7 +106,7 @@ export default function Hunters() {
           ? `/api/hunters/${hunterId}?force=true`
           : `/api/hunters/${hunterId}`;
 
-        console.log(`ðŸ”— URL d'appel: ${url}`);
+        console.log(`ðŸ”- URL d'appel: ${url}`);
 
         const response = await apiRequest({
           url: url,

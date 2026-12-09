@@ -231,7 +231,7 @@ const STORES_CONFIG = [
       { name: 'status', keyPath: 'status', options: { unique: false } }
     ]
   },
-  // Lot 2 — Carnet Offline-First (migration non destructive v6 -> v7)
+  // Lot 2 - Carnet Offline-First (migration non destructive v6 -> v7)
   {
     name: 'carnet_cache',
     keyPath: 'key',
@@ -960,7 +960,7 @@ export async function syncPendingRequests(maxAttempts = 3): Promise<{ success: n
       const battery = await nav.getBattery();
       if (!battery.charging && battery.level < 0.15) {
         emergencyOnly = true;
-        console.warn(`[SyncEngine] ⚡ Batterie critique (${Math.round(battery.level * 100)}%) — mode Emergency Only`);
+        console.warn(`[SyncEngine] ⚡ Batterie critique (${Math.round(battery.level * 100)}%) - mode Emergency Only`);
       }
     }
   } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);

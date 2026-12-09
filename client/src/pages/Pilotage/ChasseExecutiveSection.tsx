@@ -385,7 +385,7 @@ export default function ChasseExecutiveSection({
           </CardContent>
         </Card>
 
-        {/* Diagramme en barres — Catégories de permis */}
+        {/* Diagramme en barres - Catégories de permis */}
         <Card className="rounded-xl border border-slate-300/90 shadow-none bg-white flex flex-col">
           <CardHeader className="bg-white !pt-4 !pb-1 px-5">
             <CardTitle className="text-[15px] font-semibold text-slate-900 tracking-tight">

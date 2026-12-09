@@ -212,7 +212,7 @@ export default function GuideDashboard() {
               </p>
             </div>
 
-            {/* Action Icons Grid — épuré sans cartes blanches, icônes agrandies proportionnellement */}
+            {/* Action Icons Grid - épuré sans cartes blanches, icônes agrandies proportionnellement */}
             <div className="relative z-10 mx-auto w-full max-w-md pt-1">
               <div className="grid grid-cols-2 gap-x-4 gap-y-5 sm:gap-x-6 sm:gap-y-6">
                 {/* Associer un chasseur */}

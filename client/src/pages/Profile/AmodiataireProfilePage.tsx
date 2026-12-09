@@ -55,7 +55,7 @@ export default function AmodiataireProfilePage() {
   });
 
   useEffect(() => {
-    document.title = "Mon Profil — Espace Amodiataire | SCoDiPP";
+    document.title = "Mon Profil - Espace Amodiataire | SCoDiPP";
   }, []);
 
   useEffect(() => {
@@ -185,7 +185,7 @@ export default function AmodiataireProfilePage() {
               <span>Informations personnelles &amp; coordonnées</span>
             </CardTitle>
             <CardDescription className="text-xs sm:text-sm text-slate-500">
-              Domaine Chasse — Compte directement rattaché à vos zones amodiées.
+              Domaine Chasse - Compte directement rattaché à vos zones amodiées.
             </CardDescription>
           </CardHeader>
         </div>
@@ -203,14 +203,14 @@ export default function AmodiataireProfilePage() {
                 <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
                   Société / GIE
                 </div>
-                <div className="font-semibold text-slate-900 mt-1 text-base">{me?.companyName || "—"}</div>
+                <div className="font-semibold text-slate-900 mt-1 text-base">{me?.companyName || "-"}</div>
               </div>
               <div className="rounded-xl border border-slate-100 bg-slate-50/75 p-4">
                 <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500 flex items-center gap-1.5">
                   <Phone className="h-3.5 w-3.5 text-emerald-600" /> Téléphone
                 </div>
                 <div className="font-semibold text-slate-900 mt-1 text-base">
-                  {me?.phone ? formatSenegalPhone(me.phone) : user?.phone ? formatSenegalPhone(user.phone) : "—"}
+                  {me?.phone ? formatSenegalPhone(me.phone) : user?.phone ? formatSenegalPhone(user.phone) : "-"}
                 </div>
               </div>
               <div className="rounded-xl border border-slate-100 bg-slate-50/75 p-4">
@@ -218,7 +218,7 @@ export default function AmodiataireProfilePage() {
                   <Mail className="h-3.5 w-3.5 text-emerald-600" /> Email
                 </div>
                 <div className="font-semibold text-slate-900 mt-1 text-base break-all">
-                  {me?.email || user?.email || "—"}
+                  {me?.email || user?.email || "-"}
                 </div>
               </div>
             </div>
@@ -232,7 +232,7 @@ export default function AmodiataireProfilePage() {
                 </div>
                 <div className="rounded-xl border border-slate-100 bg-slate-50/80 p-3">
                   <div className="text-[11px] uppercase tracking-wide text-slate-500">Société / GIE</div>
-                  <div className="font-semibold text-slate-800 mt-0.5">{me?.companyName || "—"}</div>
+                  <div className="font-semibold text-slate-800 mt-0.5">{me?.companyName || "-"}</div>
                 </div>
               </div>
 

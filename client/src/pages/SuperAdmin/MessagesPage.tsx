@@ -66,7 +66,7 @@ export default function SuperAdminMessagesPage() {
           const full = [u?.firstName, u?.lastName].filter(Boolean).join(" ").trim();
           const name = full || String(u?.username || u?.email || `#${u?.id}`);
           const loc = u?.departement || u?.region || "";
-          return loc ? `${name} (${roleLabel} — ${loc})` : `${name} (${roleLabel})`;
+          return loc ? `${name} (${roleLabel} - ${loc})` : `${name} (${roleLabel})`;
         };
 
         const raw = [

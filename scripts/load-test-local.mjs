@@ -1,5 +1,5 @@
 /**
- * SCODI Scale 5000+ — Banc de test de charge local sans dépendance externe (Node.js natif)
+ * SCODI Scale 5000+ - Banc de test de charge local sans dépendance externe (Node.js natif)
  *
  * Deux modes :
  *   1. Cible existante :
