@@ -2,9 +2,9 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { useQueryClient } from "@tanstack/react-query";
-import { PawPrint, RefreshCw, Settings } from "lucide-react";
+import { PawPrint, RefreshCw, Settings, User } from "lucide-react";
 import { useEffect, useState } from "react";
-import { MdLogout, MdMenu, MdPerson } from 'react-icons/md';
+import { MdLogout, MdMenu } from 'react-icons/md';
 
 interface HeaderProps {
   hideMenuToggle?: boolean;
@@ -198,19 +198,69 @@ export default function Header({ hideMenuToggle = false, isPilotage = false }: H
             <span className="hidden sm:inline">Actualiser</span>
           </Button>
         )}
-        {/* Nom de l'utilisateur entre Actualiser et Déconnexion */}
-        {user && !isSuperAdmin && (
-          <div
-            className={`hidden sm:inline-flex items-center text-sm font-semibold px-2.5 sm:px-3 py-1 rounded-md whitespace-nowrap ${
-              isLightPilotageHeader
-                ? 'bg-white text-emerald-900 border border-emerald-300'
-                : 'text-green-700 bg-green-50'
-            }`}
-          >
-            <MdPerson className="text-base mr-1" aria-hidden />
-            <span>{`${user.firstName ?? ''} ${typeof user.lastName === 'string' ? user.lastName.toUpperCase() : ''}`.trim()}</span>
-          </div>
-        )}
+        {/* Identité de l'utilisateur entre Actualiser et Déconnexion */}
+        {user && !isSuperAdmin && (() => {
+          const displayName = [
+            user.grade ? String(user.grade).trim() : "",
+            `${user.firstName ?? ""} ${typeof user.lastName === "string" ? user.lastName.toUpperCase() : ""}`.trim(),
+          ]
+            .filter(Boolean)
+            .join(" ");
+          const roleSubtitle =
+            user.roleMetierLabel ||
+            (user.role === "admin"
+              ? "Administrateur"
+              : user.role === "agent" && user.type === "secteur"
+                ? "Agent Secteur"
+                : user.role === "agent"
+                  ? "Agent Régional"
+                  : user.role === "sub-agent"
+                    ? "Agent Secteur"
+                    : user.role === "hunting-guide"
+                      ? "Guide de Chasse"
+                      : user.role === "amodiataire"
+                        ? "Amodiataire"
+                        : user.role === "hunter"
+                          ? "Chasseur"
+                          : "");
+          return (
+            <div
+              className={`hidden sm:inline-flex items-center gap-2 rounded-full pl-1.5 pr-3.5 py-1 text-left whitespace-nowrap ${
+                isLightPilotageHeader
+                  ? 'bg-white text-emerald-900 border border-emerald-300'
+                  : 'bg-green-50 text-green-700 border border-green-200/80'
+              }`}
+            >
+              <div
+                className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                  isLightPilotageHeader
+                    ? 'bg-emerald-50 text-emerald-800'
+                    : 'bg-green-100 text-green-700'
+                }`}
+              >
+                <User className="h-3.5 w-3.5" aria-hidden />
+              </div>
+              <div className="leading-tight min-w-0">
+                <div
+                  className={`text-xs font-semibold whitespace-nowrap truncate max-w-[200px] ${
+                    isLightPilotageHeader ? 'text-emerald-950' : 'text-green-800'
+                  }`}
+                >
+                  {displayName}
+                </div>
+                {roleSubtitle && (
+                  <div
+                    className={`text-[10px] whitespace-nowrap truncate max-w-[200px] ${
+                      isLightPilotageHeader ? 'text-emerald-700/80' : 'text-green-700/80'
+                    }`}
+                  >
+                    {roleSubtitle}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {showLogout && (
           <Button
