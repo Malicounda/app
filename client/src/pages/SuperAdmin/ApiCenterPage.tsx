@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   AlertTriangle,
+  BarChart3,
   CheckCircle2,
   Clock,
   Cpu,
@@ -31,6 +32,14 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -249,6 +258,7 @@ function methodColorClass(method: string): string {
 export default function ApiCenterPage() {
   const queryClient = useQueryClient();
   const [windowHours, setWindowHours] = useState<string>("24");
+  const [summaryModalOpen, setSummaryModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("overview");
   const [endpointSearch, setEndpointSearch] = useState<string>("");
   const [methodFilter, setMethodFilter] = useState<string>("ALL");
@@ -374,6 +384,17 @@ export default function ApiCenterPage() {
         </p>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setSummaryModalOpen(true)}
+            className="h-9 gap-1.5 text-xs sm:text-sm"
+            title="Voir les indicateurs clés de supervision API"
+          >
+            <BarChart3 className="h-4 w-4 text-teal-600" />
+            Synthèse API
+          </Button>
           <Select value={windowHours} onValueChange={setWindowHours}>
             <SelectTrigger className="w-[155px]">
               <SelectValue placeholder="Fenêtre" />
@@ -387,74 +408,6 @@ export default function ApiCenterPage() {
             </SelectContent>
           </Select>
         </div>
-      </div>
-
-      {/* Bandeau KPI principal */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card>
-          <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
-            <CardTitle className="text-sm font-medium">Disponibilité & Base</CardTitle>
-            {overview?.health.dbHealthy ? (
-              <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-            ) : (
-              <XCircle className="h-4 w-4 text-rose-500" />
-            )}
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {overviewQuery.isLoading
-                ? "..."
-                : overview?.health.dbHealthy
-                ? "Opérationnel"
-                : "Dégradé"}
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              DB: {overview?.health.dbLatencyMs ?? 0} ms • Uptime:{" "}
-              {overview ? formatUptime(overview.health.uptimeSeconds) : "-"}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
-            <CardTitle className="text-sm font-medium">Volume & Taux d'erreur</CardTitle>
-            <Activity className="h-4 w-4 text-sky-500" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{overview?.summary.totalRequests ?? 0}</div>
-            <p className="text-xs text-muted-foreground mt-1">
-              Erreurs: {overview?.summary.errorRatePercent ?? 0}% ({overview?.summary.error4xx ?? 0} 4xx /{" "}
-              {overview?.summary.error5xx ?? 0} 5xx)
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
-            <CardTitle className="text-sm font-medium">Latence (Moy / p95)</CardTitle>
-            <Clock className="h-4 w-4 text-amber-500" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{overview?.summary.avgDurationMs ?? 0} ms</div>
-            <p className="text-xs text-muted-foreground mt-1">
-              p50: {overview?.summary.p50DurationMs ?? 0} ms • p95: {overview?.summary.p95DurationMs ?? 0} ms
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
-            <CardTitle className="text-sm font-medium">Conflits 409 & Runtime</CardTitle>
-            <Cpu className="h-4 w-4 text-purple-500" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{overview?.summary.conflict409 ?? 0}</div>
-            <p className="text-xs text-muted-foreground mt-1">
-              {overview?.health.nodeVersion ?? "Node"} • Heap {overview?.health.memoryMb.heapUsed ?? 0} MB / RSS{" "}
-              {overview?.health.memoryMb.rss ?? 0} MB
-            </p>
-          </CardContent>
-        </Card>
       </div>
 
       {/* Onglets modulaires */}
@@ -1269,6 +1222,108 @@ export default function ApiCenterPage() {
           <DbSessionsHealthTab />
         </TabsContent>
       </Tabs>
+
+      {/* Modale Synthèse API (4 cartes KPI structurées sans débordement) */}
+      <Dialog open={summaryModalOpen} onOpenChange={setSummaryModalOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <BarChart3 className="h-4 w-4 text-teal-600" />
+              Synthèse de supervision API
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Indicateurs clés en temps réel sur la fenêtre sélectionnée ({windowHours} h).
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-1">
+            <Card className="shadow-none">
+              <CardHeader className="pb-1.5 pt-3.5 px-4 flex flex-row items-center justify-between space-y-0">
+                <CardTitle className="text-xs font-medium text-muted-foreground">
+                  Disponibilité &amp; Base
+                </CardTitle>
+                {overview?.health.dbHealthy ? (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
+                ) : (
+                  <XCircle className="h-4 w-4 text-rose-500 shrink-0" />
+                )}
+              </CardHeader>
+              <CardContent className="px-4 pb-3.5">
+                <div className="text-xl font-bold">
+                  {overviewQuery.isLoading
+                    ? "..."
+                    : overview?.health.dbHealthy
+                      ? "Opérationnel"
+                      : "Dégradé"}
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">
+                  DB : {overview?.health.dbLatencyMs ?? 0} ms - Uptime :{" "}
+                  {overview ? formatUptime(overview.health.uptimeSeconds) : "-"}
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card className="shadow-none">
+              <CardHeader className="pb-1.5 pt-3.5 px-4 flex flex-row items-center justify-between space-y-0">
+                <CardTitle className="text-xs font-medium text-muted-foreground">
+                  Volume &amp; Taux d&apos;erreur
+                </CardTitle>
+                <Activity className="h-4 w-4 text-sky-500 shrink-0" />
+              </CardHeader>
+              <CardContent className="px-4 pb-3.5">
+                <div className="text-xl font-bold tabular-nums">
+                  {overview?.summary.totalRequests ?? 0}
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Erreurs : {overview?.summary.errorRatePercent ?? 0}% ({overview?.summary.error4xx ?? 0} 4xx /{" "}
+                  {overview?.summary.error5xx ?? 0} 5xx)
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card className="shadow-none">
+              <CardHeader className="pb-1.5 pt-3.5 px-4 flex flex-row items-center justify-between space-y-0">
+                <CardTitle className="text-xs font-medium text-muted-foreground">
+                  Latence (Moy / p95)
+                </CardTitle>
+                <Clock className="h-4 w-4 text-amber-500 shrink-0" />
+              </CardHeader>
+              <CardContent className="px-4 pb-3.5">
+                <div className="text-xl font-bold tabular-nums">
+                  {overview?.summary.avgDurationMs ?? 0} ms
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">
+                  p50 : {overview?.summary.p50DurationMs ?? 0} ms - p95 : {overview?.summary.p95DurationMs ?? 0} ms
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card className="shadow-none">
+              <CardHeader className="pb-1.5 pt-3.5 px-4 flex flex-row items-center justify-between space-y-0">
+                <CardTitle className="text-xs font-medium text-muted-foreground">
+                  Conflits 409 &amp; Runtime
+                </CardTitle>
+                <Cpu className="h-4 w-4 text-purple-500 shrink-0" />
+              </CardHeader>
+              <CardContent className="px-4 pb-3.5">
+                <div className="text-xl font-bold tabular-nums">
+                  {overview?.summary.conflict409 ?? 0}
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">
+                  {overview?.health.nodeVersion ?? "Node"} - Heap {overview?.health.memoryMb.heapUsed ?? 0} MB / RSS{" "}
+                  {overview?.health.memoryMb.rss ?? 0} MB
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={() => setSummaryModalOpen(false)}>
+              Fermer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

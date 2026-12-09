@@ -20,6 +20,7 @@ import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import {
   AlertOctagon,
+  BarChart3,
   Battery,
   Bug,
   CheckCircle2,
@@ -161,6 +162,7 @@ export default function ApkDiagnosticsTab() {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
 
   const [inspectRow, setInspectRow] = useState<ApkCrashRow | null>(null);
+  const [summaryModalOpen, setSummaryModalOpen] = useState(false);
   const [nextStatus, setNextStatus] = useState<ApkCrashRow["status"]>("resolved");
   const [resolutionNote, setResolutionNote] = useState("");
 
@@ -306,83 +308,6 @@ export default function ApkDiagnosticsTab() {
 
   return (
     <div className="space-y-4 flex-1 flex flex-col min-h-0">
-      {/* 4 Cartes KPI Diagnostics APK */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 shrink-0">
-        <Card className="border shadow-sm">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-                Crashs non résolus
-              </p>
-              <p className={`text-2xl font-bold mt-1 ${(kpis?.unresolvedNew ?? 0) > 0 ? "text-red-600" : "text-slate-900"}`}>
-                {kpis?.unresolvedNew ?? 0}
-              </p>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {kpis?.fatalReports ?? 0} fatal(s) - {kpis?.last24h ?? 0} sur 24h
-              </p>
-            </div>
-            <div className="h-10 w-10 rounded-lg bg-red-50 text-red-600 flex items-center justify-center shrink-0">
-              <AlertOctagon className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border shadow-sm">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-                APK la plus touchée
-              </p>
-              <p className="text-lg font-bold text-slate-900 mt-1 truncate">
-                {topApp ? topApp.appName : "Aucun incident"}
-              </p>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {topApp ? `${topApp.occurrences} occurrence(s) - ${topApp.unresolved} ouvert(s)` : "100% stable"}
-              </p>
-            </div>
-            <div className="h-10 w-10 rounded-lg bg-orange-50 text-orange-600 flex items-center justify-center shrink-0">
-              <Bug className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border shadow-sm">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-                Téléphone le plus impacté
-              </p>
-              <p className="text-lg font-bold text-slate-900 mt-1 truncate" title={topDevice?.device || ""}>
-                {topDevice ? topDevice.device : "-"}
-              </p>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {topDevice ? `${topDevice.occurrences} occurrence(s) (${topDevice.osName || "-"})` : "Aucun modèle"}
-              </p>
-            </div>
-            <div className="h-10 w-10 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-              <Smartphone className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border shadow-sm">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-                Utilisateurs affectés
-              </p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">{kpis?.affectedUsers ?? 0}</p>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {kpis?.totalOccurrences ?? 0} occurrence(s) cumulées
-              </p>
-            </div>
-            <div className="h-10 w-10 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-              <Users className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
       {/* Tableau principal des crashs & diagnostics APK */}
       <Card className="border-0 shadow-lg flex flex-col flex-1 min-h-0">
         <CardHeader className="bg-slate-50/50 border-b border-slate-100 pb-4 flex flex-col gap-3 shrink-0">
@@ -398,6 +323,22 @@ export default function ApkDiagnosticsTab() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={() => setSummaryModalOpen(true)}
+                title="Voir la synthèse des crashs APK & appareils impactés"
+              >
+                <BarChart3 className="h-3.5 w-3.5 text-teal-600" />
+                Synthèse APK
+                {(kpis?.unresolvedNew ?? 0) > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[10px] font-bold">
+                    {kpis?.unresolvedNew}
+                  </span>
+                )}
+              </Button>
               <Select
                 value={timeframe}
                 onValueChange={(v) => {
@@ -958,6 +899,103 @@ export default function ApkDiagnosticsTab() {
               </DialogFooter>
             </>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale Synthèse APK (4 cartes KPI structurées sans débordement) */}
+      <Dialog open={summaryModalOpen} onOpenChange={setSummaryModalOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <BarChart3 className="h-4 w-4 text-teal-600" />
+              Synthèse Diagnostics &amp; Crashs APK
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Vue globale des incidents mobiles et web sur la période ({timeframe === "all" ? "Tout" : timeframe}).
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-1">
+            <Card className="border shadow-none">
+              <CardContent className="p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                    Crashs non résolus
+                  </p>
+                  <p className={`text-2xl font-bold mt-1 ${(kpis?.unresolvedNew ?? 0) > 0 ? "text-red-600" : "text-slate-900"}`}>
+                    {kpis?.unresolvedNew ?? 0}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {kpis?.fatalReports ?? 0} fatal(s) - {kpis?.last24h ?? 0} sur 24h
+                  </p>
+                </div>
+                <div className="h-10 w-10 rounded-lg bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+                  <AlertOctagon className="h-5 w-5" />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border shadow-none">
+              <CardContent className="p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                    APK la plus touchée
+                  </p>
+                  <p className="text-lg font-bold text-slate-900 mt-1 truncate">
+                    {topApp ? topApp.appName : "Aucun incident"}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {topApp ? `${topApp.occurrences} occurrence(s) - ${topApp.unresolved} ouvert(s)` : "100% stable"}
+                  </p>
+                </div>
+                <div className="h-10 w-10 rounded-lg bg-orange-50 text-orange-600 flex items-center justify-center shrink-0">
+                  <Bug className="h-5 w-5" />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border shadow-none">
+              <CardContent className="p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                    Téléphone le plus impacté
+                  </p>
+                  <p className="text-lg font-bold text-slate-900 mt-1 truncate" title={topDevice?.device || ""}>
+                    {topDevice ? topDevice.device : "-"}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {topDevice ? `${topDevice.occurrences} occurrence(s) (${topDevice.osName || "-"})` : "Aucun modèle"}
+                  </p>
+                </div>
+                <div className="h-10 w-10 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                  <Smartphone className="h-5 w-5" />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border shadow-none">
+              <CardContent className="p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                    Utilisateurs affectés
+                  </p>
+                  <p className="text-2xl font-bold text-slate-900 mt-1">{kpis?.affectedUsers ?? 0}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {kpis?.totalOccurrences ?? 0} occurrence(s) cumulées
+                  </p>
+                </div>
+                <div className="h-10 w-10 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                  <Users className="h-5 w-5" />
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={() => setSummaryModalOpen(false)}>
+              Fermer
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

@@ -22,6 +22,7 @@ import { fr } from "date-fns/locale";
 import {
   Activity,
   AlertTriangle,
+  BarChart3,
   CheckCircle2,
   Clock,
   Cpu,
@@ -166,6 +167,7 @@ export default function SecurityEventsJournal({
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [inspectEvent, setInspectEvent] = useState<SecurityEventRow | null>(null);
+  const [summaryModalOpen, setSummaryModalOpen] = useState(false);
   const [nextStatus, setNextStatus] = useState<SecurityEventRow["status"]>("resolved");
   const [resolutionNote, setResolutionNote] = useState("");
 
@@ -411,6 +413,22 @@ export default function SecurityEventsJournal({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={() => setSummaryModalOpen(true)}
+                title="Voir la synthèse des indicateurs sécurité & surcharge"
+              >
+                <BarChart3 className="h-3.5 w-3.5 text-teal-600" />
+                Synthèse SOC
+                {(kpis?.openHighCritical ?? 0) > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[10px] font-bold">
+                    {kpis?.openHighCritical}
+                  </span>
+                )}
+              </Button>
               <Select
                 value={timeframe}
                 onValueChange={(v) => {
@@ -444,79 +462,6 @@ export default function SecurityEventsJournal({
           </div>
         </CardContent>
       </Card>
-
-      {/* 4 Cartes KPI SOC */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-        <Card className="border shadow-sm">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-                Alertes critiques ouvertes
-              </p>
-              <p className={`text-2xl font-bold mt-1 ${(kpis?.openHighCritical ?? 0) > 0 ? "text-red-600" : "text-slate-900"}`}>
-                {kpis?.openHighCritical ?? 0}
-              </p>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {kpis?.totalOccurrences ?? 0} occurrence(s) sur la période
-              </p>
-            </div>
-            <div className="h-10 w-10 rounded-lg bg-red-50 text-red-600 flex items-center justify-center shrink-0">
-              <ShieldAlert className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border shadow-sm">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-                Intrusions &amp; Force brute
-              </p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">{kpis?.securityThreats ?? 0}</p>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {kpis?.wafIntrusions ?? 0} WAF - {kpis?.bruteForceAlerts ?? 0} brute-force
-              </p>
-            </div>
-            <div className="h-10 w-10 rounded-lg bg-orange-50 text-orange-600 flex items-center justify-center shrink-0">
-              <Flame className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border shadow-sm">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-                Surcharges &amp; Erreurs 5xx
-              </p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">{kpis?.overloadAndErrors ?? 0}</p>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {vitals?.errors5xxLastMinute ?? 0} erreur(s) 5xx / min
-              </p>
-            </div>
-            <div className="h-10 w-10 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
-              <AlertTriangle className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border shadow-sm">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-                IPs suspectes détectées
-              </p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">{kpis?.suspectIps ?? 0}</p>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {vitals?.authFailuresLast5Min ?? 0} échec(s) auth (5 min)
-              </p>
-            </div>
-            <div className="h-10 w-10 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-              <Globe className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
-      </div>
 
       {/* Top IPs suspectes (cliquables pour filtrer) */}
       {(overview?.topOffendingIps?.length ?? 0) > 0 && (
@@ -1048,6 +993,99 @@ export default function SecurityEventsJournal({
               </DialogFooter>
             </>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale Synthèse SOC (4 cartes KPI structurées sans débordement) */}
+      <Dialog open={summaryModalOpen} onOpenChange={setSummaryModalOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <BarChart3 className="h-4 w-4 text-teal-600" />
+              Synthèse Sécurité, Surcharge &amp; Système
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Indicateurs consolidés sur la période sélectionnée ({timeframe === "all" ? "Tout" : timeframe}).
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-1">
+            <Card className="border shadow-none">
+              <CardContent className="p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                    Alertes critiques ouvertes
+                  </p>
+                  <p className={`text-2xl font-bold mt-1 ${(kpis?.openHighCritical ?? 0) > 0 ? "text-red-600" : "text-slate-900"}`}>
+                    {kpis?.openHighCritical ?? 0}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {kpis?.totalOccurrences ?? 0} occurrence(s) sur la période
+                  </p>
+                </div>
+                <div className="h-10 w-10 rounded-lg bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+                  <ShieldAlert className="h-5 w-5" />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border shadow-none">
+              <CardContent className="p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                    Intrusions &amp; Force brute
+                  </p>
+                  <p className="text-2xl font-bold text-slate-900 mt-1">{kpis?.securityThreats ?? 0}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {kpis?.wafIntrusions ?? 0} WAF - {kpis?.bruteForceAlerts ?? 0} brute-force
+                  </p>
+                </div>
+                <div className="h-10 w-10 rounded-lg bg-orange-50 text-orange-600 flex items-center justify-center shrink-0">
+                  <Flame className="h-5 w-5" />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border shadow-none">
+              <CardContent className="p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                    Surcharges &amp; Erreurs 5xx
+                  </p>
+                  <p className="text-2xl font-bold text-slate-900 mt-1">{kpis?.overloadAndErrors ?? 0}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {vitals?.errors5xxLastMinute ?? 0} erreur(s) 5xx / min
+                  </p>
+                </div>
+                <div className="h-10 w-10 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border shadow-none">
+              <CardContent className="p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                    IPs suspectes détectées
+                  </p>
+                  <p className="text-2xl font-bold text-slate-900 mt-1">{kpis?.suspectIps ?? 0}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {vitals?.authFailuresLast5Min ?? 0} échec(s) auth (5 min)
+                  </p>
+                </div>
+                <div className="h-10 w-10 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                  <Globe className="h-5 w-5" />
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={() => setSummaryModalOpen(false)}>
+              Fermer
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

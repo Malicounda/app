@@ -102,6 +102,7 @@ function getRoleProfile(r: RoleMetier): RoleProfileType {
 export default function RolesMetierPage() {
   const qc = useQueryClient();
   const { toast } = useToast();
+  const [summaryModalOpen, setSummaryModalOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState<"roles" | "grades">("roles");
 
@@ -464,105 +465,56 @@ export default function RolesMetierPage() {
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1 rounded-xl bg-muted/70 p-1 self-start border">
-          <button
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          <Button
             type="button"
-            onClick={() => setActiveTab("roles")}
-            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all ${
-              activeTab === "roles"
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
+            variant="outline"
+            size="sm"
+            onClick={() => setSummaryModalOpen(true)}
+            className="h-10 gap-1.5 text-xs sm:text-sm"
+            title="Voir la synthèse des rôles métier et grades"
           >
-            <Briefcase className="h-4 w-4" />
-            <span>Rôles métier</span>
-            <Badge variant="secondary" className="text-xs px-1.5 py-0">
-              {stats.total}
-            </Badge>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("grades")}
-            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all ${
-              activeTab === "grades"
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Award className="h-4 w-4" />
-            <span>Grades</span>
-            <Badge variant="secondary" className="text-xs px-1.5 py-0">
-              {grades.length}
-            </Badge>
-          </button>
+            <BarChart3 className="h-4 w-4 text-teal-600" />
+            Synthèse
+          </Button>
+          <div className="inline-flex items-center gap-1 rounded-xl bg-muted/70 p-1 border">
+            <button
+              type="button"
+              onClick={() => setActiveTab("roles")}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all ${
+                activeTab === "roles"
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Briefcase className="h-4 w-4" />
+              <span>Rôles métier</span>
+              <Badge variant="secondary" className="text-xs px-1.5 py-0">
+                {stats.total}
+              </Badge>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("grades")}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all ${
+                activeTab === "grades"
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Award className="h-4 w-4" />
+              <span>Grades</span>
+              <Badge variant="secondary" className="text-xs px-1.5 py-0">
+                {grades.length}
+              </Badge>
+            </button>
+          </div>
         </div>
       </div>
 
       {/* ══════════════════ ONGLET 1 : RÔLES MÉTIER ══════════════════ */}
       {activeTab === "roles" && (
         <div className="space-y-4">
-          {/* 4 mini-indicateurs synthétiques */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <Card className="border-slate-200/80">
-              <CardContent className="p-3.5 flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
-                  <Users className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs text-muted-foreground">Total rôles</div>
-                  <div className="text-lg font-bold leading-tight">
-                    {stats.total}{" "}
-                    <span className="text-[11px] font-normal text-muted-foreground">({stats.active} actifs)</span>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="border-teal-200/80 bg-teal-50/30">
-              <CardContent className="p-3.5 flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-teal-100 text-teal-700 flex items-center justify-center shrink-0">
-                  <BarChart3 className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs text-teal-800/80">Pilotage KPI</div>
-                  <div className="text-lg font-bold text-teal-900 leading-tight">
-                    {stats.pilotage}{" "}
-                    <span className="text-[11px] font-normal text-teal-800/75">cadres</span>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="border-emerald-200/80 bg-emerald-50/30">
-              <CardContent className="p-3.5 flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                  <UserCheck className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs text-emerald-800/80">Terrain Alerte</div>
-                  <div className="text-lg font-bold text-emerald-900 leading-tight">
-                    {stats.defaults}{" "}
-                    <span className="text-[11px] font-normal text-emerald-800/75">matricule seul</span>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="border-blue-200/80 bg-blue-50/30">
-              <CardContent className="p-3.5 flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
-                  <Shield className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs text-blue-800/80">Superviseurs Alerte</div>
-                  <div className="text-lg font-bold text-blue-900 leading-tight">
-                    {stats.supervisors}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
           {/* Barre de création rapide en 1 champ naturel */}
           <Card>
             <CardContent className="p-4">
@@ -1217,6 +1169,88 @@ export default function RolesMetierPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Modale Synthèse Rôles métier & Grades (4 cartes KPI structurées sans débordement) */}
+      <Dialog open={summaryModalOpen} onOpenChange={setSummaryModalOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <BarChart3 className="h-4 w-4 text-teal-600" />
+              Synthèse Rôles métier &amp; Grades
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Répartition globale des rôles métier, portées KPI, accès Alerte et grades configurés ({grades.length} grade(s)).
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-1">
+            <Card className="border-slate-200/80 shadow-none">
+              <CardContent className="p-4 flex items-center gap-3">
+                <div className="h-10 w-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                  <Users className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs text-muted-foreground">Total rôles</div>
+                  <div className="text-xl font-bold leading-tight mt-0.5">
+                    {stats.total}{" "}
+                    <span className="text-xs font-normal text-muted-foreground">({stats.active} actifs)</span>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border-teal-200/80 bg-teal-50/30 shadow-none">
+              <CardContent className="p-4 flex items-center gap-3">
+                <div className="h-10 w-10 rounded-xl bg-teal-100 text-teal-700 flex items-center justify-center shrink-0">
+                  <BarChart3 className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs text-teal-800/80">Pilotage KPI</div>
+                  <div className="text-xl font-bold text-teal-900 leading-tight mt-0.5">
+                    {stats.pilotage}{" "}
+                    <span className="text-xs font-normal text-teal-800/75">cadres</span>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border-emerald-200/80 bg-emerald-50/30 shadow-none">
+              <CardContent className="p-4 flex items-center gap-3">
+                <div className="h-10 w-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                  <UserCheck className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs text-emerald-800/80">Terrain Alerte</div>
+                  <div className="text-xl font-bold text-emerald-900 leading-tight mt-0.5">
+                    {stats.defaults}{" "}
+                    <span className="text-xs font-normal text-emerald-800/75">matricule seul</span>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border-blue-200/80 bg-blue-50/30 shadow-none">
+              <CardContent className="p-4 flex items-center gap-3">
+                <div className="h-10 w-10 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+                  <Shield className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs text-blue-800/80">Superviseurs Alerte</div>
+                  <div className="text-xl font-bold text-blue-900 leading-tight mt-0.5">
+                    {stats.supervisors}
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={() => setSummaryModalOpen(false)}>
+              Fermer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
