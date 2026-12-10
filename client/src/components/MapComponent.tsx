@@ -676,9 +676,8 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         }
       }
 
-      // En ligne : Satellite jusqu'à 10m (zoom 21, maxNativeZoom 18), OSM jusqu'à 5m (zoom 22, maxNativeZoom 19).
-      // Hors ligne : limité aux paliers de sécurité sur tuiles locales (17 / 18).
-      const targetMaxZoom = isOnlineMap ? (useSatellite ? 21 : 22) : (useSatellite ? 17 : 18);
+      // Satellite toujours limité à 100m (zoom 17) ; OSM jusqu'à 5m (zoom 22) en ligne, 50m (zoom 18) hors ligne.
+      const targetMaxZoom = useSatellite ? 17 : (isOnlineMap ? 22 : 18);
       map.setMaxZoom(targetMaxZoom);
       if (map.getZoom() > targetMaxZoom) {
         map.setZoom(targetMaxZoom);
@@ -798,13 +797,12 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         }
       );
 
-      // Couche en ligne Satellite (jusqu'à échelle 10m = zoom 21, tuiles natives Esri jusqu'à 18)
+      // Couche en ligne Satellite (limitée à 100m = zoom 17)
       const satelliteLayer = L.tileLayer(
         'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
         {
           minZoom: 5,
-          maxNativeZoom: 18,
-          maxZoom: 21,
+          maxZoom: 17, // Limité à 100m
           attribution: '© Esri',
           zIndex: 2,
           crossOrigin: true
@@ -828,7 +826,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       const offlineSatelliteLayer = L.tileLayer('/tiles/satellite/{z}/{x}/{y}.png', {
         minZoom: 5,
         maxNativeZoom: 9,
-        maxZoom: 17,
+        maxZoom: 17, // Limité à 100m
         zIndex: 1
       });
       layersRef.current.baseOfflineSatellite = offlineSatelliteLayer;
@@ -847,7 +845,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           osmLayer.addTo(map);
         }
       }
-      map.setMaxZoom(navigator.onLine ? (useSatellite ? 21 : 22) : (useSatellite ? 17 : 18));
+      map.setMaxZoom(useSatellite ? 17 : (navigator.onLine ? 22 : 18));
 
       // Pane pour les zones protégées
       map.createPane('protectedZonesPane');
@@ -1783,6 +1781,8 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         }
       };
 
+      const alertCoordSlots = new Map<string, number>();
+
       data.forEach(a => {
         if (a.lat === null || a.lat === undefined || a.lon === null || a.lon === undefined) {
           return;
@@ -1792,26 +1792,26 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         if (isNaN(lat) || isNaN(lon) || !isFinite(lat) || !isFinite(lon) || (lat === 0 && lon === 0)) {
           return;
         }
+        // Micro-décalage propre si plusieurs alertes partagent exactement la même coordonnée GPS (évite l'effet de grappe spiderfy)
+        const coordKey = `${lat.toFixed(4)},${lon.toFixed(4)}`;
+        const slot = alertCoordSlots.get(coordKey) ?? 0;
+        alertCoordSlots.set(coordKey, slot + 1);
+        let plotLat = lat;
+        let plotLon = lon;
+        if (slot > 0) {
+          const angle = ((slot - 1) * 60) * (Math.PI / 180);
+          const ring = Math.floor((slot - 1) / 6) + 1;
+          const radius = 0.00009 * ring;
+          plotLat = lat + Math.sin(angle) * radius;
+          plotLon = lon + Math.cos(angle) * radius;
+        }
         const isOld = (now - new Date(a.created_at).getTime()) >= twentyFourH;
         // Place alert markers into the dedicated alerts pane (z-index élevé, prioritaire au-dessus des régions)
-        const m = L.marker([lat, lon], {
+        const m = L.marker([plotLat, plotLon], {
           icon: getAlertIcon(a.nature, isOld, a.title),
           pane: 'alertsPane',
           zIndexOffset: 2000,
         } as any);
-
-        // Empêcher TOUS les événements de se propager vers la carte
-        m.on('click mousedown mouseup', (e: any) => {
-          console.log('[Marker] Individual marker click intercepted');
-          try {
-            if (e?.originalEvent) {
-              L.DomEvent.preventDefault(e.originalEvent);
-              L.DomEvent.stopPropagation(e.originalEvent);
-            }
-            L.DomEvent.stop(e);
-          } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-          return false;
-        });
 
         let title = a.title || 'Alerte';
         if (title === 'ALERTE FEUX_DE_BROUSSE') title = 'Alerte Feux de Brousse';
@@ -1962,10 +1962,10 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           chunkDelay: 25,
           maxClusterRadius: 44,
           disableClusteringAtZoom: 14,
-          spiderfyOnMaxZoom: true,
+          zoomToBoundsOnClick: true,
+          spiderfyOnMaxZoom: false,
           showCoverageOnHover: false,
           clusterPane: 'alertsPane',
-          spiderLegPolylineOptions: { weight: 2, color: cfg.color, opacity: 0.75 },
           iconCreateFunction: (cluster: any) => {
             const count = cluster.getChildCount();
             const label = count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
@@ -2431,10 +2431,10 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         chunkDelay: 25,
         maxClusterRadius: 44,
         disableClusteringAtZoom: 14,
+        zoomToBoundsOnClick: true,
         showCoverageOnHover: false,
-        spiderfyOnMaxZoom: true,
+        spiderfyOnMaxZoom: false,
         clusterPane: 'huntingReportsPane',
-        spiderLegPolylineOptions: { weight: 2, color: '#be123c', opacity: 0.75 },
         iconCreateFunction: (cluster: any) => {
           const count = cluster.getChildCount();
           const size = count >= 1000 ? 38 : count >= 100 ? 34 : 28;
@@ -2448,14 +2448,27 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       });
 
       const markers: L.Marker[] = [];
+      const reportCoordSlots = new Map<string, number>();
       const now = Date.now();
       for (const r of data) {
         const lat = Number(r.lat);
         const lon = Number(r.lon);
         if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        const coordKey = `${lat.toFixed(4)},${lon.toFixed(4)}`;
+        const slot = reportCoordSlots.get(coordKey) ?? 0;
+        reportCoordSlots.set(coordKey, slot + 1);
+        let plotLat = lat;
+        let plotLon = lon;
+        if (slot > 0) {
+          const angle = ((slot - 1) * 60) * (Math.PI / 180);
+          const ring = Math.floor((slot - 1) / 6) + 1;
+          const radius = 0.00009 * ring;
+          plotLat = lat + Math.sin(angle) * radius;
+          plotLon = lon + Math.cos(angle) * radius;
+        }
         const t = r.date ? new Date(String(r.date)).getTime() : 0;
         const recent = !!t && (now - t) <= 2 * 60 * 60 * 1000;
-        const marker = L.marker([lat, lon], {
+        const marker = L.marker([plotLat, plotLon], {
           icon: recent ? abattageRecentDotIcon : abattageDotIcon,
           pane: 'huntingReportsPane' as any,
         });
@@ -3053,8 +3066,9 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         removeOutsideVisibleBounds: true,
         maxClusterRadius: 44,
         disableClusteringAtZoom: 13,
+        zoomToBoundsOnClick: true,
         showCoverageOnHover: false,
-        spiderfyOnMaxZoom: true,
+        spiderfyOnMaxZoom: false,
         iconCreateFunction: (cluster: any) => {
           const count = cluster.getChildCount();
           const size = count >= 1000 ? 38 : count >= 100 ? 34 : 28;
