@@ -267,11 +267,39 @@ async function authenticatePartnerKey(
     return null;
   }
 
+  let pendingPaymentSummary: Record<string, any> | null = null;
+  if (String(row.billing_mode || 'exempt') === 'paid') {
+    const pendingRows = extractRows(await db.execute(sql`
+      SELECT id, plan_code, plan_name, duration_months, provider, expected_amount_xof, currency, transaction_ref, sender_account, status, created_at
+      FROM api_partner_payments
+      WHERE key_id = ${keyId} AND status = 'pending_review'
+      ORDER BY created_at DESC, id DESC
+      LIMIT 1
+    `));
+    if (pendingRows.length > 0) {
+      const pr = pendingRows[0];
+      pendingPaymentSummary = {
+        id: Number(pr.id),
+        planCode: String(pr.plan_code),
+        planName: String(pr.plan_name),
+        durationMonths: Number(pr.duration_months),
+        provider: String(pr.provider),
+        expectedAmountXof: Number(pr.expected_amount_xof),
+        currency: String(pr.currency || 'XOF'),
+        transactionRef: pr.transaction_ref ? String(pr.transaction_ref) : null,
+        senderAccount: pr.sender_account ? String(pr.sender_account) : null,
+        status: String(pr.status),
+        createdAt: pr.created_at,
+      };
+    }
+  }
+
   const billingAccess = evaluateKeyBillingAccess({
     status: row.key_status,
     billingMode: row.billing_mode,
     subscriptionStatus: row.subscription_status,
     expiresAt: row.expires_at,
+    hasPendingPayment: Boolean(pendingPaymentSummary),
   });
 
   if (!options?.allowExpiredForBilling && !billingAccess.allowed) {
@@ -295,6 +323,9 @@ async function authenticatePartnerKey(
       billingMode: String(row.billing_mode || 'exempt'),
       subscriptionStatus: String(row.subscription_status || 'active'),
       expiresAt: row.expires_at,
+      hasPendingPayment: Boolean(pendingPaymentSummary),
+      canSubmitPayment: !pendingPaymentSummary,
+      pendingPayment: pendingPaymentSummary,
       billingStatusEndpoint: '/api/partner/v1/billing/status',
     });
     return null;
@@ -1074,6 +1105,15 @@ router.get('/media/:moduleKey/:recordRef', async (req: Request, res: Response) =
         buffer = await resolveStoredBinary(rows[0].photo_data);
         mime = rows[0].photo_mime || null;
         if (rows[0].photo_name) fileName = String(rows[0].photo_name);
+      } else if (rows[0]?.photo_url) {
+        const rawUrl = String(rows[0].photo_url).trim();
+        buffer = await resolveStoredBinary(rawUrl);
+        if (!buffer && rawUrl && !/^https?:\/\//i.test(rawUrl)) {
+          const stored = await readMessageAttachment(rawUrl).catch(() => null);
+          if (stored?.buffer && stored.buffer.length > 0) buffer = stored.buffer;
+        }
+        mime = rows[0].photo_mime || null;
+        if (rows[0].photo_name) fileName = String(rows[0].photo_name);
       }
     } else if (mod.key === 'alerts' && refPrefix === 'al') {
       const rows = extractRows(await db.execute(sql`
@@ -1084,9 +1124,13 @@ router.get('/media/:moduleKey/:recordRef', async (req: Request, res: Response) =
       `));
       const imagePath = rows[0]?.image_path ? String(rows[0].image_path).trim() : '';
       if (imagePath) {
-        const stored = await readMessageAttachment(imagePath);
+        const stored = await readMessageAttachment(imagePath).catch(() => null);
         if (stored?.buffer && stored.buffer.length > 0) {
           buffer = stored.buffer;
+        } else {
+          buffer = await resolveStoredBinary(imagePath);
+        }
+        if (buffer && buffer.length > 0) {
           mime = rows[0].image_mime || null;
           if (rows[0].image_name) fileName = String(rows[0].image_name);
         }
@@ -1207,8 +1251,56 @@ router.get('/billing/status', async (req: Request, res: Response) => {
     );
 
     const isExpired = Boolean(ctx.expiresAt && new Date(ctx.expiresAt).getTime() <= Date.now());
+    const recentPayments = extractRows(recentRows).map((r) => ({
+      id: Number(r.id),
+      planCode: String(r.plan_code),
+      planName: String(r.plan_name),
+      durationMonths: Number(r.duration_months),
+      provider: String(r.provider),
+      verificationMode: String(r.verification_mode),
+      expectedAmountXof: Number(r.expected_amount_xof),
+      paidAmountXof: r.paid_amount_xof != null ? Number(r.paid_amount_xof) : null,
+      currency: String(r.currency || 'XOF'),
+      transactionRef: r.transaction_ref ? String(r.transaction_ref) : null,
+      senderAccount: r.sender_account ? String(r.sender_account) : null,
+      status: String(r.status),
+      rejectionReason: r.rejection_reason ? String(r.rejection_reason) : null,
+      appliedExpiresFrom: r.applied_expires_from,
+      appliedExpiresTo: r.applied_expires_to,
+      createdAt: r.created_at,
+      reviewedAt: r.reviewed_at,
+    }));
+
+    const pendingPayment = recentPayments.find((p) => p.status === 'pending_review') || null;
+    const lastRejectedPayment = !pendingPayment
+      ? (recentPayments.find((p) => p.status === 'rejected') || null)
+      : null;
+    const hasPendingPayment = Boolean(pendingPayment);
+    const canSubmitPayment = !hasPendingPayment && ctx.subscriptionStatus !== 'suspended';
+
+    let uiStatus: 'active' | 'pending_validation' | 'payment_required' | 'expired' | 'suspended' = 'active';
+    let statusMessage = 'Votre clé API est active.';
+    if (ctx.subscriptionStatus === 'suspended') {
+      uiStatus = 'suspended';
+      statusMessage = "L'abonnement lié à cette clé API est suspendu. Veuillez contacter l'administration.";
+    } else if (hasPendingPayment) {
+      uiStatus = 'pending_validation';
+      statusMessage = "Votre paiement est déjà enregistré et en attente de validation par l'administration. Merci de ne pas repayer.";
+    } else if (ctx.billingMode === 'paid' && !ctx.canAccessData) {
+      uiStatus = isExpired || ctx.subscriptionStatus === 'expired' ? 'expired' : 'payment_required';
+      statusMessage =
+        uiStatus === 'expired'
+          ? 'Votre abonnement API a expiré. Choisissez une formule pour renouveler cette même clé.'
+          : 'Abonnement en attente de règlement. Effectuez le paiement puis soumettez la preuve.';
+    }
 
     res.json({
+      hasPendingPayment,
+      canSubmitPayment,
+      uiStatus,
+      statusMessage,
+      pendingPayment,
+      lastRejectedPayment,
       key: {
         id: ctx.keyId,
         appId: ctx.appId,
@@ -1222,28 +1314,14 @@ router.get('/billing/status', async (req: Request, res: Response) => {
         isExpired,
         lastPaidAt: ctx.lastPaidAt,
         canAccessData: ctx.canAccessData,
+        hasPendingPayment,
+        canSubmitPayment,
+        uiStatus,
+        statusMessage,
       },
       plans: plansWithCheckout,
       paymentMethods: paymentMethodsSummary,
-      recentPayments: extractRows(recentRows).map((r) => ({
-        id: Number(r.id),
-        planCode: String(r.plan_code),
-        planName: String(r.plan_name),
-        durationMonths: Number(r.duration_months),
-        provider: String(r.provider),
-        verificationMode: String(r.verification_mode),
-        expectedAmountXof: Number(r.expected_amount_xof),
-        paidAmountXof: r.paid_amount_xof != null ? Number(r.paid_amount_xof) : null,
-        currency: String(r.currency || 'XOF'),
-        transactionRef: r.transaction_ref ? String(r.transaction_ref) : null,
-        senderAccount: r.sender_account ? String(r.sender_account) : null,
-        status: String(r.status),
-        rejectionReason: r.rejection_reason ? String(r.rejection_reason) : null,
-        appliedExpiresFrom: r.applied_expires_from,
-        appliedExpiresTo: r.applied_expires_to,
-        createdAt: r.created_at,
-        reviewedAt: r.reviewed_at,
-      })),
+      recentPayments,
     });
   } catch (error) {
     console.error('[Partner Billing] status error:', error);
@@ -1284,10 +1362,10 @@ router.post('/billing/proofs', async (req: Request, res: Response) => {
       }
     }
 
-    if (!transactionRef && !proofImageData) {
+    if (!transactionRef && !proofImageData && !senderAccount) {
       return res.status(400).json({
         code: 'PROOF_REQUIRED',
-        message: 'Veuillez renseigner la référence de transaction (ID) et/ou joindre une capture du reçu.',
+        message: 'Veuillez renseigner la référence de transaction (ID), le numéro/compte émetteur ou joindre une capture du reçu.',
       });
     }
 
@@ -1308,14 +1386,32 @@ router.post('/billing/proofs', async (req: Request, res: Response) => {
 
     // Empêcher l'envoi d'une deuxième demande tant qu'une preuve est déjà en attente de validation sur cette clé
     const existingPendingRows = extractRows(await db.execute(sql`
-      SELECT id FROM api_partner_payments
+      SELECT id, plan_code, plan_name, duration_months, provider, expected_amount_xof, currency, transaction_ref, sender_account, status, created_at
+      FROM api_partner_payments
       WHERE key_id = ${ctx.keyId} AND status = 'pending_review'
+      ORDER BY created_at DESC, id DESC
       LIMIT 1
     `));
     if (existingPendingRows.length > 0) {
+      const ep = existingPendingRows[0];
       return res.status(409).json({
         code: 'PENDING_PAYMENT_EXISTS',
-        message: 'Une preuve de paiement est déjà en attente de validation pour cette clé.',
+        hasPendingPayment: true,
+        canSubmitPayment: false,
+        message: "Un paiement est déjà en attente de validation pour cette clé. Merci de ne pas repayer.",
+        pendingPayment: {
+          id: Number(ep.id),
+          planCode: String(ep.plan_code),
+          planName: String(ep.plan_name),
+          durationMonths: Number(ep.duration_months),
+          provider: String(ep.provider),
+          expectedAmountXof: Number(ep.expected_amount_xof),
+          currency: String(ep.currency || 'XOF'),
+          transactionRef: ep.transaction_ref ? String(ep.transaction_ref) : null,
+          senderAccount: ep.sender_account ? String(ep.sender_account) : null,
+          status: String(ep.status),
+          createdAt: ep.created_at,
+        },
       });
     }
 
@@ -1367,7 +1463,10 @@ router.post('/billing/proofs', async (req: Request, res: Response) => {
     const created = inserted[0];
     res.status(201).json({
       ok: true,
-      message: 'Preuve de paiement enregistrée. Votre même clé API sera prolongée dès validation par l’administration.',
+      hasPendingPayment: true,
+      canSubmitPayment: false,
+      uiStatus: 'pending_validation',
+      message: "Paiement enregistré et placé en attente de validation par l'administration. Merci de ne pas repayer : votre même clé API sera prolongée dès validation.",
       payment: {
         id: Number(created.id),
         planCode: String(created.plan_code),

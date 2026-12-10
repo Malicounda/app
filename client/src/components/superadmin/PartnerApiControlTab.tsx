@@ -111,6 +111,8 @@ interface PartnerKeyItem {
   subscriptionStatus?: "active" | "pending_payment" | "expired" | "suspended";
   currentPlanCode?: string | null;
   lastPaidAt?: string | null;
+  pendingPaymentsCount?: number;
+  hasPendingPayment?: boolean;
   isExpired: boolean;
   expiresAt: string | null;
   lastUsedAt: string | null;
@@ -1647,6 +1649,16 @@ export default function PartnerApiControlTab() {
                     <TableCell>
                       {k.status === "revoked" ? (
                         <Badge variant="destructive">Révoquée</Badge>
+                      ) : k.hasPendingPayment ? (
+                        <button
+                          type="button"
+                          onClick={() => setSection("billing")}
+                          className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-950 border border-amber-300 px-2.5 py-0.5 text-[11px] font-semibold hover:bg-amber-200 transition-colors"
+                          title="Voir la preuve en attente de validation"
+                        >
+                          <Clock className="h-3 w-3" />
+                          En attente de validation
+                        </button>
                       ) : k.isExpired ? (
                         <Badge variant="secondary">Expirée</Badge>
                       ) : k.billingMode === "paid" && k.subscriptionStatus !== "active" ? (
@@ -1872,18 +1884,21 @@ export default function PartnerApiControlTab() {
               <div className="font-semibold text-emerald-900">4. Abonnement & renouvellement (Wave / PI-SPI) sur la même clé</div>
               <p className="text-muted-foreground text-xs">
                 Si une clé payante est expirée ou en attente de règlement, les appels <code className="bg-muted px-1 rounded">/data/*</code> retournent{" "}
-                <code className="bg-muted px-1 rounded">HTTP 402</code> (<code className="bg-muted px-1 rounded">SUBSCRIPTION_EXPIRED</code> /{" "}
-                <code className="bg-muted px-1 rounded">SUBSCRIPTION_PAYMENT_REQUIRED</code>). Les endpoints de facturation restent accessibles avec la même clé :
+                <code className="bg-muted px-1 rounded">HTTP 402</code> (<code className="bg-muted px-1 rounded">SUBSCRIPTION_EXPIRED</code>,{" "}
+                <code className="bg-muted px-1 rounded">SUBSCRIPTION_PAYMENT_REQUIRED</code> ou{" "}
+                <code className="bg-muted px-1 rounded">PAYMENT_PENDING_VALIDATION</code> si une preuve est déjà en attente). Dès qu'un paiement est soumis,{" "}
+                <code className="bg-muted px-1 rounded">hasPendingPayment: true</code> et <code className="bg-muted px-1 rounded">canSubmitPayment: false</code>{" "}
+                verrouillent le repaiement jusqu'à validation ou rejet SuperAdmin :
               </p>
               <pre className="p-3 rounded-lg bg-slate-900 text-slate-100 overflow-x-auto text-xs">
-{`# 1) Lire le statut d'abonnement, les tarifs (3 mois / Annuel), liens Wave, Alias PI-SPI et URL des cartes QR :
+{`# 1) Lire le statut (vérifier hasPendingPayment / canSubmitPayment / uiStatus avant d'afficher le bouton Payer) :
 curl -s -H "X-API-Key: scodi_live_VOTRE_CLE" \\
   https://syscodi.org/api/partner/v1/billing/status
 
-# 2) Soumettre une preuve de paiement (ID transaction et/ou capture base64) :
+# 2) Dès que l'utilisateur paye, soumettre la preuve (réf., compte émetteur et/ou capture) -> passe en "En attente de validation" :
 curl -s -X POST -H "X-API-Key: scodi_live_VOTRE_CLE" \\
   -H "Content-Type: application/json" \\
-  -d '{"planCode":"quarterly_3m","provider":"wave","transactionRef":"TXN-123456"}' \\
+  -d '{"planCode":"quarterly_3m","provider":"wave","transactionRef":"TXN-123456","senderAccount":"771234567"}' \\
   https://syscodi.org/api/partner/v1/billing/proofs`}
               </pre>
             </div>

@@ -99,6 +99,8 @@ interface KeySummary {
   status: "active" | "revoked";
   billingMode?: "exempt" | "paid";
   subscriptionStatus?: string;
+  hasPendingPayment?: boolean;
+  pendingPaymentsCount?: number;
   expiresAt: string | null;
 }
 
@@ -180,6 +182,7 @@ export default function PartnerApiBillingSection(props: {
   const [manualKeyId, setManualKeyId] = useState("");
   const [manualPlanCode, setManualPlanCode] = useState("quarterly_3m");
   const [manualProvider, setManualProvider] = useState<"wave" | "pispi">("wave");
+  const [manualMode, setManualMode] = useState<"pending_review" | "approve_now">("pending_review");
   const [manualTxRef, setManualTxRef] = useState("");
   const [manualSender, setManualSender] = useState("");
   const [manualAmount, setManualAmount] = useState("");
@@ -219,6 +222,7 @@ export default function PartnerApiBillingSection(props: {
         url: `/api/superadmin/api-center/partners/billing/payments?status=${encodeURIComponent(paymentStatusFilter)}`,
         method: "GET",
       }),
+    refetchInterval: 15_000,
   });
 
   const plans = plansQuery.data?.plans ?? [];
@@ -396,13 +400,14 @@ export default function PartnerApiBillingSection(props: {
 
   const manualPaymentMutation = useMutation({
     mutationFn: () =>
-      apiRequest<{ ok: boolean; appliedExpiresTo: string }>({
+      apiRequest<{ ok: boolean; status?: string; appliedExpiresTo?: string; message?: string }>({
         url: "/api/superadmin/api-center/partners/billing/payments/manual",
         method: "POST",
         data: {
           keyId: Number(manualKeyId),
           planCode: manualPlanCode,
           provider: manualProvider,
+          mode: manualMode,
           transactionRef: manualTxRef.trim() || undefined,
           senderAccount: manualSender.trim() || undefined,
           paidAmountXof: manualAmount.trim() ? Number(manualAmount) : undefined,
@@ -410,10 +415,18 @@ export default function PartnerApiBillingSection(props: {
         },
       }),
     onSuccess: async (res) => {
-      toast({
-        title: "Paiement enregistré & clé prolongée",
-        description: `Même clé API conservée - valide jusqu'au ${formatDateTime(res.appliedExpiresTo)}`,
-      });
+      if (res.status === "pending_review") {
+        toast({
+          title: "Paiement placé en attente de validation",
+          description: "Visible dans l'onglet En attente. Le repaiement est bloqué côté partenaire jusqu'à votre décision.",
+        });
+        setPaymentStatusFilter("pending_review");
+      } else {
+        toast({
+          title: "Paiement enregistré & clé prolongée",
+          description: `Même clé API conservée - valide jusqu'au ${formatDateTime(res.appliedExpiresTo)}`,
+        });
+      }
       setManualPayOpen(false);
       setManualTxRef("");
       setManualSender("");
@@ -563,6 +576,24 @@ export default function PartnerApiBillingSection(props: {
               );
             })}
           </div>
+          {paymentCounts.pending_review > 0 && (
+            <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <strong>{paymentCounts.pending_review} paiement(s) en attente de validation</strong> - dès qu'un partenaire soumet son règlement, tout second paiement est automatiquement bloqué jusqu'à validation ou rejet.
+              </span>
+              {paymentStatusFilter !== "pending_review" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs border-amber-400 bg-white text-amber-950 hover:bg-amber-100"
+                  onClick={() => setPaymentStatusFilter("pending_review")}
+                >
+                  Voir En attente
+                </Button>
+              )}
+            </div>
+          )}
         </CardHeader>
 
         <CardContent className="overflow-x-auto">
@@ -630,7 +661,12 @@ export default function PartnerApiBillingSection(props: {
                   </TableCell>
                   <TableCell className="text-xs">
                     {p.status === "pending_review" && (
-                      <Badge className="bg-amber-500 hover:bg-amber-500 text-white">En attente</Badge>
+                      <div className="space-y-0.5">
+                        <Badge className="bg-amber-500 hover:bg-amber-500 text-white">En attente de validation</Badge>
+                        <div className="text-[11px] text-amber-800 font-medium">
+                          Repaiement bloqué côté partenaire
+                        </div>
+                      </div>
                     )}
                     {p.status === "approved" && (
                       <div className="space-y-0.5">
@@ -1119,18 +1155,18 @@ export default function PartnerApiBillingSection(props: {
         </DialogContent>
       </Dialog>
 
-      {/* Dialog : Enregistrer un paiement manuel & prolonger la même clé */}
+      {/* Dialog : Enregistrer un paiement manuel (en attente ou validation immédiate) */}
       <Dialog open={manualPayOpen} onOpenChange={setManualPayOpen}>
         <DialogContent className="w-[calc(100vw-1rem)] max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl">
           <DialogHeader>
             <DialogTitle>Enregistrer un paiement manuel</DialogTitle>
             <DialogDescription>
-              Valide immédiatement le paiement Wave ou PI-SPI et prolonge la <strong>même clé API</strong> sans la changer.
+              Enregistrez un règlement Wave ou PI-SPI en <strong>attente de validation</strong> (pour bloquer tout repaiement) ou validez-le immédiatement pour prolonger la <strong>même clé API</strong>.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-2">
             <div className="space-y-1">
-              <Label className="text-xs">Clé API à prolonger *</Label>
+              <Label className="text-xs">Clé API concernée *</Label>
               <Select value={manualKeyId} onValueChange={setManualKeyId}>
                 <SelectTrigger>
                   <SelectValue placeholder="Sélectionner une clé" />
@@ -1138,9 +1174,43 @@ export default function PartnerApiBillingSection(props: {
                 <SelectContent>
                   {activeKeys.map((k) => (
                     <SelectItem key={k.id} value={String(k.id)}>
-                      {k.appName} - {k.label} ({k.keyPrefix}•••)
+                      {k.appName} - {k.label} ({k.keyPrefix}•••){k.hasPendingPayment ? " [En attente]" : ""}
                     </SelectItem>
                   ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {activeKeys.find((k) => String(k.id) === manualKeyId)?.hasPendingPayment && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-950 space-y-1.5">
+                <div className="font-semibold">
+                  Un paiement est déjà en attente de validation sur cette clé.
+                </div>
+                <div>
+                  Validez ou rejetez d'abord la demande dans l'onglet <strong>En attente</strong> pour éviter tout double enregistrement.
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs bg-white border-amber-400 text-amber-950"
+                  onClick={() => {
+                    setManualPayOpen(false);
+                    setPaymentStatusFilter("pending_review");
+                  }}
+                >
+                  Ouvrir l'onglet En attente
+                </Button>
+              </div>
+            )}
+            <div className="space-y-1">
+              <Label className="text-xs">Statut à l'enregistrement *</Label>
+              <Select value={manualMode} onValueChange={(v: any) => setManualMode(v)}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="pending_review">En attente de validation (bloque le repaiement)</SelectItem>
+                  <SelectItem value="approve_now">Valider immédiatement & prolonger la clé</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -1202,10 +1272,17 @@ export default function PartnerApiBillingSection(props: {
             <Button variant="outline" onClick={() => setManualPayOpen(false)}>Annuler</Button>
             <Button
               className="bg-emerald-600 hover:bg-emerald-700 text-white"
-              disabled={!manualKeyId || !manualPlanCode || manualPaymentMutation.isPending}
+              disabled={
+                !manualKeyId ||
+                !manualPlanCode ||
+                manualPaymentMutation.isPending ||
+                Boolean(activeKeys.find((k) => String(k.id) === manualKeyId)?.hasPendingPayment)
+              }
               onClick={() => manualPaymentMutation.mutate()}
             >
-              Valider & prolonger la clé
+              {manualMode === "pending_review"
+                ? "Mettre en attente de validation"
+                : "Valider & prolonger la clé"}
             </Button>
           </DialogFooter>
         </DialogContent>

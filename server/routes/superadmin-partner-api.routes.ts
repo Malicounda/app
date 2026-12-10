@@ -359,16 +359,38 @@ router.get('/keys', async (req: Request, res: Response) => {
 
     const rows = Number.isInteger(appIdFilter) && appIdFilter > 0
       ? await db.execute(sql`
-          SELECT k.*, a.name AS app_name, a.client_type AS app_client_type, a.status AS app_status
+          SELECT
+            k.*,
+            a.name AS app_name,
+            a.client_type AS app_client_type,
+            a.status AS app_status,
+            COALESCE(pp.pending_count, 0)::int AS pending_payments_count
           FROM api_partner_keys k
           INNER JOIN api_partner_apps a ON a.id = k.app_id
+          LEFT JOIN (
+            SELECT key_id, COUNT(*)::int AS pending_count
+            FROM api_partner_payments
+            WHERE status = 'pending_review'
+            GROUP BY key_id
+          ) pp ON pp.key_id = k.id
           WHERE k.app_id = ${appIdFilter}
           ORDER BY k.created_at DESC, k.id DESC
         `)
       : await db.execute(sql`
-          SELECT k.*, a.name AS app_name, a.client_type AS app_client_type, a.status AS app_status
+          SELECT
+            k.*,
+            a.name AS app_name,
+            a.client_type AS app_client_type,
+            a.status AS app_status,
+            COALESCE(pp.pending_count, 0)::int AS pending_payments_count
           FROM api_partner_keys k
           INNER JOIN api_partner_apps a ON a.id = k.app_id
+          LEFT JOIN (
+            SELECT key_id, COUNT(*)::int AS pending_count
+            FROM api_partner_payments
+            WHERE status = 'pending_review'
+            GROUP BY key_id
+          ) pp ON pp.key_id = k.id
           ORDER BY k.created_at DESC, k.id DESC
         `);
 
@@ -386,6 +408,8 @@ router.get('/keys', async (req: Request, res: Response) => {
         subscriptionStatus: String(r.subscription_status || 'active'),
         currentPlanCode: r.current_plan_code ? String(r.current_plan_code) : null,
         lastPaidAt: r.last_paid_at || null,
+        pendingPaymentsCount: Number(r.pending_payments_count || 0),
+        hasPendingPayment: Number(r.pending_payments_count || 0) > 0,
         isExpired: Boolean(r.expires_at && new Date(r.expires_at).getTime() <= Date.now()),
         expiresAt: r.expires_at,
         lastUsedAt: r.last_used_at,
@@ -1311,7 +1335,7 @@ router.post('/billing/payments/:id/reject', async (req: Request, res: Response) 
   }
 });
 
-// 12j. Enregistrer et valider directement un paiement manuel (Wave ou PI-SPI) depuis l'admin
+// 12j. Enregistrer un paiement manuel (en attente de validation ou validé immédiatement) depuis l'admin
 router.post('/billing/payments/manual', async (req: Request, res: Response) => {
   try {
     await ensurePartnerBillingTables();
@@ -1324,6 +1348,8 @@ router.post('/billing/payments/manual', async (req: Request, res: Response) => {
     const transactionRef = String(body.transactionRef || '').trim();
     const senderAccount = String(body.senderAccount || '').trim();
     const partnerNote = String(body.note || '').trim();
+    const recordMode: 'approve_now' | 'pending_review' =
+      String(body.mode || '').trim().toLowerCase() === 'pending_review' ? 'pending_review' : 'approve_now';
 
     if (!Number.isInteger(keyId) || keyId <= 0) {
       return res.status(400).json({ message: 'Sélectionnez une clé API valide' });
@@ -1343,6 +1369,19 @@ router.post('/billing/payments/manual', async (req: Request, res: Response) => {
     }
     if (keyRows[0].status === 'revoked') {
       return res.status(400).json({ message: 'Impossible de prolonger une clé révoquée' });
+    }
+
+    // Empêcher un doublon lorsqu'un paiement est déjà en attente de validation dans la file sur cette clé
+    const existingPendingRows = extractRows(await db.execute(sql`
+      SELECT id FROM api_partner_payments
+      WHERE key_id = ${keyId} AND status = 'pending_review'
+      LIMIT 1
+    `));
+    if (existingPendingRows.length > 0) {
+      return res.status(409).json({
+        code: 'PENDING_PAYMENT_EXISTS',
+        message: "Un paiement est déjà en attente de validation pour cette clé. Validez ou rejetez-le d'abord dans l'onglet En attente pour éviter tout doublon.",
+      });
     }
 
     const planRows = extractRows(await db.execute(sql`
@@ -1391,7 +1430,7 @@ router.post('/billing/payments/manual', async (req: Request, res: Response) => {
         ${String(plan.currency || 'XOF')},
         ${transactionRef || null},
         ${senderAccount || null},
-        ${partnerNote || 'Paiement enregistré directement par le SuperAdmin'},
+        ${partnerNote || (recordMode === 'pending_review' ? 'Paiement déclaré - en attente de validation SuperAdmin' : 'Paiement enregistré directement par le SuperAdmin')},
         'pending_review',
         NOW(),
         NOW()
@@ -1400,6 +1439,17 @@ router.post('/billing/payments/manual', async (req: Request, res: Response) => {
     `);
 
     const paymentId = Number(extractRows(inserted)[0].id);
+
+    if (recordMode === 'pending_review') {
+      return res.status(201).json({
+        ok: true,
+        status: 'pending_review',
+        paymentId,
+        keyId,
+        message: "Paiement placé en attente de validation. Le repaiement est bloqué côté partenaire jusqu'à validation ou rejet.",
+      });
+    }
+
     const result = await approvePartnerPaymentAndExtendKey({
       paymentId,
       reviewerUserId: userId,
@@ -1409,6 +1459,7 @@ router.post('/billing/payments/manual', async (req: Request, res: Response) => {
 
     res.status(201).json({
       ok: true,
+      status: 'approved',
       message: 'Paiement enregistré et clé API prolongée (même clé conservée).',
       ...result,
     });

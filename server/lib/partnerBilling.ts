@@ -103,6 +103,7 @@ export function evaluateKeyBillingAccess(
     billingMode?: string | null;
     subscriptionStatus?: string | null;
     expiresAt?: Date | string | null;
+    hasPendingPayment?: boolean;
   },
   now: Date = new Date()
 ): {
@@ -147,6 +148,17 @@ export function evaluateKeyBillingAccess(
       message: "L'abonnement lié à cette clé API est suspendu. Veuillez contacter l'administration ou renouveler.",
     };
   }
+
+  const needsRenewal = subStatus === 'pending_payment' || subStatus === 'expired' || expiresMs === null || isExpired;
+  if (needsRenewal && key.hasPendingPayment) {
+    return {
+      allowed: false,
+      httpStatus: 402,
+      code: 'PAYMENT_PENDING_VALIDATION',
+      message: "Votre paiement est déjà enregistré et en attente de validation par l'administration. Merci de ne pas repayer.",
+    };
+  }
+
   if (subStatus === 'pending_payment') {
     return {
       allowed: false,

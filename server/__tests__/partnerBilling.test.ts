@@ -126,6 +126,37 @@ describe('Partner API Billing - core logic (Wave & PI-SPI)', () => {
       expect(suspended.httpStatus).toBe(402);
       expect(suspended.code).toBe('SUBSCRIPTION_SUSPENDED');
     });
+
+    it('retourne PAYMENT_PENDING_VALIDATION (402) si un paiement est déjà en attente de validation pour éviter tout repaiement', () => {
+      const pendingValidation = evaluateKeyBillingAccess(
+        {
+          status: 'active',
+          billingMode: 'paid',
+          subscriptionStatus: 'expired',
+          expiresAt: '2026-05-20T00:00:00.000Z',
+          hasPendingPayment: true,
+        },
+        now
+      );
+      expect(pendingValidation.allowed).toBe(false);
+      expect(pendingValidation.httpStatus).toBe(402);
+      expect(pendingValidation.code).toBe('PAYMENT_PENDING_VALIDATION');
+      expect(pendingValidation.message).toContain('ne pas repayer');
+
+      const pendingInitial = evaluateKeyBillingAccess(
+        {
+          status: 'active',
+          billingMode: 'paid',
+          subscriptionStatus: 'pending_payment',
+          expiresAt: null,
+          hasPendingPayment: true,
+        },
+        now
+      );
+      expect(pendingInitial.allowed).toBe(false);
+      expect(pendingInitial.httpStatus).toBe(402);
+      expect(pendingInitial.code).toBe('PAYMENT_PENDING_VALIDATION');
+    });
   });
 
   describe('resolveCheckoutForPlan & PaymentProviderAdapter', () => {
