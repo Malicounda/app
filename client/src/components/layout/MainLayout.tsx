@@ -167,13 +167,15 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
       window.removeEventListener('scodi:navigate', navHandler);
     };
   }, [setLocation]);
-  // État pour sidebar rétractée (rail à icônes) sur desktop
+  // État pour sidebar rétractée (rail à icônes) sur desktop + déploiement temporaire au survol si repliée via bouton
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
       const v = localStorage.getItem('sidebar:collapsed');
       return v === '1';
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  return false;  }
   });
+  const [isSidebarHovered, setIsSidebarHovered] = useState<boolean>(false);
+  const isEffectiveSidebarCollapsed = isSidebarCollapsed && !isSidebarHovered;
 
   // Fonction pour gérer le toggle du sidebar (sans verrouiller body en position:fixed)
   const toggleSidebar = () => {
@@ -187,6 +189,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
     };
 
     const handleToggleSidebarCollapse = () => {
+      setIsSidebarHovered(false);
       setIsSidebarCollapsed((prev) => {
         const next = !prev;
         try { localStorage.setItem('sidebar:collapsed', next ? '1' : '0'); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
@@ -343,7 +346,13 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
         {/* Sidebar desktop: FIXED pour une scrollbar toujours visible au-dessus du contenu - MASQUÉ SUR MOBILE ET SUR /pilotage */}
         {!hideSidebarAndNav && (
         <div
-          className={`sidebar-desktop hidden md:block fixed left-0 ${isSuperAdmin ? 'bg-[#0d1220]' : 'bg-white'} shadow-sm z-[90] ${isSidebarCollapsed ? 'w-16' : 'w-64'} border-r-2 ${isSuperAdmin ? 'border-[#3d4947]' : 'border-gray-300'} transition-all duration-300 ease-in-out`}
+          onMouseEnter={() => {
+            if (isSidebarCollapsed) setIsSidebarHovered(true);
+          }}
+          onMouseLeave={() => {
+            if (isSidebarHovered) setIsSidebarHovered(false);
+          }}
+          className={`sidebar-desktop hidden md:block fixed left-0 ${isSuperAdmin ? 'bg-[#0d1220]' : 'bg-white'} ${isSidebarCollapsed && isSidebarHovered ? 'shadow-xl' : 'shadow-sm'} z-[90] ${isEffectiveSidebarCollapsed ? 'w-16' : 'w-64'} border-r-2 ${isSuperAdmin ? 'border-[#3d4947]' : 'border-gray-300'} transition-all duration-300 ease-in-out`}
           style={{
             top: 'var(--fixed-top, 56px)',
             height: 'calc(100vh - var(--fixed-top, 56px))',
@@ -354,7 +363,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
             backfaceVisibility: 'hidden' // Prevent flickering
           }}
         >
-          <Sidebar collapsed={isSidebarCollapsed} />
+          <Sidebar collapsed={isEffectiveSidebarCollapsed} />
         </div>
         )}
         {/* Espaceur (colonne fantôme) pour réserver l'espace de la sidebar fixe - MASQUÉ SUR MOBILE ET SUR /pilotage */}
@@ -376,7 +385,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
           style={{
             bottom: '14px',
             transform: 'translateZ(0)',
-            left: `calc(${isSidebarCollapsed ? '4rem' : '16rem'} - 14px)`,
+            left: `calc(${isEffectiveSidebarCollapsed ? '4rem' : '16rem'} - 14px)`,
             width: '32px',
             height: '48px',
             willChange: 'left, transform',
@@ -443,8 +452,8 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
           {/* Barre fine unifiée dédiée à l'espace Amodiataire (Desktop haut + Mobile bas) */}
           {hideAmodiataireChrome && <AmodiataireNavBar smsChatOpen={smsChatOpen} />}
 
-          {/* Desktop Navigation Bar (masquée pour Alerte, SuperAdmin, Pilotage KPI, Amodiataire et la Carte) */}
-          {!hideSidebarAndNav && !isSuperAdmin && !location?.startsWith('/map') && <Navbar />}
+          {/* Desktop Navigation Bar (masquée pour Alerte, SuperAdmin, Pilotage KPI, Amodiataire, Archives et la Carte) */}
+          {!hideSidebarAndNav && !isSuperAdmin && !location?.startsWith('/map') && !location?.startsWith('/archives') && <Navbar />}
 
           {/* Main Section - responsive */}
           <main

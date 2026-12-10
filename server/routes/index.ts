@@ -52,6 +52,7 @@ import layerTablesRoutes from './layerTables.routes.js';
 import shapefileRoutes from './shapefile.routes.js';
 import speciesRoutes from './species.routes.js';
 import statsRoutes from './stats.routes.js';
+import archivesRoutes from './archives.routes.js';
 import syncRoutes from './sync.routes.js';
 import taxesRoutes from './taxes.routes.js';
 import userDomainsRoutes from './userDomains.routes.js';
@@ -152,9 +153,10 @@ export function createApiRouter(): Router {
   api.use('/settings/layer-tables', layerTablesRoutes);
   api.use('/settings', settingRoutes);
 
-  // Routes pour l'historique et les statistiques
+  // Routes pour l'historique, les statistiques et les archives pluriannuelles
   api.use('/history', historyRoutes);
   api.use('/stats', statsRoutes);
+  api.use('/archives', archivesRoutes);
 
   // Routes pour les demandes et validation de permis
   api.use('/permit-requests', permitRequestsRoutes);

@@ -133,6 +133,7 @@ export const PROTECTED_CANONICAL_ROUTES: readonly string[] = [
   "/hunters",
   "/infractions",
   "/statistics",
+  "/archives",
   "/history",
   "/taxes",
   "/sms",

@@ -1,3 +1,4 @@
+import { HorizontalRankingChart } from "@/components/dashboard/HorizontalRankingChart";
 import {
   formatCompactAxis,
   formatXof,
@@ -47,6 +48,8 @@ export interface RegionalStatsPageProps {
 export default function RegionalStatsPage({ embedded = false }: RegionalStatsPageProps = {}) {
   const { user } = useAuth();
   const [selectedDept, setSelectedDept] = useState<string>("");
+  const [deptPressureLimit, setDeptPressureLimit] = useState<number | "all">("all");
+  const [speciesPressureLimit, setSpeciesPressureLimit] = useState<number | "all">(5);
 
   const queryUrl = selectedDept
     ? `/api/stats/regional/dashboard?departement=${encodeURIComponent(selectedDept)}`
@@ -124,6 +127,7 @@ export default function RegionalStatsPage({ embedded = false }: RegionalStatsPag
       }
       const existing = byKey.get(targetKey);
       if (existing) {
+        existing.prelevementsCount += row.prelevementsCount;
         existing.permitAmount += row.permitAmount;
         existing.taxAmount += row.taxAmount;
         existing.amodiationAmount += row.amodiationAmount;
@@ -201,6 +205,46 @@ export default function RegionalStatsPage({ embedded = false }: RegionalStatsPag
           </div>
         </CardContent>
       </Card>
+
+      {/* 3. Pression cynégétique : par département + par espèce */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
+          <HorizontalRankingChart
+            title={
+              selectedDept
+                ? `Pression cynégétique - Secteur ${selectedDept}`
+                : `Répartition départementale de la pression cynégétique - ${regionTitle}`
+            }
+            subtitle="Nombre total de pièces abattues"
+            boxedSubtitle
+            items={sectorRows.map((row) => ({
+              label: row.departement,
+              value: Number(row.prelevementsCount || 0),
+            }))}
+            limit={deptPressureLimit}
+            onLimitChange={setDeptPressureLimit}
+            emptyMessage="Aucun abattage enregistré sur ce périmètre."
+          />
+        </Card>
+
+        <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
+          <HorizontalRankingChart
+            title={
+              speciesPressureLimit === "all"
+                ? `Classement des espèces les plus touchées - ${regionTitle}`
+                : `Classement des ${speciesPressureLimit} espèces les plus touchées - ${regionTitle}`
+            }
+            subtitle="Nombre de pièces abattues"
+            items={(dashboard?.bySpecies || []).map((sp) => ({
+              label: sp.species || "Non précisée",
+              value: Number(sp.prelevementsCount || 0),
+            }))}
+            limit={speciesPressureLimit}
+            onLimitChange={setSpeciesPressureLimit}
+            emptyMessage="Aucun prélèvement d'espèce enregistré sur ce périmètre."
+          />
+        </Card>
+      </div>
     </div>
   );
 }

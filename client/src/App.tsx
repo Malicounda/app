@@ -77,6 +77,7 @@ const RegionalSMSPage = lazy(() => import("@/pages/Messagerie/RegionalSMSPage"))
 const SectorSMSPage = lazy(() => import("@/pages/Messagerie/SectorSMSPage"));
 const SMSPage = lazy(() => import("@/pages/Messagerie/SMSPage"));
 const NationalStatistics = lazy(() => import("@/pages/National/NationalStatistics"));
+const ArchivesPage = lazy(() => import("@/pages/admin/ArchivesPage"));
 const DemandePermisChasse = lazy(() => import("@/pages/Permis/DemandePermisChasse"));
 const DetailDemandePermis = lazy(() => import("@/pages/Permis/DetailDemandePermis"));
 const GestionPermisPage = lazy(() => import("@/pages/Permis/GestionPermisPage"));
@@ -1149,6 +1150,13 @@ function Router() {
             </ProtectedRoute>
           </ChasseRoute>
         </Route>
+        <Route path="/archives">
+          <ChasseRoute>
+            <ProtectedRoute adminOnly>
+              <ArchivesPage />
+            </ProtectedRoute>
+          </ChasseRoute>
+        </Route>
         <Route path={OPAQUE_BLOCKED_INTERNAL_PATH}>
           {() => {
             const safeHome = isUserSuperAdmin(user)
@@ -1248,7 +1256,7 @@ function applyTheme(cfg: any, user: any, location: string) {
       lowerLoc.startsWith('/permit-request') || lowerLoc.startsWith('/gestion-permis') || lowerLoc.startsWith('/taxes') ||
       lowerLoc.startsWith('/guides') || lowerLoc.startsWith('/amodiataire') || lowerLoc.startsWith('/agents') || lowerLoc.startsWith('/hunters') ||
       lowerLoc.startsWith('/chasse') || lowerLoc.startsWith('/especes') || lowerLoc.startsWith('/infractions') ||
-      lowerLoc.startsWith('/history') || lowerLoc.startsWith('/statistics') || lowerLoc.startsWith('/hunting') ||
+      lowerLoc.startsWith('/history') || lowerLoc.startsWith('/statistics') || lowerLoc.startsWith('/archives') || lowerLoc.startsWith('/hunting') ||
       lowerLoc.startsWith('/regions-zones') ||
       lowerLoc.startsWith('/accounts') || lowerLoc.startsWith('/settings') || lowerLoc.startsWith('/subaccounts')
     ) {

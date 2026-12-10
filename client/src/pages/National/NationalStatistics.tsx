@@ -1,6 +1,10 @@
+import { HorizontalRankingChart, type HorizontalRankingItem } from "@/components/dashboard/HorizontalRankingChart";
+import { NationalOverviewSection } from "@/components/dashboard/NationalOverviewSection";
+import { PressureCrossAnalysisTab, type PressureHarvestInputRow } from "@/components/dashboard/PressureCrossAnalysisTab";
 import { useAuth } from "@/contexts/AuthContext";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { apiRequest } from "@/lib/api";
+import { departmentsByRegion } from "@/lib/constants";
 import { exportArrayToCsv, exportMultiSheetXlsx } from "@/utils/export";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -278,12 +282,17 @@ export default function NationalStatistics({
   const [speciesRegionFilter, setSpeciesRegionFilter] = useState<string>('toutes');
   const [speciesHunterScope, setSpeciesHunterScope] = useState<'registered' | 'all'>('registered');
 
-  // Filtres Région pour les onglets Par région, Catégories de permis, Infractions et Alertes
+  // Filtres Région & Département pour les onglets Par région, Catégories de permis, Infractions et Alertes
   const [statsRegionFilter, setStatsRegionFilter] = useState<string>('toutes');
+  const [statsDeptFilter, setStatsDeptFilter] = useState<string>('toutes');
   const [subZoneStatsFilter, setSubZoneStatsFilter] = useState<string>('toutes');
   const [speciesSubZoneFilter, setSpeciesSubZoneFilter] = useState<string>('toutes');
   const [categoriesRegionFilter, setCategoriesRegionFilter] = useState<string>('toutes');
   const [showCategoriesAnalysis, setShowCategoriesAnalysis] = useState<boolean>(true);
+  const [showRegionGraph, setShowRegionGraph] = useState<boolean>(false);
+  const [regionTopLimit, setRegionTopLimit] = useState<number | "all">("all");
+  const [showSpeciesGraph, setShowSpeciesGraph] = useState<boolean>(false);
+  const [speciesTopLimit, setSpeciesTopLimit] = useState<number | "all">(5);
   const [infractionsRegionFilter, setInfractionsRegionFilter] = useState<string>('toutes');
   const [infractionsSubZoneFilter, setInfractionsSubZoneFilter] = useState<string>('toutes');
   const [alertRegionFilter, setAlertRegionFilter] = useState<string>('toutes');
@@ -3864,54 +3873,60 @@ export default function NationalStatistics({
             {!hideEmbeddedTabs && (
             <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="overflow-x-auto">
-            <TabsList className="border rounded-lg bg-white shadow-sm p-1 inline-grid grid-flow-col auto-cols-max min-w-[640px]">
+            <TabsList className="border border-slate-300 rounded-xl bg-white shadow-none p-1 inline-grid grid-flow-col auto-cols-max gap-1 min-w-[640px]">
               {!embedded && (
                 <TabsTrigger
                   value="overview"
-                  className="text-slate-600 data-[state=active]:bg-slate-50 data-[state=active]:text-slate-700"
+                  className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none rounded-lg px-3 py-1.5"
                 >
                   Vue d'ensemble
                 </TabsTrigger>
               )}
               <TabsTrigger
                 value="regions"
-                className="text-emerald-600 data-[state=active]:bg-emerald-50 data-[state=active]:text-emerald-700"
+                className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none rounded-lg px-3 py-1.5"
               >
                 {regionsTabLabel}
               </TabsTrigger>
               <TabsTrigger
                 value="categories"
-                className="text-blue-600 data-[state=active]:bg-blue-50 data-[state=active]:text-blue-700"
+                className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none rounded-lg px-3 py-1.5"
               >
                 Catégories de permis
               </TabsTrigger>
               <TabsTrigger
                 value="especes"
-                className="text-red-600 data-[state=active]:bg-red-50 data-[state=active]:text-red-700"
+                className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none rounded-lg px-3 py-1.5"
               >
                 Espèces chassées
               </TabsTrigger>
               <TabsTrigger
+                value="pression"
+                className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none rounded-lg px-3 py-1.5"
+              >
+                Pression cynégétique
+              </TabsTrigger>
+              <TabsTrigger
                 value="infractions"
-                className="text-amber-600 data-[state=active]:bg-amber-50 data-[state=active]:text-amber-700"
+                className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none rounded-lg px-3 py-1.5"
               >
                 Infractions
               </TabsTrigger>
               <TabsTrigger
                 value="alertes"
-                className="text-fuchsia-700 data-[state=active]:bg-fuchsia-50 data-[state=active]:text-fuchsia-800"
+                className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none rounded-lg px-3 py-1.5"
               >
                 Alertes
               </TabsTrigger>
               <TabsTrigger
                 value="recette"
-                className="text-purple-700 data-[state=active]:bg-purple-50 data-[state=active]:text-purple-800"
+                className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none rounded-lg px-3 py-1.5"
               >
                 Recettes
               </TabsTrigger>
               <TabsTrigger
                 value="armes"
-                className="text-orange-600 data-[state=active]:bg-orange-50 data-[state=active]:text-orange-700"
+                className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none rounded-lg px-3 py-1.5"
               >
                 Armes
               </TabsTrigger>
@@ -3935,90 +3950,34 @@ export default function NationalStatistics({
             )}
 
             <TabsContent value="overview" className="space-y-4">
-              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-2">
-                <Card className="col-span-1 border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] bg-white flex flex-col">
-                  <CardHeader className="pb-2">
-                    <CardTitle className="text-[15px] font-semibold text-slate-900 tracking-tight flex items-center gap-2">
-                      <PieChartIcon className="h-4 w-4 text-slate-600" />
-                      Répartition des permis
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="h-[430px] sm:h-[470px] lg:h-[calc(100vh-235px)] min-h-[420px] max-h-[580px] pt-2">
-                    {visiblePermisData.length === 0 ? (
-                      <div className="h-full flex items-center justify-center text-sm text-muted-foreground">
-                        Aucun permis enregistré
-                      </div>
-                    ) : (
-                      <ResponsiveContainer width="100%" height="100%">
-                        <PieChart>
-                          <Pie
-                            data={visiblePermisData}
-                            cx="50%"
-                            cy="48%"
-                            labelLine={false}
-                            stroke={visiblePermisData.length > 1 ? '#ffffff' : 'none'}
-                            outerRadius={125}
-                            fill="#8884d8"
-                            dataKey="value"
-                            label={({ name, percent }) =>
-                              percent && percent > 0 ? `${name}: ${(percent * 100).toFixed(0)}%` : ''
-                            }
-                          >
-                            {visiblePermisData.map((entry, index) => (
-                              <Cell key={`cell-${entry.name}`} fill={entry.color || PERMIT_COLORS[index] || COLORS[index % COLORS.length]} />
-                            ))}
-                          </Pie>
-                          <Tooltip />
-                          <Legend
-                            wrapperStyle={{ fontSize: '13px', paddingTop: '12px' }}
-                            payload={permisData.map((entry) => ({
-                              id: entry.name,
-                              value: entry.name,
-                              type: 'square' as const,
-                              color: entry.color,
-                            }))}
-                          />
-                        </PieChart>
-                      </ResponsiveContainer>
-                    )}
-                  </CardContent>
-                </Card>
+              <NationalOverviewSection regionScope={territorialScope?.region} />
+            </TabsContent>
 
-
-                <Card className="col-span-1 border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] bg-white flex flex-col">
-                  <CardHeader className="pb-2">
-                    <CardTitle className="text-[15px] font-semibold text-slate-900 tracking-tight flex items-center gap-2">
-                      <BarChartIcon className="h-4 w-4 text-slate-600" />
-                      Activité par région (Top 3)
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="h-[430px] sm:h-[470px] lg:h-[calc(100vh-235px)] min-h-[420px] max-h-[580px] pt-2">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart
-                        data={topRegions}
-                        layout="vertical"
-                        margin={{ top: 12, right: 32, left: 16, bottom: 16 }}
-                        barCategoryGap="24%"
-                      >
-                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                        {/* Axe pour les comptages (pièces, permis) */}
-                        <XAxis xAxisId="count" type="number" allowDecimals={false} domain={[0, 'auto']} tick={{ fontSize: 12, fill: '#475569' }} />
-                        {/* Axe séparé pour les montants (recette) pour éviter l'écrasement visuel */}
-                        <XAxis xAxisId="money" type="number" orientation="top" hide domain={[0, 'auto']} />
-                        <YAxis dataKey="region" type="category" width={100} tick={{ fontSize: 12, fill: '#334155', fontWeight: 500 }} />
-                        <Tooltip />
-                        <Legend layout="horizontal" verticalAlign="bottom" align="center" wrapperStyle={{ width: '100%', textAlign: 'center', fontSize: '13px', paddingTop: '12px' }} />
-                        {/* Prélèvements: rouge clair */}
-                        <Bar xAxisId="count" dataKey="piecesAbattues" name="Prélèvements" fill="#f00002" barSize={22} radius={[0, 3, 3, 0]} />
-                        {/* Recette: prendre la couleur actuelle des permis (orange) */}
-                        <Bar xAxisId="money" dataKey="revenue" name="Recette (FCFA)" fill="#ffc658" barSize={22} radius={[0, 3, 3, 0]} />
-                        {/* Permis actifs: en bleu */}
-                        <Bar xAxisId="count" dataKey="activePermits" name="Permis actifs" fill="#3b82f6" barSize={22} radius={[0, 3, 3, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                </CardContent>
-              </Card>
-            </div>
+            <TabsContent value="pression" className="space-y-4">
+              <PressureCrossAnalysisTab
+                isLoading={sbrLoading}
+                rows={(speciesByRegion || [])
+                  .filter((r) => {
+                    if (lockedRegionKey && canonicalRegionKey(r.region) !== lockedRegionKey) return false;
+                    if (lockedDeptNorm && !matchesLockedDept(r.departement)) return false;
+                    return true;
+                  })
+                  .map<PressureHarvestInputRow>((r) => {
+                    const regKey = canonicalRegionKey(r.region) || "national";
+                    const regLabel = REGION_LABELS[regKey] || prettyRegion(r.region) || "DEFCCS";
+                    const catKey = getRowCategoryKey(r);
+                    return {
+                      regionKey: regKey,
+                      regionLabel: regLabel,
+                      departement: r.departement || undefined,
+                      speciesName: r.speciesName || "Non précisée",
+                      scientificName: r.scientificName,
+                      categoryKey: catKey,
+                      categoryLabel: formatCategoryLabel(catKey || r.category || ""),
+                      count: Number(r.quantity ?? 0),
+                    };
+                  })}
+              />
             </TabsContent>
             <TabsContent value="infractions" className="space-y-4">
               <Card>
@@ -5453,9 +5412,23 @@ export default function NationalStatistics({
               <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden text-slate-950">
                 <CardHeader className="pb-3 pt-4 px-4 sm:px-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div>
-                    <CardTitle className="text-sm font-bold text-slate-950">
-                      Ventilation désagrégée par {geoUnitLower}
-                    </CardTitle>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <CardTitle className="text-sm font-bold text-slate-950">
+                        Ventilation désagrégée par {geoUnitLower}
+                      </CardTitle>
+                      <button
+                        type="button"
+                        onClick={() => setShowRegionGraph((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors print:hidden ${
+                          showRegionGraph
+                            ? "bg-emerald-800 border-emerald-800 text-white hover:bg-emerald-900"
+                            : "bg-white border-emerald-700 text-emerald-900 hover:bg-emerald-50"
+                        }`}
+                      >
+                        <BarChartIcon className="h-3.5 w-3.5" />
+                        <span>Graph</span>
+                      </button>
+                    </div>
                     <p className="text-xs font-medium text-slate-800 mt-0.5">
                       Comparaison des effectifs, permis délivrés, activités terrain et recettes consolidées par {geoUnitLower}
                     </p>
@@ -5479,30 +5452,138 @@ export default function NationalStatistics({
                         </Select>
                       </>
                     ) : (
-                      <>
-                        <Label className="text-xs font-semibold text-slate-900 whitespace-nowrap">Région :</Label>
-                        <Select value={statsRegionFilter} onValueChange={setStatsRegionFilter} disabled={isRegionLocked}>
-                          <SelectTrigger className="w-[200px] border-slate-300 text-slate-950 font-medium">
-                            <SelectValue placeholder="Toutes les régions" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="toutes">Toutes les régions</SelectItem>
-                            {statsRegionOptions.map((opt) => (
-                              <SelectItem key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <div className="flex items-center gap-2">
+                          <Label className="text-xs font-semibold text-slate-900 whitespace-nowrap">Région :</Label>
+                          <Select
+                            value={statsRegionFilter}
+                            onValueChange={(val) => {
+                              setStatsRegionFilter(val);
+                              setStatsDeptFilter("toutes");
+                            }}
+                            disabled={isRegionLocked}
+                          >
+                            <SelectTrigger className="w-[190px] border-slate-300 text-slate-950 font-medium">
+                              <SelectValue placeholder="Toutes les régions" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="toutes">Toutes les régions</SelectItem>
+                              {statsRegionOptions.map((opt) => (
+                                <SelectItem key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        {(() => {
+                          const deptSet = new Set<string>();
+                          const regionSlug =
+                            statsRegionFilter !== "toutes"
+                              ? removeDiacritics(String(statsRegionFilter).toLowerCase()).replace(/\s+/g, "-")
+                              : "";
+                          if (regionSlug) {
+                            const official = (departmentsByRegion as Record<string, Array<{ value: string; label: string }>>)[regionSlug] || [];
+                            official.forEach((d) => deptSet.add(prettyDepartment(d.label)));
+                          } else {
+                            Object.values(departmentsByRegion as Record<string, Array<{ value: string; label: string }>>).forEach((arr) =>
+                              arr.forEach((d) => deptSet.add(prettyDepartment(d.label)))
+                            );
+                          }
+                          (speciesByRegion || []).forEach((r) => {
+                            if (statsRegionFilter !== "toutes" && canonicalRegionKey(r.region) !== canonicalRegionKey(statsRegionFilter)) {
+                              return;
+                            }
+                            if (r.departement && String(r.departement).trim()) {
+                              deptSet.add(prettyDepartment(r.departement));
+                            }
+                          });
+                          const deptOptions = Array.from(deptSet).filter(Boolean).sort((a, b) => a.localeCompare(b, "fr"));
+
+                          return (
+                            <div className="flex items-center gap-2">
+                              <Label className="text-xs font-semibold text-slate-900 whitespace-nowrap">Département :</Label>
+                              <Select value={statsDeptFilter} onValueChange={setStatsDeptFilter}>
+                                <SelectTrigger className="w-[195px] border-slate-300 text-slate-950 font-medium">
+                                  <SelectValue placeholder="Tous les départements" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="toutes">Tous les départements</SelectItem>
+                                  {deptOptions.map((dept) => (
+                                    <SelectItem key={dept} value={dept}>
+                                      {dept}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          );
+                        })()}
+                      </div>
                     )}
                   </div>
                 </CardHeader>
                 <CardContent className="p-0">
-                  {isSubZoneMode ? (
-                    <div className="overflow-x-auto">
+                  {showRegionGraph ? (() => {
+                    const useDeptBreakdown =
+                      !isSubZoneMode && (statsRegionFilter !== "toutes" || statsDeptFilter !== "toutes");
+
+                    let chartTitle = "Répartition régionale de la pression cynégétique";
+                    let chartItems: HorizontalRankingItem[] = [];
+
+                    if (isSubZoneMode) {
+                      chartTitle = `Répartition par ${geoUnitLower} de la pression cynégétique`;
+                      chartItems = subZoneStatsRows.map((z) => ({
+                        label: prettyDepartment(z.zone || "Non spécifié"),
+                        value: Number(z.piecesAbattues ?? 0),
+                      }));
+                    } else if (useDeptBreakdown) {
+                      const deptMap = new Map<string, HorizontalRankingItem>();
+                      const regionKeyFilter =
+                        statsRegionFilter !== "toutes" ? canonicalRegionKey(statsRegionFilter) : "";
+                      const deptKeyFilter =
+                        statsDeptFilter !== "toutes"
+                          ? removeDiacritics(statsDeptFilter.toLowerCase()).replace(/[^a-z0-9]+/g, "")
+                          : "";
+
+                      for (const r of speciesByRegion || []) {
+                        if (regionKeyFilter && canonicalRegionKey(r.region) !== regionKeyFilter) continue;
+                        const label = prettyDepartment(r.departement || "Non renseigné");
+                        const key = removeDiacritics(label.toLowerCase()).replace(/[^a-z0-9]+/g, "");
+                        if (deptKeyFilter && key !== deptKeyFilter) continue;
+                        const prev = deptMap.get(key) || { label, value: 0 };
+                        prev.value += Number(r.quantity || 0);
+                        deptMap.set(key, prev);
+                      }
+
+                      chartItems = Array.from(deptMap.values());
+                      chartTitle =
+                        statsDeptFilter !== "toutes"
+                          ? `Pression cynégétique - Département ${statsDeptFilter}`
+                          : `Répartition départementale de la pression cynégétique - ${prettyRegion(statsRegionFilter)}`;
+                    } else {
+                      chartItems = (filteredByRegion || []).map((r) => ({
+                        label: prettyRegion(r.region || "Non spécifié"),
+                        value: Number(r.piecesAbattues ?? 0),
+                      }));
+                    }
+
+                    return (
+                      <HorizontalRankingChart
+                        title={chartTitle}
+                        subtitle="Nombre total de pièces abattues"
+                        boxedSubtitle
+                        items={chartItems}
+                        limit={regionTopLimit}
+                        onLimitChange={setRegionTopLimit}
+                        emptyMessage="Aucun abattage enregistré pour ce périmètre."
+                      />
+                    );
+                  })() : isSubZoneMode ? (
+                    <div className="overflow-x-auto max-h-[460px] overflow-y-auto">
                       <table className="w-full text-xs sm:text-sm border-collapse min-w-[640px]">
-                        <thead>
+                        <thead className="sticky top-0 bg-slate-50 z-10">
                           <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-900">
                             <th className="text-left px-4 py-2.5">{geoUnitLabel}</th>
                             <th className="text-right px-3 py-2.5">Permis actifs</th>
@@ -5531,7 +5612,7 @@ export default function NationalStatistics({
                           )}
                         </tbody>
                         {subZoneStatsRows.length > 0 && (
-                          <tfoot>
+                          <tfoot className="sticky bottom-0 z-10">
                             <tr className="bg-emerald-50 border-t-2 border-slate-300 font-bold text-slate-950">
                               <td className="px-4 py-2.5 uppercase text-xs">Total</td>
                               <td className="px-3 py-2.5 text-right tabular-nums">
@@ -5593,9 +5674,9 @@ export default function NationalStatistics({
                     );
 
                     return (
-                      <div className="overflow-x-auto">
+                      <div className="overflow-x-auto max-h-[460px] overflow-y-auto">
                         <table className="w-full text-xs sm:text-sm border-collapse min-w-[820px]">
-                          <thead>
+                          <thead className="sticky top-0 bg-slate-50 z-10">
                             <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-900">
                               <th className="text-left px-4 py-2.5">Région</th>
                               <th className="text-right px-3 py-2.5">Agents</th>
@@ -5663,7 +5744,7 @@ export default function NationalStatistics({
                             )}
                           </tbody>
                           {rows.length > 0 && (
-                            <tfoot>
+                            <tfoot className="sticky bottom-0 z-10">
                               <tr className="bg-emerald-50 border-t-2 border-slate-300 font-bold text-slate-950">
                                 <td className="px-4 py-2.5 uppercase text-xs">
                                   {statsRegionFilter === "toutes" ? "Total National" : "Total"}
@@ -5703,7 +5784,21 @@ export default function NationalStatistics({
             <TabsContent value="especes">
               <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden text-slate-950">
                 <CardHeader className="pb-3 pt-4 px-4 sm:px-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                  <CardTitle className="text-sm font-bold text-slate-950">Prélèvements par espèce et par {geoUnitLower}</CardTitle>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <CardTitle className="text-sm font-bold text-slate-950">Prélèvements par espèce et par {geoUnitLower}</CardTitle>
+                    <button
+                      type="button"
+                      onClick={() => setShowSpeciesGraph((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors print:hidden ${
+                        showSpeciesGraph
+                          ? "bg-emerald-800 border-emerald-800 text-white hover:bg-emerald-900"
+                          : "bg-white border-emerald-700 text-emerald-900 hover:bg-emerald-50"
+                      }`}
+                    >
+                      <BarChartIcon className="h-3.5 w-3.5" />
+                      <span>Graph</span>
+                    </button>
+                  </div>
                   <div className="flex flex-wrap items-center gap-3 print:hidden">
                     {isSubZoneMode && (
                       <div className="flex items-center gap-2">
@@ -5851,10 +5946,36 @@ export default function NationalStatistics({
                       );
                       const grandTotal = speciesList.reduce((sum, sp) => sum + sp.quantity, 0);
 
+                      if (showSpeciesGraph) {
+                        const bySpeciesTotals = new Map<string, HorizontalRankingItem>();
+                        for (const sp of speciesList) {
+                          const label = String(sp.name || "Non précisée").trim() || "Non précisée";
+                          const key = removeDiacritics(label.toLowerCase());
+                          const prev = bySpeciesTotals.get(key) || { label, value: 0 };
+                          prev.value += sp.quantity;
+                          bySpeciesTotals.set(key, prev);
+                        }
+                        const rankedTitle =
+                          speciesTopLimit === "all"
+                            ? "Classement des espèces les plus touchées par la chasse"
+                            : `Classement des ${speciesTopLimit} espèces les plus touchées par la chasse`;
+
+                        return (
+                          <HorizontalRankingChart
+                            title={rankedTitle}
+                            subtitle="Nombre de pièces abattues"
+                            items={Array.from(bySpeciesTotals.values())}
+                            limit={speciesTopLimit}
+                            onLimitChange={setSpeciesTopLimit}
+                            emptyMessage="Aucun prélèvement enregistré pour ces filtres."
+                          />
+                        );
+                      }
+
                       return (
-                        <div className="overflow-x-auto">
+                        <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
                           <table className="w-full text-xs sm:text-sm border-collapse min-w-[680px]">
-                            <thead>
+                            <thead className="sticky top-0 bg-slate-50 z-10">
                               <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-900">
                                 <th className="px-4 py-2.5 text-left">Espèce</th>
                                 <th className="px-3 py-2.5 text-center">Catégorie</th>
@@ -5895,7 +6016,7 @@ export default function NationalStatistics({
                               )}
                             </tbody>
                             {speciesList.length > 0 && (
-                              <tfoot>
+                              <tfoot className="sticky bottom-0 z-10">
                                 <tr className="bg-emerald-50 border-t-2 border-slate-300 font-bold text-slate-950">
                                   <td className="px-4 py-2.5 uppercase text-xs">Total</td>
                                   <td colSpan={4}></td>

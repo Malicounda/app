@@ -662,7 +662,49 @@ export function TerritoryDashboardView({
           </CardContent>
         </Card>
 
-        {/* Carte 3 : Recettes du Secteur / de la Région */}
+        {/* Carte 3 : Activité & Contrôle */}
+        <Card className="bg-white border border-slate-300 shadow-none rounded-xl">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 pt-3.5 px-4">
+            <div className="flex items-center gap-2 min-w-0">
+              <Crosshair className="h-4 w-4 text-amber-800 shrink-0" />
+              <CardTitle className="text-xs font-bold text-slate-950 uppercase tracking-wide truncate">
+                Activité &amp; Contrôle
+              </CardTitle>
+            </div>
+            <span className="text-xs font-semibold text-slate-900 tabular-nums shrink-0">
+              {activityBadge}
+            </span>
+          </CardHeader>
+          <CardContent className="px-4 pb-3.5 pt-1">
+            <div className="grid grid-cols-3 divide-x divide-slate-200">
+              <div className="pr-2">
+                <div className="text-xs font-semibold text-slate-900 truncate">Prélèv.</div>
+                <div className="text-xl font-bold text-amber-800 tabular-nums mt-0.5">
+                  {isLoading ? "..." : (activity?.prelevementsCount ?? 0).toLocaleString("fr-FR")}
+                </div>
+                <div className="text-[11px] font-medium text-slate-700 mt-0.5">déclarés</div>
+              </div>
+              <div className="px-2">
+                <div className="text-xs font-semibold text-slate-900 truncate">Taxes</div>
+                <div className="text-xl font-bold text-sky-800 tabular-nums mt-0.5">
+                  {isLoading ? "..." : (activity?.taxesCount ?? 0).toLocaleString("fr-FR")}
+                </div>
+                <div className="text-[11px] font-medium text-slate-700 mt-0.5">abattage</div>
+              </div>
+              <div className="pl-2">
+                <div className="text-xs font-semibold text-slate-900 truncate">Infract.</div>
+                <div className="text-xl font-bold text-rose-800 tabular-nums mt-0.5">
+                  {isLoading ? "..." : (activity?.infractionsCount ?? 0).toLocaleString("fr-FR")}
+                </div>
+                <div className="text-[11px] font-medium text-slate-700 mt-0.5 truncate">
+                  {activity?.contrevenantsCount ?? 0} contr.
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Carte 4 : Recettes du Secteur / de la Région */}
         <Card className="bg-white border border-slate-300 shadow-none rounded-xl">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 pt-3.5 px-4">
             <div className="flex items-center gap-2 min-w-0">
@@ -706,48 +748,6 @@ export function TerritoryDashboardView({
                 <span className="font-bold text-rose-800 tabular-nums">
                   {Math.round(revenues?.infractionAmount ?? 0).toLocaleString("fr-FR")}
                 </span>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Carte 4 : Activité & Contrôle */}
-        <Card className="bg-white border border-slate-300 shadow-none rounded-xl">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 pt-3.5 px-4">
-            <div className="flex items-center gap-2 min-w-0">
-              <Crosshair className="h-4 w-4 text-amber-800 shrink-0" />
-              <CardTitle className="text-xs font-bold text-slate-950 uppercase tracking-wide truncate">
-                Activité &amp; Contrôle
-              </CardTitle>
-            </div>
-            <span className="text-xs font-semibold text-slate-900 tabular-nums shrink-0">
-              {activityBadge}
-            </span>
-          </CardHeader>
-          <CardContent className="px-4 pb-3.5 pt-1">
-            <div className="grid grid-cols-3 divide-x divide-slate-200">
-              <div className="pr-2">
-                <div className="text-xs font-semibold text-slate-900 truncate">Prélèv.</div>
-                <div className="text-xl font-bold text-amber-800 tabular-nums mt-0.5">
-                  {isLoading ? "..." : (activity?.prelevementsCount ?? 0).toLocaleString("fr-FR")}
-                </div>
-                <div className="text-[11px] font-medium text-slate-700 mt-0.5">déclarés</div>
-              </div>
-              <div className="px-2">
-                <div className="text-xs font-semibold text-slate-900 truncate">Taxes</div>
-                <div className="text-xl font-bold text-sky-800 tabular-nums mt-0.5">
-                  {isLoading ? "..." : (activity?.taxesCount ?? 0).toLocaleString("fr-FR")}
-                </div>
-                <div className="text-[11px] font-medium text-slate-700 mt-0.5">abattage</div>
-              </div>
-              <div className="pl-2">
-                <div className="text-xs font-semibold text-slate-900 truncate">Infract.</div>
-                <div className="text-xl font-bold text-rose-800 tabular-nums mt-0.5">
-                  {isLoading ? "..." : (activity?.infractionsCount ?? 0).toLocaleString("fr-FR")}
-                </div>
-                <div className="text-[11px] font-medium text-slate-700 mt-0.5 truncate">
-                  {activity?.contrevenantsCount ?? 0} contr.
-                </div>
               </div>
             </div>
           </CardContent>

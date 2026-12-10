@@ -1,0 +1,1112 @@
+import { Router, Request, Response } from 'express';
+import multer from 'multer';
+import { sql } from 'drizzle-orm';
+import { db } from '../db.js';
+import { isAuthenticated, isAdmin } from './middlewares/auth.middleware.js';
+import {
+  parseArchiveSpreadsheet,
+  parsePressureSpreadsheet,
+  type ParsedArchiveRow,
+  type ParsedPressureRow,
+} from '../lib/spreadsheetParser.js';
+import {
+  OFFICIAL_DEFCCS_PRESSURE_ARCHIVES,
+  type PressureArchiveRowInput,
+} from '../lib/officialPressureArchives.js';
+
+const router = Router();
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 }, // 5 Mo max
+});
+
+export interface ChasseArchiveRecord {
+  year: number;
+  campaignLabel: string;
+  huntersTouristes: number | null;
+  huntersResidentsCoutumiers: number | null;
+  huntersTotal: number | null;
+  permitsTouristes: number | null;
+  permitsResidents: number | null;
+  permitsCoutumiers: number | null;
+  permitsTotal: number | null;
+  prelevCanards: number | null;
+  prelevColumbides: number | null;
+  prelevFrancolins: number | null;
+  prelevGangas: number | null;
+  prelevPhacocheres: number | null;
+  prelevPintades: number | null;
+  prelevTotal: number | null;
+  falemeQuota: number | null;
+  falemeExecute: number | null;
+  falemeTauxPct: number | null;
+  recettesFcfa: number | null;
+  source: string;
+  notes: string | null;
+  updatedAt?: string | null;
+}
+
+/**
+ * Jeu de données officielles DEFCCS (Rapports bilans 2023-2024 et 2025-2026)
+ * Tableaux 12/9 (Chasseurs), 13/10 (Permis), 14/11 (Prélèvements), 15/13 (Falémé), 16/14 (Recettes)
+ */
+export const OFFICIAL_DEFCCS_ARCHIVES: ChasseArchiveRecord[] = [
+  {
+    year: 2014,
+    campaignLabel: '2013-2014',
+    huntersTouristes: null,
+    huntersResidentsCoutumiers: null,
+    huntersTotal: null,
+    permitsTouristes: null,
+    permitsResidents: null,
+    permitsCoutumiers: null,
+    permitsTotal: null,
+    prelevCanards: 361,
+    prelevColumbides: 74469,
+    prelevFrancolins: 26010,
+    prelevGangas: 3858,
+    prelevPhacocheres: 389,
+    prelevPintades: 2334,
+    prelevTotal: 107421,
+    falemeQuota: null,
+    falemeExecute: null,
+    falemeTauxPct: null,
+    recettesFcfa: null,
+    source: 'DEFCCS (Rapport bilan 2023-2024)',
+    notes: null,
+  },
+  {
+    year: 2015,
+    campaignLabel: '2014-2015',
+    huntersTouristes: 1349,
+    huntersResidentsCoutumiers: 341,
+    huntersTotal: 1690,
+    permitsTouristes: 1368,
+    permitsResidents: 343,
+    permitsCoutumiers: 25,
+    permitsTotal: 1736,
+    prelevCanards: 171,
+    prelevColumbides: 54766,
+    prelevFrancolins: 16470,
+    prelevGangas: 3470,
+    prelevPhacocheres: 337,
+    prelevPintades: 2601,
+    prelevTotal: 77815,
+    falemeQuota: 20,
+    falemeExecute: 8,
+    falemeTauxPct: 40,
+    recettesFcfa: 189_000_000,
+    source: 'DEFCCS (Rapport bilan 2023-2024)',
+    notes: null,
+  },
+  {
+    year: 2016,
+    campaignLabel: '2015-2016',
+    huntersTouristes: 1731,
+    huntersResidentsCoutumiers: 205,
+    huntersTotal: 1936,
+    permitsTouristes: 1412,
+    permitsResidents: 331,
+    permitsCoutumiers: 25,
+    permitsTotal: 1768,
+    prelevCanards: 4098,
+    prelevColumbides: 41359,
+    prelevFrancolins: 16776,
+    prelevGangas: 4495,
+    prelevPhacocheres: 394,
+    prelevPintades: 1406,
+    prelevTotal: 68528,
+    falemeQuota: 20,
+    falemeExecute: 12,
+    falemeTauxPct: 60,
+    recettesFcfa: 190_000_000,
+    source: 'DEFCCS (Rapport bilan 2025-2026)',
+    notes: null,
+  },
+  {
+    year: 2017,
+    campaignLabel: '2016-2017',
+    huntersTouristes: 2312,
+    huntersResidentsCoutumiers: 333,
+    huntersTotal: 2645,
+    permitsTouristes: 2312,
+    permitsResidents: 348,
+    permitsCoutumiers: 42,
+    permitsTotal: 2702,
+    prelevCanards: 5859,
+    prelevColumbides: 58896,
+    prelevFrancolins: 15266,
+    prelevGangas: 3982,
+    prelevPhacocheres: 412,
+    prelevPintades: 1402,
+    prelevTotal: 85817,
+    falemeQuota: 20,
+    falemeExecute: 8,
+    falemeTauxPct: 40,
+    recettesFcfa: 196_000_000,
+    source: 'DEFCCS (Rapport bilan 2025-2026)',
+    notes: null,
+  },
+  {
+    year: 2018,
+    campaignLabel: '2017-2018',
+    huntersTouristes: 2302,
+    huntersResidentsCoutumiers: 352,
+    huntersTotal: 2654,
+    permitsTouristes: 2320,
+    permitsResidents: 352,
+    permitsCoutumiers: 58,
+    permitsTotal: 2744,
+    prelevCanards: 4644,
+    prelevColumbides: 91348,
+    prelevFrancolins: 19276,
+    prelevGangas: 5038,
+    prelevPhacocheres: 314,
+    prelevPintades: 2455,
+    prelevTotal: 123075,
+    falemeQuota: 20,
+    falemeExecute: 7,
+    falemeTauxPct: 35,
+    recettesFcfa: 205_000_000,
+    source: 'DEFCCS (Rapport bilan 2025-2026)',
+    notes: null,
+  },
+  {
+    year: 2019,
+    campaignLabel: '2018-2019',
+    huntersTouristes: 2195,
+    huntersResidentsCoutumiers: 241,
+    huntersTotal: 2436,
+    permitsTouristes: 2394,
+    permitsResidents: 264,
+    permitsCoutumiers: 58,
+    permitsTotal: 2716,
+    prelevCanards: 4256,
+    prelevColumbides: 88331,
+    prelevFrancolins: 36083,
+    prelevGangas: 5218,
+    prelevPhacocheres: 333,
+    prelevPintades: 2033,
+    prelevTotal: 136254,
+    falemeQuota: 20,
+    falemeExecute: 11,
+    falemeTauxPct: 55,
+    recettesFcfa: 221_000_000,
+    source: 'DEFCCS (Rapport bilan 2025-2026)',
+    notes: null,
+  },
+  {
+    year: 2020,
+    campaignLabel: '2019-2020',
+    huntersTouristes: 1766,
+    huntersResidentsCoutumiers: 137,
+    huntersTotal: 1903,
+    permitsTouristes: 1906,
+    permitsResidents: 319,
+    permitsCoutumiers: 47,
+    permitsTotal: 2272,
+    prelevCanards: 1794,
+    prelevColumbides: 6664,
+    prelevFrancolins: 14847,
+    prelevGangas: 3463,
+    prelevPhacocheres: 181,
+    prelevPintades: 1497,
+    prelevTotal: 28446,
+    falemeQuota: 20,
+    falemeExecute: 3,
+    falemeTauxPct: 15,
+    recettesFcfa: 164_000_000,
+    source: 'DEFCCS (Rapport bilan 2025-2026)',
+    notes: null,
+  },
+  {
+    year: 2021,
+    campaignLabel: '2020-2021',
+    huntersTouristes: 151,
+    huntersResidentsCoutumiers: 81,
+    huntersTotal: 232,
+    permitsTouristes: 164,
+    permitsResidents: 208,
+    permitsCoutumiers: 29,
+    permitsTotal: 401,
+    prelevCanards: 742,
+    prelevColumbides: 22813,
+    prelevFrancolins: 2408,
+    prelevGangas: 420,
+    prelevPhacocheres: 41,
+    prelevPintades: 610,
+    prelevTotal: 27034,
+    falemeQuota: 20,
+    falemeExecute: 5,
+    falemeTauxPct: 25,
+    recettesFcfa: 42_000_000,
+    source: 'DEFCCS (Rapport bilan 2025-2026)',
+    notes: 'Impact pandémie Covid-19',
+  },
+  {
+    year: 2022,
+    campaignLabel: '2021-2022',
+    huntersTouristes: 2598,
+    huntersResidentsCoutumiers: 154,
+    huntersTotal: 2752,
+    permitsTouristes: 2721,
+    permitsResidents: 257,
+    permitsCoutumiers: 34,
+    permitsTotal: 3012,
+    prelevCanards: 3687,
+    prelevColumbides: 68122,
+    prelevFrancolins: 18882,
+    prelevGangas: 3823,
+    prelevPhacocheres: 300,
+    prelevPintades: 3648,
+    prelevTotal: 98462,
+    falemeQuota: 20,
+    falemeExecute: 8,
+    falemeTauxPct: 40,
+    recettesFcfa: 191_000_000,
+    source: 'DEFCCS (Rapport bilan 2025-2026)',
+    notes: null,
+  },
+  {
+    year: 2023,
+    campaignLabel: '2022-2023',
+    huntersTouristes: 1853,
+    huntersResidentsCoutumiers: 174,
+    huntersTotal: 2084,
+    permitsTouristes: 2405,
+    permitsResidents: 226,
+    permitsCoutumiers: 57,
+    permitsTotal: 2688,
+    prelevCanards: 4294,
+    prelevColumbides: 73701,
+    prelevFrancolins: 14989,
+    prelevGangas: 2909,
+    prelevPhacocheres: 248,
+    prelevPintades: 3712,
+    prelevTotal: 99853,
+    falemeQuota: 20,
+    falemeExecute: 6,
+    falemeTauxPct: 30,
+    recettesFcfa: 186_000_000,
+    source: 'DEFCCS (Rapport bilan 2025-2026)',
+    notes: null,
+  },
+  {
+    year: 2024,
+    campaignLabel: '2023-2024',
+    huntersTouristes: 1838,
+    huntersResidentsCoutumiers: 382,
+    huntersTotal: 2220,
+    permitsTouristes: 2269,
+    permitsResidents: 295,
+    permitsCoutumiers: 67,
+    permitsTotal: 2631,
+    prelevCanards: 4168,
+    prelevColumbides: 60777,
+    prelevFrancolins: 16157,
+    prelevGangas: 3226,
+    prelevPhacocheres: 310,
+    prelevPintades: 2119,
+    prelevTotal: 86757,
+    falemeQuota: 21,
+    falemeExecute: 6,
+    falemeTauxPct: 28,
+    recettesFcfa: 179_000_000,
+    source: 'DEFCCS (Rapport bilan 2025-2026)',
+    notes: null,
+  },
+  {
+    year: 2025,
+    campaignLabel: '2024-2025',
+    huntersTouristes: 2098,
+    huntersResidentsCoutumiers: 305,
+    huntersTotal: 2403,
+    permitsTouristes: 2165,
+    permitsResidents: 263,
+    permitsCoutumiers: 45,
+    permitsTotal: 2473,
+    prelevCanards: 2043,
+    prelevColumbides: 47646,
+    prelevFrancolins: 10768,
+    prelevGangas: 2576,
+    prelevPhacocheres: 182,
+    prelevPintades: 2048,
+    prelevTotal: 65263,
+    falemeQuota: 18,
+    falemeExecute: 4,
+    falemeTauxPct: 22,
+    recettesFcfa: 245_000_000,
+    source: 'DEFCCS (Rapport bilan 2025-2026)',
+    notes: null,
+  },
+  {
+    year: 2026,
+    campaignLabel: '2025-2026',
+    huntersTouristes: 2107,
+    huntersResidentsCoutumiers: 262,
+    huntersTotal: 2369,
+    permitsTouristes: 2535,
+    permitsResidents: 245,
+    permitsCoutumiers: 88,
+    permitsTotal: 2868,
+    prelevCanards: 2928,
+    prelevColumbides: 53530,
+    prelevFrancolins: 13076,
+    prelevGangas: 3495,
+    prelevPhacocheres: 160,
+    prelevPintades: 4962,
+    prelevTotal: 78151,
+    falemeQuota: 14,
+    falemeExecute: 2,
+    falemeTauxPct: 14,
+    recettesFcfa: 184_000_000,
+    source: 'DEFCCS (Rapport bilan 2025-2026)',
+    notes: null,
+  },
+];
+
+let ensurePromise: Promise<void> | null = null;
+
+export function ensureChasseArchivesTable(): Promise<void> {
+  if (!ensurePromise) {
+    ensurePromise = db
+      .execute(sql`
+        CREATE TABLE IF NOT EXISTS chasse_archives_historiques (
+          year INTEGER PRIMARY KEY,
+          campaign_label TEXT NOT NULL,
+          hunters_touristes INTEGER,
+          hunters_residents_coutumiers INTEGER,
+          hunters_total INTEGER,
+          permits_touristes INTEGER,
+          permits_residents INTEGER,
+          permits_coutumiers INTEGER,
+          permits_total INTEGER,
+          prelev_canards INTEGER,
+          prelev_columbides INTEGER,
+          prelev_francolins INTEGER,
+          prelev_gangas INTEGER,
+          prelev_phacocheres INTEGER,
+          prelev_pintades INTEGER,
+          prelev_total INTEGER,
+          faleme_quota INTEGER,
+          faleme_execute INTEGER,
+          faleme_taux_pct NUMERIC(6, 2),
+          recettes_fcfa BIGINT,
+          source TEXT DEFAULT 'DEFCCS',
+          notes TEXT,
+          updated_by INTEGER,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      ` as any)
+      .then(() => undefined)
+      .catch((err) => {
+        ensurePromise = null;
+        throw err;
+      });
+  }
+  return ensurePromise;
+}
+
+const extractRows = (r: any): any[] => (Array.isArray(r) ? r : r?.rows || []);
+
+function toNullableInt(v: any): number | null {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.round(n) : null;
+}
+
+function toNullableNum(v: any): number | null {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+}
+
+function mapDbRow(r: any): ChasseArchiveRecord {
+  return {
+    year: Number(r.year),
+    campaignLabel: String(r.campaign_label || `${Number(r.year) - 1}-${Number(r.year)}`),
+    huntersTouristes: toNullableInt(r.hunters_touristes),
+    huntersResidentsCoutumiers: toNullableInt(r.hunters_residents_coutumiers),
+    huntersTotal: toNullableInt(r.hunters_total),
+    permitsTouristes: toNullableInt(r.permits_touristes),
+    permitsResidents: toNullableInt(r.permits_residents),
+    permitsCoutumiers: toNullableInt(r.permits_coutumiers),
+    permitsTotal: toNullableInt(r.permits_total),
+    prelevCanards: toNullableInt(r.prelev_canards),
+    prelevColumbides: toNullableInt(r.prelev_columbides),
+    prelevFrancolins: toNullableInt(r.prelev_francolins),
+    prelevGangas: toNullableInt(r.prelev_gangas),
+    prelevPhacocheres: toNullableInt(r.prelev_phacocheres),
+    prelevPintades: toNullableInt(r.prelev_pintades),
+    prelevTotal: toNullableInt(r.prelev_total),
+    falemeQuota: toNullableInt(r.faleme_quota),
+    falemeExecute: toNullableInt(r.faleme_execute),
+    falemeTauxPct: toNullableNum(r.faleme_taux_pct),
+    recettesFcfa: toNullableInt(r.recettes_fcfa),
+    source: String(r.source || 'DEFCCS'),
+    notes: r.notes ? String(r.notes) : null,
+    updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : null,
+  };
+}
+
+function normalizeInputRow(raw: Partial<ParsedArchiveRow & ChasseArchiveRecord>): ChasseArchiveRecord | null {
+  const year = Number(raw.year);
+  if (!Number.isInteger(year) || year < 1990 || year > 2100) return null;
+
+  const campaignLabel =
+    typeof raw.campaignLabel === 'string' && raw.campaignLabel.trim()
+      ? raw.campaignLabel.trim()
+      : `${year - 1}-${year}`;
+
+  const huntersTouristes = toNullableInt(raw.huntersTouristes);
+  const huntersResidentsCoutumiers = toNullableInt(raw.huntersResidentsCoutumiers);
+  let huntersTotal = toNullableInt(raw.huntersTotal);
+  if (huntersTotal === null && (huntersTouristes !== null || huntersResidentsCoutumiers !== null)) {
+    huntersTotal = (huntersTouristes ?? 0) + (huntersResidentsCoutumiers ?? 0);
+  }
+
+  const permitsTouristes = toNullableInt(raw.permitsTouristes);
+  const permitsResidents = toNullableInt(raw.permitsResidents);
+  const permitsCoutumiers = toNullableInt(raw.permitsCoutumiers);
+  let permitsTotal = toNullableInt(raw.permitsTotal);
+  if (
+    permitsTotal === null &&
+    (permitsTouristes !== null || permitsResidents !== null || permitsCoutumiers !== null)
+  ) {
+    permitsTotal = (permitsTouristes ?? 0) + (permitsResidents ?? 0) + (permitsCoutumiers ?? 0);
+  }
+
+  const prelevCanards = toNullableInt(raw.prelevCanards);
+  const prelevColumbides = toNullableInt(raw.prelevColumbides);
+  const prelevFrancolins = toNullableInt(raw.prelevFrancolins);
+  const prelevGangas = toNullableInt(raw.prelevGangas);
+  const prelevPhacocheres = toNullableInt(raw.prelevPhacocheres);
+  const prelevPintades = toNullableInt(raw.prelevPintades);
+  let prelevTotal = toNullableInt(raw.prelevTotal);
+  const famVals = [
+    prelevCanards,
+    prelevColumbides,
+    prelevFrancolins,
+    prelevGangas,
+    prelevPhacocheres,
+    prelevPintades,
+  ];
+  if (prelevTotal === null && famVals.some((v) => v !== null)) {
+    prelevTotal = famVals.reduce<number>((sum, v) => sum + (v ?? 0), 0);
+  }
+
+  const falemeQuota = toNullableInt(raw.falemeQuota);
+  const falemeExecute = toNullableInt(raw.falemeExecute);
+  let falemeTauxPct = toNullableNum(raw.falemeTauxPct);
+  if (falemeTauxPct === null && falemeQuota !== null && falemeQuota > 0 && falemeExecute !== null) {
+    falemeTauxPct = Math.round((falemeExecute / falemeQuota) * 10000) / 100;
+  }
+
+  const recettesFcfa = toNullableInt(raw.recettesFcfa);
+
+  return {
+    year,
+    campaignLabel,
+    huntersTouristes,
+    huntersResidentsCoutumiers,
+    huntersTotal,
+    permitsTouristes,
+    permitsResidents,
+    permitsCoutumiers,
+    permitsTotal,
+    prelevCanards,
+    prelevColumbides,
+    prelevFrancolins,
+    prelevGangas,
+    prelevPhacocheres,
+    prelevPintades,
+    prelevTotal,
+    falemeQuota,
+    falemeExecute,
+    falemeTauxPct,
+    recettesFcfa,
+    source: typeof raw.source === 'string' && raw.source.trim() ? raw.source.trim() : 'Import Admin',
+    notes: typeof raw.notes === 'string' && raw.notes.trim() ? raw.notes.trim() : null,
+  };
+}
+
+function computeSeriesStats(values: number[]) {
+  if (values.length === 0) {
+    return { count: 0, total: 0, mean: 0, stdDev: 0, cvPct: 0, min: 0, max: 0 };
+  }
+  const count = values.length;
+  const total = values.reduce((a, b) => a + b, 0);
+  const mean = total / count;
+  const variance =
+    count > 1
+      ? values.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / (count - 1)
+      : 0;
+  const stdDev = Math.sqrt(variance);
+  const cvPct = mean > 0 ? Math.round((stdDev / mean) * 1000) / 10 : 0;
+  return {
+    count,
+    total: Math.round(total),
+    mean: Math.round(mean),
+    stdDev: Math.round(stdDev),
+    cvPct,
+    min: Math.min(...values),
+    max: Math.max(...values),
+  };
+}
+
+export async function listChasseArchives(): Promise<ChasseArchiveRecord[]> {
+  await ensureChasseArchivesTable();
+  const res = await db.execute(
+    sql`SELECT * FROM chasse_archives_historiques ORDER BY year ASC` as any
+  );
+  return extractRows(res).map(mapDbRow);
+}
+
+// GET /api/archives/chasse - Lire toutes les archives historiques cynégétiques
+router.get('/chasse', isAuthenticated, async (_req: Request, res: Response) => {
+  try {
+    const rows = await listChasseArchives();
+    const recettesVals = rows.map((r) => r.recettesFcfa).filter((v): v is number => v !== null);
+    const huntersVals = rows.map((r) => r.huntersTotal).filter((v): v is number => v !== null);
+    const permitsVals = rows.map((r) => r.permitsTotal).filter((v): v is number => v !== null);
+    const prelevVals = rows.map((r) => r.prelevTotal).filter((v): v is number => v !== null);
+    const falemeTauxVals = rows.map((r) => r.falemeTauxPct).filter((v): v is number => v !== null);
+
+    return res.json({
+      hasData: rows.length > 0,
+      count: rows.length,
+      yearRange: rows.length > 0 ? { min: rows[0].year, max: rows[rows.length - 1].year } : null,
+      rows,
+      summary: {
+        recettes: computeSeriesStats(recettesVals),
+        hunters: computeSeriesStats(huntersVals),
+        permits: computeSeriesStats(permitsVals),
+        prelevements: computeSeriesStats(prelevVals),
+        falemeTauxMean:
+          falemeTauxVals.length > 0
+            ? Math.round((falemeTauxVals.reduce((a, b) => a + b, 0) / falemeTauxVals.length) * 10) / 10
+            : 0,
+      },
+    });
+  } catch (error) {
+    console.error('Erreur GET /api/archives/chasse:', error);
+    return res.status(500).json({ message: 'Erreur lors du chargement des archives cynégétiques' });
+  }
+});
+
+// POST /api/archives/chasse/parse-file - Prévisualiser un fichier CSV ou Excel (.xlsx) sans modifier la base
+router.post(
+  '/chasse/parse-file',
+  isAuthenticated,
+  isAdmin,
+  upload.single('file'),
+  async (req: Request, res: Response) => {
+    try {
+      const file = (req as any).file as Express.Multer.File | undefined;
+      if (!file || !file.buffer) {
+        return res.status(400).json({ message: 'Aucun fichier fourni (formats acceptés : .xlsx, .csv)' });
+      }
+      const filename = file.originalname || 'import.csv';
+      if (!/\.(xlsx|csv|txt)$/i.test(filename)) {
+        return res.status(400).json({
+          message: 'Format non supporté. Veuillez téléverser un fichier Excel (.xlsx) ou CSV (.csv).',
+        });
+      }
+
+      const parsed = parseArchiveSpreadsheet(file.buffer, filename);
+      if (parsed.rows.length === 0) {
+        return res.status(422).json({
+          message:
+            'Aucune ligne annuelle valide détectée. Vérifiez que le fichier contient une colonne "Année" ou "Campagne" (ex: 2024-2025).',
+          warnings: parsed.warnings,
+          sheetNames: parsed.sheetNames,
+        });
+      }
+
+      return res.json(parsed);
+    } catch (error: any) {
+      console.error('Erreur POST /api/archives/chasse/parse-file:', error);
+      return res.status(400).json({
+        message: error?.message || 'Impossible de lire ce fichier CSV/Excel.',
+      });
+    }
+  }
+);
+
+async function upsertArchiveRow(row: ChasseArchiveRecord, mode: 'merge' | 'replace', userId: number | null) {
+  if (mode === 'replace') {
+    await db.execute(sql`
+      INSERT INTO chasse_archives_historiques (
+        year, campaign_label,
+        hunters_touristes, hunters_residents_coutumiers, hunters_total,
+        permits_touristes, permits_residents, permits_coutumiers, permits_total,
+        prelev_canards, prelev_columbides, prelev_francolins, prelev_gangas, prelev_phacocheres, prelev_pintades, prelev_total,
+        faleme_quota, faleme_execute, faleme_taux_pct,
+        recettes_fcfa, source, notes, updated_by, updated_at
+      ) VALUES (
+        ${row.year}, ${row.campaignLabel},
+        ${row.huntersTouristes}, ${row.huntersResidentsCoutumiers}, ${row.huntersTotal},
+        ${row.permitsTouristes}, ${row.permitsResidents}, ${row.permitsCoutumiers}, ${row.permitsTotal},
+        ${row.prelevCanards}, ${row.prelevColumbides}, ${row.prelevFrancolins}, ${row.prelevGangas}, ${row.prelevPhacocheres}, ${row.prelevPintades}, ${row.prelevTotal},
+        ${row.falemeQuota}, ${row.falemeExecute}, ${row.falemeTauxPct},
+        ${row.recettesFcfa}, ${row.source}, ${row.notes}, ${userId}, NOW()
+      )
+      ON CONFLICT (year) DO UPDATE SET
+        campaign_label = EXCLUDED.campaign_label,
+        hunters_touristes = EXCLUDED.hunters_touristes,
+        hunters_residents_coutumiers = EXCLUDED.hunters_residents_coutumiers,
+        hunters_total = EXCLUDED.hunters_total,
+        permits_touristes = EXCLUDED.permits_touristes,
+        permits_residents = EXCLUDED.permits_residents,
+        permits_coutumiers = EXCLUDED.permits_coutumiers,
+        permits_total = EXCLUDED.permits_total,
+        prelev_canards = EXCLUDED.prelev_canards,
+        prelev_columbides = EXCLUDED.prelev_columbides,
+        prelev_francolins = EXCLUDED.prelev_francolins,
+        prelev_gangas = EXCLUDED.prelev_gangas,
+        prelev_phacocheres = EXCLUDED.prelev_phacocheres,
+        prelev_pintades = EXCLUDED.prelev_pintades,
+        prelev_total = EXCLUDED.prelev_total,
+        faleme_quota = EXCLUDED.faleme_quota,
+        faleme_execute = EXCLUDED.faleme_execute,
+        faleme_taux_pct = EXCLUDED.faleme_taux_pct,
+        recettes_fcfa = EXCLUDED.recettes_fcfa,
+        source = EXCLUDED.source,
+        notes = EXCLUDED.notes,
+        updated_by = EXCLUDED.updated_by,
+        updated_at = NOW()
+    ` as any);
+  } else {
+    // Mode fusion intelligente : les cellules vides (NULL) d'un import partiel ne détruisent jamais les autres colonnes déjà archivées
+    await db.execute(sql`
+      INSERT INTO chasse_archives_historiques (
+        year, campaign_label,
+        hunters_touristes, hunters_residents_coutumiers, hunters_total,
+        permits_touristes, permits_residents, permits_coutumiers, permits_total,
+        prelev_canards, prelev_columbides, prelev_francolins, prelev_gangas, prelev_phacocheres, prelev_pintades, prelev_total,
+        faleme_quota, faleme_execute, faleme_taux_pct,
+        recettes_fcfa, source, notes, updated_by, updated_at
+      ) VALUES (
+        ${row.year}, ${row.campaignLabel},
+        ${row.huntersTouristes}, ${row.huntersResidentsCoutumiers}, ${row.huntersTotal},
+        ${row.permitsTouristes}, ${row.permitsResidents}, ${row.permitsCoutumiers}, ${row.permitsTotal},
+        ${row.prelevCanards}, ${row.prelevColumbides}, ${row.prelevFrancolins}, ${row.prelevGangas}, ${row.prelevPhacocheres}, ${row.prelevPintades}, ${row.prelevTotal},
+        ${row.falemeQuota}, ${row.falemeExecute}, ${row.falemeTauxPct},
+        ${row.recettesFcfa}, ${row.source}, ${row.notes}, ${userId}, NOW()
+      )
+      ON CONFLICT (year) DO UPDATE SET
+        campaign_label = COALESCE(NULLIF(EXCLUDED.campaign_label, ''), chasse_archives_historiques.campaign_label),
+        hunters_touristes = COALESCE(EXCLUDED.hunters_touristes, chasse_archives_historiques.hunters_touristes),
+        hunters_residents_coutumiers = COALESCE(EXCLUDED.hunters_residents_coutumiers, chasse_archives_historiques.hunters_residents_coutumiers),
+        hunters_total = COALESCE(EXCLUDED.hunters_total, chasse_archives_historiques.hunters_total),
+        permits_touristes = COALESCE(EXCLUDED.permits_touristes, chasse_archives_historiques.permits_touristes),
+        permits_residents = COALESCE(EXCLUDED.permits_residents, chasse_archives_historiques.permits_residents),
+        permits_coutumiers = COALESCE(EXCLUDED.permits_coutumiers, chasse_archives_historiques.permits_coutumiers),
+        permits_total = COALESCE(EXCLUDED.permits_total, chasse_archives_historiques.permits_total),
+        prelev_canards = COALESCE(EXCLUDED.prelev_canards, chasse_archives_historiques.prelev_canards),
+        prelev_columbides = COALESCE(EXCLUDED.prelev_columbides, chasse_archives_historiques.prelev_columbides),
+        prelev_francolins = COALESCE(EXCLUDED.prelev_francolins, chasse_archives_historiques.prelev_francolins),
+        prelev_gangas = COALESCE(EXCLUDED.prelev_gangas, chasse_archives_historiques.prelev_gangas),
+        prelev_phacocheres = COALESCE(EXCLUDED.prelev_phacocheres, chasse_archives_historiques.prelev_phacocheres),
+        prelev_pintades = COALESCE(EXCLUDED.prelev_pintades, chasse_archives_historiques.prelev_pintades),
+        prelev_total = COALESCE(EXCLUDED.prelev_total, chasse_archives_historiques.prelev_total),
+        faleme_quota = COALESCE(EXCLUDED.faleme_quota, chasse_archives_historiques.faleme_quota),
+        faleme_execute = COALESCE(EXCLUDED.faleme_execute, chasse_archives_historiques.faleme_execute),
+        faleme_taux_pct = COALESCE(EXCLUDED.faleme_taux_pct, chasse_archives_historiques.faleme_taux_pct),
+        recettes_fcfa = COALESCE(EXCLUDED.recettes_fcfa, chasse_archives_historiques.recettes_fcfa),
+        source = COALESCE(NULLIF(EXCLUDED.source, ''), chasse_archives_historiques.source),
+        notes = COALESCE(EXCLUDED.notes, chasse_archives_historiques.notes),
+        updated_by = EXCLUDED.updated_by,
+        updated_at = NOW()
+    ` as any);
+  }
+}
+
+// POST /api/archives/chasse/import - Enregistrer un lot de lignes validées (CSV/Excel)
+router.post('/chasse/import', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
+  try {
+    await ensureChasseArchivesTable();
+    const rawRows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    const mode: 'merge' | 'replace' = req.body?.mode === 'replace' ? 'replace' : 'merge';
+    if (rawRows.length === 0) {
+      return res.status(400).json({ message: 'Aucune ligne à importer.' });
+    }
+
+    const userId = Number((req.user as any)?.id) || null;
+    const existingRes = await db.execute(sql`SELECT year FROM chasse_archives_historiques` as any);
+    const existingYears = new Set<number>(extractRows(existingRes).map((r) => Number(r.year)));
+
+    let inserted = 0;
+    let updated = 0;
+    let skipped = 0;
+
+    for (const raw of rawRows) {
+      const normalized = normalizeInputRow(raw);
+      if (!normalized) {
+        skipped++;
+        continue;
+      }
+      await upsertArchiveRow(normalized, mode, userId);
+      if (existingYears.has(normalized.year)) {
+        updated++;
+      } else {
+        existingYears.add(normalized.year);
+        inserted++;
+      }
+    }
+
+    return res.json({
+      success: true,
+      inserted,
+      updated,
+      skipped,
+      total: inserted + updated,
+    });
+  } catch (error) {
+    console.error('Erreur POST /api/archives/chasse/import:', error);
+    return res.status(500).json({ message: 'Erreur lors de l\'import des archives cynégétiques' });
+  }
+});
+
+// POST /api/archives/chasse/seed-official - Charger le référentiel officiel DEFCCS 2014-2026 (+ Tableau 3 Régions x Espèces)
+router.post('/chasse/seed-official', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
+  try {
+    await ensureChasseArchivesTable();
+    await ensurePressureArchivesTable();
+    const userId = Number((req.user as any)?.id) || null;
+    const mode: 'merge' | 'replace' = req.body?.mode === 'replace' ? 'replace' : 'merge';
+
+    for (const row of OFFICIAL_DEFCCS_ARCHIVES) {
+      await upsertArchiveRow(row, mode, userId);
+    }
+    for (const pr of OFFICIAL_DEFCCS_PRESSURE_ARCHIVES) {
+      await upsertPressureArchiveRow(pr, userId);
+    }
+
+    const rows = await listChasseArchives();
+    return res.json({
+      success: true,
+      loaded: OFFICIAL_DEFCCS_ARCHIVES.length,
+      pressureLoaded: OFFICIAL_DEFCCS_PRESSURE_ARCHIVES.length,
+      total: rows.length,
+    });
+  } catch (error) {
+    console.error('Erreur POST /api/archives/chasse/seed-official:', error);
+    return res.status(500).json({ message: 'Erreur lors du chargement des données officielles DEFCCS' });
+  }
+});
+
+let ensurePressurePromise: Promise<void> | null = null;
+
+export function ensurePressureArchivesTable(): Promise<void> {
+  if (!ensurePressurePromise) {
+    ensurePressurePromise = db
+      .execute(sql`
+        CREATE TABLE IF NOT EXISTS chasse_archives_pression_regionale (
+          id SERIAL PRIMARY KEY,
+          year INTEGER NOT NULL,
+          campaign_label TEXT NOT NULL,
+          region TEXT NOT NULL,
+          species_name TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'petite_chasse',
+          quantity INTEGER NOT NULL DEFAULT 0,
+          source TEXT DEFAULT 'DEFCCS',
+          updated_by INTEGER,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (year, region, species_name)
+        )
+      ` as any)
+      .then(() => undefined)
+      .catch((err) => {
+        ensurePressurePromise = null;
+        throw err;
+      });
+  }
+  return ensurePressurePromise;
+}
+
+async function upsertPressureArchiveRow(row: PressureArchiveRowInput, userId: number | null) {
+  await db.execute(sql`
+    INSERT INTO chasse_archives_pression_regionale (
+      year, campaign_label, region, species_name, category, quantity, source, updated_by, updated_at
+    ) VALUES (
+      ${row.year}, ${row.campaignLabel}, ${row.region}, ${row.speciesName},
+      ${row.category}, ${row.quantity}, ${row.source || 'DEFCCS'}, ${userId}, NOW()
+    )
+    ON CONFLICT (year, region, species_name) DO UPDATE SET
+      campaign_label = EXCLUDED.campaign_label,
+      category = EXCLUDED.category,
+      quantity = EXCLUDED.quantity,
+      source = EXCLUDED.source,
+      updated_by = EXCLUDED.updated_by,
+      updated_at = NOW()
+  ` as any);
+}
+
+// GET /api/archives/chasse/pressure - Lire les archives de pression régionale (Tableau 3) + campagnes live
+router.get('/chasse/pressure', isAuthenticated, async (req: Request, res: Response) => {
+  try {
+    await ensurePressureArchivesTable();
+    await ensureChasseArchivesTable();
+
+    // Auto-synchronisation douce : si les archives DEFCCS 2014-2026 sont déjà chargées dans
+    // chasse_archives_historiques mais que la nouvelle table chasse_archives_pression_regionale
+    // est encore vide, on hydrate automatiquement les Tableaux 3 officiels (2023-2024 et 2025-2026).
+    const existingPressureCntRes = await db
+      .execute(sql`SELECT COUNT(*)::int AS cnt FROM chasse_archives_pression_regionale` as any)
+      .then(extractRows)
+      .catch(() => [{ cnt: 0 }]);
+    const existingPressureCnt = Number(existingPressureCntRes[0]?.cnt || 0);
+    if (existingPressureCnt === 0) {
+      const defccsMainCntRes = await db
+        .execute(
+          sql`SELECT COUNT(*)::int AS cnt FROM chasse_archives_historiques WHERE COALESCE(source, '') ILIKE '%DEFCCS%'` as any
+        )
+        .then(extractRows)
+        .catch(() => [{ cnt: 0 }]);
+      if (Number(defccsMainCntRes[0]?.cnt || 0) > 0) {
+        for (const pr of OFFICIAL_DEFCCS_PRESSURE_ARCHIVES) {
+          await upsertPressureArchiveRow(pr, null);
+        }
+      }
+    }
+    const rawRegion = String(req.query.region || '').trim();
+    const normStr = (s: any) =>
+      String(s || '')
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '');
+    const targetRegionNorm =
+      rawRegion && normStr(rawRegion) !== 'toutes' && normStr(rawRegion) !== 'all' && normStr(rawRegion) !== 'national'
+        ? normStr(rawRegion)
+        : '';
+
+    const [archivedRes, liveRes] = await Promise.all([
+      db.execute(sql`
+        SELECT year, campaign_label, region, species_name, category, quantity, source
+        FROM chasse_archives_pression_regionale
+        WHERE quantity > 0
+        ORDER BY year DESC, quantity DESC
+      ` as any).then(extractRows).catch(() => []),
+      db.execute(sql`
+        SELECT
+          EXTRACT(YEAR FROM ha.created_at)::int AS year,
+          COALESCE(NULLIF(TRIM(ha.region), ''), NULLIF(TRIM(hu.region), ''), 'DEFCCS') AS region,
+          COALESCE(NULLIF(TRIM(ha.species_name), ''), 'Non précisée') AS species_name,
+          COALESCE(NULLIF(TRIM(es.groupe), ''), NULLIF(TRIM(p.type), ''), 'petite_chasse') AS category,
+          SUM(GREATEST(COALESCE(ha.quantity, 1), 1))::int AS quantity
+        FROM hunting_activities ha
+        LEFT JOIN hunters hu ON hu.id = ha.hunter_id
+        LEFT JOIN permits p ON p.id = ha.permit_id
+        LEFT JOIN especes es ON LOWER(TRIM(es.nom)) = LOWER(TRIM(ha.species_name))
+        WHERE ha.created_at IS NOT NULL
+        GROUP BY 1, 2, 3, 4
+      ` as any).then(extractRows).catch(() => []),
+    ]);
+
+    const normCat = (c: string): 'petite_chasse' | 'gibier_eau' | 'grande_chasse' => {
+      const n = normStr(c);
+      if (n.includes('eau') || n.includes('water')) return 'gibier_eau';
+      if (n.includes('grande')) return 'grande_chasse';
+      return 'petite_chasse';
+    };
+
+    const matchesReg = (reg: string) => {
+      if (!targetRegionNorm) return true;
+      const rn = normStr(reg);
+      return Boolean(rn && (rn === targetRegionNorm || rn.includes(targetRegionNorm) || targetRegionNorm.includes(rn)));
+    };
+
+    const archivedRows = archivedRes
+      .filter((r) => matchesReg(r.region))
+      .map((r) => ({
+        year: Number(r.year),
+        campaignLabel: String(r.campaign_label || `${Number(r.year) - 1}-${Number(r.year)}`),
+        region: String(r.region || 'DEFCCS').toUpperCase(),
+        speciesName: String(r.species_name || 'Non précisée'),
+        category: normCat(r.category),
+        quantity: Number(r.quantity || 0),
+        source: 'archive' as const,
+      }));
+
+    const liveRows = liveRes
+      .filter((r) => matchesReg(r.region) && Number(r.quantity || 0) > 0)
+      .map((r) => ({
+        year: Number(r.year) || new Date().getFullYear(),
+        campaignLabel: `Campagne live (${Number(r.year) || new Date().getFullYear()})`,
+        region: String(r.region || 'DEFCCS').toUpperCase(),
+        speciesName: String(r.species_name || 'Non précisée'),
+        category: normCat(r.category),
+        quantity: Number(r.quantity || 0),
+        source: 'live' as const,
+      }));
+
+    const yearMetaMap = new Map<number, { year: number; campaignLabel: string; total: number; regionsCount: number; speciesCount: number }>();
+    const regSets = new Map<number, Set<string>>();
+    const spSets = new Map<number, Set<string>>();
+    for (const r of archivedRows) {
+      const prev = yearMetaMap.get(r.year) || {
+        year: r.year,
+        campaignLabel: r.campaignLabel,
+        total: 0,
+        regionsCount: 0,
+        speciesCount: 0,
+      };
+      prev.total += r.quantity;
+      if (!regSets.has(r.year)) regSets.set(r.year, new Set());
+      if (!spSets.has(r.year)) spSets.set(r.year, new Set());
+      regSets.get(r.year)!.add(r.region);
+      spSets.get(r.year)!.add(r.speciesName.toLowerCase());
+      prev.regionsCount = regSets.get(r.year)!.size;
+      prev.speciesCount = spSets.get(r.year)!.size;
+      yearMetaMap.set(r.year, prev);
+    }
+
+    const archivedYears = Array.from(yearMetaMap.values()).sort((a, b) => a.year - b.year);
+
+    return res.json({
+      archivedYears,
+      archivedRows,
+      liveRows,
+      hasArchivedPressure: archivedRows.length > 0,
+    });
+  } catch (error) {
+    console.error('Erreur GET /api/archives/chasse/pressure:', error);
+    return res.status(500).json({ message: 'Erreur lors du chargement de la pression cynégétique archivée' });
+  }
+});
+
+// POST /api/archives/chasse/pressure/parse-file - Prévisualiser un import Tableau 3 (CSV ou Excel)
+router.post(
+  '/chasse/pressure/parse-file',
+  isAuthenticated,
+  isAdmin,
+  upload.single('file'),
+  async (req: Request, res: Response) => {
+    try {
+      const file = (req as any).file as Express.Multer.File | undefined;
+      if (!file || !file.buffer) {
+        return res.status(400).json({ message: 'Aucun fichier fourni (formats acceptés : .xlsx, .csv)' });
+      }
+      const defaultYear = req.body?.year ? Number(req.body.year) : undefined;
+      const parsed = parsePressureSpreadsheet(file.buffer, file.originalname || 'pression.csv', defaultYear);
+      if (parsed.rows.length === 0) {
+        return res.status(422).json({
+          message:
+            'Aucune donnée Région × Espèce détectée. Utilisez le modèle Excel/CSV (Année, Région, Espèce, Catégorie, Quantité) ou un Tableau 3 DEFCCS.',
+          warnings: parsed.warnings,
+        });
+      }
+      return res.json(parsed);
+    } catch (error: any) {
+      console.error('Erreur POST /api/archives/chasse/pressure/parse-file:', error);
+      return res.status(400).json({ message: error?.message || 'Impossible de lire ce fichier.' });
+    }
+  }
+);
+
+// POST /api/archives/chasse/pressure/import - Enregistrer les lignes Régions × Espèces archivées
+router.post('/chasse/pressure/import', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
+  try {
+    await ensurePressureArchivesTable();
+    const rawRows = Array.isArray(req.body?.rows) ? (req.body.rows as ParsedPressureRow[]) : [];
+    const replaceYear = Boolean(req.body?.replaceYear);
+    if (rawRows.length === 0) {
+      return res.status(400).json({ message: 'Aucune ligne à importer.' });
+    }
+
+    const userId = Number((req.user as any)?.id) || null;
+    if (replaceYear) {
+      const years = Array.from(new Set(rawRows.map((r) => Number(r.year)).filter((y) => Number.isInteger(y))));
+      for (const y of years) {
+        await db.execute(sql`DELETE FROM chasse_archives_pression_regionale WHERE year = ${y}` as any);
+      }
+    }
+
+    let saved = 0;
+    for (const r of rawRows) {
+      const year = Number(r.year);
+      const quantity = Math.round(Number(r.quantity || 0));
+      const region = String(r.region || '').trim().toUpperCase();
+      const speciesName = String(r.speciesName || '').trim();
+      if (!Number.isInteger(year) || !region || !speciesName || quantity <= 0) continue;
+      const category: 'petite_chasse' | 'gibier_eau' | 'grande_chasse' =
+        r.category === 'gibier_eau' || r.category === 'grande_chasse' ? r.category : 'petite_chasse';
+      await upsertPressureArchiveRow(
+        {
+          year,
+          campaignLabel: String(r.campaignLabel || `${year - 1}-${year}`).trim(),
+          region,
+          speciesName,
+          category,
+          quantity,
+          source: r.source || 'Import Admin',
+        },
+        userId
+      );
+      saved++;
+    }
+
+    return res.json({ success: true, saved });
+  } catch (error) {
+    console.error('Erreur POST /api/archives/chasse/pressure/import:', error);
+    return res.status(500).json({ message: 'Erreur lors de l\'import de la pression régionale' });
+  }
+});
+
+// DELETE /api/archives/chasse/pressure/:year - Supprimer les archives de pression régionale d'une année
+router.delete('/chasse/pressure/:year', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
+  try {
+    await ensurePressureArchivesTable();
+    const yearParam = Number(req.params.year);
+    if (!Number.isInteger(yearParam)) {
+      return res.status(400).json({ message: 'Année invalide.' });
+    }
+    await db.execute(sql`DELETE FROM chasse_archives_pression_regionale WHERE year = ${yearParam}` as any);
+    return res.json({ success: true, deletedYear: yearParam });
+  } catch (error) {
+    console.error('Erreur DELETE /api/archives/chasse/pressure/:year:', error);
+    return res.status(500).json({ message: 'Erreur lors de la suppression' });
+  }
+});
+
+// PUT /api/archives/chasse/:year - Créer ou mettre à jour une campagne archivée
+router.put('/chasse/:year', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
+  try {
+    await ensureChasseArchivesTable();
+    const yearParam = Number(req.params.year);
+    const normalized = normalizeInputRow({ ...req.body, year: yearParam });
+    if (!normalized) {
+      return res.status(400).json({ message: 'Année invalide (attendue entre 1990 et 2100).' });
+    }
+    const userId = Number((req.user as any)?.id) || null;
+    await upsertArchiveRow(normalized, 'replace', userId);
+    return res.json({ success: true, row: normalized });
+  } catch (error) {
+    console.error('Erreur PUT /api/archives/chasse/:year:', error);
+    return res.status(500).json({ message: 'Erreur lors de l\'enregistrement de la campagne archivée' });
+  }
+});
+
+// DELETE /api/archives/chasse/:year - Supprimer une campagne archivée
+router.delete('/chasse/:year', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
+  try {
+    await ensureChasseArchivesTable();
+    const yearParam = Number(req.params.year);
+    if (!Number.isInteger(yearParam)) {
+      return res.status(400).json({ message: 'Année invalide.' });
+    }
+    await db.execute(sql`DELETE FROM chasse_archives_historiques WHERE year = ${yearParam}` as any);
+    return res.json({ success: true, deletedYear: yearParam });
+  } catch (error) {
+    console.error('Erreur DELETE /api/archives/chasse/:year:', error);
+    return res.status(500).json({ message: 'Erreur lors de la suppression de l\'archive' });
+  }
+});
+
+export default router;

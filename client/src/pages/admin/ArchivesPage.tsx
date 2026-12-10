@@ -1,0 +1,1797 @@
+import { useMemo, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/api";
+import { authenticatedFetch } from "@/lib/authenticatedFetch";
+import { exportMultiSheetXlsx, exportToCsv } from "@/utils/export";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Archive,
+  BarChart3,
+  CheckCircle2,
+  Database,
+  Download,
+  FileSpreadsheet,
+  Pencil,
+  Plus,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { toast } from "sonner";
+
+interface ChasseArchiveRecord {
+  year: number;
+  campaignLabel: string;
+  huntersTouristes: number | null;
+  huntersResidentsCoutumiers: number | null;
+  huntersTotal: number | null;
+  permitsTouristes: number | null;
+  permitsResidents: number | null;
+  permitsCoutumiers: number | null;
+  permitsTotal: number | null;
+  prelevCanards: number | null;
+  prelevColumbides: number | null;
+  prelevFrancolins: number | null;
+  prelevGangas: number | null;
+  prelevPhacocheres: number | null;
+  prelevPintades: number | null;
+  prelevTotal: number | null;
+  falemeQuota: number | null;
+  falemeExecute: number | null;
+  falemeTauxPct: number | null;
+  recettesFcfa: number | null;
+  source?: string | null;
+  notes?: string | null;
+}
+
+interface ArchivesApiResponse {
+  hasData: boolean;
+  count: number;
+  yearRange: { min: number; max: number } | null;
+  rows: ChasseArchiveRecord[];
+  summary: {
+    recettes: { count: number; total: number; mean: number; stdDev: number; cvPct: number; min: number; max: number };
+    hunters: { count: number; total: number; mean: number; stdDev: number; cvPct: number; min: number; max: number };
+    permits: { count: number; total: number; mean: number; stdDev: number; cvPct: number; min: number; max: number };
+    prelevements: { count: number; total: number; mean: number; stdDev: number; cvPct: number; min: number; max: number };
+    falemeTauxMean: number;
+  };
+}
+
+interface ParsedPreviewResponse {
+  detectedFormat: "xlsx" | "csv";
+  sheetNames: string[];
+  rows: ChasseArchiveRecord[];
+  warnings: string[];
+  skippedRows: number;
+}
+
+type FormState = {
+  year: string;
+  campaignLabel: string;
+  huntersTouristes: string;
+  huntersResidentsCoutumiers: string;
+  huntersTotal: string;
+  permitsTouristes: string;
+  permitsResidents: string;
+  permitsCoutumiers: string;
+  permitsTotal: string;
+  prelevCanards: string;
+  prelevColumbides: string;
+  prelevFrancolins: string;
+  prelevGangas: string;
+  prelevPhacocheres: string;
+  prelevPintades: string;
+  prelevTotal: string;
+  falemeQuota: string;
+  falemeExecute: string;
+  falemeTauxPct: string;
+  recettesFcfa: string;
+  source: string;
+  notes: string;
+};
+
+const EMPTY_FORM: FormState = {
+  year: String(new Date().getFullYear() - 1),
+  campaignLabel: `${new Date().getFullYear() - 2}-${new Date().getFullYear() - 1}`,
+  huntersTouristes: "",
+  huntersResidentsCoutumiers: "",
+  huntersTotal: "",
+  permitsTouristes: "",
+  permitsResidents: "",
+  permitsCoutumiers: "",
+  permitsTotal: "",
+  prelevCanards: "",
+  prelevColumbides: "",
+  prelevFrancolins: "",
+  prelevGangas: "",
+  prelevPhacocheres: "",
+  prelevPintades: "",
+  prelevTotal: "",
+  falemeQuota: "",
+  falemeExecute: "",
+  falemeTauxPct: "",
+  recettesFcfa: "",
+  source: "DEFCCS",
+  notes: "",
+};
+
+function fmtInt(v: number | null | undefined): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "-";
+  return Math.round(v).toLocaleString("fr-FR");
+}
+
+function fmtXof(v: number | null | undefined): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "-";
+  return `${Math.round(v).toLocaleString("fr-FR")} XOF`;
+}
+
+function fmtMillions(v: number | null | undefined): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "-";
+  const m = v / 1_000_000;
+  return `${m.toLocaleString("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} M`;
+}
+
+function fmtPct(v: number | null | undefined): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "-";
+  return `${v.toLocaleString("fr-FR", { maximumFractionDigits: 1 })}%`;
+}
+
+function avgOf(rows: ChasseArchiveRecord[], getter: (r: ChasseArchiveRecord) => number | null | undefined): number | null {
+  const vals = rows.map(getter).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  if (vals.length === 0) return null;
+  return Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+}
+
+function sumOf(rows: ChasseArchiveRecord[], getter: (r: ChasseArchiveRecord) => number | null | undefined): number | null {
+  const vals = rows.map(getter).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  if (vals.length === 0) return null;
+  return Math.round(vals.reduce((a, b) => a + b, 0));
+}
+
+function toNumOrNull(s: string): number | null {
+  const cleaned = s.replace(/\s+/g, "").replace(",", ".").trim();
+  if (!cleaned) return null;
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : null;
+}
+
+function recordToForm(r: ChasseArchiveRecord): FormState {
+  const str = (v: number | null | undefined) => (v === null || v === undefined ? "" : String(v));
+  return {
+    year: String(r.year),
+    campaignLabel: r.campaignLabel || `${r.year - 1}-${r.year}`,
+    huntersTouristes: str(r.huntersTouristes),
+    huntersResidentsCoutumiers: str(r.huntersResidentsCoutumiers),
+    huntersTotal: str(r.huntersTotal),
+    permitsTouristes: str(r.permitsTouristes),
+    permitsResidents: str(r.permitsResidents),
+    permitsCoutumiers: str(r.permitsCoutumiers),
+    permitsTotal: str(r.permitsTotal),
+    prelevCanards: str(r.prelevCanards),
+    prelevColumbides: str(r.prelevColumbides),
+    prelevFrancolins: str(r.prelevFrancolins),
+    prelevGangas: str(r.prelevGangas),
+    prelevPhacocheres: str(r.prelevPhacocheres),
+    prelevPintades: str(r.prelevPintades),
+    prelevTotal: str(r.prelevTotal),
+    falemeQuota: str(r.falemeQuota),
+    falemeExecute: str(r.falemeExecute),
+    falemeTauxPct: str(r.falemeTauxPct),
+    recettesFcfa: str(r.recettesFcfa),
+    source: r.source || "DEFCCS",
+    notes: r.notes || "",
+  };
+}
+
+export default function ArchivesPage() {
+  const queryClient = useQueryClient();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [activeTab, setActiveTab] = useState("hunters-permits");
+  const [editOpen, setEditOpen] = useState(false);
+  const [editingYear, setEditingYear] = useState<number | null>(null);
+  const [form, setForm] = useState<FormState>(EMPTY_FORM);
+
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewData, setPreviewData] = useState<ParsedPreviewResponse | null>(null);
+  const [previewFilename, setPreviewFilename] = useState("");
+  const [importMode, setImportMode] = useState<"merge" | "replace">("merge");
+  const [isParsingFile, setIsParsingFile] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<ChasseArchiveRecord | null>(null);
+  const [seedConfirmOpen, setSeedConfirmOpen] = useState(false);
+  const [statsModalOpen, setStatsModalOpen] = useState(false);
+
+  // Import CSV/Excel Pression régionale (Tableau 3 Régions x Espèces)
+  const pressureFileRef = useRef<HTMLInputElement | null>(null);
+  const [pressureSelectedYear, setPressureSelectedYear] = useState<string>("all");
+  const [pressurePreviewOpen, setPressurePreviewOpen] = useState(false);
+  const [pressurePreviewRows, setPressurePreviewRows] = useState<
+    Array<{ year: number; campaignLabel: string; region: string; speciesName: string; category: string; quantity: number }>
+  >([]);
+  const [pressurePreviewName, setPressurePreviewName] = useState("");
+  const [isParsingPressure, setIsParsingPressure] = useState(false);
+  const [deletePressureYear, setDeletePressureYear] = useState<number | null>(null);
+
+  const { data, isLoading } = useQuery<ArchivesApiResponse | null>({
+    queryKey: ["/api/archives/chasse"],
+    queryFn: async () => {
+      const resp = await apiRequest<ArchivesApiResponse>("GET", "/api/archives/chasse");
+      if (!(resp as any)?.ok) return null;
+      return ((resp as any).data || null) as ArchivesApiResponse | null;
+    },
+    refetchOnMount: "always",
+  });
+
+  const { data: pressureArchiveData, isLoading: pressureLoading } = useQuery<{
+    archivedYears: Array<{ year: number; campaignLabel: string; total: number; regionsCount: number; speciesCount: number }>;
+    archivedRows: Array<{ year: number; campaignLabel: string; region: string; speciesName: string; category: string; quantity: number }>;
+  } | null>({
+    queryKey: ["/api/archives/chasse/pressure"],
+    queryFn: async () => {
+      const resp = await apiRequest<any>("GET", "/api/archives/chasse/pressure");
+      if (!(resp as any)?.ok) return null;
+      return (resp as any).data || null;
+    },
+    refetchOnMount: "always",
+  });
+
+  const rows = data?.rows || [];
+  const summary = data?.summary;
+
+  const invalidateArchives = () => {
+    queryClient.invalidateQueries({ queryKey: ["/api/archives/chasse"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/archives/chasse/pressure"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/stats/national/overview-trends"] });
+  };
+
+  const importPressureMutation = useMutation({
+    mutationFn: async (payload: { rows: any[]; replaceYear: boolean }) => {
+      const resp = await apiRequest("POST", "/api/archives/chasse/pressure/import", payload);
+      if (!(resp as any)?.ok) throw new Error((resp as any)?.message || "Erreur lors de l'import");
+      return (resp as any).data;
+    },
+    onSuccess: (res: any) => {
+      toast.success(`Pression régionale importée (${res?.saved ?? 0} entrées enregistrées).`);
+      setPressurePreviewOpen(false);
+      setPressurePreviewRows([]);
+      invalidateArchives();
+    },
+    onError: (err: any) => toast.error(err?.message || "Échec de l'import pression régionale"),
+  });
+
+  const deletePressureYearMutation = useMutation({
+    mutationFn: async (year: number) => {
+      const resp = await apiRequest("DELETE", `/api/archives/chasse/pressure/${year}`);
+      if (!(resp as any)?.ok) throw new Error((resp as any)?.message || "Erreur suppression");
+      return resp;
+    },
+    onSuccess: () => {
+      toast.success("Archive de pression régionale supprimée pour cette campagne.");
+      setDeletePressureYear(null);
+      setPressureSelectedYear("all");
+      invalidateArchives();
+    },
+    onError: (err: any) => toast.error(err?.message || "Impossible de supprimer"),
+  });
+
+  const handlePressureFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setIsParsingPressure(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await authenticatedFetch("/api/archives/chasse/pressure/parse-file", {
+        method: "POST",
+        body: fd,
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        toast.error(json?.message || "Impossible de lire ce fichier");
+        return;
+      }
+      setPressurePreviewName(file.name);
+      setPressurePreviewRows(json.rows || []);
+      setPressurePreviewOpen(true);
+    } catch (err: any) {
+      toast.error(err?.message || "Erreur réseau");
+    } finally {
+      setIsParsingPressure(false);
+    }
+  };
+
+  const handleDownloadPressureTemplate = () => {
+    const pRows = pressureArchiveData?.archivedRows || [];
+    const headers = ["Année", "Campagne", "Région", "Espèce", "Catégorie", "Quantité"];
+    const body: (string | number)[][] =
+      pRows.length > 0
+        ? pRows.map((r) => [
+            r.year,
+            r.campaignLabel,
+            r.region,
+            r.speciesName,
+            r.category === "gibier_eau"
+              ? "Gibier d'eau"
+              : r.category === "grande_chasse"
+              ? "Grande chasse"
+              : "Petite chasse",
+            r.quantity,
+          ])
+        : [
+            [2026, "2025-2026", "KOLDA", "Tourterelles spp.", "Petite chasse", 18360],
+            [2026, "2025-2026", "SAINT-LOUIS", "Sarcelle d'été", "Gibier d'eau", 1790],
+            [2026, "2025-2026", "KÉDOUGOU", "Guib harnaché", "Grande chasse", 1],
+          ];
+    exportMultiSheetXlsx("archives_pression_regionale_scodi", [
+      { name: "Pression_Regionale", headers, rows: body },
+    ]);
+    toast.success("Fichier Excel Pression régionale généré");
+  };
+
+  const saveRowMutation = useMutation({
+    mutationFn: async (payload: { year: number; body: Record<string, any> }) => {
+      const resp = await apiRequest("PUT", `/api/archives/chasse/${payload.year}`, payload.body);
+      if (!(resp as any)?.ok) {
+        throw new Error((resp as any)?.message || "Erreur lors de l'enregistrement");
+      }
+      return resp;
+    },
+    onSuccess: () => {
+      toast.success("Campagne archivée enregistrée");
+      setEditOpen(false);
+      invalidateArchives();
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || "Impossible d'enregistrer cette campagne");
+    },
+  });
+
+  const deleteRowMutation = useMutation({
+    mutationFn: async (year: number) => {
+      const resp = await apiRequest("DELETE", `/api/archives/chasse/${year}`);
+      if (!(resp as any)?.ok) {
+        throw new Error((resp as any)?.message || "Erreur lors de la suppression");
+      }
+      return resp;
+    },
+    onSuccess: () => {
+      toast.success("Archive supprimée");
+      setDeleteTarget(null);
+      invalidateArchives();
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || "Impossible de supprimer cette archive");
+    },
+  });
+
+  const importMutation = useMutation({
+    mutationFn: async (payload: { rows: ChasseArchiveRecord[]; mode: "merge" | "replace" }) => {
+      const resp = await apiRequest("POST", "/api/archives/chasse/import", payload);
+      if (!(resp as any)?.ok) {
+        throw new Error((resp as any)?.message || "Erreur lors de l'import");
+      }
+      return (resp as any).data;
+    },
+    onSuccess: (res: any) => {
+      toast.success(
+        `Import terminé : ${res?.inserted ?? 0} ajoutée(s), ${res?.updated ?? 0} mise(s) à jour.`
+      );
+      setPreviewOpen(false);
+      setPreviewData(null);
+      invalidateArchives();
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || "Échec de l'import");
+    },
+  });
+
+  const seedOfficialMutation = useMutation({
+    mutationFn: async () => {
+      const resp = await apiRequest("POST", "/api/archives/chasse/seed-official", { mode: "merge" });
+      if (!(resp as any)?.ok) {
+        throw new Error((resp as any)?.message || "Erreur lors du chargement officiel");
+      }
+      return (resp as any).data;
+    },
+    onSuccess: (res: any) => {
+      toast.success(`Référentiel DEFCCS 2014-2026 chargé (${res?.total ?? 13} années archivées).`);
+      setSeedConfirmOpen(false);
+      invalidateArchives();
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || "Échec du chargement DEFCCS");
+    },
+  });
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    setIsParsingFile(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await authenticatedFetch("/api/archives/chasse/parse-file", {
+        method: "POST",
+        body: formData,
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        toast.error(json?.message || "Impossible de lire ce fichier");
+        return;
+      }
+      setPreviewFilename(file.name);
+      setPreviewData(json as ParsedPreviewResponse);
+      setImportMode("merge");
+      setPreviewOpen(true);
+    } catch (err: any) {
+      toast.error(err?.message || "Erreur réseau lors de l'analyse du fichier");
+    } finally {
+      setIsParsingFile(false);
+    }
+  };
+
+  const handleDownloadTemplateExcel = () => {
+    const headers = [
+      "Année",
+      "Campagne",
+      "Chasseurs Touristes",
+      "Chasseurs Résidents/Coutumiers",
+      "Total Chasseurs",
+      "Permis Touristes",
+      "Permis Résidents",
+      "Permis Coutumiers",
+      "Total Permis",
+      "Canards",
+      "Columbidés",
+      "Francolins",
+      "Gangas",
+      "Phacochères",
+      "Pintades",
+      "Total Prélèvements",
+      "Quota Falémé",
+      "Exécuté Falémé",
+      "Taux Falémé (%)",
+      "Recettes (FCFA)",
+      "Source",
+      "Notes",
+    ];
+    const sampleRows: (string | number)[][] =
+      rows.length > 0
+        ? rows.map((r) => [
+            r.year,
+            r.campaignLabel,
+            r.huntersTouristes ?? "",
+            r.huntersResidentsCoutumiers ?? "",
+            r.huntersTotal ?? "",
+            r.permitsTouristes ?? "",
+            r.permitsResidents ?? "",
+            r.permitsCoutumiers ?? "",
+            r.permitsTotal ?? "",
+            r.prelevCanards ?? "",
+            r.prelevColumbides ?? "",
+            r.prelevFrancolins ?? "",
+            r.prelevGangas ?? "",
+            r.prelevPhacocheres ?? "",
+            r.prelevPintades ?? "",
+            r.prelevTotal ?? "",
+            r.falemeQuota ?? "",
+            r.falemeExecute ?? "",
+            r.falemeTauxPct ?? "",
+            r.recettesFcfa ?? "",
+            r.source ?? "DEFCCS",
+            r.notes ?? "",
+          ])
+        : [
+            [2025, "2024-2025", 2098, 305, 2403, 2165, 263, 45, 2473, 2043, 47646, 10768, 2576, 182, 2048, 65263, 18, 4, 22, 245000000, "DEFCCS", ""],
+            [2026, "2025-2026", 2107, 262, 2369, 2535, 245, 88, 2868, 2928, 53530, 13076, 3495, 160, 4962, 78151, 14, 2, 14, 184000000, "DEFCCS", ""],
+          ];
+
+    exportMultiSheetXlsx(
+      rows.length > 0 ? "archives_chasse_scodi" : "modele_archives_chasse_scodi",
+      [{ name: "Archives_Chasse", headers, rows: sampleRows }]
+    );
+    toast.success(
+      rows.length > 0
+        ? "Export Excel (.xlsx) des archives généré"
+        : "Modèle Excel (.xlsx) téléchargé"
+    );
+  };
+
+  const handleDownloadCsv = () => {
+    const columns = [
+      { key: "year", label: "Année" },
+      { key: "campaignLabel", label: "Campagne" },
+      { key: "huntersTouristes", label: "Chasseurs Touristes" },
+      { key: "huntersResidentsCoutumiers", label: "Chasseurs Résidents/Coutumiers" },
+      { key: "huntersTotal", label: "Total Chasseurs" },
+      { key: "permitsTouristes", label: "Permis Touristes" },
+      { key: "permitsResidents", label: "Permis Résidents" },
+      { key: "permitsCoutumiers", label: "Permis Coutumiers" },
+      { key: "permitsTotal", label: "Total Permis" },
+      { key: "prelevCanards", label: "Canards" },
+      { key: "prelevColumbides", label: "Columbidés" },
+      { key: "prelevFrancolins", label: "Francolins" },
+      { key: "prelevGangas", label: "Gangas" },
+      { key: "prelevPhacocheres", label: "Phacochères" },
+      { key: "prelevPintades", label: "Pintades" },
+      { key: "prelevTotal", label: "Total Prélèvements" },
+      { key: "falemeQuota", label: "Quota Falémé" },
+      { key: "falemeExecute", label: "Exécuté Falémé" },
+      { key: "falemeTauxPct", label: "Taux Falémé (%)" },
+      { key: "recettesFcfa", label: "Recettes (FCFA)" },
+      { key: "source", label: "Source" },
+      { key: "notes", label: "Notes" },
+    ];
+    const exportRows =
+      rows.length > 0
+        ? rows
+        : [
+            {
+              year: 2025,
+              campaignLabel: "2024-2025",
+              huntersTouristes: 2098,
+              huntersResidentsCoutumiers: 305,
+              huntersTotal: 2403,
+              permitsTouristes: 2165,
+              permitsResidents: 263,
+              permitsCoutumiers: 45,
+              permitsTotal: 2473,
+              prelevCanards: 2043,
+              prelevColumbides: 47646,
+              prelevFrancolins: 10768,
+              prelevGangas: 2576,
+              prelevPhacocheres: 182,
+              prelevPintades: 2048,
+              prelevTotal: 65263,
+              falemeQuota: 18,
+              falemeExecute: 4,
+              falemeTauxPct: 22,
+              recettesFcfa: 245000000,
+              source: "DEFCCS",
+              notes: "",
+            },
+          ];
+    exportToCsv(
+      rows.length > 0 ? "archives_chasse_scodi.csv" : "modele_archives_chasse_scodi.csv",
+      columns,
+      exportRows as any[]
+    );
+  };
+
+  const openAddModal = () => {
+    setEditingYear(null);
+    const nextYear = rows.length > 0 ? rows[rows.length - 1].year + 1 : new Date().getFullYear();
+    setForm({
+      ...EMPTY_FORM,
+      year: String(nextYear),
+      campaignLabel: `${nextYear - 1}-${nextYear}`,
+    });
+    setEditOpen(true);
+  };
+
+  const openEditModal = (record: ChasseArchiveRecord) => {
+    setEditingYear(record.year);
+    setForm(recordToForm(record));
+    setEditOpen(true);
+  };
+
+  const computedFormTotals = useMemo(() => {
+    const hT = toNumOrNull(form.huntersTouristes);
+    const hRC = toNumOrNull(form.huntersResidentsCoutumiers);
+    const huntersTotal =
+      hT !== null || hRC !== null ? Math.round((hT ?? 0) + (hRC ?? 0)) : toNumOrNull(form.huntersTotal);
+
+    const pT = toNumOrNull(form.permitsTouristes);
+    const pR = toNumOrNull(form.permitsResidents);
+    const pC = toNumOrNull(form.permitsCoutumiers);
+    const permitsTotal =
+      pT !== null || pR !== null || pC !== null
+        ? Math.round((pT ?? 0) + (pR ?? 0) + (pC ?? 0))
+        : toNumOrNull(form.permitsTotal);
+
+    const fams = [
+      toNumOrNull(form.prelevCanards),
+      toNumOrNull(form.prelevColumbides),
+      toNumOrNull(form.prelevFrancolins),
+      toNumOrNull(form.prelevGangas),
+      toNumOrNull(form.prelevPhacocheres),
+      toNumOrNull(form.prelevPintades),
+    ];
+    const prelevTotal = fams.some((v) => v !== null)
+      ? Math.round(fams.reduce<number>((sum, v) => sum + (v ?? 0), 0))
+      : toNumOrNull(form.prelevTotal);
+
+    const fQ = toNumOrNull(form.falemeQuota);
+    const fE = toNumOrNull(form.falemeExecute);
+    const falemeTauxPct =
+      fQ !== null && fQ > 0 && fE !== null
+        ? Math.round((fE / fQ) * 10000) / 100
+        : toNumOrNull(form.falemeTauxPct);
+
+    return { huntersTotal, permitsTotal, prelevTotal, falemeTauxPct };
+  }, [form]);
+
+  const handleSaveForm = () => {
+    const yearNum = parseInt(form.year, 10);
+    if (!Number.isInteger(yearNum) || yearNum < 1990 || yearNum > 2100) {
+      toast.error("Veuillez saisir une année valide (ex: 2025).");
+      return;
+    }
+    saveRowMutation.mutate({
+      year: yearNum,
+      body: {
+        campaignLabel: form.campaignLabel.trim() || `${yearNum - 1}-${yearNum}`,
+        huntersTouristes: toNumOrNull(form.huntersTouristes),
+        huntersResidentsCoutumiers: toNumOrNull(form.huntersResidentsCoutumiers),
+        huntersTotal: computedFormTotals.huntersTotal,
+        permitsTouristes: toNumOrNull(form.permitsTouristes),
+        permitsResidents: toNumOrNull(form.permitsResidents),
+        permitsCoutumiers: toNumOrNull(form.permitsCoutumiers),
+        permitsTotal: computedFormTotals.permitsTotal,
+        prelevCanards: toNumOrNull(form.prelevCanards),
+        prelevColumbides: toNumOrNull(form.prelevColumbides),
+        prelevFrancolins: toNumOrNull(form.prelevFrancolins),
+        prelevGangas: toNumOrNull(form.prelevGangas),
+        prelevPhacocheres: toNumOrNull(form.prelevPhacocheres),
+        prelevPintades: toNumOrNull(form.prelevPintades),
+        prelevTotal: computedFormTotals.prelevTotal,
+        falemeQuota: toNumOrNull(form.falemeQuota),
+        falemeExecute: toNumOrNull(form.falemeExecute),
+        falemeTauxPct: computedFormTotals.falemeTauxPct,
+        recettesFcfa: toNumOrNull(form.recettesFcfa),
+        source: form.source.trim() || "DEFCCS",
+        notes: form.notes.trim() || null,
+      },
+    });
+  };
+
+  const huntersPermitsRows = useMemo(
+    () => rows.filter((r) => r.huntersTotal !== null || r.permitsTotal !== null),
+    [rows]
+  );
+  const prelevRows = useMemo(
+    () => rows.filter((r) => r.prelevTotal !== null || r.prelevColumbides !== null),
+    [rows]
+  );
+  const falemeRows = useMemo(
+    () => rows.filter((r) => r.falemeQuota !== null || r.falemeExecute !== null),
+    [rows]
+  );
+  const recettesRows = useMemo(
+    () => rows.filter((r) => r.recettesFcfa !== null),
+    [rows]
+  );
+
+  return (
+    <div className="p-4 sm:p-5 space-y-4 max-w-[1440px] mx-auto text-slate-950">
+      {/* Barre supérieure compacte : contexte à gauche + actions sur une seule ligne à droite */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <p className="text-xs font-medium text-slate-700 leading-snug">
+          Table dédiée aux bilans pluriannuels DEFCCS (isolée des données opérationnelles de la campagne en cours).
+          {data?.yearRange && (
+            <span className="ml-1.5 font-bold text-slate-950 whitespace-nowrap">
+              Période archivée : {data.yearRange.min} - {data.yearRange.max} ({data.count} années)
+            </span>
+          )}
+        </p>
+
+        <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 shrink-0">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.csv"
+            className="hidden"
+            onChange={handleFileChange}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isParsingFile}
+            className="border-slate-300 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-3 whitespace-nowrap"
+          >
+            <Upload className="h-3.5 w-3.5 mr-1.5 text-slate-700 shrink-0" />
+            {isParsingFile ? "Analyse..." : "Importer CSV / Excel"}
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handleDownloadTemplateExcel}
+            className="border-slate-300 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-2.5 whitespace-nowrap"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5 text-emerald-800 shrink-0" />
+            {rows.length > 0 ? "Exporter Excel" : "Modèle Excel"}
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handleDownloadCsv}
+            className="border-slate-300 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-2.5 whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5 mr-1.5 text-slate-700 shrink-0" />
+            {rows.length > 0 ? "CSV" : "Modèle CSV"}
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setSeedConfirmOpen(true)}
+            className="border-slate-300 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-2.5 whitespace-nowrap"
+          >
+            <Database className="h-3.5 w-3.5 mr-1.5 text-sky-800 shrink-0" />
+            Données DEFCCS (2014-2026)
+          </Button>
+        </div>
+      </div>
+
+      {/* Tableaux DEFCCS par onglet */}
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+        <div className="bg-white border border-slate-300 p-1 rounded-xl flex flex-wrap items-center justify-between gap-2">
+          <TabsList className="bg-transparent p-0 h-auto flex flex-wrap gap-1 justify-start">
+            <TabsTrigger
+              value="hunters-permits"
+              className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
+            >
+              Chasseurs & Permis
+            </TabsTrigger>
+            <TabsTrigger
+              value="prelevements"
+              className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
+            >
+              Prélèvements par famille
+            </TabsTrigger>
+            <TabsTrigger
+              value="faleme"
+              className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
+            >
+              Plan de tir Falémé
+            </TabsTrigger>
+            <TabsTrigger
+              value="recettes"
+              className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
+            >
+              Recettes encaissées
+            </TabsTrigger>
+            <TabsTrigger
+              value="pression-regionale"
+              className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
+            >
+              Pression régionale (Tab. 3)
+            </TabsTrigger>
+          </TabsList>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setStatsModalOpen(true)}
+              className="border-slate-300 bg-white hover:bg-emerald-50 text-slate-950 text-xs font-semibold h-8 px-3 rounded-lg whitespace-nowrap"
+            >
+              <BarChart3 className="h-3.5 w-3.5 mr-1.5 text-emerald-800 shrink-0" />
+              Stats
+            </Button>
+
+            <Button
+              type="button"
+              onClick={openAddModal}
+              className="bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold h-8 px-3 rounded-lg whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+              Ajouter une année
+            </Button>
+          </div>
+        </div>
+
+        {/* Onglet 1 : Chasseurs & Permis (Tableaux 12 & 13) */}
+        <TabsContent value="hunters-permits">
+          <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
+            <CardHeader className="py-3.5 px-4 border-b border-slate-200">
+              <CardTitle className="text-sm font-bold text-slate-950">
+                Historique des chasseurs enregistrés et des permis délivrés
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              {isLoading ? (
+                <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
+              ) : huntersPermitsRows.length === 0 ? (
+                <EmptyArchiveState onSeed={() => setSeedConfirmOpen(true)} onImport={() => fileInputRef.current?.click()} />
+              ) : (
+                <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
+                  <table className="w-full text-xs text-slate-950 border-collapse">
+                    <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-300">
+                      <tr className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
+                        <th className="py-2.5 px-3 text-left">Campagne</th>
+                        <th className="py-2.5 px-3 text-right">Ch. Touristes</th>
+                        <th className="py-2.5 px-3 text-right">Ch. Rés./Cout.</th>
+                        <th className="py-2.5 px-3 text-right">Total Chasseurs</th>
+                        <th className="py-2.5 px-3 text-right border-l border-slate-300">Permis Touristes</th>
+                        <th className="py-2.5 px-3 text-right">Permis Résidents</th>
+                        <th className="py-2.5 px-3 text-right">Permis Coutumiers</th>
+                        <th className="py-2.5 px-3 text-right">Total Permis</th>
+                        <th className="py-2.5 px-3 text-center w-20">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {huntersPermitsRows.map((r) => (
+                        <tr key={r.year} className="hover:bg-slate-50">
+                          <td className="py-2 px-3 font-bold text-slate-950 whitespace-nowrap">
+                            {r.campaignLabel}
+                          </td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.huntersTouristes)}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.huntersResidentsCoutumiers)}</td>
+                          <td className="py-2 px-3 text-right tabular-nums font-bold">{fmtInt(r.huntersTotal)}</td>
+                          <td className="py-2 px-3 text-right tabular-nums border-l border-slate-200">{fmtInt(r.permitsTouristes)}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.permitsResidents)}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.permitsCoutumiers)}</td>
+                          <td className="py-2 px-3 text-right tabular-nums font-bold">{fmtInt(r.permitsTotal)}</td>
+                          <td className="py-2 px-3 text-center">
+                            <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-300 font-bold text-slate-950">
+                      <tr className="bg-emerald-50">
+                        <td className="py-2.5 px-3">MOYENNE ANNUELLE</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.huntersTouristes))}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.huntersResidentsCoutumiers))}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.huntersTotal))}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums border-l border-slate-300">{fmtInt(avgOf(huntersPermitsRows, (r) => r.permitsTouristes))}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.permitsResidents))}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.permitsCoutumiers))}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.permitsTotal))}</td>
+                        <td className="py-2.5 px-3" />
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Onglet 2 : Prélèvements par grande famille (Tableau 14) */}
+        <TabsContent value="prelevements">
+          <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
+            <CardHeader className="py-3.5 px-4 border-b border-slate-200">
+              <CardTitle className="text-sm font-bold text-slate-950">
+                Prélèvements de gibier enregistrés par grande famille cynégétique
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              {isLoading ? (
+                <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
+              ) : prelevRows.length === 0 ? (
+                <EmptyArchiveState onSeed={() => setSeedConfirmOpen(true)} onImport={() => fileInputRef.current?.click()} />
+              ) : (
+                <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
+                  <table className="w-full text-xs text-slate-950 border-collapse">
+                    <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-300">
+                      <tr className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
+                        <th className="py-2.5 px-3 text-left">Année</th>
+                        <th className="py-2.5 px-3 text-right">Canards</th>
+                        <th className="py-2.5 px-3 text-right">Columbidés</th>
+                        <th className="py-2.5 px-3 text-right">Francolins</th>
+                        <th className="py-2.5 px-3 text-right">Gangas</th>
+                        <th className="py-2.5 px-3 text-right">Phacochères</th>
+                        <th className="py-2.5 px-3 text-right">Pintades</th>
+                        <th className="py-2.5 px-3 text-right">Total</th>
+                        <th className="py-2.5 px-3 text-center w-20">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {prelevRows.map((r) => (
+                        <tr key={r.year} className="hover:bg-slate-50">
+                          <td className="py-2 px-3 font-bold text-slate-950">{r.year}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.prelevCanards)}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.prelevColumbides)}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.prelevFrancolins)}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.prelevGangas)}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.prelevPhacocheres)}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.prelevPintades)}</td>
+                          <td className="py-2 px-3 text-right tabular-nums font-bold">{fmtInt(r.prelevTotal)}</td>
+                          <td className="py-2 px-3 text-center">
+                            <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-300 font-bold text-slate-950">
+                      <tr className="bg-emerald-50">
+                        <td className="py-2.5 px-3">MOYENNE ANNUELLE</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevCanards))}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevColumbides))}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevFrancolins))}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevGangas))}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevPhacocheres))}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevPintades))}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevTotal))}</td>
+                        <td className="py-2.5 px-3" />
+                      </tr>
+                      <tr className="bg-emerald-100/70">
+                        <td className="py-2 px-3">TOTAL CUMULÉ</td>
+                        <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevCanards))}</td>
+                        <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevColumbides))}</td>
+                        <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevFrancolins))}</td>
+                        <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevGangas))}</td>
+                        <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevPhacocheres))}</td>
+                        <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevPintades))}</td>
+                        <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevTotal))}</td>
+                        <td className="py-2 px-3" />
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Onglet 3 : Plan de tir ZIC de la Falémé (Tableau 15) */}
+        <TabsContent value="faleme">
+          <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
+            <CardHeader className="py-3.5 px-4 border-b border-slate-200">
+              <CardTitle className="text-sm font-bold text-slate-950">
+                Exécution du plan de tir de la ZIC de la Falémé
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              {isLoading ? (
+                <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
+              ) : falemeRows.length === 0 ? (
+                <EmptyArchiveState onSeed={() => setSeedConfirmOpen(true)} onImport={() => fileInputRef.current?.click()} />
+              ) : (
+                <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
+                  <table className="w-full text-xs text-slate-950 border-collapse">
+                    <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-300">
+                      <tr className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
+                        <th className="py-2.5 px-4 text-left">Campagne</th>
+                        <th className="py-2.5 px-4 text-right">Quota attribué</th>
+                        <th className="py-2.5 px-4 text-right">Prélèvement exécuté</th>
+                        <th className="py-2.5 px-4 text-right">Taux d'exécution</th>
+                        <th className="py-2.5 px-4 text-center w-24">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {falemeRows.map((r) => (
+                        <tr key={r.year} className="hover:bg-slate-50">
+                          <td className="py-2 px-4 font-bold text-slate-950">{r.campaignLabel}</td>
+                          <td className="py-2 px-4 text-right tabular-nums">{fmtInt(r.falemeQuota)}</td>
+                          <td className="py-2 px-4 text-right tabular-nums font-bold">{fmtInt(r.falemeExecute)}</td>
+                          <td className="py-2 px-4 text-right tabular-nums font-bold">{fmtPct(r.falemeTauxPct)}</td>
+                          <td className="py-2 px-4 text-center">
+                            <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-300 font-bold text-slate-950">
+                      <tr className="bg-emerald-50">
+                        <td className="py-2.5 px-4">MOYENNE ANNUELLE</td>
+                        <td className="py-2.5 px-4 text-right tabular-nums">{fmtInt(avgOf(falemeRows, (r) => r.falemeQuota))}</td>
+                        <td className="py-2.5 px-4 text-right tabular-nums">{fmtInt(avgOf(falemeRows, (r) => r.falemeExecute))}</td>
+                        <td className="py-2.5 px-4 text-right tabular-nums">{fmtPct(summary?.falemeTauxMean ?? null)}</td>
+                        <td className="py-2.5 px-4" />
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Onglet 4 : Recettes encaissées (Tableau 16) */}
+        <TabsContent value="recettes">
+          <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
+            <CardHeader className="py-3.5 px-4 border-b border-slate-200">
+              <CardTitle className="text-sm font-bold text-slate-950">
+                Recettes annuelles encaissées de la chasse (FCFA)
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              {isLoading ? (
+                <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
+              ) : recettesRows.length === 0 ? (
+                <EmptyArchiveState onSeed={() => setSeedConfirmOpen(true)} onImport={() => fileInputRef.current?.click()} />
+              ) : (
+                <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
+                  <table className="w-full text-xs text-slate-950 border-collapse">
+                    <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-300">
+                      <tr className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
+                        <th className="py-2.5 px-4 text-left">Année</th>
+                        <th className="py-2.5 px-4 text-left">Campagne</th>
+                        <th className="py-2.5 px-4 text-right">Recettes (FCFA)</th>
+                        <th className="py-2.5 px-4 text-right">En millions FCFA</th>
+                        <th className="py-2.5 px-4 text-left">Observation</th>
+                        <th className="py-2.5 px-4 text-center w-24">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {recettesRows.map((r) => (
+                        <tr key={r.year} className="hover:bg-slate-50">
+                          <td className="py-2 px-4 font-bold text-slate-950">{r.year}</td>
+                          <td className="py-2 px-4 font-medium text-slate-800">{r.campaignLabel}</td>
+                          <td className="py-2 px-4 text-right tabular-nums font-bold">{fmtXof(r.recettesFcfa)}</td>
+                          <td className="py-2 px-4 text-right tabular-nums">{fmtMillions(r.recettesFcfa)}</td>
+                          <td className="py-2 px-4 text-slate-700">{r.notes || "-"}</td>
+                          <td className="py-2 px-4 text-center">
+                            <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    {summary && summary.recettes.count > 0 && (
+                      <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-300 font-bold text-slate-950">
+                        <tr className="bg-emerald-50">
+                          <td colSpan={2} className="py-2 px-4">MOYENNE ANNUELLE</td>
+                          <td className="py-2 px-4 text-right tabular-nums">{fmtXof(summary.recettes.mean)}</td>
+                          <td className="py-2 px-4 text-right tabular-nums">{fmtMillions(summary.recettes.mean)}</td>
+                          <td colSpan={2} className="py-2 px-4 text-[11px] font-semibold text-slate-800">
+                            Écart-type : {fmtMillions(summary.recettes.stdDev)} - Coeff. variation : {summary.recettes.cvPct}%
+                          </td>
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Onglet 5 : Pression régionale archivée (Tableau 3 Régions x Espèces) */}
+        <TabsContent value="pression-regionale">
+          <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
+            <CardHeader className="py-3.5 px-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <CardTitle className="text-sm font-bold text-slate-950">
+                  Archives Régions × Espèces (Tableau 3 DEFCCS)
+                </CardTitle>
+                <p className="text-xs text-slate-700 mt-0.5">
+                  Alimente le croisement dynamique Pression cynégétique dans Statistiques Nationales -&gt; Vue d'ensemble
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  ref={pressureFileRef}
+                  type="file"
+                  accept=".xlsx,.csv"
+                  className="hidden"
+                  onChange={handlePressureFileChange}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isParsingPressure}
+                  onClick={() => pressureFileRef.current?.click()}
+                  className="border-slate-300 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-2.5"
+                >
+                  <Upload className="h-3.5 w-3.5 mr-1.5" />
+                  {isParsingPressure ? "Analyse..." : "Importer Tab. 3 (CSV/Excel)"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleDownloadPressureTemplate}
+                  className="border-slate-300 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-2.5"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5 text-emerald-800" />
+                  Modèle / Export Excel
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="p-0">
+              {pressureLoading ? (
+                <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
+              ) : !(pressureArchiveData?.archivedYears?.length) ? (
+                <EmptyArchiveState
+                  onSeed={() => setSeedConfirmOpen(true)}
+                  onImport={() => pressureFileRef.current?.click()}
+                />
+              ) : (() => {
+                const years = [...pressureArchiveData.archivedYears].sort((a, b) => a.year - b.year);
+                const filtered =
+                  pressureSelectedYear === "all"
+                    ? pressureArchiveData.archivedRows
+                    : pressureArchiveData.archivedRows.filter((r) => String(r.year) === pressureSelectedYear);
+                const totalQty = filtered.reduce((s, r) => s + r.quantity, 0);
+                return (
+                  <>
+                    <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+                      <div className="inline-flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setPressureSelectedYear("all")}
+                          className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${
+                            pressureSelectedYear === "all"
+                              ? "bg-emerald-100 text-emerald-950 border-emerald-300"
+                              : "bg-white text-slate-800 border-slate-300"
+                          }`}
+                        >
+                          Toutes ({years.length} camp.)
+                        </button>
+                        {years.map((y) => (
+                          <button
+                            key={y.year}
+                            type="button"
+                            onClick={() => setPressureSelectedYear(String(y.year))}
+                            className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${
+                              pressureSelectedYear === String(y.year)
+                                ? "bg-emerald-100 text-emerald-950 border-emerald-300"
+                                : "bg-white text-slate-800 border-slate-300"
+                            }`}
+                          >
+                            {y.campaignLabel} ({y.total.toLocaleString("fr-FR")})
+                          </button>
+                        ))}
+                      </div>
+                      {pressureSelectedYear !== "all" && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => setDeletePressureYear(Number(pressureSelectedYear))}
+                          className="h-7 px-2.5 text-xs text-rose-800 border-rose-300 hover:bg-rose-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5 mr-1" />
+                          Supprimer cette campagne
+                        </Button>
+                      )}
+                    </div>
+                    <div className="overflow-x-auto max-h-[460px] overflow-y-auto">
+                      <table className="w-full text-xs text-slate-950 border-collapse">
+                        <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-300">
+                          <tr className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
+                            <th className="py-2.5 px-3 text-left">Campagne</th>
+                            <th className="py-2.5 px-3 text-left">Région</th>
+                            <th className="py-2.5 px-3 text-left">Espèce</th>
+                            <th className="py-2.5 px-3 text-left">Catégorie</th>
+                            <th className="py-2.5 px-3 text-right">Pièces abattues</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {filtered.map((r, i) => (
+                            <tr key={`${r.year}-${r.region}-${r.speciesName}-${i}`} className="hover:bg-slate-50">
+                              <td className="py-2 px-3 font-semibold">{r.campaignLabel}</td>
+                              <td className="py-2 px-3 font-bold">{r.region}</td>
+                              <td className="py-2 px-3">{r.speciesName}</td>
+                              <td className="py-2 px-3 text-slate-800">
+                                {r.category === "gibier_eau"
+                                  ? "Gibier d'eau"
+                                  : r.category === "grande_chasse"
+                                  ? "Grande chasse"
+                                  : "Petite chasse"}
+                              </td>
+                              <td className="py-2 px-3 text-right tabular-nums font-bold">
+                                {r.quantity.toLocaleString("fr-FR")}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-300 font-bold text-slate-950">
+                          <tr className="bg-emerald-50">
+                            <td colSpan={4} className="py-2.5 px-3">
+                              TOTAL ({filtered.length} lignes)
+                            </td>
+                            <td className="py-2.5 px-3 text-right tabular-nums">
+                              {totalQty.toLocaleString("fr-FR")}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  </>
+                );
+              })()}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      {/* Modale aperçu import Pression régionale */}
+      <Dialog open={pressurePreviewOpen} onOpenChange={setPressurePreviewOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-3xl max-h-[85vh] flex flex-col bg-white text-slate-950">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-950">
+              Aperçu import Pression régionale - {pressurePreviewName}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-700">
+              {pressurePreviewRows.length} ligne(s) Région × Espèce détectée(s).
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex-1 overflow-auto border border-slate-200 rounded-lg">
+            <table className="w-full text-xs text-slate-950 border-collapse">
+              <thead className="sticky top-0 bg-slate-100 border-b border-slate-300">
+                <tr className="text-[11px] font-bold uppercase text-slate-800">
+                  <th className="py-2 px-2.5 text-left">Campagne</th>
+                  <th className="py-2 px-2.5 text-left">Région</th>
+                  <th className="py-2 px-2.5 text-left">Espèce</th>
+                  <th className="py-2 px-2.5 text-left">Catégorie</th>
+                  <th className="py-2 px-2.5 text-right">Quantité</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {pressurePreviewRows.slice(0, 150).map((r, i) => (
+                  <tr key={i}>
+                    <td className="py-1.5 px-2.5 font-semibold">{r.campaignLabel}</td>
+                    <td className="py-1.5 px-2.5 font-bold">{r.region}</td>
+                    <td className="py-1.5 px-2.5">{r.speciesName}</td>
+                    <td className="py-1.5 px-2.5">{r.category}</td>
+                    <td className="py-1.5 px-2.5 text-right tabular-nums font-bold">
+                      {r.quantity.toLocaleString("fr-FR")}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setPressurePreviewOpen(false)}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              disabled={importPressureMutation.isPending || pressurePreviewRows.length === 0}
+              onClick={() =>
+                importPressureMutation.mutate({ rows: pressurePreviewRows, replaceYear: false })
+              }
+              className="bg-slate-950 hover:bg-slate-800 text-white"
+            >
+              {importPressureMutation.isPending
+                ? "Enregistrement..."
+                : `Importer (${pressurePreviewRows.length} lignes)`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale confirmation suppression pression régionale par année */}
+      <Dialog open={deletePressureYear !== null} onOpenChange={(o) => !o && setDeletePressureYear(null)}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-sm bg-white text-slate-950">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-950">
+              Supprimer la pression archivée {deletePressureYear} ?
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-700">
+              Toutes les lignes Régions × Espèces archivées pour l'année {deletePressureYear} seront supprimées.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setDeletePressureYear(null)}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deletePressureYearMutation.isPending}
+              onClick={() =>
+                deletePressureYear !== null && deletePressureYearMutation.mutate(deletePressureYear)
+              }
+            >
+              Supprimer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale synthèse statistique des archives (4 cartes KPI) */}
+      <Dialog open={statsModalOpen} onOpenChange={setStatsModalOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-2xl max-h-[85vh] overflow-y-auto bg-white text-slate-950">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-950 flex items-center gap-2">
+              <BarChart3 className="h-4 w-4 text-emerald-800" />
+              Synthèse pluriannuelle des archives
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-700">
+              {data?.yearRange
+                ? `Moyennes et amplitudes calculées sur ${data.count} années archivées (${data.yearRange.min} - ${data.yearRange.max}).`
+                : "Aucune archive enregistrée pour le moment."}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-1">
+            <div className="rounded-xl border border-slate-300 bg-white p-4 space-y-1">
+              <div className="text-[11px] font-bold uppercase tracking-wide text-slate-700">
+                Recette moyenne / an
+              </div>
+              <div className="text-2xl font-bold text-slate-950 tabular-nums">
+                {summary && summary.recettes.count > 0 ? fmtMillions(summary.recettes.mean) : "-"}
+              </div>
+              <div className="text-xs font-medium text-slate-700 tabular-nums pt-1 border-t border-slate-200 flex items-center justify-between gap-2">
+                <span>{summary && summary.recettes.count > 0 ? `${summary.recettes.count} campagnes` : "-"}</span>
+                <strong className="text-slate-950">
+                  {summary && summary.recettes.count > 0 ? `CV ${summary.recettes.cvPct}%` : "-"}
+                </strong>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-300 bg-white p-4 space-y-1">
+              <div className="text-[11px] font-bold uppercase tracking-wide text-slate-700">
+                Chasseurs moyens / an
+              </div>
+              <div className="text-2xl font-bold text-slate-950 tabular-nums">
+                {summary && summary.hunters.count > 0 ? fmtInt(summary.hunters.mean) : "-"}
+              </div>
+              <div className="text-xs font-medium text-slate-700 tabular-nums pt-1 border-t border-slate-200 flex items-center justify-between gap-2">
+                <span>Min : {summary && summary.hunters.count > 0 ? fmtInt(summary.hunters.min) : "-"}</span>
+                <strong className="text-slate-950">
+                  Max : {summary && summary.hunters.count > 0 ? fmtInt(summary.hunters.max) : "-"}
+                </strong>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-300 bg-white p-4 space-y-1">
+              <div className="text-[11px] font-bold uppercase tracking-wide text-slate-700">
+                Permis moyens / an
+              </div>
+              <div className="text-2xl font-bold text-slate-950 tabular-nums">
+                {summary && summary.permits.count > 0 ? fmtInt(summary.permits.mean) : "-"}
+              </div>
+              <div className="text-xs font-medium text-slate-700 tabular-nums pt-1 border-t border-slate-200 flex items-center justify-between gap-2">
+                <span>Min : {summary && summary.permits.count > 0 ? fmtInt(summary.permits.min) : "-"}</span>
+                <strong className="text-slate-950">
+                  Max : {summary && summary.permits.count > 0 ? fmtInt(summary.permits.max) : "-"}
+                </strong>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-300 bg-white p-4 space-y-1">
+              <div className="text-[11px] font-bold uppercase tracking-wide text-slate-700">
+                Prélèvements moyens / an
+              </div>
+              <div className="text-2xl font-bold text-slate-950 tabular-nums">
+                {summary && summary.prelevements.count > 0 ? fmtInt(summary.prelevements.mean) : "-"}
+              </div>
+              <div className="text-xs font-medium text-slate-700 tabular-nums pt-1 border-t border-slate-200 flex items-center justify-between gap-2">
+                <span>Falémé exéc. moy.</span>
+                <strong className="text-slate-950">
+                  {summary && summary.prelevements.count > 0 ? `${summary.falemeTauxMean}%` : "-"}
+                </strong>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setStatsModalOpen(false)}>
+              Fermer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale d'aperçu & validation avant import CSV / Excel */}
+      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-4xl max-h-[88vh] flex flex-col bg-white text-slate-950">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-950 flex items-center gap-2">
+              <CheckCircle2 className="h-5 w-5 text-emerald-800" />
+              Aperçu avant import - {previewFilename}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-700">
+              Format détecté : <strong className="uppercase">{previewData?.detectedFormat}</strong> -{" "}
+              {previewData?.rows.length ?? 0} année(s) prête(s) à être enregistrée(s) dans la table d'archives isolée.
+            </DialogDescription>
+          </DialogHeader>
+
+          {previewData && previewData.warnings.length > 0 && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 space-y-0.5">
+              {previewData.warnings.map((w, i) => (
+                <div key={i}>{w}</div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-800">Mode d'enregistrement pour les années existantes :</span>
+            <div className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5">
+              <button
+                type="button"
+                onClick={() => setImportMode("merge")}
+                className={`px-2.5 py-1 rounded-md font-semibold ${
+                  importMode === "merge"
+                    ? "bg-white text-slate-950 border border-slate-300"
+                    : "text-slate-700"
+                }`}
+              >
+                Fusion intelligente (recommandé)
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportMode("replace")}
+                className={`px-2.5 py-1 rounded-md font-semibold ${
+                  importMode === "replace"
+                    ? "bg-white text-slate-950 border border-slate-300"
+                    : "text-slate-700"
+                }`}
+              >
+                Remplacement complet
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-auto border border-slate-200 rounded-lg">
+            <table className="w-full text-xs text-slate-950 border-collapse">
+              <thead className="sticky top-0 bg-slate-100 border-b border-slate-300">
+                <tr className="text-[11px] font-bold uppercase text-slate-800">
+                  <th className="py-2 px-2.5 text-left">Année</th>
+                  <th className="py-2 px-2.5 text-left">Campagne</th>
+                  <th className="py-2 px-2.5 text-right">Chasseurs</th>
+                  <th className="py-2 px-2.5 text-right">Permis</th>
+                  <th className="py-2 px-2.5 text-right">Prélèvements</th>
+                  <th className="py-2 px-2.5 text-right">Falémé</th>
+                  <th className="py-2 px-2.5 text-right">Recettes (FCFA)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {(previewData?.rows || []).map((r) => (
+                  <tr key={r.year}>
+                    <td className="py-1.5 px-2.5 font-bold">{r.year}</td>
+                    <td className="py-1.5 px-2.5">{r.campaignLabel}</td>
+                    <td className="py-1.5 px-2.5 text-right tabular-nums">{fmtInt(r.huntersTotal)}</td>
+                    <td className="py-1.5 px-2.5 text-right tabular-nums">{fmtInt(r.permitsTotal)}</td>
+                    <td className="py-1.5 px-2.5 text-right tabular-nums">{fmtInt(r.prelevTotal)}</td>
+                    <td className="py-1.5 px-2.5 text-right tabular-nums">
+                      {r.falemeExecute !== null && r.falemeQuota !== null
+                        ? `${r.falemeExecute}/${r.falemeQuota}`
+                        : "-"}
+                    </td>
+                    <td className="py-1.5 px-2.5 text-right tabular-nums font-semibold">
+                      {fmtXof(r.recettesFcfa)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setPreviewOpen(false)}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              disabled={importMutation.isPending || !previewData?.rows.length}
+              onClick={() =>
+                previewData &&
+                importMutation.mutate({ rows: previewData.rows, mode: importMode })
+              }
+              className="bg-emerald-800 hover:bg-emerald-900 text-white"
+            >
+              {importMutation.isPending
+                ? "Enregistrement..."
+                : `Confirmer l'import (${previewData?.rows.length ?? 0} années)`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale d'ajout / édition manuelle d'une campagne */}
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-3xl max-h-[88vh] overflow-y-auto bg-white text-slate-950">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-950">
+              {editingYear ? `Modifier l'archive ${editingYear}` : "Ajouter une année archivée"}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-700">
+              Les totaux et le taux Falémé sont calculés automatiquement s'ils sont laissés vides.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <Label className="text-xs font-semibold">Année de fin *</Label>
+                <Input
+                  type="number"
+                  disabled={editingYear !== null}
+                  value={form.year}
+                  onChange={(e) => {
+                    const y = e.target.value;
+                    const n = parseInt(y, 10);
+                    setForm((f) => ({
+                      ...f,
+                      year: y,
+                      campaignLabel: Number.isInteger(n) ? `${n - 1}-${n}` : f.campaignLabel,
+                    }));
+                  }}
+                />
+              </div>
+              <div>
+                <Label className="text-xs font-semibold">Campagne</Label>
+                <Input
+                  value={form.campaignLabel}
+                  onChange={(e) => setForm((f) => ({ ...f, campaignLabel: e.target.value }))}
+                  placeholder="2024-2025"
+                />
+              </div>
+              <div>
+                <Label className="text-xs font-semibold">Recettes encaissées (FCFA)</Label>
+                <Input
+                  type="number"
+                  value={form.recettesFcfa}
+                  onChange={(e) => setForm((f) => ({ ...f, recettesFcfa: e.target.value }))}
+                  placeholder="184000000"
+                />
+              </div>
+            </div>
+
+            <div className="border-t border-slate-200 pt-3">
+              <div className="font-bold text-slate-900 mb-2">Chasseurs enregistrés</div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <Label className="text-xs">Touristes</Label>
+                  <Input type="number" value={form.huntersTouristes} onChange={(e) => setForm((f) => ({ ...f, huntersTouristes: e.target.value }))} />
+                </div>
+                <div>
+                  <Label className="text-xs">Résidents & Coutumiers</Label>
+                  <Input type="number" value={form.huntersResidentsCoutumiers} onChange={(e) => setForm((f) => ({ ...f, huntersResidentsCoutumiers: e.target.value }))} />
+                </div>
+                <div>
+                  <Label className="text-xs text-slate-600">Total chasseurs (auto)</Label>
+                  <Input
+                    type="text"
+                    readOnly
+                    disabled
+                    value={computedFormTotals.huntersTotal !== null ? String(computedFormTotals.huntersTotal) : ""}
+                    placeholder="Calculé auto"
+                    className="bg-slate-100 text-slate-700 border-slate-300 font-semibold tabular-nums cursor-not-allowed"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="border-t border-slate-200 pt-3">
+              <div className="font-bold text-slate-900 mb-2">Permis délivrés</div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <Label className="text-xs">Touristes</Label>
+                  <Input type="number" value={form.permitsTouristes} onChange={(e) => setForm((f) => ({ ...f, permitsTouristes: e.target.value }))} />
+                </div>
+                <div>
+                  <Label className="text-xs">Résidents</Label>
+                  <Input type="number" value={form.permitsResidents} onChange={(e) => setForm((f) => ({ ...f, permitsResidents: e.target.value }))} />
+                </div>
+                <div>
+                  <Label className="text-xs">Coutumiers</Label>
+                  <Input type="number" value={form.permitsCoutumiers} onChange={(e) => setForm((f) => ({ ...f, permitsCoutumiers: e.target.value }))} />
+                </div>
+                <div>
+                  <Label className="text-xs text-slate-600">Total permis (auto)</Label>
+                  <Input
+                    type="text"
+                    readOnly
+                    disabled
+                    value={computedFormTotals.permitsTotal !== null ? String(computedFormTotals.permitsTotal) : ""}
+                    placeholder="Calculé auto"
+                    className="bg-slate-100 text-slate-700 border-slate-300 font-semibold tabular-nums cursor-not-allowed"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="border-t border-slate-200 pt-3">
+              <div className="font-bold text-slate-900 mb-2">Prélèvements par grande famille</div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <Label className="text-xs">Canards</Label>
+                  <Input type="number" value={form.prelevCanards} onChange={(e) => setForm((f) => ({ ...f, prelevCanards: e.target.value }))} />
+                </div>
+                <div>
+                  <Label className="text-xs">Columbidés</Label>
+                  <Input type="number" value={form.prelevColumbides} onChange={(e) => setForm((f) => ({ ...f, prelevColumbides: e.target.value }))} />
+                </div>
+                <div>
+                  <Label className="text-xs">Francolins</Label>
+                  <Input type="number" value={form.prelevFrancolins} onChange={(e) => setForm((f) => ({ ...f, prelevFrancolins: e.target.value }))} />
+                </div>
+                <div>
+                  <Label className="text-xs">Gangas</Label>
+                  <Input type="number" value={form.prelevGangas} onChange={(e) => setForm((f) => ({ ...f, prelevGangas: e.target.value }))} />
+                </div>
+                <div>
+                  <Label className="text-xs">Phacochères</Label>
+                  <Input type="number" value={form.prelevPhacocheres} onChange={(e) => setForm((f) => ({ ...f, prelevPhacocheres: e.target.value }))} />
+                </div>
+                <div>
+                  <Label className="text-xs">Pintades</Label>
+                  <Input type="number" value={form.prelevPintades} onChange={(e) => setForm((f) => ({ ...f, prelevPintades: e.target.value }))} />
+                </div>
+                <div>
+                  <Label className="text-xs text-slate-600">Total (auto)</Label>
+                  <Input
+                    type="text"
+                    readOnly
+                    disabled
+                    value={computedFormTotals.prelevTotal !== null ? String(computedFormTotals.prelevTotal) : ""}
+                    placeholder="Calculé auto"
+                    className="bg-slate-100 text-slate-700 border-slate-300 font-semibold tabular-nums cursor-not-allowed"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="border-t border-slate-200 pt-3">
+              <div className="font-bold text-slate-900 mb-2">Plan de tir ZIC de la Falémé & Notes</div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <Label className="text-xs">Quota attribué</Label>
+                  <Input type="number" value={form.falemeQuota} onChange={(e) => setForm((f) => ({ ...f, falemeQuota: e.target.value }))} />
+                </div>
+                <div>
+                  <Label className="text-xs">Exécuté</Label>
+                  <Input type="number" value={form.falemeExecute} onChange={(e) => setForm((f) => ({ ...f, falemeExecute: e.target.value }))} />
+                </div>
+                <div>
+                  <Label className="text-xs text-slate-600">Taux % (auto)</Label>
+                  <Input
+                    type="text"
+                    readOnly
+                    disabled
+                    value={computedFormTotals.falemeTauxPct !== null ? `${computedFormTotals.falemeTauxPct}%` : ""}
+                    placeholder="Calculé auto"
+                    className="bg-slate-100 text-slate-700 border-slate-300 font-semibold tabular-nums cursor-not-allowed"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+                <div>
+                  <Label className="text-xs">Source</Label>
+                  <Input value={form.source} onChange={(e) => setForm((f) => ({ ...f, source: e.target.value }))} />
+                </div>
+                <div>
+                  <Label className="text-xs">Observation</Label>
+                  <Input value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} placeholder="Ex: Impact pandémie Covid-19" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setEditOpen(false)}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              disabled={saveRowMutation.isPending}
+              onClick={handleSaveForm}
+              className="bg-emerald-800 hover:bg-emerald-900 text-white"
+            >
+              {saveRowMutation.isPending ? "Enregistrement..." : "Enregistrer"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale confirmation chargement officiel DEFCCS 2014-2026 */}
+      <Dialog open={seedConfirmOpen} onOpenChange={setSeedConfirmOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-md bg-white text-slate-950">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-950">
+              Charger le référentiel officiel DEFCCS (2014-2026)
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-700 leading-relaxed">
+              Cette action importe les 13 années officielles issues des rapports bilans DEFCCS
+              (Chasseurs, Permis, Prélèvements par famille, Plan de tir Falémé et Recettes 2014-2026)
+              dans la table isolée <strong>chasse_archives_historiques</strong>. Aucune donnée de la campagne
+              live n'est modifiée.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setSeedConfirmOpen(false)}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              disabled={seedOfficialMutation.isPending}
+              onClick={() => seedOfficialMutation.mutate()}
+              className="bg-emerald-800 hover:bg-emerald-900 text-white"
+            >
+              {seedOfficialMutation.isPending ? "Chargement..." : "Charger les données DEFCCS"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale confirmation suppression d'une année */}
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-sm bg-white text-slate-950">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-950">
+              Supprimer l'archive {deleteTarget?.campaignLabel} ?
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-700">
+              Seule cette ligne archivée sera retirée. Les données opérationnelles de la plateforme ne sont pas concernées.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setDeleteTarget(null)}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deleteRowMutation.isPending}
+              onClick={() => deleteTarget && deleteRowMutation.mutate(deleteTarget.year)}
+            >
+              {deleteRowMutation.isPending ? "Suppression..." : "Supprimer"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function RowActions({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => void }) {
+  return (
+    <div className="inline-flex items-center justify-center gap-1">
+      <button
+        type="button"
+        onClick={onEdit}
+        title="Modifier"
+        className="p-1 rounded hover:bg-slate-200 text-slate-700 hover:text-slate-950"
+      >
+        <Pencil className="h-3.5 w-3.5" />
+      </button>
+      <button
+        type="button"
+        onClick={onDelete}
+        title="Supprimer"
+        className="p-1 rounded hover:bg-rose-100 text-slate-700 hover:text-rose-800"
+      >
+        <Trash2 className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}
+
+function EmptyArchiveState({ onSeed, onImport }: { onSeed: () => void; onImport: () => void }) {
+  return (
+    <div className="py-12 px-4 flex flex-col items-center justify-center text-center gap-3">
+      <Archive className="h-8 w-8 text-slate-400" />
+      <div className="space-y-1 max-w-md">
+        <p className="text-sm font-bold text-slate-950">Aucune archive pluriannuelle enregistrée</p>
+        <p className="text-xs text-slate-700">
+          Importez un fichier CSV ou Excel (.xlsx), ou chargez directement les données officielles DEFCCS 2014-2026 pour alimenter les courbes de la Vue d'ensemble.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        <Button
+          type="button"
+          onClick={onSeed}
+          className="bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-semibold h-9"
+        >
+          <Database className="h-3.5 w-3.5 mr-1.5" />
+          Charger les données DEFCCS (2014-2026)
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onImport}
+          className="border-slate-300 text-slate-900 text-xs font-semibold h-9"
+        >
+          <Upload className="h-3.5 w-3.5 mr-1.5" />
+          Importer CSV / Excel
+        </Button>
+      </div>
+    </div>
+  );
+}

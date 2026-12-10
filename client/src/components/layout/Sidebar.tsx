@@ -34,7 +34,7 @@ import { SLOW_POLLING_FALLBACK_MS, useSocketConnected } from '@/hooks/use-notifi
 import { cn } from '@/lib/utils';
 import { getUserSubType, isUserSuperAdmin } from '@/utils/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, Activity, Server, Database } from 'lucide-react';
+import { FileText, Activity, Server, Database, Archive } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
@@ -502,6 +502,17 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                 <HistoryIcon className={cn('text-amber-500', iconSize)} />
               </span>
               <span className={labelCls}>Historique</span>
+            </Link>
+
+            <Link
+              href="/archives"
+              onClick={handleLinkClick}
+              className={location === '/archives' ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                <Archive className={cn('text-emerald-700', iconSize)} />
+              </span>
+              <span className={labelCls}>Archives</span>
             </Link>
           </>
         )}

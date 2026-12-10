@@ -1,12 +1,14 @@
 import { CampaignStatusBanner } from "@/components/campaign/CampaignStatusBanner";
+import { HorizontalRankingChart } from "@/components/dashboard/HorizontalRankingChart";
 import {
   TerritoryDashboardView,
   type TerritoryDashboardResponse,
 } from "@/components/dashboard/TerritoryDashboardView";
+import { Card } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiRequest } from "@/lib/queryClient";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ArrowRight, BarChart3, ChevronDown, ChevronRight, FileCheck2 } from "lucide-react";
+import { ArrowRight, BarChart3, ChevronDown, ChevronRight, FileCheck2, LineChart } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 
@@ -144,6 +146,7 @@ export interface ChasseSynthesisBoardProps {
   counts: ChasseSynthesisCounts;
   showAlerts?: boolean;
   categoriesBreakdown: BreakdownRow[];
+  permitsAmount?: number;
   taxesAmount: number;
   amodiationAmount?: number;
   infractionsAmount?: number;
@@ -161,6 +164,7 @@ export function ChasseSynthesisBoard({
   counts,
   showAlerts = false,
   categoriesBreakdown,
+  permitsAmount,
   taxesAmount,
   amodiationAmount = 0,
   infractionsAmount = 0,
@@ -431,7 +435,7 @@ export function ChasseSynthesisBoard({
             </h2>
             <div className="text-center py-0.5">
               <div className="text-2xl sm:text-[26px] font-bold text-slate-950 tracking-tight tabular-nums">
-                {grandTotals.amount.toLocaleString("fr-FR")} XOF
+                {Math.round(permitsAmount ?? grandTotals.amount).toLocaleString("fr-FR")} XOF
               </div>
             </div>
           </div>
@@ -477,6 +481,7 @@ export function ChasseSynthesisBoard({
 export interface AgentSynthesisDashboardProps {
   mode: "region" | "sector";
   showAlerts?: boolean;
+  enableSpeciesGraph?: boolean;
   filterSlot?: ReactNode;
   externalDashboard?: TerritoryDashboardResponse;
   externalLoading?: boolean;
@@ -490,6 +495,7 @@ export interface AgentSynthesisDashboardProps {
 export function AgentSynthesisDashboard({
   mode,
   showAlerts = false,
+  enableSpeciesGraph = false,
   filterSlot,
   externalDashboard,
   externalLoading,
@@ -502,6 +508,8 @@ export function AgentSynthesisDashboard({
   const { user } = useAuth();
   const [, setLocation] = useLocation();
   const [showAnalysis, setShowAnalysis] = useState(false);
+  const [showSpeciesGraph, setShowSpeciesGraph] = useState(false);
+  const [speciesLimit, setSpeciesLimit] = useState<number | "all">(5);
 
   const isRegion = mode === "region";
   const endpoint = isRegion ? "/api/stats/regional/dashboard" : "/api/stats/sector/dashboard";
@@ -558,10 +566,59 @@ export function AgentSynthesisDashboard({
   const handleToggleAnalysis = () => {
     setShowAnalysis((prev) => {
       const next = !prev;
+      if (!next) setShowSpeciesGraph(false);
       onAnalysisChange?.(next);
       return next;
     });
   };
+
+  const sectorScopeTitle = (() => {
+    const raw = String(
+      dashboard?.scope?.departement ||
+        (user as any)?.departement ||
+        (user as any)?.zone ||
+        ""
+    )
+      .replace(/^secteur\s+/i, "")
+      .trim();
+    return raw ? `Secteur ${raw.toUpperCase()}` : "Secteur";
+  })();
+
+  const speciesGraphButton = enableSpeciesGraph ? (
+    <button
+      type="button"
+      onClick={() => setShowSpeciesGraph((v) => !v)}
+      className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold border transition-colors ${
+        showSpeciesGraph
+          ? "bg-emerald-800 border-emerald-800 text-white hover:bg-emerald-900"
+          : "bg-white border-emerald-700 text-emerald-900 hover:bg-emerald-50"
+      }`}
+    >
+      <LineChart className="h-4 w-4" />
+      <span>Graph</span>
+    </button>
+  ) : null;
+
+  const builtInSpeciesOverride =
+    enableSpeciesGraph && showSpeciesGraph ? (
+      <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
+        <HorizontalRankingChart
+          title={
+            speciesLimit === "all"
+              ? `Classement des espèces les plus touchées - ${sectorScopeTitle}`
+              : `Classement des ${speciesLimit} espèces les plus touchées - ${sectorScopeTitle}`
+          }
+          subtitle="Nombre de pièces abattues"
+          items={(dashboard?.bySpecies || []).map((sp) => ({
+            label: sp.species || "Non précisée",
+            value: Number(sp.prelevementsCount || 0),
+          }))}
+          limit={speciesLimit}
+          onLimitChange={setSpeciesLimit}
+          emptyMessage="Aucun prélèvement d'espèce enregistré sur ce secteur."
+        />
+      </Card>
+    ) : undefined;
 
   const toggleButton = (
     <button
@@ -606,13 +663,13 @@ export function AgentSynthesisDashboard({
           )}
         </div>
         <div className="flex flex-wrap items-center justify-center md:justify-end gap-2">
-          {showAnalysis && analysisHeaderActions}
+          {showAnalysis && (analysisHeaderActions ?? speciesGraphButton)}
           {toggleButton}
         </div>
       </div>
 
       {showAnalysis ? (
-        analysisOverrideSlot ?? (
+        (analysisOverrideSlot ?? builtInSpeciesOverride) ?? (
           <TerritoryDashboardView
             mode={mode}
             bottomSlot={analysisBottomSlot}
@@ -629,6 +686,7 @@ export function AgentSynthesisDashboard({
           counts={counts}
           showAlerts={showAlerts}
           categoriesBreakdown={dashboard?.categoriesBreakdown || []}
+          permitsAmount={dashboard?.revenues?.permitAmount ?? 0}
           taxesAmount={dashboard?.revenues?.taxAmount ?? 0}
           amodiationAmount={amodiationTotal}
           infractionsAmount={dashboard?.revenues?.infractionAmount ?? 0}

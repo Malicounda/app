@@ -13,6 +13,7 @@ import {
 } from '../../shared/schema.js';
 import { db } from '../db.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
+import { listChasseArchives } from './archives.routes.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
 const router = Router();
@@ -1620,6 +1621,476 @@ router.get('/national/monthly-flux', isAuthenticated, async (req, res) => {
   }
 });
 
+// GET /api/stats/national/overview-trends - Vue stratégique : évolution pluriannuelle & mensuelle + ratios tactiques de campagne
+router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
+  try {
+    const extractRows = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows || []));
+    const normStr = (s: any) =>
+      String(s || '')
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '');
+
+    const rawRegion = String(req.query.region || '').trim();
+    const targetRegionNorm =
+      rawRegion && normStr(rawRegion) !== 'toutes' && normStr(rawRegion) !== 'all' && normStr(rawRegion) !== 'national'
+        ? normStr(rawRegion)
+        : '';
+
+    const matchesReg = (reg: any) => {
+      if (!targetRegionNorm) return true;
+      const rn = normStr(reg);
+      return Boolean(rn && (rn === targetRegionNorm || rn.includes(targetRegionNorm) || targetRegionNorm.includes(rn)));
+    };
+
+    const [
+      hunterRows,
+      permitRows,
+      taxRows,
+      prelevementRows,
+      infractionRows,
+      alertRows,
+      licenceRows,
+      amodiationPayRows,
+    ] = await Promise.all([
+      db.execute(sql`
+        SELECT
+          h.id,
+          COALESCE(h.category, '') AS category,
+          COALESCE(NULLIF(TRIM(h.region), ''), NULLIF(TRIM(h.created_by_region_snapshot), ''), 'national') AS region,
+          h.created_at
+        FROM hunters h
+        WHERE COALESCE(h.is_active, true) = true
+      ` as any).then(extractRows).catch(() => []),
+
+      db.execute(sql`
+        SELECT
+          p.id,
+          p.hunter_id,
+          COALESCE(p.price, 0) AS price,
+          p.category_id,
+          p.type AS permit_type,
+          COALESCE(pc.genre, '') AS pc_genre,
+          COALESCE(h.category, '') AS hunter_category,
+          COALESCE(p.issue_date::timestamp, p.created_at) AS issued_at,
+          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), ''), 'national') AS region
+        FROM permits p
+        LEFT JOIN permit_categories pc ON pc.key = p.category_id
+        LEFT JOIN hunters h ON h.id = p.hunter_id
+        LEFT JOIN users u ON u.id = p.created_by
+        WHERE LOWER(COALESCE(p.status, 'active')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+      ` as any).then(extractRows).catch(() => []),
+
+      db.execute(sql`
+        SELECT
+          t.id,
+          COALESCE(t.amount, 0) AS amount,
+          COALESCE(t.issue_date::timestamp, t.created_at) AS issued_at,
+          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), ''), 'national') AS region
+        FROM taxes t
+        LEFT JOIN users u ON u.id = t.created_by
+        LEFT JOIN hunters h ON h.id = t.hunter_id
+      ` as any).then(extractRows).catch(() => []),
+
+      db.execute(sql`
+        SELECT
+          ha.id,
+          COALESCE(ha.quantity, 1) AS quantity,
+          COALESCE(NULLIF(TRIM(ha.species_name), ''), 'Non précisée') AS species_name,
+          COALESCE(NULLIF(TRIM(ha.region), ''), NULLIF(TRIM(hu.region), ''), 'national') AS region,
+          ha.created_at
+        FROM hunting_activities ha
+        LEFT JOIN hunters hu ON hu.id = ha.hunter_id
+      ` as any).then(extractRows).catch(() => []),
+
+      db.execute(sql`
+        SELECT
+          inf.id,
+          COALESCE(inf.montant_chiffre, 0) AS amount,
+          COALESCE(inf.date_infraction::timestamp, inf.created_at) AS inf_date,
+          COALESCE(NULLIF(TRIM(l.region), ''), NULLIF(TRIM(u.region), ''), NULLIF(TRIM(ag.region), ''), 'national') AS region
+        FROM infractions inf
+        LEFT JOIN lieux l ON l.id = inf.lieu_id
+        LEFT JOIN users u ON u.id = inf.created_by
+        LEFT JOIN users ag ON ag.id = inf.agent_id
+      ` as any).then(extractRows).catch(() => []),
+
+      db.execute(sql`
+        SELECT
+          al.id,
+          al.created_at,
+          COALESCE(NULLIF(TRIM(al.region), ''), NULLIF(TRIM(u.region), ''), 'national') AS region
+        FROM alerts al
+        LEFT JOIN users u ON u.id = al.sender_id
+      ` as any).then(extractRows).catch(() => []),
+
+      db.execute(sql`
+        SELECT
+          al.id,
+          COALESCE(al.amount, 0) AS amount,
+          COALESCE(al.licence_date::timestamp, al.confirmed_at, al.created_at) AS paid_at,
+          COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), ''), 'national') AS region
+        FROM amodiataire_licences al
+        INNER JOIN amodiataires a ON a.id = al.amodiataire_id
+        LEFT JOIN users u ON u.id = a.created_by
+        WHERE LOWER(COALESCE(al.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+      ` as any).then(extractRows).catch(() => []),
+
+      db.execute(sql`
+        SELECT
+          zap.id,
+          COALESCE(zap.amount, 0) AS amount,
+          COALESCE(zap.paid_at::timestamp, zap.confirmed_at, zap.created_at) AS paid_at,
+          COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), ''), 'national') AS region
+        FROM zone_amodiation_payments zap
+        INNER JOIN amodiataires a ON a.id = zap.amodiataire_id
+        LEFT JOIN users u ON u.id = a.created_by
+        WHERE LOWER(COALESCE(zap.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+      ` as any).then(extractRows).catch(() => []),
+    ]);
+
+    type TrendBucket = {
+      key: string;
+      label: string;
+      campaignLabel: string;
+      year: number;
+      source: 'live' | 'archive';
+      huntersTouristes: number | null;
+      huntersResidentsCoutumiers: number | null;
+      huntersCount: number | null;
+      permitsCount: number | null;
+      permitsResident: number | null;
+      permitsCoutumier: number | null;
+      permitsTouriste: number | null;
+      permitRevenue: number;
+      taxRevenue: number;
+      amodiationRevenue: number;
+      infractionRevenue: number;
+      totalRevenue: number | null;
+      prelevementsCount: number | null;
+      prelevCanards: number | null;
+      prelevColumbides: number | null;
+      prelevFrancolins: number | null;
+      prelevGangas: number | null;
+      prelevPhacocheres: number | null;
+      prelevPintades: number | null;
+      falemeQuota: number | null;
+      falemeExecute: number | null;
+      falemeTauxPct: number | null;
+      taxesCount: number;
+      infractionsCount: number;
+      alertsCount: number;
+    };
+
+    const makeBucket = (key: string, label: string, year: number): TrendBucket => ({
+      key,
+      label,
+      campaignLabel: `${year - 1}-${year}`,
+      year,
+      source: 'live',
+      huntersTouristes: 0,
+      huntersResidentsCoutumiers: 0,
+      huntersCount: 0,
+      permitsCount: 0,
+      permitsResident: 0,
+      permitsCoutumier: 0,
+      permitsTouriste: 0,
+      permitRevenue: 0,
+      taxRevenue: 0,
+      amodiationRevenue: 0,
+      infractionRevenue: 0,
+      totalRevenue: 0,
+      prelevementsCount: 0,
+      prelevCanards: null,
+      prelevColumbides: null,
+      prelevFrancolins: null,
+      prelevGangas: null,
+      prelevPhacocheres: null,
+      prelevPintades: null,
+      falemeQuota: null,
+      falemeExecute: null,
+      falemeTauxPct: null,
+      taxesCount: 0,
+      infractionsCount: 0,
+      alertsCount: 0,
+    });
+
+    const currentYear = new Date().getFullYear();
+    const yearlyMap = new Map<number, TrendBucket>();
+    const getYearBucket = (y: number) => {
+      let b = yearlyMap.get(y);
+      if (!b) {
+        b = makeBucket(String(y), String(y), y);
+        yearlyMap.set(y, b);
+      }
+      return b;
+    };
+    getYearBucket(currentYear);
+
+    const monthFmt = new Intl.DateTimeFormat('fr-FR', { month: 'short' });
+    const monthlyMap = new Map<string, TrendBucket>();
+    for (let m = 0; m < 12; m++) {
+      const d = new Date(currentYear, m, 1);
+      const mk = `${currentYear}-${String(m + 1).padStart(2, '0')}`;
+      const rawLabel = monthFmt.format(d).replace(/\.$/, '');
+      const label = rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1);
+      monthlyMap.set(mk, makeBucket(mk, label, currentYear));
+    }
+
+    const touchBuckets = (rawDate: any, fn: (b: TrendBucket) => void) => {
+      if (!rawDate) return;
+      const d = new Date(rawDate);
+      if (Number.isNaN(d.getTime())) return;
+      const y = d.getFullYear();
+      if (y < 2015 || y > currentYear + 2) return;
+      fn(getYearBucket(y));
+      if (y === currentYear) {
+        const mk = `${y}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        const mb = monthlyMap.get(mk);
+        if (mb) fn(mb);
+      }
+    };
+
+    const regionRevenueMap = new Map<string, { label: string; amount: number }>();
+    const addRegionRevenue = (regRaw: any, amt: number) => {
+      if (amt <= 0) return;
+      const key = normalizeRegionKey(regRaw) || 'national';
+      const label = canonicalRegionName(regRaw);
+      const prev = regionRevenueMap.get(key) || { label, amount: 0 };
+      prev.amount += amt;
+      regionRevenueMap.set(key, prev);
+    };
+
+    const regionPressureMap = new Map<string, { label: string; count: number }>();
+    const speciesPressureMap = new Map<string, { label: string; count: number }>();
+
+    let huntersTotal = 0;
+    for (const h of hunterRows) {
+      if (!matchesReg(h.region)) continue;
+      huntersTotal += 1;
+      const hCatNorm = normStr(h.category);
+      const isTour = hCatNorm.includes('tourist');
+      touchBuckets(h.created_at, (b) => {
+        b.huntersCount = (b.huntersCount ?? 0) + 1;
+        if (isTour) b.huntersTouristes = (b.huntersTouristes ?? 0) + 1;
+        else b.huntersResidentsCoutumiers = (b.huntersResidentsCoutumiers ?? 0) + 1;
+      });
+    }
+
+    const permitHunterIds = new Set<number>();
+    let permitsTotal = 0;
+    let permitRevenueTotal = 0;
+    let touristePermitsCount = 0;
+    let touristeRevenue = 0;
+
+    for (const p of permitRows) {
+      if (!matchesReg(p.region)) continue;
+      const price = Number(p.price || 0);
+      permitsTotal += 1;
+      permitRevenueTotal += price;
+      const hid = Number(p.hunter_id);
+      if (Number.isFinite(hid) && hid > 0) permitHunterIds.add(hid);
+
+      const hint = normStr(`${p.pc_genre || ''} ${p.category_id || ''} ${p.permit_type || ''} ${p.hunter_category || ''}`);
+      const isTouriste = hint.includes('tourist');
+      const isCoutumier = !isTouriste && hint.includes('coutum');
+
+      if (isTouriste) {
+        touristePermitsCount += 1;
+        touristeRevenue += price;
+      }
+
+      addRegionRevenue(p.region, price);
+
+      touchBuckets(p.issued_at, (b) => {
+        b.permitsCount += 1;
+        if (isTouriste) b.permitsTouriste += 1;
+        else if (isCoutumier) b.permitsCoutumier += 1;
+        else b.permitsResident += 1;
+        b.permitRevenue += price;
+        b.totalRevenue += price;
+      });
+    }
+
+    let taxRevenueTotal = 0;
+    for (const t of taxRows) {
+      if (!matchesReg(t.region)) continue;
+      const amt = Number(t.amount || 0);
+      taxRevenueTotal += amt;
+      addRegionRevenue(t.region, amt);
+      touchBuckets(t.issued_at, (b) => {
+        b.taxesCount += 1;
+        b.taxRevenue += amt;
+        b.totalRevenue += amt;
+      });
+    }
+
+    let amodiationRevenueTotal = 0;
+    for (const l of licenceRows) {
+      if (!matchesReg(l.region)) continue;
+      const amt = Number(l.amount || 0);
+      amodiationRevenueTotal += amt;
+      addRegionRevenue(l.region, amt);
+      touchBuckets(l.paid_at, (b) => {
+        b.amodiationRevenue += amt;
+        b.totalRevenue += amt;
+      });
+    }
+    for (const ap of amodiationPayRows) {
+      if (!matchesReg(ap.region)) continue;
+      const amt = Number(ap.amount || 0);
+      amodiationRevenueTotal += amt;
+      addRegionRevenue(ap.region, amt);
+      touchBuckets(ap.paid_at, (b) => {
+        b.amodiationRevenue += amt;
+        b.totalRevenue += amt;
+      });
+    }
+
+    let infractionRevenueTotal = 0;
+    for (const inf of infractionRows) {
+      if (!matchesReg(inf.region)) continue;
+      const amt = Number(inf.amount || 0);
+      infractionRevenueTotal += amt;
+      addRegionRevenue(inf.region, amt);
+      touchBuckets(inf.inf_date, (b) => {
+        b.infractionsCount += 1;
+        b.infractionRevenue += amt;
+        b.totalRevenue += amt;
+      });
+    }
+
+    let totalPrelevements = 0;
+    for (const pr of prelevementRows) {
+      if (!matchesReg(pr.region)) continue;
+      const qty = Math.max(1, Number(pr.quantity || 1));
+      totalPrelevements += qty;
+
+      const regKey = normalizeRegionKey(pr.region) || 'national';
+      const regLabel = canonicalRegionName(pr.region);
+      const rp = regionPressureMap.get(regKey) || { label: regLabel, count: 0 };
+      rp.count += qty;
+      regionPressureMap.set(regKey, rp);
+
+      const spLabel = String(pr.species_name || 'Non précisée').trim() || 'Non précisée';
+      const spKey = normStr(spLabel) || 'nonprecisee';
+      const sp = speciesPressureMap.get(spKey) || { label: spLabel, count: 0 };
+      sp.count += qty;
+      speciesPressureMap.set(spKey, sp);
+
+      touchBuckets(pr.created_at, (b) => {
+        b.prelevementsCount += qty;
+      });
+    }
+
+    for (const al of alertRows) {
+      if (!matchesReg(al.region)) continue;
+      touchBuckets(al.created_at, (b) => {
+        b.alertsCount += 1;
+      });
+    }
+
+    const totalRevenue =
+      permitRevenueTotal + taxRevenueTotal + amodiationRevenueTotal + infractionRevenueTotal;
+
+    const sortedRegRev = Array.from(regionRevenueMap.values()).sort((a, b) => b.amount - a.amount);
+    const sortedRegPress = Array.from(regionPressureMap.values()).sort((a, b) => b.count - a.count);
+    const sortedSpecies = Array.from(speciesPressureMap.values()).sort((a, b) => b.count - a.count);
+
+    const topRev = sortedRegRev[0] || null;
+    const topPress = sortedRegPress[0] || null;
+    const topSp = sortedSpecies[0] || null;
+
+    // Fusionner les archives historiques DEFCCS (table isolée chasse_archives_historiques) sur le périmètre national
+    // sans double comptage ni altération des données opérationnelles de la campagne en cours.
+    const archiveRows = !targetRegionNorm ? await listChasseArchives().catch(() => []) : [];
+    for (const arch of archiveRows) {
+      const liveExisting = yearlyMap.get(arch.year);
+      yearlyMap.set(arch.year, {
+        key: String(arch.year),
+        label: String(arch.year),
+        campaignLabel: arch.campaignLabel || `${arch.year - 1}-${arch.year}`,
+        year: arch.year,
+        source: 'archive',
+        huntersTouristes: arch.huntersTouristes,
+        huntersResidentsCoutumiers: arch.huntersResidentsCoutumiers,
+        huntersCount: arch.huntersTotal,
+        permitsCount: arch.permitsTotal,
+        permitsResident: arch.permitsResidents,
+        permitsCoutumier: arch.permitsCoutumiers,
+        permitsTouriste: arch.permitsTouristes,
+        permitRevenue: liveExisting?.permitRevenue ?? 0,
+        taxRevenue: liveExisting?.taxRevenue ?? 0,
+        amodiationRevenue: liveExisting?.amodiationRevenue ?? 0,
+        infractionRevenue: liveExisting?.infractionRevenue ?? 0,
+        totalRevenue: arch.recettesFcfa,
+        prelevementsCount: arch.prelevTotal,
+        prelevCanards: arch.prelevCanards,
+        prelevColumbides: arch.prelevColumbides,
+        prelevFrancolins: arch.prelevFrancolins,
+        prelevGangas: arch.prelevGangas,
+        prelevPhacocheres: arch.prelevPhacocheres,
+        prelevPintades: arch.prelevPintades,
+        falemeQuota: arch.falemeQuota,
+        falemeExecute: arch.falemeExecute,
+        falemeTauxPct: arch.falemeTauxPct,
+        taxesCount: liveExisting?.taxesCount ?? 0,
+        infractionsCount: liveExisting?.infractionsCount ?? 0,
+        alertsCount: liveExisting?.alertsCount ?? 0,
+      });
+    }
+
+    const yearly = Array.from(yearlyMap.values()).sort((a, b) => a.year - b.year);
+    const monthly = Array.from(monthlyMap.values()).sort((a, b) => a.key.localeCompare(b.key));
+
+    return res.json({
+      currentYear,
+      archivesCount: archiveRows.length,
+      yearly,
+      monthly,
+      tactical: {
+        huntersTotal,
+        huntersWithPermit: permitHunterIds.size,
+        permitCoveragePct: huntersTotal > 0 ? Math.min(100, Math.round((permitHunterIds.size / huntersTotal) * 100)) : 0,
+        permitsTotal,
+        avgRevenuePerPermit: permitsTotal > 0 ? Math.round(permitRevenueTotal / permitsTotal) : 0,
+        touristePermitsCount,
+        touristePermitsPct: permitsTotal > 0 ? Math.round((touristePermitsCount / permitsTotal) * 100) : 0,
+        touristeRevenue,
+        touristeRevenuePct: permitRevenueTotal > 0 ? Math.round((touristeRevenue / permitRevenueTotal) * 100) : 0,
+        totalRevenue,
+        totalPrelevements,
+        topRevenueRegion: topRev
+          ? {
+              name: topRev.label,
+              amount: Math.round(topRev.amount),
+              sharePct: totalRevenue > 0 ? Math.round((topRev.amount / totalRevenue) * 100) : 0,
+            }
+          : null,
+        topPressureRegion: topPress
+          ? {
+              name: topPress.label,
+              count: topPress.count,
+              sharePct: totalPrelevements > 0 ? Math.round((topPress.count / totalPrelevements) * 100) : 0,
+            }
+          : null,
+        topSpecies: topSp
+          ? {
+              name: topSp.label,
+              count: topSp.count,
+              sharePct: totalPrelevements > 0 ? Math.round((topSp.count / totalPrelevements) * 100) : 0,
+            }
+          : null,
+      },
+    });
+  } catch (error) {
+    console.error('Erreur /api/stats/national/overview-trends:', error);
+    return res.status(500).json({ message: 'Erreur lors du chargement de la vue stratégique' });
+  }
+});
+
 // GET /api/stats/sector/revenue-by-month - évolution mensuelle des recettes pour un agent de secteur (permits + taxes + infractions)
 router.get('/sector/revenue-by-month', isAuthenticated, async (req, res) => {
   try {
@@ -2590,6 +3061,7 @@ async function computeTerritoryDashboardStats(params: {
       LEFT JOIN permit_categories pc ON pc.key = p.category_id
       LEFT JOIN hunters h ON h.id = p.hunter_id
       LEFT JOIN users u ON u.id = p.created_by
+      WHERE LOWER(COALESCE(p.status, 'active')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
     ` as any).then(extractRows).catch(logQueryErr('permits')),
 
     db.execute(sql`
@@ -2636,11 +3108,12 @@ async function computeTerritoryDashboardStats(params: {
         inf.id,
         COALESCE(inf.montant_chiffre, 0) AS montant,
         COALESCE(inf.date_infraction::timestamp, inf.created_at) AS inf_date,
-        COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(ag.region), ''), '') AS region,
-        COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(ag.departement), ''), '') AS dept_hint,
+        COALESCE(NULLIF(TRIM(l.region), ''), NULLIF(TRIM(u.region), ''), NULLIF(TRIM(ag.region), ''), '') AS region,
+        COALESCE(NULLIF(TRIM(l.departement), ''), NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(ag.departement), ''), '') AS dept_hint,
         COALESCE(inf.created_by, inf.agent_id) AS created_by,
         (SELECT COUNT(DISTINCT ic.id)::int FROM infraction_contrevenants ic WHERE ic.infraction_id = inf.id) AS contr_count
       FROM infractions inf
+      LEFT JOIN lieux l ON l.id = inf.lieu_id
       LEFT JOIN users u ON u.id = inf.created_by
       LEFT JOIN users ag ON ag.id = inf.agent_id
     ` as any).then(extractRows).catch(logQueryErr('infractions')),
@@ -2782,16 +3255,33 @@ async function computeTerritoryDashboardStats(params: {
     });
   }
   for (const p of scopedPermits) {
-    const key = String(p.category_id || '').trim();
-    if (!key) continue;
+    const rawKey = String(p.category_id || '').trim();
+    const fallbackHint = norm(`${p.pc_genre || ''} ${p.category_id || ''} ${p.permit_type || ''} ${p.hunter_category || ''}`);
+    const inferredGenre = p.pc_genre
+      ? String(p.pc_genre).toLowerCase()
+      : fallbackHint.includes('tourist')
+        ? 'touriste'
+        : fallbackHint.includes('coutum')
+          ? 'coutumier'
+          : 'resident';
+    const key = rawKey || String(p.permit_type || inferredGenre || 'autre').trim() || 'autre';
     let bucket = categoryBreakdownMap.get(key);
     if (!bucket) {
+      const fallbackLabel =
+        p.pc_label ||
+        (inferredGenre === 'coutumier'
+          ? 'Permis coutumier'
+          : inferredGenre === 'touriste'
+            ? 'Permis touriste'
+            : p.permit_type
+              ? String(p.permit_type)
+              : 'Permis résident');
       bucket = {
-        groupe: p.pc_groupe || 'autre',
-        genre: p.pc_genre || (norm(p.hunter_category).includes('coutum') ? 'coutumier' : norm(p.hunter_category).includes('tourist') ? 'touriste' : 'resident'),
+        groupe: p.pc_groupe || inferredGenre || 'autre',
+        genre: inferredGenre,
         sousCategorie: p.pc_sous_categorie || null,
         categoryKey: key,
-        labelFr: p.pc_label || key,
+        labelFr: fallbackLabel,
         displayOrder: undefined,
         hunterIds: new Set<number>(),
         permitsCount: 0,
