@@ -1,5 +1,9 @@
 import { HorizontalRankingChart, type HorizontalRankingItem } from "@/components/dashboard/HorizontalRankingChart";
 import { NationalOverviewSection } from "@/components/dashboard/NationalOverviewSection";
+import {
+  RevenueHierarchyBreakdown,
+  type RevenueBreakdownCampaign,
+} from "@/components/dashboard/RevenueHierarchyBreakdown";
 import { PressureCrossAnalysisTab, type PressureHarvestInputRow } from "@/components/dashboard/PressureCrossAnalysisTab";
 import { useAuth } from "@/contexts/AuthContext";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
@@ -269,8 +273,77 @@ export default function NationalStatistics({
   // Filtres Recettes
   const [revenueGroupBy, setRevenueGroupBy] = useState<'region'|'departement'>('region');
   const [revenueRegion, setRevenueRegion] = useState<string>('toutes');
-  const [revenueView, setRevenueView] = useState<'table' | 'chart'>('chart');
+  const [revenueView, setRevenueView] = useState<'table' | 'chart' | 'structure'>('chart');
   const [hoveredRevenueGroup, setHoveredRevenueGroup] = useState<'domanial' | 'contentieux' | null>(null);
+
+  // Ventilation hiérarchique dynamique des recettes (Tableau 11 DEFCCS + lignes personnalisées des Archives)
+  const { data: overviewTrendsForRevenue } = useQuery<any>({
+    queryKey: ["/api/stats/national/overview-trends", territorialScope?.region || "all"],
+    queryFn: async () => {
+      const qs = territorialScope?.region ? `?region=${encodeURIComponent(territorialScope.region)}` : "";
+      const resp = await apiRequest<any>("GET", `/api/stats/national/overview-trends${qs}`);
+      if (!(resp as any)?.ok) return null;
+      return (resp as any).data || null;
+    },
+    enabled: activeTab === "recette" && revenueView === "structure",
+    staleTime: 15_000,
+  });
+
+  const revenueStructureCampaigns = useMemo<RevenueBreakdownCampaign[]>(() => {
+    if (!overviewTrendsForRevenue) return [];
+    const yearlyList: any[] = Array.isArray(overviewTrendsForRevenue.yearly) ? overviewTrendsForRevenue.yearly : [];
+    const monthlyList: any[] = Array.isArray(overviewTrendsForRevenue.monthly) ? overviewTrendsForRevenue.monthly : [];
+    const archived = yearlyList
+      .filter(
+        (p) =>
+          p.permitRevenue !== null ||
+          p.taxRevenue !== null ||
+          p.amodiationRevenue !== null ||
+          p.infractionRevenue !== null ||
+          (Array.isArray(p.revenueLines) && p.revenueLines.length > 0)
+      )
+      .sort((a, b) => Number(a.year) - Number(b.year))
+      .map((p) => ({
+        key: String(p.key || p.year),
+        label: String(p.campaignLabel || p.label || p.year),
+        permitRevenue: Number(p.permitRevenue ?? 0),
+        permitPetiteChasseRevenue: p.permitPetiteChasseRevenue ?? null,
+        permitGibierEauRevenue: p.permitGibierEauRevenue ?? null,
+        permitGrandeChasseRevenue: p.permitGrandeChasseRevenue ?? null,
+        taxRevenue: Number(p.taxRevenue ?? 0),
+        amodiationRevenue: Number(p.amodiationRevenue ?? 0),
+        licenceAmodiationRevenue: p.licenceAmodiationRevenue ?? null,
+        taxeAmodiationRevenue: p.taxeAmodiationRevenue ?? null,
+        autresRedevancesRevenue: p.autresRedevancesRevenue ?? null,
+        infractionRevenue: Number(p.infractionRevenue ?? 0),
+        otherRevenue: Number(p.otherRevenue ?? 0),
+        revenueLines: Array.isArray(p.revenueLines) ? p.revenueLines : [],
+      }));
+    if (monthlyList.length > 0) {
+      const sumF = (k: string) => monthlyList.reduce((acc, m) => acc + (Number(m?.[k] ?? 0) || 0), 0);
+      const liveTotal =
+        sumF("permitRevenue") + sumF("taxRevenue") + sumF("amodiationRevenue") + sumF("infractionRevenue");
+      if (liveTotal > 0 || archived.length === 0) {
+        archived.push({
+          key: `live_${overviewTrendsForRevenue.currentYear || new Date().getFullYear()}`,
+          label: `Campagne live (${overviewTrendsForRevenue.currentYear || new Date().getFullYear()})`,
+          permitRevenue: sumF("permitRevenue"),
+          permitPetiteChasseRevenue: sumF("permitPetiteChasseRevenue"),
+          permitGibierEauRevenue: sumF("permitGibierEauRevenue"),
+          permitGrandeChasseRevenue: sumF("permitGrandeChasseRevenue"),
+          taxRevenue: sumF("taxRevenue"),
+          amodiationRevenue: sumF("amodiationRevenue"),
+          licenceAmodiationRevenue: sumF("licenceAmodiationRevenue"),
+          taxeAmodiationRevenue: sumF("taxeAmodiationRevenue"),
+          autresRedevancesRevenue: sumF("autresRedevancesRevenue"),
+          infractionRevenue: sumF("infractionRevenue"),
+          otherRevenue: 0,
+          revenueLines: [],
+        });
+      }
+    }
+    return archived;
+  }, [overviewTrendsForRevenue]);
 
   // Filtres Armes
   const [weaponRegionFilter, setWeaponRegionFilter] = useState<string>('toutes');
@@ -4497,17 +4570,52 @@ export default function NationalStatistics({
                       </div>
                     )}
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="self-start lg:self-auto shrink-0"
-                    onClick={() => setRevenueView((prev) => (prev === 'table' ? 'chart' : 'table'))}
-                  >
-                    {revenueView === 'table' ? 'Voir évolution mensuelle' : 'Voir la vue détaillée'}
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-1.5 self-start lg:self-auto shrink-0 print:hidden">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className={
+                        revenueView === 'chart'
+                          ? "bg-emerald-100 text-emerald-950 border-emerald-300 hover:bg-emerald-100"
+                          : ""
+                      }
+                      onClick={() => setRevenueView('chart')}
+                    >
+                      Évolution mensuelle
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className={
+                        revenueView === 'table'
+                          ? "bg-emerald-100 text-emerald-950 border-emerald-300 hover:bg-emerald-100"
+                          : ""
+                      }
+                      onClick={() => setRevenueView('table')}
+                    >
+                      Vue par région
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className={
+                        revenueView === 'structure'
+                          ? "bg-emerald-100 text-emerald-950 border-emerald-300 hover:bg-emerald-100"
+                          : ""
+                      }
+                      onClick={() => setRevenueView('structure')}
+                    >
+                      Structure & Lignes (DEFCCS)
+                    </Button>
+                  </div>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  {revenueView === 'chart' ? (
+                  {revenueView === 'structure' ? (
+                    <RevenueHierarchyBreakdown
+                      campaigns={revenueStructureCampaigns}
+                      title="Recettes par grand titre, sous-titre & lignes dynamiques"
+                    />
+                  ) : revenueView === 'chart' ? (
                     revenueByMonthLoading ? (
                       <div>Chargement des données mensuelles...</div>
                     ) : (revenueMonthlyData.length === 0 ? (
@@ -4608,36 +4716,36 @@ export default function NationalStatistics({
                   ) : (
                     <>
                       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                        <div className="bg-white p-4 rounded-lg border">
-                          <p className="text-sm text-muted-foreground">
-                            Total (Permis + Taxes + Licences + Infractions){revenueRegion !== 'toutes' ? ` - ${revenueRegion}` : ''}
-                          </p>
-                          <div className="text-2xl font-bold">
-                            {selectedRegionRevenueBreakdown.total.toLocaleString('fr-FR')} FCFA
-                          </div>
-                        </div>
-                        <div className="bg-white p-4 rounded-lg border">
-                          <p className="text-sm text-muted-foreground">
+                        <div className="bg-white p-4 rounded-lg border border-slate-300 flex flex-col items-center justify-center text-center">
+                          <p className="text-xs font-semibold text-slate-700">
                             Permis + Taxe d'abattage{revenueRegion !== 'toutes' ? ` - ${revenueRegion}` : ''}
                           </p>
-                          <div className="text-2xl font-bold">
+                          <div className="text-2xl font-bold text-slate-950 tabular-nums mt-1">
                             {selectedRegionRevenueBreakdown.permitTax.toLocaleString('fr-FR')} FCFA
                           </div>
                         </div>
-                        <div className="bg-white p-4 rounded-lg border">
-                          <p className="text-sm text-muted-foreground">
+                        <div className="bg-white p-4 rounded-lg border border-slate-300 flex flex-col items-center justify-center text-center">
+                          <p className="text-xs font-semibold text-slate-700">
                             Licence + Taxe d'amodiation{revenueRegion !== 'toutes' ? ` - ${revenueRegion}` : ''}
                           </p>
-                          <div className="text-2xl font-bold">
+                          <div className="text-2xl font-bold text-slate-950 tabular-nums mt-1">
                             {selectedRegionRevenueBreakdown.licenceAmodiation.toLocaleString('fr-FR')} FCFA
                           </div>
                         </div>
-                        <div className="bg-white p-4 rounded-lg border">
-                          <p className="text-sm text-muted-foreground">
+                        <div className="bg-white p-4 rounded-lg border border-slate-300 flex flex-col items-center justify-center text-center">
+                          <p className="text-xs font-semibold text-slate-700">
                             Infractions{revenueRegion !== 'toutes' ? ` - ${revenueRegion}` : ''}
                           </p>
-                          <div className="text-2xl font-bold">
+                          <div className="text-2xl font-bold text-slate-950 tabular-nums mt-1">
                             {selectedRegionRevenueBreakdown.infractions.toLocaleString('fr-FR')} FCFA
+                          </div>
+                        </div>
+                        <div className="bg-yellow-50 p-4 rounded-lg border border-yellow-300 flex flex-col items-center justify-center text-center">
+                          <p className="text-xs font-semibold text-slate-800">
+                            Total (Permis + Taxes + Licences + Infractions){revenueRegion !== 'toutes' ? ` - ${revenueRegion}` : ''}
+                          </p>
+                          <div className="text-2xl font-bold text-slate-950 tabular-nums mt-1">
+                            {selectedRegionRevenueBreakdown.total.toLocaleString('fr-FR')} FCFA
                           </div>
                         </div>
                       </div>
@@ -6083,21 +6191,21 @@ export default function NationalStatistics({
                     <>
                       {/* Statistiques générales */}
                       <div className="grid gap-4 md:grid-cols-4">
-                        <div className="bg-white p-4 rounded-lg border">
-                          <p className="text-sm text-muted-foreground">Total des armes</p>
-                          <div className="text-2xl font-bold">{weaponStats?.totalWeapons?.toLocaleString('fr-FR') || 0}</div>
+                        <div className="bg-white p-4 rounded-lg border border-slate-300 flex flex-col items-center justify-center text-center">
+                          <p className="text-xs font-semibold text-slate-700">Total des armes</p>
+                          <div className="text-2xl font-bold text-slate-950 tabular-nums mt-1">{weaponStats?.totalWeapons?.toLocaleString('fr-FR') || 0}</div>
                         </div>
-                        <div className="bg-white p-4 rounded-lg border">
-                          <p className="text-sm text-muted-foreground">Marques différentes</p>
-                          <div className="text-2xl font-bold">{weaponStats?.weaponsByBrand?.length || 0}</div>
+                        <div className="bg-white p-4 rounded-lg border border-slate-300 flex flex-col items-center justify-center text-center">
+                          <p className="text-xs font-semibold text-slate-700">Marques différentes</p>
+                          <div className="text-2xl font-bold text-slate-950 tabular-nums mt-1">{weaponStats?.weaponsByBrand?.length || 0}</div>
                         </div>
-                        <div className="bg-white p-4 rounded-lg border">
-                          <p className="text-sm text-muted-foreground">Catégories d'armes</p>
-                          <div className="text-2xl font-bold">{weaponStats?.weaponsByCategory?.length || 0}</div>
+                        <div className="bg-white p-4 rounded-lg border border-slate-300 flex flex-col items-center justify-center text-center">
+                          <p className="text-xs font-semibold text-slate-700">Catégories d'armes</p>
+                          <div className="text-2xl font-bold text-slate-950 tabular-nums mt-1">{weaponStats?.weaponsByCategory?.length || 0}</div>
                         </div>
-                        <div className="bg-white p-4 rounded-lg border">
-                          <p className="text-sm text-muted-foreground">Régions actives</p>
-                          <div className="text-2xl font-bold">{weaponStats?.weaponsByRegion?.length || 0}</div>
+                        <div className="bg-white p-4 rounded-lg border border-slate-300 flex flex-col items-center justify-center text-center">
+                          <p className="text-xs font-semibold text-slate-700">Régions actives</p>
+                          <div className="text-2xl font-bold text-slate-950 tabular-nums mt-1">{weaponStats?.weaponsByRegion?.length || 0}</div>
                         </div>
                       </div>
 

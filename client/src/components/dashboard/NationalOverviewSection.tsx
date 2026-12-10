@@ -13,6 +13,11 @@ import {
   type CampaignOption,
   type PressureHarvestInputRow,
 } from "@/components/dashboard/PressureCrossAnalysisTab";
+import {
+  RevenueHierarchyBreakdown,
+  type ArchiveRevenueLine,
+  type RevenueBreakdownCampaign,
+} from "@/components/dashboard/RevenueHierarchyBreakdown";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiRequest } from "@/lib/api";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -53,10 +58,18 @@ interface TrendPoint {
   permitsResident: number | null;
   permitsCoutumier: number | null;
   permitsTouriste: number | null;
-  permitRevenue: number;
-  taxRevenue: number;
-  amodiationRevenue: number;
-  infractionRevenue: number;
+  permitRevenue: number | null;
+  permitPetiteChasseRevenue?: number | null;
+  permitGibierEauRevenue?: number | null;
+  permitGrandeChasseRevenue?: number | null;
+  taxRevenue: number | null;
+  amodiationRevenue: number | null;
+  licenceAmodiationRevenue?: number | null;
+  taxeAmodiationRevenue?: number | null;
+  autresRedevancesRevenue?: number | null;
+  infractionRevenue: number | null;
+  otherRevenue?: number | null;
+  revenueLines?: ArchiveRevenueLine[];
   totalRevenue: number | null;
   prelevementsCount: number | null;
   prelevCanards?: number | null;
@@ -102,6 +115,7 @@ type TrendAxis = "revenues" | "hunters" | "permits" | "prelevements" | "faleme" 
 type Granularity = "yearly" | "monthly";
 type YearSpan = "5" | "10" | "all";
 type PrelevMode = "total" | "families";
+type RevenueMode = "total" | "streams" | "permits_detail" | "amodiation_detail";
 type PrelevCategory = "all" | "petite_chasse" | "gibier_eau" | "grande_chasse";
 
 function formatXof(val: number): string {
@@ -152,10 +166,12 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
   const [axis, setAxis] = useState<TrendAxis>("revenues");
   const [granularity, setGranularity] = useState<Granularity>("yearly");
   const [yearSpan, setYearSpan] = useState<YearSpan>("all");
+  const [revenueMode, setRevenueMode] = useState<RevenueMode>("total");
   const [prelevMode, setPrelevMode] = useState<PrelevMode>("total");
   const [prelevCategory, setPrelevCategory] = useState<PrelevCategory>("all");
   const [hiddenSeries, setHiddenSeries] = useState<string[]>([]);
   const [selectedPressureCampaign, setSelectedPressureCampaign] = useState<string>("all_archived");
+  const [selectedRevCampaignKey, setSelectedRevCampaignKey] = useState<string>("");
   const [liveModalOpen, setLiveModalOpen] = useState(false);
   const hasAutoInitRef = useRef(false);
 
@@ -280,7 +296,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
   // Réinitialiser les séries masquées quand l'axe ou la catégorie change
   useEffect(() => {
     setHiddenSeries([]);
-  }, [axis, prelevCategory, prelevMode, granularity]);
+  }, [axis, revenueMode, prelevCategory, prelevMode, granularity]);
 
   const toggleSeriesKey = (dataKey: string) => {
     setHiddenSeries((prev) =>
@@ -333,7 +349,31 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
   const chartSeries = useMemo<TrendPoint[]>(() => {
     if (granularity === "monthly") return rawSeries;
     return rawSeries.filter((p) => {
-      if (axis === "revenues") return p.totalRevenue !== null && p.totalRevenue !== undefined;
+      if (axis === "revenues") {
+        if (revenueMode === "streams") {
+          return (
+            p.permitRevenue !== null ||
+            p.taxRevenue !== null ||
+            p.amodiationRevenue !== null ||
+            p.infractionRevenue !== null
+          );
+        }
+        if (revenueMode === "permits_detail") {
+          return (
+            (p.permitPetiteChasseRevenue !== null && p.permitPetiteChasseRevenue !== undefined) ||
+            (p.permitGibierEauRevenue !== null && p.permitGibierEauRevenue !== undefined) ||
+            (p.permitGrandeChasseRevenue !== null && p.permitGrandeChasseRevenue !== undefined)
+          );
+        }
+        if (revenueMode === "amodiation_detail") {
+          return (
+            (p.licenceAmodiationRevenue !== null && p.licenceAmodiationRevenue !== undefined) ||
+            (p.taxeAmodiationRevenue !== null && p.taxeAmodiationRevenue !== undefined) ||
+            (p.autresRedevancesRevenue !== null && p.autresRedevancesRevenue !== undefined)
+          );
+        }
+        return p.totalRevenue !== null && p.totalRevenue !== undefined;
+      }
       if (axis === "hunters") return p.huntersCount !== null && p.huntersCount !== undefined;
       if (axis === "permits") return p.permitsCount !== null && p.permitsCount !== undefined;
       if (axis === "prelevements") {
@@ -351,7 +391,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
       if (axis === "faleme") return p.falemeQuota !== null && p.falemeQuota !== undefined;
       return true;
     });
-  }, [rawSeries, granularity, axis, prelevCategory]);
+  }, [rawSeries, granularity, axis, revenueMode, prelevCategory]);
 
   const primaryExtractor = (p: TrendPoint): number | null | undefined => {
     if (axis === "revenues") return p.totalRevenue;
@@ -440,7 +480,18 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
   };
 
   const axisSubtitle = (() => {
-    if (axis === "revenues") return "Recettes annuelles encaissées (FCFA / XOF) avec ligne de moyenne historique";
+    if (axis === "revenues") {
+      if (revenueMode === "streams") {
+        return "Grands titres des recettes : Amodiation & Redevances, Permis de chasse, Taxes d'abattage et Contentieux (cliquer sur la légende pour isoler)";
+      }
+      if (revenueMode === "permits_detail") {
+        return "Sous-titres Permis de chasse : Petite chasse, Gibier d'eau et Grande chasse (FCFA)";
+      }
+      if (revenueMode === "amodiation_detail") {
+        return "Sous-titres Amodiation & Redevances : Taxe d'amodiation, Licence d'amodiation et Autres redevances (FCFA)";
+      }
+      return "Recettes annuelles encaissées (FCFA / XOF) avec ligne de moyenne historique";
+    }
     if (axis === "hunters") return "Évolution des chasseurs enregistrés (cliquer sur la légende pour isoler une courbe)";
     if (axis === "permits") return "Évolution des permis délivrés par catégorie (cliquer sur la légende pour isoler)";
     if (axis === "prelevements") {
@@ -466,6 +517,81 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
   })();
 
   const hasArchiveData = (data?.archivesCount ?? 0) > 0;
+  const hasRevenueStreamsData = rawSeries.some(
+    (p) =>
+      p.permitRevenue !== null ||
+      p.taxRevenue !== null ||
+      p.amodiationRevenue !== null ||
+      p.infractionRevenue !== null
+  );
+  const hasPermitSubStreamsData = rawSeries.some(
+    (p) =>
+      (p.permitPetiteChasseRevenue !== null && p.permitPetiteChasseRevenue !== undefined) ||
+      (p.permitGibierEauRevenue !== null && p.permitGibierEauRevenue !== undefined) ||
+      (p.permitGrandeChasseRevenue !== null && p.permitGrandeChasseRevenue !== undefined)
+  );
+  const hasAmodSubStreamsData = rawSeries.some(
+    (p) =>
+      (p.licenceAmodiationRevenue !== null && p.licenceAmodiationRevenue !== undefined) ||
+      (p.taxeAmodiationRevenue !== null && p.taxeAmodiationRevenue !== undefined) ||
+      (p.autresRedevancesRevenue !== null && p.autresRedevancesRevenue !== undefined)
+  );
+
+  const hasOtherRevenueData = rawSeries.some(
+    (p) => typeof p.otherRevenue === "number" && p.otherRevenue > 0
+  );
+
+  // Campagnes détaillées disponibles pour le tableau hiérarchique Grands titres / Sous-titres
+  const detailedRevenuePoints = useMemo<RevenueBreakdownCampaign[]>(() => {
+    if (granularity === "monthly") {
+      const sumField = (getter: (p: TrendPoint) => number | null | undefined) =>
+        rawSeries.reduce((acc, p) => acc + (Number(getter(p) ?? 0) || 0), 0);
+      return [
+        {
+          key: `live_${data?.currentYear || new Date().getFullYear()}`,
+          label: `Campagne live (${data?.currentYear || new Date().getFullYear()})`,
+          permitRevenue: sumField((p) => p.permitRevenue),
+          permitPetiteChasseRevenue: sumField((p) => p.permitPetiteChasseRevenue),
+          permitGibierEauRevenue: sumField((p) => p.permitGibierEauRevenue),
+          permitGrandeChasseRevenue: sumField((p) => p.permitGrandeChasseRevenue),
+          taxRevenue: sumField((p) => p.taxRevenue),
+          amodiationRevenue: sumField((p) => p.amodiationRevenue),
+          licenceAmodiationRevenue: sumField((p) => p.licenceAmodiationRevenue),
+          taxeAmodiationRevenue: sumField((p) => p.taxeAmodiationRevenue),
+          autresRedevancesRevenue: sumField((p) => p.autresRedevancesRevenue),
+          infractionRevenue: sumField((p) => p.infractionRevenue),
+          otherRevenue: sumField((p) => p.otherRevenue),
+          revenueLines: [],
+        },
+      ];
+    }
+    return rawSeries
+      .filter(
+        (p) =>
+          p.permitRevenue !== null ||
+          p.taxRevenue !== null ||
+          p.amodiationRevenue !== null ||
+          p.infractionRevenue !== null ||
+          (p.revenueLines && p.revenueLines.length > 0)
+      )
+      .sort((a, b) => a.year - b.year)
+      .map((p) => ({
+        key: p.key,
+        label: p.campaignLabel || p.label,
+        permitRevenue: p.permitRevenue ?? 0,
+        permitPetiteChasseRevenue: p.permitPetiteChasseRevenue ?? null,
+        permitGibierEauRevenue: p.permitGibierEauRevenue ?? null,
+        permitGrandeChasseRevenue: p.permitGrandeChasseRevenue ?? null,
+        taxRevenue: p.taxRevenue ?? 0,
+        amodiationRevenue: p.amodiationRevenue ?? 0,
+        licenceAmodiationRevenue: p.licenceAmodiationRevenue ?? null,
+        taxeAmodiationRevenue: p.taxeAmodiationRevenue ?? null,
+        autresRedevancesRevenue: p.autresRedevancesRevenue ?? null,
+        infractionRevenue: p.infractionRevenue ?? 0,
+        otherRevenue: p.otherRevenue ?? 0,
+        revenueLines: p.revenueLines || [],
+      }));
+  }, [rawSeries, granularity, data?.currentYear]);
   const hasFamiliesData = rawSeries.some(
     (p) => p.prelevColumbides !== null && p.prelevColumbides !== undefined
   );
@@ -612,6 +738,70 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
               ))}
             </div>
 
+            {axis === "revenues" && (hasRevenueStreamsData || granularity === "monthly") && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex flex-wrap rounded-lg border border-slate-300 bg-slate-50 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setRevenueMode("total")}
+                    className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors border ${
+                      revenueMode === "total"
+                        ? activePillCls
+                        : "border-transparent text-slate-800 hover:text-slate-950"
+                    }`}
+                  >
+                    Total global
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRevenueMode("streams")}
+                    className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors border ${
+                      revenueMode === "streams"
+                        ? activePillCls
+                        : "border-transparent text-slate-800 hover:text-slate-950"
+                    }`}
+                  >
+                    Par flux
+                  </button>
+                  {(hasPermitSubStreamsData || granularity === "monthly") && (
+                    <button
+                      type="button"
+                      onClick={() => setRevenueMode("permits_detail")}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors border ${
+                        revenueMode === "permits_detail"
+                          ? activePillCls
+                          : "border-transparent text-slate-800 hover:text-slate-950"
+                      }`}
+                    >
+                      Détail Permis
+                    </button>
+                  )}
+                  {(hasAmodSubStreamsData || granularity === "monthly") && (
+                    <button
+                      type="button"
+                      onClick={() => setRevenueMode("amodiation_detail")}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors border ${
+                        revenueMode === "amodiation_detail"
+                          ? activePillCls
+                          : "border-transparent text-slate-800 hover:text-slate-950"
+                      }`}
+                    >
+                      Détail Amodiation
+                    </button>
+                  )}
+                </div>
+                {revenueMode !== "total" && hiddenSeries.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setHiddenSeries([])}
+                    className="text-xs font-semibold text-emerald-900 hover:underline px-1.5"
+                  >
+                    Tout afficher
+                  </button>
+                )}
+              </div>
+            )}
+
             {axis === "prelevements" && granularity === "yearly" && hasFamiliesData && (
               <div className="flex flex-wrap items-center gap-2">
                 {/* Filtre officiel par catégorie de chasse */}
@@ -678,7 +868,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
               </div>
             )}
 
-            {axis !== "prelevements" && hiddenSeries.length > 0 && (
+            {axis !== "prelevements" && axis !== "revenues" && hiddenSeries.length > 0 && (
               <button
                 type="button"
                 onClick={() => setHiddenSeries([])}
@@ -739,7 +929,10 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
                       width={56}
                     />
                     <Tooltip
-                      formatter={(val: any, name: any) => [formatXof(Number(val || 0)), String(name ?? "")]}
+                      formatter={(val: any, name: any): [string, string] => [
+                        formatXof(Number(val || 0)),
+                        String(name ?? ""),
+                      ]}
                       labelFormatter={(lbl: any, payload: any) => {
                         const pt = payload?.[0]?.payload as TrendPoint | undefined;
                         if (granularity === "yearly" && pt?.campaignLabel) {
@@ -755,32 +948,168 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
                         backgroundColor: "#ffffff",
                       }}
                     />
-                    <Legend wrapperStyle={{ fontSize: 12, color: "#0f172a", fontWeight: 600 }} />
-                    {statsSummary && statsSummary.mean > 0 && (
-                      <ReferenceLine
-                        y={Math.round(statsSummary.mean)}
-                        stroke="#64748b"
-                        strokeDasharray="5 4"
-                        strokeWidth={1.5}
-                        label={{
-                          value: `Moy. ${formatMillionsShort(statsSummary.mean)}`,
-                          position: "insideTopRight",
-                          fill: "#334155",
-                          fontSize: 11,
-                          fontWeight: 600,
-                        }}
-                      />
-                    )}
-                    <Line
-                      type="monotone"
-                      dataKey="totalRevenue"
-                      name="Recettes encaissées (FCFA)"
-                      stroke="#047857"
-                      strokeWidth={2.75}
-                      dot={{ r: 4, fill: "#ffffff", stroke: "#047857", strokeWidth: 2.25 }}
-                      activeDot={{ r: 6, fill: "#047857", stroke: "#ffffff", strokeWidth: 2 }}
-                      connectNulls={false}
+                    <Legend
+                      onClick={revenueMode !== "total" ? handleLegendClick : undefined}
+                      formatter={revenueMode !== "total" ? legendFormatter : undefined}
+                      wrapperStyle={{ fontSize: 12, color: "#0f172a", fontWeight: 600 }}
                     />
+                    {revenueMode === "total" ? (
+                      <>
+                        {statsSummary && statsSummary.mean > 0 && (
+                          <ReferenceLine
+                            y={Math.round(statsSummary.mean)}
+                            stroke="#64748b"
+                            strokeDasharray="5 4"
+                            strokeWidth={1.5}
+                            label={{
+                              value: `Moy. ${formatMillionsShort(statsSummary.mean)}`,
+                              position: "insideTopRight",
+                              fill: "#334155",
+                              fontSize: 11,
+                              fontWeight: 600,
+                            }}
+                          />
+                        )}
+                        <Line
+                          type="monotone"
+                          dataKey="totalRevenue"
+                          name="Recettes encaissées (FCFA)"
+                          stroke="#047857"
+                          strokeWidth={2.75}
+                          dot={{ r: 4, fill: "#ffffff", stroke: "#047857", strokeWidth: 2.25 }}
+                          activeDot={{ r: 6, fill: "#047857", stroke: "#ffffff", strokeWidth: 2 }}
+                          connectNulls={false}
+                        />
+                      </>
+                    ) : revenueMode === "permits_detail" ? (
+                      <>
+                        <Line
+                          type="monotone"
+                          dataKey="permitPetiteChasseRevenue"
+                          name="Petite chasse"
+                          stroke="#15803d"
+                          strokeWidth={2.5}
+                          dot={{ r: 4, fill: "#ffffff", stroke: "#15803d", strokeWidth: 2 }}
+                          activeDot={{ r: 6 }}
+                          hide={hiddenSeries.includes("permitPetiteChasseRevenue")}
+                          connectNulls
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="permitGibierEauRevenue"
+                          name="Gibier d'eau"
+                          stroke="#0284c7"
+                          strokeWidth={2.3}
+                          dot={{ r: 4, fill: "#ffffff", stroke: "#0284c7", strokeWidth: 2 }}
+                          activeDot={{ r: 6 }}
+                          hide={hiddenSeries.includes("permitGibierEauRevenue")}
+                          connectNulls
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="permitGrandeChasseRevenue"
+                          name="Grande chasse"
+                          stroke="#b45309"
+                          strokeWidth={2.3}
+                          dot={{ r: 4, fill: "#ffffff", stroke: "#b45309", strokeWidth: 2 }}
+                          activeDot={{ r: 6 }}
+                          hide={hiddenSeries.includes("permitGrandeChasseRevenue")}
+                          connectNulls
+                        />
+                      </>
+                    ) : revenueMode === "amodiation_detail" ? (
+                      <>
+                        <Line
+                          type="monotone"
+                          dataKey="taxeAmodiationRevenue"
+                          name="Taxe d'amodiation"
+                          stroke="#7c3aed"
+                          strokeWidth={2.5}
+                          dot={{ r: 4, fill: "#ffffff", stroke: "#7c3aed", strokeWidth: 2 }}
+                          activeDot={{ r: 6 }}
+                          hide={hiddenSeries.includes("taxeAmodiationRevenue")}
+                          connectNulls
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="licenceAmodiationRevenue"
+                          name="Licence d'amodiation"
+                          stroke="#0f766e"
+                          strokeWidth={2.3}
+                          dot={{ r: 4, fill: "#ffffff", stroke: "#0f766e", strokeWidth: 2 }}
+                          activeDot={{ r: 6 }}
+                          hide={hiddenSeries.includes("licenceAmodiationRevenue")}
+                          connectNulls
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="autresRedevancesRevenue"
+                          name="Autres redevances"
+                          stroke="#64748b"
+                          strokeWidth={2.1}
+                          dot={{ r: 3.5, fill: "#ffffff", stroke: "#64748b", strokeWidth: 2 }}
+                          hide={hiddenSeries.includes("autresRedevancesRevenue")}
+                          connectNulls
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <Line
+                          type="monotone"
+                          dataKey="amodiationRevenue"
+                          name="Amodiation & Redevances"
+                          stroke="#7c3aed"
+                          strokeWidth={2.5}
+                          dot={{ r: 4, fill: "#ffffff", stroke: "#7c3aed", strokeWidth: 2 }}
+                          activeDot={{ r: 6 }}
+                          hide={hiddenSeries.includes("amodiationRevenue")}
+                          connectNulls
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="permitRevenue"
+                          name="Permis de chasse"
+                          stroke="#15803d"
+                          strokeWidth={2.4}
+                          dot={{ r: 4, fill: "#ffffff", stroke: "#15803d", strokeWidth: 2 }}
+                          activeDot={{ r: 6 }}
+                          hide={hiddenSeries.includes("permitRevenue")}
+                          connectNulls
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="taxRevenue"
+                          name="Taxes d'abattage"
+                          stroke="#0284c7"
+                          strokeWidth={2.2}
+                          dot={{ r: 3.5, fill: "#ffffff", stroke: "#0284c7", strokeWidth: 2 }}
+                          hide={hiddenSeries.includes("taxRevenue")}
+                          connectNulls
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="infractionRevenue"
+                          name="Contentieux (Infractions)"
+                          stroke="#dc2626"
+                          strokeWidth={2.2}
+                          dot={{ r: 3.5, fill: "#ffffff", stroke: "#dc2626", strokeWidth: 2 }}
+                          hide={hiddenSeries.includes("infractionRevenue")}
+                          connectNulls
+                        />
+                        {hasOtherRevenueData && (
+                          <Line
+                            type="monotone"
+                            dataKey="otherRevenue"
+                            name="Autres recettes personnalisées"
+                            stroke="#d97706"
+                            strokeWidth={2.2}
+                            dot={{ r: 3.5, fill: "#ffffff", stroke: "#d97706", strokeWidth: 2 }}
+                            hide={hiddenSeries.includes("otherRevenue")}
+                            connectNulls
+                          />
+                        )}
+                      </>
+                    )}
                   </LineChart>
                 ) : axis === "hunters" ? (
                   <LineChart data={chartSeries} margin={{ top: 14, right: 24, left: 6, bottom: 6 }}>
@@ -1276,8 +1605,19 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
             </div>
           )}
 
+          {/* Ventilation hiérarchique Grands titres & Sous-titres + Lignes dynamiques (Tableau 11 / Archives) */}
+          {axis === "revenues" && revenueMode !== "total" && detailedRevenuePoints.length > 0 && (
+            <div className="mt-4">
+              <RevenueHierarchyBreakdown
+                campaigns={detailedRevenuePoints}
+                selectedKey={selectedRevCampaignKey}
+                onSelectKey={setSelectedRevCampaignKey}
+              />
+            </div>
+          )}
+
           {/* Bandeau analytique synthétique (uniquement indicateurs essentiels + corrélation Prélèvements/Permis) */}
-          {axis !== "pression" && statsSummary && (
+          {axis !== "pression" && !(axis === "revenues" && revenueMode !== "total") && statsSummary && (
             <div className="mt-4 pt-3 px-3.5 py-2.5 rounded-lg bg-emerald-50 border border-slate-300 grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
               <div>
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">

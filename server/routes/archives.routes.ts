@@ -21,6 +21,15 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024 }, // 5 Mo max
 });
 
+export type RevenueLineGroup = 'permis' | 'amodiation' | 'taxes_abattage' | 'contentieux' | 'autre';
+
+export interface ArchiveRevenueLine {
+  id: string;
+  group: RevenueLineGroup;
+  label: string;
+  amount: number;
+}
+
 export interface ChasseArchiveRecord {
   year: number;
   campaignLabel: string;
@@ -41,6 +50,17 @@ export interface ChasseArchiveRecord {
   falemeQuota: number | null;
   falemeExecute: number | null;
   falemeTauxPct: number | null;
+  recettesPermisFcfa?: number | null;
+  recettesPermisPetiteChasseFcfa?: number | null;
+  recettesPermisGibierEauFcfa?: number | null;
+  recettesPermisGrandeChasseFcfa?: number | null;
+  recettesTaxesAbattageFcfa?: number | null;
+  recettesAmodiationFcfa?: number | null;
+  recettesLicenceAmodiationFcfa?: number | null;
+  recettesTaxeAmodiationFcfa?: number | null;
+  recettesAutresRedevancesFcfa?: number | null;
+  recettesContentieuxFcfa?: number | null;
+  recettesLignes?: ArchiveRevenueLine[];
   recettesFcfa: number | null;
   source: string;
   notes: string | null;
@@ -240,8 +260,8 @@ export const OFFICIAL_DEFCCS_ARCHIVES: ChasseArchiveRecord[] = [
     falemeQuota: 20,
     falemeExecute: 5,
     falemeTauxPct: 25,
-    recettesFcfa: 42_000_000,
-    source: 'DEFCCS (Rapport bilan 2025-2026)',
+    recettesFcfa: 42_443_947,
+    source: 'DEFCCS (Tableau 8 exact)',
     notes: 'Impact pandémie Covid-19',
   },
   {
@@ -264,8 +284,8 @@ export const OFFICIAL_DEFCCS_ARCHIVES: ChasseArchiveRecord[] = [
     falemeQuota: 20,
     falemeExecute: 8,
     falemeTauxPct: 40,
-    recettesFcfa: 191_000_000,
-    source: 'DEFCCS (Rapport bilan 2025-2026)',
+    recettesFcfa: 191_202_235,
+    source: 'DEFCCS (Tableau 8 exact)',
     notes: null,
   },
   {
@@ -288,8 +308,8 @@ export const OFFICIAL_DEFCCS_ARCHIVES: ChasseArchiveRecord[] = [
     falemeQuota: 20,
     falemeExecute: 6,
     falemeTauxPct: 30,
-    recettesFcfa: 186_000_000,
-    source: 'DEFCCS (Rapport bilan 2025-2026)',
+    recettesFcfa: 185_800_507,
+    source: 'DEFCCS (Tableau 8 exact)',
     notes: null,
   },
   {
@@ -312,8 +332,30 @@ export const OFFICIAL_DEFCCS_ARCHIVES: ChasseArchiveRecord[] = [
     falemeQuota: 21,
     falemeExecute: 6,
     falemeTauxPct: 28,
-    recettesFcfa: 179_000_000,
-    source: 'DEFCCS (Rapport bilan 2025-2026)',
+    recettesPermisFcfa: 47_991_000,
+    recettesPermisPetiteChasseFcfa: 36_746_000,
+    recettesPermisGibierEauFcfa: 6_325_000,
+    recettesPermisGrandeChasseFcfa: 4_920_000,
+    recettesTaxesAbattageFcfa: 9_285_000,
+    recettesAmodiationFcfa: 116_001_507,
+    recettesLicenceAmodiationFcfa: 21_900_000,
+    recettesTaxeAmodiationFcfa: 91_041_507,
+    recettesAutresRedevancesFcfa: 3_060_000,
+    recettesContentieuxFcfa: 4_190_000,
+    recettesLignes: [
+      { id: 'defccs_2024_pisteur', group: 'amodiation', label: 'Attestation pisteur', amount: 1_960_000 },
+      { id: 'defccs_2024_oisellerie', group: 'amodiation', label: "Permis spécial d'oisellerie", amount: 560_000 },
+      { id: 'defccs_2024_collecteur', group: 'amodiation', label: 'Attestation collecteur', amount: 270_000 },
+      { id: 'defccs_2024_reptile', group: 'amodiation', label: 'Peaux de reptile', amount: 160_000 },
+      { id: 'defccs_2024_ramasseur', group: 'amodiation', label: 'Attestation ramasseur', amount: 110_000 },
+      { id: 'defccs_2024_phaco_1', group: 'taxes_abattage', label: 'Taxe phacochère (1er)', amount: 8_505_000 },
+      { id: 'defccs_2024_phaco_2', group: 'taxes_abattage', label: 'Taxe phacochère (2ème)', amount: 220_000 },
+      { id: 'defccs_2024_hippo', group: 'taxes_abattage', label: 'Taxe grande chasse (Hippotrague)', amount: 400_000 },
+      { id: 'defccs_2024_guib', group: 'taxes_abattage', label: 'Taxe grande chasse (Guib harnaché)', amount: 120_000 },
+      { id: 'defccs_2024_cepha', group: 'taxes_abattage', label: 'Taxe grande chasse (Céphalophe)', amount: 40_000 },
+    ],
+    recettesFcfa: 177_467_507,
+    source: 'DEFCCS (Tableau 8 exact - Rapport 2023-2024)',
     notes: null,
   },
   {
@@ -360,8 +402,27 @@ export const OFFICIAL_DEFCCS_ARCHIVES: ChasseArchiveRecord[] = [
     falemeQuota: 14,
     falemeExecute: 2,
     falemeTauxPct: 14,
-    recettesFcfa: 184_000_000,
-    source: 'DEFCCS (Rapport bilan 2025-2026)',
+    recettesPermisFcfa: 45_285_000,
+    recettesPermisPetiteChasseFcfa: 37_480_000,
+    recettesPermisGibierEauFcfa: 4_075_000,
+    recettesPermisGrandeChasseFcfa: 3_730_000,
+    recettesTaxesAbattageFcfa: 7_695_000,
+    recettesAmodiationFcfa: 127_491_850,
+    recettesLicenceAmodiationFcfa: 23_100_000,
+    recettesTaxeAmodiationFcfa: 92_765_405,
+    recettesAutresRedevancesFcfa: 11_626_445,
+    recettesContentieuxFcfa: 4_340_000,
+    recettesLignes: [
+      { id: 'defccs_2026_reserve_privee', group: 'amodiation', label: 'Taxe réserve privée', amount: 9_246_445 },
+      { id: 'defccs_2026_pisteur', group: 'amodiation', label: 'Attestation pisteur', amount: 1_760_000 },
+      { id: 'defccs_2026_collecteur', group: 'amodiation', label: 'Attestation collecteur', amount: 300_000 },
+      { id: 'defccs_2026_oisellerie', group: 'amodiation', label: "Permis spécial d'oisellerie", amount: 285_000 },
+      { id: 'defccs_2026_ramasseur', group: 'amodiation', label: 'Taxe ramasseur', amount: 35_000 },
+      { id: 'defccs_2026_phaco', group: 'taxes_abattage', label: 'Taxe phacochère', amount: 7_595_000 },
+      { id: 'defccs_2026_grande_chasse', group: 'taxes_abattage', label: 'Taxe grande chasse', amount: 100_000 },
+    ],
+    recettesFcfa: 184_811_850,
+    source: 'DEFCCS (Section VII & Tableau 11 - Rapport 2025-2026)',
     notes: null,
   },
 ];
@@ -392,6 +453,17 @@ export function ensureChasseArchivesTable(): Promise<void> {
           faleme_quota INTEGER,
           faleme_execute INTEGER,
           faleme_taux_pct NUMERIC(6, 2),
+          recettes_permis_fcfa BIGINT,
+          recettes_permis_petite_chasse_fcfa BIGINT,
+          recettes_permis_gibier_eau_fcfa BIGINT,
+          recettes_permis_grande_chasse_fcfa BIGINT,
+          recettes_taxes_abattage_fcfa BIGINT,
+          recettes_amodiation_fcfa BIGINT,
+          recettes_licence_amodiation_fcfa BIGINT,
+          recettes_taxe_amodiation_fcfa BIGINT,
+          recettes_autres_redevances_fcfa BIGINT,
+          recettes_contentieux_fcfa BIGINT,
+          recettes_lignes_json JSONB NOT NULL DEFAULT '[]'::jsonb,
           recettes_fcfa BIGINT,
           source TEXT DEFAULT 'DEFCCS',
           notes TEXT,
@@ -400,6 +472,73 @@ export function ensureChasseArchivesTable(): Promise<void> {
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       ` as any)
+      .then(() =>
+        db.execute(sql`
+          ALTER TABLE chasse_archives_historiques
+            ADD COLUMN IF NOT EXISTS recettes_permis_fcfa BIGINT,
+            ADD COLUMN IF NOT EXISTS recettes_permis_petite_chasse_fcfa BIGINT,
+            ADD COLUMN IF NOT EXISTS recettes_permis_gibier_eau_fcfa BIGINT,
+            ADD COLUMN IF NOT EXISTS recettes_permis_grande_chasse_fcfa BIGINT,
+            ADD COLUMN IF NOT EXISTS recettes_taxes_abattage_fcfa BIGINT,
+            ADD COLUMN IF NOT EXISTS recettes_amodiation_fcfa BIGINT,
+            ADD COLUMN IF NOT EXISTS recettes_licence_amodiation_fcfa BIGINT,
+            ADD COLUMN IF NOT EXISTS recettes_taxe_amodiation_fcfa BIGINT,
+            ADD COLUMN IF NOT EXISTS recettes_autres_redevances_fcfa BIGINT,
+            ADD COLUMN IF NOT EXISTS recettes_contentieux_fcfa BIGINT,
+            ADD COLUMN IF NOT EXISTS recettes_lignes_json JSONB NOT NULL DEFAULT '[]'::jsonb
+        ` as any)
+      )
+      .then(async () => {
+        // Hydratation douce et alignement comptable exact (0 FCFA d'écart) sur les archives DEFCCS 2021-2026
+        const roundedToExactMap: Array<{ year: number; oldRounded: number; exact: number }> = [
+          { year: 2021, oldRounded: 42_000_000, exact: 42_443_947 },
+          { year: 2022, oldRounded: 191_000_000, exact: 191_202_235 },
+          { year: 2023, oldRounded: 186_000_000, exact: 185_800_507 },
+          { year: 2024, oldRounded: 179_000_000, exact: 177_467_507 },
+          { year: 2026, oldRounded: 184_000_000, exact: 184_811_850 },
+        ];
+        for (const item of roundedToExactMap) {
+          await db.execute(sql`
+            UPDATE chasse_archives_historiques
+            SET recettes_fcfa = ${item.exact}
+            WHERE year = ${item.year}
+              AND COALESCE(source, '') ILIKE '%DEFCCS%'
+              AND recettes_fcfa = ${item.oldRounded}
+          ` as any).catch(() => {});
+        }
+        for (const y of [2024, 2026]) {
+          const official = OFFICIAL_DEFCCS_ARCHIVES.find((o) => o.year === y);
+          if (!official) continue;
+          const linesJson = JSON.stringify(official.recettesLignes || []);
+          await db.execute(sql`
+            UPDATE chasse_archives_historiques
+            SET
+              recettes_permis_fcfa = COALESCE(recettes_permis_fcfa, ${official.recettesPermisFcfa ?? null}),
+              recettes_permis_petite_chasse_fcfa = COALESCE(recettes_permis_petite_chasse_fcfa, ${official.recettesPermisPetiteChasseFcfa ?? null}),
+              recettes_permis_gibier_eau_fcfa = COALESCE(recettes_permis_gibier_eau_fcfa, ${official.recettesPermisGibierEauFcfa ?? null}),
+              recettes_permis_grande_chasse_fcfa = COALESCE(recettes_permis_grande_chasse_fcfa, ${official.recettesPermisGrandeChasseFcfa ?? null}),
+              recettes_taxes_abattage_fcfa = ${official.recettesTaxesAbattageFcfa ?? null},
+              recettes_amodiation_fcfa = ${official.recettesAmodiationFcfa ?? null},
+              recettes_licence_amodiation_fcfa = COALESCE(recettes_licence_amodiation_fcfa, ${official.recettesLicenceAmodiationFcfa ?? null}),
+              recettes_taxe_amodiation_fcfa = COALESCE(recettes_taxe_amodiation_fcfa, ${official.recettesTaxeAmodiationFcfa ?? null}),
+              recettes_autres_redevances_fcfa = COALESCE(recettes_autres_redevances_fcfa, ${official.recettesAutresRedevancesFcfa ?? null}),
+              recettes_contentieux_fcfa = COALESCE(recettes_contentieux_fcfa, ${official.recettesContentieuxFcfa ?? null}),
+              recettes_lignes_json = CASE
+                WHEN jsonb_array_length(COALESCE(recettes_lignes_json, '[]'::jsonb)) = 0
+                THEN ${linesJson}::jsonb
+                ELSE recettes_lignes_json
+              END
+            WHERE year = ${y}
+              AND COALESCE(source, '') ILIKE '%DEFCCS%'
+              AND (
+                recettes_permis_fcfa IS NULL
+                OR recettes_permis_petite_chasse_fcfa IS NULL
+                OR recettes_licence_amodiation_fcfa IS NULL
+                OR jsonb_array_length(COALESCE(recettes_lignes_json, '[]'::jsonb)) = 0
+              )
+          ` as any).catch(() => {});
+        }
+      })
       .then(() => undefined)
       .catch((err) => {
         ensurePromise = null;
@@ -423,6 +562,47 @@ function toNullableNum(v: any): number | null {
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
 }
 
+function normalizeRevenueLines(raw: any): ArchiveRevenueLine[] {
+  let list: any[] = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch {
+      list = [];
+    }
+  }
+  const allowedGroups: RevenueLineGroup[] = ['permis', 'amodiation', 'taxes_abattage', 'contentieux', 'autre'];
+  const out: ArchiveRevenueLine[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    if (!item || typeof item !== 'object') continue;
+    const label = String(item.label || '').trim();
+    if (!label) continue;
+    const amtNum = Number(item.amount);
+    if (!Number.isFinite(amtNum) || amtNum < 0) continue;
+    const grpRaw = String(item.group || 'autre').trim() as RevenueLineGroup;
+    const group: RevenueLineGroup = allowedGroups.includes(grpRaw) ? grpRaw : 'autre';
+    const rawId = String(item.id || '').trim();
+    let id =
+      rawId ||
+      `${group}_${label
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 36)}_${i}`;
+    while (seen.has(id)) id = `${id}_${i}`;
+    seen.add(id);
+    out.push({ id, group, label, amount: Math.round(amtNum) });
+  }
+  return out;
+}
+
 function mapDbRow(r: any): ChasseArchiveRecord {
   return {
     year: Number(r.year),
@@ -444,6 +624,17 @@ function mapDbRow(r: any): ChasseArchiveRecord {
     falemeQuota: toNullableInt(r.faleme_quota),
     falemeExecute: toNullableInt(r.faleme_execute),
     falemeTauxPct: toNullableNum(r.faleme_taux_pct),
+    recettesPermisFcfa: toNullableInt(r.recettes_permis_fcfa),
+    recettesPermisPetiteChasseFcfa: toNullableInt(r.recettes_permis_petite_chasse_fcfa),
+    recettesPermisGibierEauFcfa: toNullableInt(r.recettes_permis_gibier_eau_fcfa),
+    recettesPermisGrandeChasseFcfa: toNullableInt(r.recettes_permis_grande_chasse_fcfa),
+    recettesTaxesAbattageFcfa: toNullableInt(r.recettes_taxes_abattage_fcfa),
+    recettesAmodiationFcfa: toNullableInt(r.recettes_amodiation_fcfa),
+    recettesLicenceAmodiationFcfa: toNullableInt(r.recettes_licence_amodiation_fcfa),
+    recettesTaxeAmodiationFcfa: toNullableInt(r.recettes_taxe_amodiation_fcfa),
+    recettesAutresRedevancesFcfa: toNullableInt(r.recettes_autres_redevances_fcfa),
+    recettesContentieuxFcfa: toNullableInt(r.recettes_contentieux_fcfa),
+    recettesLignes: normalizeRevenueLines(r.recettes_lignes_json),
     recettesFcfa: toNullableInt(r.recettes_fcfa),
     source: String(r.source || 'DEFCCS'),
     notes: r.notes ? String(r.notes) : null,
@@ -504,7 +695,62 @@ function normalizeInputRow(raw: Partial<ParsedArchiveRow & ChasseArchiveRecord>)
     falemeTauxPct = Math.round((falemeExecute / falemeQuota) * 10000) / 100;
   }
 
-  const recettesFcfa = toNullableInt(raw.recettesFcfa);
+  const recettesLignes = normalizeRevenueLines((raw as any).recettesLignes);
+  const sumLines = (grp: RevenueLineGroup) =>
+    recettesLignes.filter((l) => l.group === grp).reduce((s, l) => s + l.amount, 0);
+  const hasLines = (grp: RevenueLineGroup) => recettesLignes.some((l) => l.group === grp);
+
+  const recettesPermisPetiteChasseFcfa = toNullableInt(raw.recettesPermisPetiteChasseFcfa);
+  const recettesPermisGibierEauFcfa = toNullableInt(raw.recettesPermisGibierEauFcfa);
+  const recettesPermisGrandeChasseFcfa = toNullableInt(raw.recettesPermisGrandeChasseFcfa);
+  const permitSubVals = [
+    recettesPermisPetiteChasseFcfa,
+    recettesPermisGibierEauFcfa,
+    recettesPermisGrandeChasseFcfa,
+  ];
+  let recettesPermisFcfa = toNullableInt(raw.recettesPermisFcfa);
+  if (permitSubVals.some((v) => v !== null) || hasLines('permis')) {
+    recettesPermisFcfa = permitSubVals.reduce<number>((sum, v) => sum + (v ?? 0), 0) + sumLines('permis');
+  }
+
+  let recettesTaxesAbattageFcfa = toNullableInt(raw.recettesTaxesAbattageFcfa);
+  if (hasLines('taxes_abattage')) {
+    recettesTaxesAbattageFcfa = sumLines('taxes_abattage');
+  }
+
+  const recettesLicenceAmodiationFcfa = toNullableInt(raw.recettesLicenceAmodiationFcfa);
+  const recettesTaxeAmodiationFcfa = toNullableInt(raw.recettesTaxeAmodiationFcfa);
+  let recettesAutresRedevancesFcfa = toNullableInt(raw.recettesAutresRedevancesFcfa);
+  if (hasLines('amodiation')) {
+    recettesAutresRedevancesFcfa = sumLines('amodiation');
+  }
+  const amodSubVals = [
+    recettesLicenceAmodiationFcfa,
+    recettesTaxeAmodiationFcfa,
+    recettesAutresRedevancesFcfa,
+  ];
+  let recettesAmodiationFcfa = toNullableInt(raw.recettesAmodiationFcfa);
+  if (amodSubVals.some((v) => v !== null)) {
+    recettesAmodiationFcfa = amodSubVals.reduce<number>((sum, v) => sum + (v ?? 0), 0);
+  }
+
+  let recettesContentieuxFcfa = toNullableInt(raw.recettesContentieuxFcfa);
+  if (hasLines('contentieux')) {
+    recettesContentieuxFcfa = sumLines('contentieux');
+  }
+
+  const autresCustomSum = hasLines('autre') ? sumLines('autre') : null;
+  const revStreams = [
+    recettesPermisFcfa,
+    recettesTaxesAbattageFcfa,
+    recettesAmodiationFcfa,
+    recettesContentieuxFcfa,
+    autresCustomSum,
+  ];
+  let recettesFcfa = toNullableInt(raw.recettesFcfa);
+  if (revStreams.some((v) => v !== null)) {
+    recettesFcfa = revStreams.reduce<number>((sum, v) => sum + (v ?? 0), 0);
+  }
 
   return {
     year,
@@ -526,6 +772,17 @@ function normalizeInputRow(raw: Partial<ParsedArchiveRow & ChasseArchiveRecord>)
     falemeQuota,
     falemeExecute,
     falemeTauxPct,
+    recettesPermisFcfa,
+    recettesPermisPetiteChasseFcfa,
+    recettesPermisGibierEauFcfa,
+    recettesPermisGrandeChasseFcfa,
+    recettesTaxesAbattageFcfa,
+    recettesAmodiationFcfa,
+    recettesLicenceAmodiationFcfa,
+    recettesTaxeAmodiationFcfa,
+    recettesAutresRedevancesFcfa,
+    recettesContentieuxFcfa,
+    recettesLignes,
     recettesFcfa,
     source: typeof raw.source === 'string' && raw.source.trim() ? raw.source.trim() : 'Import Admin',
     notes: typeof raw.notes === 'string' && raw.notes.trim() ? raw.notes.trim() : null,
@@ -636,6 +893,7 @@ router.post(
 );
 
 async function upsertArchiveRow(row: ChasseArchiveRecord, mode: 'merge' | 'replace', userId: number | null) {
+  const linesJson = JSON.stringify(normalizeRevenueLines(row.recettesLignes));
   if (mode === 'replace') {
     await db.execute(sql`
       INSERT INTO chasse_archives_historiques (
@@ -644,6 +902,10 @@ async function upsertArchiveRow(row: ChasseArchiveRecord, mode: 'merge' | 'repla
         permits_touristes, permits_residents, permits_coutumiers, permits_total,
         prelev_canards, prelev_columbides, prelev_francolins, prelev_gangas, prelev_phacocheres, prelev_pintades, prelev_total,
         faleme_quota, faleme_execute, faleme_taux_pct,
+        recettes_permis_fcfa, recettes_permis_petite_chasse_fcfa, recettes_permis_gibier_eau_fcfa, recettes_permis_grande_chasse_fcfa,
+        recettes_taxes_abattage_fcfa,
+        recettes_amodiation_fcfa, recettes_licence_amodiation_fcfa, recettes_taxe_amodiation_fcfa, recettes_autres_redevances_fcfa,
+        recettes_contentieux_fcfa, recettes_lignes_json,
         recettes_fcfa, source, notes, updated_by, updated_at
       ) VALUES (
         ${row.year}, ${row.campaignLabel},
@@ -651,6 +913,10 @@ async function upsertArchiveRow(row: ChasseArchiveRecord, mode: 'merge' | 'repla
         ${row.permitsTouristes}, ${row.permitsResidents}, ${row.permitsCoutumiers}, ${row.permitsTotal},
         ${row.prelevCanards}, ${row.prelevColumbides}, ${row.prelevFrancolins}, ${row.prelevGangas}, ${row.prelevPhacocheres}, ${row.prelevPintades}, ${row.prelevTotal},
         ${row.falemeQuota}, ${row.falemeExecute}, ${row.falemeTauxPct},
+        ${row.recettesPermisFcfa ?? null}, ${row.recettesPermisPetiteChasseFcfa ?? null}, ${row.recettesPermisGibierEauFcfa ?? null}, ${row.recettesPermisGrandeChasseFcfa ?? null},
+        ${row.recettesTaxesAbattageFcfa ?? null},
+        ${row.recettesAmodiationFcfa ?? null}, ${row.recettesLicenceAmodiationFcfa ?? null}, ${row.recettesTaxeAmodiationFcfa ?? null}, ${row.recettesAutresRedevancesFcfa ?? null},
+        ${row.recettesContentieuxFcfa ?? null}, ${linesJson}::jsonb,
         ${row.recettesFcfa}, ${row.source}, ${row.notes}, ${userId}, NOW()
       )
       ON CONFLICT (year) DO UPDATE SET
@@ -672,6 +938,17 @@ async function upsertArchiveRow(row: ChasseArchiveRecord, mode: 'merge' | 'repla
         faleme_quota = EXCLUDED.faleme_quota,
         faleme_execute = EXCLUDED.faleme_execute,
         faleme_taux_pct = EXCLUDED.faleme_taux_pct,
+        recettes_permis_fcfa = EXCLUDED.recettes_permis_fcfa,
+        recettes_permis_petite_chasse_fcfa = EXCLUDED.recettes_permis_petite_chasse_fcfa,
+        recettes_permis_gibier_eau_fcfa = EXCLUDED.recettes_permis_gibier_eau_fcfa,
+        recettes_permis_grande_chasse_fcfa = EXCLUDED.recettes_permis_grande_chasse_fcfa,
+        recettes_taxes_abattage_fcfa = EXCLUDED.recettes_taxes_abattage_fcfa,
+        recettes_amodiation_fcfa = EXCLUDED.recettes_amodiation_fcfa,
+        recettes_licence_amodiation_fcfa = EXCLUDED.recettes_licence_amodiation_fcfa,
+        recettes_taxe_amodiation_fcfa = EXCLUDED.recettes_taxe_amodiation_fcfa,
+        recettes_autres_redevances_fcfa = EXCLUDED.recettes_autres_redevances_fcfa,
+        recettes_contentieux_fcfa = EXCLUDED.recettes_contentieux_fcfa,
+        recettes_lignes_json = EXCLUDED.recettes_lignes_json,
         recettes_fcfa = EXCLUDED.recettes_fcfa,
         source = EXCLUDED.source,
         notes = EXCLUDED.notes,
@@ -687,6 +964,10 @@ async function upsertArchiveRow(row: ChasseArchiveRecord, mode: 'merge' | 'repla
         permits_touristes, permits_residents, permits_coutumiers, permits_total,
         prelev_canards, prelev_columbides, prelev_francolins, prelev_gangas, prelev_phacocheres, prelev_pintades, prelev_total,
         faleme_quota, faleme_execute, faleme_taux_pct,
+        recettes_permis_fcfa, recettes_permis_petite_chasse_fcfa, recettes_permis_gibier_eau_fcfa, recettes_permis_grande_chasse_fcfa,
+        recettes_taxes_abattage_fcfa,
+        recettes_amodiation_fcfa, recettes_licence_amodiation_fcfa, recettes_taxe_amodiation_fcfa, recettes_autres_redevances_fcfa,
+        recettes_contentieux_fcfa, recettes_lignes_json,
         recettes_fcfa, source, notes, updated_by, updated_at
       ) VALUES (
         ${row.year}, ${row.campaignLabel},
@@ -694,6 +975,10 @@ async function upsertArchiveRow(row: ChasseArchiveRecord, mode: 'merge' | 'repla
         ${row.permitsTouristes}, ${row.permitsResidents}, ${row.permitsCoutumiers}, ${row.permitsTotal},
         ${row.prelevCanards}, ${row.prelevColumbides}, ${row.prelevFrancolins}, ${row.prelevGangas}, ${row.prelevPhacocheres}, ${row.prelevPintades}, ${row.prelevTotal},
         ${row.falemeQuota}, ${row.falemeExecute}, ${row.falemeTauxPct},
+        ${row.recettesPermisFcfa ?? null}, ${row.recettesPermisPetiteChasseFcfa ?? null}, ${row.recettesPermisGibierEauFcfa ?? null}, ${row.recettesPermisGrandeChasseFcfa ?? null},
+        ${row.recettesTaxesAbattageFcfa ?? null},
+        ${row.recettesAmodiationFcfa ?? null}, ${row.recettesLicenceAmodiationFcfa ?? null}, ${row.recettesTaxeAmodiationFcfa ?? null}, ${row.recettesAutresRedevancesFcfa ?? null},
+        ${row.recettesContentieuxFcfa ?? null}, ${linesJson}::jsonb,
         ${row.recettesFcfa}, ${row.source}, ${row.notes}, ${userId}, NOW()
       )
       ON CONFLICT (year) DO UPDATE SET
@@ -715,6 +1000,21 @@ async function upsertArchiveRow(row: ChasseArchiveRecord, mode: 'merge' | 'repla
         faleme_quota = COALESCE(EXCLUDED.faleme_quota, chasse_archives_historiques.faleme_quota),
         faleme_execute = COALESCE(EXCLUDED.faleme_execute, chasse_archives_historiques.faleme_execute),
         faleme_taux_pct = COALESCE(EXCLUDED.faleme_taux_pct, chasse_archives_historiques.faleme_taux_pct),
+        recettes_permis_fcfa = COALESCE(EXCLUDED.recettes_permis_fcfa, chasse_archives_historiques.recettes_permis_fcfa),
+        recettes_permis_petite_chasse_fcfa = COALESCE(EXCLUDED.recettes_permis_petite_chasse_fcfa, chasse_archives_historiques.recettes_permis_petite_chasse_fcfa),
+        recettes_permis_gibier_eau_fcfa = COALESCE(EXCLUDED.recettes_permis_gibier_eau_fcfa, chasse_archives_historiques.recettes_permis_gibier_eau_fcfa),
+        recettes_permis_grande_chasse_fcfa = COALESCE(EXCLUDED.recettes_permis_grande_chasse_fcfa, chasse_archives_historiques.recettes_permis_grande_chasse_fcfa),
+        recettes_taxes_abattage_fcfa = COALESCE(EXCLUDED.recettes_taxes_abattage_fcfa, chasse_archives_historiques.recettes_taxes_abattage_fcfa),
+        recettes_amodiation_fcfa = COALESCE(EXCLUDED.recettes_amodiation_fcfa, chasse_archives_historiques.recettes_amodiation_fcfa),
+        recettes_licence_amodiation_fcfa = COALESCE(EXCLUDED.recettes_licence_amodiation_fcfa, chasse_archives_historiques.recettes_licence_amodiation_fcfa),
+        recettes_taxe_amodiation_fcfa = COALESCE(EXCLUDED.recettes_taxe_amodiation_fcfa, chasse_archives_historiques.recettes_taxe_amodiation_fcfa),
+        recettes_autres_redevances_fcfa = COALESCE(EXCLUDED.recettes_autres_redevances_fcfa, chasse_archives_historiques.recettes_autres_redevances_fcfa),
+        recettes_contentieux_fcfa = COALESCE(EXCLUDED.recettes_contentieux_fcfa, chasse_archives_historiques.recettes_contentieux_fcfa),
+        recettes_lignes_json = CASE
+          WHEN jsonb_array_length(EXCLUDED.recettes_lignes_json) > 0
+          THEN EXCLUDED.recettes_lignes_json
+          ELSE chasse_archives_historiques.recettes_lignes_json
+        END,
         recettes_fcfa = COALESCE(EXCLUDED.recettes_fcfa, chasse_archives_historiques.recettes_fcfa),
         source = COALESCE(NULLIF(EXCLUDED.source, ''), chasse_archives_historiques.source),
         notes = COALESCE(EXCLUDED.notes, chasse_archives_historiques.notes),
@@ -1072,6 +1372,184 @@ router.delete('/chasse/pressure/:year', isAuthenticated, isAdmin, async (req: Re
   } catch (error) {
     console.error('Erreur DELETE /api/archives/chasse/pressure/:year:', error);
     return res.status(500).json({ message: 'Erreur lors de la suppression' });
+  }
+});
+
+function recalculateRowFromRevenueLines(row: ChasseArchiveRecord, nextLines: ArchiveRevenueLine[]): ChasseArchiveRecord {
+  const sumGrp = (grp: RevenueLineGroup) =>
+    nextLines.filter((l) => l.group === grp).reduce((s, l) => s + l.amount, 0);
+  const hasGrp = (grp: RevenueLineGroup) => nextLines.some((l) => l.group === grp);
+
+  const pCore =
+    (row.recettesPermisPetiteChasseFcfa ?? 0) +
+    (row.recettesPermisGibierEauFcfa ?? 0) +
+    (row.recettesPermisGrandeChasseFcfa ?? 0);
+  const hasPCore =
+    row.recettesPermisPetiteChasseFcfa !== null ||
+    row.recettesPermisGibierEauFcfa !== null ||
+    row.recettesPermisGrandeChasseFcfa !== null;
+  const recettesPermisFcfa =
+    hasPCore || hasGrp('permis') ? pCore + sumGrp('permis') : row.recettesPermisFcfa ?? null;
+
+  const recettesAutresRedevancesFcfa = hasGrp('amodiation')
+    ? sumGrp('amodiation')
+    : row.recettesAutresRedevancesFcfa ?? null;
+  const hasACore =
+    row.recettesLicenceAmodiationFcfa !== null ||
+    row.recettesTaxeAmodiationFcfa !== null ||
+    recettesAutresRedevancesFcfa !== null;
+  const recettesAmodiationFcfa = hasACore
+    ? (row.recettesLicenceAmodiationFcfa ?? 0) +
+      (row.recettesTaxeAmodiationFcfa ?? 0) +
+      (recettesAutresRedevancesFcfa ?? 0)
+    : row.recettesAmodiationFcfa ?? null;
+
+  const recettesTaxesAbattageFcfa = hasGrp('taxes_abattage')
+    ? sumGrp('taxes_abattage')
+    : row.recettesTaxesAbattageFcfa ?? null;
+
+  const recettesContentieuxFcfa = hasGrp('contentieux')
+    ? sumGrp('contentieux')
+    : row.recettesContentieuxFcfa ?? null;
+
+  const autresCustom = sumGrp('autre');
+  const hasAnyStream =
+    recettesPermisFcfa !== null ||
+    recettesAmodiationFcfa !== null ||
+    recettesTaxesAbattageFcfa !== null ||
+    recettesContentieuxFcfa !== null ||
+    hasGrp('autre');
+  const recettesFcfa = hasAnyStream
+    ? (recettesPermisFcfa ?? 0) +
+      (recettesAmodiationFcfa ?? 0) +
+      (recettesTaxesAbattageFcfa ?? 0) +
+      (recettesContentieuxFcfa ?? 0) +
+      autresCustom
+    : row.recettesFcfa;
+
+  return {
+    ...row,
+    recettesPermisFcfa,
+    recettesAutresRedevancesFcfa,
+    recettesAmodiationFcfa,
+    recettesTaxesAbattageFcfa,
+    recettesContentieuxFcfa,
+    recettesLignes: nextLines,
+    recettesFcfa,
+  };
+}
+
+// POST /api/archives/chasse/:year/revenue-lines - Ajouter ou mettre à jour une ligne dynamique de recette
+router.post('/chasse/:year/revenue-lines', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
+  try {
+    await ensureChasseArchivesTable();
+    const yearParam = Number(req.params.year);
+    if (!Number.isInteger(yearParam) || yearParam < 1990 || yearParam > 2100) {
+      return res.status(400).json({ message: 'Année invalide.' });
+    }
+    const label = String(req.body?.label || '').trim();
+    const amount = Number(req.body?.amount);
+    const allowedGroups: RevenueLineGroup[] = ['permis', 'amodiation', 'taxes_abattage', 'contentieux', 'autre'];
+    const groupRaw = String(req.body?.group || 'autre').trim() as RevenueLineGroup;
+    const group: RevenueLineGroup = allowedGroups.includes(groupRaw) ? groupRaw : 'autre';
+    if (!label) {
+      return res.status(400).json({ message: 'Le libellé de la ligne de recette est requis.' });
+    }
+    if (!Number.isFinite(amount) || amount < 0) {
+      return res.status(400).json({ message: 'Le montant (FCFA) doit être un nombre positif.' });
+    }
+
+    const existingRes = await db.execute(
+      sql`SELECT * FROM chasse_archives_historiques WHERE year = ${yearParam} LIMIT 1` as any
+    );
+    const existingRows = extractRows(existingRes);
+    const currentRow: ChasseArchiveRecord =
+      existingRows.length > 0
+        ? mapDbRow(existingRows[0])
+        : {
+            year: yearParam,
+            campaignLabel: `${yearParam - 1}-${yearParam}`,
+            huntersTouristes: null,
+            huntersResidentsCoutumiers: null,
+            huntersTotal: null,
+            permitsTouristes: null,
+            permitsResidents: null,
+            permitsCoutumiers: null,
+            permitsTotal: null,
+            prelevCanards: null,
+            prelevColumbides: null,
+            prelevFrancolins: null,
+            prelevGangas: null,
+            prelevPhacocheres: null,
+            prelevPintades: null,
+            prelevTotal: null,
+            falemeQuota: null,
+            falemeExecute: null,
+            falemeTauxPct: null,
+            recettesPermisFcfa: null,
+            recettesPermisPetiteChasseFcfa: null,
+            recettesPermisGibierEauFcfa: null,
+            recettesPermisGrandeChasseFcfa: null,
+            recettesTaxesAbattageFcfa: null,
+            recettesAmodiationFcfa: null,
+            recettesLicenceAmodiationFcfa: null,
+            recettesTaxeAmodiationFcfa: null,
+            recettesAutresRedevancesFcfa: null,
+            recettesContentieuxFcfa: null,
+            recettesLignes: [],
+            recettesFcfa: null,
+            source: 'Saisie Admin',
+            notes: null,
+          };
+
+    const currentLines = normalizeRevenueLines(currentRow.recettesLignes);
+    const providedId = typeof req.body?.id === 'string' && req.body.id.trim() ? req.body.id.trim() : null;
+    const slugId =
+      providedId ||
+      `custom_${group}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const newLine: ArchiveRevenueLine = { id: slugId, group, label, amount: Math.round(amount) };
+    const idx = currentLines.findIndex((l) => l.id === slugId);
+    const nextLines =
+      idx >= 0
+        ? currentLines.map((l, i) => (i === idx ? newLine : l))
+        : [...currentLines, newLine];
+
+    const updated = recalculateRowFromRevenueLines(currentRow, nextLines);
+    const userId = Number((req.user as any)?.id) || null;
+    await upsertArchiveRow(updated, 'replace', userId);
+    return res.json({ success: true, line: newLine, row: updated });
+  } catch (error) {
+    console.error('Erreur POST /api/archives/chasse/:year/revenue-lines:', error);
+    return res.status(500).json({ message: 'Erreur lors de l\'enregistrement de la ligne de recette' });
+  }
+});
+
+// DELETE /api/archives/chasse/:year/revenue-lines/:lineId - Supprimer une ligne dynamique de recette
+router.delete('/chasse/:year/revenue-lines/:lineId', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
+  try {
+    await ensureChasseArchivesTable();
+    const yearParam = Number(req.params.year);
+    const lineId = String(req.params.lineId || '').trim();
+    if (!Number.isInteger(yearParam) || !lineId) {
+      return res.status(400).json({ message: 'Paramètres invalides.' });
+    }
+    const existingRes = await db.execute(
+      sql`SELECT * FROM chasse_archives_historiques WHERE year = ${yearParam} LIMIT 1` as any
+    );
+    const existingRows = extractRows(existingRes);
+    if (existingRows.length === 0) {
+      return res.status(404).json({ message: 'Campagne archivée introuvable.' });
+    }
+    const currentRow = mapDbRow(existingRows[0]);
+    const currentLines = normalizeRevenueLines(currentRow.recettesLignes);
+    const nextLines = currentLines.filter((l) => l.id !== lineId);
+    const updated = recalculateRowFromRevenueLines(currentRow, nextLines);
+    const userId = Number((req.user as any)?.id) || null;
+    await upsertArchiveRow(updated, 'replace', userId);
+    return res.json({ success: true, deletedLineId: lineId, row: updated });
+  } catch (error) {
+    console.error('Erreur DELETE /api/archives/chasse/:year/revenue-lines/:lineId:', error);
+    return res.status(500).json({ message: 'Erreur lors de la suppression de la ligne de recette' });
   }
 });
 

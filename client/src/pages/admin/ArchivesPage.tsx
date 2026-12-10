@@ -29,6 +29,18 @@ import {
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
+import type {
+  ArchiveRevenueLine,
+  RevenueLineGroup,
+} from "@/components/dashboard/RevenueHierarchyBreakdown";
+
+const REVENUE_GROUP_LABELS: Record<RevenueLineGroup, string> = {
+  permis: "Permis de chasse",
+  amodiation: "Amodiation & Redevances",
+  taxes_abattage: "Taxes d'abattage",
+  contentieux: "Contentieux (Infractions)",
+  autre: "Autres recettes personnalisées",
+};
 
 interface ChasseArchiveRecord {
   year: number;
@@ -50,6 +62,17 @@ interface ChasseArchiveRecord {
   falemeQuota: number | null;
   falemeExecute: number | null;
   falemeTauxPct: number | null;
+  recettesPermisFcfa?: number | null;
+  recettesPermisPetiteChasseFcfa?: number | null;
+  recettesPermisGibierEauFcfa?: number | null;
+  recettesPermisGrandeChasseFcfa?: number | null;
+  recettesTaxesAbattageFcfa?: number | null;
+  recettesAmodiationFcfa?: number | null;
+  recettesLicenceAmodiationFcfa?: number | null;
+  recettesTaxeAmodiationFcfa?: number | null;
+  recettesAutresRedevancesFcfa?: number | null;
+  recettesContentieuxFcfa?: number | null;
+  recettesLignes?: ArchiveRevenueLine[];
   recettesFcfa: number | null;
   source?: string | null;
   notes?: string | null;
@@ -97,6 +120,17 @@ type FormState = {
   falemeQuota: string;
   falemeExecute: string;
   falemeTauxPct: string;
+  recettesPermisFcfa: string;
+  recettesPermisPetiteChasseFcfa: string;
+  recettesPermisGibierEauFcfa: string;
+  recettesPermisGrandeChasseFcfa: string;
+  recettesTaxesAbattageFcfa: string;
+  recettesAmodiationFcfa: string;
+  recettesLicenceAmodiationFcfa: string;
+  recettesTaxeAmodiationFcfa: string;
+  recettesAutresRedevancesFcfa: string;
+  recettesContentieuxFcfa: string;
+  recettesLignes: ArchiveRevenueLine[];
   recettesFcfa: string;
   source: string;
   notes: string;
@@ -122,6 +156,17 @@ const EMPTY_FORM: FormState = {
   falemeQuota: "",
   falemeExecute: "",
   falemeTauxPct: "",
+  recettesPermisFcfa: "",
+  recettesPermisPetiteChasseFcfa: "",
+  recettesPermisGibierEauFcfa: "",
+  recettesPermisGrandeChasseFcfa: "",
+  recettesTaxesAbattageFcfa: "",
+  recettesAmodiationFcfa: "",
+  recettesLicenceAmodiationFcfa: "",
+  recettesTaxeAmodiationFcfa: "",
+  recettesAutresRedevancesFcfa: "",
+  recettesContentieuxFcfa: "",
+  recettesLignes: [],
   recettesFcfa: "",
   source: "DEFCCS",
   notes: "",
@@ -189,6 +234,17 @@ function recordToForm(r: ChasseArchiveRecord): FormState {
     falemeQuota: str(r.falemeQuota),
     falemeExecute: str(r.falemeExecute),
     falemeTauxPct: str(r.falemeTauxPct),
+    recettesPermisFcfa: str(r.recettesPermisFcfa),
+    recettesPermisPetiteChasseFcfa: str(r.recettesPermisPetiteChasseFcfa),
+    recettesPermisGibierEauFcfa: str(r.recettesPermisGibierEauFcfa),
+    recettesPermisGrandeChasseFcfa: str(r.recettesPermisGrandeChasseFcfa),
+    recettesTaxesAbattageFcfa: str(r.recettesTaxesAbattageFcfa),
+    recettesAmodiationFcfa: str(r.recettesAmodiationFcfa),
+    recettesLicenceAmodiationFcfa: str(r.recettesLicenceAmodiationFcfa),
+    recettesTaxeAmodiationFcfa: str(r.recettesTaxeAmodiationFcfa),
+    recettesAutresRedevancesFcfa: str(r.recettesAutresRedevancesFcfa),
+    recettesContentieuxFcfa: str(r.recettesContentieuxFcfa),
+    recettesLignes: Array.isArray(r.recettesLignes) ? r.recettesLignes : [],
     recettesFcfa: str(r.recettesFcfa),
     source: r.source || "DEFCCS",
     notes: r.notes || "",
@@ -213,6 +269,14 @@ export default function ArchivesPage() {
   const [deleteTarget, setDeleteTarget] = useState<ChasseArchiveRecord | null>(null);
   const [seedConfirmOpen, setSeedConfirmOpen] = useState(false);
   const [statsModalOpen, setStatsModalOpen] = useState(false);
+
+  // Lignes dynamiques de recettes (Tableau 11 DEFCCS + nouvelles lignes ajoutées depuis Archives)
+  const [revLineModalOpen, setRevLineModalOpen] = useState(false);
+  const [revLineYear, setRevLineYear] = useState<string>("");
+  const [revLineGroup, setRevLineGroup] = useState<RevenueLineGroup>("amodiation");
+  const [revLineLabel, setRevLineLabel] = useState("");
+  const [revLineAmount, setRevLineAmount] = useState("");
+  const [selectedLinesYear, setSelectedLinesYear] = useState<string>("");
 
   // Import CSV/Excel Pression régionale (Tableau 3 Régions x Espèces)
   const pressureFileRef = useRef<HTMLInputElement | null>(null);
@@ -255,6 +319,77 @@ export default function ArchivesPage() {
     queryClient.invalidateQueries({ queryKey: ["/api/archives/chasse"] });
     queryClient.invalidateQueries({ queryKey: ["/api/archives/chasse/pressure"] });
     queryClient.invalidateQueries({ queryKey: ["/api/stats/national/overview-trends"] });
+  };
+
+  const addRevenueLineMutation = useMutation({
+    mutationFn: async (payload: { year: number; group: RevenueLineGroup; label: string; amount: number }) => {
+      const resp = await apiRequest(
+        "POST",
+        `/api/archives/chasse/${payload.year}/revenue-lines`,
+        { group: payload.group, label: payload.label, amount: payload.amount }
+      );
+      if (!(resp as any)?.ok) throw new Error((resp as any)?.message || "Erreur lors de l'ajout");
+      return (resp as any).data;
+    },
+    onSuccess: (_res, vars) => {
+      toast.success(`Ligne "${vars.label}" ajoutée à la campagne ${vars.year - 1}-${vars.year}.`);
+      setRevLineModalOpen(false);
+      setRevLineLabel("");
+      setRevLineAmount("");
+      setSelectedLinesYear(String(vars.year));
+      invalidateArchives();
+    },
+    onError: (err: any) => toast.error(err?.message || "Impossible d'ajouter la ligne de recette"),
+  });
+
+  const deleteRevenueLineMutation = useMutation({
+    mutationFn: async (payload: { year: number; lineId: string }) => {
+      const resp = await apiRequest(
+        "DELETE",
+        `/api/archives/chasse/${payload.year}/revenue-lines/${encodeURIComponent(payload.lineId)}`
+      );
+      if (!(resp as any)?.ok) throw new Error((resp as any)?.message || "Erreur suppression");
+      return resp;
+    },
+    onSuccess: () => {
+      toast.success("Ligne de recette supprimée et totaux recalculés.");
+      invalidateArchives();
+    },
+    onError: (err: any) => toast.error(err?.message || "Impossible de supprimer cette ligne"),
+  });
+
+  const openAddRevenueLineModal = (defaultYear?: number) => {
+    const fallbackYear =
+      defaultYear ??
+      (recettesRows.length > 0 ? recettesRows[recettesRows.length - 1].year : new Date().getFullYear());
+    setRevLineYear(String(fallbackYear));
+    setRevLineGroup("amodiation");
+    setRevLineLabel("");
+    setRevLineAmount("");
+    setRevLineModalOpen(true);
+  };
+
+  const handleSubmitRevenueLine = () => {
+    const y = parseInt(revLineYear, 10);
+    const amt = toNumOrNull(revLineAmount);
+    if (!Number.isInteger(y) || y < 1990 || y > 2100) {
+      toast.error("Veuillez sélectionner une année valide.");
+      return;
+    }
+    if (!revLineLabel.trim()) {
+      toast.error("Veuillez saisir le libellé de la ligne de recette.");
+      return;
+    }
+    if (amt === null || amt < 0) {
+      toast.error("Veuillez saisir un montant valide en FCFA.");
+      return;
+    }
+    addRevenueLineMutation.mutate({
+      year: y,
+      group: revLineGroup,
+      label: revLineLabel.trim(),
+      amount: Math.round(amt),
+    });
   };
 
   const importPressureMutation = useMutation({
@@ -467,6 +602,16 @@ export default function ArchivesPage() {
       "Quota Falémé",
       "Exécuté Falémé",
       "Taux Falémé (%)",
+      "Recettes Permis Petite chasse (FCFA)",
+      "Recettes Permis Gibier d'eau (FCFA)",
+      "Recettes Permis Grande chasse (FCFA)",
+      "Recettes Permis Total (FCFA)",
+      "Taxes d'abattage (FCFA)",
+      "Licence d'amodiation (FCFA)",
+      "Taxe d'amodiation (FCFA)",
+      "Autres redevances (FCFA)",
+      "Amodiation & Redevances Total (FCFA)",
+      "Contentieux (FCFA)",
       "Recettes (FCFA)",
       "Source",
       "Notes",
@@ -493,13 +638,23 @@ export default function ArchivesPage() {
             r.falemeQuota ?? "",
             r.falemeExecute ?? "",
             r.falemeTauxPct ?? "",
+            r.recettesPermisPetiteChasseFcfa ?? "",
+            r.recettesPermisGibierEauFcfa ?? "",
+            r.recettesPermisGrandeChasseFcfa ?? "",
+            r.recettesPermisFcfa ?? "",
+            r.recettesTaxesAbattageFcfa ?? "",
+            r.recettesLicenceAmodiationFcfa ?? "",
+            r.recettesTaxeAmodiationFcfa ?? "",
+            r.recettesAutresRedevancesFcfa ?? "",
+            r.recettesAmodiationFcfa ?? "",
+            r.recettesContentieuxFcfa ?? "",
             r.recettesFcfa ?? "",
             r.source ?? "DEFCCS",
             r.notes ?? "",
           ])
         : [
-            [2025, "2024-2025", 2098, 305, 2403, 2165, 263, 45, 2473, 2043, 47646, 10768, 2576, 182, 2048, 65263, 18, 4, 22, 245000000, "DEFCCS", ""],
-            [2026, "2025-2026", 2107, 262, 2369, 2535, 245, 88, 2868, 2928, 53530, 13076, 3495, 160, 4962, 78151, 14, 2, 14, 184000000, "DEFCCS", ""],
+            [2025, "2024-2025", 2098, 305, 2403, 2165, 263, 45, 2473, 2043, 47646, 10768, 2576, 182, 2048, 65263, 18, 4, 22, "", "", "", "", "", "", "", "", "", "", 245000000, "DEFCCS", ""],
+            [2026, "2025-2026", 2107, 262, 2369, 2535, 245, 88, 2868, 2928, 53530, 13076, 3495, 160, 4962, 78151, 14, 2, 14, 37480000, 4075000, 3730000, 45285000, 7695000, 23100000, 92765405, 11626445, 127491850, 4340000, 184811850, "DEFCCS", ""],
           ];
 
     exportMultiSheetXlsx(
@@ -534,6 +689,16 @@ export default function ArchivesPage() {
       { key: "falemeQuota", label: "Quota Falémé" },
       { key: "falemeExecute", label: "Exécuté Falémé" },
       { key: "falemeTauxPct", label: "Taux Falémé (%)" },
+      { key: "recettesPermisPetiteChasseFcfa", label: "Recettes Permis Petite chasse (FCFA)" },
+      { key: "recettesPermisGibierEauFcfa", label: "Recettes Permis Gibier d'eau (FCFA)" },
+      { key: "recettesPermisGrandeChasseFcfa", label: "Recettes Permis Grande chasse (FCFA)" },
+      { key: "recettesPermisFcfa", label: "Recettes Permis Total (FCFA)" },
+      { key: "recettesTaxesAbattageFcfa", label: "Taxes d'abattage (FCFA)" },
+      { key: "recettesLicenceAmodiationFcfa", label: "Licence d'amodiation (FCFA)" },
+      { key: "recettesTaxeAmodiationFcfa", label: "Taxe d'amodiation (FCFA)" },
+      { key: "recettesAutresRedevancesFcfa", label: "Autres redevances (FCFA)" },
+      { key: "recettesAmodiationFcfa", label: "Amodiation & Redevances Total (FCFA)" },
+      { key: "recettesContentieuxFcfa", label: "Contentieux (FCFA)" },
       { key: "recettesFcfa", label: "Recettes (FCFA)" },
       { key: "source", label: "Source" },
       { key: "notes", label: "Notes" },
@@ -624,7 +789,49 @@ export default function ArchivesPage() {
         ? Math.round((fE / fQ) * 10000) / 100
         : toNumOrNull(form.falemeTauxPct);
 
-    return { huntersTotal, permitsTotal, prelevTotal, falemeTauxPct };
+    const permitSubParts = [
+      toNumOrNull(form.recettesPermisPetiteChasseFcfa),
+      toNumOrNull(form.recettesPermisGibierEauFcfa),
+      toNumOrNull(form.recettesPermisGrandeChasseFcfa),
+    ];
+    const hasPermitSubStreams = permitSubParts.some((v) => v !== null);
+    const permisAutoTotal = hasPermitSubStreams
+      ? Math.round(permitSubParts.reduce<number>((sum, v) => sum + (v ?? 0), 0))
+      : toNumOrNull(form.recettesPermisFcfa);
+
+    const amodSubParts = [
+      toNumOrNull(form.recettesLicenceAmodiationFcfa),
+      toNumOrNull(form.recettesTaxeAmodiationFcfa),
+      toNumOrNull(form.recettesAutresRedevancesFcfa),
+    ];
+    const hasAmodSubStreams = amodSubParts.some((v) => v !== null);
+    const amodAutoTotal = hasAmodSubStreams
+      ? Math.round(amodSubParts.reduce<number>((sum, v) => sum + (v ?? 0), 0))
+      : toNumOrNull(form.recettesAmodiationFcfa);
+
+    const revParts = [
+      permisAutoTotal,
+      toNumOrNull(form.recettesTaxesAbattageFcfa),
+      amodAutoTotal,
+      toNumOrNull(form.recettesContentieuxFcfa),
+    ];
+    const hasRevStreams = revParts.some((v) => v !== null);
+    const recettesAutoTotal = hasRevStreams
+      ? Math.round(revParts.reduce<number>((sum, v) => sum + (v ?? 0), 0))
+      : toNumOrNull(form.recettesFcfa);
+
+    return {
+      huntersTotal,
+      permitsTotal,
+      prelevTotal,
+      falemeTauxPct,
+      hasPermitSubStreams,
+      permisAutoTotal,
+      hasAmodSubStreams,
+      amodAutoTotal,
+      hasRevStreams,
+      recettesAutoTotal,
+    };
   }, [form]);
 
   const handleSaveForm = () => {
@@ -654,7 +861,18 @@ export default function ArchivesPage() {
         falemeQuota: toNumOrNull(form.falemeQuota),
         falemeExecute: toNumOrNull(form.falemeExecute),
         falemeTauxPct: computedFormTotals.falemeTauxPct,
-        recettesFcfa: toNumOrNull(form.recettesFcfa),
+        recettesPermisPetiteChasseFcfa: toNumOrNull(form.recettesPermisPetiteChasseFcfa),
+        recettesPermisGibierEauFcfa: toNumOrNull(form.recettesPermisGibierEauFcfa),
+        recettesPermisGrandeChasseFcfa: toNumOrNull(form.recettesPermisGrandeChasseFcfa),
+        recettesPermisFcfa: computedFormTotals.permisAutoTotal,
+        recettesTaxesAbattageFcfa: toNumOrNull(form.recettesTaxesAbattageFcfa),
+        recettesLicenceAmodiationFcfa: toNumOrNull(form.recettesLicenceAmodiationFcfa),
+        recettesTaxeAmodiationFcfa: toNumOrNull(form.recettesTaxeAmodiationFcfa),
+        recettesAutresRedevancesFcfa: toNumOrNull(form.recettesAutresRedevancesFcfa),
+        recettesAmodiationFcfa: computedFormTotals.amodAutoTotal,
+        recettesContentieuxFcfa: toNumOrNull(form.recettesContentieuxFcfa),
+        recettesLignes: form.recettesLignes,
+        recettesFcfa: computedFormTotals.recettesAutoTotal,
         source: form.source.trim() || "DEFCCS",
         notes: form.notes.trim() || null,
       },
@@ -999,13 +1217,21 @@ export default function ArchivesPage() {
           </Card>
         </TabsContent>
 
-        {/* Onglet 4 : Recettes encaissées (Tableau 16) */}
-        <TabsContent value="recettes">
+        {/* Onglet 4 : Recettes encaissées (Tableaux 8, 11 et 16 DEFCCS + lignes dynamiques) */}
+        <TabsContent value="recettes" className="space-y-4">
           <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
-            <CardHeader className="py-3.5 px-4 border-b border-slate-200">
+            <CardHeader className="py-3 px-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <CardTitle className="text-sm font-bold text-slate-950">
                 Recettes annuelles encaissées de la chasse (FCFA)
               </CardTitle>
+              <Button
+                type="button"
+                onClick={() => openAddRevenueLineModal()}
+                className="bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold h-8 px-3 self-start sm:self-auto"
+              >
+                <Plus className="h-3.5 w-3.5 mr-1.5" />
+                Nouvelle ligne de recette
+              </Button>
             </CardHeader>
             <CardContent className="p-0">
               {isLoading ? (
@@ -1013,27 +1239,79 @@ export default function ArchivesPage() {
               ) : recettesRows.length === 0 ? (
                 <EmptyArchiveState onSeed={() => setSeedConfirmOpen(true)} onImport={() => fileInputRef.current?.click()} />
               ) : (
-                <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
+                <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
                   <table className="w-full text-xs text-slate-950 border-collapse">
                     <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-300">
-                      <tr className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
-                        <th className="py-2.5 px-4 text-left">Année</th>
-                        <th className="py-2.5 px-4 text-left">Campagne</th>
-                        <th className="py-2.5 px-4 text-right">Recettes (FCFA)</th>
-                        <th className="py-2.5 px-4 text-right">En millions FCFA</th>
-                        <th className="py-2.5 px-4 text-left">Observation</th>
-                        <th className="py-2.5 px-4 text-center w-24">Actions</th>
+                      <tr className="text-[10px] font-bold uppercase tracking-wide text-slate-800 border-b border-slate-200">
+                        <th rowSpan={2} className="py-2 px-2.5 text-left align-bottom whitespace-nowrap">Campagne</th>
+                        <th colSpan={4} className="py-1.5 px-2.5 text-center border-l border-slate-300 bg-emerald-50/70 text-emerald-950">
+                          Permis de chasse (FCFA)
+                        </th>
+                        <th colSpan={4} className="py-1.5 px-2.5 text-center border-l border-slate-300 bg-violet-50/70 text-violet-950">
+                          Amodiation & Redevances (FCFA)
+                        </th>
+                        <th rowSpan={2} className="py-2 px-2.5 text-right align-bottom border-l border-slate-300 whitespace-nowrap">
+                          Taxes abatt.
+                        </th>
+                        <th rowSpan={2} className="py-2 px-2.5 text-right align-bottom whitespace-nowrap">
+                          Contentieux
+                        </th>
+                        <th rowSpan={2} className="py-2 px-2.5 text-right align-bottom border-l border-slate-300 whitespace-nowrap">
+                          Total (FCFA)
+                        </th>
+                        <th rowSpan={2} className="py-2 px-2 text-center align-bottom w-16">Actions</th>
+                      </tr>
+                      <tr className="text-[10px] font-bold uppercase tracking-wide text-slate-700">
+                        <th className="py-1.5 px-2 text-right border-l border-slate-300 whitespace-nowrap">P-Chasse</th>
+                        <th className="py-1.5 px-2 text-right whitespace-nowrap">G-Eau</th>
+                        <th className="py-1.5 px-2 text-right whitespace-nowrap">G-Chasse</th>
+                        <th className="py-1.5 px-2 text-right font-extrabold text-slate-950 whitespace-nowrap">S/Total</th>
+                        <th className="py-1.5 px-2 text-right border-l border-slate-300 whitespace-nowrap">Licence</th>
+                        <th className="py-1.5 px-2 text-right whitespace-nowrap">Taxe amod.</th>
+                        <th className="py-1.5 px-2 text-right whitespace-nowrap">Autres</th>
+                        <th className="py-1.5 px-2 text-right font-extrabold text-slate-950 whitespace-nowrap">S/Total</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
                       {recettesRows.map((r) => (
                         <tr key={r.year} className="hover:bg-slate-50">
-                          <td className="py-2 px-4 font-bold text-slate-950">{r.year}</td>
-                          <td className="py-2 px-4 font-medium text-slate-800">{r.campaignLabel}</td>
-                          <td className="py-2 px-4 text-right tabular-nums font-bold">{fmtXof(r.recettesFcfa)}</td>
-                          <td className="py-2 px-4 text-right tabular-nums">{fmtMillions(r.recettesFcfa)}</td>
-                          <td className="py-2 px-4 text-slate-700">{r.notes || "-"}</td>
-                          <td className="py-2 px-4 text-center">
+                          <td className="py-2 px-2.5 font-bold text-slate-950 whitespace-nowrap">
+                            {r.campaignLabel}
+                          </td>
+                          <td className="py-2 px-2 text-right tabular-nums border-l border-slate-200 whitespace-nowrap">
+                            {fmtInt(r.recettesPermisPetiteChasseFcfa)}
+                          </td>
+                          <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap">
+                            {fmtInt(r.recettesPermisGibierEauFcfa)}
+                          </td>
+                          <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap">
+                            {fmtInt(r.recettesPermisGrandeChasseFcfa)}
+                          </td>
+                          <td className="py-2 px-2 text-right tabular-nums font-bold text-slate-950 whitespace-nowrap">
+                            {fmtInt(r.recettesPermisFcfa)}
+                          </td>
+                          <td className="py-2 px-2 text-right tabular-nums border-l border-slate-200 whitespace-nowrap">
+                            {fmtInt(r.recettesLicenceAmodiationFcfa)}
+                          </td>
+                          <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap">
+                            {fmtInt(r.recettesTaxeAmodiationFcfa)}
+                          </td>
+                          <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap">
+                            {fmtInt(r.recettesAutresRedevancesFcfa)}
+                          </td>
+                          <td className="py-2 px-2 text-right tabular-nums font-bold text-slate-950 whitespace-nowrap">
+                            {fmtInt(r.recettesAmodiationFcfa)}
+                          </td>
+                          <td className="py-2 px-2.5 text-right tabular-nums border-l border-slate-200 whitespace-nowrap">
+                            {fmtInt(r.recettesTaxesAbattageFcfa)}
+                          </td>
+                          <td className="py-2 px-2.5 text-right tabular-nums whitespace-nowrap">
+                            {fmtInt(r.recettesContentieuxFcfa)}
+                          </td>
+                          <td className="py-2 px-2.5 text-right tabular-nums font-bold border-l border-slate-300 whitespace-nowrap">
+                            {fmtXof(r.recettesFcfa)}
+                          </td>
+                          <td className="py-2 px-2 text-center">
                             <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
                           </td>
                         </tr>
@@ -1042,11 +1320,42 @@ export default function ArchivesPage() {
                     {summary && summary.recettes.count > 0 && (
                       <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-300 font-bold text-slate-950">
                         <tr className="bg-emerald-50">
-                          <td colSpan={2} className="py-2 px-4">MOYENNE ANNUELLE</td>
-                          <td className="py-2 px-4 text-right tabular-nums">{fmtXof(summary.recettes.mean)}</td>
-                          <td className="py-2 px-4 text-right tabular-nums">{fmtMillions(summary.recettes.mean)}</td>
-                          <td colSpan={2} className="py-2 px-4 text-[11px] font-semibold text-slate-800">
-                            Écart-type : {fmtMillions(summary.recettes.stdDev)} - Coeff. variation : {summary.recettes.cvPct}%
+                          <td className="py-2.5 px-2.5 whitespace-nowrap">MOYENNE</td>
+                          <td className="py-2.5 px-2 text-right tabular-nums border-l border-slate-300 whitespace-nowrap">
+                            {fmtInt(avgOf(recettesRows, (r) => r.recettesPermisPetiteChasseFcfa))}
+                          </td>
+                          <td className="py-2.5 px-2 text-right tabular-nums whitespace-nowrap">
+                            {fmtInt(avgOf(recettesRows, (r) => r.recettesPermisGibierEauFcfa))}
+                          </td>
+                          <td className="py-2.5 px-2 text-right tabular-nums whitespace-nowrap">
+                            {fmtInt(avgOf(recettesRows, (r) => r.recettesPermisGrandeChasseFcfa))}
+                          </td>
+                          <td className="py-2.5 px-2 text-right tabular-nums whitespace-nowrap">
+                            {fmtInt(avgOf(recettesRows, (r) => r.recettesPermisFcfa))}
+                          </td>
+                          <td className="py-2.5 px-2 text-right tabular-nums border-l border-slate-300 whitespace-nowrap">
+                            {fmtInt(avgOf(recettesRows, (r) => r.recettesLicenceAmodiationFcfa))}
+                          </td>
+                          <td className="py-2.5 px-2 text-right tabular-nums whitespace-nowrap">
+                            {fmtInt(avgOf(recettesRows, (r) => r.recettesTaxeAmodiationFcfa))}
+                          </td>
+                          <td className="py-2.5 px-2 text-right tabular-nums whitespace-nowrap">
+                            {fmtInt(avgOf(recettesRows, (r) => r.recettesAutresRedevancesFcfa))}
+                          </td>
+                          <td className="py-2.5 px-2 text-right tabular-nums whitespace-nowrap">
+                            {fmtInt(avgOf(recettesRows, (r) => r.recettesAmodiationFcfa))}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right tabular-nums border-l border-slate-300 whitespace-nowrap">
+                            {fmtInt(avgOf(recettesRows, (r) => r.recettesTaxesAbattageFcfa))}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right tabular-nums whitespace-nowrap">
+                            {fmtInt(avgOf(recettesRows, (r) => r.recettesContentieuxFcfa))}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right tabular-nums border-l border-slate-300 whitespace-nowrap">
+                            {fmtXof(summary.recettes.mean)}
+                          </td>
+                          <td className="py-2.5 px-2 text-center text-[10px] font-semibold text-slate-800 whitespace-nowrap">
+                            CV {summary.recettes.cvPct}%
                           </td>
                         </tr>
                       </tfoot>
@@ -1056,6 +1365,119 @@ export default function ArchivesPage() {
               )}
             </CardContent>
           </Card>
+
+          {/* Lignes détaillées & personnalisées (Tableau 8/11 DEFCCS + nouvelles recettes dynamiques) */}
+          {recettesRows.length > 0 && (() => {
+            const rowsWithLines = recettesRows.filter((r) => (r.recettesLignes?.length ?? 0) > 0);
+            const availableYears = rowsWithLines.length > 0 ? rowsWithLines : recettesRows.slice(-2);
+            const activeRow =
+              recettesRows.find((r) => String(r.year) === selectedLinesYear) ||
+              availableYears[availableYears.length - 1];
+            const activeLines = activeRow?.recettesLignes || [];
+            const linesSum = activeLines.reduce((s, l) => s + l.amount, 0);
+
+            return (
+              <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
+                <CardHeader className="py-3 px-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <CardTitle className="text-sm font-bold text-slate-950">
+                      Lignes détaillées & recettes dynamiques ({activeRow?.campaignLabel || "-"})
+                    </CardTitle>
+                    <p className="text-xs text-slate-700 mt-0.5">
+                      Alimente dynamiquement Statistiques Nationales -&gt; Vue d'ensemble et Onglet Recettes (Structure & Lignes).
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="inline-flex flex-wrap rounded-lg border border-slate-300 bg-slate-50 p-0.5">
+                      {availableYears.map((yr) => (
+                        <button
+                          key={yr.year}
+                          type="button"
+                          onClick={() => setSelectedLinesYear(String(yr.year))}
+                          className={`px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                            activeRow?.year === yr.year
+                              ? "bg-emerald-100 text-emerald-950 border-emerald-300"
+                              : "border-transparent text-slate-800 hover:text-slate-950"
+                          }`}
+                        >
+                          {yr.campaignLabel} ({yr.recettesLignes?.length ?? 0})
+                        </button>
+                      ))}
+                    </div>
+                    {activeRow && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => openAddRevenueLineModal(activeRow.year)}
+                        className="border-slate-300 bg-white text-slate-950 hover:bg-slate-50 text-xs font-semibold h-7 px-2.5"
+                      >
+                        <Plus className="h-3.5 w-3.5 mr-1" />
+                        Ajouter à {activeRow.campaignLabel}
+                      </Button>
+                    )}
+                  </div>
+                </CardHeader>
+                <CardContent className="p-0">
+                  {activeLines.length === 0 ? (
+                    <div className="py-6 px-4 text-center text-xs text-slate-700">
+                      Aucune ligne détaillée personnalisée pour {activeRow?.campaignLabel}. Cliquez sur "Nouvelle ligne de recette" pour en ajouter une.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto max-h-[340px] overflow-y-auto">
+                      <table className="w-full text-xs text-slate-950 border-collapse">
+                        <thead className="sticky top-0 bg-slate-100 border-b border-slate-300">
+                          <tr className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
+                            <th className="py-2 px-3.5 text-left">Grand titre</th>
+                            <th className="py-2 px-3.5 text-left">Libellé de la ligne (Sous-titre)</th>
+                            <th className="py-2 px-3.5 text-right">Montant (FCFA)</th>
+                            <th className="py-2 px-3 text-center w-16">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {activeLines.map((line) => (
+                            <tr key={line.id} className="hover:bg-slate-50">
+                              <td className="py-2 px-3.5 font-semibold text-slate-800 whitespace-nowrap">
+                                {REVENUE_GROUP_LABELS[line.group]}
+                              </td>
+                              <td className="py-2 px-3.5 font-medium text-slate-950">{line.label}</td>
+                              <td className="py-2 px-3.5 text-right tabular-nums font-bold whitespace-nowrap">
+                                {fmtXof(line.amount)}
+                              </td>
+                              <td className="py-2 px-3 text-center">
+                                <button
+                                  type="button"
+                                  title="Supprimer cette ligne"
+                                  disabled={deleteRevenueLineMutation.isPending}
+                                  onClick={() =>
+                                    activeRow &&
+                                    deleteRevenueLineMutation.mutate({ year: activeRow.year, lineId: line.id })
+                                  }
+                                  className="p-1 rounded hover:bg-rose-100 text-slate-700 hover:text-rose-800"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot className="border-t-2 border-slate-300 font-bold text-slate-950">
+                          <tr className="bg-emerald-50">
+                            <td colSpan={2} className="py-2 px-3.5">
+                              TOTAL DES LIGNES DÉTAILLÉES ({activeLines.length})
+                            </td>
+                            <td className="py-2 px-3.5 text-right tabular-nums whitespace-nowrap">
+                              {fmtXof(linesSum)}
+                            </td>
+                            <td />
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            );
+          })()}
         </TabsContent>
 
         {/* Onglet 5 : Pression régionale archivée (Tableau 3 Régions x Espèces) */}
@@ -1523,13 +1945,167 @@ export default function ArchivesPage() {
                 />
               </div>
               <div>
-                <Label className="text-xs font-semibold">Recettes encaissées (FCFA)</Label>
+                <Label className="text-xs font-semibold">
+                  {computedFormTotals.hasRevStreams ? "Total recettes (auto)" : "Recettes globales (FCFA)"}
+                </Label>
                 <Input
                   type="number"
-                  value={form.recettesFcfa}
+                  readOnly={computedFormTotals.hasRevStreams}
+                  disabled={computedFormTotals.hasRevStreams}
+                  value={
+                    computedFormTotals.hasRevStreams
+                      ? String(computedFormTotals.recettesAutoTotal ?? "")
+                      : form.recettesFcfa
+                  }
                   onChange={(e) => setForm((f) => ({ ...f, recettesFcfa: e.target.value }))}
                   placeholder="184000000"
+                  className={
+                    computedFormTotals.hasRevStreams
+                      ? "bg-slate-100 text-slate-700 border-slate-300 font-semibold tabular-nums cursor-not-allowed"
+                      : undefined
+                  }
                 />
+              </div>
+            </div>
+
+            <div className="border-t border-slate-200 pt-3 space-y-3">
+              <div className="font-bold text-slate-900">
+                Décomposition des recettes par grand titre & sous-titre (FCFA - optionnel)
+              </div>
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-950">
+                  1. Permis de chasse
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <Label className="text-xs">Petite chasse</Label>
+                    <Input
+                      type="number"
+                      value={form.recettesPermisPetiteChasseFcfa}
+                      onChange={(e) => setForm((f) => ({ ...f, recettesPermisPetiteChasseFcfa: e.target.value }))}
+                      placeholder="37480000"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs">Gibier d'eau</Label>
+                    <Input
+                      type="number"
+                      value={form.recettesPermisGibierEauFcfa}
+                      onChange={(e) => setForm((f) => ({ ...f, recettesPermisGibierEauFcfa: e.target.value }))}
+                      placeholder="4075000"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs">Grande chasse</Label>
+                    <Input
+                      type="number"
+                      value={form.recettesPermisGrandeChasseFcfa}
+                      onChange={(e) => setForm((f) => ({ ...f, recettesPermisGrandeChasseFcfa: e.target.value }))}
+                      placeholder="3730000"
+                    />
+                  </div>
+                  <div>
+                    <Label className={`text-xs ${computedFormTotals.hasPermitSubStreams ? "text-slate-600" : ""}`}>
+                      {computedFormTotals.hasPermitSubStreams ? "S/Total Permis (auto)" : "S/Total Permis"}
+                    </Label>
+                    <Input
+                      type="number"
+                      readOnly={computedFormTotals.hasPermitSubStreams}
+                      disabled={computedFormTotals.hasPermitSubStreams}
+                      value={
+                        computedFormTotals.hasPermitSubStreams
+                          ? String(computedFormTotals.permisAutoTotal ?? "")
+                          : form.recettesPermisFcfa
+                      }
+                      onChange={(e) => setForm((f) => ({ ...f, recettesPermisFcfa: e.target.value }))}
+                      placeholder="45285000"
+                      className={
+                        computedFormTotals.hasPermitSubStreams
+                          ? "bg-slate-100 text-slate-700 border-slate-300 font-semibold tabular-nums cursor-not-allowed"
+                          : undefined
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-violet-950">
+                  2. Amodiation & Redevances
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <Label className="text-xs">Licence d'amodiation</Label>
+                    <Input
+                      type="number"
+                      value={form.recettesLicenceAmodiationFcfa}
+                      onChange={(e) => setForm((f) => ({ ...f, recettesLicenceAmodiationFcfa: e.target.value }))}
+                      placeholder="23100000"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs">Taxe d'amodiation</Label>
+                    <Input
+                      type="number"
+                      value={form.recettesTaxeAmodiationFcfa}
+                      onChange={(e) => setForm((f) => ({ ...f, recettesTaxeAmodiationFcfa: e.target.value }))}
+                      placeholder="92765405"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs">Autres redevances</Label>
+                    <Input
+                      type="number"
+                      value={form.recettesAutresRedevancesFcfa}
+                      onChange={(e) => setForm((f) => ({ ...f, recettesAutresRedevancesFcfa: e.target.value }))}
+                      placeholder="11626445"
+                    />
+                  </div>
+                  <div>
+                    <Label className={`text-xs ${computedFormTotals.hasAmodSubStreams ? "text-slate-600" : ""}`}>
+                      {computedFormTotals.hasAmodSubStreams ? "S/Total Amod. (auto)" : "S/Total Amodiation"}
+                    </Label>
+                    <Input
+                      type="number"
+                      readOnly={computedFormTotals.hasAmodSubStreams}
+                      disabled={computedFormTotals.hasAmodSubStreams}
+                      value={
+                        computedFormTotals.hasAmodSubStreams
+                          ? String(computedFormTotals.amodAutoTotal ?? "")
+                          : form.recettesAmodiationFcfa
+                      }
+                      onChange={(e) => setForm((f) => ({ ...f, recettesAmodiationFcfa: e.target.value }))}
+                      placeholder="127491850"
+                      className={
+                        computedFormTotals.hasAmodSubStreams
+                          ? "bg-slate-100 text-slate-700 border-slate-300 font-semibold tabular-nums cursor-not-allowed"
+                          : undefined
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <Label className="text-xs font-semibold">3. Taxes d'abattage (Phacochère & Grande chasse)</Label>
+                  <Input
+                    type="number"
+                    value={form.recettesTaxesAbattageFcfa}
+                    onChange={(e) => setForm((f) => ({ ...f, recettesTaxesAbattageFcfa: e.target.value }))}
+                    placeholder="7695000"
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs font-semibold">4. Contentieux (Infractions & transactions)</Label>
+                  <Input
+                    type="number"
+                    value={form.recettesContentieuxFcfa}
+                    onChange={(e) => setForm((f) => ({ ...f, recettesContentieuxFcfa: e.target.value }))}
+                    placeholder="4340000"
+                  />
+                </div>
               </div>
             </div>
 
@@ -1705,6 +2281,93 @@ export default function ArchivesPage() {
               className="bg-emerald-800 hover:bg-emerald-900 text-white"
             >
               {seedOfficialMutation.isPending ? "Chargement..." : "Charger les données DEFCCS"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale d'ajout rapide d'une ligne de recette dynamique */}
+      <Dialog open={revLineModalOpen} onOpenChange={setRevLineModalOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-md bg-white text-slate-950">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-950">
+              Ajouter une ligne de recette dynamique
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-700">
+              Cette ligne met à jour automatiquement le grand titre correspondant, le total annuel et la vue Statistiques Nationales -&gt; Recettes.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 text-xs py-1">
+            <div>
+              <Label className="text-xs font-semibold">Campagne concernée *</Label>
+              <select
+                value={revLineYear}
+                onChange={(e) => setRevLineYear(e.target.value)}
+                className="mt-1 w-full h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-950"
+              >
+                {rows.map((r) => (
+                  <option key={r.year} value={String(r.year)}>
+                    {r.campaignLabel} ({r.year})
+                  </option>
+                ))}
+                {!rows.some((r) => String(r.year) === revLineYear) && revLineYear && (
+                  <option value={revLineYear}>
+                    {Number(revLineYear) - 1}-{revLineYear} ({revLineYear})
+                  </option>
+                )}
+              </select>
+            </div>
+
+            <div>
+              <Label className="text-xs font-semibold">Grand titre (Catégorie) *</Label>
+              <select
+                value={revLineGroup}
+                onChange={(e) => setRevLineGroup(e.target.value as RevenueLineGroup)}
+                className="mt-1 w-full h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-950"
+              >
+                {(Object.keys(REVENUE_GROUP_LABELS) as RevenueLineGroup[]).map((grp) => (
+                  <option key={grp} value={grp}>
+                    {REVENUE_GROUP_LABELS[grp]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <Label className="text-xs font-semibold">Libellé de la recette (Sous-titre) *</Label>
+              <Input
+                value={revLineLabel}
+                onChange={(e) => setRevLineLabel(e.target.value)}
+                placeholder="Ex: Taxe réserve privée, Attestation pisteur, Timbre fiscal..."
+                className="mt-1"
+              />
+            </div>
+
+            <div>
+              <Label className="text-xs font-semibold">Montant encaissé (FCFA) *</Label>
+              <Input
+                type="number"
+                min={0}
+                value={revLineAmount}
+                onChange={(e) => setRevLineAmount(e.target.value)}
+                placeholder="Ex: 1760000"
+                className="mt-1 tabular-nums"
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setRevLineModalOpen(false)}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              disabled={addRevenueLineMutation.isPending}
+              onClick={handleSubmitRevenueLine}
+              className="bg-slate-950 hover:bg-slate-800 text-white"
+            >
+              {addRevenueLineMutation.isPending ? "Enregistrement..." : "Ajouter la ligne"}
             </Button>
           </DialogFooter>
         </DialogContent>

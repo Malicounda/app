@@ -1673,6 +1673,7 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
           p.category_id,
           p.type AS permit_type,
           COALESCE(pc.genre, '') AS pc_genre,
+          COALESCE(pc.name, '') AS pc_name,
           COALESCE(h.category, '') AS hunter_category,
           COALESCE(p.issue_date::timestamp, p.created_at) AS issued_at,
           COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), ''), 'national') AS region
@@ -1764,10 +1765,23 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
       permitsResident: number | null;
       permitsCoutumier: number | null;
       permitsTouriste: number | null;
-      permitRevenue: number;
-      taxRevenue: number;
-      amodiationRevenue: number;
-      infractionRevenue: number;
+      permitRevenue: number | null;
+      permitPetiteChasseRevenue: number | null;
+      permitGibierEauRevenue: number | null;
+      permitGrandeChasseRevenue: number | null;
+      taxRevenue: number | null;
+      amodiationRevenue: number | null;
+      licenceAmodiationRevenue: number | null;
+      taxeAmodiationRevenue: number | null;
+      autresRedevancesRevenue: number | null;
+      infractionRevenue: number | null;
+      otherRevenue: number | null;
+      revenueLines?: Array<{
+        id: string;
+        group: 'permis' | 'amodiation' | 'taxes_abattage' | 'contentieux' | 'autre';
+        label: string;
+        amount: number;
+      }>;
       totalRevenue: number | null;
       prelevementsCount: number | null;
       prelevCanards: number | null;
@@ -1798,9 +1812,17 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
       permitsCoutumier: 0,
       permitsTouriste: 0,
       permitRevenue: 0,
+      permitPetiteChasseRevenue: 0,
+      permitGibierEauRevenue: 0,
+      permitGrandeChasseRevenue: 0,
       taxRevenue: 0,
       amodiationRevenue: 0,
+      licenceAmodiationRevenue: 0,
+      taxeAmodiationRevenue: 0,
+      autresRedevancesRevenue: 0,
       infractionRevenue: 0,
+      otherRevenue: 0,
+      revenueLines: [],
       totalRevenue: 0,
       prelevementsCount: 0,
       prelevCanards: null,
@@ -1893,9 +1915,12 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
       const hid = Number(p.hunter_id);
       if (Number.isFinite(hid) && hid > 0) permitHunterIds.add(hid);
 
-      const hint = normStr(`${p.pc_genre || ''} ${p.category_id || ''} ${p.permit_type || ''} ${p.hunter_category || ''}`);
+      const hint = normStr(`${p.pc_genre || ''} ${p.pc_name || ''} ${p.category_id || ''} ${p.permit_type || ''} ${p.hunter_category || ''}`);
       const isTouriste = hint.includes('tourist');
       const isCoutumier = !isTouriste && hint.includes('coutum');
+      const isGibierEau =
+        hint.includes('gibier') || hint.includes('eau') || hint.includes('waterfowl') || hint.includes('canard');
+      const isGrandeChasse = !isGibierEau && (hint.includes('grande') || hint.includes('big'));
 
       if (isTouriste) {
         touristePermitsCount += 1;
@@ -1905,12 +1930,19 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
       addRegionRevenue(p.region, price);
 
       touchBuckets(p.issued_at, (b) => {
-        b.permitsCount += 1;
-        if (isTouriste) b.permitsTouriste += 1;
-        else if (isCoutumier) b.permitsCoutumier += 1;
-        else b.permitsResident += 1;
-        b.permitRevenue += price;
-        b.totalRevenue += price;
+        b.permitsCount = (b.permitsCount ?? 0) + 1;
+        if (isTouriste) b.permitsTouriste = (b.permitsTouriste ?? 0) + 1;
+        else if (isCoutumier) b.permitsCoutumier = (b.permitsCoutumier ?? 0) + 1;
+        else b.permitsResident = (b.permitsResident ?? 0) + 1;
+        b.permitRevenue = (b.permitRevenue ?? 0) + price;
+        if (isGibierEau) {
+          b.permitGibierEauRevenue = (b.permitGibierEauRevenue ?? 0) + price;
+        } else if (isGrandeChasse) {
+          b.permitGrandeChasseRevenue = (b.permitGrandeChasseRevenue ?? 0) + price;
+        } else {
+          b.permitPetiteChasseRevenue = (b.permitPetiteChasseRevenue ?? 0) + price;
+        }
+        b.totalRevenue = (b.totalRevenue ?? 0) + price;
       });
     }
 
@@ -1922,8 +1954,8 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
       addRegionRevenue(t.region, amt);
       touchBuckets(t.issued_at, (b) => {
         b.taxesCount += 1;
-        b.taxRevenue += amt;
-        b.totalRevenue += amt;
+        b.taxRevenue = (b.taxRevenue ?? 0) + amt;
+        b.totalRevenue = (b.totalRevenue ?? 0) + amt;
       });
     }
 
@@ -1934,8 +1966,9 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
       amodiationRevenueTotal += amt;
       addRegionRevenue(l.region, amt);
       touchBuckets(l.paid_at, (b) => {
-        b.amodiationRevenue += amt;
-        b.totalRevenue += amt;
+        b.licenceAmodiationRevenue = (b.licenceAmodiationRevenue ?? 0) + amt;
+        b.amodiationRevenue = (b.amodiationRevenue ?? 0) + amt;
+        b.totalRevenue = (b.totalRevenue ?? 0) + amt;
       });
     }
     for (const ap of amodiationPayRows) {
@@ -1944,8 +1977,9 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
       amodiationRevenueTotal += amt;
       addRegionRevenue(ap.region, amt);
       touchBuckets(ap.paid_at, (b) => {
-        b.amodiationRevenue += amt;
-        b.totalRevenue += amt;
+        b.taxeAmodiationRevenue = (b.taxeAmodiationRevenue ?? 0) + amt;
+        b.amodiationRevenue = (b.amodiationRevenue ?? 0) + amt;
+        b.totalRevenue = (b.totalRevenue ?? 0) + amt;
       });
     }
 
@@ -1957,8 +1991,8 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
       addRegionRevenue(inf.region, amt);
       touchBuckets(inf.inf_date, (b) => {
         b.infractionsCount += 1;
-        b.infractionRevenue += amt;
-        b.totalRevenue += amt;
+        b.infractionRevenue = (b.infractionRevenue ?? 0) + amt;
+        b.totalRevenue = (b.totalRevenue ?? 0) + amt;
       });
     }
 
@@ -2021,10 +2055,23 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
         permitsResident: arch.permitsResidents,
         permitsCoutumier: arch.permitsCoutumiers,
         permitsTouriste: arch.permitsTouristes,
-        permitRevenue: liveExisting?.permitRevenue ?? 0,
-        taxRevenue: liveExisting?.taxRevenue ?? 0,
-        amodiationRevenue: liveExisting?.amodiationRevenue ?? 0,
-        infractionRevenue: liveExisting?.infractionRevenue ?? 0,
+        permitRevenue: arch.recettesPermisFcfa ?? null,
+        permitPetiteChasseRevenue: arch.recettesPermisPetiteChasseFcfa ?? null,
+        permitGibierEauRevenue: arch.recettesPermisGibierEauFcfa ?? null,
+        permitGrandeChasseRevenue: arch.recettesPermisGrandeChasseFcfa ?? null,
+        taxRevenue: arch.recettesTaxesAbattageFcfa ?? null,
+        amodiationRevenue: arch.recettesAmodiationFcfa ?? null,
+        licenceAmodiationRevenue: arch.recettesLicenceAmodiationFcfa ?? null,
+        taxeAmodiationRevenue: arch.recettesTaxeAmodiationFcfa ?? null,
+        autresRedevancesRevenue: arch.recettesAutresRedevancesFcfa ?? null,
+        infractionRevenue: arch.recettesContentieuxFcfa ?? null,
+        otherRevenue:
+          (arch.recettesLignes || []).some((l) => l.group === 'autre')
+            ? (arch.recettesLignes || [])
+                .filter((l) => l.group === 'autre')
+                .reduce((s, l) => s + l.amount, 0)
+            : null,
+        revenueLines: arch.recettesLignes || [],
         totalRevenue: arch.recettesFcfa,
         prelevementsCount: arch.prelevTotal,
         prelevCanards: arch.prelevCanards,

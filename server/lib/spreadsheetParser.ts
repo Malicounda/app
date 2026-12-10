@@ -25,6 +25,16 @@ export interface ParsedArchiveRow {
   falemeQuota: number | null;
   falemeExecute: number | null;
   falemeTauxPct: number | null;
+  recettesPermisFcfa: number | null;
+  recettesPermisPetiteChasseFcfa: number | null;
+  recettesPermisGibierEauFcfa: number | null;
+  recettesPermisGrandeChasseFcfa: number | null;
+  recettesTaxesAbattageFcfa: number | null;
+  recettesAmodiationFcfa: number | null;
+  recettesLicenceAmodiationFcfa: number | null;
+  recettesTaxeAmodiationFcfa: number | null;
+  recettesAutresRedevancesFcfa: number | null;
+  recettesContentieuxFcfa: number | null;
   recettesFcfa: number | null;
   source?: string | null;
   notes?: string | null;
@@ -388,6 +398,16 @@ type FieldKey =
   | 'falemeQuota'
   | 'falemeExecute'
   | 'falemeTauxPct'
+  | 'recettesPermisFcfa'
+  | 'recettesPermisPetiteChasseFcfa'
+  | 'recettesPermisGibierEauFcfa'
+  | 'recettesPermisGrandeChasseFcfa'
+  | 'recettesTaxesAbattageFcfa'
+  | 'recettesAmodiationFcfa'
+  | 'recettesLicenceAmodiationFcfa'
+  | 'recettesTaxeAmodiationFcfa'
+  | 'recettesAutresRedevancesFcfa'
+  | 'recettesContentieuxFcfa'
   | 'recettesFcfa'
   | 'recettesMillions'
   | 'source'
@@ -405,7 +425,52 @@ function matchHeaderToField(header: string, sheetNameHint: string): FieldKey | n
   if (h === 'source') return 'source';
   if (h === 'notes' || h === 'note' || h === 'observation' || h === 'observations') return 'notes';
 
-  // Recettes
+  // Recettes détaillées : Sous-titres Permis (Petite chasse, Gibier d'eau, Grande chasse)
+  if (
+    (h.includes('recette') || h.includes('montant') || h.includes('permis') || sh.includes('recette')) &&
+    (h.includes('petite chasse') || h.includes('p chasse'))
+  ) {
+    return 'recettesPermisPetiteChasseFcfa';
+  }
+  if (
+    (h.includes('recette') || h.includes('montant') || h.includes('permis') || sh.includes('recette')) &&
+    (h.includes('gibier') || h.includes('g eau'))
+  ) {
+    return 'recettesPermisGibierEauFcfa';
+  }
+  if (
+    (h.includes('recette') || h.includes('montant') || h.includes('permis') || sh.includes('recette')) &&
+    (h.includes('grande chasse') || h.includes('g chasse'))
+  ) {
+    return 'recettesPermisGrandeChasseFcfa';
+  }
+
+  // Recettes détaillées : Sous-titres Amodiation (Licence, Taxe d'amodiation, Autres redevances)
+  if (h.includes('licence') && (h.includes('amodiation') || h.includes('recette') || h.includes('fcfa') || sh.includes('recette') || h === 'licence' || h === 'licences')) {
+    return 'recettesLicenceAmodiationFcfa';
+  }
+  if (h.includes('taxe') && h.includes('amodiation')) {
+    return 'recettesTaxeAmodiationFcfa';
+  }
+  if (
+    (h.includes('autre') && h.includes('redevance')) ||
+    h.includes('reserve privee') ||
+    h.includes('attestation')
+  ) {
+    return 'recettesAutresRedevancesFcfa';
+  }
+
+  // Recettes détaillées par grand flux (Permis, Taxes d'abattage, Amodiation/Redevances, Contentieux)
+  if ((h.includes('recette') || h.includes('montant')) && h.includes('permis')) return 'recettesPermisFcfa';
+  if (h.includes('taxe') && (h.includes('abatt') || h.includes('phaco'))) return 'recettesTaxesAbattageFcfa';
+  if (h.includes('amodiation') || h.includes('redevance')) {
+    return 'recettesAmodiationFcfa';
+  }
+  if (h.includes('contentieux') || h.includes('infraction') || h.includes('amende') || h.includes('transaction')) {
+    return 'recettesContentieuxFcfa';
+  }
+
+  // Recettes globales
   if (h.includes('recette') || h.includes('revenu') || h.includes('encaisse')) {
     if (h.includes('million') || h.includes('m fcfa') || h.includes('m xof')) return 'recettesMillions';
     return 'recettesFcfa';
@@ -491,6 +556,16 @@ function createEmptyRow(year: number, campaignLabel: string): ParsedArchiveRow {
     falemeQuota: null,
     falemeExecute: null,
     falemeTauxPct: null,
+    recettesPermisFcfa: null,
+    recettesPermisPetiteChasseFcfa: null,
+    recettesPermisGibierEauFcfa: null,
+    recettesPermisGrandeChasseFcfa: null,
+    recettesTaxesAbattageFcfa: null,
+    recettesAmodiationFcfa: null,
+    recettesLicenceAmodiationFcfa: null,
+    recettesTaxeAmodiationFcfa: null,
+    recettesAutresRedevancesFcfa: null,
+    recettesContentieuxFcfa: null,
     recettesFcfa: null,
     source: null,
     notes: null,
@@ -529,6 +604,31 @@ function finalizeComputedFields(row: ParsedArchiveRow): ParsedArchiveRow {
     row.falemeExecute !== null
   ) {
     row.falemeTauxPct = Math.round((row.falemeExecute / row.falemeQuota) * 10000) / 100;
+  }
+  const permitSubParts = [
+    row.recettesPermisPetiteChasseFcfa,
+    row.recettesPermisGibierEauFcfa,
+    row.recettesPermisGrandeChasseFcfa,
+  ];
+  if (permitSubParts.some((v) => v !== null)) {
+    row.recettesPermisFcfa = permitSubParts.reduce<number>((sum, v) => sum + (v ?? 0), 0);
+  }
+  const amodSubParts = [
+    row.recettesLicenceAmodiationFcfa,
+    row.recettesTaxeAmodiationFcfa,
+    row.recettesAutresRedevancesFcfa,
+  ];
+  if (amodSubParts.some((v) => v !== null)) {
+    row.recettesAmodiationFcfa = amodSubParts.reduce<number>((sum, v) => sum + (v ?? 0), 0);
+  }
+  const revParts = [
+    row.recettesPermisFcfa,
+    row.recettesTaxesAbattageFcfa,
+    row.recettesAmodiationFcfa,
+    row.recettesContentieuxFcfa,
+  ];
+  if (revParts.some((v) => v !== null)) {
+    row.recettesFcfa = revParts.reduce<number>((sum, v) => sum + (v ?? 0), 0);
   }
   return row;
 }
@@ -699,6 +799,24 @@ function applyFieldValue(target: ParsedArchiveRow, field: FieldKey, raw: string 
     if (n !== null) {
       // Si un utilisateur saisit "184" au lieu de "184000000" pour des millions, on détecte uniquement si < 10000
       target.recettesFcfa = n > 0 && n < 10_000 ? Math.round(n * 1_000_000) : Math.round(n);
+    }
+    return;
+  }
+  if (
+    field === 'recettesPermisFcfa' ||
+    field === 'recettesPermisPetiteChasseFcfa' ||
+    field === 'recettesPermisGibierEauFcfa' ||
+    field === 'recettesPermisGrandeChasseFcfa' ||
+    field === 'recettesTaxesAbattageFcfa' ||
+    field === 'recettesAmodiationFcfa' ||
+    field === 'recettesLicenceAmodiationFcfa' ||
+    field === 'recettesTaxeAmodiationFcfa' ||
+    field === 'recettesAutresRedevancesFcfa' ||
+    field === 'recettesContentieuxFcfa'
+  ) {
+    const n = parseNullableNumber(raw);
+    if (n !== null) {
+      target[field] = Math.round(n);
     }
     return;
   }
