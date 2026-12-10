@@ -11,6 +11,7 @@ import {
   QrCode,
   RefreshCw,
   Save,
+  Send,
   Trash2,
   Upload,
   XCircle,
@@ -201,6 +202,86 @@ export default function PartnerApiBillingSection(props: {
   // Modale rejet paiement
   const [rejectTarget, setRejectTarget] = useState<PartnerPaymentItem | null>(null);
   const [rejectReason, setRejectReason] = useState("");
+
+  // Télécommande privée Telegram SuperAdmin (Option B)
+  const [tgEnabled, setTgEnabled] = useState(false);
+  const [tgBotToken, setTgBotToken] = useState("");
+  const [tgChatId, setTgChatId] = useState("");
+  const [tgInitialized, setTgInitialized] = useState(false);
+
+  const telegramQuery = useQuery<{
+    telegram: {
+      enabled: boolean;
+      hasBotToken: boolean;
+      adminChatId: string;
+      hasWebhookSecret: boolean;
+      webhookUrl: string;
+      botUsername: string | null;
+      configuredFromEnv: boolean;
+      updatedAt: string | null;
+    };
+  }>({
+    queryKey: ["/api/superadmin/api-center/partners/billing/telegram"],
+    queryFn: () => apiRequest({ url: "/api/superadmin/api-center/partners/billing/telegram", method: "GET" }),
+  });
+
+  useEffect(() => {
+    const tg = telegramQuery.data?.telegram;
+    if (tg && !tgInitialized) {
+      setTgEnabled(Boolean(tg.enabled));
+      setTgChatId(tg.adminChatId || "");
+      setTgInitialized(true);
+    }
+  }, [telegramQuery.data, tgInitialized]);
+
+  const saveTelegramMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ ok: boolean; webhookRegistered: boolean; webhookError: string | null }>({
+        url: "/api/superadmin/api-center/partners/billing/telegram",
+        method: "PUT",
+        data: {
+          enabled: tgEnabled,
+          botToken: tgBotToken.trim() || undefined,
+          adminChatId: tgChatId.trim(),
+          registerWebhook: true,
+        },
+      }),
+    onSuccess: async (res) => {
+      setTgBotToken("");
+      await queryClient.invalidateQueries({ queryKey: ["/api/superadmin/api-center/partners/billing/telegram"] });
+      if (res.webhookError) {
+        toast({
+          title: "Enregistré (webhook non déclaré)",
+          description: res.webhookError,
+          variant: "destructive",
+        });
+      } else {
+        toast({
+          title: "Télécommande Telegram configurée",
+          description: res.webhookRegistered
+            ? "Bot connecté et webhook sécurisé enregistré auprès de Telegram."
+            : "Paramètres Telegram enregistrés.",
+        });
+      }
+    },
+    onError: (err: any) => {
+      toast({ title: "Erreur Telegram", description: err?.message || "Impossible d'enregistrer", variant: "destructive" });
+    },
+  });
+
+  const testTelegramMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ ok: boolean; message: string }>({
+        url: "/api/superadmin/api-center/partners/billing/telegram/test",
+        method: "POST",
+      }),
+    onSuccess: (res) => {
+      toast({ title: "Test Telegram envoyé", description: res.message || "Vérifiez votre application Telegram." });
+    },
+    onError: (err: any) => {
+      toast({ title: "Échec du test Telegram", description: err?.message || "Vérifiez le token et le Chat ID.", variant: "destructive" });
+    },
+  });
 
   const plansQuery = useQuery<{ plans: PartnerPlanItem[] }>({
     queryKey: ["/api/superadmin/api-center/partners/billing/plans"],
@@ -1112,6 +1193,95 @@ export default function PartnerApiBillingSection(props: {
               </div>
             );
           })}
+        </CardContent>
+      </Card>
+
+      {/* 4. TÉLÉCOMMANDE PRIVÉE TELEGRAM SUPERADMIN (VALIDATION EN 1 CLIC - 100 % INVISIBLE POUR LES PARTENAIRES) */}
+      <Card>
+        <CardHeader>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base flex items-center gap-2">
+                <Send className="h-4 w-4 text-sky-600" />
+                Télécommande privée Telegram (Validation paiements &amp; appareils)
+              </CardTitle>
+              <CardDescription>
+                100 % invisible côté partenaire : recevez chaque paiement et chaque nouvel appareil sur votre Telegram privé avec des boutons Valider / Rejeter en 1 clic.
+              </CardDescription>
+            </div>
+            <div className="flex items-center gap-2">
+              {telegramQuery.data?.telegram?.enabled ? (
+                <Badge className="bg-emerald-600 text-white">Actif</Badge>
+              ) : (
+                <Badge variant="secondary">Inactif</Badge>
+              )}
+              <Switch checked={tgEnabled} onCheckedChange={setTgEnabled} />
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label className="text-xs font-medium">
+                Token du Bot Telegram (@BotFather)
+                {telegramQuery.data?.telegram?.hasBotToken && (
+                  <span className="ml-2 text-[10.5px] font-normal text-emerald-700">
+                    (Token déjà enregistré{telegramQuery.data.telegram.botUsername ? ` : @${telegramQuery.data.telegram.botUsername}` : ""})
+                  </span>
+                )}
+              </Label>
+              <Input
+                type="password"
+                className="text-xs font-mono"
+                value={tgBotToken}
+                onChange={(e) => setTgBotToken(e.target.value)}
+                placeholder={telegramQuery.data?.telegram?.hasBotToken ? "Laisser vide pour conserver le token actuel" : "Ex: 7123456789:AAH..."}
+                autoComplete="off"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs font-medium">Votre Chat ID Telegram privé (@userinfobot)</Label>
+              <Input
+                className="text-xs font-mono"
+                value={tgChatId}
+                onChange={(e) => setTgChatId(e.target.value)}
+                placeholder="Ex: 123456789"
+                autoComplete="off"
+              />
+            </div>
+          </div>
+          <div className="rounded-lg border bg-slate-50 p-2.5 text-[11px] text-slate-600 space-y-1">
+            <div>
+              <strong>Mise en service rapide (1 minute, 0 FCFA) :</strong> 1) Créez un bot privé sur <code>@BotFather</code> et copiez son token ; 2) Envoyez <code>/start</code> à votre bot ; 3) Récupérez votre identifiant numérique sur <code>@userinfobot</code> ; 4) Enregistrez ci-dessous.
+            </div>
+            {telegramQuery.data?.telegram?.webhookUrl && (
+              <div>
+                Webhook sécurisé : <code className="bg-white border px-1 rounded">{telegramQuery.data.telegram.webhookUrl}</code>
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={testTelegramMutation.isPending || !telegramQuery.data?.telegram?.hasBotToken}
+              onClick={() => testTelegramMutation.mutate()}
+            >
+              <Send className="h-3.5 w-3.5 mr-1.5" />
+              {testTelegramMutation.isPending ? "Envoi..." : "Envoyer un message de test"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              disabled={saveTelegramMutation.isPending}
+              onClick={() => saveTelegramMutation.mutate()}
+            >
+              <Save className="h-3.5 w-3.5 mr-1.5" />
+              {saveTelegramMutation.isPending ? "Enregistrement..." : "Enregistrer & activer le webhook"}
+            </Button>
+          </div>
         </CardContent>
       </Card>
 

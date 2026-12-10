@@ -113,6 +113,10 @@ interface PartnerKeyItem {
   lastPaidAt?: string | null;
   pendingPaymentsCount?: number;
   hasPendingPayment?: boolean;
+  allowedPhones?: string[];
+  requireDeviceApproval?: boolean;
+  activeSessionsCount?: number;
+  pendingDevicesCount?: number;
   isExpired: boolean;
   expiresAt: string | null;
   lastUsedAt: string | null;
@@ -130,6 +134,7 @@ interface PartnerAccessLog {
   appId: number | null;
   appName: string | null;
   keyPrefix: string | null;
+  partnerPhone?: string | null;
   userId: number | null;
   userRole: string | null;
   domain: string | null;
@@ -391,8 +396,12 @@ export default function PartnerApiControlTab() {
   const [newKeyTtlDays, setNewKeyTtlDays] = useState("90");
   const [newKeyBillingMode, setNewKeyBillingMode] = useState<"exempt" | "paid">("exempt");
   const [newKeySubStatus, setNewKeySubStatus] = useState<"active" | "pending_payment">("pending_payment");
+  const [newKeyAllowedPhones, setNewKeyAllowedPhones] = useState("");
+  const [newKeyRequireDeviceApproval, setNewKeyRequireDeviceApproval] = useState(false);
   const [manageBillingMode, setManageBillingMode] = useState<"exempt" | "paid">("exempt");
   const [manageSubStatus, setManageSubStatus] = useState<"active" | "pending_payment" | "expired" | "suspended">("active");
+  const [manageAllowedPhones, setManageAllowedPhones] = useState("");
+  const [manageRequireDeviceApproval, setManageRequireDeviceApproval] = useState(false);
   const [revealedKey, setRevealedKey] = useState<{ keyId: number; label: string; appName: string; keyPrefix: string; plaintextKey: string } | null>(null);
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [downloadPin, setDownloadPin] = useState("");
@@ -614,10 +623,14 @@ export default function PartnerApiControlTab() {
           expiresInDays: newKeyTtlDays === "never" ? null : Number(newKeyTtlDays || 90),
           billingMode: newKeyBillingMode,
           subscriptionStatus: newKeyBillingMode === "paid" ? newKeySubStatus : "active",
+          allowedPhones: newKeyAllowedPhones,
+          requireDeviceApproval: newKeyRequireDeviceApproval,
         },
       }),
     onSuccess: async (res) => {
       setCreateKeyOpen(false);
+      setNewKeyAllowedPhones("");
+      setNewKeyRequireDeviceApproval(false);
       setNewKeyLabel("");
       setNewKeyBillingMode("exempt");
       setNewKeySubStatus("pending_payment");
@@ -704,6 +717,103 @@ export default function PartnerApiControlTab() {
         invalidateAllPartner();
       }
       toast({ title: "Erreur", description: err?.message || "Modification impossible", variant: "destructive" });
+    },
+  });
+
+  const keyDevicesQuery = useQuery<{
+    devices: {
+      id: number;
+      phoneNormalized: string;
+      deviceId: string;
+      deviceLabel: string;
+      ipAddress: string | null;
+      status: "pending" | "approved" | "blocked";
+      approvedBy: string | null;
+      lastSeenAt: string | null;
+    }[];
+    sessions: {
+      phoneNormalized: string;
+      deviceLabel: string | null;
+      ipAddress: string | null;
+      lastSeenAt: string;
+    }[];
+  }>({
+    queryKey: ["/api/superadmin/api-center/partners/keys/devices", keyToEditExpiry?.id],
+    enabled: Boolean(keyToEditExpiry?.id),
+    queryFn: () =>
+      apiRequest({
+        url: `/api/superadmin/api-center/partners/keys/${keyToEditExpiry?.id}/devices`,
+        method: "GET",
+      }),
+  });
+
+  const updateKeyAccessControlMutation = useMutation({
+    mutationFn: (payload: { keyId: number; allowedPhones: string; requireDeviceApproval: boolean }) =>
+      apiRequest<{ ok: boolean; allowedPhones: string[]; requireDeviceApproval: boolean }>({
+        url: `/api/superadmin/api-center/partners/keys/${payload.keyId}/access-control`,
+        method: "PATCH",
+        data: {
+          allowedPhones: payload.allowedPhones,
+          requireDeviceApproval: payload.requireDeviceApproval,
+        },
+      }),
+    onSuccess: async (res) => {
+      setManageAllowedPhones((res.allowedPhones || []).join(", "));
+      setManageRequireDeviceApproval(Boolean(res.requireDeviceApproval));
+      toast({
+        title: "Contrôle d'accès enregistré",
+        description:
+          res.allowedPhones.length > 0
+            ? `${res.allowedPhones.length} numéro(s) autorisé(s) (1 session active par numéro).`
+            : "Aucune restriction de numéro active sur cette clé.",
+      });
+      await Promise.all([
+        invalidateAllPartner(),
+        queryClient.invalidateQueries({ queryKey: ["/api/superadmin/api-center/partners/keys/devices"] }),
+      ]);
+    },
+    onError: (err: any) => {
+      toast({ title: "Erreur", description: err?.message || "Mise à jour impossible", variant: "destructive" });
+    },
+  });
+
+  const updateDeviceStatusMutation = useMutation({
+    mutationFn: (payload: { deviceId: number; status: "approved" | "blocked" }) =>
+      apiRequest({
+        url: `/api/superadmin/api-center/partners/devices/${payload.deviceId}/status`,
+        method: "PATCH",
+        data: { status: payload.status },
+      }),
+    onSuccess: async (_res, vars) => {
+      toast({
+        title: vars.status === "approved" ? "Poste autorisé" : "Poste bloqué",
+        description: vars.status === "approved" ? "Le partenaire peut se connecter depuis cet appareil." : "L'appareil a été bloqué et sa session révoquée.",
+      });
+      await Promise.all([
+        invalidateAllPartner(),
+        queryClient.invalidateQueries({ queryKey: ["/api/superadmin/api-center/partners/keys/devices"] }),
+      ]);
+    },
+    onError: (err: any) => {
+      toast({ title: "Erreur", description: err?.message || "Action impossible", variant: "destructive" });
+    },
+  });
+
+  const revokePhoneSessionMutation = useMutation({
+    mutationFn: (payload: { keyId: number; phoneNormalized: string }) =>
+      apiRequest({
+        url: `/api/superadmin/api-center/partners/keys/${payload.keyId}/sessions/${encodeURIComponent(payload.phoneNormalized)}`,
+        method: "DELETE",
+      }),
+    onSuccess: async () => {
+      toast({ title: "Session déconnectée", description: "Le poste devra se reconnecter avec sa clé et son numéro." });
+      await Promise.all([
+        invalidateAllPartner(),
+        queryClient.invalidateQueries({ queryKey: ["/api/superadmin/api-center/partners/keys/devices"] }),
+      ]);
+    },
+    onError: (err: any) => {
+      toast({ title: "Erreur", description: err?.message || "Impossible de déconnecter la session", variant: "destructive" });
     },
   });
 
@@ -1620,7 +1730,31 @@ export default function PartnerApiControlTab() {
               <TableBody>
                 {keys.map((k) => (
                   <TableRow key={k.id}>
-                    <TableCell className="font-medium">{k.label}</TableCell>
+                    <TableCell className="font-medium">
+                      <div>{k.label}</div>
+                      {Array.isArray(k.allowedPhones) && k.allowedPhones.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {k.allowedPhones.map((ph) => (
+                            <span
+                              key={ph}
+                              className="inline-flex items-center rounded bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[10px] font-mono text-slate-700"
+                            >
+                              {ph}
+                            </span>
+                          ))}
+                          {k.requireDeviceApproval && (
+                            <span className="inline-flex items-center rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+                              Poste vérifié
+                            </span>
+                          )}
+                          {(k.pendingDevicesCount ?? 0) > 0 && (
+                            <span className="inline-flex items-center rounded bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                              {k.pendingDevicesCount} poste(s) en attente
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </TableCell>
                     <TableCell>
                       <div>{k.appName}</div>
                       <div className="text-[11px] text-muted-foreground">{CLIENT_TYPE_LABELS[k.appClientType] || k.appClientType}</div>
@@ -1682,6 +1816,8 @@ export default function PartnerApiControlTab() {
                                 setKeyToEditExpiry(k);
                                 setManageBillingMode(k.billingMode === "paid" ? "paid" : "exempt");
                                 setManageSubStatus((k.subscriptionStatus as any) || "active");
+                                setManageAllowedPhones((k.allowedPhones || []).join(", "));
+                                setManageRequireDeviceApproval(Boolean(k.requireDeviceApproval));
                                 setManageSecretState({
                                   loading: false,
                                   available: false,
@@ -2134,6 +2270,33 @@ curl -s -X POST -H "X-API-Key: scodi_live_VOTRE_CLE" \\
                 </div>
               )}
             </div>
+            <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 space-y-2.5">
+              <div className="space-y-1">
+                <Label className="text-xs font-medium text-indigo-950">Numéros de téléphone autorisés (optionnel)</Label>
+                <Textarea
+                  rows={2}
+                  className="bg-white text-xs font-mono"
+                  value={newKeyAllowedPhones}
+                  onChange={(e) => setNewKeyAllowedPhones(e.target.value)}
+                  placeholder="Ex: 77 164 48 90, 78 123 45 67 (1 session active par numéro)"
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  Si renseigné, seuls ces numéros peuvent utiliser la clé (normalisation automatique +221) avec 1 seule session active par numéro.
+                </p>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <div className="space-y-0.5">
+                  <Label className="text-xs font-medium text-indigo-950">Approbation de chaque nouvel appareil</Label>
+                  <p className="text-[10.5px] text-muted-foreground">
+                    Exige votre clic sur Telegram ou SuperAdmin lors de la 1re connexion d'un nouveau poste (0 FCFA).
+                  </p>
+                </div>
+                <Switch
+                  checked={newKeyRequireDeviceApproval}
+                  onCheckedChange={setNewKeyRequireDeviceApproval}
+                />
+              </div>
+            </div>
           </div>
           <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
             <Button variant="outline" onClick={() => setCreateKeyOpen(false)}>Annuler</Button>
@@ -2345,6 +2508,140 @@ curl -s -X POST -H "X-API-Key: scodi_live_VOTRE_CLE" \\
               >
                 Enregistrer le régime de facturation
               </Button>
+            </div>
+
+            {/* Section 1c : Numéros autorisés, session unique & appareils */}
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/35 p-3.5 space-y-3">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-950">
+                <Smartphone className="h-3.5 w-3.5 text-indigo-700" />
+                <span>Numéros autorisés, session unique &amp; appareils</span>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-[11px]">Numéros autorisés (séparés par virgule ou retour à la ligne)</Label>
+                <Textarea
+                  rows={2}
+                  className="bg-white text-xs font-mono"
+                  value={manageAllowedPhones}
+                  onChange={(e) => setManageAllowedPhones(e.target.value)}
+                  placeholder="Ex: 77 164 48 90, 78 555 44 33 (laisser vide = sans restriction)"
+                />
+                <p className="text-[10.5px] text-muted-foreground">
+                  1 seule session active simultanée par numéro : une connexion sur un autre poste déconnecte automatiquement l'ancien.
+                </p>
+              </div>
+              <div className="flex items-center justify-between gap-2 bg-white rounded-lg border p-2.5">
+                <div className="space-y-0.5">
+                  <Label className="text-xs font-medium">Approbation d'appareil (Telegram / SuperAdmin)</Label>
+                  <p className="text-[10.5px] text-muted-foreground">
+                    Bloque tout nouveau poste tant que vous n'avez pas cliqué sur « Autoriser ».
+                  </p>
+                </div>
+                <Switch
+                  checked={manageRequireDeviceApproval}
+                  onCheckedChange={setManageRequireDeviceApproval}
+                />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full bg-white border-indigo-300 text-indigo-900 hover:bg-indigo-100/50"
+                disabled={updateKeyAccessControlMutation.isPending || !keyToEditExpiry}
+                onClick={() =>
+                  keyToEditExpiry &&
+                  updateKeyAccessControlMutation.mutate({
+                    keyId: keyToEditExpiry.id,
+                    allowedPhones: manageAllowedPhones,
+                    requireDeviceApproval: manageRequireDeviceApproval,
+                  })
+                }
+              >
+                Enregistrer les numéros &amp; règles d'accès
+              </Button>
+
+              {(keyDevicesQuery.data?.sessions?.length ?? 0) > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="text-[11px] font-semibold text-slate-700">Sessions actives</div>
+                  <div className="space-y-1">
+                    {keyDevicesQuery.data!.sessions.map((s) => (
+                      <div key={s.phoneNormalized} className="flex items-center justify-between gap-2 rounded-lg border bg-white px-2.5 py-1.5 text-[11px]">
+                        <div className="min-w-0">
+                          <div className="font-mono font-semibold text-slate-900">{s.phoneNormalized}</div>
+                          <div className="text-[10px] text-muted-foreground truncate">
+                            {s.deviceLabel || "Poste"} · IP {s.ipAddress || "?"} · {formatDateTime(s.lastSeenAt)}
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-[11px] text-red-600 border-red-200 hover:bg-red-50 shrink-0"
+                          disabled={revokePhoneSessionMutation.isPending}
+                          onClick={() =>
+                            keyToEditExpiry &&
+                            revokePhoneSessionMutation.mutate({
+                              keyId: keyToEditExpiry.id,
+                              phoneNormalized: s.phoneNormalized,
+                            })
+                          }
+                        >
+                          Déconnecter
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(keyDevicesQuery.data?.devices?.length ?? 0) > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="text-[11px] font-semibold text-slate-700">Appareils enregistrés</div>
+                  <div className="space-y-1">
+                    {keyDevicesQuery.data!.devices.map((d) => (
+                      <div key={d.id} className="flex items-center justify-between gap-2 rounded-lg border bg-white px-2.5 py-1.5 text-[11px]">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono font-semibold text-slate-900">{d.phoneNormalized}</span>
+                            <Badge
+                              variant={d.status === "approved" ? "default" : d.status === "blocked" ? "destructive" : "secondary"}
+                              className={d.status === "approved" ? "bg-emerald-600 text-[10px] px-1.5 py-0" : "text-[10px] px-1.5 py-0"}
+                            >
+                              {d.status === "approved" ? "Autorisé" : d.status === "blocked" ? "Bloqué" : "En attente"}
+                            </Badge>
+                          </div>
+                          <div className="text-[10px] text-muted-foreground truncate">
+                            {d.deviceLabel} · IP {d.ipAddress || "?"}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {d.status !== "approved" && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              className="h-7 px-2 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white"
+                              disabled={updateDeviceStatusMutation.isPending}
+                              onClick={() => updateDeviceStatusMutation.mutate({ deviceId: d.id, status: "approved" })}
+                            >
+                              Autoriser
+                            </Button>
+                          )}
+                          {d.status !== "blocked" && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2 text-[11px] text-red-600 border-red-200 hover:bg-red-50"
+                              disabled={updateDeviceStatusMutation.isPending}
+                              onClick={() => updateDeviceStatusMutation.mutate({ deviceId: d.id, status: "blocked" })}
+                            >
+                              Bloquer
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Section 2 : Copier ou Re-télécharger la clé */}

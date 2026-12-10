@@ -27,6 +27,20 @@ import {
   type PartnerSubscriptionStatus,
   type PaymentProviderCode,
 } from '../lib/partnerBilling.js';
+import {
+  ensurePartnerAccessControlTables,
+  listKeyDevicesAndSessions,
+  normalizeAllowedPhonesList,
+  normalizePartnerPhone,
+  parseKeyAllowedPhones,
+  updatePartnerDeviceStatus,
+} from '../lib/partnerAccessControl.js';
+import {
+  getPartnerTelegramPublicStatus,
+  registerPartnerTelegramWebhook,
+  savePartnerTelegramConfig,
+  sendPartnerTelegramTestMessage,
+} from '../lib/partnerTelegram.js';
 
 const router = Router();
 
@@ -354,7 +368,7 @@ router.delete('/apps/:id', async (req: Request, res: Response) => {
 // 7. Liste des clés API (sans jamais renvoyer le hash ou secret complet)
 router.get('/keys', async (req: Request, res: Response) => {
   try {
-    await ensurePartnerBillingTables();
+    await Promise.all([ensurePartnerBillingTables(), ensurePartnerAccessControlTables()]);
     const appIdFilter = Number(req.query.appId || 0);
 
     const rows = Number.isInteger(appIdFilter) && appIdFilter > 0
@@ -364,7 +378,9 @@ router.get('/keys', async (req: Request, res: Response) => {
             a.name AS app_name,
             a.client_type AS app_client_type,
             a.status AS app_status,
-            COALESCE(pp.pending_count, 0)::int AS pending_payments_count
+            COALESCE(pp.pending_count, 0)::int AS pending_payments_count,
+            COALESCE(ss.sessions_count, 0)::int AS active_sessions_count,
+            COALESCE(dd.pending_devices_count, 0)::int AS pending_devices_count
           FROM api_partner_keys k
           INNER JOIN api_partner_apps a ON a.id = k.app_id
           LEFT JOIN (
@@ -373,6 +389,17 @@ router.get('/keys', async (req: Request, res: Response) => {
             WHERE status = 'pending_review'
             GROUP BY key_id
           ) pp ON pp.key_id = k.id
+          LEFT JOIN (
+            SELECT key_id, COUNT(*)::int AS sessions_count
+            FROM api_partner_sessions
+            GROUP BY key_id
+          ) ss ON ss.key_id = k.id
+          LEFT JOIN (
+            SELECT key_id, COUNT(*)::int AS pending_devices_count
+            FROM api_partner_devices
+            WHERE status = 'pending'
+            GROUP BY key_id
+          ) dd ON dd.key_id = k.id
           WHERE k.app_id = ${appIdFilter}
           ORDER BY k.created_at DESC, k.id DESC
         `)
@@ -382,7 +409,9 @@ router.get('/keys', async (req: Request, res: Response) => {
             a.name AS app_name,
             a.client_type AS app_client_type,
             a.status AS app_status,
-            COALESCE(pp.pending_count, 0)::int AS pending_payments_count
+            COALESCE(pp.pending_count, 0)::int AS pending_payments_count,
+            COALESCE(ss.sessions_count, 0)::int AS active_sessions_count,
+            COALESCE(dd.pending_devices_count, 0)::int AS pending_devices_count
           FROM api_partner_keys k
           INNER JOIN api_partner_apps a ON a.id = k.app_id
           LEFT JOIN (
@@ -391,6 +420,17 @@ router.get('/keys', async (req: Request, res: Response) => {
             WHERE status = 'pending_review'
             GROUP BY key_id
           ) pp ON pp.key_id = k.id
+          LEFT JOIN (
+            SELECT key_id, COUNT(*)::int AS sessions_count
+            FROM api_partner_sessions
+            GROUP BY key_id
+          ) ss ON ss.key_id = k.id
+          LEFT JOIN (
+            SELECT key_id, COUNT(*)::int AS pending_devices_count
+            FROM api_partner_devices
+            WHERE status = 'pending'
+            GROUP BY key_id
+          ) dd ON dd.key_id = k.id
           ORDER BY k.created_at DESC, k.id DESC
         `);
 
@@ -410,6 +450,10 @@ router.get('/keys', async (req: Request, res: Response) => {
         lastPaidAt: r.last_paid_at || null,
         pendingPaymentsCount: Number(r.pending_payments_count || 0),
         hasPendingPayment: Number(r.pending_payments_count || 0) > 0,
+        allowedPhones: parseKeyAllowedPhones(r.allowed_phones),
+        requireDeviceApproval: Boolean(r.require_device_approval),
+        activeSessionsCount: Number(r.active_sessions_count || 0),
+        pendingDevicesCount: Number(r.pending_devices_count || 0),
         isExpired: Boolean(r.expires_at && new Date(r.expires_at).getTime() <= Date.now()),
         expiresAt: r.expires_at,
         lastUsedAt: r.last_used_at,
@@ -431,9 +475,18 @@ router.get('/keys', async (req: Request, res: Response) => {
 // 8. Générer une nouvelle clé API (le secret complet est retourné UNE seule fois)
 router.post('/keys', async (req: Request, res: Response) => {
   try {
-    await ensurePartnerBillingTables();
+    await Promise.all([ensurePartnerBillingTables(), ensurePartnerAccessControlTables()]);
     const userId = Number((req as any).user?.id || 0) || null;
-    const { appId, label, expiresInDays, billingMode, subscriptionStatus, currentPlanCode } = req.body || {};
+    const {
+      appId,
+      label,
+      expiresInDays,
+      billingMode,
+      subscriptionStatus,
+      currentPlanCode,
+      allowedPhones,
+      requireDeviceApproval,
+    } = req.body || {};
 
     const parsedAppId = Number(appId);
     if (!Number.isInteger(parsedAppId) || parsedAppId <= 0) {
@@ -455,6 +508,8 @@ router.post('/keys', async (req: Request, res: Response) => {
             ? (String(subscriptionStatus) as PartnerSubscriptionStatus)
             : 'pending_payment');
     const cleanPlanCode = currentPlanCode ? String(currentPlanCode).trim() || null : null;
+    const cleanAllowedPhones = normalizeAllowedPhonesList(allowedPhones);
+    const cleanRequireDeviceApproval = Boolean(requireDeviceApproval);
 
     const policy = await getPartnerSecurityPolicy();
     const ttlDaysRaw = expiresInDays === null || expiresInDays === '' ? null : Number(expiresInDays ?? policy.defaultKeyTtlDays);
@@ -470,6 +525,7 @@ router.post('/keys', async (req: Request, res: Response) => {
       INSERT INTO api_partner_keys (
         app_id, label, key_prefix, key_hash, key_encrypted, status,
         billing_mode, subscription_status, current_plan_code,
+        allowed_phones, require_device_approval,
         expires_at, created_by, created_at
       ) VALUES (
         ${parsedAppId},
@@ -481,6 +537,8 @@ router.post('/keys', async (req: Request, res: Response) => {
         ${cleanBillingMode},
         ${cleanSubscriptionStatus},
         ${cleanPlanCode},
+        ${JSON.stringify(cleanAllowedPhones)}::jsonb,
+        ${cleanRequireDeviceApproval},
         ${expiresAt ? expiresAt.toISOString() : null},
         ${userId},
         NOW()
@@ -500,6 +558,8 @@ router.post('/keys', async (req: Request, res: Response) => {
         billingMode: String(r.billing_mode || 'exempt'),
         subscriptionStatus: String(r.subscription_status || 'active'),
         currentPlanCode: r.current_plan_code ? String(r.current_plan_code) : null,
+        allowedPhones: cleanAllowedPhones,
+        requireDeviceApproval: cleanRequireDeviceApproval,
         expiresAt: r.expires_at,
         canReveal: true,
         createdAt: r.created_at,
@@ -509,6 +569,132 @@ router.post('/keys', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('[Partner API Center] create key error:', error);
     res.status(500).json({ message: 'Erreur lors de la génération de la clé API' });
+  }
+});
+
+// 8e. Mettre à jour les numéros autorisés et l'approbation d'appareil d'une clé API
+router.patch('/keys/:id/access-control', async (req: Request, res: Response) => {
+  try {
+    await ensurePartnerAccessControlTables();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'ID clé invalide' });
+    }
+
+    const existingRows = extractRows(await db.execute(sql`
+      SELECT id, status, allowed_phones, require_device_approval
+      FROM api_partner_keys WHERE id = ${id} LIMIT 1
+    `));
+    if (existingRows.length === 0) {
+      return res.status(404).json({ message: 'Clé API introuvable' });
+    }
+    if (existingRows[0].status === 'revoked') {
+      return res.status(400).json({ message: "Impossible de modifier le contrôle d'accès d'une clé révoquée." });
+    }
+
+    const body = req.body || {};
+    const nextAllowedPhones =
+      body.allowedPhones !== undefined
+        ? normalizeAllowedPhonesList(body.allowedPhones)
+        : parseKeyAllowedPhones(existingRows[0].allowed_phones);
+    const nextRequireDeviceApproval =
+      body.requireDeviceApproval !== undefined
+        ? Boolean(body.requireDeviceApproval)
+        : Boolean(existingRows[0].require_device_approval);
+
+    await db.execute(sql`
+      UPDATE api_partner_keys
+      SET
+        allowed_phones = ${JSON.stringify(nextAllowedPhones)}::jsonb,
+        require_device_approval = ${nextRequireDeviceApproval}
+      WHERE id = ${id}
+    `);
+
+    // Déconnecter immédiatement les sessions de numéros retirés de la liste blanche
+    if (nextAllowedPhones.length > 0) {
+      const activeSessions = extractRows(await db.execute(sql`
+        SELECT phone_normalized FROM api_partner_sessions WHERE key_id = ${id}
+      `));
+      for (const s of activeSessions) {
+        const phone = String(s.phone_normalized || '');
+        if (phone && !nextAllowedPhones.includes(phone)) {
+          await db.execute(sql`
+            DELETE FROM api_partner_sessions WHERE key_id = ${id} AND phone_normalized = ${phone}
+          `);
+        }
+      }
+    }
+
+    res.json({
+      ok: true,
+      keyId: id,
+      allowedPhones: nextAllowedPhones,
+      requireDeviceApproval: nextRequireDeviceApproval,
+    });
+  } catch (error) {
+    console.error('[Partner API Center] update key access-control error:', error);
+    res.status(500).json({ message: "Erreur lors de la mise à jour du contrôle d'accès" });
+  }
+});
+
+// 8f. Liste des appareils et sessions actives d'une clé API
+router.get('/keys/:id/devices', async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'ID clé invalide' });
+    }
+    const data = await listKeyDevicesAndSessions(id);
+    res.json(data);
+  } catch (error) {
+    console.error('[Partner API Center] list devices error:', error);
+    res.status(500).json({ message: 'Erreur lors du chargement des appareils' });
+  }
+});
+
+// 8g. Autoriser ou bloquer un appareil partenaire depuis le SuperAdmin
+router.patch('/devices/:deviceId/status', async (req: Request, res: Response) => {
+  try {
+    const deviceRowId = Number(req.params.deviceId);
+    const status = String(req.body?.status || '').trim();
+    if (!Number.isInteger(deviceRowId) || deviceRowId <= 0) {
+      return res.status(400).json({ message: 'ID appareil invalide' });
+    }
+    if (status !== 'approved' && status !== 'blocked') {
+      return res.status(400).json({ message: "Statut invalide ('approved' ou 'blocked')" });
+    }
+    const userId = Number((req as any).user?.id || 0) || null;
+    const updated = await updatePartnerDeviceStatus({
+      deviceRowId,
+      status,
+      actor: userId ? `superadmin:${userId}` : 'superadmin',
+    });
+    if (!updated) {
+      return res.status(404).json({ message: 'Appareil introuvable' });
+    }
+    res.json({ ok: true, device: updated });
+  } catch (error) {
+    console.error('[Partner API Center] update device status error:', error);
+    res.status(500).json({ message: "Erreur lors de la mise à jour de l'appareil" });
+  }
+});
+
+// 8h. Déconnecter de force la session active d'un numéro sur une clé
+router.delete('/keys/:id/sessions/:phone', async (req: Request, res: Response) => {
+  try {
+    await ensurePartnerAccessControlTables();
+    const id = Number(req.params.id);
+    const phone = normalizePartnerPhone(decodeURIComponent(String(req.params.phone || '')));
+    if (!Number.isInteger(id) || id <= 0 || !phone) {
+      return res.status(400).json({ message: 'Paramètres invalides' });
+    }
+    await db.execute(sql`
+      DELETE FROM api_partner_sessions WHERE key_id = ${id} AND phone_normalized = ${phone}
+    `);
+    res.json({ ok: true, keyId: id, phoneNormalized: phone });
+  } catch (error) {
+    console.error('[Partner API Center] revoke session error:', error);
+    res.status(500).json({ message: 'Erreur lors de la déconnexion de la session' });
   }
 });
 
@@ -849,6 +1035,7 @@ router.get('/logs', async (req: Request, res: Response) => {
         appName: r.app_name ? String(r.app_name) : null,
         keyId: r.key_id != null ? Number(r.key_id) : null,
         keyPrefix: r.key_prefix ? String(r.key_prefix) : null,
+        partnerPhone: r.partner_phone ? String(r.partner_phone) : null,
         userId: r.user_id != null ? Number(r.user_id) : null,
         userRole: r.user_role ? String(r.user_role) : null,
         domain: r.domain ? String(r.domain) : null,
@@ -1469,6 +1656,64 @@ router.post('/billing/payments/manual', async (req: Request, res: Response) => {
     }
     console.error('[Partner API Billing] manual payment error:', error);
     res.status(500).json({ message: "Erreur lors de l'enregistrement du paiement manuel" });
+  }
+});
+
+// ============================================================================
+// 13. TÉLÉCOMMANDE PRIVÉE TELEGRAM SUPERADMIN (VALIDATION EN 1 CLIC)
+// ============================================================================
+router.get('/billing/telegram', async (_req: Request, res: Response) => {
+  try {
+    const config = await getPartnerTelegramPublicStatus();
+    res.json({ telegram: config });
+  } catch (error) {
+    console.error('[Partner Telegram] get config error:', error);
+    res.status(500).json({ message: 'Erreur lors du chargement de la configuration Telegram' });
+  }
+});
+
+router.put('/billing/telegram', async (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const cfg = await savePartnerTelegramConfig({
+      enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+      botToken: typeof body.botToken === 'string' && body.botToken.trim() ? body.botToken.trim() : undefined,
+      adminChatId: typeof body.adminChatId === 'string' ? body.adminChatId.trim() : undefined,
+      webhookUrl: typeof body.webhookUrl === 'string' && body.webhookUrl.trim() ? body.webhookUrl.trim() : undefined,
+      regenerateWebhookSecret: Boolean(body.regenerateWebhookSecret),
+    });
+
+    let webhookRegistered = false;
+    let webhookError: string | null = null;
+    if (cfg.enabled && cfg.botToken && cfg.adminChatId && body.registerWebhook !== false) {
+      try {
+        await registerPartnerTelegramWebhook(cfg);
+        webhookRegistered = true;
+      } catch (err: any) {
+        webhookError = err?.message || 'Impossible de déclarer le webhook Telegram';
+      }
+    }
+
+    const publicStatus = await getPartnerTelegramPublicStatus();
+    res.json({
+      ok: true,
+      webhookRegistered,
+      webhookError,
+      telegram: publicStatus,
+    });
+  } catch (error: any) {
+    console.error('[Partner Telegram] put config error:', error);
+    res.status(500).json({ message: error?.message || 'Erreur lors de la sauvegarde Telegram' });
+  }
+});
+
+router.post('/billing/telegram/test', async (_req: Request, res: Response) => {
+  try {
+    await sendPartnerTelegramTestMessage();
+    res.json({ ok: true, message: 'Message de test envoyé sur votre Telegram privé.' });
+  } catch (error: any) {
+    console.error('[Partner Telegram] test error:', error);
+    res.status(400).json({ message: error?.message || "Impossible d'envoyer le message de test Telegram" });
   }
 });
 

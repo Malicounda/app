@@ -18,6 +18,7 @@ import {
   type SuperAdminAppRestrictions,
 } from '../lib/partnerApiControl.js';
 import {
+  approvePartnerPaymentAndExtendKey,
   ensurePartnerBillingTables,
   evaluateKeyBillingAccess,
   getPaymentProviderAdapter,
@@ -26,6 +27,25 @@ import {
   validateBase64Image,
   type PaymentProviderCode,
 } from '../lib/partnerBilling.js';
+import {
+  ensurePartnerAccessControlTables,
+  isPhoneInAllowedList,
+  normalizePartnerPhone,
+  parseKeyAllowedPhones,
+  updatePartnerDeviceStatus,
+  upsertPartnerDeviceCheck,
+  upsertSinglePartnerSession,
+  verifySinglePartnerSession,
+} from '../lib/partnerAccessControl.js';
+import {
+  answerTelegramCallback,
+  escapeTelegramHtml,
+  getPartnerTelegramConfig,
+  notifyAdminTelegramDevicePending,
+  notifyAdminTelegramPaymentPending,
+  updateTelegramCallbackMessage,
+  verifyTelegramSecretHeader,
+} from '../lib/partnerTelegram.js';
 
 const router = Router();
 
@@ -101,11 +121,30 @@ async function resolveOptionalUserContext(req: Request): Promise<{ user: any | n
   }
 }
 
+function extractPartnerPhoneFromRequest(req: Request): string {
+  const fromHeader = req.headers['x-partner-phone'];
+  if (typeof fromHeader === 'string' && fromHeader.trim()) return normalizePartnerPhone(fromHeader);
+  return '';
+}
+
+function extractPartnerSessionFromRequest(req: Request): string {
+  const fromHeader = req.headers['x-partner-session'];
+  if (typeof fromHeader === 'string' && fromHeader.trim()) return fromHeader.trim();
+  return '';
+}
+
+function extractPartnerDeviceFromRequest(req: Request): string {
+  const fromHeader = req.headers['x-partner-device'];
+  if (typeof fromHeader === 'string' && fromHeader.trim()) return fromHeader.trim().slice(0, 128);
+  return '';
+}
+
 async function logPartnerAccess(entry: {
   appId?: number | null;
   appName?: string | null;
   keyId?: number | null;
   keyPrefix?: string | null;
+  partnerPhone?: string | null;
   userId?: number | null;
   userRole?: string | null;
   domain?: string | null;
@@ -124,7 +163,7 @@ async function logPartnerAccess(entry: {
   try {
     await db.execute(sql`
       INSERT INTO api_partner_access_logs (
-        app_id, app_name, key_id, key_prefix, user_id, user_role,
+        app_id, app_name, key_id, key_prefix, partner_phone, user_id, user_role,
         domain, module_key, operation, method, path, status_code,
         allowed, denial_reason, exposed_fields, blocked_fields, ip_address, duration_ms
       ) VALUES (
@@ -132,6 +171,7 @@ async function logPartnerAccess(entry: {
         ${entry.appName ?? null},
         ${entry.keyId ?? null},
         ${entry.keyPrefix ?? null},
+        ${entry.partnerPhone ?? null},
         ${entry.userId ?? null},
         ${entry.userRole ?? null},
         ${entry.domain ?? null},
@@ -156,12 +196,15 @@ async function logPartnerAccess(entry: {
 async function authenticatePartnerKey(
   req: Request,
   res: Response,
-  options?: { allowExpiredForBilling?: boolean }
+  options?: { allowExpiredForBilling?: boolean; skipSessionCheck?: boolean }
 ) {
   const startedAt = Date.now();
-  await ensurePartnerBillingTables();
+  await Promise.all([ensurePartnerBillingTables(), ensurePartnerAccessControlTables()]);
   const policy = await getPartnerSecurityPolicy();
   const ip = getClientIp(req);
+  const reqPartnerPhone = extractPartnerPhoneFromRequest(req);
+  const reqPartnerSession = extractPartnerSessionFromRequest(req);
+  const reqPartnerDevice = extractPartnerDeviceFromRequest(req);
 
   if (policy.maintenanceMode) {
     await logPartnerAccess({
@@ -195,6 +238,8 @@ async function authenticatePartnerKey(
       k.subscription_status,
       k.current_plan_code,
       k.last_paid_at,
+      k.allowed_phones,
+      k.require_device_approval,
       a.id AS app_id,
       a.name AS app_name,
       a.slug AS app_slug,
@@ -265,6 +310,135 @@ async function authenticatePartnerKey(
     });
     res.status(403).json({ code: 'APP_SUSPENDED', message: "L'application associée est suspendue" });
     return null;
+  }
+
+  const allowedPhones = parseKeyAllowedPhones(row.allowed_phones);
+  const requireDeviceApproval = Boolean(row.require_device_approval);
+  const phoneRestricted = allowedPhones.length > 0;
+
+  // Contrôle d'accès par liste blanche de téléphones + 1 seule session active par numéro
+  if (!options?.skipSessionCheck && (phoneRestricted || requireDeviceApproval)) {
+    if (!reqPartnerPhone) {
+      await logPartnerAccess({
+        appId,
+        appName: String(row.app_name),
+        keyId,
+        keyPrefix,
+        method: req.method,
+        path: req.originalUrl,
+        statusCode: 403,
+        allowed: false,
+        denialReason: 'Numéro de téléphone autorisé requis (X-Partner-Phone)',
+        ipAddress: ip,
+        durationMs: Date.now() - startedAt,
+      });
+      res.status(403).json({
+        code: 'PHONE_REQUIRED',
+        message: 'Cette clé API requiert un numéro de téléphone autorisé pour accéder aux données.',
+      });
+      return null;
+    }
+
+    if (phoneRestricted && !isPhoneInAllowedList(reqPartnerPhone, allowedPhones)) {
+      await logPartnerAccess({
+        appId,
+        appName: String(row.app_name),
+        keyId,
+        keyPrefix,
+        partnerPhone: reqPartnerPhone,
+        method: req.method,
+        path: req.originalUrl,
+        statusCode: 403,
+        allowed: false,
+        denialReason: `Numéro ${reqPartnerPhone} non autorisé pour cette clé API`,
+        ipAddress: ip,
+        durationMs: Date.now() - startedAt,
+      });
+      res.status(403).json({
+        code: 'PHONE_NOT_AUTHORIZED',
+        message: "Ce numéro de téléphone n'est pas autorisé pour cette clé API. Contactez l'administration SYSCoDi.",
+      });
+      return null;
+    }
+
+    const sessionCheck = await verifySinglePartnerSession({
+      keyId,
+      phoneNormalized: reqPartnerPhone,
+      sessionToken: reqPartnerSession,
+    });
+    if (!sessionCheck.ok) {
+      const isReplaced = sessionCheck.reason === 'SESSION_REPLACED';
+      await logPartnerAccess({
+        appId,
+        appName: String(row.app_name),
+        keyId,
+        keyPrefix,
+        partnerPhone: reqPartnerPhone,
+        method: req.method,
+        path: req.originalUrl,
+        statusCode: 401,
+        allowed: false,
+        denialReason: isReplaced
+          ? 'Session remplacée par une nouvelle connexion avec ce même numéro'
+          : 'Session partenaire requise (connectez-vous via /session/connect)',
+        ipAddress: ip,
+        durationMs: Date.now() - startedAt,
+      });
+      res.status(401).json({
+        code: isReplaced ? 'SESSION_REPLACED' : 'SESSION_REQUIRED',
+        message: isReplaced
+          ? 'Votre session a été déconnectée car ce numéro a été utilisé pour se connecter sur un autre poste.'
+          : 'Session partenaire expirée ou manquante. Veuillez vous reconnecter.',
+      });
+      return null;
+    }
+
+    if (requireDeviceApproval) {
+      const effectiveDeviceId = reqPartnerDevice || sessionCheck.deviceId || '';
+      if (!effectiveDeviceId) {
+        res.status(403).json({
+          code: 'DEVICE_APPROVAL_PENDING',
+          message: "Cet appareil doit être autorisé par l'administration avant d'accéder aux données.",
+        });
+        return null;
+      }
+      const devRows = extractRows(await db.execute(sql`
+        SELECT status FROM api_partner_devices
+        WHERE key_id = ${keyId}
+          AND phone_normalized = ${reqPartnerPhone}
+          AND device_id = ${effectiveDeviceId}
+        LIMIT 1
+      `));
+      const devStatus = devRows[0]?.status ? String(devRows[0].status) : 'pending';
+      if (devStatus === 'blocked') {
+        res.status(403).json({
+          code: 'DEVICE_BLOCKED',
+          message: "Cet appareil a été bloqué par l'administration SYSCoDi.",
+        });
+        return null;
+      }
+      if (devStatus !== 'approved') {
+        res.status(403).json({
+          code: 'DEVICE_APPROVAL_PENDING',
+          message: "Cet appareil est en attente d'autorisation par l'administration.",
+        });
+        return null;
+      }
+    }
+  } else if (!options?.skipSessionCheck && reqPartnerPhone && reqPartnerSession) {
+    // Clé sans restriction stricte : si le portail a ouvert une session avec téléphone, on vérifie quand même l'unicité
+    const sessionCheck = await verifySinglePartnerSession({
+      keyId,
+      phoneNormalized: reqPartnerPhone,
+      sessionToken: reqPartnerSession,
+    });
+    if (!sessionCheck.ok && sessionCheck.reason === 'SESSION_REPLACED') {
+      res.status(401).json({
+        code: 'SESSION_REPLACED',
+        message: 'Votre session a été déconnectée car ce numéro a été utilisé sur un autre poste.',
+      });
+      return null;
+    }
   }
 
   let pendingPaymentSummary: Record<string, any> | null = null;
@@ -376,6 +550,11 @@ async function authenticatePartnerKey(
     expiresAt: row.expires_at ? new Date(row.expires_at).toISOString() : null,
     lastPaidAt: row.last_paid_at ? new Date(row.last_paid_at).toISOString() : null,
     canAccessData: billingAccess.allowed,
+    billingAccess,
+    pendingPaymentSummary,
+    allowedPhones,
+    requireDeviceApproval,
+    partnerPhone: reqPartnerPhone || null,
     requireUserContext: Boolean(row.require_user_context) || policy.enforceUserIntersection,
     allowedDomains: parseJsonValue<string[]>(row.allowed_domains, []).map((d) => String(d).toUpperCase()),
     permissions: parseJsonValue<Record<string, { read: boolean; fields: string[] }>>(row.permissions, {}),
@@ -385,6 +564,148 @@ async function authenticatePartnerKey(
     }),
   };
 }
+
+// Ouverture de session partenaire sécurisée (liste blanche de téléphones + 1 session unique par numéro + approbation d'appareil)
+router.post('/session/connect', async (req: Request, res: Response) => {
+  try {
+    const ctx = await authenticatePartnerKey(req, res, {
+      allowExpiredForBilling: true,
+      skipSessionCheck: true,
+    });
+    if (!ctx) return;
+
+    const body = req.body || {};
+    const rawPhone = body.phone || req.headers['x-partner-phone'] || '';
+    const phoneNormalized = normalizePartnerPhone(rawPhone);
+    const deviceId = String(body.deviceId || req.headers['x-partner-device'] || '').trim().slice(0, 128);
+    const deviceLabel = String(body.deviceLabel || 'Portail Partenaire').trim().slice(0, 160);
+    const phoneRestricted = ctx.allowedPhones.length > 0;
+
+    if ((phoneRestricted || ctx.requireDeviceApproval) && !phoneNormalized) {
+      return res.status(403).json({
+        code: 'PHONE_REQUIRED',
+        phoneRequired: true,
+        message: 'Veuillez saisir votre numéro de téléphone autorisé pour vous connecter avec cette clé API.',
+      });
+    }
+
+    if (phoneRestricted && !isPhoneInAllowedList(phoneNormalized, ctx.allowedPhones)) {
+      await logPartnerAccess({
+        appId: ctx.appId,
+        appName: ctx.appName,
+        keyId: ctx.keyId,
+        keyPrefix: ctx.keyPrefix,
+        partnerPhone: phoneNormalized,
+        moduleKey: 'session',
+        operation: 'connect',
+        method: req.method,
+        path: req.originalUrl,
+        statusCode: 403,
+        allowed: false,
+        denialReason: `Numéro ${phoneNormalized} non autorisé sur cette clé`,
+        ipAddress: ctx.ip,
+        durationMs: Date.now() - ctx.startedAt,
+      });
+      return res.status(403).json({
+        code: 'PHONE_NOT_AUTHORIZED',
+        phoneRequired: true,
+        message: "Ce numéro de téléphone n'est pas autorisé pour cette clé API. Contactez l'administration SYSCoDi.",
+      });
+    }
+
+    if (ctx.requireDeviceApproval) {
+      if (!deviceId) {
+        return res.status(400).json({
+          code: 'DEVICE_ID_REQUIRED',
+          message: "Identifiant d'appareil requis pour cette clé API.",
+        });
+      }
+      const { device, isNewPending } = await upsertPartnerDeviceCheck({
+        keyId: ctx.keyId,
+        phoneNormalized,
+        deviceId,
+        deviceLabel,
+        ipAddress: ctx.ip,
+        autoApprove: false,
+      });
+
+      if (device.status === 'blocked') {
+        return res.status(403).json({
+          code: 'DEVICE_BLOCKED',
+          deviceStatus: 'blocked',
+          message: "Cet appareil a été bloqué par l'administration SYSCoDi.",
+        });
+      }
+
+      if (device.status !== 'approved') {
+        if (isNewPending || body.notifyAdmin === true) {
+          notifyAdminTelegramDevicePending({
+            deviceRowId: device.id,
+            appName: ctx.appName,
+            keyLabel: ctx.keyLabel,
+            keyPrefix: ctx.keyPrefix,
+            phoneNormalized,
+            deviceLabel: device.deviceLabel,
+            ipAddress: ctx.ip,
+          }).catch(() => {});
+        }
+        return res.status(403).json({
+          code: 'DEVICE_APPROVAL_PENDING',
+          deviceStatus: 'pending',
+          deviceRowId: device.id,
+          phoneNormalized,
+          message: "Nouvel appareil détecté : en attente d'autorisation par l'administration SYSCoDi.",
+        });
+      }
+    }
+
+    let sessionToken: string | null = null;
+    if (phoneNormalized) {
+      sessionToken = await upsertSinglePartnerSession({
+        keyId: ctx.keyId,
+        phoneNormalized,
+        deviceId: deviceId || null,
+        deviceLabel,
+        ipAddress: ctx.ip,
+      });
+    }
+
+    await logPartnerAccess({
+      appId: ctx.appId,
+      appName: ctx.appName,
+      keyId: ctx.keyId,
+      keyPrefix: ctx.keyPrefix,
+      partnerPhone: phoneNormalized || null,
+      moduleKey: 'session',
+      operation: 'connect',
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 200,
+      allowed: true,
+      ipAddress: ctx.ip,
+      durationMs: Date.now() - ctx.startedAt,
+    });
+
+    res.json({
+      ok: true,
+      sessionToken,
+      phoneNormalized: phoneNormalized || null,
+      phoneRequired: phoneRestricted || ctx.requireDeviceApproval,
+      deviceApprovalRequired: ctx.requireDeviceApproval,
+      application: { id: ctx.appId, name: ctx.appName, clientType: ctx.clientType },
+      billingAccess: {
+        allowed: ctx.canAccessData,
+        code: ctx.billingAccess.code || null,
+        message: ctx.billingAccess.message || null,
+        hasPendingPayment: Boolean(ctx.pendingPaymentSummary),
+        pendingPayment: ctx.pendingPaymentSummary,
+      },
+    });
+  } catch (error) {
+    console.error('[Partner API Gateway] session/connect error:', error);
+    res.status(500).json({ code: 'SESSION_CONNECT_ERROR', message: "Impossible d'ouvrir la session partenaire" });
+  }
+});
 
 // Endpoint de découverte effectif : montre à l'application exactement ce à quoi elle a droit après intersection 3 niveaux
 router.get('/catalog', async (req: Request, res: Response) => {
@@ -1318,6 +1639,9 @@ router.get('/billing/status', async (req: Request, res: Response) => {
         canSubmitPayment,
         uiStatus,
         statusMessage,
+        partnerPhone: ctx.partnerPhone,
+        phoneRestricted: ctx.allowedPhones.length > 0,
+        requireDeviceApproval: ctx.requireDeviceApproval,
       },
       plans: plansWithCheckout,
       paymentMethods: paymentMethodsSummary,
@@ -1338,7 +1662,8 @@ router.post('/billing/proofs', async (req: Request, res: Response) => {
     const planCode = String(body.planCode || '').trim();
     const providerRaw = String(body.provider || '').trim().toLowerCase();
     const transactionRef = String(body.transactionRef || '').trim();
-    const senderAccount = String(body.senderAccount || '').trim();
+    const rawSender = String(body.senderAccount || body.phone || ctx.partnerPhone || '').trim();
+    const senderAccount = normalizePartnerPhone(rawSender) || rawSender;
     const partnerNote = String(body.note || body.partnerNote || '').trim();
 
     if (providerRaw !== 'wave' && providerRaw !== 'pispi') {
@@ -1461,6 +1786,28 @@ router.post('/billing/proofs', async (req: Request, res: Response) => {
     `));
 
     const created = inserted[0];
+
+    // Notification Telegram privée SuperAdmin (100 % invisible pour le client)
+    const phoneAuthorized =
+      ctx.allowedPhones.length > 0 && senderAccount
+        ? isPhoneInAllowedList(senderAccount, ctx.allowedPhones)
+        : null;
+    notifyAdminTelegramPaymentPending({
+      paymentId: Number(created.id),
+      appName: ctx.appName,
+      keyLabel: ctx.keyLabel,
+      keyPrefix: ctx.keyPrefix,
+      planName: String(created.plan_name),
+      durationMonths: Number(created.duration_months),
+      amountXof: Number(created.expected_amount_xof),
+      provider: String(created.provider),
+      senderPhone: senderAccount || ctx.partnerPhone || null,
+      phoneAuthorized,
+      transactionRef: created.transaction_ref ? String(created.transaction_ref) : null,
+      proofImageBase64: proofImageData,
+      proofImageMime: proofImageMime,
+    }).catch(() => {});
+
     res.status(201).json({
       ok: true,
       hasPendingPayment: true,
@@ -1476,6 +1823,7 @@ router.post('/billing/proofs', async (req: Request, res: Response) => {
         expectedAmountXof: Number(created.expected_amount_xof),
         currency: String(created.currency || 'XOF'),
         transactionRef: created.transaction_ref ? String(created.transaction_ref) : null,
+        senderAccount: senderAccount || null,
         status: String(created.status),
         createdAt: created.created_at,
       },
@@ -1489,6 +1837,179 @@ router.post('/billing/proofs', async (req: Request, res: Response) => {
     }
     console.error('[Partner Billing] submit proof error:', error);
     res.status(500).json({ code: 'PROOF_SUBMIT_ERROR', message: 'Erreur lors de la soumission de la preuve de paiement' });
+  }
+});
+
+// Webhook privé Telegram SuperAdmin (Option B : validation/rejet paiement & autorisation d'appareil en 1 clic)
+router.post('/webhooks/telegram', async (req: Request, res: Response) => {
+  try {
+    await Promise.all([ensurePartnerBillingTables(), ensurePartnerAccessControlTables()]);
+    const cfg = await getPartnerTelegramConfig();
+    if (!cfg.enabled || !cfg.webhookSecret) {
+      return res.status(404).json({ ok: false });
+    }
+
+    const receivedSecret = req.headers['x-telegram-bot-api-secret-token'];
+    if (!verifyTelegramSecretHeader(cfg.webhookSecret, receivedSecret)) {
+      return res.status(401).json({ ok: false });
+    }
+
+    const update = req.body || {};
+    const callback = update.callback_query;
+    if (!callback) {
+      return res.status(200).json({ ok: true });
+    }
+
+    const chatId = String(callback.message?.chat?.id ?? callback.from?.id ?? '').trim();
+    if (!chatId || chatId !== String(cfg.adminChatId).trim()) {
+      await answerTelegramCallback({
+        botToken: cfg.botToken,
+        callbackQueryId: String(callback.id),
+        text: 'Action non autorisée pour ce compte Telegram.',
+        showAlert: true,
+      });
+      return res.status(200).json({ ok: true });
+    }
+
+    const dataStr = String(callback.data || '').trim();
+    const messageId = Number(callback.message?.message_id || 0);
+    const hasPhoto = Array.isArray(callback.message?.photo) && callback.message.photo.length > 0;
+    const originalText = escapeTelegramHtml(
+      hasPhoto ? (callback.message?.caption || '') : (callback.message?.text || '')
+    );
+
+    const payOkMatch = /^pay_ok:(\d+)$/.exec(dataStr);
+    const payNoMatch = /^pay_no:(\d+)$/.exec(dataStr);
+    const devOkMatch = /^dev_ok:(\d+)$/.exec(dataStr);
+    const devNoMatch = /^dev_no:(\d+)$/.exec(dataStr);
+
+    if (payOkMatch) {
+      const paymentId = Number(payOkMatch[1]);
+      try {
+        const result = await approvePartnerPaymentAndExtendKey({
+          paymentId,
+          reviewerUserId: null,
+          verificationMode: 'manual_proof',
+        });
+        const expStr = result.appliedExpiresTo
+          ? new Date(result.appliedExpiresTo).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
+          : '-';
+        await answerTelegramCallback({
+          botToken: cfg.botToken,
+          callbackQueryId: String(callback.id),
+          text: `Paiement #${paymentId} validé - clé prolongée jusqu'au ${expStr}.`,
+        });
+        if (messageId > 0) {
+          await updateTelegramCallbackMessage({
+            botToken: cfg.botToken,
+            chatId,
+            messageId,
+            hasPhoto,
+            originalText,
+            statusFooter: `<b>VALIDÉ via Telegram</b> (clé active jusqu'au ${escapeTelegramHtml(expStr)})`,
+          });
+        }
+      } catch (err: any) {
+        const code = String(err?.message || '');
+        const friendly =
+          code === 'PAYMENT_ALREADY_APPROVED'
+            ? 'Déjà validé.'
+            : code === 'PAYMENT_ALREADY_REJECTED'
+              ? 'Ce paiement a déjà été rejeté.'
+              : 'Impossible de valider ce paiement.';
+        await answerTelegramCallback({
+          botToken: cfg.botToken,
+          callbackQueryId: String(callback.id),
+          text: friendly,
+          showAlert: true,
+        });
+      }
+      return res.status(200).json({ ok: true });
+    }
+
+    if (payNoMatch) {
+      const paymentId = Number(payNoMatch[1]);
+      const rows = extractRows(await db.execute(sql`
+        UPDATE api_partner_payments
+        SET
+          status = 'rejected',
+          rejection_reason = 'Paiement non confirmé (rejeté par l''administrateur via Telegram)',
+          reviewed_at = NOW(),
+          updated_at = NOW()
+        WHERE id = ${paymentId} AND status = 'pending_review'
+        RETURNING id
+      `));
+      if (rows.length > 0) {
+        await answerTelegramCallback({
+          botToken: cfg.botToken,
+          callbackQueryId: String(callback.id),
+          text: `Paiement #${paymentId} rejeté. Le partenaire peut soumettre à nouveau.`,
+        });
+        if (messageId > 0) {
+          await updateTelegramCallbackMessage({
+            botToken: cfg.botToken,
+            chatId,
+            messageId,
+            hasPhoto,
+            originalText,
+            statusFooter: `<b>REJETÉ via Telegram</b>`,
+          });
+        }
+      } else {
+        await answerTelegramCallback({
+          botToken: cfg.botToken,
+          callbackQueryId: String(callback.id),
+          text: 'Paiement déjà traité ou introuvable.',
+          showAlert: true,
+        });
+      }
+      return res.status(200).json({ ok: true });
+    }
+
+    if (devOkMatch || devNoMatch) {
+      const deviceRowId = Number((devOkMatch || devNoMatch)![1]);
+      const nextStatus = devOkMatch ? 'approved' : 'blocked';
+      const updated = await updatePartnerDeviceStatus({
+        deviceRowId,
+        status: nextStatus,
+        actor: 'telegram',
+      });
+      if (updated) {
+        await answerTelegramCallback({
+          botToken: cfg.botToken,
+          callbackQueryId: String(callback.id),
+          text: nextStatus === 'approved' ? 'Poste autorisé ! Le partenaire peut se connecter.' : 'Poste bloqué.',
+        });
+        if (messageId > 0) {
+          await updateTelegramCallbackMessage({
+            botToken: cfg.botToken,
+            chatId,
+            messageId,
+            hasPhoto,
+            originalText,
+            statusFooter: nextStatus === 'approved' ? `<b>POSTE AUTORISÉ via Telegram</b>` : `<b>POSTE BLOQUÉ via Telegram</b>`,
+          });
+        }
+      } else {
+        await answerTelegramCallback({
+          botToken: cfg.botToken,
+          callbackQueryId: String(callback.id),
+          text: 'Appareil introuvable.',
+          showAlert: true,
+        });
+      }
+      return res.status(200).json({ ok: true });
+    }
+
+    await answerTelegramCallback({
+      botToken: cfg.botToken,
+      callbackQueryId: String(callback.id),
+      text: 'Action non reconnue.',
+    });
+    return res.status(200).json({ ok: true });
+  } catch (error) {
+    console.error('[Partner Telegram] webhook error:', error);
+    return res.status(200).json({ ok: true });
   }
 });
 

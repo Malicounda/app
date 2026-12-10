@@ -24,6 +24,16 @@ const {
   resolveEffectiveFields,
 } = await import('../lib/partnerApiControl.js');
 
+const {
+  isPhoneInAllowedList,
+  normalizeAllowedPhonesList,
+  normalizePartnerPhone,
+} = await import('../lib/partnerAccessControl.js');
+
+const {
+  verifyTelegramSecretHeader,
+} = await import('../lib/partnerTelegram.js');
+
 describe('Partner API Billing - core logic (Wave & PI-SPI)', () => {
   describe('computeExtendedExpiry', () => {
     it('prolonge depuis NOW lorsque la clé est déjà expirée', () => {
@@ -278,6 +288,31 @@ describe('Partner API Billing - core logic (Wave & PI-SPI)', () => {
       });
       expect(blockedPhoto.allowedFields).not.toContain('photo');
       expect(blockedPhoto.blockedFields).toContain('photo');
+    });
+  });
+
+  describe('Contrôle d accès téléphone & sécurité webhook Telegram', () => {
+    it('normalise les numéros sénégalais et internationaux et filtre la liste blanche', () => {
+      expect(normalizePartnerPhone('77 164 48 90')).toBe('+221771644890');
+      expect(normalizePartnerPhone('00221 77-164-48-90')).toBe('+221771644890');
+      expect(normalizePartnerPhone('+221771644890')).toBe('+221771644890');
+      expect(normalizePartnerPhone('+33 6 12 34 56 78')).toBe('+33612345678');
+      expect(normalizePartnerPhone('123')).toBe('');
+
+      const list = normalizeAllowedPhonesList('77 164 48 90, +221771644890\n78 555 44 33; invalid');
+      expect(list).toEqual(['+221771644890', '+221785554433']);
+
+      expect(isPhoneInAllowedList('771644890', list)).toBe(true);
+      expect(isPhoneInAllowedList('+221 78 555 44 33', list)).toBe(true);
+      expect(isPhoneInAllowedList('76 000 00 00', list)).toBe(false);
+      expect(isPhoneInAllowedList('', [])).toBe(true);
+    });
+
+    it('vérifie le secret webhook Telegram en temps constant', () => {
+      expect(verifyTelegramSecretHeader('secret_token_123', 'secret_token_123')).toBe(true);
+      expect(verifyTelegramSecretHeader('secret_token_123', 'secret_token_124')).toBe(false);
+      expect(verifyTelegramSecretHeader('secret_token_123', '')).toBe(false);
+      expect(verifyTelegramSecretHeader('', 'secret_token_123')).toBe(false);
     });
   });
 });
