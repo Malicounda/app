@@ -105,7 +105,6 @@ const ReforestationReports = lazy(() => import("@/pages/Reboisement/reports/Refo
 const ReboisementSuivi = lazy(() => import("@/pages/Reboisement/Suivi"));
 const ReboisementPepinieres = lazy(() => import("@/pages/ReboisementPepinieres"));
 const RegionalGuidesPage = lazy(() => import("@/pages/Regional/RegionalGuides"));
-const RegionalStatsPage = lazy(() => import("@/pages/Regional/RegionalStats"));
 const SubAccounts = lazy(() => import("@/pages/Regional/SubAccounts"));
 const SectorGuidesPage = lazy(() => import("@/pages/Secteur/SectorGuides"));
 const SectorHunters = lazy(() => import("@/pages/Secteur/SectorHunters"));
@@ -511,11 +510,7 @@ function Router() {
           </ChasseRoute>
         </Route>
         <Route path="/regional-stats">
-          <ChasseRoute>
-            <ProtectedRoute allowedRoles={["agent"]} allowedTypes={["regional"]}>
-              <RegionalStatsPage />
-            </ProtectedRoute>
-          </ChasseRoute>
+          <Redirect to="/regional" />
         </Route>
         <Route path="/subaccounts">
           <ChasseRoute>

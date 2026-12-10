@@ -598,6 +598,44 @@ router.get('/admin/overview', isAuthenticated, async (req, res) => {
       })
       .from(taxes);
 
+    const infractionsSummaryQuery = db
+      .execute(sql`
+        SELECT
+          COUNT(*)::int AS count,
+          COALESCE(SUM(montant_chiffre), 0)::numeric AS total_amount
+        FROM infractions
+      `)
+      .then((r: any) => {
+        const rows = Array.isArray(r) ? r : (r?.rows || []);
+        return {
+          count: Number(rows[0]?.count || 0),
+          totalAmount: Number(rows[0]?.total_amount || 0),
+        };
+      })
+      .catch(() => ({ count: 0, totalAmount: 0 }));
+
+    const amodiationTotalQuery = db
+      .execute(sql`
+        SELECT (
+          COALESCE((
+            SELECT SUM(amount)::numeric
+            FROM amodiataire_licences
+            WHERE LOWER(COALESCE(status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+          ), 0)
+          +
+          COALESCE((
+            SELECT SUM(amount)::numeric
+            FROM zone_amodiation_payments
+            WHERE LOWER(COALESCE(status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+          ), 0)
+        ) AS total_amount
+      `)
+      .then((r: any) => {
+        const rows = Array.isArray(r) ? r : (r?.rows || []);
+        return Number(rows[0]?.total_amount || 0);
+      })
+      .catch(() => 0);
+
     // Comptes globaux
     const [
       agentsCountRes,
@@ -606,6 +644,8 @@ router.get('/admin/overview', isAuthenticated, async (req, res) => {
       amodiatairesCount,
       prelevementsCount,
       taxesSummaryRes,
+      infractionsSummary,
+      amodiationTotalAmount,
       alertsCount,
       permitsByCategory,
       huntersByCategory,
@@ -617,6 +657,8 @@ router.get('/admin/overview', isAuthenticated, async (req, res) => {
       amodiatairesCountQuery,
       prelevementsCountQuery,
       taxesSummaryQuery,
+      infractionsSummaryQuery,
+      amodiationTotalQuery,
       db.select({ count: count() }).from(alerts),
       // Permis par catégorie avec cumul montant
       db
@@ -681,9 +723,12 @@ router.get('/admin/overview', isAuthenticated, async (req, res) => {
         amodiataires: amodiatairesCount,
         prelevements: prelevementsCount,
         taxes: Number(taxesSummaryRes[0]?.count || 0),
+        infractions: infractionsSummary.count,
         alerts: alertsCount[0]?.count || 0,
       },
       taxesTotalAmount: Number(taxesSummaryRes[0]?.totalAmount || 0),
+      amodiationTotalAmount,
+      infractionsTotalAmount: infractionsSummary.totalAmount,
       permitsByCategory: (permitsByCategory || []).map((p: any) => ({
         categoryId: p.categoryId || 'non défini',
         count: Number(p.count || 0),
@@ -1465,6 +1510,9 @@ router.get('/national/monthly-flux', isAuthenticated, async (req, res) => {
         huntersTouriste30: number;
         huntersTotal: number;
         permitsTotal: number;
+        permitsPetiteChasse: number;
+        permitsGrandeChasse: number;
+        permitsGibierEau: number;
       }
     >();
 
@@ -1482,6 +1530,9 @@ router.get('/national/monthly-flux', isAuthenticated, async (req, res) => {
         huntersTouriste30: 0,
         huntersTotal: 0,
         permitsTotal: 0,
+        permitsPetiteChasse: 0,
+        permitsGrandeChasse: 0,
+        permitsGibierEau: 0,
       });
     }
 
@@ -1549,6 +1600,14 @@ router.get('/national/monthly-flux', isAuthenticated, async (req, res) => {
       const entry = monthlyFluxMap.get(mk);
       if (!entry) continue;
       entry.permitsTotal++;
+      const pHint = normStr(`${p.permit_type || ''} ${p.category_id || ''} ${p.pc_sous_categorie || ''} ${p.pc_label || ''}`);
+      if (pHint.includes('eau') || pHint.includes('waterfowl')) {
+        entry.permitsGibierEau++;
+      } else if (pHint.includes('grande')) {
+        entry.permitsGrandeChasse++;
+      } else {
+        entry.permitsPetiteChasse++;
+      }
     }
 
     const monthlyFlux = Array.from(monthlyFluxMap.values()).sort((a, b) =>
@@ -1893,137 +1952,233 @@ router.get('/national/revenue-chasse-matrix', isAuthenticated, async (_req, res)
   }
 });
 
-// GET /api/stats/national/by-region - Agrégats par région (émetteur)
+// GET /api/stats/national/by-region - Agrégats désagrégés complets par région
 router.get('/national/by-region', isAuthenticated, async (req, res) => {
   try {
-    // Permis actifs par région de l'émetteur
-    const activePermitsByRegion = await db
-      .select({
-        region: sql<string>`LOWER(TRIM(${users.region}))`,
-        count: count(),
-      })
-      .from(permits)
-      .innerJoin(users, eq(permits.createdBy, users.id))
-      .where(eq(permits.status, 'active'))
-      .groupBy(sql`LOWER(TRIM(${users.region}))`);
+    const extractRows = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows || []));
+    const normHint = (s: any) =>
+      String(s || '')
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '');
 
-    // Pièces abattues (quantité) par région (émetteur de la déclaration ou région d'activité)
-    const piecesByRegion: Array<{ region: string; pieces: number }> = await db.execute(
-      sql`SELECT LOWER(TRIM(region)) AS region, COALESCE(SUM(pieces), 0) AS pieces
-          FROM (
-            SELECT LOWER(TRIM(u.region)) AS region, COALESCE(d.quantity, 0) AS pieces
-            FROM declaration_especes d
-            INNER JOIN users u ON u.id = d.user_id
-            WHERE d.status IS NULL OR d.status = 'pending'
+    const [
+      permitsDetailRows,
+      piecesByRegionRaw,
+      taxesByRegionRaw,
+      infractionsByRegionRaw,
+      agentsByRegionRaw,
+      huntersByRegionRaw,
+      licencesByRegionRaw,
+      amodiationPaysByRegionRaw,
+    ] = await Promise.all([
+      db.execute(sql`
+        SELECT
+          LOWER(TRIM(COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), ''), 'national'))) AS region,
+          LOWER(COALESCE(p.status, '')) AS status,
+          COALESCE((p.price)::numeric, 0) AS price,
+          COALESCE(pc.genre, '') AS pc_genre,
+          COALESCE(pc.groupe, '') AS pc_groupe,
+          COALESCE(pc.sous_categorie, '') AS pc_sous_categorie,
+          COALESCE(pc.label_fr, '') AS pc_label,
+          COALESCE(p.category_id, '') AS category_id,
+          COALESCE(p.type, '') AS permit_type,
+          COALESCE(h.category, '') AS hunter_category
+        FROM permits p
+        LEFT JOIN users u ON u.id = p.created_by
+        LEFT JOIN hunters h ON h.id = p.hunter_id
+        LEFT JOIN permit_categories pc ON pc.key = p.category_id
+      ` as any).then(extractRows).catch(() => []),
 
-            UNION ALL
+      db.execute(sql`
+        SELECT LOWER(TRIM(region)) AS region, COALESCE(SUM(pieces), 0) AS pieces
+        FROM (
+          SELECT LOWER(TRIM(u.region)) AS region, COALESCE(d.quantity, 0) AS pieces
+          FROM declaration_especes d
+          INNER JOIN users u ON u.id = d.user_id
+          WHERE d.status IS NULL OR d.status = 'pending'
+          UNION ALL
+          SELECT LOWER(TRIM(ha.region)) AS region, COALESCE(ha.quantity, 0) AS pieces
+          FROM hunting_activities ha
+          WHERE ha.region IS NOT NULL
+        ) x
+        GROUP BY LOWER(TRIM(region))
+      ` as any).then(extractRows).catch(() => []),
 
-            SELECT LOWER(TRIM(ha.region)) AS region, COALESCE(ha.quantity, 0) AS pieces
-            FROM hunting_activities ha
-            WHERE ha.region IS NOT NULL
-          ) x
-          GROUP BY LOWER(TRIM(region))` as any
-    ) as any;
+      db.execute(sql`
+        SELECT
+          LOWER(TRIM(COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), ''), 'national'))) AS region,
+          COUNT(*)::int AS count,
+          COALESCE(SUM((t.amount)::numeric), 0) AS total
+        FROM taxes t
+        LEFT JOIN users u ON u.id = t.created_by
+        LEFT JOIN hunters h ON h.id = t.hunter_id
+        GROUP BY 1
+      ` as any).then(extractRows).catch(() => []),
 
-    // Revenu par région (prix permis + taxes)
-    const permitRevenueByRegion = await db
-      .select({
-        region: sql<string>`LOWER(TRIM(${users.region}))`,
-        total: sql<number>`COALESCE(SUM((${permits.price})::numeric), 0)`,
-      })
-      .from(permits)
-      .innerJoin(users, eq(permits.createdBy, users.id))
-      .groupBy(sql`LOWER(TRIM(${users.region}))`);
+      db.execute(sql`
+        SELECT
+          LOWER(TRIM(COALESCE(NULLIF(TRIM(l.region), ''), NULLIF(TRIM(u.region), ''), NULLIF(TRIM(ag.region), ''), 'national'))) AS region,
+          COUNT(*)::int AS count,
+          COALESCE(SUM(COALESCE(i.montant_chiffre::numeric, 0)), 0) AS total
+        FROM infractions i
+        LEFT JOIN lieux l ON l.id = i.lieu_id
+        LEFT JOIN users u ON u.id = i.created_by
+        LEFT JOIN users ag ON ag.id = i.agent_id
+        GROUP BY 1
+      ` as any).then(extractRows).catch(() => []),
 
-    const taxesRevenueByRegion = await db
-      .select({
-        region: sql<string>`LOWER(TRIM(${users.region}))`,
-        total: sql<number>`COALESCE(SUM((${taxes.amount})::numeric), 0)`,
-      })
-      .from(taxes)
-      .innerJoin(users, eq(taxes.createdBy, users.id))
-      .groupBy(sql`LOWER(TRIM(${users.region}))`);
+      db.execute(sql`
+        SELECT
+          LOWER(TRIM(COALESCE(NULLIF(TRIM(region), ''), 'national'))) AS region,
+          COUNT(*)::int AS count
+        FROM users
+        WHERE LOWER(COALESCE(role::text, '')) IN ('agent', 'sub-agent')
+          AND COALESCE(is_active, true) = true
+        GROUP BY 1
+      ` as any).then(extractRows).catch(() => []),
 
-    const infractionsRevenueByRegion: Array<{ region: string; total: number }> = await db.execute(
-      sql`SELECT
-            LOWER(TRIM(COALESCE(NULLIF(TRIM(l.region), ''), NULLIF(TRIM(u.region), ''), 'national'))) AS region,
-            COALESCE(SUM(COALESCE(i.montant_chiffre::numeric, 0)), 0) AS total
-          FROM infractions i
-          LEFT JOIN lieux l ON l.id = i.lieu_id
-          LEFT JOIN users u ON u.id = i.created_by
-          GROUP BY 1` as any
-    ) as any;
+      db.execute(sql`
+        SELECT
+          LOWER(TRIM(COALESCE(NULLIF(TRIM(region), ''), NULLIF(TRIM(created_by_region_snapshot), ''), 'national'))) AS region,
+          COUNT(*)::int AS count
+        FROM hunters
+        WHERE COALESCE(is_active, true) = true
+        GROUP BY 1
+      ` as any).then(extractRows).catch(() => []),
 
-    // Fusionner par région normalisée (sans accents ni casse) pour éviter les doublons type THIES / THIÈS
+      db.execute(sql`
+        SELECT
+          LOWER(TRIM(COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), ''), 'national'))) AS region,
+          COALESCE(SUM(COALESCE(al.amount::numeric, 0)), 0) AS total
+        FROM amodiataire_licences al
+        INNER JOIN amodiataires a ON a.id = al.amodiataire_id
+        LEFT JOIN users u ON u.id = a.created_by
+        WHERE LOWER(COALESCE(al.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+        GROUP BY 1
+      ` as any).then(extractRows).catch(() => []),
+
+      db.execute(sql`
+        SELECT
+          LOWER(TRIM(COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), ''), 'national'))) AS region,
+          COALESCE(SUM(COALESCE(zap.amount::numeric, 0)), 0) AS total
+        FROM zone_amodiation_payments zap
+        INNER JOIN amodiataires a ON a.id = zap.amodiataire_id
+        LEFT JOIN users u ON u.id = a.created_by
+        WHERE LOWER(COALESCE(zap.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+        GROUP BY 1
+      ` as any).then(extractRows).catch(() => []),
+    ]);
+
     const map = new Map<
       string,
       {
         region: string;
+        agentsCount: number;
+        huntersCount: number;
         activePermits: number;
+        permitsTotal: number;
+        permitsResident: number;
+        permitsCoutumier: number;
+        permitsTouriste: number;
         piecesAbattues: number;
-        revenue: number;
-        permitAmount: number;
+        taxesCount: number;
         taxAmount: number;
+        permitAmount: number;
+        amodiationAmount: number;
+        infractionsCount: number;
         infractionAmount: number;
+        revenue: number;
+        totalRevenue: number;
       }
     >();
+
     const getOrInit = (rawRegion: string) => {
       const key = normalizeRegionKey(rawRegion);
       const label = canonicalRegionName(rawRegion);
-      return (
-        map.get(key) || {
+      let entry = map.get(key);
+      if (!entry) {
+        entry = {
           region: label,
+          agentsCount: 0,
+          huntersCount: 0,
           activePermits: 0,
+          permitsTotal: 0,
+          permitsResident: 0,
+          permitsCoutumier: 0,
+          permitsTouriste: 0,
           piecesAbattues: 0,
-          revenue: 0,
-          permitAmount: 0,
+          taxesCount: 0,
           taxAmount: 0,
+          permitAmount: 0,
+          amodiationAmount: 0,
+          infractionsCount: 0,
           infractionAmount: 0,
-        }
-      );
+          revenue: 0,
+          totalRevenue: 0,
+        };
+        map.set(key, entry);
+      }
+      return entry;
     };
 
-    for (const row of activePermitsByRegion) {
-      const key = normalizeRegionKey(row.region);
-      const prev = getOrInit(row.region);
-      prev.activePermits += Number(row.count || 0);
-      map.set(key, prev);
-    }
-    for (const row of piecesByRegion) {
-      const key = normalizeRegionKey(row.region);
-      const prev = getOrInit(row.region);
-      prev.piecesAbattues += Number(row.pieces || 0);
-      map.set(key, prev);
-    }
-    for (const row of permitRevenueByRegion) {
-      const key = normalizeRegionKey(row.region);
-      const prev = getOrInit(row.region);
-      const pAmt = Number(row.total || 0);
-      prev.permitAmount += pAmt;
-      prev.revenue += pAmt;
-      map.set(key, prev);
-    }
-    for (const row of taxesRevenueByRegion) {
-      const key = normalizeRegionKey(row.region);
-      const prev = getOrInit(row.region);
-      const tax = Number(row.total || 0);
-      prev.revenue += tax;
-      prev.taxAmount += tax;
-      map.set(key, prev);
-    }
-    const infraRowsList = Array.isArray(infractionsRevenueByRegion)
-      ? infractionsRevenueByRegion
-      : (infractionsRevenueByRegion as any)?.rows || [];
-    for (const row of infraRowsList) {
-      const infraAmt = Number(row.total || 0);
-      if (infraAmt <= 0) continue;
-      const key = normalizeRegionKey(row.region);
-      const prev = getOrInit(row.region);
-      prev.infractionAmount += infraAmt;
-      map.set(key, prev);
+    for (const p of permitsDetailRows) {
+      const entry = getOrInit(p.region);
+      const price = Number(p.price || 0);
+      entry.permitsTotal += 1;
+      if (p.status === 'active' || p.status === 'actif') entry.activePermits += 1;
+      entry.permitAmount += price;
+      entry.revenue += price;
+      const hint = normHint(`${p.pc_genre} ${p.pc_groupe} ${p.pc_sous_categorie} ${p.pc_label} ${p.category_id} ${p.permit_type} ${p.hunter_category}`);
+      if (hint.includes('tourist')) entry.permitsTouriste += 1;
+      else if (hint.includes('coutum')) entry.permitsCoutumier += 1;
+      else entry.permitsResident += 1;
     }
 
-    const data = Array.from(map.values()).filter(r => (r.region || '').length > 0);
+    for (const row of piecesByRegionRaw) {
+      getOrInit(row.region).piecesAbattues += Number(row.pieces || 0);
+    }
+
+    for (const row of taxesByRegionRaw) {
+      const entry = getOrInit(row.region);
+      const amt = Number(row.total || 0);
+      entry.taxesCount += Number(row.count || 0);
+      entry.taxAmount += amt;
+      entry.revenue += amt;
+    }
+
+    for (const row of infractionsByRegionRaw) {
+      const entry = getOrInit(row.region);
+      entry.infractionsCount += Number(row.count || 0);
+      entry.infractionAmount += Number(row.total || 0);
+    }
+
+    for (const row of agentsByRegionRaw) {
+      getOrInit(row.region).agentsCount += Number(row.count || 0);
+    }
+
+    for (const row of huntersByRegionRaw) {
+      getOrInit(row.region).huntersCount += Number(row.count || 0);
+    }
+
+    for (const row of licencesByRegionRaw) {
+      getOrInit(row.region).amodiationAmount += Number(row.total || 0);
+    }
+
+    for (const row of amodiationPaysByRegionRaw) {
+      getOrInit(row.region).amodiationAmount += Number(row.total || 0);
+    }
+
+    const data = Array.from(map.values())
+      .filter((r) => (r.region || '').length > 0)
+      .map((r) => ({
+        ...r,
+        totalRevenue: r.permitAmount + r.taxAmount + r.amodiationAmount + r.infractionAmount,
+      }))
+      .sort((a, b) => b.totalRevenue - a.totalRevenue || b.permitsTotal - a.permitsTotal || a.region.localeCompare(b.region));
+
     return res.json(data);
   } catch (error) {
     console.error('Erreur /api/stats/national/by-region:', error);
@@ -2186,35 +2341,56 @@ router.get('/national/permit-expirations', isAuthenticated, async (req, res) => 
   }
 });
 
-// GET /api/stats/national/weapons-by-permit-category - Armes par catégorie de permis (avec marque et calibre)
+// GET /api/stats/national/weapons-by-permit-category - Armes par catégorie de permis délivré (Grande chasse, Petite chasse, Gibier d'eau)
 router.get('/national/weapons-by-permit-category', isAuthenticated, async (req, res) => {
   try {
-    const data = await db
-      .select({
-        permitCategory: permits.categoryId,
-        weaponType: hunters.weaponType,
-        brand: hunters.weaponBrand,
-        caliber: hunters.weaponCaliber,
-        count: count()
-      })
-      .from(hunters)
-      .innerJoin(permits, eq(hunters.id, permits.hunterId))
-      .where(sql`hunters.weapon_type IS NOT NULL AND permits.category_id IS NOT NULL`)
-      .groupBy(permits.categoryId, hunters.weaponType, hunters.weaponBrand, hunters.weaponCaliber)
-      .orderBy(permits.categoryId, hunters.weaponType, hunters.weaponBrand, hunters.weaponCaliber);
+    const rawResult = await db.execute(sql`
+      SELECT
+        CASE
+          WHEN LOWER(COALESCE(p.type, '') || ' ' || COALESCE(p.category_id, '')) LIKE '%eau%'
+            OR LOWER(COALESCE(p.type, '') || ' ' || COALESCE(p.category_id, '')) LIKE '%waterfowl%'
+            THEN 'Gibier d''eau'
+          WHEN LOWER(COALESCE(p.type, '') || ' ' || COALESCE(p.category_id, '')) LIKE '%grande%'
+            THEN 'Grande chasse'
+          ELSE 'Petite chasse'
+        END AS permit_category,
+        h.weapon_type::text AS weapon_type,
+        h.weapon_brand AS brand,
+        h.weapon_caliber AS caliber,
+        COUNT(DISTINCT h.id)::int AS count
+      FROM hunters h
+      INNER JOIN permits p ON p.hunter_id = h.id
+      WHERE h.weapon_type IS NOT NULL
+        AND TRIM(h.weapon_type::text) <> ''
+        AND COALESCE(LOWER(p.status), 'active') NOT IN ('cancelled', 'rejected', 'annule', 'rejete')
+      GROUP BY
+        CASE
+          WHEN LOWER(COALESCE(p.type, '') || ' ' || COALESCE(p.category_id, '')) LIKE '%eau%'
+            OR LOWER(COALESCE(p.type, '') || ' ' || COALESCE(p.category_id, '')) LIKE '%waterfowl%'
+            THEN 'Gibier d''eau'
+          WHEN LOWER(COALESCE(p.type, '') || ' ' || COALESCE(p.category_id, '')) LIKE '%grande%'
+            THEN 'Grande chasse'
+          ELSE 'Petite chasse'
+        END,
+        h.weapon_type::text,
+        h.weapon_brand,
+        h.weapon_caliber
+      ORDER BY permit_category, weapon_type, brand, caliber
+    ` as any);
 
+    const rows: any[] = Array.isArray(rawResult) ? rawResult : ((rawResult as any)?.rows || []);
     const merged = new Map<
       string,
       { permitCategory: string; weaponType: string; brand: string; caliber: string; count: number }
     >();
-    for (const w of data || []) {
-      const permitCategory = String((w as any).permitCategory || 'Non spécifié').trim() || 'Non spécifié';
-      const weaponType = String((w as any).weaponType || 'Non spécifié').trim() || 'Non spécifié';
-      const brand = String((w as any).brand || 'Non spécifié').trim() || 'Non spécifié';
-      const caliber = String((w as any).caliber || 'Non spécifié').trim() || 'Non spécifié';
+    for (const w of rows) {
+      const permitCategory = String(w.permit_category || 'Petite chasse').trim() || 'Petite chasse';
+      const weaponType = String(w.weapon_type || 'Non spécifié').trim() || 'Non spécifié';
+      const brand = String(w.brand || 'Non spécifié').trim() || 'Non spécifié';
+      const caliber = String(w.caliber || 'Non spécifié').trim() || 'Non spécifié';
       const key = `${permitCategory.toLowerCase()}::${weaponType.toLowerCase()}::${brand.toLowerCase()}::${caliber.toLowerCase()}`;
       const prev = merged.get(key) || { permitCategory, weaponType, brand, caliber, count: 0 };
-      prev.count += Number((w as any).count || 0);
+      prev.count += Number(w.count || 0);
       merged.set(key, prev);
     }
 
@@ -2225,35 +2401,63 @@ router.get('/national/weapons-by-permit-category', isAuthenticated, async (req, 
   }
 });
 
-// GET /api/stats/national/weapons-by-region - Armes par région d'enregistrement (avec marque et calibre)
+// GET /api/stats/national/weapons-by-region - Armes par région et catégorie de permis délivré (Grande chasse, Petite chasse, Gibier d'eau)
 router.get('/national/weapons-by-region', isAuthenticated, async (req, res) => {
   try {
-    const data = await db
-      .select({
-        region: sql<string>`LOWER(TRIM(${hunters.region}))`,
-        brand: hunters.weaponBrand,
-        weaponType: hunters.weaponType,
-        caliber: hunters.weaponCaliber,
-        count: count()
-      })
-      .from(hunters)
-      .where(sql`weapon_type IS NOT NULL AND region IS NOT NULL`)
-      .groupBy(sql`LOWER(TRIM(${hunters.region}))`, hunters.weaponBrand, hunters.weaponType, hunters.weaponCaliber)
-      .orderBy(sql`LOWER(TRIM(${hunters.region}))`, hunters.weaponBrand, hunters.weaponCaliber);
+    const rawResult = await db.execute(sql`
+      SELECT
+        LOWER(TRIM(COALESCE(NULLIF(TRIM(h.region), ''), NULLIF(TRIM(u.region), ''), ''))) AS region,
+        CASE
+          WHEN LOWER(COALESCE(p.type, '') || ' ' || COALESCE(p.category_id, '')) LIKE '%eau%'
+            OR LOWER(COALESCE(p.type, '') || ' ' || COALESCE(p.category_id, '')) LIKE '%waterfowl%'
+            THEN 'Gibier d''eau'
+          WHEN LOWER(COALESCE(p.type, '') || ' ' || COALESCE(p.category_id, '')) LIKE '%grande%'
+            THEN 'Grande chasse'
+          ELSE 'Petite chasse'
+        END AS permit_category,
+        h.weapon_brand AS brand,
+        h.weapon_type::text AS weapon_type,
+        h.weapon_caliber AS caliber,
+        COUNT(DISTINCT h.id)::int AS count
+      FROM hunters h
+      INNER JOIN permits p ON p.hunter_id = h.id
+      LEFT JOIN users u ON u.id = p.created_by
+      WHERE h.weapon_type IS NOT NULL
+        AND TRIM(h.weapon_type::text) <> ''
+        AND COALESCE(LOWER(p.status), 'active') NOT IN ('cancelled', 'rejected', 'annule', 'rejete')
+      GROUP BY
+        LOWER(TRIM(COALESCE(NULLIF(TRIM(h.region), ''), NULLIF(TRIM(u.region), ''), ''))),
+        CASE
+          WHEN LOWER(COALESCE(p.type, '') || ' ' || COALESCE(p.category_id, '')) LIKE '%eau%'
+            OR LOWER(COALESCE(p.type, '') || ' ' || COALESCE(p.category_id, '')) LIKE '%waterfowl%'
+            THEN 'Gibier d''eau'
+          WHEN LOWER(COALESCE(p.type, '') || ' ' || COALESCE(p.category_id, '')) LIKE '%grande%'
+            THEN 'Grande chasse'
+          ELSE 'Petite chasse'
+        END,
+        h.weapon_brand,
+        h.weapon_type::text,
+        h.weapon_caliber
+      ORDER BY region, permit_category, brand, caliber
+    ` as any);
+
+    const rows: any[] = Array.isArray(rawResult) ? rawResult : ((rawResult as any)?.rows || []);
 
     const merged = new Map<
       string,
-      { region: string; brand: string; weaponType: string; caliber: string; count: number }
+      { region: string; permitCategory: string; brand: string; weaponType: string; caliber: string; count: number }
     >();
-    for (const w of data || []) {
-      const regKey = normalizeRegionKey((w as any).region);
-      const regLabel = (w as any).region ? canonicalRegionName((w as any).region) : 'Non spécifié';
-      const brand = String((w as any).brand || 'Non spécifié').trim() || 'Non spécifié';
-      const weaponType = String((w as any).weaponType || 'Non spécifié').trim() || 'Non spécifié';
-      const caliber = String((w as any).caliber || 'Non spécifié').trim() || 'Non spécifié';
-      const key = `${regKey}::${brand.toLowerCase()}::${weaponType.toLowerCase()}::${caliber.toLowerCase()}`;
-      const prev = merged.get(key) || { region: regLabel, brand, weaponType, caliber, count: 0 };
-      prev.count += Number((w as any).count || 0);
+    for (const w of rows) {
+      const rawReg = String(w.region || '').trim();
+      const regKey = rawReg ? normalizeRegionKey(rawReg) : 'non_specifie';
+      const regLabel = rawReg ? canonicalRegionName(rawReg) : 'Non spécifié';
+      const permitCategory = String(w.permit_category || 'Petite chasse').trim() || 'Petite chasse';
+      const brand = String(w.brand || 'Non spécifié').trim() || 'Non spécifié';
+      const weaponType = String(w.weapon_type || 'Non spécifié').trim() || 'Non spécifié';
+      const caliber = String(w.caliber || 'Non spécifié').trim() || 'Non spécifié';
+      const key = `${regKey}::${permitCategory.toLowerCase()}::${brand.toLowerCase()}::${weaponType.toLowerCase()}::${caliber.toLowerCase()}`;
+      const prev = merged.get(key) || { region: regLabel, permitCategory, brand, weaponType, caliber, count: 0 };
+      prev.count += Number(w.count || 0);
       merged.set(key, prev);
     }
 
@@ -2264,6 +2468,835 @@ router.get('/national/weapons-by-region', isAuthenticated, async (req, res) => {
   }
 });
 
+// Moteur commun consolidé pour les tableaux de bord Secteur et Régional (et Statistiques Régionales désagrégées)
+async function computeTerritoryDashboardStats(params: {
+  mode: 'sector' | 'region';
+  userId: number;
+  reqUser: any;
+  filterDept?: string;
+}) {
+  const { mode, userId, reqUser, filterDept } = params;
+
+  const extractRows = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows || []));
+  const norm = (s: any) =>
+    String(s || '')
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '');
+
+  const userRows = extractRows(
+    await db.execute(
+      sql`SELECT id, region, departement, arrondissement, service_location, role FROM users WHERE id = ${userId} LIMIT 1` as any
+    )
+  );
+  const dbUser = userRows[0] || {};
+  const userRegion = String(dbUser.region || reqUser?.region || '').trim();
+  const userDept =
+    mode === 'region'
+      ? String(filterDept || '').trim()
+      : String(dbUser.departement || reqUser?.departement || reqUser?.zone || '').trim();
+  const deptNorm = norm(userDept);
+  const regionNorm = norm(userRegion);
+
+  // Vérification de correspondance territoriale :
+  // - Mode secteur (ou région filtrée sur un département précis) : filtre sur département
+  // - Mode région (tous secteurs) : filtre sur région (ou tout si région vide)
+  const matchesTerritory = (rowDept: any, rowAltDept: any, rowRegion: any, createdBy?: any): boolean => {
+    if (deptNorm) {
+      const d1 = norm(rowDept);
+      const d2 = norm(rowAltDept);
+      if (d1 && (d1 === deptNorm || d1.includes(deptNorm) || deptNorm.includes(d1))) return true;
+      if (d2 && (d2 === deptNorm || d2.includes(deptNorm) || deptNorm.includes(d2))) return true;
+      if (mode === 'sector' && !d1 && !d2 && createdBy != null && Number(createdBy) === userId) return true;
+      return false;
+    }
+    if (regionNorm) {
+      const rNorm = norm(rowRegion);
+      return Boolean(rNorm && (rNorm === regionNorm || rNorm.includes(regionNorm) || regionNorm.includes(rNorm)));
+    }
+    return mode === 'sector' && createdBy != null ? Number(createdBy) === userId : true;
+  };
+
+  // Attribution unique par département/région d'enregistrement de l'amodiataire (zéro double comptage)
+  const matchesAmodiataireHome = (regDept: any, regRegion: any): boolean => {
+    if (deptNorm) {
+      const d = norm(regDept);
+      return Boolean(d && (d === deptNorm || d.includes(deptNorm) || deptNorm.includes(d)));
+    }
+    if (regionNorm) {
+      const r = norm(regRegion);
+      return Boolean(r && (r === regionNorm || r.includes(regionNorm) || regionNorm.includes(r)));
+    }
+    return false;
+  };
+
+  const classifyTier = (hintRaw: string, days: number | null): 't7' | 't15' | 't30' => {
+    const h = norm(hintRaw);
+    if (h.includes('1semaine') || h.includes('7jour') || h.includes('t7') || h.includes('semaine1')) return 't7';
+    if (h.includes('2semaine') || h.includes('15jour') || h.includes('t15') || h.includes('quinz')) return 't15';
+    if (h.includes('1mois') || h.includes('30jour') || h.includes('t30') || h.includes('mensuel')) return 't30';
+    if (days != null && Number.isFinite(days)) {
+      if (days <= 10) return 't7';
+      if (days <= 20) return 't15';
+      return 't30';
+    }
+    return 't7';
+  };
+
+  const logQueryErr = (label: string) => (err: any) => {
+    console.error(`[${mode}/dashboard] Erreur requête ${label}:`, err?.message || err);
+    return [] as any[];
+  };
+
+  const [
+    permitRows,
+    hunterRows,
+    taxRows,
+    prelevementRows,
+    infractionRows,
+    subAgentRows,
+    pendingReqRows,
+    licenceRows,
+    amodiationPayRows,
+    amodiataireRows,
+    guideRows,
+    alertRows,
+    permitCategoryRows,
+  ] = await Promise.all([
+    db.execute(sql`
+      SELECT
+        p.id,
+        p.hunter_id,
+        p.price,
+        p.status,
+        p.type AS permit_type,
+        p.category_id,
+        p.validity_days,
+        p.expiry_date,
+        p.created_by,
+        COALESCE(p.issue_date::timestamp, p.created_at) AS issued_at,
+        COALESCE(pc.groupe, '') AS pc_groupe,
+        COALESCE(pc.genre, '') AS pc_genre,
+        COALESCE(pc.sous_categorie, '') AS pc_sous_categorie,
+        COALESCE(pc.label_fr, '') AS pc_label,
+        pc.default_validity_days AS pc_default_validity_days,
+        COALESCE(h.category, '') AS hunter_category,
+        COALESCE(NULLIF(TRIM(h.region), ''), NULLIF(TRIM(u.region), ''), '') AS region,
+        COALESCE(NULLIF(TRIM(h.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), NULLIF(TRIM(u.departement), ''), '') AS dept_hint,
+        COALESCE(u.departement, '') AS creator_dept
+      FROM permits p
+      LEFT JOIN permit_categories pc ON pc.key = p.category_id
+      LEFT JOIN hunters h ON h.id = p.hunter_id
+      LEFT JOIN users u ON u.id = p.created_by
+    ` as any).then(extractRows).catch(logQueryErr('permits')),
+
+    db.execute(sql`
+      SELECT
+        h.id,
+        COALESCE(h.category, '') AS category,
+        COALESCE(NULLIF(TRIM(h.region), ''), NULLIF(TRIM(h.created_by_region_snapshot), ''), '') AS region,
+        COALESCE(NULLIF(TRIM(h.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), '') AS departement,
+        h.created_by_user_id AS created_by,
+        h.created_at
+      FROM hunters h
+      WHERE COALESCE(h.is_active, true) = true
+    ` as any).then(extractRows).catch(logQueryErr('hunters')),
+
+    db.execute(sql`
+      SELECT
+        t.id,
+        t.amount,
+        COALESCE(t.quantity, 1) AS quantity,
+        COALESCE(NULLIF(TRIM(t.animal_type), ''), 'Non précisée') AS animal_type,
+        t.created_by,
+        COALESCE(t.issue_date::timestamp, t.created_at) AS issued_at,
+        COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), ''), '') AS region,
+        COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), '') AS dept_hint
+      FROM taxes t
+      LEFT JOIN users u ON u.id = t.created_by
+      LEFT JOIN hunters h ON h.id = t.hunter_id
+    ` as any).then(extractRows).catch(logQueryErr('taxes')),
+
+    db.execute(sql`
+      SELECT
+        ha.id,
+        COALESCE(ha.quantity, 1) AS quantity,
+        COALESCE(NULLIF(TRIM(ha.species_name), ''), 'Non précisée') AS species_name,
+        ha.created_at,
+        COALESCE(NULLIF(TRIM(ha.region), ''), NULLIF(TRIM(hu.region), ''), '') AS region,
+        COALESCE(NULLIF(TRIM(ha.departement), ''), NULLIF(TRIM(hu.departement), ''), NULLIF(TRIM(hu.created_by_departement_snapshot), ''), '') AS dept_hint
+      FROM hunting_activities ha
+      LEFT JOIN hunters hu ON hu.id = ha.hunter_id
+    ` as any).then(extractRows).catch(logQueryErr('hunting_activities')),
+
+    db.execute(sql`
+      SELECT
+        inf.id,
+        COALESCE(inf.montant_chiffre, 0) AS montant,
+        COALESCE(inf.date_infraction::timestamp, inf.created_at) AS inf_date,
+        COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(ag.region), ''), '') AS region,
+        COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(ag.departement), ''), '') AS dept_hint,
+        COALESCE(inf.created_by, inf.agent_id) AS created_by,
+        (SELECT COUNT(DISTINCT ic.id)::int FROM infraction_contrevenants ic WHERE ic.infraction_id = inf.id) AS contr_count
+      FROM infractions inf
+      LEFT JOIN users u ON u.id = inf.created_by
+      LEFT JOIN users ag ON ag.id = inf.agent_id
+    ` as any).then(extractRows).catch(logQueryErr('infractions')),
+
+    db.execute(sql`
+      SELECT id, region, departement, service_location
+      FROM users
+      WHERE LOWER(COALESCE(role::text, '')) IN ('sub-agent', 'agent')
+        AND COALESCE(is_active, true) = true
+        AND id <> ${userId}
+    ` as any).then(extractRows).catch(logQueryErr('sub_agents')),
+
+    db.execute(sql`
+      SELECT
+        pr.id,
+        pr.status,
+        COALESCE(NULLIF(TRIM(pr.region), ''), NULLIF(TRIM(h.region), ''), '') AS region,
+        COALESCE(NULLIF(TRIM(h.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), '') AS dept_hint
+      FROM permit_requests pr
+      LEFT JOIN hunters h ON h.id = pr.hunter_id
+      WHERE LOWER(COALESCE(pr.status, '')) IN ('pending', 'en_attente', 'en attente')
+    ` as any).then(extractRows).catch(logQueryErr('permit_requests')),
+
+    // Licences d'amodiation : attribuées STRICTEMENT au secteur/département d'enregistrement de l'amodiataire (zéro double comptage)
+    db.execute(sql`
+      SELECT
+        al.id,
+        COALESCE(al.amount, 0) AS amount,
+        COALESCE(al.licence_date::timestamp, al.confirmed_at, al.created_at) AS paid_at,
+        COALESCE(NULLIF(TRIM(a.departement), ''), NULLIF(TRIM(u.departement), ''), '') AS reg_dept,
+        COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), ''), '') AS reg_region
+      FROM amodiataire_licences al
+      INNER JOIN amodiataires a ON a.id = al.amodiataire_id
+      LEFT JOIN users u ON u.id = a.created_by
+      WHERE LOWER(COALESCE(al.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+    ` as any).then(extractRows).catch(logQueryErr('amodiataire_licences')),
+
+    // Taxes d'amodiation : attribuées STRICTEMENT au secteur/département d'enregistrement de l'amodiataire
+    db.execute(sql`
+      SELECT
+        zap.id,
+        COALESCE(zap.amount, 0) AS amount,
+        COALESCE(zap.paid_at::timestamp, zap.confirmed_at, zap.created_at) AS paid_at,
+        COALESCE(NULLIF(TRIM(a.departement), ''), NULLIF(TRIM(u.departement), ''), '') AS reg_dept,
+        COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), ''), '') AS reg_region
+      FROM zone_amodiation_payments zap
+      INNER JOIN amodiataires a ON a.id = zap.amodiataire_id
+      LEFT JOIN users u ON u.id = a.created_by
+      WHERE LOWER(COALESCE(zap.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+    ` as any).then(extractRows).catch(logQueryErr('zone_amodiation_payments')),
+
+    db.execute(sql`
+      SELECT
+        a.id,
+        COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), ''), '') AS region,
+        COALESCE(NULLIF(TRIM(a.departement), ''), NULLIF(TRIM(u.departement), ''), '') AS dept_hint
+      FROM amodiataires a
+      LEFT JOIN users u ON u.id = a.created_by
+      WHERE COALESCE(a.is_active, true) = true
+    ` as any).then(extractRows).catch(logQueryErr('amodiataires')),
+
+    db.execute(sql`
+      SELECT
+        g.id,
+        COALESCE(NULLIF(TRIM(g.region), ''), '') AS region,
+        COALESCE(NULLIF(TRIM(g.departement), ''), '') AS dept_hint
+      FROM hunting_guides g
+      WHERE COALESCE(g.is_active, true) = true
+    ` as any).then(extractRows).catch(logQueryErr('hunting_guides')),
+
+    db.execute(sql`
+      SELECT
+        al.id,
+        COALESCE(NULLIF(TRIM(al.region), ''), NULLIF(TRIM(u.region), ''), '') AS region,
+        COALESCE(NULLIF(TRIM(al.departement), ''), NULLIF(TRIM(u.departement), ''), '') AS dept_hint
+      FROM alerts al
+      LEFT JOIN users u ON u.id = al.sender_id
+    ` as any).then(extractRows).catch(logQueryErr('alerts')),
+
+    db.execute(sql`
+      SELECT
+        key AS category_key,
+        groupe,
+        genre,
+        sous_categorie,
+        label_fr,
+        display_order
+      FROM permit_categories
+      WHERE COALESCE(is_active, true) = true
+      ORDER BY groupe, genre, COALESCE(display_order, 9999), label_fr
+    ` as any).then(extractRows).catch(logQueryErr('permit_categories')),
+  ]);
+
+  const scopedPermits = permitRows.filter((p) =>
+    matchesTerritory(p.creator_dept, p.dept_hint, p.region, p.created_by)
+  );
+  const scopedHunters = hunterRows.filter((h) => matchesTerritory(h.departement, h.departement, h.region, h.created_by));
+  const scopedTaxes = taxRows.filter((t) => matchesTerritory(t.dept_hint, t.dept_hint, t.region, t.created_by));
+  const scopedPrelevements = prelevementRows.filter((pr) => matchesTerritory(pr.dept_hint, pr.dept_hint, pr.region));
+  const scopedInfractions = infractionRows.filter((inf) =>
+    matchesTerritory(inf.dept_hint, inf.dept_hint, inf.region, inf.created_by)
+  );
+  const scopedSubAgents = subAgentRows.filter((u) => matchesTerritory(u.departement, u.departement, u.region));
+  const scopedPendingReqs = pendingReqRows.filter((r) => matchesTerritory(r.dept_hint, r.dept_hint, r.region));
+  const scopedLicences = licenceRows.filter((l) => matchesAmodiataireHome(l.reg_dept, l.reg_region));
+  const scopedAmodiationPays = amodiationPayRows.filter((p) => matchesAmodiataireHome(p.reg_dept, p.reg_region));
+  const scopedAmodiataires = amodiataireRows.filter((a) => matchesAmodiataireHome(a.dept_hint, a.region));
+  const scopedGuides = guideRows.filter((g) => matchesTerritory(g.dept_hint, g.dept_hint, g.region));
+  const scopedAlerts = alertRows.filter((al) => matchesTerritory(al.dept_hint, al.dept_hint, al.region));
+
+  // Répartition par catégories de permis (format identique au tableau de bord Admin)
+  const categoryBreakdownMap = new Map<
+    string,
+    {
+      groupe: string;
+      genre: string | null;
+      sousCategorie: string | null;
+      categoryKey: string;
+      labelFr: string;
+      displayOrder?: number;
+      hunterIds: Set<number>;
+      permitsCount: number;
+      totalAmount: number;
+    }
+  >();
+  for (const pc of permitCategoryRows) {
+    const key = String(pc.category_key || '').trim();
+    if (!key) continue;
+    categoryBreakdownMap.set(key, {
+      groupe: pc.groupe || 'autre',
+      genre: pc.genre || null,
+      sousCategorie: pc.sous_categorie || null,
+      categoryKey: key,
+      labelFr: pc.label_fr || key,
+      displayOrder: pc.display_order == null ? undefined : Number(pc.display_order),
+      hunterIds: new Set<number>(),
+      permitsCount: 0,
+      totalAmount: 0,
+    });
+  }
+  for (const p of scopedPermits) {
+    const key = String(p.category_id || '').trim();
+    if (!key) continue;
+    let bucket = categoryBreakdownMap.get(key);
+    if (!bucket) {
+      bucket = {
+        groupe: p.pc_groupe || 'autre',
+        genre: p.pc_genre || (norm(p.hunter_category).includes('coutum') ? 'coutumier' : norm(p.hunter_category).includes('tourist') ? 'touriste' : 'resident'),
+        sousCategorie: p.pc_sous_categorie || null,
+        categoryKey: key,
+        labelFr: p.pc_label || key,
+        displayOrder: undefined,
+        hunterIds: new Set<number>(),
+        permitsCount: 0,
+        totalAmount: 0,
+      };
+      categoryBreakdownMap.set(key, bucket);
+    }
+    const hid = Number(p.hunter_id);
+    if (Number.isFinite(hid) && hid > 0) bucket.hunterIds.add(hid);
+    bucket.permitsCount += 1;
+    bucket.totalAmount += Number(p.price || 0);
+  }
+  const categoriesBreakdown = Array.from(categoryBreakdownMap.values()).map((b) => ({
+    groupe: b.groupe,
+    genre: b.genre,
+    sousCategorie: b.sousCategorie,
+    categoryKey: b.categoryKey,
+    labelFr: b.labelFr,
+    displayOrder: b.displayOrder,
+    huntersCount: b.hunterIds.size,
+    permitsCount: b.permitsCount,
+    totalAmount: b.totalAmount,
+  }));
+
+  // Agrégateur par département/secteur (pour le tableau désagrégé régional)
+  const formatDeptName = (raw: any): string => {
+    const clean = String(raw || '').replace(/^secteur\s+/i, '').trim();
+    if (!clean) return 'Direction Régionale (IREF)';
+    return clean
+      .replace(/-/g, ' ')
+      .toLowerCase()
+      .replace(/(^|\s)(\S)/g, (_, s, c) => s + c.toUpperCase());
+  };
+
+  const deptBuckets = new Map<
+    string,
+    {
+      departementKey: string;
+      departement: string;
+      agentsCount: number;
+      huntersCount: number;
+      permitsResident: number;
+      permitsCoutumier: number;
+      permitsTouriste: number;
+      permitsTotal: number;
+      permitAmount: number;
+      prelevementsCount: number;
+      taxesCount: number;
+      taxAmount: number;
+      licenceAmodiationAmount: number;
+      taxeAmodiationAmount: number;
+      amodiationAmount: number;
+      infractionsCount: number;
+      contrevenantsCount: number;
+      infractionAmount: number;
+      totalRevenue: number;
+    }
+  >();
+
+  const getDeptBucket = (rawDept: any) => {
+    const label = formatDeptName(rawDept);
+    const key = norm(label) || 'iref';
+    let b = deptBuckets.get(key);
+    if (!b) {
+      b = {
+        departementKey: key,
+        departement: label,
+        agentsCount: 0,
+        huntersCount: 0,
+        permitsResident: 0,
+        permitsCoutumier: 0,
+        permitsTouriste: 0,
+        permitsTotal: 0,
+        permitAmount: 0,
+        prelevementsCount: 0,
+        taxesCount: 0,
+        taxAmount: 0,
+        licenceAmodiationAmount: 0,
+        taxeAmodiationAmount: 0,
+        amodiationAmount: 0,
+        infractionsCount: 0,
+        contrevenantsCount: 0,
+        infractionAmount: 0,
+        totalRevenue: 0,
+      };
+      deptBuckets.set(key, b);
+    }
+    return b;
+  };
+
+  // Agrégateur par espèce (prélèvements + taxes d'abattage)
+  const speciesBuckets = new Map<
+    string,
+    { species: string; prelevementsCount: number; taxesCount: number; taxAmount: number }
+  >();
+  const getSpeciesBucket = (rawName: any) => {
+    const clean = String(rawName || '').trim() || 'Non précisée';
+    const key = norm(clean) || 'nonprecisee';
+    let b = speciesBuckets.get(key);
+    if (!b) {
+      b = { species: clean, prelevementsCount: 0, taxesCount: 0, taxAmount: 0 };
+      speciesBuckets.set(key, b);
+    }
+    return b;
+  };
+
+  const now = new Date();
+  const monthFormatter = new Intl.DateTimeFormat('fr-FR', { month: 'short', year: '2-digit' });
+  const monthlyMap = new Map<string, any>();
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    monthlyMap.set(mk, {
+      monthKey: mk,
+      label: monthFormatter.format(d),
+      permitAmount: 0,
+      taxAmount: 0,
+      licenceAmodiationAmount: 0,
+      taxeAmodiationAmount: 0,
+      amodiationAmount: 0,
+      infractionAmount: 0,
+      totalRevenue: 0,
+      permitsResident: 0,
+      permitsResidentPetite: 0,
+      permitsResidentGrande: 0,
+      permitsResidentGibierEau: 0,
+      permitsCoutumier: 0,
+      permitsTouriste: 0,
+      permitsTouriste7: 0,
+      permitsTouriste15: 0,
+      permitsTouriste30: 0,
+      permitsTouristePetite: 0,
+      permitsTouristeGrande: 0,
+      permitsTouristeGibierEau: 0,
+      permitsTotal: 0,
+      prelevementsCount: 0,
+      taxesCount: 0,
+      infractionsCount: 0,
+    });
+  }
+
+  const permitsSummary = {
+    total: 0,
+    active: 0,
+    resident: 0,
+    residentPetite: 0,
+    residentGrande: 0,
+    residentGibierEau: 0,
+    coutumier: 0,
+    touriste: 0,
+    touriste7: 0,
+    touriste15: 0,
+    touriste30: 0,
+    touristePetite: 0,
+    touristePetite7: 0,
+    touristePetite15: 0,
+    touristePetite30: 0,
+    touristeGrande: 0,
+    touristeGrande7: 0,
+    touristeGrande15: 0,
+    touristeGrande30: 0,
+    touristeGibierEau: 0,
+    touristeGibierEau7: 0,
+    touristeGibierEau15: 0,
+    touristeGibierEau30: 0,
+    other: 0,
+  };
+
+  const revenues = {
+    total: 0,
+    permitAmount: 0,
+    taxAmount: 0,
+    licenceAmodiationAmount: 0,
+    licenceAmodiationCount: 0,
+    taxeAmodiationAmount: 0,
+    taxeAmodiationCount: 0,
+    infractionAmount: 0,
+    residentAmount: 0,
+    residentPetiteAmount: 0,
+    residentGrandeAmount: 0,
+    residentGibierEauAmount: 0,
+    coutumierAmount: 0,
+    touristeAmount: 0,
+    touristePetiteAmount: 0,
+    touristeGrandeAmount: 0,
+    touristeGibierEauAmount: 0,
+  };
+
+  const permitHunterIds = new Set<number>();
+  const latestPermitByHunter = new Map<number, any>();
+
+  for (const p of scopedPermits) {
+    const price = Number(p.price || 0);
+    const st = String(p.status || '').toLowerCase();
+    permitsSummary.total += 1;
+    if (st === 'active' || st === 'actif') permitsSummary.active += 1;
+    revenues.permitAmount += price;
+
+    const dbucket = getDeptBucket(p.dept_hint || p.creator_dept);
+    dbucket.permitsTotal += 1;
+    dbucket.permitAmount += price;
+    dbucket.totalRevenue += price;
+
+    const hid = Number(p.hunter_id);
+    if (Number.isFinite(hid) && hid > 0) {
+      permitHunterIds.add(hid);
+      const prev = latestPermitByHunter.get(hid);
+      const curTs = p.issued_at ? new Date(p.issued_at).getTime() : 0;
+      const prevTs = prev?.issued_at ? new Date(prev.issued_at).getTime() : 0;
+      if (!prev || curTs >= prevTs) latestPermitByHunter.set(hid, p);
+    }
+
+    const fullHint = `${p.pc_genre || ''} ${p.pc_groupe || ''} ${p.pc_sous_categorie || ''} ${p.pc_label || ''} ${p.category_id || ''} ${p.permit_type || ''} ${p.hunter_category || ''}`;
+    const hNorm = norm(fullHint);
+    const isTouriste = hNorm.includes('tourist');
+    const isCoutumier = !isTouriste && hNorm.includes('coutum');
+    const isResident = !isTouriste && !isCoutumier && (hNorm.includes('residen') || hNorm.includes('petitechasse') || hNorm.includes('grandechasse') || hNorm.includes('gibiereau'));
+
+    let days: number | null = null;
+    if (p.validity_days != null && Number.isFinite(Number(p.validity_days))) {
+      days = Number(p.validity_days);
+    } else if (p.pc_default_validity_days != null && Number.isFinite(Number(p.pc_default_validity_days))) {
+      days = Number(p.pc_default_validity_days);
+    } else if (p.issued_at && p.expiry_date) {
+      const diff = Math.round((new Date(p.expiry_date).getTime() - new Date(p.issued_at).getTime()) / 86400000);
+      if (Number.isFinite(diff) && diff > 0) days = diff;
+    }
+
+    let tier: 't7' | 't15' | 't30' | null = null;
+    let resSub: 'petite' | 'grande' | 'gibier' | null = null;
+    let tourSub: 'petite' | 'grande' | 'gibier' | null = null;
+    if (isTouriste) {
+      permitsSummary.touriste += 1;
+      dbucket.permitsTouriste += 1;
+      revenues.touristeAmount += price;
+      tier = classifyTier(fullHint, days);
+      if (tier === 't7') permitsSummary.touriste7 += 1;
+      else if (tier === 't15') permitsSummary.touriste15 += 1;
+      else permitsSummary.touriste30 += 1;
+
+      if (hNorm.includes('grande')) {
+        tourSub = 'grande';
+        permitsSummary.touristeGrande += 1;
+        revenues.touristeGrandeAmount += price;
+        if (tier === 't7') permitsSummary.touristeGrande7 += 1;
+        else if (tier === 't15') permitsSummary.touristeGrande15 += 1;
+        else permitsSummary.touristeGrande30 += 1;
+      } else if (hNorm.includes('gibier') || hNorm.includes('eau')) {
+        tourSub = 'gibier';
+        permitsSummary.touristeGibierEau += 1;
+        revenues.touristeGibierEauAmount += price;
+        if (tier === 't7') permitsSummary.touristeGibierEau7 += 1;
+        else if (tier === 't15') permitsSummary.touristeGibierEau15 += 1;
+        else permitsSummary.touristeGibierEau30 += 1;
+      } else {
+        tourSub = 'petite';
+        permitsSummary.touristePetite += 1;
+        revenues.touristePetiteAmount += price;
+        if (tier === 't7') permitsSummary.touristePetite7 += 1;
+        else if (tier === 't15') permitsSummary.touristePetite15 += 1;
+        else permitsSummary.touristePetite30 += 1;
+      }
+    } else if (isCoutumier) {
+      permitsSummary.coutumier += 1;
+      dbucket.permitsCoutumier += 1;
+      revenues.coutumierAmount += price;
+    } else if (isResident) {
+      permitsSummary.resident += 1;
+      dbucket.permitsResident += 1;
+      revenues.residentAmount += price;
+      if (hNorm.includes('grande')) {
+        permitsSummary.residentGrande += 1;
+        revenues.residentGrandeAmount += price;
+        resSub = 'grande';
+      } else if (hNorm.includes('gibier') || hNorm.includes('eau')) {
+        permitsSummary.residentGibierEau += 1;
+        revenues.residentGibierEauAmount += price;
+        resSub = 'gibier';
+      } else {
+        permitsSummary.residentPetite += 1;
+        revenues.residentPetiteAmount += price;
+        resSub = 'petite';
+      }
+    } else {
+      permitsSummary.other += 1;
+    }
+
+    if (p.issued_at) {
+      const d = new Date(p.issued_at);
+      if (!Number.isNaN(d.getTime())) {
+        const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        const m = monthlyMap.get(mk);
+        if (m) {
+          m.permitAmount += price;
+          m.totalRevenue += price;
+          m.permitsTotal += 1;
+          if (isTouriste) {
+            m.permitsTouriste += 1;
+            if (tier === 't7') m.permitsTouriste7 += 1;
+            else if (tier === 't15') m.permitsTouriste15 += 1;
+            else m.permitsTouriste30 += 1;
+            if (tourSub === 'grande') m.permitsTouristeGrande += 1;
+            else if (tourSub === 'gibier') m.permitsTouristeGibierEau += 1;
+            else m.permitsTouristePetite += 1;
+          } else if (isCoutumier) {
+            m.permitsCoutumier += 1;
+          } else {
+            m.permitsResident += 1;
+            if (resSub === 'grande') m.permitsResidentGrande += 1;
+            else if (resSub === 'gibier') m.permitsResidentGibierEau += 1;
+            else m.permitsResidentPetite += 1;
+          }
+        }
+      }
+    }
+  }
+
+  for (const lic of scopedLicences) {
+    const amt = Number(lic.amount || 0);
+    revenues.licenceAmodiationAmount += amt;
+    revenues.licenceAmodiationCount += 1;
+    const dbucket = getDeptBucket(lic.reg_dept);
+    dbucket.licenceAmodiationAmount += amt;
+    dbucket.amodiationAmount += amt;
+    dbucket.totalRevenue += amt;
+    if (lic.paid_at) {
+      const d = new Date(lic.paid_at);
+      if (!Number.isNaN(d.getTime())) {
+        const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        const m = monthlyMap.get(mk);
+        if (m) {
+          m.licenceAmodiationAmount += amt;
+          m.amodiationAmount += amt;
+          m.totalRevenue += amt;
+        }
+      }
+    }
+  }
+
+  for (const ap of scopedAmodiationPays) {
+    const amt = Number(ap.amount || 0);
+    revenues.taxeAmodiationAmount += amt;
+    revenues.taxeAmodiationCount += 1;
+    const dbucket = getDeptBucket(ap.reg_dept);
+    dbucket.taxeAmodiationAmount += amt;
+    dbucket.amodiationAmount += amt;
+    dbucket.totalRevenue += amt;
+    if (ap.paid_at) {
+      const d = new Date(ap.paid_at);
+      if (!Number.isNaN(d.getTime())) {
+        const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        const m = monthlyMap.get(mk);
+        if (m) {
+          m.taxeAmodiationAmount += amt;
+          m.amodiationAmount += amt;
+          m.totalRevenue += amt;
+        }
+      }
+    }
+  }
+
+  const huntersSummary = {
+    total: scopedHunters.length,
+    withPermit: permitHunterIds.size,
+    resident: 0,
+    coutumier: 0,
+    touriste: 0,
+    touriste7: 0,
+    touriste15: 0,
+    touriste30: 0,
+  };
+  for (const h of scopedHunters) {
+    getDeptBucket(h.departement).huntersCount += 1;
+    const cat = norm(h.category);
+    const lp = latestPermitByHunter.get(Number(h.id));
+    if (cat.includes('tourist')) {
+      huntersSummary.touriste += 1;
+      const hint = `${h.category || ''} ${lp?.category_id || ''} ${lp?.permit_type || ''} ${lp?.pc_sous_categorie || ''} ${lp?.pc_label || ''}`;
+      const days = lp?.validity_days ? Number(lp.validity_days) : lp?.pc_default_validity_days ? Number(lp.pc_default_validity_days) : null;
+      const tier = classifyTier(hint, days);
+      if (tier === 't7') huntersSummary.touriste7 += 1;
+      else if (tier === 't15') huntersSummary.touriste15 += 1;
+      else huntersSummary.touriste30 += 1;
+    } else if (cat.includes('coutum')) {
+      huntersSummary.coutumier += 1;
+    } else {
+      huntersSummary.resident += 1;
+    }
+  }
+
+  for (const ag of scopedSubAgents) {
+    getDeptBucket(ag.departement).agentsCount += 1;
+  }
+
+  for (const t of scopedTaxes) {
+    const amt = Number(t.amount || 0);
+    revenues.taxAmount += amt;
+    const dbucket = getDeptBucket(t.dept_hint);
+    dbucket.taxesCount += 1;
+    dbucket.taxAmount += amt;
+    dbucket.totalRevenue += amt;
+
+    const sbucket = getSpeciesBucket(t.animal_type);
+    sbucket.taxesCount += Math.max(1, Number(t.quantity || 1));
+    sbucket.taxAmount += amt;
+
+    if (t.issued_at) {
+      const d = new Date(t.issued_at);
+      if (!Number.isNaN(d.getTime())) {
+        const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        const m = monthlyMap.get(mk);
+        if (m) {
+          m.taxAmount += amt;
+          m.totalRevenue += amt;
+          m.taxesCount += 1;
+        }
+      }
+    }
+  }
+
+  let totalPrelevements = 0;
+  for (const pr of scopedPrelevements) {
+    const qty = Math.max(1, Number(pr.quantity || 1));
+    totalPrelevements += qty;
+    getDeptBucket(pr.dept_hint).prelevementsCount += qty;
+    getSpeciesBucket(pr.species_name).prelevementsCount += qty;
+    if (pr.created_at) {
+      const d = new Date(pr.created_at);
+      if (!Number.isNaN(d.getTime())) {
+        const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        const m = monthlyMap.get(mk);
+        if (m) m.prelevementsCount += qty;
+      }
+    }
+  }
+
+  let contrevenantsCount = 0;
+  for (const inf of scopedInfractions) {
+    const amt = Number(inf.montant || 0);
+    const contr = Number(inf.contr_count || 0);
+    revenues.infractionAmount += amt;
+    contrevenantsCount += contr;
+    const dbucket = getDeptBucket(inf.dept_hint);
+    dbucket.infractionsCount += 1;
+    dbucket.contrevenantsCount += contr;
+    dbucket.infractionAmount += amt;
+    dbucket.totalRevenue += amt;
+
+    if (inf.inf_date) {
+      const d = new Date(inf.inf_date);
+      if (!Number.isNaN(d.getTime())) {
+        const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        const m = monthlyMap.get(mk);
+        if (m) {
+          m.infractionAmount += amt;
+          m.totalRevenue += amt;
+          m.infractionsCount += 1;
+        }
+      }
+    }
+  }
+
+  revenues.total =
+    revenues.permitAmount +
+    revenues.taxAmount +
+    revenues.licenceAmodiationAmount +
+    revenues.taxeAmodiationAmount +
+    revenues.infractionAmount;
+
+  const byDepartement = Array.from(deptBuckets.values()).sort(
+    (a, b) => b.totalRevenue - a.totalRevenue || b.permitsTotal - a.permitsTotal || a.departement.localeCompare(b.departement)
+  );
+  const bySpecies = Array.from(speciesBuckets.values()).sort(
+    (a, b) => b.taxAmount - a.taxAmount || b.prelevementsCount - a.prelevementsCount || a.species.localeCompare(b.species)
+  );
+
+  return {
+    scope: {
+      level: mode,
+      region: userRegion || null,
+      departement: userDept || null,
+    },
+    hunters: huntersSummary,
+    permits: permitsSummary,
+    revenues,
+    activity: {
+      prelevementsCount: totalPrelevements,
+      taxesCount: scopedTaxes.length,
+      taxesAmount: revenues.taxAmount,
+      infractionsCount: scopedInfractions.length,
+      contrevenantsCount,
+      subAgentsCount: scopedSubAgents.length,
+      amodiatairesCount: scopedAmodiataires.length,
+      guidesCount: scopedGuides.length,
+      alertsCount: scopedAlerts.length,
+      sectorsCount: byDepartement.filter((d) => d.departementKey !== 'iref').length,
+      pendingPermitRequestsCount: scopedPendingReqs.length,
+    },
+    categoriesBreakdown,
+    monthly: Array.from(monthlyMap.values()),
+    byDepartement,
+    bySpecies,
+  };
+}
+
 // GET /api/stats/sector/dashboard - Synthèse complète consolidée pour le tableau de bord Agent Secteur
 router.get('/sector/dashboard', isAuthenticated, async (req, res) => {
   try {
@@ -2272,556 +3305,33 @@ router.get('/sector/dashboard', isAuthenticated, async (req, res) => {
     if (!userId) {
       return res.status(401).json({ message: 'Utilisateur non authentifié' });
     }
-
-    const extractRows = (r: any): any[] => (Array.isArray(r) ? r : (r?.rows || []));
-    const norm = (s: any) =>
-      String(s || '')
-        .trim()
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9]+/g, '');
-
-    const userRows = extractRows(
-      await db.execute(
-        sql`SELECT id, region, departement, arrondissement, service_location, role FROM users WHERE id = ${userId} LIMIT 1` as any
-      )
-    );
-    const dbUser = userRows[0] || {};
-    const userRegion = String(dbUser.region || reqUser?.region || '').trim();
-    const userDept = String(dbUser.departement || reqUser?.departement || reqUser?.zone || '').trim();
-    const deptNorm = norm(userDept);
-    const regionNorm = norm(userRegion);
-
-    const matchesSector = (rowDept: any, rowZone: any, rowRegion: any, createdBy?: any): boolean => {
-      if (deptNorm) {
-        const d1 = norm(rowDept);
-        const d2 = norm(rowZone);
-        if (d1 && (d1 === deptNorm || d1.includes(deptNorm) || deptNorm.includes(d1))) return true;
-        if (d2 && (d2 === deptNorm || d2.includes(deptNorm) || deptNorm.includes(d2))) return true;
-        if (!d1 && !d2 && createdBy != null && Number(createdBy) === userId) return true;
-        return false;
-      }
-      if (regionNorm) {
-        return norm(rowRegion) === regionNorm;
-      }
-      return createdBy != null ? Number(createdBy) === userId : true;
-    };
-
-    const classifyTier = (hintRaw: string, days: number | null): 't7' | 't15' | 't30' => {
-      const h = norm(hintRaw);
-      if (h.includes('1semaine') || h.includes('7jour') || h.includes('t7') || h.includes('semaine1')) return 't7';
-      if (h.includes('2semaine') || h.includes('15jour') || h.includes('t15') || h.includes('quinz')) return 't15';
-      if (h.includes('1mois') || h.includes('30jour') || h.includes('t30') || h.includes('mensuel')) return 't30';
-      if (days != null && Number.isFinite(days)) {
-        if (days <= 10) return 't7';
-        if (days <= 20) return 't15';
-        return 't30';
-      }
-      return 't7';
-    };
-
-    const logQueryErr = (label: string) => (err: any) => {
-      console.error(`[sector/dashboard] Erreur requête ${label}:`, err?.message || err);
-      return [] as any[];
-    };
-
-    const [
-      permitRows,
-      hunterRows,
-      taxRows,
-      prelevementRows,
-      infractionRows,
-      subAgentRows,
-      pendingReqRows,
-      licenceRows,
-      amodiationPayRows,
-    ] = await Promise.all([
-      db.execute(sql`
-        SELECT
-          p.id,
-          p.hunter_id,
-          p.price,
-          p.status,
-          p.type AS permit_type,
-          p.category_id,
-          p.validity_days,
-          p.expiry_date,
-          p.created_by,
-          COALESCE(p.issue_date::timestamp, p.created_at) AS issued_at,
-          COALESCE(pc.groupe, '') AS pc_groupe,
-          COALESCE(pc.genre, '') AS pc_genre,
-          COALESCE(pc.sous_categorie, '') AS pc_sous_categorie,
-          COALESCE(pc.label_fr, '') AS pc_label,
-          pc.default_validity_days AS pc_default_validity_days,
-          COALESCE(h.category, '') AS hunter_category,
-          COALESCE(NULLIF(TRIM(h.region), ''), NULLIF(TRIM(u.region), ''), '') AS region,
-          COALESCE(NULLIF(TRIM(h.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), NULLIF(TRIM(u.departement), ''), '') AS dept_hint,
-          COALESCE(u.departement, '') AS creator_dept
-        FROM permits p
-        LEFT JOIN permit_categories pc ON pc.key = p.category_id
-        LEFT JOIN hunters h ON h.id = p.hunter_id
-        LEFT JOIN users u ON u.id = p.created_by
-      ` as any).then(extractRows).catch(logQueryErr('permits')),
-
-      db.execute(sql`
-        SELECT
-          h.id,
-          COALESCE(h.category, '') AS category,
-          COALESCE(NULLIF(TRIM(h.region), ''), NULLIF(TRIM(h.created_by_region_snapshot), ''), '') AS region,
-          COALESCE(NULLIF(TRIM(h.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), '') AS departement,
-          h.created_by_user_id AS created_by,
-          h.created_at
-        FROM hunters h
-        WHERE COALESCE(h.is_active, true) = true
-      ` as any).then(extractRows).catch(logQueryErr('hunters')),
-
-      db.execute(sql`
-        SELECT
-          t.id,
-          t.amount,
-          t.created_by,
-          COALESCE(t.issue_date::timestamp, t.created_at) AS issued_at,
-          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), ''), '') AS region,
-          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), '') AS dept_hint
-        FROM taxes t
-        LEFT JOIN users u ON u.id = t.created_by
-        LEFT JOIN hunters h ON h.id = t.hunter_id
-      ` as any).then(extractRows).catch(logQueryErr('taxes')),
-
-      db.execute(sql`
-        SELECT
-          ha.id,
-          COALESCE(ha.quantity, 1) AS quantity,
-          ha.created_at,
-          COALESCE(NULLIF(TRIM(ha.region), ''), NULLIF(TRIM(hu.region), ''), '') AS region,
-          COALESCE(NULLIF(TRIM(ha.departement), ''), NULLIF(TRIM(hu.departement), ''), NULLIF(TRIM(hu.created_by_departement_snapshot), ''), '') AS dept_hint
-        FROM hunting_activities ha
-        LEFT JOIN hunters hu ON hu.id = ha.hunter_id
-      ` as any).then(extractRows).catch(logQueryErr('hunting_activities')),
-
-      db.execute(sql`
-        SELECT
-          inf.id,
-          COALESCE(inf.montant_chiffre, 0) AS montant,
-          COALESCE(inf.date_infraction::timestamp, inf.created_at) AS inf_date,
-          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(ag.region), ''), '') AS region,
-          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(ag.departement), ''), '') AS dept_hint,
-          COALESCE(inf.created_by, inf.agent_id) AS created_by,
-          (SELECT COUNT(DISTINCT ic.id)::int FROM infraction_contrevenants ic WHERE ic.infraction_id = inf.id) AS contr_count
-        FROM infractions inf
-        LEFT JOIN users u ON u.id = inf.created_by
-        LEFT JOIN users ag ON ag.id = inf.agent_id
-      ` as any).then(extractRows).catch(logQueryErr('infractions')),
-
-      db.execute(sql`
-        SELECT id, region, departement, service_location
-        FROM users
-        WHERE LOWER(COALESCE(role::text, '')) = 'sub-agent'
-          AND COALESCE(is_active, true) = true
-          AND id <> ${userId}
-      ` as any).then(extractRows).catch(logQueryErr('sub_agents')),
-
-      db.execute(sql`
-        SELECT
-          pr.id,
-          pr.status,
-          COALESCE(NULLIF(TRIM(pr.region), ''), NULLIF(TRIM(h.region), ''), '') AS region,
-          COALESCE(NULLIF(TRIM(h.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), '') AS dept_hint
-        FROM permit_requests pr
-        LEFT JOIN hunters h ON h.id = pr.hunter_id
-        WHERE LOWER(COALESCE(pr.status, '')) IN ('pending', 'en_attente', 'en attente')
-      ` as any).then(extractRows).catch(logQueryErr('permit_requests')),
-
-      // Licences d'amodiation : attribuées STRICTEMENT au secteur/département d'enregistrement de l'amodiataire (zéro double comptage)
-      db.execute(sql`
-        SELECT
-          al.id,
-          COALESCE(al.amount, 0) AS amount,
-          COALESCE(al.licence_date::timestamp, al.confirmed_at, al.created_at) AS paid_at,
-          COALESCE(NULLIF(TRIM(a.departement), ''), NULLIF(TRIM(u.departement), ''), '') AS reg_dept,
-          COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), ''), '') AS reg_region
-        FROM amodiataire_licences al
-        INNER JOIN amodiataires a ON a.id = al.amodiataire_id
-        LEFT JOIN users u ON u.id = a.created_by
-        WHERE LOWER(COALESCE(al.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
-      ` as any).then(extractRows).catch(logQueryErr('amodiataire_licences')),
-
-      // Taxes d'amodiation : attribuées STRICTEMENT au secteur/département d'enregistrement de l'amodiataire (fallback zone uniquement si non renseigné)
-      db.execute(sql`
-        SELECT
-          zap.id,
-          COALESCE(zap.amount, 0) AS amount,
-          COALESCE(zap.paid_at::timestamp, zap.confirmed_at, zap.created_at) AS paid_at,
-          COALESCE(NULLIF(TRIM(a.departement), ''), NULLIF(TRIM(u.departement), ''), '') AS reg_dept,
-          COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), ''), '') AS reg_region
-        FROM zone_amodiation_payments zap
-        INNER JOIN amodiataires a ON a.id = zap.amodiataire_id
-        LEFT JOIN users u ON u.id = a.created_by
-        WHERE LOWER(COALESCE(zap.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
-      ` as any).then(extractRows).catch(logQueryErr('zone_amodiation_payments')),
-    ]);
-
-    const sectorPermits = permitRows.filter((p) =>
-      matchesSector(p.creator_dept, p.dept_hint, p.region, p.created_by)
-    );
-    const sectorHunters = hunterRows.filter((h) => matchesSector(h.departement, h.departement, h.region, h.created_by));
-    const sectorTaxes = taxRows.filter((t) => matchesSector(t.dept_hint, t.dept_hint, t.region, t.created_by));
-    const sectorPrelevements = prelevementRows.filter((pr) => matchesSector(pr.dept_hint, pr.dept_hint, pr.region));
-    const sectorInfractions = infractionRows.filter((inf) =>
-      matchesSector(inf.dept_hint, inf.dept_hint, inf.region, inf.created_by)
-    );
-    const sectorSubAgents = subAgentRows.filter((u) => matchesSector(u.departement, u.departement, u.region));
-    const sectorPendingReqs = pendingReqRows.filter((r) => matchesSector(r.dept_hint, r.dept_hint, r.region));
-
-    // Attribution unique par département d'enregistrement de l'amodiataire (aucun double comptage possible)
-    const matchesAmodiataireHomeSector = (regDept: any, regRegion: any): boolean => {
-      if (deptNorm) {
-        const d = norm(regDept);
-        return Boolean(d && (d === deptNorm || d.includes(deptNorm) || deptNorm.includes(d)));
-      }
-      if (regionNorm) {
-        return norm(regRegion) === regionNorm;
-      }
-      return false;
-    };
-    const sectorLicences = licenceRows.filter((l) => matchesAmodiataireHomeSector(l.reg_dept, l.reg_region));
-    const sectorAmodiationPays = amodiationPayRows.filter((p) => matchesAmodiataireHomeSector(p.reg_dept, p.reg_region));
-
-    const now = new Date();
-    const monthFormatter = new Intl.DateTimeFormat('fr-FR', { month: 'short', year: '2-digit' });
-    const monthlyMap = new Map<string, any>();
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      monthlyMap.set(mk, {
-        monthKey: mk,
-        label: monthFormatter.format(d),
-        permitAmount: 0,
-        taxAmount: 0,
-        licenceAmodiationAmount: 0,
-        taxeAmodiationAmount: 0,
-        amodiationAmount: 0,
-        infractionAmount: 0,
-        totalRevenue: 0,
-        permitsResident: 0,
-        permitsResidentPetite: 0,
-        permitsResidentGrande: 0,
-        permitsResidentGibierEau: 0,
-        permitsCoutumier: 0,
-        permitsTouriste: 0,
-        permitsTouriste7: 0,
-        permitsTouriste15: 0,
-        permitsTouriste30: 0,
-        permitsTouristePetite: 0,
-        permitsTouristeGrande: 0,
-        permitsTouristeGibierEau: 0,
-        permitsTotal: 0,
-        prelevementsCount: 0,
-        taxesCount: 0,
-        infractionsCount: 0,
-      });
-    }
-
-    const permitsSummary = {
-      total: 0,
-      active: 0,
-      resident: 0,
-      residentPetite: 0,
-      residentGrande: 0,
-      residentGibierEau: 0,
-      coutumier: 0,
-      touriste: 0,
-      touriste7: 0,
-      touriste15: 0,
-      touriste30: 0,
-      touristePetite: 0,
-      touristePetite7: 0,
-      touristePetite15: 0,
-      touristePetite30: 0,
-      touristeGrande: 0,
-      touristeGrande7: 0,
-      touristeGrande15: 0,
-      touristeGrande30: 0,
-      touristeGibierEau: 0,
-      touristeGibierEau7: 0,
-      touristeGibierEau15: 0,
-      touristeGibierEau30: 0,
-      other: 0,
-    };
-
-    const revenues = {
-      total: 0,
-      permitAmount: 0,
-      taxAmount: 0,
-      licenceAmodiationAmount: 0,
-      licenceAmodiationCount: 0,
-      taxeAmodiationAmount: 0,
-      taxeAmodiationCount: 0,
-      infractionAmount: 0,
-      residentAmount: 0,
-      coutumierAmount: 0,
-      touristeAmount: 0,
-    };
-
-    const permitHunterIds = new Set<number>();
-    const latestPermitByHunter = new Map<number, any>();
-
-    for (const p of sectorPermits) {
-      const price = Number(p.price || 0);
-      const st = String(p.status || '').toLowerCase();
-      permitsSummary.total += 1;
-      if (st === 'active' || st === 'actif') permitsSummary.active += 1;
-      revenues.permitAmount += price;
-
-      const hid = Number(p.hunter_id);
-      if (Number.isFinite(hid) && hid > 0) {
-        permitHunterIds.add(hid);
-        const prev = latestPermitByHunter.get(hid);
-        const curTs = p.issued_at ? new Date(p.issued_at).getTime() : 0;
-        const prevTs = prev?.issued_at ? new Date(prev.issued_at).getTime() : 0;
-        if (!prev || curTs >= prevTs) latestPermitByHunter.set(hid, p);
-      }
-
-      const fullHint = `${p.pc_genre || ''} ${p.pc_groupe || ''} ${p.pc_sous_categorie || ''} ${p.pc_label || ''} ${p.category_id || ''} ${p.permit_type || ''} ${p.hunter_category || ''}`;
-      const hNorm = norm(fullHint);
-      const isTouriste = hNorm.includes('tourist');
-      const isCoutumier = !isTouriste && hNorm.includes('coutum');
-      const isResident = !isTouriste && !isCoutumier && (hNorm.includes('residen') || hNorm.includes('petitechasse') || hNorm.includes('grandechasse') || hNorm.includes('gibiereau'));
-
-      let days: number | null = null;
-      if (p.validity_days != null && Number.isFinite(Number(p.validity_days))) {
-        days = Number(p.validity_days);
-      } else if (p.pc_default_validity_days != null && Number.isFinite(Number(p.pc_default_validity_days))) {
-        days = Number(p.pc_default_validity_days);
-      } else if (p.issued_at && p.expiry_date) {
-        const diff = Math.round((new Date(p.expiry_date).getTime() - new Date(p.issued_at).getTime()) / 86400000);
-        if (Number.isFinite(diff) && diff > 0) days = diff;
-      }
-
-      let tier: 't7' | 't15' | 't30' | null = null;
-      let resSub: 'petite' | 'grande' | 'gibier' | null = null;
-      let tourSub: 'petite' | 'grande' | 'gibier' | null = null;
-      if (isTouriste) {
-        permitsSummary.touriste += 1;
-        revenues.touristeAmount += price;
-        tier = classifyTier(fullHint, days);
-        if (tier === 't7') permitsSummary.touriste7 += 1;
-        else if (tier === 't15') permitsSummary.touriste15 += 1;
-        else permitsSummary.touriste30 += 1;
-
-        if (hNorm.includes('grande')) {
-          tourSub = 'grande';
-          permitsSummary.touristeGrande += 1;
-          if (tier === 't7') permitsSummary.touristeGrande7 += 1;
-          else if (tier === 't15') permitsSummary.touristeGrande15 += 1;
-          else permitsSummary.touristeGrande30 += 1;
-        } else if (hNorm.includes('gibier') || hNorm.includes('eau')) {
-          tourSub = 'gibier';
-          permitsSummary.touristeGibierEau += 1;
-          if (tier === 't7') permitsSummary.touristeGibierEau7 += 1;
-          else if (tier === 't15') permitsSummary.touristeGibierEau15 += 1;
-          else permitsSummary.touristeGibierEau30 += 1;
-        } else {
-          tourSub = 'petite';
-          permitsSummary.touristePetite += 1;
-          if (tier === 't7') permitsSummary.touristePetite7 += 1;
-          else if (tier === 't15') permitsSummary.touristePetite15 += 1;
-          else permitsSummary.touristePetite30 += 1;
-        }
-      } else if (isCoutumier) {
-        permitsSummary.coutumier += 1;
-        revenues.coutumierAmount += price;
-      } else if (isResident) {
-        permitsSummary.resident += 1;
-        revenues.residentAmount += price;
-        if (hNorm.includes('grande')) {
-          permitsSummary.residentGrande += 1;
-          resSub = 'grande';
-        } else if (hNorm.includes('gibier') || hNorm.includes('eau')) {
-          permitsSummary.residentGibierEau += 1;
-          resSub = 'gibier';
-        } else {
-          permitsSummary.residentPetite += 1;
-          resSub = 'petite';
-        }
-      } else {
-        permitsSummary.other += 1;
-      }
-
-      if (p.issued_at) {
-        const d = new Date(p.issued_at);
-        if (!Number.isNaN(d.getTime())) {
-          const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-          const m = monthlyMap.get(mk);
-          if (m) {
-            m.permitAmount += price;
-            m.totalRevenue += price;
-            m.permitsTotal += 1;
-            if (isTouriste) {
-              m.permitsTouriste += 1;
-              if (tier === 't7') m.permitsTouriste7 += 1;
-              else if (tier === 't15') m.permitsTouriste15 += 1;
-              else m.permitsTouriste30 += 1;
-              if (tourSub === 'grande') m.permitsTouristeGrande += 1;
-              else if (tourSub === 'gibier') m.permitsTouristeGibierEau += 1;
-              else m.permitsTouristePetite += 1;
-            } else if (isCoutumier) {
-              m.permitsCoutumier += 1;
-            } else {
-              m.permitsResident += 1;
-              if (resSub === 'grande') m.permitsResidentGrande += 1;
-              else if (resSub === 'gibier') m.permitsResidentGibierEau += 1;
-              else m.permitsResidentPetite += 1;
-            }
-          }
-        }
-      }
-    }
-
-    for (const lic of sectorLicences) {
-      const amt = Number(lic.amount || 0);
-      revenues.licenceAmodiationAmount += amt;
-      revenues.licenceAmodiationCount += 1;
-      if (lic.paid_at) {
-        const d = new Date(lic.paid_at);
-        if (!Number.isNaN(d.getTime())) {
-          const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-          const m = monthlyMap.get(mk);
-          if (m) {
-            m.licenceAmodiationAmount += amt;
-            m.amodiationAmount += amt;
-            m.totalRevenue += amt;
-          }
-        }
-      }
-    }
-
-    for (const ap of sectorAmodiationPays) {
-      const amt = Number(ap.amount || 0);
-      revenues.taxeAmodiationAmount += amt;
-      revenues.taxeAmodiationCount += 1;
-      if (ap.paid_at) {
-        const d = new Date(ap.paid_at);
-        if (!Number.isNaN(d.getTime())) {
-          const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-          const m = monthlyMap.get(mk);
-          if (m) {
-            m.taxeAmodiationAmount += amt;
-            m.amodiationAmount += amt;
-            m.totalRevenue += amt;
-          }
-        }
-      }
-    }
-
-    const huntersSummary = {
-      total: sectorHunters.length,
-      withPermit: permitHunterIds.size,
-      resident: 0,
-      coutumier: 0,
-      touriste: 0,
-      touriste7: 0,
-      touriste15: 0,
-      touriste30: 0,
-    };
-    for (const h of sectorHunters) {
-      const cat = norm(h.category);
-      const lp = latestPermitByHunter.get(Number(h.id));
-      if (cat.includes('tourist')) {
-        huntersSummary.touriste += 1;
-        const hint = `${h.category || ''} ${lp?.category_id || ''} ${lp?.permit_type || ''} ${lp?.pc_sous_categorie || ''} ${lp?.pc_label || ''}`;
-        const days = lp?.validity_days ? Number(lp.validity_days) : lp?.pc_default_validity_days ? Number(lp.pc_default_validity_days) : null;
-        const tier = classifyTier(hint, days);
-        if (tier === 't7') huntersSummary.touriste7 += 1;
-        else if (tier === 't15') huntersSummary.touriste15 += 1;
-        else huntersSummary.touriste30 += 1;
-      } else if (cat.includes('coutum')) {
-        huntersSummary.coutumier += 1;
-      } else {
-        huntersSummary.resident += 1;
-      }
-    }
-
-    for (const t of sectorTaxes) {
-      const amt = Number(t.amount || 0);
-      revenues.taxAmount += amt;
-      if (t.issued_at) {
-        const d = new Date(t.issued_at);
-        if (!Number.isNaN(d.getTime())) {
-          const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-          const m = monthlyMap.get(mk);
-          if (m) {
-            m.taxAmount += amt;
-            m.totalRevenue += amt;
-            m.taxesCount += 1;
-          }
-        }
-      }
-    }
-
-    let totalPrelevements = 0;
-    for (const pr of sectorPrelevements) {
-      const qty = Math.max(1, Number(pr.quantity || 1));
-      totalPrelevements += qty;
-      if (pr.created_at) {
-        const d = new Date(pr.created_at);
-        if (!Number.isNaN(d.getTime())) {
-          const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-          const m = monthlyMap.get(mk);
-          if (m) m.prelevementsCount += qty;
-        }
-      }
-    }
-
-    let contrevenantsCount = 0;
-    for (const inf of sectorInfractions) {
-      const amt = Number(inf.montant || 0);
-      revenues.infractionAmount += amt;
-      contrevenantsCount += Number(inf.contr_count || 0);
-      if (inf.inf_date) {
-        const d = new Date(inf.inf_date);
-        if (!Number.isNaN(d.getTime())) {
-          const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-          const m = monthlyMap.get(mk);
-          if (m) {
-            m.infractionAmount += amt;
-            m.totalRevenue += amt;
-            m.infractionsCount += 1;
-          }
-        }
-      }
-    }
-
-    revenues.total =
-      revenues.permitAmount +
-      revenues.taxAmount +
-      revenues.licenceAmodiationAmount +
-      revenues.taxeAmodiationAmount +
-      revenues.infractionAmount;
-
-    return res.json({
-      scope: {
-        region: userRegion || null,
-        departement: userDept || null,
-      },
-      hunters: huntersSummary,
-      permits: permitsSummary,
-      revenues,
-      activity: {
-        prelevementsCount: totalPrelevements,
-        taxesCount: sectorTaxes.length,
-        taxesAmount: revenues.taxAmount,
-        infractionsCount: sectorInfractions.length,
-        contrevenantsCount,
-        subAgentsCount: sectorSubAgents.length,
-        pendingPermitRequestsCount: sectorPendingReqs.length,
-      },
-      monthly: Array.from(monthlyMap.values()),
-    });
+    const payload = await computeTerritoryDashboardStats({ mode: 'sector', userId, reqUser });
+    return res.json(payload);
   } catch (error) {
     console.error('Erreur /api/stats/sector/dashboard:', error);
     return res.status(500).json({ message: 'Erreur lors du chargement du tableau de bord secteur' });
+  }
+});
+
+// GET /api/stats/regional/dashboard - Synthèse régionale consolidée + données désagrégées (par secteur, catégorie et espèce)
+router.get('/regional/dashboard', isAuthenticated, async (req, res) => {
+  try {
+    const reqUser = (req as any).user || (req as any).session?.user;
+    const userId = reqUser?.id ? Number(reqUser.id) : null;
+    if (!userId) {
+      return res.status(401).json({ message: 'Utilisateur non authentifié' });
+    }
+    const filterDept = typeof req.query.departement === 'string' ? req.query.departement.trim() : '';
+    const payload = await computeTerritoryDashboardStats({
+      mode: 'region',
+      userId,
+      reqUser,
+      filterDept: filterDept || undefined,
+    });
+    return res.json(payload);
+  } catch (error) {
+    console.error('Erreur /api/stats/regional/dashboard:', error);
+    return res.status(500).json({ message: 'Erreur lors du chargement du tableau de bord régional' });
   }
 });
 

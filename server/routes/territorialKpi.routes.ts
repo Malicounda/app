@@ -848,6 +848,9 @@ router.get('/overview', async (req: Request, res: Response) => {
           huntersTouriste30: number;
           huntersTotal: number;
           permitsTotal: number;
+          permitsPetiteChasse: number;
+          permitsGrandeChasse: number;
+          permitsGibierEau: number;
         }
       >();
       for (let m = 0; m < 12; m++) {
@@ -864,6 +867,9 @@ router.get('/overview', async (req: Request, res: Response) => {
           huntersTouriste30: 0,
           huntersTotal: 0,
           permitsTotal: 0,
+          permitsPetiteChasse: 0,
+          permitsGrandeChasse: 0,
+          permitsGibierEau: 0,
         });
       }
 
@@ -953,6 +959,14 @@ router.get('/overview', async (req: Request, res: Response) => {
         const entry = monthlyFluxMap.get(mk);
         if (!entry) continue;
         entry.permitsTotal++;
+        const pHint = norm(`${p.type || ''} ${p.categoryId || ''} ${p.categorySousCategorie || ''} ${p.categoryLabel || ''}`);
+        if (pHint.includes('eau') || pHint.includes('waterfowl')) {
+          entry.permitsGibierEau++;
+        } else if (pHint.includes('grande')) {
+          entry.permitsGrandeChasse++;
+        } else {
+          entry.permitsPetiteChasse++;
+        }
       }
       const monthlyFlux = Array.from(monthlyFluxMap.values()).sort((a, b) =>
         a.monthKey.localeCompare(b.monthKey)

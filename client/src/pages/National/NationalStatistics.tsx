@@ -53,10 +53,22 @@ interface NationalAggregates {
 
 interface RegionAggregateRow {
   region: string;
+  agentsCount?: number;
+  huntersCount?: number;
   activePermits: number;
+  permitsTotal?: number;
+  permitsResident?: number;
+  permitsCoutumier?: number;
+  permitsTouriste?: number;
   piecesAbattues: number;
-  revenue: number;
+  taxesCount?: number;
   taxAmount?: number;
+  permitAmount?: number;
+  amodiationAmount?: number;
+  infractionsCount?: number;
+  infractionAmount?: number;
+  revenue: number;
+  totalRevenue?: number;
 }
 
 // Interfaces pour les données d'armes
@@ -84,6 +96,7 @@ interface WeaponByPermitCategory {
 
 interface WeaponByRegion {
   region: string;
+  permitCategory?: string;
   brand: string;
   weaponType: string;
   caliber?: string;
@@ -139,6 +152,9 @@ export interface TerritorialMonthlyFluxRow {
   huntersTouriste30?: number;
   huntersTotal: number;
   permitsTotal: number;
+  permitsPetiteChasse?: number;
+  permitsGrandeChasse?: number;
+  permitsGibierEau?: number;
 }
 
 export interface TerritorialStatsScope {
@@ -1204,7 +1220,7 @@ export default function NationalStatistics({
 
   // Détails infraction (dialog)
   const [viewInfraction, setViewInfraction] = useState<InfractionRow | null>(null);
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [imagePreview, setImagePreview] = useState<{ url: string; title: string; isPdf?: boolean } | null>(null);
   type ContrevenantFull = {
     id: number;
     nom?: string;
@@ -1228,20 +1244,44 @@ export default function NationalStatistics({
     staleTime: 5_000,
   });
 
-  const getBlobUrl = (data: any) => {
+  const formatFiliation = (raw: any): string => {
+    if (!raw) return '';
+    try {
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (parsed && typeof parsed === 'object') {
+        const parts: string[] = [];
+        if (parsed.pere) parts.push(`Père : ${parsed.pere}`);
+        if (parsed.mere) parts.push(`Mère : ${parsed.mere}`);
+        if (parts.length > 0) return parts.join(' - ');
+      }
+    } catch {
+      // texte simple
+    }
+    return String(raw);
+  };
+
+  const getMediaPreview = (data: any): { url: string; isPdf: boolean } | null => {
     try {
       if (!data) return null;
       if (typeof data === 'string') {
-        const byteChars = atob(data);
-        const byteNumbers = new Array(byteChars.length);
-        for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
-        const byteArray = new Uint8Array(byteNumbers);
-        const blob = new Blob([byteArray], { type: 'image/*' });
-        return URL.createObjectURL(blob);
+        const trimmed = data.trim();
+        if (!trimmed) return null;
+        if (/^(https?:\/\/|\/|data:)/i.test(trimmed)) {
+          const isPdf = trimmed.toLowerCase().startsWith('data:application/pdf') || /\.pdf(\?|$)/i.test(trimmed);
+          return { url: trimmed, isPdf };
+        }
+        const byteChars = atob(trimmed);
+        const byteArray = new Uint8Array(byteChars.length);
+        for (let i = 0; i < byteChars.length; i++) byteArray[i] = byteChars.charCodeAt(i);
+        const isPdf = byteArray.length >= 4 && byteArray[0] === 0x25 && byteArray[1] === 0x50 && byteArray[2] === 0x44 && byteArray[3] === 0x46;
+        const mime = isPdf ? 'application/pdf' : 'image/*';
+        return { url: URL.createObjectURL(new Blob([byteArray], { type: mime })), isPdf };
       }
       if (data?.type === 'Buffer' && Array.isArray(data?.data)) {
-        const blob = new Blob([new Uint8Array(data.data)], { type: 'image/*' });
-        return URL.createObjectURL(blob);
+        const byteArray = new Uint8Array(data.data);
+        const isPdf = byteArray.length >= 4 && byteArray[0] === 0x25 && byteArray[1] === 0x50 && byteArray[2] === 0x44 && byteArray[3] === 0x46;
+        const mime = isPdf ? 'application/pdf' : 'image/*';
+        return { url: URL.createObjectURL(new Blob([byteArray], { type: mime })), isPdf };
       }
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
     return null;
@@ -4159,54 +4199,71 @@ export default function NationalStatistics({
 
                       <div className="border-t border-slate-200 pt-4">
                         <div className="flex items-center justify-between mb-3">
-                          <h4 className="text-sm font-semibold text-slate-800">
+                          <h4 className="text-sm font-bold text-slate-950">
                             Détail des infractions ({displayedInfractionsData.length})
                           </h4>
                         </div>
                         {displayedInfractionsData.length === 0 ? (
-                          <div className="text-sm text-muted-foreground">Aucune infraction trouvée.</div>
-                        ) : (
-                          <div className="overflow-x-auto">
-                            <table className="min-w-full divide-y divide-gray-200">
-                              <thead className="bg-gray-50">
-                                <tr>
-                                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Date</th>
-                                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nature</th>
-                                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Code visé</th>
-                                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Article</th>
-                                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Agent verbalisateur</th>
-                                  {!isSubZoneMode && (
-                                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Région</th>
-                                  )}
-                                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{geoUnitLabel}</th>
-                                  <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Montant</th>
-                                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
-                                </tr>
-                              </thead>
-                              <tbody className="bg-white divide-y divide-gray-200">
-                                {(displayedInfractionsData || []).map((row: any) => (
-                                  <tr key={row.id}>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm">{row.date_infraction ? new Date(row.date_infraction).toLocaleDateString('fr-FR') : ''}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm">{row.nature || ''}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm">{row.code || ''}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm">{row.article_code || ''}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm">{[row.agent_prenom, row.agent_nom].filter(Boolean).join(' ')}</td>
+                          <div className="text-sm font-medium text-slate-800">Aucune infraction trouvée.</div>
+                        ) : (() => {
+                          const totalInfractionsMontant = (displayedInfractionsData || []).reduce(
+                            (sum: number, row: any) => sum + Number(row.montant_chiffre || 0),
+                            0
+                          );
+                          return (
+                            <div className="overflow-x-auto rounded-xl border border-slate-300 bg-white text-slate-950">
+                              <table className="w-full text-xs sm:text-sm border-collapse min-w-[780px]">
+                                <thead>
+                                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-900">
+                                    <th className="px-4 py-2.5 text-left">Date</th>
+                                    <th className="px-3 py-2.5 text-left">Nature</th>
+                                    <th className="px-3 py-2.5 text-left">Code visé</th>
+                                    <th className="px-3 py-2.5 text-left">Article</th>
+                                    <th className="px-3 py-2.5 text-left">Agent verbalisateur</th>
                                     {!isSubZoneMode && (
-                                      <td className="px-4 py-2 whitespace-nowrap text-sm">{row.region || ''}</td>
+                                      <th className="px-3 py-2.5 text-left">Région</th>
                                     )}
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm">{prettyDepartment(row.departement)}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-medium text-emerald-700">
-                                      {Number(row.montant_chiffre || 0).toLocaleString('fr-FR')} FCFA
-                                    </td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm">
-                                      <Button size="sm" variant="outline" onClick={()=> setViewInfraction(row)}>Voir</Button>
-                                    </td>
+                                    <th className="px-3 py-2.5 text-left">{geoUnitLabel}</th>
+                                    <th className="px-3 py-2.5 text-right">Montant</th>
+                                    <th className="px-4 py-2.5 text-left">Actions</th>
                                   </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
+                                </thead>
+                                <tbody className="bg-white divide-y divide-slate-200">
+                                  {(displayedInfractionsData || []).map((row: any) => (
+                                    <tr key={row.id} className="hover:bg-slate-50 transition-colors">
+                                      <td className="px-4 py-2.5 whitespace-nowrap font-medium text-slate-900 tabular-nums">{row.date_infraction ? new Date(row.date_infraction).toLocaleDateString('fr-FR') : '-'}</td>
+                                      <td className="px-3 py-2.5 whitespace-nowrap font-semibold text-slate-950">{row.nature || '-'}</td>
+                                      <td className="px-3 py-2.5 whitespace-nowrap font-medium text-slate-900">{row.code || '-'}</td>
+                                      <td className="px-3 py-2.5 whitespace-nowrap font-medium text-slate-900">{row.article_code || '-'}</td>
+                                      <td className="px-3 py-2.5 whitespace-nowrap font-medium text-slate-900">{[row.agent_prenom, row.agent_nom].filter(Boolean).join(' ') || '-'}</td>
+                                      {!isSubZoneMode && (
+                                        <td className="px-3 py-2.5 whitespace-nowrap font-semibold text-slate-950">{row.region || '-'}</td>
+                                      )}
+                                      <td className="px-3 py-2.5 whitespace-nowrap font-medium text-slate-900">{prettyDepartment(row.departement)}</td>
+                                      <td className="px-3 py-2.5 whitespace-nowrap text-right font-bold text-slate-950 tabular-nums">
+                                        {Number(row.montant_chiffre || 0).toLocaleString('fr-FR')} FCFA
+                                      </td>
+                                      <td className="px-4 py-2.5 whitespace-nowrap">
+                                        <Button size="sm" variant="outline" className="border-slate-300 text-slate-950 hover:bg-slate-100" onClick={()=> setViewInfraction(row)}>Voir</Button>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                                <tfoot>
+                                  <tr className="bg-emerald-50 border-t-2 border-slate-300 font-bold text-slate-950">
+                                    <td colSpan={isSubZoneMode ? 6 : 7} className="px-4 py-2.5 uppercase text-xs">
+                                      Total ({displayedInfractionsData.length} infraction{displayedInfractionsData.length > 1 ? 's' : ''})
+                                    </td>
+                                    <td className="px-3 py-2.5 whitespace-nowrap text-right text-slate-950 tabular-nums">
+                                      {Math.round(totalInfractionsMontant).toLocaleString('fr-FR')} FCFA
+                                    </td>
+                                    <td className="px-4 py-2.5"></td>
+                                  </tr>
+                                </tfoot>
+                              </table>
+                            </div>
+                          );
+                        })()}
                       </div>
                     </>
                   )}
@@ -4214,165 +4271,225 @@ export default function NationalStatistics({
               </Card>
               {/* Dialog de détails d'infraction */}
               <Dialog open={!!viewInfraction} onOpenChange={(o)=> !o && setViewInfraction(null)}>
-                <DialogContent className="w-[95vw] sm:max-w-xl md:max-w-2xl lg:max-w-3xl max-h-[90vh] overflow-y-auto">
-                  <DialogHeader>
-                    <DialogTitle>Détails de l'infraction</DialogTitle>
+                <DialogContent className="w-[calc(100vw-1.5rem)] max-w-3xl max-h-[90vh] overflow-y-auto p-4 sm:p-5 bg-white border border-slate-300 text-slate-950 gap-3.5">
+                  <DialogHeader className="pb-2 border-b border-slate-200">
+                    <DialogTitle className="text-base sm:text-lg font-bold text-slate-950">Détails de l'infraction</DialogTitle>
                   </DialogHeader>
                   {viewInfraction && (()=>{
                     const vi: any = viewInfraction;
-                    const photoInfractionUrl = getBlobUrl(vi.photo_infraction);
-                    const photoQuittanceUrl = getBlobUrl(vi.photo_quittance);
+                    const photoInfraction = getMediaPreview(vi.photo_infraction);
+                    const photoQuittance = getMediaPreview(vi.photo_quittance);
                     const offenders: any[] = Array.isArray(vi.contrevenants) ? vi.contrevenants : [];
                     const primary = offenders[0];
                     const fullPrimary = primary ? (Array.isArray(allContrevenants) ? allContrevenants : []).find((x: any)=> x.id === primary.id) : null;
-                    const primaryPhoto = getBlobUrl(fullPrimary?.photo);
-                    const primaryPiece = getBlobUrl(fullPrimary?.piece_identite);
-                    const primaryBio = getBlobUrl(fullPrimary?.donnees_biometriques);
+                    const primaryPhoto = getMediaPreview(fullPrimary?.photo);
+                    const primaryPiece = getMediaPreview(fullPrimary?.piece_identite);
+                    const primaryBio = getMediaPreview(fullPrimary?.donnees_biometriques);
+                    const filiationText = formatFiliation(fullPrimary?.filiation);
                     const dateStr = vi.date_infraction ? new Date(vi.date_infraction).toLocaleString('fr-FR') : '-';
                     const createdStr = vi.created_at ? new Date(vi.created_at).toLocaleString('fr-FR') : null;
+
+                    const renderThumb = (
+                      media: { url: string; isPdf: boolean } | null,
+                      title: string,
+                      imgClass: string,
+                      emptyLabel: string
+                    ) => {
+                      if (!media) {
+                        return (
+                          <div className="h-20 px-4 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center text-[11px] font-medium text-slate-600 whitespace-nowrap">
+                            {emptyLabel}
+                          </div>
+                        );
+                      }
+                      if (media.isPdf) {
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => setImagePreview({ url: media.url, title, isPdf: true })}
+                            className="h-20 px-4 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-400 transition-colors flex flex-col items-center justify-center gap-1 text-[11px] font-semibold text-slate-950"
+                            title={`Ouvrir : ${title}`}
+                          >
+                            <FileText className="h-6 w-6 text-slate-800" />
+                            <span>PDF</span>
+                          </button>
+                        );
+                      }
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => setImagePreview({ url: media.url, title, isPdf: false })}
+                          className="inline-flex w-fit max-w-full rounded-lg border border-slate-200 bg-slate-50 p-1 hover:border-slate-500 transition-colors cursor-zoom-in overflow-hidden"
+                          title={`Cliquer pour agrandir : ${title}`}
+                        >
+                          <img
+                            src={media.url}
+                            alt={title}
+                            className={`block ${imgClass} w-auto h-auto max-w-full object-contain rounded`}
+                          />
+                        </button>
+                      );
+                    };
+
+                    const docItems: Array<{ key: string; title: string; media: { url: string; isPdf: boolean } | null; empty: string }> = [
+                      ...(primaryPiece ? [{ key: 'piece', title: "Pièce d'identité", media: primaryPiece, empty: 'Aucune pièce' }] : []),
+                      ...(primaryBio ? [{ key: 'bio', title: 'Biométrie', media: primaryBio, empty: 'Aucune donnée' }] : []),
+                      { key: 'infraction', title: 'Photo infraction', media: photoInfraction, empty: 'Aucune image' },
+                      { key: 'quittance', title: 'Quittance', media: photoQuittance, empty: 'Aucune image' },
+                    ];
+
                     return (
-                      <div className="space-y-4">
-                        {/* Top responsive layout */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                          {/* Left: Primary offender card */}
-                          <div className="border rounded p-2 space-y-2">
-                            <div className="text-xs font-semibold text-center">Contrevenant</div>
+                      <div className="space-y-3.5">
+                        {/* Section supérieure équilibrée (même hauteur, zéro espace vide) */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-stretch">
+                          {/* Gauche : Contrevenant */}
+                          <div className="border border-slate-300 rounded-xl p-3.5 bg-white flex flex-col">
+                            <div className="text-xs font-bold uppercase tracking-wider text-slate-900 text-center pb-2 border-b border-slate-200">
+                              Contrevenant
+                            </div>
                             {contrevenantsLoading ? (
-                              <div className="text-xs text-muted-foreground">Chargement...</div>
+                              <div className="flex-1 flex items-center justify-center text-xs font-medium text-slate-700 py-6">
+                                Chargement...
+                              </div>
                             ) : primary ? (
-                              <>
-                                {/* Large photo with caption */}
-                                {primaryPhoto ? (
-                                  <div>
-                                    <img
-                                      src={primaryPhoto}
-                                      alt="Photo contrevenant"
-                                      className="w-full h-32 object-cover rounded border cursor-zoom-in"
-                                      onClick={()=> setImagePreview(primaryPhoto)}
-                                    />
-                                    <div className="mt-1 text-center text-xs font-medium">{[primary?.prenom, primary?.nom].filter(Boolean).join(' ')}</div>
+                              <div className="flex-1 flex flex-col items-center justify-center gap-2.5 pt-3">
+                                {renderThumb(primaryPhoto, 'Photo du contrevenant', 'max-h-40', 'Aucune photo')}
+                                <div className="text-center space-y-1 w-full">
+                                  <div className="text-sm font-bold text-slate-950">
+                                    {[primary?.prenom, primary?.nom].filter(Boolean).join(' ') || '-'}
                                   </div>
-                                ) : (
-                                  <div className="h-32 w-full rounded border flex items-center justify-center text-xs text-muted-foreground">Aucune photo</div>
-                                )}
-                                {/* Piece and biometrics as thumbnails */}
-                                <div className="flex gap-2 justify-center">
-                                  {primaryPiece && (
-                                    <img
-                                      src={primaryPiece}
-                                      alt="Pièce d'identité"
-                                      className="h-12 w-12 object-cover rounded border cursor-zoom-in"
-                                      onClick={()=> setImagePreview(primaryPiece)}
-                                    />
-                                  )}
-                                  {primaryBio && (
-                                    <img
-                                      src={primaryBio}
-                                      alt="Données biométriques"
-                                      className="h-12 w-12 object-cover rounded border cursor-zoom-in"
-                                      onClick={()=> setImagePreview(primaryBio)}
-                                    />
+                                  <div className="text-xs font-medium text-slate-800 break-words">
+                                    {fullPrimary?.type_piece || '-'} - {fullPrimary?.numero_piece || primary?.numero_piece || '-'}
+                                  </div>
+                                  {filiationText && (
+                                    <div className="text-xs font-medium text-slate-900 break-words">
+                                      Filiation : {filiationText}
+                                    </div>
                                   )}
                                 </div>
-                                {/* Card-side info */}
-                                <div className="text-xs text-muted-foreground text-center">
-                                  {fullPrimary?.type_piece || '-'} • {fullPrimary?.numero_piece || primary?.numero_piece || '-'}
-                                </div>
-                                {fullPrimary?.filiation && (
-                                  <div className="text-xs text-center">Filiation: {fullPrimary.filiation}</div>
-                                )}
-                              </>
+                              </div>
                             ) : (
-                              <div className="text-xs text-muted-foreground">Aucun contrevenant lié</div>
+                              <div className="flex-1 flex items-center justify-center text-xs font-medium text-slate-700 py-6">
+                                Aucun contrevenant lié
+                              </div>
                             )}
                           </div>
 
-                          {/* Combined Info section */}
-                          <div className="border rounded p-3 space-y-3">
-                            <div className="text-sm font-semibold text-center">Informations de l'infraction</div>
-                            <div className="space-y-2 text-sm">
-                              <div className="flex justify-between">
-                                <span className="text-muted-foreground">Nature:</span>
-                                <span className="font-medium">{vi.nature || '-'}</span>
+                          {/* Droite : Informations de l'infraction */}
+                          <div className="border border-slate-300 rounded-xl p-3.5 bg-white flex flex-col">
+                            <div className="text-xs font-bold uppercase tracking-wider text-slate-900 text-center pb-2 border-b border-slate-200">
+                              Informations de l'infraction
+                            </div>
+                            <div className="flex-1 flex flex-col justify-between pt-3 space-y-2 text-xs sm:text-sm">
+                              <div className="space-y-1.5">
+                                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                                  <span className="font-medium text-slate-700">Nature :</span>
+                                  <span className="font-semibold text-slate-950 text-right break-words">{vi.nature || '-'}</span>
+                                </div>
+                                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                                  <span className="font-medium text-slate-700">Code visé :</span>
+                                  <span className="font-semibold text-slate-950 text-right break-words">{vi.code || '-'}</span>
+                                </div>
+                                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                                  <span className="font-medium text-slate-700">Article :</span>
+                                  <span className="font-semibold text-slate-950 text-right break-words">{vi.article_code || '-'}</span>
+                                </div>
+                                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                                  <span className="font-medium text-slate-700">Agent verbalisateur :</span>
+                                  <span className="font-semibold text-slate-950 text-right break-words">{[vi.agent_prenom, vi.agent_nom].filter(Boolean).join(' ') || '-'}</span>
+                                </div>
+                                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                                  <span className="font-medium text-slate-700">Date infraction :</span>
+                                  <span className="font-semibold text-slate-950 text-right tabular-nums">{dateStr}</span>
+                                </div>
+                                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                                  <span className="font-medium text-slate-700">Enregistré le :</span>
+                                  <span className="font-semibold text-slate-950 text-right tabular-nums">{createdStr || '-'}</span>
+                                </div>
+                                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                                  <span className="font-medium text-slate-700">Lieu :</span>
+                                  <span className="font-semibold text-slate-950 text-right break-words">{[vi.region, vi.departement, vi.commune].filter(Boolean).join(' / ') || '-'}</span>
+                                </div>
                               </div>
-                              <div className="flex justify-between">
-                                <span className="text-muted-foreground">Code visé:</span>
-                                <span className="font-medium">{vi.code || '-'}</span>
-                              </div>
-                              <div className="flex justify-between">
-                                <span className="text-muted-foreground">Article:</span>
-                                <span className="font-medium">{vi.article_code || '-'}</span>
-                              </div>
-                              <div className="flex justify-between">
-                                <span className="text-muted-foreground">Agent verbalisateur:</span>
-                                <span className="font-medium">{[vi.agent_prenom, vi.agent_nom].filter(Boolean).join(' ') || '-'}</span>
-                              </div>
-                              <div className="flex justify-between">
-                                <span className="text-muted-foreground">Date infraction:</span>
-                                <span className="font-medium">{dateStr}</span>
-                              </div>
-                              <div className="flex justify-between">
-                                <span className="text-muted-foreground">Enregistré le:</span>
-                                <span className="font-medium">{createdStr || '-'}</span>
-                              </div>
-                              <div className="flex justify-between">
-                                <span className="text-muted-foreground">Lieu:</span>
-                                <span className="font-medium">{[vi.region, vi.departement, vi.commune].filter(Boolean).join(' / ') || '-'}</span>
-                              </div>
-                              <hr className="my-2" />
-                              <div className="flex justify-between">
-                                <span className="text-muted-foreground">Montant:</span>
-                                <span className="font-semibold text-lg">{Number(vi.montant_chiffre || 0).toLocaleString('fr-FR')} FCFA</span>
-                              </div>
-                              <div className="flex justify-between">
-                                <span className="text-muted-foreground">N° Quittance:</span>
-                                <span className="font-semibold">{vi.numero_quittance || '-'}</span>
+                              <div className="border-t border-slate-200 pt-2 space-y-1">
+                                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                                  <span className="font-medium text-slate-700">Montant :</span>
+                                  <span className="font-bold text-base text-slate-950 tabular-nums">{Number(vi.montant_chiffre || 0).toLocaleString('fr-FR')} FCFA</span>
+                                </div>
+                                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                                  <span className="font-medium text-slate-700">N° Quittance :</span>
+                                  <span className="font-bold text-slate-950 tabular-nums break-all">{vi.numero_quittance || '-'}</span>
+                                </div>
                               </div>
                             </div>
                           </div>
                         </div>
 
-                        {/* Bottom media section */}
-                        <div className="grid grid-cols-2 gap-3">
-                          <div className="border rounded p-2">
-                            <div className="text-xs font-semibold mb-1 text-center">Photo infraction</div>
-                            {photoInfractionUrl ? (
-                              <img
-                                src={photoInfractionUrl}
-                                alt="Infraction"
-                                className="w-full h-24 object-cover rounded border cursor-zoom-in"
-                                onClick={()=> setImagePreview(photoInfractionUrl)}
-                              />
-                            ) : (
-                              <div className="h-24 rounded border flex items-center justify-center text-xs text-muted-foreground">Aucune image</div>
-                            )}
+                        {/* Section inférieure : Miniatures compactes des documents & photos (clic pour aperçu adapté) */}
+                        <div className="border border-slate-300 rounded-xl p-3 bg-white">
+                          <div className="flex items-center justify-between gap-2 pb-2 mb-2.5 border-b border-slate-200">
+                            <span className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                              Photos et pièces jointes
+                            </span>
+                            <span className="text-[11px] font-medium text-slate-600">
+                              Cliquer sur une miniature pour agrandir
+                            </span>
                           </div>
-                          <div className="border rounded p-2">
-                            <div className="text-xs font-semibold mb-1 text-center">Quittance</div>
-                            {photoQuittanceUrl ? (
-                              <img
-                                src={photoQuittanceUrl}
-                                alt="Quittance"
-                                className="w-full h-24 object-cover rounded border cursor-zoom-in"
-                                onClick={()=> setImagePreview(photoQuittanceUrl)}
-                              />
-                            ) : (
-                              <div className="h-24 rounded border flex items-center justify-center text-xs text-muted-foreground">Aucune image</div>
-                            )}
+                          <div className="flex flex-wrap items-end justify-center sm:justify-start gap-4">
+                            {docItems.map((doc) => (
+                              <div key={doc.key} className="flex flex-col items-center gap-1.5">
+                                {renderThumb(doc.media, doc.title, 'max-h-24 max-w-[160px]', doc.empty)}
+                                <span className="text-[11px] font-semibold text-slate-800 text-center">
+                                  {doc.title}
+                                </span>
+                              </div>
+                            ))}
                           </div>
                         </div>
                       </div>
                     );
                   })()}
-                  <DialogFooter>
-                    <Button variant="secondary" onClick={()=> setViewInfraction(null)}>Fermer</Button>
+                  <DialogFooter className="pt-2 border-t border-slate-200">
+                    <Button variant="outline" className="border-slate-300 text-slate-950 hover:bg-slate-100" onClick={()=> setViewInfraction(null)}>Fermer</Button>
                   </DialogFooter>
                 </DialogContent>
               </Dialog>
-              {/* Image Preview Dialog */}
+              {/* Dialog d'aperçu auto-adapté exactement aux proportions de la photo/document */}
               <Dialog open={!!imagePreview} onOpenChange={(o)=> !o && setImagePreview(null)}>
-                <DialogContent className="max-w-4xl">
-                  <img src={imagePreview || ''} alt="Aperçu" className="w-full h-auto object-contain rounded" />
+                <DialogContent
+                  className={
+                    imagePreview?.isPdf
+                      ? "w-[min(92vw,900px)] max-w-none max-h-[92vh] p-3 sm:p-4 bg-white border border-slate-300 text-slate-950 flex flex-col gap-3 overflow-hidden"
+                      : "w-fit min-w-[240px] max-w-[92vw] max-h-[92vh] p-3 sm:p-4 bg-white border border-slate-300 text-slate-950 flex flex-col gap-2.5 overflow-hidden"
+                  }
+                >
+                  <DialogHeader className="shrink-0 pr-8 pb-1.5 border-b border-slate-200">
+                    <DialogTitle className="text-sm font-bold text-slate-950 truncate">
+                      {imagePreview?.title || 'Aperçu du document'}
+                    </DialogTitle>
+                  </DialogHeader>
+                  {imagePreview?.isPdf ? (
+                    <div className="flex-1 min-h-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                      <iframe
+                        src={imagePreview.url}
+                        title={imagePreview.title}
+                        className="w-full h-[74vh] rounded border-0 bg-white"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50 p-1">
+                      <img
+                        src={imagePreview?.url || ''}
+                        alt={imagePreview?.title || 'Aperçu'}
+                        className="block max-w-[85vw] max-h-[75vh] w-auto h-auto object-contain rounded"
+                      />
+                    </div>
+                  )}
+                  <DialogFooter className="shrink-0">
+                    <Button variant="outline" size="sm" className="border-slate-300 text-slate-950 hover:bg-slate-100" onClick={() => setImagePreview(null)}>
+                      Fermer
+                    </Button>
+                  </DialogFooter>
                 </DialogContent>
               </Dialog>
             </TabsContent>
@@ -4716,69 +4833,97 @@ export default function NationalStatistics({
                     </div>
                   ) : (
                     <>
-                      <div className="overflow-x-auto">
-                        <table className="min-w-full divide-y divide-gray-200">
-                          <thead className="bg-gray-50">
-                            <tr>
-                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nature</th>
+                      <div className="overflow-x-auto rounded-xl border border-slate-300 bg-white text-slate-950">
+                        <table className="w-full text-xs sm:text-sm border-collapse">
+                          <thead>
+                            <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-900">
+                              <th className="px-4 py-2.5 text-left">Nature</th>
                               {groupedAlerts.regions.map(reg => (
-                                <th key={reg} className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">{reg}</th>
+                                <th key={reg} className="px-3 py-2.5 text-right">{reg}</th>
                               ))}
-                              <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Total</th>
+                              <th className="px-4 py-2.5 text-right">Total</th>
                             </tr>
                           </thead>
-                          <tbody className="bg-white divide-y divide-gray-200">
+                          <tbody className="bg-white divide-y divide-slate-200">
                             {groupedAlerts.rows.map((row) => (
-                              <tr key={row.nature}>
-                                <td className="px-4 py-2 whitespace-nowrap text-sm font-medium text-gray-900">{String(row.nature || '').toUpperCase()}</td>
+                              <tr key={row.nature} className="hover:bg-slate-50 transition-colors">
+                                <td className="px-4 py-2.5 whitespace-nowrap font-bold text-slate-950">{String(row.nature || '').toUpperCase()}</td>
                                 {groupedAlerts.regions.map(reg => (
-                                  <td key={reg} className="px-4 py-2 whitespace-nowrap text-sm text-right">{Number(row[reg] || 0).toLocaleString('fr-FR')}</td>
+                                  <td key={reg} className="px-3 py-2.5 whitespace-nowrap text-right font-medium text-slate-900 tabular-nums">{Number(row[reg] || 0).toLocaleString('fr-FR')}</td>
                                 ))}
-                                <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-semibold">{Number(row.total || 0).toLocaleString('fr-FR')}</td>
+                                <td className="px-4 py-2.5 whitespace-nowrap text-right font-bold text-slate-950 tabular-nums">{Number(row.total || 0).toLocaleString('fr-FR')}</td>
                               </tr>
                             ))}
                           </tbody>
+                          {groupedAlerts.rows.length > 0 && (
+                            <tfoot>
+                              <tr className="bg-emerald-50 border-t-2 border-slate-300 font-bold text-slate-950">
+                                <td className="px-4 py-2.5 uppercase text-xs">Total</td>
+                                {groupedAlerts.regions.map(reg => {
+                                  const regSum = groupedAlerts.rows.reduce((s, r) => s + Number(r[reg] || 0), 0);
+                                  return (
+                                    <td key={reg} className="px-3 py-2.5 whitespace-nowrap text-right tabular-nums">
+                                      {regSum.toLocaleString('fr-FR')}
+                                    </td>
+                                  );
+                                })}
+                                <td className="px-4 py-2.5 whitespace-nowrap text-right tabular-nums">
+                                  {groupedAlerts.rows.reduce((s, r) => s + Number(r.total || 0), 0).toLocaleString('fr-FR')}
+                                </td>
+                              </tr>
+                            </tfoot>
+                          )}
                         </table>
                       </div>
 
-                      <div className="overflow-x-auto">
-                        <table className="min-w-full divide-y divide-gray-200 mt-6">
-                          <thead className="bg-gray-50">
-                            <tr>
-                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Date/Heure</th>
-                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nature</th>
+                      <div className="overflow-x-auto rounded-xl border border-slate-300 bg-white text-slate-950 mt-6">
+                        <table className="w-full text-xs sm:text-sm border-collapse min-w-[760px]">
+                          <thead>
+                            <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-900">
+                              <th className="px-4 py-2.5 text-left">Date/Heure</th>
+                              <th className="px-3 py-2.5 text-left">Nature</th>
                               {!isSubZoneMode && (
-                                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Région</th>
+                                <th className="px-3 py-2.5 text-left">Région</th>
                               )}
-                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                              <th className="px-3 py-2.5 text-left">
                                 {isSubZoneMode ? geoUnitLabel : 'Département'}
                               </th>
-                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Expéditeur</th>
-                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Émetteur</th>
-                              <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Lieu de service</th>
+                              <th className="px-3 py-2.5 text-left">Expéditeur</th>
+                              <th className="px-3 py-2.5 text-left">Émetteur</th>
+                              <th className="px-4 py-2.5 text-left">Lieu de service</th>
                             </tr>
                           </thead>
-                          <tbody className="bg-white divide-y divide-gray-200">
+                          <tbody className="bg-white divide-y divide-slate-200">
                             {(displayedMapAlerts || []).map((a) => {
                               const senderName = [a.sender?.first_name || '', a.sender?.last_name || ''].filter(Boolean).join(' ').trim();
                               const service = a.sender?.role === 'agent' || a.sender?.role === 'sub-agent'
                                 ? [a.sender?.region, a.sender?.departement].filter(Boolean).join(' / ')
                                 : (a.sender?.region || a.sender?.departement || '')
                               return (
-                                <tr key={a.id}>
-                                  <td className="px-4 py-2 whitespace-nowrap text-sm">{a.created_at ? new Date(a.created_at as any).toLocaleString('fr-FR') : ''}</td>
-                                  <td className="px-4 py-2 whitespace-nowrap text-sm">{(a.nature || '').toUpperCase()}</td>
+                                <tr key={a.id} className="hover:bg-slate-50 transition-colors">
+                                  <td className="px-4 py-2.5 whitespace-nowrap font-medium text-slate-900 tabular-nums">{a.created_at ? new Date(a.created_at as any).toLocaleString('fr-FR') : '-'}</td>
+                                  <td className="px-3 py-2.5 whitespace-nowrap font-bold text-slate-950">{(a.nature || '').toUpperCase()}</td>
                                   {!isSubZoneMode && (
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm">{prettyRegion(a.region || '')}</td>
+                                    <td className="px-3 py-2.5 whitespace-nowrap font-semibold text-slate-950">{prettyRegion(a.region || '')}</td>
                                   )}
-                                  <td className="px-4 py-2 whitespace-nowrap text-sm">{prettyDepartment(a.departement)}</td>
-                                  <td className="px-4 py-2 whitespace-nowrap text-sm">{senderName}</td>
-                                  <td className="px-4 py-2 whitespace-nowrap text-sm">{formatAlertEmitter(a.sender)}</td>
-                                  <td className="px-4 py-2 whitespace-nowrap text-sm">{service}</td>
+                                  <td className="px-3 py-2.5 whitespace-nowrap font-medium text-slate-900">{prettyDepartment(a.departement)}</td>
+                                  <td className="px-3 py-2.5 whitespace-nowrap font-medium text-slate-900">{senderName || '-'}</td>
+                                  <td className="px-3 py-2.5 whitespace-nowrap font-medium text-slate-900">{formatAlertEmitter(a.sender)}</td>
+                                  <td className="px-4 py-2.5 whitespace-nowrap font-medium text-slate-900">{service || '-'}</td>
                                 </tr>
                               );
                             })}
                           </tbody>
+                          <tfoot>
+                            <tr className="bg-emerald-50 border-t-2 border-slate-300 font-bold text-slate-950">
+                              <td colSpan={isSubZoneMode ? 5 : 6} className="px-4 py-2.5 uppercase text-xs">
+                                Total Alertes
+                              </td>
+                              <td className="px-4 py-2.5 whitespace-nowrap text-right tabular-nums">
+                                {displayedMapAlerts.length.toLocaleString('fr-FR')}
+                              </td>
+                            </tr>
+                          </tfoot>
                         </table>
                       </div>
                     </>
@@ -4872,10 +5017,10 @@ export default function NationalStatistics({
                               </div>
                             ) : (
                             <>
-                            {/* Bandeau des 3 mois pics (Résidents/Coutumiers, Touristes T-7/T-15/T-30, Permis délivrés) */}
-                            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                            {/* Bandeau des 3 mois pics (Résidents/Coutumiers, Touristes T-7/T-15/T-30, Permis délivrés P-Chasse/G-Chasse/G-Eaux) */}
+                            <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
                               {/* Carte 1 : Pic Résidents (Résident + Coutumier + Total au coin) */}
-                              <div className="rounded-xl border border-blue-200/85 bg-blue-50/35 px-4 py-3 flex items-center justify-between gap-3">
+                              <div className="rounded-xl border border-blue-200/85 bg-blue-50/35 px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2.5">
                                 <div className="min-w-0 shrink-0">
                                   <div className="text-[11px] font-semibold text-blue-800 uppercase tracking-wide">Pic Résidents</div>
                                   <div className="text-base font-semibold text-slate-900 capitalize mt-0.5 whitespace-nowrap">
@@ -4883,31 +5028,31 @@ export default function NationalStatistics({
                                   </div>
                                 </div>
 
-                                <div className="flex items-center divide-x divide-blue-200/80 border-x border-blue-200/70 px-2 sm:px-3">
-                                  <div className="px-2 sm:px-2.5 text-center">
-                                    <div className="text-[10px] font-medium text-slate-500 whitespace-nowrap">Résident</div>
-                                    <div className="text-sm font-semibold text-blue-700 tabular-nums mt-0.5">
+                                <div className="flex-1 grid grid-cols-2 divide-x divide-blue-200/80 border-x border-blue-200/70">
+                                  <div className="px-2 sm:px-3 text-center min-w-0">
+                                    <div className="text-[10px] font-medium text-slate-600 whitespace-nowrap">Résident</div>
+                                    <div className="text-sm font-semibold text-blue-700 tabular-nums whitespace-nowrap mt-0.5">
                                       {peakResident ? peakResident.huntersResident.toLocaleString("fr-FR") : 0}
                                     </div>
                                   </div>
-                                  <div className="px-2 sm:px-2.5 text-center">
-                                    <div className="text-[10px] font-medium text-slate-500 whitespace-nowrap">Coutumier</div>
-                                    <div className="text-sm font-semibold text-emerald-700 tabular-nums mt-0.5">
+                                  <div className="px-2 sm:px-3 text-center min-w-0">
+                                    <div className="text-[10px] font-medium text-slate-600 whitespace-nowrap">Coutumier</div>
+                                    <div className="text-sm font-semibold text-emerald-700 tabular-nums whitespace-nowrap mt-0.5">
                                       {peakResident ? peakResident.huntersCoutumier.toLocaleString("fr-FR") : 0}
                                     </div>
                                   </div>
                                 </div>
 
-                                <div className="text-right shrink-0">
-                                  <div className="text-[10px] font-medium text-slate-500 uppercase">Total</div>
-                                  <div className="text-2xl font-semibold text-blue-700 tabular-nums leading-tight">
+                                <div className="text-right shrink-0 pl-1">
+                                  <div className="text-[10px] font-medium text-slate-600 uppercase">Total</div>
+                                  <div className="text-xl sm:text-2xl font-semibold text-blue-700 tabular-nums whitespace-nowrap leading-tight">
                                     {peakResidentTotal.toLocaleString("fr-FR")}
                                   </div>
                                 </div>
                               </div>
 
                               {/* Carte 2 : Pic Touristes (T-7, T-15, T-30 + Total au coin) */}
-                              <div className="rounded-xl border border-amber-200/85 bg-amber-50/35 px-4 py-3 flex items-center justify-between gap-3">
+                              <div className="rounded-xl border border-amber-200/85 bg-amber-50/35 px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2.5">
                                 <div className="min-w-0 shrink-0">
                                   <div className="text-[11px] font-semibold text-amber-800 uppercase tracking-wide">Pic Touristes</div>
                                   <div className="text-base font-semibold text-slate-900 capitalize mt-0.5 whitespace-nowrap">
@@ -4915,46 +5060,68 @@ export default function NationalStatistics({
                                   </div>
                                 </div>
 
-                                <div className="flex items-center divide-x divide-amber-200/80 border-x border-amber-200/70 px-1.5 sm:px-2.5">
-                                  <div className="px-2 text-center" title="Touriste 1 semaine (7 jours)">
-                                    <div className="text-[10px] font-medium text-slate-500 whitespace-nowrap">T-7</div>
-                                    <div className="text-sm font-semibold text-amber-800 tabular-nums mt-0.5">
+                                <div className="flex-1 grid grid-cols-3 divide-x divide-amber-200/80 border-x border-amber-200/70">
+                                  <div className="px-2 sm:px-3 text-center min-w-[54px]" title="Touriste 1 semaine (7 jours)">
+                                    <div className="text-[10px] font-medium text-slate-600 whitespace-nowrap">T-7</div>
+                                    <div className="text-sm font-semibold text-amber-800 tabular-nums whitespace-nowrap mt-0.5">
                                       {peakTouriste ? Number(peakTouriste.huntersTouriste7 || 0).toLocaleString("fr-FR") : 0}
                                     </div>
                                   </div>
-                                  <div className="px-2 text-center" title="Touriste 2 semaines (15 jours)">
-                                    <div className="text-[10px] font-medium text-slate-500 whitespace-nowrap">T-15</div>
-                                    <div className="text-sm font-semibold text-amber-800 tabular-nums mt-0.5">
+                                  <div className="px-2 sm:px-3 text-center min-w-[54px]" title="Touriste 2 semaines (15 jours)">
+                                    <div className="text-[10px] font-medium text-slate-600 whitespace-nowrap">T-15</div>
+                                    <div className="text-sm font-semibold text-amber-800 tabular-nums whitespace-nowrap mt-0.5">
                                       {peakTouriste ? Number(peakTouriste.huntersTouriste15 || 0).toLocaleString("fr-FR") : 0}
                                     </div>
                                   </div>
-                                  <div className="px-2 text-center" title="Touriste 1 mois (30 jours)">
-                                    <div className="text-[10px] font-medium text-slate-500 whitespace-nowrap">T-30</div>
-                                    <div className="text-sm font-semibold text-amber-800 tabular-nums mt-0.5">
+                                  <div className="px-2 sm:px-3 text-center min-w-[54px]" title="Touriste 1 mois (30 jours)">
+                                    <div className="text-[10px] font-medium text-slate-600 whitespace-nowrap">T-30</div>
+                                    <div className="text-sm font-semibold text-amber-800 tabular-nums whitespace-nowrap mt-0.5">
                                       {peakTouriste ? Number(peakTouriste.huntersTouriste30 || 0).toLocaleString("fr-FR") : 0}
                                     </div>
                                   </div>
                                 </div>
 
-                                <div className="text-right shrink-0">
-                                  <div className="text-[10px] font-medium text-slate-500 uppercase">Total</div>
-                                  <div className="text-2xl font-semibold text-amber-700 tabular-nums leading-tight">
+                                <div className="text-right shrink-0 pl-1">
+                                  <div className="text-[10px] font-medium text-slate-600 uppercase">Total</div>
+                                  <div className="text-xl sm:text-2xl font-semibold text-amber-700 tabular-nums whitespace-nowrap leading-tight">
                                     {peakTouriste ? peakTouriste.huntersTouriste.toLocaleString("fr-FR") : 0}
                                   </div>
                                 </div>
                               </div>
 
-                              {/* Carte 3 : Pic Permis délivrés */}
-                              <div className="rounded-xl border border-purple-200/85 bg-purple-50/35 px-4 py-3 flex items-center justify-between gap-3">
-                                <div className="min-w-0">
+                              {/* Carte 3 : Pic Permis délivrés (P-Chasse, G-Chasse, G-Eaux + Total au coin) */}
+                              <div className="rounded-xl border border-purple-200/85 bg-purple-50/35 px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2.5">
+                                <div className="min-w-0 shrink-0">
                                   <div className="text-[11px] font-semibold text-purple-800 uppercase tracking-wide">Pic Permis délivrés</div>
                                   <div className="text-base font-semibold text-slate-900 capitalize mt-0.5 whitespace-nowrap">
                                     {peakPermits ? peakPermits.label : "Aucun"}
                                   </div>
                                 </div>
-                                <div className="text-right shrink-0">
-                                  <div className="text-[10px] font-medium text-slate-500 uppercase">Total</div>
-                                  <div className="text-2xl font-semibold text-purple-700 tabular-nums leading-tight">
+
+                                <div className="flex-1 grid grid-cols-3 divide-x divide-purple-200/80 border-x border-purple-200/70">
+                                  <div className="px-2 sm:px-2.5 text-center min-w-[54px]" title="Petite chasse">
+                                    <div className="text-[10px] font-medium text-slate-600 whitespace-nowrap">P-Chasse</div>
+                                    <div className="text-sm font-semibold text-purple-800 tabular-nums whitespace-nowrap mt-0.5">
+                                      {peakPermits ? Number(peakPermits.permitsPetiteChasse || 0).toLocaleString("fr-FR") : 0}
+                                    </div>
+                                  </div>
+                                  <div className="px-2 sm:px-2.5 text-center min-w-[54px]" title="Grande chasse">
+                                    <div className="text-[10px] font-medium text-slate-600 whitespace-nowrap">G-Chasse</div>
+                                    <div className="text-sm font-semibold text-purple-800 tabular-nums whitespace-nowrap mt-0.5">
+                                      {peakPermits ? Number(peakPermits.permitsGrandeChasse || 0).toLocaleString("fr-FR") : 0}
+                                    </div>
+                                  </div>
+                                  <div className="px-2 sm:px-2.5 text-center min-w-[54px]" title="Gibier d'eau">
+                                    <div className="text-[10px] font-medium text-slate-600 whitespace-nowrap">G-Eaux</div>
+                                    <div className="text-sm font-semibold text-purple-800 tabular-nums whitespace-nowrap mt-0.5">
+                                      {peakPermits ? Number(peakPermits.permitsGibierEau || 0).toLocaleString("fr-FR") : 0}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="text-right shrink-0 pl-1">
+                                  <div className="text-[10px] font-medium text-slate-600 uppercase">Total</div>
+                                  <div className="text-xl sm:text-2xl font-semibold text-purple-700 tabular-nums whitespace-nowrap leading-tight">
                                     {peakPermits ? peakPermits.permitsTotal.toLocaleString("fr-FR") : 0}
                                   </div>
                                 </div>
@@ -5024,6 +5191,15 @@ export default function NationalStatistics({
                                                 </span>
                                                 <span className="tabular-nums">{row.permitsTotal}</span>
                                               </div>
+                                              {row.permitsTotal > 0 && (
+                                                <div className="pl-4 text-[11px] text-slate-500 flex items-center gap-2">
+                                                  <span>P-Chasse : {Number(row.permitsPetiteChasse || 0)}</span>
+                                                  <span>·</span>
+                                                  <span>G-Chasse : {Number(row.permitsGrandeChasse || 0)}</span>
+                                                  <span>·</span>
+                                                  <span>G-Eaux : {Number(row.permitsGibierEau || 0)}</span>
+                                                </div>
+                                              )}
                                             </div>
                                           );
                                         }}
@@ -5274,15 +5450,22 @@ export default function NationalStatistics({
               )}
             </TabsContent>
             <TabsContent value="regions">
-              <Card>
-                <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                  <CardTitle>Statistiques par {geoUnitLower}</CardTitle>
+              <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden text-slate-950">
+                <CardHeader className="pb-3 pt-4 px-4 sm:px-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div>
+                    <CardTitle className="text-sm font-bold text-slate-950">
+                      Ventilation désagrégée par {geoUnitLower}
+                    </CardTitle>
+                    <p className="text-xs font-medium text-slate-800 mt-0.5">
+                      Comparaison des effectifs, permis délivrés, activités terrain et recettes consolidées par {geoUnitLower}
+                    </p>
+                  </div>
                   <div className="flex items-center gap-2 print:hidden">
                     {isSubZoneMode ? (
                       <>
-                        <Label className="text-sm font-medium whitespace-nowrap">{geoUnitLabel} :</Label>
+                        <Label className="text-xs font-semibold text-slate-900 whitespace-nowrap">{geoUnitLabel} :</Label>
                         <Select value={subZoneStatsFilter} onValueChange={setSubZoneStatsFilter}>
-                          <SelectTrigger className="w-[220px]">
+                          <SelectTrigger className="w-[220px] border-slate-300 text-slate-950 font-medium">
                             <SelectValue placeholder={geoUnitPlural} />
                           </SelectTrigger>
                           <SelectContent>
@@ -5297,9 +5480,9 @@ export default function NationalStatistics({
                       </>
                     ) : (
                       <>
-                        <Label className="text-sm font-medium whitespace-nowrap">Région :</Label>
+                        <Label className="text-xs font-semibold text-slate-900 whitespace-nowrap">Région :</Label>
                         <Select value={statsRegionFilter} onValueChange={setStatsRegionFilter} disabled={isRegionLocked}>
-                          <SelectTrigger className="w-[200px]">
+                          <SelectTrigger className="w-[200px] border-slate-300 text-slate-950 font-medium">
                             <SelectValue placeholder="Toutes les régions" />
                           </SelectTrigger>
                           <SelectContent>
@@ -5315,61 +5498,212 @@ export default function NationalStatistics({
                     )}
                   </div>
                 </CardHeader>
-                <CardContent>
-                  <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-gray-200">
-                      <thead className="bg-gray-50">
-                        <tr>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{geoUnitLabel}</th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Permis actifs</th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            {isSubZoneMode ? 'Chasseurs enregistrés' : 'Prélèvements'}
-                          </th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Taxe d'abattage</th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Recette</th>
-                        </tr>
-                      </thead>
-                      <tbody className="bg-white divide-y divide-gray-200">
-                        {isSubZoneMode ? (
-                          subZoneStatsRows.length === 0 ? (
+                <CardContent className="p-0">
+                  {isSubZoneMode ? (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs sm:text-sm border-collapse min-w-[640px]">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-900">
+                            <th className="text-left px-4 py-2.5">{geoUnitLabel}</th>
+                            <th className="text-right px-3 py-2.5">Permis actifs</th>
+                            <th className="text-right px-3 py-2.5">Chasseurs</th>
+                            <th className="text-right px-3 py-2.5">Taxes abatt.</th>
+                            <th className="text-right px-4 py-2.5">Recette totale</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {subZoneStatsRows.length === 0 ? (
                             <tr>
-                              <td colSpan={5} className="px-6 py-8 text-center text-sm text-muted-foreground">
+                              <td colSpan={5} className="px-4 py-8 text-center text-xs font-medium text-slate-800">
                                 Aucune donnée enregistrée par {geoUnitLower} sur ce périmètre.
                               </td>
                             </tr>
                           ) : (
                             subZoneStatsRows.map((z) => (
-                              <tr key={z.zone}>
-                                <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{(z.zone || '').toUpperCase()}</td>
-                                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{z.activePermits ?? 0}</td>
-                                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{z.hunters ?? 0}</td>
-                                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{Number(z.taxesRevenue || 0).toLocaleString('fr-FR')} FCFA</td>
-                                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{Number((z.permitsRevenue || 0) + (z.taxesRevenue || 0)).toLocaleString('fr-FR')} FCFA</td>
+                              <tr key={z.zone} className="hover:bg-slate-50 transition-colors">
+                                <td className="px-4 py-2.5 font-bold text-slate-950 whitespace-nowrap">{(z.zone || '').toUpperCase()}</td>
+                                <td className="px-3 py-2.5 text-right font-bold text-slate-950 tabular-nums">{(z.activePermits ?? 0).toLocaleString('fr-FR')}</td>
+                                <td className="px-3 py-2.5 text-right font-medium text-slate-900 tabular-nums">{(z.hunters ?? 0).toLocaleString('fr-FR')}</td>
+                                <td className="px-3 py-2.5 text-right font-bold text-slate-950 tabular-nums whitespace-nowrap">{Math.round(Number(z.taxesRevenue || 0)).toLocaleString('fr-FR')} XOF</td>
+                                <td className="px-4 py-2.5 text-right font-bold text-slate-950 tabular-nums whitespace-nowrap">{Math.round(Number((z.permitsRevenue || 0) + (z.taxesRevenue || 0))).toLocaleString('fr-FR')} XOF</td>
                               </tr>
                             ))
-                          )
-                        ) : (
-                          (filteredByRegion || []).map((r) => (
-                            <tr key={r.region}>
-                              <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{(r.region || '').toUpperCase()}</td>
-                              <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{r.activePermits ?? 0}</td>
-                              <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{r.piecesAbattues ?? 0}</td>
-                              <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{Number((r as any).taxAmount || 0).toLocaleString('fr-FR')} FCFA</td>
-                              <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{(r.revenue ?? 0).toLocaleString('fr-FR')} FCFA</td>
+                          )}
+                        </tbody>
+                        {subZoneStatsRows.length > 0 && (
+                          <tfoot>
+                            <tr className="bg-emerald-50 border-t-2 border-slate-300 font-bold text-slate-950">
+                              <td className="px-4 py-2.5 uppercase text-xs">Total</td>
+                              <td className="px-3 py-2.5 text-right tabular-nums">
+                                {subZoneStatsRows.reduce((s, z) => s + Number(z.activePermits ?? 0), 0).toLocaleString('fr-FR')}
+                              </td>
+                              <td className="px-3 py-2.5 text-right tabular-nums">
+                                {subZoneStatsRows.reduce((s, z) => s + Number(z.hunters ?? 0), 0).toLocaleString('fr-FR')}
+                              </td>
+                              <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                                {Math.round(subZoneStatsRows.reduce((s, z) => s + Number(z.taxesRevenue || 0), 0)).toLocaleString('fr-FR')} XOF
+                              </td>
+                              <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
+                                {Math.round(subZoneStatsRows.reduce((s, z) => s + Number((z.permitsRevenue || 0) + (z.taxesRevenue || 0)), 0)).toLocaleString('fr-FR')} XOF
+                              </td>
                             </tr>
-                          ))
+                          </tfoot>
                         )}
-                      </tbody>
-                    </table>
-                  </div>
+                      </table>
+                    </div>
+                  ) : (() => {
+                    const rows = filteredByRegion || [];
+                    const totals = rows.reduce(
+                      (acc, r) => {
+                        const permitTot = Number(r.permitsTotal ?? r.activePermits ?? 0);
+                        const taxAmt = Number(r.taxAmount ?? 0);
+                        const amodAmt = Number(r.amodiationAmount ?? 0);
+                        const infraAmt = Number(r.infractionAmount ?? 0);
+                        const rowTotalRev = Number(r.totalRevenue ?? (Number(r.revenue ?? 0) + amodAmt + infraAmt));
+                        acc.agents += Number(r.agentsCount ?? 0);
+                        acc.hunters += Number(r.huntersCount ?? 0);
+                        acc.permitsTotal += permitTot;
+                        acc.permitsResident += Number(r.permitsResident ?? 0);
+                        acc.permitsCoutumier += Number(r.permitsCoutumier ?? 0);
+                        acc.permitsTouriste += Number(r.permitsTouriste ?? 0);
+                        acc.prelevements += Number(r.piecesAbattues ?? 0);
+                        acc.taxesCount += Number(r.taxesCount ?? 0);
+                        acc.taxAmount += taxAmt;
+                        acc.amodiationAmount += amodAmt;
+                        acc.infractionsCount += Number(r.infractionsCount ?? 0);
+                        acc.infractionAmount += infraAmt;
+                        acc.totalRevenue += rowTotalRev;
+                        return acc;
+                      },
+                      {
+                        agents: 0,
+                        hunters: 0,
+                        permitsTotal: 0,
+                        permitsResident: 0,
+                        permitsCoutumier: 0,
+                        permitsTouriste: 0,
+                        prelevements: 0,
+                        taxesCount: 0,
+                        taxAmount: 0,
+                        amodiationAmount: 0,
+                        infractionsCount: 0,
+                        infractionAmount: 0,
+                        totalRevenue: 0,
+                      }
+                    );
+
+                    return (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs sm:text-sm border-collapse min-w-[820px]">
+                          <thead>
+                            <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-900">
+                              <th className="text-left px-4 py-2.5">Région</th>
+                              <th className="text-right px-3 py-2.5">Agents</th>
+                              <th className="text-right px-3 py-2.5">Chasseurs</th>
+                              <th className="text-right px-3 py-2.5">Permis (R / C / T)</th>
+                              <th className="text-right px-3 py-2.5">Prélèv.</th>
+                              <th className="text-right px-3 py-2.5">Taxes abatt.</th>
+                              <th className="text-right px-3 py-2.5">Amodiation</th>
+                              <th className="text-right px-3 py-2.5">Infractions</th>
+                              <th className="text-right px-4 py-2.5">Recette totale</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200">
+                            {rows.length === 0 ? (
+                              <tr>
+                                <td colSpan={9} className="px-4 py-8 text-center text-xs font-medium text-slate-800">
+                                  Aucune donnée enregistrée pour ce périmètre.
+                                </td>
+                              </tr>
+                            ) : (
+                              rows.map((r) => {
+                                const permitTot = Number(r.permitsTotal ?? r.activePermits ?? 0);
+                                const taxAmt = Number(r.taxAmount ?? 0);
+                                const amodAmt = Number(r.amodiationAmount ?? 0);
+                                const infraAmt = Number(r.infractionAmount ?? 0);
+                                const rowTotalRev = Number(r.totalRevenue ?? (Number(r.revenue ?? 0) + amodAmt + infraAmt));
+
+                                return (
+                                  <tr key={r.region} className="hover:bg-slate-50 transition-colors">
+                                    <td className="px-4 py-2.5 font-bold text-slate-950 whitespace-nowrap">
+                                      {(r.region || '').toUpperCase()}
+                                    </td>
+                                    <td className="px-3 py-2.5 text-right font-medium text-slate-900 tabular-nums">
+                                      {Number(r.agentsCount ?? 0).toLocaleString('fr-FR')}
+                                    </td>
+                                    <td className="px-3 py-2.5 text-right font-medium text-slate-900 tabular-nums">
+                                      {Number(r.huntersCount ?? 0).toLocaleString('fr-FR')}
+                                    </td>
+                                    <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                                      <span className="font-bold text-slate-950">{permitTot}</span>{" "}
+                                      <span className="text-[11px] font-medium text-slate-700">
+                                        ({Number(r.permitsResident ?? 0)}/{Number(r.permitsCoutumier ?? 0)}/{Number(r.permitsTouriste ?? 0)})
+                                      </span>
+                                    </td>
+                                    <td className="px-3 py-2.5 text-right font-bold text-slate-950 tabular-nums">
+                                      {Number(r.piecesAbattues ?? 0).toLocaleString('fr-FR')}
+                                    </td>
+                                    <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                                      <div className="font-bold text-slate-950">{Math.round(taxAmt).toLocaleString('fr-FR')} XOF</div>
+                                      <div className="text-[11px] font-medium text-slate-700">{Number(r.taxesCount ?? 0)} taxe(s)</div>
+                                    </td>
+                                    <td className="px-3 py-2.5 text-right font-bold text-slate-950 tabular-nums whitespace-nowrap">
+                                      {Math.round(amodAmt).toLocaleString('fr-FR')} XOF
+                                    </td>
+                                    <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                                      <div className="font-bold text-slate-950">{Math.round(infraAmt).toLocaleString('fr-FR')} XOF</div>
+                                      <div className="text-[11px] font-medium text-slate-700">{Number(r.infractionsCount ?? 0)} inf.</div>
+                                    </td>
+                                    <td className="px-4 py-2.5 text-right font-bold text-slate-950 tabular-nums whitespace-nowrap">
+                                      {Math.round(rowTotalRev).toLocaleString('fr-FR')} XOF
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                          {rows.length > 0 && (
+                            <tfoot>
+                              <tr className="bg-emerald-50 border-t-2 border-slate-300 font-bold text-slate-950">
+                                <td className="px-4 py-2.5 uppercase text-xs">
+                                  {statsRegionFilter === "toutes" ? "Total National" : "Total"}
+                                </td>
+                                <td className="px-3 py-2.5 text-right tabular-nums">{totals.agents.toLocaleString('fr-FR')}</td>
+                                <td className="px-3 py-2.5 text-right tabular-nums">{totals.hunters.toLocaleString('fr-FR')}</td>
+                                <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                                  {totals.permitsTotal}{" "}
+                                  <span className="text-[11px] font-semibold text-slate-800">
+                                    ({totals.permitsResident}/{totals.permitsCoutumier}/{totals.permitsTouriste})
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2.5 text-right tabular-nums">{totals.prelevements.toLocaleString('fr-FR')}</td>
+                                <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                                  {Math.round(totals.taxAmount).toLocaleString('fr-FR')} XOF
+                                </td>
+                                <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                                  {Math.round(totals.amodiationAmount).toLocaleString('fr-FR')} XOF
+                                </td>
+                                <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                                  {Math.round(totals.infractionAmount).toLocaleString('fr-FR')} XOF
+                                </td>
+                                <td className="px-4 py-2.5 text-right text-slate-950 tabular-nums whitespace-nowrap">
+                                  {Math.round(totals.totalRevenue).toLocaleString('fr-FR')} XOF
+                                </td>
+                              </tr>
+                            </tfoot>
+                          )}
+                        </table>
+                      </div>
+                    );
+                  })()}
                 </CardContent>
               </Card>
             </TabsContent>
 
             <TabsContent value="especes">
-              <Card>
-                <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                  <CardTitle>Prélèvements par espèce et par {geoUnitLower}</CardTitle>
+              <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden text-slate-950">
+                <CardHeader className="pb-3 pt-4 px-4 sm:px-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <CardTitle className="text-sm font-bold text-slate-950">Prélèvements par espèce et par {geoUnitLower}</CardTitle>
                   <div className="flex flex-wrap items-center gap-3 print:hidden">
                     {isSubZoneMode && (
                       <div className="flex items-center gap-2">
@@ -5448,9 +5782,9 @@ export default function NationalStatistics({
                     </div>
                   </div>
                 </CardHeader>
-                <CardContent>
+                <CardContent className="p-0">
                   {sbrLoading ? (
-                    <div>Chargement...</div>
+                    <div className="px-4 py-8 text-center text-xs font-medium text-slate-800">Chargement...</div>
                   ) : (
                     (() => {
                       const rows = (filteredSpeciesByRegion || []).filter((r) => {
@@ -5519,46 +5853,56 @@ export default function NationalStatistics({
 
                       return (
                         <div className="overflow-x-auto">
-                          <table className="min-w-full divide-y divide-gray-200">
-                            <thead className="bg-gray-50">
-                              <tr>
-                                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Espèce</th>
-                                <th className="px-4 py-2 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Catégorie</th>
-                                <th className="px-4 py-2 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">{geoUnitLabel}</th>
-                                <th className="px-4 py-2 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Permis</th>
-                                <th className="px-4 py-2 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Déclarant</th>
-                                <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Total</th>
+                          <table className="w-full text-xs sm:text-sm border-collapse min-w-[680px]">
+                            <thead>
+                              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-900">
+                                <th className="px-4 py-2.5 text-left">Espèce</th>
+                                <th className="px-3 py-2.5 text-center">Catégorie</th>
+                                <th className="px-3 py-2.5 text-center">{geoUnitLabel}</th>
+                                <th className="px-3 py-2.5 text-center">Permis</th>
+                                <th className="px-3 py-2.5 text-center">Déclarant</th>
+                                <th className="px-4 py-2.5 text-right">Total</th>
                               </tr>
                             </thead>
-                            <tbody className="bg-white divide-y divide-gray-200">
-                              {speciesList.map(sp => {
-                                const categoryDisplay = Array.from(sp.categories).join(' / ') || '-';
-                                const permitDisplay = Array.from(sp.permits).join(', ') || '-';
-                                const declarantDisplay = Array.from(sp.declarants).join(' / ') || 'Chasseur';
-                                return (
-                                  <tr key={sp.key}>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-900">
-                                      <div className="flex flex-col">
-                                        <span className="font-medium">{sp.name}</span>
-                                        {sp.sci && <span className="text-xs italic text-gray-500">{sp.sci}</span>}
-                                      </div>
-                                    </td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm text-center text-gray-700">{categoryDisplay}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm text-center font-medium text-gray-800">{sp.regionLabel}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm text-center font-medium text-gray-800">{permitDisplay}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm text-center text-gray-700">{declarantDisplay}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm text-right font-semibold">{sp.quantity.toLocaleString('fr-FR')}</td>
-                                  </tr>
-                                );
-                              })}
+                            <tbody className="bg-white divide-y divide-slate-200">
+                              {speciesList.length === 0 ? (
+                                <tr>
+                                  <td colSpan={6} className="px-4 py-8 text-center text-xs font-medium text-slate-800">
+                                    Aucun prélèvement enregistré pour ces filtres.
+                                  </td>
+                                </tr>
+                              ) : (
+                                speciesList.map(sp => {
+                                  const categoryDisplay = Array.from(sp.categories).join(' / ') || '-';
+                                  const permitDisplay = Array.from(sp.permits).join(', ') || '-';
+                                  const declarantDisplay = Array.from(sp.declarants).join(' / ') || 'Chasseur';
+                                  return (
+                                    <tr key={sp.key} className="hover:bg-slate-50 transition-colors">
+                                      <td className="px-4 py-2.5 whitespace-nowrap">
+                                        <div className="flex flex-col">
+                                          <span className="font-bold text-slate-950">{sp.name}</span>
+                                          {sp.sci && <span className="text-[11px] italic font-medium text-slate-700">{sp.sci}</span>}
+                                        </div>
+                                      </td>
+                                      <td className="px-3 py-2.5 whitespace-nowrap text-center font-medium text-slate-900">{categoryDisplay}</td>
+                                      <td className="px-3 py-2.5 whitespace-nowrap text-center font-bold text-slate-950">{sp.regionLabel}</td>
+                                      <td className="px-3 py-2.5 whitespace-nowrap text-center font-semibold text-slate-950 tabular-nums">{permitDisplay}</td>
+                                      <td className="px-3 py-2.5 whitespace-nowrap text-center font-medium text-slate-900">{declarantDisplay}</td>
+                                      <td className="px-4 py-2.5 whitespace-nowrap text-right font-bold text-slate-950 tabular-nums">{sp.quantity.toLocaleString('fr-FR')}</td>
+                                    </tr>
+                                  );
+                                })
+                              )}
                             </tbody>
-                            <tfoot className="bg-gray-50">
-                              <tr>
-                                <td className="px-4 py-2 text-sm font-semibold">Total</td>
-                                <td colSpan={4}></td>
-                                <td className="px-4 py-2 text-sm text-right font-bold">{grandTotal.toLocaleString('fr-FR')}</td>
-                              </tr>
-                            </tfoot>
+                            {speciesList.length > 0 && (
+                              <tfoot>
+                                <tr className="bg-emerald-50 border-t-2 border-slate-300 font-bold text-slate-950">
+                                  <td className="px-4 py-2.5 uppercase text-xs">Total</td>
+                                  <td colSpan={4}></td>
+                                  <td className="px-4 py-2.5 text-right text-slate-950 tabular-nums">{grandTotal.toLocaleString('fr-FR')}</td>
+                                </tr>
+                              </tfoot>
+                            )}
                           </table>
                         </div>
                       );
@@ -5636,13 +5980,13 @@ export default function NationalStatistics({
                         </div>
                       </div>
 
-                      {/* Expiration des permis de port d'arme */}
+                      {/* Graphiques armes : expirations + répartition par marque */}
                       <div className="grid gap-4 md:grid-cols-2">
-                        <Card>
-                          <CardHeader className="pb-2">
-                            <CardTitle className="text-lg">Expiration des permis de port d'arme</CardTitle>
+                        <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden text-slate-950">
+                          <CardHeader className="pb-2 border-b border-slate-200">
+                            <CardTitle className="text-sm font-bold text-slate-950">Expiration des permis de port d'arme</CardTitle>
                           </CardHeader>
-                          <CardContent className="h-[340px]">
+                          <CardContent className="h-[340px] pt-4">
                             <ResponsiveContainer width="100%" height="100%">
                               <PieChart>
                                 <Pie
@@ -5667,40 +6011,11 @@ export default function NationalStatistics({
                           </CardContent>
                         </Card>
 
-                        <Card>
-                          <CardHeader className="pb-2">
-                            <CardTitle className="text-lg">Détails des expirations</CardTitle>
+                        <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden text-slate-950">
+                          <CardHeader className="pb-2 border-b border-slate-200">
+                            <CardTitle className="text-sm font-bold text-slate-950">Répartition par marque</CardTitle>
                           </CardHeader>
-                          <CardContent>
-                            <div className="space-y-3">
-                              <div className="flex justify-between items-center p-3 bg-red-50 rounded">
-                                <span className="text-sm font-medium">Expire dans 3 mois</span>
-                                <span className="text-lg font-bold text-red-600">{permitExpirations?.expiring3Months?.toLocaleString('fr-FR') || 0}</span>
-                              </div>
-                              <div className="flex justify-between items-center p-3 bg-orange-50 rounded">
-                                <span className="text-sm font-medium">Expire dans 6 mois</span>
-                                <span className="text-lg font-bold text-orange-600">{permitExpirations?.expiring6Months?.toLocaleString('fr-FR') || 0}</span>
-                              </div>
-                              <div className="flex justify-between items-center p-3 bg-yellow-50 rounded">
-                                <span className="text-sm font-medium">Expire dans 1 an</span>
-                                <span className="text-lg font-bold text-yellow-600">{permitExpirations?.expiring1Year?.toLocaleString('fr-FR') || 0}</span>
-                              </div>
-                              <div className="flex justify-between items-center p-3 bg-gray-50 rounded">
-                                <span className="text-sm font-medium">Déjà expirés</span>
-                                <span className="text-lg font-bold text-gray-600">{permitExpirations?.expired?.toLocaleString('fr-FR') || 0}</span>
-                              </div>
-                            </div>
-                          </CardContent>
-                        </Card>
-                      </div>
-
-                      {/* Armes par marque */}
-                      <div className="grid gap-4 md:grid-cols-2">
-                        <Card>
-                          <CardHeader className="pb-2">
-                            <CardTitle className="text-lg">Répartition par marque</CardTitle>
-                          </CardHeader>
-                          <CardContent className="h-[340px]">
+                          <CardContent className="h-[340px] pt-4">
                             <ResponsiveContainer width="100%" height="100%">
                               <BarChart
                                 data={(weaponStats?.weaponsByBrand || []).slice(0, 5)}
@@ -5717,100 +6032,69 @@ export default function NationalStatistics({
                             </ResponsiveContainer>
                           </CardContent>
                         </Card>
-
-                        <Card>
-                          <CardHeader>
-                            <CardTitle className="text-lg">Top 5 des marques</CardTitle>
-                          </CardHeader>
-                          <CardContent>
-                            <div className="overflow-x-auto">
-                              <table className="min-w-full divide-y divide-gray-200">
-                                <thead className="bg-gray-50">
-                                  <tr>
-                                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Marque</th>
-                                    <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Nombre</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="bg-white divide-y divide-gray-200">
-                                  {(weaponStats?.weaponsByBrand || []).slice(0, 5).map((item, index) => (
-                                    <tr key={item.brand}>
-                                      <td className="px-4 py-2 whitespace-nowrap text-sm font-medium text-gray-900">{item.brand}</td>
-                                      <td className="px-4 py-2 whitespace-nowrap text-sm text-right">{item.count.toLocaleString('fr-FR')}</td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          </CardContent>
-                        </Card>
                       </div>
 
-                      {/* Armes par région d'enregistrement */}
-                      <Card>
-                        <CardHeader>
-                          <CardTitle className="text-lg">Armes par région d'enregistrement</CardTitle>
+                      {/* Tableau fusionné : Armes par région d'enregistrement et catégorie de permis */}
+                      <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden text-slate-950">
+                        <CardHeader className="pb-3 pt-4 px-4 sm:px-5 border-b border-slate-200">
+                          <CardTitle className="text-sm font-bold text-slate-950">
+                            Armes par région d'enregistrement et catégorie de permis
+                          </CardTitle>
                         </CardHeader>
-                        <CardContent>
+                        <CardContent className="p-0">
                           <div className="overflow-x-auto">
-                            <table className="min-w-full divide-y divide-gray-200">
-                              <thead className="bg-gray-50">
-                                <tr>
-                                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Région</th>
-                                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Type d'arme</th>
-                                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Marque</th>
-                                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Calibre</th>
-                                  <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Nombre</th>
+                            <table className="w-full text-xs sm:text-sm border-collapse min-w-[700px]">
+                              <thead>
+                                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-900">
+                                  <th className="px-4 py-2.5 text-left">Région</th>
+                                  <th className="px-3 py-2.5 text-left">Catégorie de permis</th>
+                                  <th className="px-3 py-2.5 text-left">Type d'arme</th>
+                                  <th className="px-3 py-2.5 text-left">Marque</th>
+                                  <th className="px-3 py-2.5 text-left">Calibre</th>
+                                  <th className="px-4 py-2.5 text-right">Nombre</th>
                                 </tr>
                               </thead>
-                              <tbody className="bg-white divide-y divide-gray-200">
-                                {filteredWeaponsByRegion.map((item, index) => (
-                                  <tr key={index}>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm font-medium text-gray-900">{prettyRegion(item.region)}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-700">{item.weaponType || 'Non spécifié'}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-700">{item.brand || 'Non spécifié'}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-700">{item.caliber || 'Non spécifié'}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm text-right">{item.count.toLocaleString('fr-FR')}</td>
+                              <tbody className="bg-white divide-y divide-slate-200">
+                                {filteredWeaponsByRegion.length === 0 ? (
+                                  <tr>
+                                    <td colSpan={6} className="px-4 py-8 text-center text-xs font-medium text-slate-800">
+                                      Aucune donnée trouvée avec les filtres sélectionnés
+                                    </td>
                                   </tr>
-                                ))}
+                                ) : (
+                                  filteredWeaponsByRegion.map((item, index) => {
+                                    const rawCat = String(item.permitCategory || '')
+                                      .toLowerCase()
+                                      .normalize('NFD')
+                                      .replace(/[\u0300-\u036f]/g, '');
+                                    const displayPermitCategory = rawCat.includes('eau') || rawCat.includes('waterfowl')
+                                      ? "Gibier d'eau"
+                                      : rawCat.includes('grande')
+                                        ? 'Grande chasse'
+                                        : 'Petite chasse';
+                                    return (
+                                      <tr key={index} className="hover:bg-slate-50 transition-colors">
+                                        <td className="px-4 py-2.5 whitespace-nowrap font-bold text-slate-950">{prettyRegion(item.region)}</td>
+                                        <td className="px-3 py-2.5 whitespace-nowrap font-semibold text-slate-950">{displayPermitCategory}</td>
+                                        <td className="px-3 py-2.5 whitespace-nowrap font-medium text-slate-900">{item.weaponType || 'Non spécifié'}</td>
+                                        <td className="px-3 py-2.5 whitespace-nowrap font-medium text-slate-900">{item.brand || 'Non spécifié'}</td>
+                                        <td className="px-3 py-2.5 whitespace-nowrap font-medium text-slate-900">{item.caliber || 'Non spécifié'}</td>
+                                        <td className="px-4 py-2.5 whitespace-nowrap text-right font-bold text-slate-950 tabular-nums">{item.count.toLocaleString('fr-FR')}</td>
+                                      </tr>
+                                    );
+                                  })
+                                )}
                               </tbody>
-                            </table>
-                          </div>
-                          {filteredWeaponsByRegion.length === 0 && (
-                            <div className="text-center py-8 text-muted-foreground">
-                              Aucune donnée trouvée avec les filtres sélectionnés
-                            </div>
-                          )}
-                        </CardContent>
-                      </Card>
-
-                      {/* Armes par catégorie de permis */}
-                      <Card>
-                        <CardHeader>
-                          <CardTitle className="text-lg">Armes utilisées selon les catégories de permis</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                          <div className="overflow-x-auto">
-                            <table className="min-w-full divide-y divide-gray-200">
-                              <thead className="bg-gray-50">
-                                <tr>
-                                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Catégorie de permis</th>
-                                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Type d'arme</th>
-                                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Marque</th>
-                                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Calibre</th>
-                                  <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Nombre</th>
-                                </tr>
-                              </thead>
-                              <tbody className="bg-white divide-y divide-gray-200">
-                                {(weaponsByPermitCategory || []).map((item, index) => (
-                                  <tr key={index}>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm font-medium text-gray-900">{item.permitCategory}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-700">{item.weaponType}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-700">{item.brand || 'Non spécifié'}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-700">{item.caliber || 'Non spécifié'}</td>
-                                    <td className="px-4 py-2 whitespace-nowrap text-sm text-right">{item.count.toLocaleString('fr-FR')}</td>
+                              {filteredWeaponsByRegion.length > 0 && (
+                                <tfoot>
+                                  <tr className="bg-emerald-50 border-t-2 border-slate-300 font-bold text-slate-950">
+                                    <td colSpan={5} className="px-4 py-2.5 uppercase text-xs">Total</td>
+                                    <td className="px-4 py-2.5 whitespace-nowrap text-right tabular-nums">
+                                      {filteredWeaponsByRegion.reduce((s, item) => s + Number(item.count || 0), 0).toLocaleString('fr-FR')}
+                                    </td>
                                   </tr>
-                                ))}
-                              </tbody>
+                                </tfoot>
+                              )}
                             </table>
                           </div>
                         </CardContent>

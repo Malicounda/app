@@ -51,6 +51,9 @@ export interface TerritorialMonthlyFluxRow {
   huntersTouriste30?: number;
   huntersTotal: number;
   permitsTotal: number;
+  permitsPetiteChasse?: number;
+  permitsGrandeChasse?: number;
+  permitsGibierEau?: number;
 }
 
 export interface ChasseKpiData {

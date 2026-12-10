@@ -693,17 +693,6 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
             </Link>
 
             <Link
-              href="/regional-stats"
-              onClick={handleLinkClick}
-              className={location === '/regional-stats' ? activeLinkStyle : linkStyle}
-            >
-              <span className={iconWrapCls}>
-                <StatsIcon className={cn('text-gray-600', iconSize)} />
-              </span>
-              <span className={labelCls}>Statistiques régionales</span>
-            </Link>
-
-            <Link
               href="/subaccounts"
               onClick={handleLinkClick}
               className={location === '/subaccounts' ? activeLinkStyle : linkStyle}
