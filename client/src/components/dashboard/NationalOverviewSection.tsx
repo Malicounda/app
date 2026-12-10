@@ -295,7 +295,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
     }
   };
 
-  const legendFormatter = (value: string, entry: any) => {
+  const legendFormatter = (value: any, entry: any) => {
     const isHidden = entry?.dataKey && hiddenSeries.includes(String(entry.dataKey));
     return (
       <span
@@ -739,8 +739,8 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
                       width={56}
                     />
                     <Tooltip
-                      formatter={(val: any, name: string) => [formatXof(Number(val || 0)), name]}
-                      labelFormatter={(lbl, payload) => {
+                      formatter={(val: any, name: any) => [formatXof(Number(val || 0)), String(name ?? "")]}
+                      labelFormatter={(lbl: any, payload: any) => {
                         const pt = payload?.[0]?.payload as TrendPoint | undefined;
                         if (granularity === "yearly" && pt?.campaignLabel) {
                           return `Campagne ${pt.campaignLabel} (${lbl})`;
@@ -800,11 +800,11 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
                       width={48}
                     />
                     <Tooltip
-                      formatter={(val: any, name: string) => [
+                      formatter={(val: any, name: any) => [
                         Number(val || 0).toLocaleString("fr-FR"),
-                        name,
+                        String(name ?? ""),
                       ]}
-                      labelFormatter={(lbl, payload) => {
+                      labelFormatter={(lbl: any, payload: any) => {
                         const pt = payload?.[0]?.payload as TrendPoint | undefined;
                         if (granularity === "yearly" && pt?.campaignLabel) {
                           return `Campagne ${pt.campaignLabel}`;
@@ -889,11 +889,11 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
                       width={48}
                     />
                     <Tooltip
-                      formatter={(val: any, name: string) => [
+                      formatter={(val: any, name: any) => [
                         Number(val || 0).toLocaleString("fr-FR"),
-                        name,
+                        String(name ?? ""),
                       ]}
-                      labelFormatter={(lbl, payload) => {
+                      labelFormatter={(lbl: any, payload: any) => {
                         const pt = payload?.[0]?.payload as TrendPoint | undefined;
                         if (granularity === "yearly" && pt?.campaignLabel) {
                           return `Campagne ${pt.campaignLabel}`;
@@ -987,14 +987,14 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
                       width={40}
                     />
                     <Tooltip
-                      formatter={(val: any, name: string, props: any) => {
+                      formatter={(val: any, name: any, props: any) => {
                         const pt = props?.payload as TrendPoint | undefined;
-                        if (name === "Exécuté (Grande chasse)" && pt?.falemeTauxPct !== null && pt?.falemeTauxPct !== undefined) {
-                          return [`${val} pièces (${pt.falemeTauxPct}%)`, name];
+                        if (String(name) === "Exécuté (Grande chasse)" && pt?.falemeTauxPct !== null && pt?.falemeTauxPct !== undefined) {
+                          return [`${val} pièces (${pt.falemeTauxPct}%)`, String(name ?? "")];
                         }
-                        return [`${val} pièces`, name];
+                        return [`${val} pièces`, String(name ?? "")];
                       }}
-                      labelFormatter={(lbl, payload) => {
+                      labelFormatter={(lbl: any, payload: any) => {
                         const pt = payload?.[0]?.payload as TrendPoint | undefined;
                         return pt?.campaignLabel ? `Campagne ${pt.campaignLabel}` : String(lbl);
                       }}
@@ -1052,11 +1052,11 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
                       width={50}
                     />
                     <Tooltip
-                      formatter={(val: any, name: string) => [
+                      formatter={(val: any, name: any) => [
                         `${Number(val || 0).toLocaleString("fr-FR")} pièces`,
-                        name,
+                        String(name ?? ""),
                       ]}
-                      labelFormatter={(lbl, payload) => {
+                      labelFormatter={(lbl: any, payload: any) => {
                         const pt = payload?.[0]?.payload as TrendPoint | undefined;
                         if (granularity === "yearly" && pt?.campaignLabel) {
                           return `Année ${lbl} (${pt.campaignLabel})`;
@@ -1224,14 +1224,14 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
                       width={40}
                     />
                     <Tooltip
-                      formatter={(val: any, name: string, props: any) => {
+                      formatter={(val: any, name: any, props: any) => {
                         const pt = props?.payload as TrendPoint | undefined;
-                        if (name === "Exécuté" && pt?.falemeTauxPct !== null && pt?.falemeTauxPct !== undefined) {
-                          return [`${val} pièces (${pt.falemeTauxPct}%)`, name];
+                        if (String(name) === "Exécuté" && pt?.falemeTauxPct !== null && pt?.falemeTauxPct !== undefined) {
+                          return [`${val} pièces (${pt.falemeTauxPct}%)`, String(name ?? "")];
                         }
-                        return [`${val} pièces`, name];
+                        return [`${val} pièces`, String(name ?? "")];
                       }}
-                      labelFormatter={(lbl, payload) => {
+                      labelFormatter={(lbl: any, payload: any) => {
                         const pt = payload?.[0]?.payload as TrendPoint | undefined;
                         return pt?.campaignLabel ? `Campagne ${pt.campaignLabel}` : String(lbl);
                       }}

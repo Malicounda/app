@@ -422,9 +422,9 @@ export default function ChasseExecutiveSection({
                       tickLine={{ stroke: "#94a3b8" }}
                     />
                     <Tooltip
-                      labelFormatter={(_label, payload) => payload?.[0]?.payload?.fullName || _label}
-                      formatter={(val: any, name: string) =>
-                        name === "permis" ? [`${fmtNum(Number(val))} permis`, "Nombre"] : [fmtFcfa(Number(val)), "Recettes"]
+                      labelFormatter={(_label: any, payload: any) => payload?.[0]?.payload?.fullName || _label}
+                      formatter={(val: any, name: any): [string, string] =>
+                        String(name) === "permis" ? [`${fmtNum(Number(val))} permis`, "Nombre"] : [fmtFcfa(Number(val)), "Recettes"]
                       }
                     />
                     <Legend wrapperStyle={{ fontSize: "12px", color: "#334155" }} />
