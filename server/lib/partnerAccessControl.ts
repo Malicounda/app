@@ -38,16 +38,26 @@ function extractRows(res: unknown): Record<string, any>[] {
 }
 
 /**
- * Normalise un numéro de téléphone partenaire (Sénégal +221 par défaut pour 9 chiffres locaux).
- * Exemples :
- * - "77 164 48 90"      -> "+221771644890"
- * - "00221 771644890"   -> "+221771644890"
- * - "+221 77-164-48-90" -> "+221771644890"
- * - "+33 6 12 34 56 78" -> "+33612345678"
+ * Détecte si une valeur est une adresse e-mail valide.
+ */
+export function isPartnerEmail(raw: unknown): boolean {
+  const str = String(raw ?? '').trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(str);
+}
+
+/**
+ * Normalise un identifiant partenaire :
+ * - Adresse e-mail -> minuscules ("Contact@Org.sn" -> "contact@org.sn")
+ * - Numéro de téléphone -> format international ("77 164 48 90" -> "+221771644890")
  */
 export function normalizePartnerPhone(raw: unknown): string {
   const str = String(raw ?? '').trim();
   if (!str) return '';
+
+  if (str.includes('@')) {
+    const lower = str.toLowerCase();
+    return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(lower) ? lower : '';
+  }
 
   const hasLeadingPlus = str.startsWith('+');
   const digits = str.replace(/\D+/g, '');
@@ -67,6 +77,8 @@ export function normalizePartnerPhone(raw: unknown): string {
   }
   return `+${digits}`;
 }
+
+export const normalizePartnerIdentifier = normalizePartnerPhone;
 
 export function normalizeAllowedPhonesList(input: unknown): string[] {
   let rawItems: unknown[] = [];
@@ -160,6 +172,24 @@ export function parseKeyAllowedPhones(raw: unknown): string[] {
 
 export function generatePartnerSessionToken(): string {
   return `psess_${crypto.randomBytes(24).toString('base64url')}`;
+}
+
+export async function getActivePartnerSessionDevice(params: {
+  keyId: number;
+  phoneNormalized: string;
+}): Promise<{ deviceId: string | null; deviceLabel: string | null } | null> {
+  await ensurePartnerAccessControlTables();
+  const rows = extractRows(await db.execute(sql`
+    SELECT device_id, device_label
+    FROM api_partner_sessions
+    WHERE key_id = ${params.keyId} AND phone_normalized = ${params.phoneNormalized}
+    LIMIT 1
+  `));
+  if (rows.length === 0) return null;
+  return {
+    deviceId: rows[0].device_id ? String(rows[0].device_id) : null,
+    deviceLabel: rows[0].device_label ? String(rows[0].device_label) : null,
+  };
 }
 
 export async function upsertSinglePartnerSession(params: {

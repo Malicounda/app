@@ -6,6 +6,7 @@ import {
   encryptPartnerSecretForVault,
   parseJsonValue,
 } from './partnerApiControl.js';
+import { getPaymentProviderLabel } from './partnerBilling.js';
 
 const TELEGRAM_SETTINGS_KEY = 'partner_telegram_admin_bot';
 
@@ -287,7 +288,7 @@ export async function notifyAdminTelegramPaymentPending(params: {
     if (!cfg.enabled) return false;
 
     const amountText = `${Math.round(params.amountXof).toLocaleString('fr-FR')} FCFA`;
-    const provLabel = params.provider === 'wave' ? 'Wave' : 'PI-SPI';
+    const provLabel = getPaymentProviderLabel(params.provider);
     const phoneBadge =
       params.phoneAuthorized === true
         ? ' (Numéro autorisé)'
@@ -361,7 +362,7 @@ export async function notifyAdminTelegramDevicePending(params: {
       `<b>Nouvel appareil partenaire à autoriser</b>`,
       `Partenaire : <b>${escapeTelegramHtml(params.appName)}</b>`,
       `Clé : <code>${escapeTelegramHtml(params.keyPrefix)}...</code> (${escapeTelegramHtml(params.keyLabel)})`,
-      `Téléphone autorisé : <code>${escapeTelegramHtml(params.phoneNormalized)}</code>`,
+      `Identifiant autorisé : <code>${escapeTelegramHtml(params.phoneNormalized)}</code>`,
       `Poste : ${escapeTelegramHtml(params.deviceLabel)}`,
       params.ipAddress ? `IP : <code>${escapeTelegramHtml(params.ipAddress)}</code>` : null,
     ].filter(Boolean).join('\n');

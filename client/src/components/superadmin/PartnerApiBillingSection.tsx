@@ -42,9 +42,11 @@ export interface PartnerPlanItem {
   updatedAt: string | null;
 }
 
+export type PartnerPaymentProvider = "wave" | "orange_money" | "tigo" | "pispi";
+
 export interface PaymentMethodItem {
   id: number;
-  provider: "wave" | "pispi";
+  provider: PartnerPaymentProvider;
   displayName: string;
   isEnabled: boolean;
   defaultPaymentUrl: string;
@@ -107,6 +109,83 @@ interface KeySummary {
 
 function formatXof(amount: number): string {
   return `${Math.round(amount).toLocaleString("fr-FR")} FCFA`;
+}
+
+function getProviderUiMeta(provider: string) {
+  switch (String(provider || "").toLowerCase()) {
+    case "orange_money":
+      return {
+        shortLabel: "Orange Money",
+        cardTitle: "Orange Money (Code marchand, Lien & Carte QR)",
+        cardDescription: "Configurez votre numéro/code marchand Orange Money, un lien éventuel et la carte QR Orange Money.",
+        badgeClass: "bg-orange-50 text-orange-800 border-orange-200",
+        cardBorderClass: "border-orange-200/80",
+        iconClass: "text-orange-600",
+        aliasBoxClass: "border-orange-200 bg-orange-50/40",
+        aliasTitleClass: "text-orange-900",
+        aliasTitle: "Numéro / Code marchand Orange Money (utilisable immédiatement)",
+        aliasLabelPlaceholder: "Code / Numéro marchand Orange Money",
+        aliasPlaceholder: "Ex: #144#... ou 77 XXX XX XX",
+        urlLabel: "Lien de paiement Orange Money (optionnel)",
+        urlPlaceholder: "https://...",
+        showAliasBox: true,
+        isWave: false,
+      };
+    case "tigo":
+      return {
+        shortLabel: "Tigo / Yas",
+        cardTitle: "Tigo / Free Money - Mixx by Yas (Numéro, Lien & Carte QR)",
+        cardDescription: "Configurez votre numéro/code marchand Tigo / Free Money (Yas), un lien éventuel et votre carte QR.",
+        badgeClass: "bg-blue-50 text-blue-800 border-blue-200",
+        cardBorderClass: "border-blue-200/80",
+        iconClass: "text-blue-600",
+        aliasBoxClass: "border-blue-200 bg-blue-50/40",
+        aliasTitleClass: "text-blue-900",
+        aliasTitle: "Numéro / Code marchand Tigo / Free Money (Yas)",
+        aliasLabelPlaceholder: "Numéro / Code marchand Tigo (Yas)",
+        aliasPlaceholder: "Ex: 76 XXX XX XX ou code marchand",
+        urlLabel: "Lien de paiement Tigo / Yas (optionnel)",
+        urlPlaceholder: "https://...",
+        showAliasBox: true,
+        isWave: false,
+      };
+    case "pispi":
+      return {
+        shortLabel: "PI-SPI",
+        cardTitle: "PI-SPI (Paiement Instantané UEMOA)",
+        cardDescription: "Configurez votre Alias PI-SPI, votre QR code et (optionnel) un lien de paiement sans dépendre d'une API bancaire.",
+        badgeClass: "bg-indigo-50 text-indigo-800 border-indigo-200",
+        cardBorderClass: "border-indigo-200/80",
+        iconClass: "text-indigo-600",
+        aliasBoxClass: "border-indigo-200 bg-indigo-50/40",
+        aliasTitleClass: "text-indigo-900",
+        aliasTitle: "Alias PI-SPI UEMOA (utilisable immédiatement sans API)",
+        aliasLabelPlaceholder: "Alias PI-SPI",
+        aliasPlaceholder: "Ex: SN-DEFCCS-SCODI ou +221 77 ...",
+        urlLabel: "Lien de paiement PI-SPI générique (optionnel)",
+        urlPlaceholder: "https://...",
+        showAliasBox: true,
+        isWave: false,
+      };
+    default:
+      return {
+        shortLabel: "Wave",
+        cardTitle: "Wave (Lien marchand & Carte QR)",
+        cardDescription: "Configurez votre lien marchand générique Wave, des liens par formule (optionnel) et la photo de votre carte QR Wave.",
+        badgeClass: "bg-sky-50 text-sky-800 border-sky-200",
+        cardBorderClass: "border-sky-200/80",
+        iconClass: "text-sky-600",
+        aliasBoxClass: "border-sky-200 bg-sky-50/40",
+        aliasTitleClass: "text-sky-900",
+        aliasTitle: "Identifiant marchand Wave (optionnel)",
+        aliasLabelPlaceholder: "Identifiant Wave",
+        aliasPlaceholder: "Ex: +221 77 ...",
+        urlLabel: "Lien marchand générique Wave (https://...)",
+        urlPlaceholder: "https://pay.wave.com/m/VOTRE_MARCHAND/...",
+        showAliasBox: false,
+        isWave: true,
+      };
+  }
 }
 
 function formatDateTime(v?: string | null): string {
@@ -182,7 +261,7 @@ export default function PartnerApiBillingSection(props: {
   const [manualPayOpen, setManualPayOpen] = useState(false);
   const [manualKeyId, setManualKeyId] = useState("");
   const [manualPlanCode, setManualPlanCode] = useState("quarterly_3m");
-  const [manualProvider, setManualProvider] = useState<"wave" | "pispi">("wave");
+  const [manualProvider, setManualProvider] = useState<PartnerPaymentProvider>("wave");
   const [manualMode, setManualMode] = useState<"pending_review" | "approve_now">("pending_review");
   const [manualTxRef, setManualTxRef] = useState("");
   const [manualSender, setManualSender] = useState("");
@@ -409,7 +488,7 @@ export default function PartnerApiBillingSection(props: {
   });
 
   const saveMethodMutation = useMutation({
-    mutationFn: (payload: { provider: "wave" | "pispi"; draft: MethodDraft }) =>
+    mutationFn: (payload: { provider: PartnerPaymentProvider; draft: MethodDraft }) =>
       apiRequest<{ method: PaymentMethodItem }>({
         url: `/api/superadmin/api-center/partners/billing/methods/${payload.provider}`,
         method: "PUT",
@@ -520,7 +599,7 @@ export default function PartnerApiBillingSection(props: {
     },
   });
 
-  const handleQrFileSelected = (provider: "wave" | "pispi", file: File | null) => {
+  const handleQrFileSelected = (provider: PartnerPaymentProvider, file: File | null) => {
     if (!file) return;
     if (!["image/png", "image/jpeg", "image/jpg", "image/webp"].includes(file.type.toLowerCase())) {
       toast({
@@ -707,16 +786,14 @@ export default function PartnerApiBillingSection(props: {
                     </div>
                   </TableCell>
                   <TableCell>
-                    <Badge
-                      variant="outline"
-                      className={
-                        p.provider === "wave"
-                          ? "bg-sky-50 text-sky-800 border-sky-200"
-                          : "bg-indigo-50 text-indigo-800 border-indigo-200"
-                      }
-                    >
-                      {p.provider === "wave" ? "Wave" : "PI-SPI"}
-                    </Badge>
+                    {(() => {
+                      const pm = getProviderUiMeta(p.provider);
+                      return (
+                        <Badge variant="outline" className={pm.badgeClass}>
+                          {pm.shortLabel}
+                        </Badge>
+                      );
+                    })()}
                   </TableCell>
                   <TableCell className="text-xs max-w-[240px]">
                     {p.transactionRef && (
@@ -813,11 +890,12 @@ export default function PartnerApiBillingSection(props: {
         </CardContent>
       </Card>
 
-      {/* 2. MOYENS DE PAIEMENT : WAVE & PI-SPI (SANS API OFFICIELLE REQUISE) */}
+      {/* 2. MOYENS DE PAIEMENT : WAVE, ORANGE MONEY, TIGO / YAS & PI-SPI */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         {methods.map((m) => {
           const draft = methodDrafts[m.provider] ?? toMethodDraft(m);
-          const isPispi = m.provider === "pispi";
+          const meta = getProviderUiMeta(m.provider);
+          const isWave = meta.isWave;
           const serverQrUrl =
             m.hasQrImage && !draft.removeQrImage
               ? `/api/partner/v1/billing/qr/${m.provider}${m.qrUpdatedAt ? `?v=${new Date(m.qrUpdatedAt).getTime()}` : ""}`
@@ -832,18 +910,16 @@ export default function PartnerApiBillingSection(props: {
           };
 
           return (
-            <Card key={m.provider} className={isPispi ? "border-indigo-200/80" : "border-sky-200/80"}>
+            <Card key={m.provider} className={meta.cardBorderClass}>
               <CardHeader className="pb-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <CardTitle className="text-base flex items-center gap-2">
-                      <QrCode className={`h-4 w-4 ${isPispi ? "text-indigo-600" : "text-sky-600"}`} />
-                      <span>{isPispi ? "PI-SPI (Paiement Instantané UEMOA)" : "Wave (Lien marchand & Carte QR)"}</span>
+                      <QrCode className={`h-4 w-4 ${meta.iconClass}`} />
+                      <span>{meta.cardTitle}</span>
                     </CardTitle>
                     <CardDescription className="mt-1">
-                      {isPispi
-                        ? "Configurez votre Alias PI-SPI, votre QR code et (optionnel) un lien de paiement sans dépendre d'une API bancaire."
-                        : "Configurez votre lien marchand générique Wave, des liens par formule (optionnel) et la photo de votre carte QR Wave."}
+                      {meta.cardDescription}
                     </CardDescription>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -857,11 +933,11 @@ export default function PartnerApiBillingSection(props: {
               </CardHeader>
 
               <CardContent className="space-y-4">
-                {/* Alias PI-SPI (prioritaire pour PI-SPI, optionnel pour Wave) */}
-                {isPispi && (
-                  <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-2.5">
-                    <div className="text-xs font-semibold text-indigo-900">
-                      Alias PI-SPI UEMOA (utilisable immédiatement sans API)
+                {/* Alias / Numéro / Code marchand (Orange Money, Tigo/Yas, PI-SPI) */}
+                {meta.showAliasBox && (
+                  <div className={`rounded-xl border ${meta.aliasBoxClass} p-3 space-y-2.5`}>
+                    <div className={`text-xs font-semibold ${meta.aliasTitleClass}`}>
+                      {meta.aliasTitle}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <div className="space-y-1">
@@ -870,17 +946,17 @@ export default function PartnerApiBillingSection(props: {
                           className="bg-white h-9 text-xs"
                           value={draft.aliasLabel}
                           onChange={(e) => updateDraft({ aliasLabel: e.target.value })}
-                          placeholder="Alias PI-SPI"
+                          placeholder={meta.aliasLabelPlaceholder}
                         />
                       </div>
                       <div className="sm:col-span-2 space-y-1">
-                        <Label className="text-[11px]">Votre Alias PI-SPI (ex: numéro, SHID ou alias marchand)</Label>
+                        <Label className="text-[11px]">Numéro / Code marchand / Alias</Label>
                         <div className="flex gap-1.5">
                           <Input
                             className="bg-white h-9 text-xs font-mono"
                             value={draft.paymentAlias}
                             onChange={(e) => updateDraft({ paymentAlias: e.target.value })}
-                            placeholder="Ex: SN-DEFCCS-SCODI ou +221 77 ..."
+                            placeholder={meta.aliasPlaceholder}
                           />
                           {draft.paymentAlias.trim() && (
                             <Button
@@ -910,14 +986,14 @@ export default function PartnerApiBillingSection(props: {
                 {/* Lien marchand générique */}
                 <div className="space-y-1.5">
                   <Label className="text-xs font-medium">
-                    {isPispi ? "Lien de paiement PI-SPI générique (optionnel)" : "Lien marchand générique Wave (https://...)"}
+                    {meta.urlLabel}
                   </Label>
                   <div className="flex gap-1.5">
                     <Input
                       className="text-xs"
                       value={draft.defaultPaymentUrl}
                       onChange={(e) => updateDraft({ defaultPaymentUrl: e.target.value })}
-                      placeholder={isPispi ? "https://..." : "https://pay.wave.com/m/VOTRE_MARCHAND/..."}
+                      placeholder={meta.urlPlaceholder}
                     />
                     {draft.defaultPaymentUrl.trim() && (
                       <Button
@@ -942,20 +1018,20 @@ export default function PartnerApiBillingSection(props: {
                   <div className="rounded-lg border bg-slate-50/60 p-3 space-y-2.5">
                     <div>
                       <div className="text-xs font-medium text-slate-700">
-                        {isPispi
-                          ? "Liens spécifiques par formule (optionnel - URL https://...)"
-                          : "Liens Wave par formule (générés automatiquement avec ?amount=...)"}
+                        {isWave
+                          ? "Liens Wave par formule (générés automatiquement avec ?amount=...)"
+                          : "Liens spécifiques par formule (optionnel - URL https://...)"}
                       </div>
                       <p className="text-[11px] text-muted-foreground mt-0.5">
-                        {isPispi
-                          ? "Laissez vide pour utiliser le lien générique ou l'Alias PI-SPI. Les montants FCFA se modifient dans « Tarifs des abonnements » ci-dessous."
-                          : "Laissez vide : le montant FCFA de chaque formule est injecté automatiquement dans votre lien Wave (?amount=...). Modifiez les prix dans « Tarifs des abonnements » ci-dessous."}
+                        {isWave
+                          ? "Laissez vide : le montant FCFA de chaque formule est injecté automatiquement dans votre lien Wave (?amount=...). Modifiez les prix dans « Tarifs des abonnements » ci-dessous."
+                          : "Laissez vide pour utiliser le lien générique ou votre numéro/code marchand. Les montants FCFA se modifient dans « Tarifs des abonnements » ci-dessous."}
                       </p>
                     </div>
                     <div className="space-y-2.5">
                       {plans.map((plan) => {
                         const overrideUrl = (draft.planPaymentUrls[plan.code] || "").trim();
-                        const autoWaveUrl = !isPispi ? buildAutoWavePlanUrl(draft.defaultPaymentUrl, plan.amountXof) : null;
+                        const autoWaveUrl = isWave ? buildAutoWavePlanUrl(draft.defaultPaymentUrl, plan.amountXof) : null;
                         const effectivePreview = overrideUrl || autoWaveUrl;
                         return (
                           <div key={plan.code} className="space-y-1">
@@ -976,7 +1052,7 @@ export default function PartnerApiBillingSection(props: {
                                     })
                                   }
                                   placeholder={
-                                    !isPispi && autoWaveUrl
+                                    isWave && autoWaveUrl
                                       ? `Auto (?amount=${plan.amountXof}) - ou coller https://...`
                                       : "Vide = lien générique (coller uniquement une URL https://...)"
                                   }
@@ -1012,7 +1088,7 @@ export default function PartnerApiBillingSection(props: {
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="text-xs font-semibold flex items-center gap-1.5">
                       <QrCode className="h-3.5 w-3.5 text-emerald-600" />
-                      Image / photo de votre carte QR ({isPispi ? "PI-SPI" : "Wave"})
+                      Image / photo de votre carte QR ({meta.shortLabel})
                     </div>
                     <div className="flex items-center gap-1.5">
                       <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border bg-white hover:bg-slate-50 text-xs font-medium cursor-pointer">
@@ -1070,7 +1146,7 @@ export default function PartnerApiBillingSection(props: {
                     </div>
                   ) : (
                     <div className="text-center py-4 rounded-lg border border-dashed text-xs text-muted-foreground">
-                      Aucune image QR importée. Importez la photo/capture de votre carte {isPispi ? "PI-SPI" : "Wave"} (PNG, JPEG ou WebP, max 4 Mo).
+                      Aucune image QR importée. Importez la photo/capture de votre carte {meta.shortLabel} (PNG, JPEG ou WebP, max 4 Mo).
                     </div>
                   )}
                 </div>
@@ -1093,7 +1169,7 @@ export default function PartnerApiBillingSection(props: {
                     onClick={() => saveMethodMutation.mutate({ provider: m.provider, draft })}
                   >
                     <Save className="h-3.5 w-3.5 mr-1.5" />
-                    Enregistrer {isPispi ? "PI-SPI" : "Wave"}
+                    Enregistrer {meta.shortLabel}
                   </Button>
                 </div>
               </CardContent>
@@ -1408,6 +1484,8 @@ export default function PartnerApiBillingSection(props: {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="wave">Wave</SelectItem>
+                    <SelectItem value="orange_money">Orange Money</SelectItem>
+                    <SelectItem value="tigo">Tigo / Free Money (Yas)</SelectItem>
                     <SelectItem value="pispi">PI-SPI UEMOA</SelectItem>
                   </SelectContent>
                 </Select>

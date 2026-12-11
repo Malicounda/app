@@ -764,8 +764,8 @@ export default function PartnerApiControlTab() {
         title: "Contrôle d'accès enregistré",
         description:
           res.allowedPhones.length > 0
-            ? `${res.allowedPhones.length} numéro(s) autorisé(s) (1 session active par numéro).`
-            : "Aucune restriction de numéro active sur cette clé.",
+            ? `${res.allowedPhones.length} identifiant(s) autorisé(s) (1 session active par identifiant).`
+            : "Aucune restriction d'identifiant active sur cette clé.",
       });
       await Promise.all([
         invalidateAllPartner(),
@@ -2272,16 +2272,16 @@ curl -s -X POST -H "X-API-Key: scodi_live_VOTRE_CLE" \\
             </div>
             <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 space-y-2.5">
               <div className="space-y-1">
-                <Label className="text-xs font-medium text-indigo-950">Numéros de téléphone autorisés (optionnel)</Label>
+                <Label className="text-xs font-medium text-indigo-950">Identifiants autorisés - Téléphones ou E-mails (optionnel)</Label>
                 <Textarea
                   rows={2}
                   className="bg-white text-xs font-mono"
                   value={newKeyAllowedPhones}
                   onChange={(e) => setNewKeyAllowedPhones(e.target.value)}
-                  placeholder="Ex: 77 164 48 90, 78 123 45 67 (1 session active par numéro)"
+                  placeholder="Ex: 77 164 48 90, contact@partenaire.org (1 session active par identifiant)"
                 />
                 <p className="text-[11px] text-muted-foreground">
-                  Si renseigné, seuls ces numéros peuvent utiliser la clé (normalisation automatique +221) avec 1 seule session active par numéro.
+                  Si renseigné, seuls ces numéros ou adresses e-mail peuvent utiliser la clé (normalisation auto +221 / minuscules) avec 1 seule session active par identifiant.
                 </p>
               </div>
               <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -2510,23 +2510,23 @@ curl -s -X POST -H "X-API-Key: scodi_live_VOTRE_CLE" \\
               </Button>
             </div>
 
-            {/* Section 1c : Numéros autorisés, session unique & appareils */}
+            {/* Section 1c : Identifiants autorisés (téléphones / e-mails), session unique & appareils */}
             <div className="rounded-xl border border-indigo-200 bg-indigo-50/35 p-3.5 space-y-3">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-950">
                 <Smartphone className="h-3.5 w-3.5 text-indigo-700" />
-                <span>Numéros autorisés, session unique &amp; appareils</span>
+                <span>Identifiants autorisés (téléphones / e-mails), session unique &amp; appareils</span>
               </div>
               <div className="space-y-1">
-                <Label className="text-[11px]">Numéros autorisés (séparés par virgule ou retour à la ligne)</Label>
+                <Label className="text-[11px]">Identifiants autorisés (numéros ou e-mails séparés par virgule ou retour à la ligne)</Label>
                 <Textarea
                   rows={2}
                   className="bg-white text-xs font-mono"
                   value={manageAllowedPhones}
                   onChange={(e) => setManageAllowedPhones(e.target.value)}
-                  placeholder="Ex: 77 164 48 90, 78 555 44 33 (laisser vide = sans restriction)"
+                  placeholder="Ex: 77 164 48 90, contact@partenaire.org (laisser vide = sans restriction)"
                 />
                 <p className="text-[10.5px] text-muted-foreground">
-                  1 seule session active simultanée par numéro : une connexion sur un autre poste déconnecte automatiquement l'ancien.
+                  1 seule session active simultanée par identifiant : une connexion sur un autre ordinateur déconnecte automatiquement l'ancien et impose de réimporter la clé + PIN pour y retourner.
                 </p>
               </div>
               <div className="flex items-center justify-between gap-2 bg-white rounded-lg border p-2.5">

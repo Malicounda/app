@@ -17,6 +17,7 @@ import {
 import {
   approvePartnerPaymentAndExtendKey,
   ensurePartnerBillingTables,
+  isValidPaymentProvider,
   listPartnerPlans,
   listPaymentMethods,
   mapPaymentMethodRow,
@@ -1209,8 +1210,8 @@ router.put('/billing/methods/:provider', async (req: Request, res: Response) => 
   try {
     await ensurePartnerBillingTables();
     const rawProvider = String(req.params.provider || '').trim().toLowerCase();
-    if (rawProvider !== 'wave' && rawProvider !== 'pispi') {
-      return res.status(400).json({ message: 'Fournisseur invalide (wave ou pispi)' });
+    if (!isValidPaymentProvider(rawProvider)) {
+      return res.status(400).json({ message: 'Fournisseur invalide (wave, orange_money, tigo ou pispi)' });
     }
     const provider = rawProvider as PaymentProviderCode;
     const userId = Number((req as any).user?.id || 0) || null;
@@ -1541,8 +1542,8 @@ router.post('/billing/payments/manual', async (req: Request, res: Response) => {
     if (!Number.isInteger(keyId) || keyId <= 0) {
       return res.status(400).json({ message: 'Sélectionnez une clé API valide' });
     }
-    if (provider !== 'wave' && provider !== 'pispi') {
-      return res.status(400).json({ message: 'Moyen de paiement invalide (wave ou pispi)' });
+    if (!isValidPaymentProvider(provider)) {
+      return res.status(400).json({ message: 'Moyen de paiement invalide (wave, orange_money, tigo ou pispi)' });
     }
     if (!planCode) {
       return res.status(400).json({ message: "Sélectionnez une formule d'abonnement" });

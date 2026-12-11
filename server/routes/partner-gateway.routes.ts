@@ -22,6 +22,7 @@ import {
   ensurePartnerBillingTables,
   evaluateKeyBillingAccess,
   getPaymentProviderAdapter,
+  isValidPaymentProvider,
   listPartnerPlans,
   listPaymentMethods,
   validateBase64Image,
@@ -29,6 +30,8 @@ import {
 } from '../lib/partnerBilling.js';
 import {
   ensurePartnerAccessControlTables,
+  getActivePartnerSessionDevice,
+  isPartnerEmail,
   isPhoneInAllowedList,
   normalizePartnerPhone,
   parseKeyAllowedPhones,
@@ -334,7 +337,7 @@ async function authenticatePartnerKey(
       });
       res.status(403).json({
         code: 'PHONE_REQUIRED',
-        message: 'Cette clé API requiert un numéro de téléphone autorisé pour accéder aux données.',
+        message: 'Cette clé API requiert un identifiant autorisé (téléphone ou e-mail) pour accéder aux données.',
       });
       return null;
     }
@@ -350,13 +353,13 @@ async function authenticatePartnerKey(
         path: req.originalUrl,
         statusCode: 403,
         allowed: false,
-        denialReason: `Numéro ${reqPartnerPhone} non autorisé pour cette clé API`,
+        denialReason: `Identifiant ${reqPartnerPhone} non autorisé pour cette clé API`,
         ipAddress: ip,
         durationMs: Date.now() - startedAt,
       });
       res.status(403).json({
         code: 'PHONE_NOT_AUTHORIZED',
-        message: "Ce numéro de téléphone n'est pas autorisé pour cette clé API. Contactez l'administration SYSCoDi.",
+        message: "Cet identifiant (téléphone ou e-mail) n'est pas autorisé pour cette clé API. Contactez l'administration SYSCoDi.",
       });
       return null;
     }
@@ -379,7 +382,7 @@ async function authenticatePartnerKey(
         statusCode: 401,
         allowed: false,
         denialReason: isReplaced
-          ? 'Session remplacée par une nouvelle connexion avec ce même numéro'
+          ? 'Session remplacée par une nouvelle connexion avec cet identifiant sur un autre ordinateur'
           : 'Session partenaire requise (connectez-vous via /session/connect)',
         ipAddress: ip,
         durationMs: Date.now() - startedAt,
@@ -387,7 +390,7 @@ async function authenticatePartnerKey(
       res.status(401).json({
         code: isReplaced ? 'SESSION_REPLACED' : 'SESSION_REQUIRED',
         message: isReplaced
-          ? 'Votre session a été déconnectée car ce numéro a été utilisé pour se connecter sur un autre poste.'
+          ? 'Votre session a été fermée car cet identifiant a été connecté sur un autre ordinateur. Réimportez votre fichier clé (.json) pour reconnecter ce poste.'
           : 'Session partenaire expirée ou manquante. Veuillez vous reconnecter.',
       });
       return null;
@@ -575,17 +578,18 @@ router.post('/session/connect', async (req: Request, res: Response) => {
     if (!ctx) return;
 
     const body = req.body || {};
-    const rawPhone = body.phone || req.headers['x-partner-phone'] || '';
+    const rawPhone = body.identifier || body.phone || req.headers['x-partner-phone'] || '';
     const phoneNormalized = normalizePartnerPhone(rawPhone);
     const deviceId = String(body.deviceId || req.headers['x-partner-device'] || '').trim().slice(0, 128);
     const deviceLabel = String(body.deviceLabel || 'Portail Partenaire').trim().slice(0, 160);
+    const reusingStoredKey = Boolean(body.reusingStoredKey);
     const phoneRestricted = ctx.allowedPhones.length > 0;
 
     if ((phoneRestricted || ctx.requireDeviceApproval) && !phoneNormalized) {
       return res.status(403).json({
         code: 'PHONE_REQUIRED',
         phoneRequired: true,
-        message: 'Veuillez saisir votre numéro de téléphone autorisé pour vous connecter avec cette clé API.',
+        message: 'Veuillez saisir votre identifiant autorisé (numéro de téléphone ou e-mail) pour vous connecter.',
       });
     }
 
@@ -602,15 +606,46 @@ router.post('/session/connect', async (req: Request, res: Response) => {
         path: req.originalUrl,
         statusCode: 403,
         allowed: false,
-        denialReason: `Numéro ${phoneNormalized} non autorisé sur cette clé`,
+        denialReason: `Identifiant ${phoneNormalized} non autorisé sur cette clé`,
         ipAddress: ctx.ip,
         durationMs: Date.now() - ctx.startedAt,
       });
       return res.status(403).json({
         code: 'PHONE_NOT_AUTHORIZED',
         phoneRequired: true,
-        message: "Ce numéro de téléphone n'est pas autorisé pour cette clé API. Contactez l'administration SYSCoDi.",
+        message: "Cet identifiant (téléphone ou e-mail) n'est pas autorisé pour cette clé API. Contactez l'administration SYSCoDi.",
       });
+    }
+
+    // Si le poste tente de réutiliser une clé mémorisée alors qu'un AUTRE ordinateur s'est connecté entre-temps :
+    // exiger la réimportation complète du fichier clé (.json) + code PIN (sans déconnecter l'autre poste).
+    if (reusingStoredKey && phoneNormalized) {
+      const existingSession = await getActivePartnerSessionDevice({
+        keyId: ctx.keyId,
+        phoneNormalized,
+      });
+      if (existingSession && existingSession.deviceId && deviceId && existingSession.deviceId !== deviceId) {
+        await logPartnerAccess({
+          appId: ctx.appId,
+          appName: ctx.appName,
+          keyId: ctx.keyId,
+          keyPrefix: ctx.keyPrefix,
+          partnerPhone: phoneNormalized,
+          moduleKey: 'session',
+          operation: 'connect',
+          method: req.method,
+          path: req.originalUrl,
+          statusCode: 401,
+          allowed: false,
+          denialReason: 'Réutilisation clé mémorisée refusée : un autre ordinateur a ouvert une session',
+          ipAddress: ctx.ip,
+          durationMs: Date.now() - ctx.startedAt,
+        });
+        return res.status(401).json({
+          code: 'DEVICE_REAUTH_REQUIRED',
+          message: "Une connexion a été effectuée sur un autre ordinateur. Veuillez réimporter votre fichier clé (.json) et saisir votre code PIN pour reconnecter ce poste.",
+        });
+      }
     }
 
     if (ctx.requireDeviceApproval) {
@@ -1517,7 +1552,7 @@ router.get('/billing/qr/:provider', async (req: Request, res: Response) => {
   try {
     await ensurePartnerBillingTables();
     const provider = String(req.params.provider || '').trim().toLowerCase();
-    if (provider !== 'wave' && provider !== 'pispi') {
+    if (!isValidPaymentProvider(provider)) {
       return res.status(404).json({ code: 'UNKNOWN_PROVIDER', message: 'Moyen de paiement inconnu' });
     }
     const rows = extractRows(await db.execute(sql`
@@ -1585,7 +1620,12 @@ router.get('/billing/status', async (req: Request, res: Response) => {
       transactionRef: r.transaction_ref ? String(r.transaction_ref) : null,
       senderAccount: r.sender_account ? String(r.sender_account) : null,
       status: String(r.status),
-      rejectionReason: r.rejection_reason ? String(r.rejection_reason) : null,
+      rejectionReason: r.rejection_reason
+        ? String(r.rejection_reason)
+            .replace(/\s*\([^)]*telegram[^)]*\)/gi, '')
+            .replace(/\s*(?:via|par|sur)\s+telegram\b/gi, '')
+            .trim() || "Paiement non confirmé par l'administration."
+        : null,
       appliedExpiresFrom: r.applied_expires_from,
       appliedExpiresTo: r.applied_expires_to,
       createdAt: r.created_at,
@@ -1611,8 +1651,8 @@ router.get('/billing/status', async (req: Request, res: Response) => {
       uiStatus = isExpired || ctx.subscriptionStatus === 'expired' ? 'expired' : 'payment_required';
       statusMessage =
         uiStatus === 'expired'
-          ? 'Votre abonnement API a expiré. Choisissez une formule pour renouveler cette même clé.'
-          : 'Abonnement en attente de règlement. Effectuez le paiement puis soumettez la preuve.';
+          ? 'Votre abonnement API a expiré.'
+          : 'Abonnement en attente de règlement ou de validation.';
     }
 
     res.json({
@@ -1662,12 +1702,13 @@ router.post('/billing/proofs', async (req: Request, res: Response) => {
     const planCode = String(body.planCode || '').trim();
     const providerRaw = String(body.provider || '').trim().toLowerCase();
     const transactionRef = String(body.transactionRef || '').trim();
-    const rawSender = String(body.senderAccount || body.phone || ctx.partnerPhone || '').trim();
+    const fallbackSender = ctx.partnerPhone && !isPartnerEmail(ctx.partnerPhone) ? ctx.partnerPhone : '';
+    const rawSender = String(body.senderAccount || body.phone || fallbackSender).trim();
     const senderAccount = normalizePartnerPhone(rawSender) || rawSender;
     const partnerNote = String(body.note || body.partnerNote || '').trim();
 
-    if (providerRaw !== 'wave' && providerRaw !== 'pispi') {
-      return res.status(400).json({ code: 'INVALID_PROVIDER', message: "Moyen de paiement invalide (choisir 'wave' ou 'pispi')." });
+    if (!isValidPaymentProvider(providerRaw)) {
+      return res.status(400).json({ code: 'INVALID_PROVIDER', message: 'Moyen de paiement invalide (wave, orange_money, tigo ou pispi).' });
     }
     const provider = providerRaw as PaymentProviderCode;
 
@@ -1906,7 +1947,7 @@ router.post('/webhooks/telegram', async (req: Request, res: Response) => {
             messageId,
             hasPhoto,
             originalText,
-            statusFooter: `<b>VALIDÉ via Telegram</b> (clé active jusqu'au ${escapeTelegramHtml(expStr)})`,
+            statusFooter: `<b>VALIDÉ</b> (clé active jusqu'au ${escapeTelegramHtml(expStr)})`,
           });
         }
       } catch (err: any) {
@@ -1933,7 +1974,7 @@ router.post('/webhooks/telegram', async (req: Request, res: Response) => {
         UPDATE api_partner_payments
         SET
           status = 'rejected',
-          rejection_reason = 'Paiement non confirmé (rejeté par l''administrateur via Telegram)',
+          rejection_reason = 'Paiement non confirmé par l''administration. Veuillez vérifier votre transaction et réessayer.',
           reviewed_at = NOW(),
           updated_at = NOW()
         WHERE id = ${paymentId} AND status = 'pending_review'
@@ -1952,7 +1993,7 @@ router.post('/webhooks/telegram', async (req: Request, res: Response) => {
             messageId,
             hasPhoto,
             originalText,
-            statusFooter: `<b>REJETÉ via Telegram</b>`,
+            statusFooter: `<b>REJETÉ</b>`,
           });
         }
       } else {
@@ -1972,7 +2013,7 @@ router.post('/webhooks/telegram', async (req: Request, res: Response) => {
       const updated = await updatePartnerDeviceStatus({
         deviceRowId,
         status: nextStatus,
-        actor: 'telegram',
+        actor: 'administration',
       });
       if (updated) {
         await answerTelegramCallback({
@@ -1987,7 +2028,7 @@ router.post('/webhooks/telegram', async (req: Request, res: Response) => {
             messageId,
             hasPhoto,
             originalText,
-            statusFooter: nextStatus === 'approved' ? `<b>POSTE AUTORISÉ via Telegram</b>` : `<b>POSTE BLOQUÉ via Telegram</b>`,
+            statusFooter: nextStatus === 'approved' ? `<b>POSTE AUTORISÉ</b>` : `<b>POSTE BLOQUÉ</b>`,
           });
         }
       } else {

@@ -25,6 +25,7 @@ const {
 } = await import('../lib/partnerApiControl.js');
 
 const {
+  isPartnerEmail,
   isPhoneInAllowedList,
   normalizeAllowedPhonesList,
   normalizePartnerPhone,
@@ -291,20 +292,25 @@ describe('Partner API Billing - core logic (Wave & PI-SPI)', () => {
     });
   });
 
-  describe('Contrôle d accès téléphone & sécurité webhook Telegram', () => {
-    it('normalise les numéros sénégalais et internationaux et filtre la liste blanche', () => {
+  describe('Contrôle d accès identifiant (téléphone / e-mail) & sécurité webhook Telegram', () => {
+    it('normalise les numéros sénégalais, internationaux et e-mails et filtre la liste blanche', () => {
       expect(normalizePartnerPhone('77 164 48 90')).toBe('+221771644890');
       expect(normalizePartnerPhone('00221 77-164-48-90')).toBe('+221771644890');
       expect(normalizePartnerPhone('+221771644890')).toBe('+221771644890');
       expect(normalizePartnerPhone('+33 6 12 34 56 78')).toBe('+33612345678');
+      expect(normalizePartnerPhone('Contact@Partenaire.SN')).toBe('contact@partenaire.sn');
+      expect(isPartnerEmail('contact@partenaire.sn')).toBe(true);
+      expect(isPartnerEmail('+221771644890')).toBe(false);
       expect(normalizePartnerPhone('123')).toBe('');
 
-      const list = normalizeAllowedPhonesList('77 164 48 90, +221771644890\n78 555 44 33; invalid');
-      expect(list).toEqual(['+221771644890', '+221785554433']);
+      const list = normalizeAllowedPhonesList('77 164 48 90, +221771644890\nContact@Partenaire.SN; 78 555 44 33; invalid');
+      expect(list).toEqual(['+221771644890', 'contact@partenaire.sn', '+221785554433']);
 
       expect(isPhoneInAllowedList('771644890', list)).toBe(true);
+      expect(isPhoneInAllowedList('CONTACT@partenaire.sn', list)).toBe(true);
       expect(isPhoneInAllowedList('+221 78 555 44 33', list)).toBe(true);
       expect(isPhoneInAllowedList('76 000 00 00', list)).toBe(false);
+      expect(isPhoneInAllowedList('autre@domaine.org', list)).toBe(false);
       expect(isPhoneInAllowedList('', [])).toBe(true);
     });
 

@@ -4,9 +4,36 @@ import { ensurePartnerApiTables, parseJsonValue } from './partnerApiControl.js';
 
 export type PartnerBillingMode = 'exempt' | 'paid';
 export type PartnerSubscriptionStatus = 'active' | 'pending_payment' | 'expired' | 'suspended';
-export type PaymentProviderCode = 'wave' | 'pispi';
+export type PaymentProviderCode = 'wave' | 'orange_money' | 'tigo' | 'pispi';
 export type PaymentVerificationMode = 'manual_proof' | 'admin_manual' | 'api_webhook';
 export type PartnerPaymentStatus = 'pending_review' | 'approved' | 'rejected';
+
+export const VALID_PAYMENT_PROVIDERS: readonly PaymentProviderCode[] = [
+  'wave',
+  'orange_money',
+  'tigo',
+  'pispi',
+] as const;
+
+export function isValidPaymentProvider(raw: unknown): raw is PaymentProviderCode {
+  const s = String(raw || '').trim().toLowerCase();
+  return (VALID_PAYMENT_PROVIDERS as readonly string[]).includes(s);
+}
+
+export function getPaymentProviderLabel(provider: string): string {
+  switch (String(provider || '').trim().toLowerCase()) {
+    case 'wave':
+      return 'Wave';
+    case 'orange_money':
+      return 'Orange Money';
+    case 'tigo':
+      return 'Tigo / Free Money (Yas)';
+    case 'pispi':
+      return 'PI-SPI';
+    default:
+      return String(provider || 'Paiement');
+  }
+}
 
 export interface PartnerPlanRecord {
   id: number;
@@ -164,7 +191,7 @@ export function evaluateKeyBillingAccess(
       allowed: false,
       httpStatus: 402,
       code: 'SUBSCRIPTION_PAYMENT_REQUIRED',
-      message: "Abonnement en attente de règlement ou de validation. Effectuez le paiement (Wave ou PI-SPI) puis soumettez la référence.",
+      message: 'Abonnement en attente de règlement ou de validation.',
     };
   }
   if (subStatus === 'expired' || expiresMs === null || isExpired) {
@@ -172,7 +199,7 @@ export function evaluateKeyBillingAccess(
       allowed: false,
       httpStatus: 402,
       code: 'SUBSCRIPTION_EXPIRED',
-      message: "Votre abonnement API a expiré. Renouvelez par Wave ou PI-SPI pour prolonger immédiatement cette même clé.",
+      message: 'Votre abonnement API a expiré.',
     };
   }
 
@@ -247,6 +274,8 @@ class ManualLinkOrAliasProviderAdapter implements PaymentProviderAdapter {
 
 const providerAdapters: Record<PaymentProviderCode, PaymentProviderAdapter> = {
   wave: new ManualLinkOrAliasProviderAdapter('wave'),
+  orange_money: new ManualLinkOrAliasProviderAdapter('orange_money'),
+  tigo: new ManualLinkOrAliasProviderAdapter('tigo'),
   pispi: new ManualLinkOrAliasProviderAdapter('pispi'),
 };
 
@@ -313,7 +342,41 @@ export async function ensurePartnerBillingTables(): Promise<void> {
             ) AS has_billing_col
         `)
       )[0];
+      const seedExtraProviders = async () => {
+        await db.execute(sql`
+          INSERT INTO api_payment_methods (
+            provider, display_name, is_enabled, default_payment_url, plan_payment_urls,
+            payment_alias, alias_label, instructions, api_mode
+          )
+          VALUES
+            (
+              'orange_money',
+              'Orange Money',
+              FALSE,
+              NULL,
+              '{}'::jsonb,
+              NULL,
+              'Code / Numéro marchand Orange Money',
+              'Effectuez le paiement Orange Money via le lien, le code marchand ou la carte QR, puis indiquez votre numéro et cliquez sur J''ai effectué le paiement.',
+              'manual'
+            ),
+            (
+              'tigo',
+              'Tigo / Free Money (Yas)',
+              FALSE,
+              NULL,
+              '{}'::jsonb,
+              NULL,
+              'Numéro / Code marchand Tigo (Yas)',
+              'Effectuez le paiement Tigo / Free Money (Yas) via le lien, le code marchand ou la carte QR, puis indiquez votre numéro et cliquez sur J''ai effectué le paiement.',
+              'manual'
+            )
+          ON CONFLICT (provider) DO NOTHING
+        `);
+      };
+
       if (probe?.plans_tbl && probe?.methods_tbl && probe?.payments_tbl && probe?.has_billing_col) {
+        await seedExtraProviders().catch(() => {});
         return;
       }
 
@@ -401,6 +464,7 @@ export async function ensurePartnerBillingTables(): Promise<void> {
           )
         ON CONFLICT (provider) DO NOTHING
       `);
+      await seedExtraProviders();
 
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS api_partner_payments (
@@ -463,15 +527,25 @@ export function mapPlanRow(r: any): PartnerPlanRecord {
 }
 
 export function mapPaymentMethodRow(r: any): PaymentMethodRecord {
+  const rawProv = String(r.provider || 'wave').trim().toLowerCase();
+  const provider: PaymentProviderCode = isValidPaymentProvider(rawProv) ? rawProv : 'wave';
+  const defaultAliasLabel =
+    provider === 'pispi'
+      ? 'Alias PI-SPI'
+      : provider === 'orange_money'
+        ? 'Code / Numéro marchand Orange Money'
+        : provider === 'tigo'
+          ? 'Numéro / Code marchand Tigo (Yas)'
+          : '';
   return {
     id: Number(r.id),
-    provider: (String(r.provider) === 'pispi' ? 'pispi' : 'wave') as PaymentProviderCode,
-    displayName: String(r.display_name || r.provider),
+    provider,
+    displayName: String(r.display_name || getPaymentProviderLabel(provider)),
     isEnabled: Boolean(r.is_enabled),
     defaultPaymentUrl: r.default_payment_url ? String(r.default_payment_url) : '',
     planPaymentUrls: parseJsonValue<Record<string, string>>(r.plan_payment_urls, {}),
     paymentAlias: r.payment_alias ? String(r.payment_alias) : '',
-    aliasLabel: r.alias_label ? String(r.alias_label) : (String(r.provider) === 'pispi' ? 'Alias PI-SPI' : ''),
+    aliasLabel: r.alias_label ? String(r.alias_label) : defaultAliasLabel,
     instructions: r.instructions ? String(r.instructions) : '',
     hasQrImage: Boolean(r.qr_image_data && String(r.qr_image_data).length > 0),
     qrImageMime: r.qr_image_mime ? String(r.qr_image_mime) : null,
