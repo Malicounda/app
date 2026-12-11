@@ -23,7 +23,6 @@ import {
   Crosshair,
   FileText,
   Loader,
-  Lock,
   MapPin,
   Minus,
   Plus,
@@ -406,7 +405,6 @@ export default function HuntingReports() {
     setHasCaptured(false);
     setPhotoFile(null);
     setPreviewObjectUrl(null);
-    setFormData((prev) => (prev.sex === 'Inconnu' ? { ...prev, sex: 'Mâle' } : prev));
     startCamera();
   }, [startCamera, setPreviewObjectUrl]);
 
@@ -895,16 +893,6 @@ export default function HuntingReports() {
       toast({
         title: 'Capture photo en attente',
         description: 'Appuyez sur le déclencheur pour capturer la photo, ou fermez la caméra avant de confirmer.',
-        variant: 'destructive',
-      });
-      return;
-    }
-
-    // Garde-fou cohérence : l'option "Inconnu" exige impérativement une photo prise via la caméra
-    if (sex === 'Inconnu' && (!hasCaptured || !photoFile)) {
-      toast({
-        title: 'Photo caméra requise',
-        description: 'Activez la caméra et prenez une photo avant de choisir « Inconnu ».',
         variant: 'destructive',
       });
       return;
@@ -1475,7 +1463,6 @@ export default function HuntingReports() {
                                 setHasCaptured(false);
                                 setPhotoFile(null);
                                 setPreviewObjectUrl(null);
-                                setFormData((prev) => (prev.sex === 'Inconnu' ? { ...prev, sex: 'Mâle' } : prev));
                                 stopCamera();
                               }}
                               className="absolute top-2.5 right-2.5 rounded-full bg-white/90 hover:bg-white text-slate-800 px-2.5 py-1 text-[11px] font-semibold shadow-sm transition-colors"
@@ -1527,7 +1514,6 @@ export default function HuntingReports() {
                                 setHasCaptured(false);
                                 setPhotoFile(null);
                                 setPreviewObjectUrl(null);
-                                setFormData((prev) => (prev.sex === 'Inconnu' ? { ...prev, sex: 'Mâle' } : prev));
                                 stopCamera();
                               }}
                               className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-full bg-white/95 hover:bg-white text-slate-700 border border-slate-300 px-3 py-1.5 text-xs font-semibold shadow-sm transition-colors"
@@ -1580,7 +1566,7 @@ export default function HuntingReports() {
                     <canvas ref={canvasRef} className="hidden" />
                   </div>
 
-                  {/* Sexe de l'animal - sélecteur segmenté horizontal ("Inconnu" déverrouillé après prise de photo avec la caméra) */}
+                  {/* Sexe de l'animal - sélecteur segmenté horizontal */}
                   <div>
                     <Label className="text-xs font-semibold text-slate-700 mb-1.5 block">Sexe de l&apos;animal</Label>
                     <div
@@ -1589,46 +1575,25 @@ export default function HuntingReports() {
                       className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-stone-100 border border-stone-200"
                     >
                       {(['Mâle', 'Femelle', 'Inconnu'] as const).map((option) => {
-                        const canSelectUnknown = hasCaptured && Boolean(photoFile);
-                        const isLockedOption = option === 'Inconnu' && !canSelectUnknown;
-                        const selected = formData.sex === option && !isLockedOption;
+                        const selected = formData.sex === option;
                         return (
                           <button
                             key={option}
                             type="button"
                             role="radio"
                             aria-checked={selected}
-                            aria-disabled={isLockedOption}
-                            onClick={() => {
-                              if (isLockedOption) {
-                                toast({
-                                  title: 'Photo caméra requise',
-                                  description: 'Appuyez sur « Prendre une photo » ci-dessus pour pouvoir choisir « Inconnu ».',
-                                  variant: 'destructive',
-                                });
-                                return;
-                              }
-                              setFormData({ ...formData, sex: option });
-                            }}
+                            onClick={() => setFormData({ ...formData, sex: option })}
                             className={`py-2 px-2 rounded-lg text-xs sm:text-sm font-semibold transition-all inline-flex items-center justify-center gap-1 ${
-                              isLockedOption
-                                ? 'text-slate-400 bg-stone-100/60 cursor-not-allowed opacity-70'
-                                : selected
-                                  ? 'bg-white text-emerald-900 shadow-xs ring-1 ring-emerald-500/40'
-                                  : 'text-slate-600 hover:text-slate-900'
+                              selected
+                                ? 'bg-white text-emerald-900 shadow-xs ring-1 ring-emerald-500/40'
+                                : 'text-slate-600 hover:text-slate-900'
                             }`}
                           >
-                            {isLockedOption && <Lock className="h-3 w-3 shrink-0" />}
                             <span>{option}</span>
                           </button>
                         );
                       })}
                     </div>
-                    {!(hasCaptured && Boolean(photoFile)) && (
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        L&apos;option « Inconnu » est déverrouillée uniquement après prise de photo avec la caméra.
-                      </p>
-                    )}
                   </div>
 
                   {/* Quantité - stepper ergonomique tactile */}
