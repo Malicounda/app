@@ -187,10 +187,11 @@ export default function PublicSiteLayout({ children, heroLeft, onLoginClick }: P
           <div className="flex items-center justify-between h-14">
             <Link href="/" className="flex items-center gap-3 focus:outline-none">
               <img
-                src="/syscodi-logo-flat.png"
+                src="/syscodi-logo-flat.webp"
                 alt="Logo SYSCoDi"
                 width={44}
                 height={44}
+                decoding="async"
                 className="w-11 h-11 object-contain shrink-0"
               />
               <div className="leading-tight">

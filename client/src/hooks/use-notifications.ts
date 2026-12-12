@@ -323,7 +323,7 @@ export function useNotifications(enabled = true, userId?: number | null) {
             try {
               new Notification(title, {
                 body,
-                icon: '/scodi-logo-badge.png',
+                icon: '/scodi-icon-192.png',
                 silent: false,
               });
             } catch {

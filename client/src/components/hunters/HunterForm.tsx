@@ -1,4 +1,5 @@
 import { useToast } from "@/hooks/use-toast";
+import { compressImageFileToWebp } from "@/lib/imageCompression";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { format } from "date-fns";
@@ -45,7 +46,7 @@ import { countriesList, getNationality, getDialCode } from "@/lib/countries";
 const validateFile = (file: File | string | undefined): boolean => {
   if (!file) return true; // Champ optionnel
   if (file instanceof File) {
-    const validTypes = ['image/jpeg', 'image/png', 'application/pdf'];
+    const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
     const maxSize = 5 * 1024 * 1024; // 5MB
 
     if (!validTypes.includes(file.type)) {
@@ -911,6 +912,16 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
     });
   };
 
+  const handleCompressedDocumentPick = async (
+    file: File | undefined,
+    onChange: (value: File) => void,
+    maxDimension = 1600
+  ) => {
+    if (!file) return;
+    const processed = await compressImageFileToWebp(file, { maxDimension, quality: 0.82 });
+    onChange(processed);
+  };
+
   return (
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent className="sm:max-w-[90%] md:max-w-[700px] max-h-[90vh] overflow-y-auto">
@@ -1096,6 +1107,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
               render={({ field }) => {
                 const selectedCountry = form.watch('pays');
                 const dialCode = selectedCountry ? getDialCode(selectedCountry) : '';
+
                 return (
                   <FormItem>
                     <FormLabel>Téléphone {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('phone')}><Pencil className={`h-3 w-3 ${unlockedFields.has('phone') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
@@ -1499,13 +1511,10 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                         <FormControl>
                           <Input
                             type="file"
-                            accept=".pdf,.jpg,.jpeg,.png"
+                            accept=".pdf,.jpg,.jpeg,.png,.webp"
                             className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
                             onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (file) {
-                                onChange(file);
-                              }
+                              void handleCompressedDocumentPick(e.target.files?.[0], onChange);
                             }}
                             {...field}
                           />
@@ -1550,13 +1559,10 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                         <FormControl>
                           <Input
                             type="file"
-                            accept=".pdf,.jpg,.jpeg,.png"
+                            accept=".pdf,.jpg,.jpeg,.png,.webp"
                             className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
                             onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (file) {
-                                onChange(file);
-                              }
+                              void handleCompressedDocumentPick(e.target.files?.[0], onChange);
                             }}
                             {...field}
                           />
@@ -1602,10 +1608,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                             capture="environment"
                             className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
                             onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (file) {
-                                onChange(file);
-                              }
+                              void handleCompressedDocumentPick(e.target.files?.[0], onChange, 1024);
                             }}
                             {...field}
                           />
@@ -1650,13 +1653,10 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                         <FormControl>
                           <Input
                             type="file"
-                            accept=".pdf,.jpg,.jpeg,.png"
+                            accept=".pdf,.jpg,.jpeg,.png,.webp"
                             className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
                             onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (file) {
-                                onChange(file);
-                              }
+                              void handleCompressedDocumentPick(e.target.files?.[0], onChange);
                             }}
                             {...field}
                           />
@@ -1698,13 +1698,10 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                         <FormControl>
                           <Input
                             type="file"
-                            accept=".pdf,.jpg,.jpeg,.png"
+                            accept=".pdf,.jpg,.jpeg,.png,.webp"
                             className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
                             onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (file) {
-                                onChange(file);
-                              }
+                              void handleCompressedDocumentPick(e.target.files?.[0], onChange);
                             }}
                             {...field}
                           />
@@ -1746,13 +1743,10 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                         <FormControl>
                           <Input
                             type="file"
-                            accept=".pdf,.jpg,.jpeg,.png"
+                            accept=".pdf,.jpg,.jpeg,.png,.webp"
                             className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
                             onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (file) {
-                                onChange(file);
-                              }
+                              void handleCompressedDocumentPick(e.target.files?.[0], onChange);
                             }}
                             {...field}
                           />

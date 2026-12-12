@@ -1761,8 +1761,9 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
               collapsed ? 'w-10 h-10' : 'w-12 h-12'
             )}>
               <img
-                src="/scodi-logo-badge.png"
+                src="/scodi-logo-badge.webp"
                 alt="Logo SCODI"
+                decoding="async"
                 className="w-full h-full object-cover scale-[1.48]"
               />
             </div>

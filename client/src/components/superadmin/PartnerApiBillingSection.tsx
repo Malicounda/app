@@ -28,6 +28,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { compressImageFileToDataUrlWebp, readFileAsDataUrl } from "@/lib/imageCompression";
 
 export interface PartnerPlanItem {
   id: number;
@@ -599,9 +600,9 @@ export default function PartnerApiBillingSection(props: {
     },
   });
 
-  const handleQrFileSelected = (provider: PartnerPaymentProvider, file: File | null) => {
-    if (!file) return;
-    if (!["image/png", "image/jpeg", "image/jpg", "image/webp"].includes(file.type.toLowerCase())) {
+  const handleQrFileSelected = async (provider: PartnerPaymentProvider, rawFile: File | null) => {
+    if (!rawFile) return;
+    if (!["image/png", "image/jpeg", "image/jpg", "image/webp"].includes(rawFile.type.toLowerCase())) {
       toast({
         title: "Format non supporté",
         description: "Choisissez une image PNG, JPEG ou WebP de votre carte QR.",
@@ -609,7 +610,7 @@ export default function PartnerApiBillingSection(props: {
       });
       return;
     }
-    if (file.size > 4 * 1024 * 1024) {
+    if (rawFile.size > 4 * 1024 * 1024) {
       toast({
         title: "Fichier trop volumineux",
         description: "La taille maximale autorisée pour la carte QR est de 4 Mo.",
@@ -617,9 +618,11 @@ export default function PartnerApiBillingSection(props: {
       });
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === "string" ? reader.result : "";
+    try {
+      const { dataUrl, mime } = await compressImageFileToDataUrlWebp(rawFile, {
+        maxDimension: 1200,
+        quality: 0.84,
+      });
       if (!dataUrl) return;
       setMethodDrafts((prev) => {
         const base = prev[provider] || toMethodDraft(methods.find((m) => m.provider === provider)!);
@@ -628,13 +631,27 @@ export default function PartnerApiBillingSection(props: {
           [provider]: {
             ...base,
             pendingQrDataUrl: dataUrl,
-            pendingQrMime: file.type,
+            pendingQrMime: mime,
             removeQrImage: false,
           },
         };
       });
-    };
-    reader.readAsDataURL(file);
+    } catch {
+      const dataUrl = await readFileAsDataUrl(rawFile).catch(() => "");
+      if (!dataUrl) return;
+      setMethodDrafts((prev) => {
+        const base = prev[provider] || toMethodDraft(methods.find((m) => m.provider === provider)!);
+        return {
+          ...prev,
+          [provider]: {
+            ...base,
+            pendingQrDataUrl: dataUrl,
+            pendingQrMime: rawFile.type,
+            removeQrImage: false,
+          },
+        };
+      });
+    }
   };
 
   const handleOpenProofModal = async (payment: PartnerPaymentItem) => {

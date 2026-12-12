@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/hooks/use-toast';
 import { apiRequest } from '@/lib/api';
+import { compressImageFileToDataUrlWebp, readFileAsDataUrl } from '@/lib/imageCompression';
 import { queryClient } from '@/lib/queryClient';
 import { AlertTriangle, Edit, Eye, Image, Loader2, Plus, Trash2 } from 'lucide-react';
 import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
@@ -507,14 +508,14 @@ const EspecesFauniques: React.FC = () => {
   }, [loadSpecies, toast]);
 
   // Upload de photo avec compression automatique côté client (max 800px) + état de chargement fiable
-  const handlePhotoUpload = useCallback(async (file: File, isEdit: boolean = false) => {
-    if (!file.type.startsWith('image/')) {
+  const handlePhotoUpload = useCallback(async (rawFile: File, isEdit: boolean = false) => {
+    if (!rawFile.type.startsWith('image/')) {
       toast({ title: 'Erreur', description: 'Veuillez sélectionner une image valide (JPG, PNG, WEBP)', variant: 'destructive' });
       return;
     }
 
     setUploadingPhoto(true);
-    const applyPhoto = (photoData: string, mime: string) => {
+    const applyPhoto = (photoData: string, mime: string, name: string) => {
       if (isEdit) {
         editPhotoActionRef.current = 'replaced';
         setSelectedSpecies(prev => prev ? {
@@ -522,7 +523,7 @@ const EspecesFauniques: React.FC = () => {
           photo_data: photoData,
           photo_url: undefined,
           photo_mime: mime,
-          photo_name: file.name,
+          photo_name: name,
           has_photo: true,
         } : null);
       } else {
@@ -531,52 +532,36 @@ const EspecesFauniques: React.FC = () => {
           photo_data: photoData,
           photo_url: undefined,
           photo_mime: mime,
-          photo_name: file.name,
+          photo_name: name,
           has_photo: true,
         }));
       }
       setUploadingPhoto(false);
     };
 
-    const reader = new FileReader();
-    reader.onerror = () => {
-      setUploadingPhoto(false);
-      toast({ title: 'Erreur', description: "Impossible de lire le fichier image sélectionné.", variant: 'destructive' });
-    };
-    reader.onload = (e) => {
-      const rawDataUrl = e.target?.result as string;
-      if (!rawDataUrl) {
+    try {
+      const { dataUrl, file, mime } = await compressImageFileToDataUrlWebp(rawFile, {
+        maxDimension: 800,
+        quality: 0.82,
+      });
+      if (!dataUrl) {
         setUploadingPhoto(false);
         return;
       }
-      if (file.size <= 150 * 1024) {
-        applyPhoto(rawDataUrl, file.type);
-        return;
-      }
-
-      const img = new window.Image();
-      img.onload = () => {
-        const maxDim = 800;
-        const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          applyPhoto(rawDataUrl, file.type);
+      applyPhoto(dataUrl, mime, file.name);
+    } catch {
+      try {
+        const rawDataUrl = await readFileAsDataUrl(rawFile);
+        if (!rawDataUrl) {
+          setUploadingPhoto(false);
           return;
         }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const compressed = canvas.toDataURL('image/jpeg', 0.8);
-        applyPhoto(
-          compressed.length < rawDataUrl.length ? compressed : rawDataUrl,
-          compressed.length < rawDataUrl.length ? 'image/jpeg' : file.type
-        );
-      };
-      img.onerror = () => applyPhoto(rawDataUrl, file.type);
-      img.src = rawDataUrl;
-    };
-    reader.readAsDataURL(file);
+        applyPhoto(rawDataUrl, rawFile.type, rawFile.name);
+      } catch {
+        setUploadingPhoto(false);
+        toast({ title: 'Erreur', description: "Impossible de lire le fichier image sélectionné.", variant: 'destructive' });
+      }
+    }
   }, [toast]);
 
   // Prévisualisation rapide et adaptative de photo

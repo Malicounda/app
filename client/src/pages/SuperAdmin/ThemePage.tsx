@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { compressImageFileToDataUrlWebp, readFileAsDataUrl } from "@/lib/imageCompression";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Loader2 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -471,14 +472,18 @@ export default function ThemePage() {
   const onUploadDomainLogo = async (file: File | null) => {
     if (!file) return;
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error('read-failed'));
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.readAsDataURL(file);
+      const { dataUrl } = await compressImageFileToDataUrlWebp(file, {
+        maxDimension: 512,
+        quality: 0.85,
       });
       updateDomain({ logoUrl: dataUrl });
-    } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
+    } catch (e) {
+      if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        updateDomain({ logoUrl: dataUrl });
+      } catch {}
+    }
   };
 
   return (
@@ -835,14 +840,18 @@ export default function ThemePage() {
                     const file = e.target.files?.[0];
                     if (!file) return;
                     try {
-                      const dataUrl = await new Promise<string>((resolve, reject) => {
-                        const reader = new FileReader();
-                        reader.onerror = () => reject(new Error('read-failed'));
-                        reader.onload = () => resolve(String(reader.result || ''));
-                        reader.readAsDataURL(file);
+                      const { dataUrl } = await compressImageFileToDataUrlWebp(file, {
+                        maxDimension: 1600,
+                        quality: 0.82,
                       });
                       updateDomain({ bgImage: dataUrl });
-                    } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
+                    } catch (err) {
+                      if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', err);
+                      try {
+                        const dataUrl = await readFileAsDataUrl(file);
+                        updateDomain({ bgImage: dataUrl });
+                      } catch {}
+                    }
                   }}
                 />
                 {domainTheme.bgImage ? (
@@ -890,19 +899,23 @@ export default function ThemePage() {
                       const file = e.target.files?.[0];
                       if (!file) return;
                       try {
-                        const dataUrl = await new Promise<string>((resolve, reject) => {
-                          const reader = new FileReader();
-                          reader.onerror = () => reject(new Error('read-failed'));
-                          reader.onload = () => resolve(String(reader.result || ''));
-                          reader.readAsDataURL(file);
+                        const { dataUrl } = await compressImageFileToDataUrlWebp(file, {
+                          maxDimension: 1600,
+                          quality: 0.82,
                         });
                         updateDomain({ loginBgImage: dataUrl });
-                      } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
+                      } catch (err) {
+                        if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', err);
+                        try {
+                          const dataUrl = await readFileAsDataUrl(file);
+                          updateDomain({ loginBgImage: dataUrl });
+                        } catch {}
+                      }
                     }}
                   />
                   {(domainTheme.loginBgImage || activeTab === 'CHASSE') ? (
                     <div className="mt-2 flex items-center gap-3">
-                      <img src={domainTheme.loginBgImage || (activeTab === 'CHASSE' ? '/login_bg_chasse.png' : '')} alt="preview login bg" className="h-20 w-32 rounded bg-white object-cover shadow-sm" />
+                      <img src={domainTheme.loginBgImage || (activeTab === 'CHASSE' ? '/login_bg_chasse.webp' : '')} alt="preview login bg" className="h-20 w-32 rounded bg-white object-cover shadow-sm" />
                       {domainTheme.loginBgImage ? (
                         <Button type="button" variant="outline" onClick={() => updateDomain({ loginBgImage: '' })}>
                           Enlever l'image de fond

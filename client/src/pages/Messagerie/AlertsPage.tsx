@@ -29,6 +29,7 @@ import { useNotifications, dismissSystemNotification, clearAllSystemNotification
 import { createOfflineAlert, queueOfflineDeleteAlert, queueOfflineMarkAlertRead, cancelPendingAlert } from "@/lib/offlineCrud";
 import { DatabaseManager } from "@/lib/pwaUtils";
 import { captureFastGps, getSharedLastGpsFix, startGpsWarmup, FAST_GPS_MAX_AGE_MS } from "@/lib/fastGps";
+import { compressImageFileToWebp } from "@/lib/imageCompression";
 
 // Type pour l'état de la permission
 type PermissionState = 'granted' | 'denied' | 'prompt';
@@ -3127,13 +3128,17 @@ function AlertsPage() {
                   type="file"
                   accept="image/*"
                   className="hidden"
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     const f = e.target.files?.[0];
-                    if (f) {
-                      setSpotrepPhoto(f);
-                      setSpotrepPhotoPreview(URL.createObjectURL(f));
-                    }
                     e.target.value = "";
+                    if (f) {
+                      const compressed = await compressImageFileToWebp(f, {
+                        maxDimension: 1280,
+                        quality: 0.80,
+                      });
+                      setSpotrepPhoto(compressed);
+                      setSpotrepPhotoPreview(URL.createObjectURL(compressed));
+                    }
                   }}
                 />
 

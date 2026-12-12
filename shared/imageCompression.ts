@@ -122,3 +122,155 @@ export async function compressVideoFrameToPhoto(
     mime: file.type,
   };
 }
+
+export interface LoadedImageSource {
+  width: number;
+  height: number;
+  naturalWidth?: number;
+  naturalHeight?: number;
+}
+
+export interface CompressImageFileOptions {
+  maxDimension?: number;
+  quality?: number;
+  minBytesToCompress?: number;
+  /** Pour tests unitaires ou environnements personnalisés */
+  loadImage?: (file: File) => Promise<{ source: LoadedImageSource; release?: () => void }>;
+  createCanvas?: () => Canvas2DLike | null;
+}
+
+const SKIP_IMAGE_MIMES = new Set(['image/svg+xml', 'image/gif']);
+
+function replaceExtension(filename: string, ext: string): string {
+  const base = (filename || 'image').trim();
+  const stripped = base.replace(/\.[a-z0-9]+$/i, '');
+  return `${stripped || 'image'}.${ext}`;
+}
+
+async function defaultLoadImage(
+  file: File
+): Promise<{ source: LoadedImageSource; release?: () => void }> {
+  const objUrl = URL.createObjectURL(file);
+  return new Promise((resolve, reject) => {
+    const img = new window.Image();
+    img.onload = () => {
+      resolve({
+        source: img,
+        release: () => {
+          try {
+            URL.revokeObjectURL(objUrl);
+          } catch {}
+        },
+      });
+    };
+    img.onerror = () => {
+      try {
+        URL.revokeObjectURL(objUrl);
+      } catch {}
+      reject(new Error('image-decode-failed'));
+    };
+    img.src = objUrl;
+  });
+}
+
+function defaultCreateCanvas(): Canvas2DLike | null {
+  if (typeof document === 'undefined') return null;
+  return document.createElement('canvas');
+}
+
+/**
+ * Convertit et redimensionne de manière sûre un fichier image uploadé vers WebP
+ * (avec repli JPEG si le moteur ne supporte pas WebP, et conservation intacte
+ * des PDF, SVG, GIF animés et fichiers déjà optimisés).
+ */
+export async function compressImageFileToWebp(
+  file: File,
+  options: CompressImageFileOptions = {}
+): Promise<File> {
+  if (!file) return file;
+  const mimeLower = String(file.type || '').toLowerCase().trim();
+  if (!mimeLower.startsWith('image/') || SKIP_IMAGE_MIMES.has(mimeLower)) {
+    return file;
+  }
+
+  const minBytes = options.minBytesToCompress ?? 35 * 1024;
+  if (file.size > 0 && file.size < minBytes) {
+    return file;
+  }
+
+  const maxDimension = options.maxDimension ?? 1280;
+  const quality = options.quality ?? 0.82;
+  const createCanvas = options.createCanvas ?? defaultCreateCanvas;
+  const canvas = createCanvas();
+  if (!canvas) return file;
+
+  let loaded: { source: LoadedImageSource; release?: () => void } | null = null;
+  try {
+    loaded = await (options.loadImage ? options.loadImage(file) : defaultLoadImage(file));
+    const srcW = loaded.source.naturalWidth || loaded.source.width || 0;
+    const srcH = loaded.source.naturalHeight || loaded.source.height || 0;
+    if (srcW <= 0 || srcH <= 0) return file;
+
+    const { width, height } = computeScaledDimensions(srcW, srcH, maxDimension);
+    const needsResize = width < srcW || height < srcH;
+    if (mimeLower === 'image/webp' && !needsResize && file.size <= 350 * 1024) {
+      return file;
+    }
+
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(loaded.source, 0, 0, width, height);
+
+    let blob = await canvasToBlobAsync(canvas, 'image/webp', quality);
+    let outMime = 'image/webp';
+    let outExt = 'webp';
+
+    if (!blob || blob.type !== 'image/webp') {
+      blob = await canvasToBlobAsync(canvas, 'image/jpeg', quality);
+      outMime = 'image/jpeg';
+      outExt = 'jpg';
+    }
+
+    if (!blob || blob.size === 0 || blob.size >= file.size) {
+      return file;
+    }
+
+    return new File([blob], replaceExtension(file.name, outExt), {
+      type: blob.type || outMime,
+      lastModified: file.lastModified || Date.now(),
+    });
+  } catch {
+    return file;
+  } finally {
+    try {
+      loaded?.release?.();
+    } catch {}
+  }
+}
+
+export function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('read-failed'));
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function compressImageFileToDataUrlWebp(
+  file: File,
+  options: CompressImageFileOptions = {}
+): Promise<{ dataUrl: string; file: File; mime: string }> {
+  const optimized = await compressImageFileToWebp(file, options);
+  const dataUrl = await readFileAsDataUrl(optimized);
+  return {
+    dataUrl,
+    file: optimized,
+    mime: optimized.type || file.type || 'image/webp',
+  };
+}

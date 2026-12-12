@@ -6,6 +6,7 @@ import { Alert, AlertDescription } from '../ui/alert';
 import { AlertCircle, FileText, Upload as UploadIcon, X, Camera } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import CameraCaptureModal from '../messaging/CameraCaptureModal';
+import { compressImageFileToWebp } from '../../lib/imageCompression';
 
 interface FileUploadDialogProps {
   open: boolean;
@@ -28,11 +29,11 @@ export function FileUploadDialog({ open, onOpenChange, document, onUpload, provi
   const [expiryDate, setExpiryDate] = useState<string>("");
   const [showCameraModal, setShowCameraModal] = useState(false);
 
-  const ALLOWED_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/jpg', 'image/pjpeg'];
-  const ALLOWED_EXTENSIONS = /\.(pdf|jpe?g|png)$/i;
+  const ALLOWED_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/jpg', 'image/pjpeg', 'image/webp'];
+  const ALLOWED_EXTENSIONS = /\.(pdf|jpe?g|png|webp)$/i;
   const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       const selectedFile = e.target.files[0];
 
@@ -40,17 +41,24 @@ export function FileUploadDialog({ open, onOpenChange, document, onUpload, provi
       const mimeOk = ALLOWED_FILE_TYPES.includes(selectedFile.type);
       const extOk = !selectedFile.type && ALLOWED_EXTENSIONS.test(selectedFile.name || '');
       if (!mimeOk && !extOk) {
-        setError('Type de fichier non pris en charge. Veuillez télécharger un fichier PDF, JPG ou PNG.');
+        setError('Type de fichier non pris en charge. Veuillez télécharger un fichier PDF, JPG, PNG ou WebP.');
         return;
       }
 
+      const processedFile = selectedFile.type.startsWith('image/')
+        ? await compressImageFileToWebp(selectedFile, {
+            maxDimension: isHunterPhoto ? 1024 : 1600,
+            quality: 0.82,
+          })
+        : selectedFile;
+
       // Validate file size
-      if (selectedFile.size > MAX_FILE_SIZE) {
+      if (processedFile.size > MAX_FILE_SIZE) {
         setError('La taille du fichier ne doit pas dépasser 5 Mo.');
         return;
       }
 
-      setFile(selectedFile);
+      setFile(processedFile);
       setError(null);
     }
   };
@@ -212,7 +220,7 @@ export function FileUploadDialog({ open, onOpenChange, document, onUpload, provi
                     <span className="font-semibold text-emerald-700">Cliquez pour téléverser</span> ou glissez-déposez
                   </p>
                   <p className="text-[11px] text-slate-500">
-                    PDF, JPG ou PNG (max. 5 Mo)
+                    PDF, JPG, PNG ou WebP (max. 5 Mo)
                   </p>
                 </div>
                 <input
@@ -221,7 +229,7 @@ export function FileUploadDialog({ open, onOpenChange, document, onUpload, provi
                   type="file"
                   className="hidden"
                   onChange={handleFileChange}
-                  accept=".pdf,.jpg,.jpeg,.png"
+                  accept=".pdf,.jpg,.jpeg,.png,.webp"
                 />
               </label>
             </div>

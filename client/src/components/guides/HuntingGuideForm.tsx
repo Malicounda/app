@@ -3,6 +3,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { departmentsByRegion } from "@/lib/constants";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { compressImageFileToDataUrlWebp, readFileAsDataUrl } from "@/lib/imageCompression";
 import { getApiBaseUrl } from "@/utils/environment";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { regionDisplayNames } from "@shared/schema";
@@ -277,20 +278,30 @@ export function HuntingGuideForm({ mode = "create", initialValues, onSuccess, on
   }, [mode, initialValues]);
 
   // Gérer le téléchargement de photo
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const rawFile = e.target.files?.[0];
+    if (!rawFile) return;
+    try {
+      const { dataUrl, file } = await compressImageFileToDataUrlWebp(rawFile, {
+        maxDimension: 1024,
+        quality: 0.82,
+      });
       setSelectedPhoto(file);
-      // Créer une URL pour l'aperçu
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (reader.result) {
-          setPhotoPreview(reader.result.toString());
-          form.setValue("photo", reader.result.toString(), { shouldDirty: true });
+      if (dataUrl) {
+        setPhotoPreview(dataUrl);
+        form.setValue("photo", dataUrl, { shouldDirty: true });
+        setPhotoRemoved(false);
+      }
+    } catch {
+      try {
+        const dataUrl = await readFileAsDataUrl(rawFile);
+        setSelectedPhoto(rawFile);
+        if (dataUrl) {
+          setPhotoPreview(dataUrl);
+          form.setValue("photo", dataUrl, { shouldDirty: true });
           setPhotoRemoved(false);
         }
-      };
-      reader.readAsDataURL(file);
+      } catch {}
     }
   };
 

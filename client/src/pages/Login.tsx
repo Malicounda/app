@@ -185,12 +185,12 @@ export default function Login() {
   return (
     <div 
       className="fixed inset-0 z-[100] flex flex-col items-center overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] bg-cover bg-center bg-no-repeat"
-      style={{ backgroundImage: loginTheme.bgImage ? `url("${loginTheme.bgImage}")` : 'url("/login_bg_chasse.png")', backgroundColor: loginTheme.bgColor || undefined }}
+      style={{ backgroundImage: loginTheme.bgImage ? `url("${loginTheme.bgImage}")` : 'url("/login_bg_chasse.webp")', backgroundColor: loginTheme.bgColor || undefined }}
     >
       <div className="w-full max-w-md my-auto flex flex-col items-center">
       <div className="w-full bg-white/30 backdrop-blur-lg border-2 border-white/80 rounded-3xl shadow-2xl p-6 sm:p-8 relative">
         <div className="w-24 h-24 mx-auto mb-4 rounded-full flex items-center justify-center overflow-hidden border-2 border-green-100 shadow-sm bg-white">
-          <img src="/login_icon_chasse.png" alt="Chasse" className="w-full h-full object-cover" />
+          <img src="/login_icon_chasse.webp" alt="Chasse" decoding="async" className="w-full h-full object-cover" />
         </div>
         <h1 className="text-2xl font-bold text-center text-gray-800">Connexion Chasse</h1>
         <p className="text-center text-sm text-gray-600 mt-1">Permis et activités dédiés à la chasse</p>

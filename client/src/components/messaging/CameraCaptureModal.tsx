@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { Camera, Check, RefreshCw, RotateCcw, Upload, X, AlertCircle, Loader2 } from "lucide-react";
+import { compressImageFileToWebp, compressVideoFrameToPhoto } from "@/lib/imageCompression";
 
 interface CameraCaptureModalProps {
   open: boolean;
@@ -23,7 +24,7 @@ export default function CameraCaptureModal({
   const [isStarting, setIsStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [capturedUrl, setCapturedUrl] = useState<string | null>(null);
-  const [capturedBlob, setCapturedBlob] = useState<Blob | null>(null);
+  const [capturedFile, setCapturedFile] = useState<File | null>(null);
 
   const stopStream = useCallback(() => {
     if (streamRef.current) {
@@ -123,7 +124,7 @@ export default function CameraCaptureModal({
         URL.revokeObjectURL(capturedUrl);
         setCapturedUrl(null);
       }
-      setCapturedBlob(null);
+      setCapturedFile(null);
       setError(null);
       return;
     }
@@ -146,31 +147,29 @@ export default function CameraCaptureModal({
 
   if (!open) return null;
 
-  const handleTakePhoto = () => {
+  const handleTakePhoto = async () => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video || !canvas) return;
 
-    const width = video.videoWidth || 1280;
-    const height = video.videoHeight || 720;
-    canvas.width = width;
-    canvas.height = height;
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(
+      now.getHours()
+    )}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0, width, height);
-
-    canvas.toBlob(
-      (blob) => {
-        if (!blob) return;
-        stopStream();
-        const url = URL.createObjectURL(blob);
-        setCapturedBlob(blob);
-        setCapturedUrl(url);
-      },
-      "image/jpeg",
-      0.9
-    );
+    const compressed = await compressVideoFrameToPhoto(video, canvas, {
+      maxDimension: 1280,
+      quality: 0.80,
+      filenameBase: `photo_${stamp}`,
+    });
+    if (!compressed) return;
+    stopStream();
+    if (capturedUrl) {
+      URL.revokeObjectURL(capturedUrl);
+    }
+    setCapturedFile(compressed.file);
+    setCapturedUrl(compressed.previewUrl);
   };
 
   const handleRetake = () => {
@@ -178,21 +177,17 @@ export default function CameraCaptureModal({
       URL.revokeObjectURL(capturedUrl);
     }
     setCapturedUrl(null);
-    setCapturedBlob(null);
+    setCapturedFile(null);
   };
 
   const handleConfirm = () => {
-    if (!capturedBlob) return;
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, "0");
-    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(
-      now.getHours()
-    )}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-    const file = new File([capturedBlob], `photo_${stamp}.jpg`, {
-      type: "image/jpeg",
-    });
+    if (!capturedFile) return;
+    if (capturedUrl) {
+      URL.revokeObjectURL(capturedUrl);
+    }
+    setCapturedUrl(null);
     stopStream();
-    onCapture(file);
+    onCapture(capturedFile);
     onClose();
   };
 
@@ -275,10 +270,14 @@ export default function CameraCaptureModal({
                 accept="image/*"
                 capture="environment"
                 className="hidden"
-                onChange={(e) => {
+                onChange={async (e) => {
                   const f = e.target.files?.[0];
                   if (f) {
-                    onCapture(f);
+                    const processed = await compressImageFileToWebp(f, {
+                      maxDimension: 1280,
+                      quality: 0.80,
+                    });
+                    onCapture(processed);
                     onClose();
                   }
                 }}

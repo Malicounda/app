@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from '@/lib/queryClient';
+import { compressImageFileToWebp } from '@/lib/imageCompression';
 import { 
   Upload, 
   FileText, 
@@ -229,10 +230,17 @@ export default function DemandePermisChasse() {
       return;
     }
 
+    const processedFile = file.type.startsWith('image/')
+      ? await compressImageFileToWebp(file, {
+          maxDimension: docCode === 'hunterPhoto' ? 1024 : 1600,
+          quality: 0.82,
+        })
+      : file;
+
     const finalDocCode = category === 'AUTRE' ? `${docCode}_${Date.now()}_${Math.random().toString(36).substr(2, 5)}` : docCode;
 
     const formData = new FormData();
-    formData.append('file', file);
+    formData.append('file', processedFile);
     formData.append('documentType', finalDocCode);
     if (expiryDate) {
       formData.append('expiryDate', expiryDate);

@@ -16,6 +16,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { apiRequestBlob } from "@/lib/api";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import CameraCaptureModal from "@/components/messaging/CameraCaptureModal";
+import { compressImageFileToWebp } from "@/lib/imageCompression";
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 // Cache mémoire de session pour la photo de profil chasseur (0 rechargement au changement d'onglet)
@@ -122,22 +123,23 @@ export default function HunterProfilePage() {
   }, [hunterId, avatarCacheKey, queryClient]);
 
   // Téléverser directement la Photo du Chasseur depuis le profil (caméra ou fichier)
-  const handleUploadHunterPhoto = async (file: File) => {
+  const handleUploadHunterPhoto = async (rawFile: File) => {
     if (!hunterId) {
       toast({ title: "Profil incomplet", description: "Veuillez d'abord compléter votre profil chasseur.", variant: "destructive" });
       return;
     }
-    if (!file.type.startsWith("image/")) {
-      toast({ title: "Fichier invalide", description: "Veuillez sélectionner une image (JPG ou PNG).", variant: "destructive" });
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      toast({ title: "Image trop volumineuse", description: "La taille maximale est de 5 Mo.", variant: "destructive" });
+    if (!rawFile.type.startsWith("image/")) {
+      toast({ title: "Fichier invalide", description: "Veuillez sélectionner une image (JPG, PNG ou WebP).", variant: "destructive" });
       return;
     }
     setUploadingPhoto(true);
     setPhotoMenuOpen(false);
     try {
+      const file = await compressImageFileToWebp(rawFile, { maxDimension: 1024, quality: 0.82 });
+      if (file.size > 5 * 1024 * 1024) {
+        toast({ title: "Image trop volumineuse", description: "La taille maximale est de 5 Mo.", variant: "destructive" });
+        return;
+      }
       const formData = new FormData();
       formData.append("file", file);
       formData.append("documentType", "hunterPhoto");

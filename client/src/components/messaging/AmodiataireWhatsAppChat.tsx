@@ -4,6 +4,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { getApiBaseUrl } from "@/utils/environment";
+import { compressImageFileToWebp } from "@/lib/imageCompression";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -551,23 +552,27 @@ export default function AmodiataireWhatsAppChat({
     }
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
+    e.target.value = "";
     if (files.length === 0) return;
 
     const validFiles: File[] = [];
     const errors: string[] = [];
 
-    for (const file of files) {
-      const extOk = ALLOWED_ATTACHMENT_EXT_RE.test(file.name || "");
-      const mimeLower = String(file.type || "").toLowerCase().trim();
+    for (const rawFile of files) {
+      const extOk = ALLOWED_ATTACHMENT_EXT_RE.test(rawFile.name || "");
+      const mimeLower = String(rawFile.type || "").toLowerCase().trim();
       const mimeOk = !mimeLower || ALLOWED_ATTACHMENT_MIMES.has(mimeLower);
       if (!extOk || !mimeOk) {
         errors.push(
-          `« ${file.name} » refusé : seules les photos (JPG, PNG, WEBP, GIF) et les fichiers PDF sont acceptés.`
+          `« ${rawFile.name} » refusé : seules les photos (JPG, PNG, WEBP, GIF) et les fichiers PDF sont acceptés.`
         );
         continue;
       }
+      const file = rawFile.type.startsWith("image/")
+        ? await compressImageFileToWebp(rawFile, { maxDimension: 1400, quality: 0.82 })
+        : rawFile;
       if (file.size > MAX_ATTACHMENT_BYTES) {
         errors.push(`« ${file.name} » dépasse la taille maximale autorisée (3 Mo).`);
         continue;
@@ -590,7 +595,6 @@ export default function AmodiataireWhatsAppChat({
         setSelectedFiles((prev) => [...prev, ...validFiles].slice(0, 5));
       }
     }
-    e.target.value = "";
   };
 
   const handleDeleteMessage = async (messageId: number) => {

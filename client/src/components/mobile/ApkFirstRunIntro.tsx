@@ -39,10 +39,11 @@ export default function ApkFirstRunIntro({ onContinue }: ApkFirstRunIntroProps) 
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
             <div className="flex items-center gap-3.5">
               <img
-                src="/syscodi-logo-flat.png"
+                src="/syscodi-logo-flat.webp"
                 alt="Logo SYSCoDi"
                 width={48}
                 height={48}
+                decoding="async"
                 className="w-12 h-12 rounded-xl object-contain bg-slate-50 border border-slate-200 p-1 shrink-0"
               />
               <div>

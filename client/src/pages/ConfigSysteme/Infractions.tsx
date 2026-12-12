@@ -40,6 +40,14 @@ import proj4 from 'proj4';
 import { useCallback, useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react';
 import { Cell, Pie, PieChart, Label as PieLabel, ResponsiveContainer, Sector, Tooltip } from 'recharts';
 import { useLocation } from 'wouter';
+import { compressImageFileToWebp } from '@/lib/imageCompression';
+
+async function optimizeInfractionImage(file: File | undefined, maxDimension = 1280): Promise<File | null> {
+  if (!file) return null;
+  return file.type.startsWith('image/')
+    ? compressImageFileToWebp(file, { maxDimension, quality: 0.82 })
+    : file;
+}
 
 type DeletionTarget =
   | { type: 'infraction'; id: number; label: string }
@@ -6293,11 +6301,27 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <Label>Photo contrevenant</Label>
-                  <Input required type="file" accept="image/*" onChange={(e) => setFormContrevenant({ ...formContrevenant, photo: e.target.files?.[0] || null })} />
+                  <Input
+                    required
+                    type="file"
+                    accept="image/*"
+                    onChange={async (e) => {
+                      const optimized = await optimizeInfractionImage(e.target.files?.[0], 1280);
+                      setFormContrevenant((prev) => ({ ...prev, photo: optimized }));
+                    }}
+                  />
                 </div>
                 <div>
                   <Label>Pièce (scan)</Label>
-                  <Input required type="file" accept="image/*,application/pdf" onChange={(e) => setFormContrevenant({ ...formContrevenant, piece_identite: e.target.files?.[0] || null })} />
+                  <Input
+                    required
+                    type="file"
+                    accept="image/*,application/pdf"
+                    onChange={async (e) => {
+                      const optimized = await optimizeInfractionImage(e.target.files?.[0], 1600);
+                      setFormContrevenant((prev) => ({ ...prev, piece_identite: optimized }));
+                    }}
+                  />
                 </div>
                 <div>
                   <Label>Données biométriques</Label>
@@ -6305,7 +6329,10 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                     type="file"
                     accept="image/*,application/pdf,application/zip,.wsq"
                     capture="environment"
-                    onChange={(e) => setFormContrevenant({ ...formContrevenant, donnees_biometriques: e.target.files?.[0] || null })}
+                    onChange={async (e) => {
+                      const optimized = await optimizeInfractionImage(e.target.files?.[0], 1600);
+                      setFormContrevenant((prev) => ({ ...prev, donnees_biometriques: optimized }));
+                    }}
                   />
                 </div>
               </div>
@@ -6576,10 +6603,10 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                     type="file"
                     accept="image/*"
                     capture="environment"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        setFormInfraction(prev => ({ ...prev, photo_infraction: file }));
+                    onChange={async (e) => {
+                      const optimized = await optimizeInfractionImage(e.target.files?.[0], 1280);
+                      if (optimized) {
+                        setFormInfraction(prev => ({ ...prev, photo_infraction: optimized }));
                       }
                     }}
                   />
@@ -6829,10 +6856,10 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                         type="file"
                         accept="image/*"
                         capture="environment"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) {
-                            setFormInfraction((prev) => ({ ...prev, photo_quittance: file }));
+                        onChange={async (e) => {
+                          const optimized = await optimizeInfractionImage(e.target.files?.[0], 1600);
+                          if (optimized) {
+                            setFormInfraction((prev) => ({ ...prev, photo_quittance: optimized }));
                           }
                         }}
                       />

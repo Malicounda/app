@@ -34,9 +34,12 @@ await jest.unstable_mockModule('../routes/middlewares/domain.middleware.js', () 
   invalidateUserDomainsCache: jest.fn(),
 }));
 
-const { computeScaledDimensions, compressVideoFrameToPhoto } = await import(
-  '../../shared/imageCompression.js'
-);
+const {
+  computeScaledDimensions,
+  compressVideoFrameToPhoto,
+  compressImageFileToWebp,
+  compressImageFileToDataUrlWebp,
+} = await import('../../shared/imageCompression.js');
 const { sendCachedBinary } = await import('../lib/httpMediaCache.js');
 const settingsRoutes = (await import('../routes/settings.routes.js')).default;
 const guidesRoutes = (await import('../routes/guides.routes.js')).default;
@@ -205,6 +208,132 @@ describe('Lot 1 - imageCompression (1280px, WebP/JPEG 0.75)', () => {
       ]);
     } finally {
       (URL as any).createObjectURL = origCreateObjectURL;
+    }
+  });
+
+  test('compressImageFileToWebp convertit une grande photo JPEG/PNG en WebP redimensionné', async () => {
+    const bigJpg = new File([new Uint8Array(180 * 1024)], 'piece-identite.JPG', {
+      type: 'image/jpeg',
+      lastModified: 1700000000000,
+    });
+    const toBlobCalls: Array<{ mime: string; quality: number }> = [];
+    const mockCanvas: any = {
+      width: 0,
+      height: 0,
+      getContext: () => ({ drawImage: jest.fn() }),
+      toBlob: (cb: (b: Blob | null) => void, mime: string, quality: number) => {
+        toBlobCalls.push({ mime, quality });
+        cb(new Blob([new Uint8Array(42 * 1024)], { type: 'image/webp' }));
+      },
+    };
+
+    const result = await compressImageFileToWebp(bigJpg, {
+      maxDimension: 1280,
+      quality: 0.82,
+      loadImage: async () => ({ source: { width: 2560, height: 1920 } }),
+      createCanvas: () => mockCanvas,
+    });
+
+    expect(result).not.toBe(bigJpg);
+    expect(result.name).toBe('piece-identite.webp');
+    expect(result.type).toBe('image/webp');
+    expect(result.size).toBe(42 * 1024);
+    expect(mockCanvas.width).toBe(1280);
+    expect(mockCanvas.height).toBe(960);
+    expect(toBlobCalls).toEqual([{ mime: 'image/webp', quality: 0.82 }]);
+  });
+
+  test('compressImageFileToWebp préserve intacts PDF, SVG, GIF animé et petits fichiers (<35 Ko)', async () => {
+    const pdf = new File([new Uint8Array(90 * 1024)], 'permis.pdf', { type: 'application/pdf' });
+    const svg = new File([new Uint8Array(60 * 1024)], 'logo.svg', { type: 'image/svg+xml' });
+    const gif = new File([new Uint8Array(80 * 1024)], 'anim.gif', { type: 'image/gif' });
+    const tinyPng = new File([new Uint8Array(12 * 1024)], 'mini.png', { type: 'image/png' });
+
+    const createCanvas = jest.fn(() => null);
+    expect(await compressImageFileToWebp(pdf, { createCanvas })).toBe(pdf);
+    expect(await compressImageFileToWebp(svg, { createCanvas })).toBe(svg);
+    expect(await compressImageFileToWebp(gif, { createCanvas })).toBe(gif);
+    expect(await compressImageFileToWebp(tinyPng, { createCanvas })).toBe(tinyPng);
+    expect(createCanvas).not.toHaveBeenCalled();
+  });
+
+  test('compressImageFileToWebp ne remplace jamais un fichier par une version plus lourde et bascule en JPEG si WebP indisponible', async () => {
+    const pngFile = new File([new Uint8Array(90 * 1024)], 'scan.png', { type: 'image/png' });
+    const heavierCanvas: any = {
+      width: 0,
+      height: 0,
+      getContext: () => ({ drawImage: jest.fn() }),
+      toBlob: (cb: (b: Blob | null) => void, mime: string) => {
+        if (mime === 'image/webp') {
+          cb(new Blob([new Uint8Array(16)], { type: 'image/png' }));
+        } else {
+          cb(new Blob([new Uint8Array(120 * 1024)], { type: 'image/jpeg' }));
+        }
+      },
+    };
+    const sameFile = await compressImageFileToWebp(pngFile, {
+      loadImage: async () => ({ source: { width: 800, height: 600 } }),
+      createCanvas: () => heavierCanvas,
+    });
+    expect(sameFile).toBe(pngFile);
+
+    const smallerJpegCanvas: any = {
+      width: 0,
+      height: 0,
+      getContext: () => ({ drawImage: jest.fn() }),
+      toBlob: (cb: (b: Blob | null) => void, mime: string) => {
+        if (mime === 'image/webp') {
+          cb(new Blob([new Uint8Array(16)], { type: 'image/png' }));
+        } else {
+          cb(new Blob([new Uint8Array(38 * 1024)], { type: 'image/jpeg' }));
+        }
+      },
+    };
+    const jpegFallback = await compressImageFileToWebp(pngFile, {
+      loadImage: async () => ({ source: { width: 1600, height: 1200 } }),
+      createCanvas: () => smallerJpegCanvas,
+    });
+    expect(jpegFallback.type).toBe('image/jpeg');
+    expect(jpegFallback.name).toBe('scan.jpg');
+    expect(jpegFallback.size).toBe(38 * 1024);
+  });
+
+  test('compressImageFileToDataUrlWebp retourne un Data URL WebP optimisé', async () => {
+    const origFileReader = (globalThis as any).FileReader;
+    class MockFileReader {
+      result: string | null = null;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      readAsDataURL(blob: Blob) {
+        this.result = `data:${blob.type};base64,UklGRg==`;
+        this.onload?.();
+      }
+    }
+    (globalThis as any).FileReader = MockFileReader;
+
+    try {
+      const srcFile = new File([new Uint8Array(120 * 1024)], 'qr-wave.png', { type: 'image/png' });
+      const mockCanvas: any = {
+        width: 0,
+        height: 0,
+        getContext: () => ({ drawImage: jest.fn() }),
+        toBlob: (cb: (b: Blob | null) => void) => {
+          cb(new Blob([new Uint8Array(24 * 1024)], { type: 'image/webp' }));
+        },
+      };
+
+      const res = await compressImageFileToDataUrlWebp(srcFile, {
+        maxDimension: 1200,
+        quality: 0.84,
+        loadImage: async () => ({ source: { width: 1400, height: 1400 } }),
+        createCanvas: () => mockCanvas,
+      });
+
+      expect(res.mime).toBe('image/webp');
+      expect(res.file.name).toBe('qr-wave.webp');
+      expect(res.dataUrl).toBe('data:image/webp;base64,UklGRg==');
+    } finally {
+      (globalThis as any).FileReader = origFileReader;
     }
   });
 });
