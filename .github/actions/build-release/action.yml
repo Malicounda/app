@@ -42,6 +42,6 @@ runs:
         cp -a server/package.json /tmp/release_pkg/server/
         printf '%s\n' "${SHORT_SHA}" > /tmp/release_pkg/.build_sha
         tar -C /tmp/release_pkg -czf "/tmp/release_artifact/scodi-release-${TAG}.tar.gz" .
-        sha256sum "/tmp/release_artifact/scodi-release-${TAG}.tar.gz" > "/tmp/release_artifact/scodi-release-${TAG}.tar.gz.sha256"
+        (cd /tmp/release_artifact && sha256sum "scodi-release-${TAG}.tar.gz" > "scodi-release-${TAG}.tar.gz.sha256")
         echo "sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
         echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
