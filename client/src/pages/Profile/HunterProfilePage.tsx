@@ -16,7 +16,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { apiRequestBlob } from "@/lib/api";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import CameraCaptureModal from "@/components/messaging/CameraCaptureModal";
-import { compressImageFileToWebp } from "@/lib/imageCompression";
+import { compressImageFileToWebp, isImageUploadFile } from "@/lib/imageCompression";
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 // Cache mémoire de session pour la photo de profil chasseur (0 rechargement au changement d'onglet)
@@ -128,7 +128,7 @@ export default function HunterProfilePage() {
       toast({ title: "Profil incomplet", description: "Veuillez d'abord compléter votre profil chasseur.", variant: "destructive" });
       return;
     }
-    if (!rawFile.type.startsWith("image/")) {
+    if (!isImageUploadFile(rawFile)) {
       toast({ title: "Fichier invalide", description: "Veuillez sélectionner une image (JPG, PNG ou WebP).", variant: "destructive" });
       return;
     }

@@ -7,10 +7,11 @@ import { Duplex } from 'stream';
 // Mocks DB + Auth/Domain pour tester les routes Express sans BDD externe
 // ---------------------------------------------------------------------------
 const dbExecuteMock = jest.fn<(...args: any[]) => Promise<any>>(async () => []);
+const pgQueryMock = jest.fn<(...args: any[]) => Promise<any>>(async () => ({ rows: [] }));
 
 await jest.unstable_mockModule('../db.js', () => ({
   db: { execute: dbExecuteMock },
-  pg: { query: jest.fn(async () => ({ rows: [] })) },
+  pg: { query: pgQueryMock },
 }));
 
 await jest.unstable_mockModule('../storage.js', () => ({
@@ -39,7 +40,15 @@ const {
   compressVideoFrameToPhoto,
   compressImageFileToWebp,
   compressImageFileToDataUrlWebp,
+  compressImageFilesToWebp,
+  resolveImageMime,
+  isImageUploadFile,
 } = await import('../../shared/imageCompression.js');
+const {
+  getContrevenantDetails,
+  getContrevenantPhoto,
+  getContrevenantPieceIdentite,
+} = await import('../controllers/infractions.controller.js');
 const { sendCachedBinary } = await import('../lib/httpMediaCache.js');
 const settingsRoutes = (await import('../routes/settings.routes.js')).default;
 const guidesRoutes = (await import('../routes/guides.routes.js')).default;
@@ -335,6 +344,36 @@ describe('Lot 1 - imageCompression (1280px, WebP/JPEG 0.75)', () => {
     } finally {
       (globalThis as any).FileReader = origFileReader;
     }
+  });
+
+  test('resolveImageMime / compressImageFilesToWebp gèrent file.type vide (WebView Android) et lots mixtes', async () => {
+    const emptyMimePhoto = new File([new Uint8Array(90 * 1024)], 'IMG_20261212.JPG', { type: '' });
+    const octetPhoto = new File([new Uint8Array(90 * 1024)], 'scan.png', { type: 'application/octet-stream' });
+    const pdfDoc = new File([new Uint8Array(90 * 1024)], 'quittance.pdf', { type: '' });
+
+    expect(resolveImageMime(emptyMimePhoto)).toBe('image/jpeg');
+    expect(isImageUploadFile(emptyMimePhoto)).toBe(true);
+    expect(resolveImageMime(octetPhoto)).toBe('image/png');
+    expect(isImageUploadFile(pdfDoc)).toBe(false);
+
+    const mockCanvas: any = {
+      width: 0,
+      height: 0,
+      getContext: () => ({ drawImage: jest.fn() }),
+      toBlob: (cb: (b: Blob | null) => void) => {
+        cb(new Blob([new Uint8Array(21 * 1024)], { type: 'image/webp' }));
+      },
+    };
+
+    const batch = await compressImageFilesToWebp([emptyMimePhoto, pdfDoc], {
+      maxDimension: 1400,
+      loadImage: async () => ({ source: { width: 2000, height: 1500 } }),
+      createCanvas: () => mockCanvas,
+    });
+
+    expect(batch[0].type).toBe('image/webp');
+    expect(batch[0].name).toBe('IMG_20261212.webp');
+    expect(batch[1]).toBe(pdfDoc);
   });
 });
 
@@ -642,5 +681,42 @@ describe('Lot 1 - Endpoints Carnet (includePhotos=false, sécurité attachments,
     );
     const errRes = await invokeApp(app, '/api/hunting-activities/guide/1');
     expect(errRes.status).toBe(500);
+  });
+
+  test('Contrevenants MIME detection : sert WebP et PDF avec le Content-Type réel au lieu de image/jpeg figé', async () => {
+    const webpBuf = Buffer.from('RIFF\x24\x00\x00\x00WEBPVP8 ', 'latin1');
+    const pdfBuf = Buffer.from('%PDF-1.7 test', 'latin1');
+
+    const appInf = express();
+    appInf.get('/contrevenants/:id', getContrevenantDetails);
+    appInf.get('/contrevenants/:id/photo', getContrevenantPhoto);
+    appInf.get('/contrevenants/:id/piece-identite', getContrevenantPieceIdentite);
+
+    pgQueryMock.mockResolvedValueOnce({ rows: [{ photo: webpBuf }] });
+    const resPhoto = await invokeApp(appInf, '/contrevenants/12/photo');
+    expect(resPhoto.status).toBe(200);
+    expect(resPhoto.headers['content-type']).toContain('image/webp');
+
+    pgQueryMock.mockResolvedValueOnce({ rows: [{ piece_identite: pdfBuf }] });
+    const resPiece = await invokeApp(appInf, '/contrevenants/12/piece-identite');
+    expect(resPiece.status).toBe(200);
+    expect(resPiece.headers['content-type']).toContain('application/pdf');
+
+    pgQueryMock
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 12,
+          nom: 'Diop',
+          prenom: 'Moussa',
+          photo: webpBuf,
+          piece_identite: pdfBuf,
+          donnees_biometriques: null,
+        }],
+      })
+      .mockResolvedValueOnce({ rows: [] });
+    const resDetails = await invokeApp(appInf, '/contrevenants/12');
+    expect(resDetails.status).toBe(200);
+    expect(resDetails.json().photo_base64).toBe(`data:image/webp;base64,${webpBuf.toString('base64')}`);
+    expect(resDetails.json().piece_identite_base64).toBe(`data:application/pdf;base64,${pdfBuf.toString('base64')}`);
   });
 });

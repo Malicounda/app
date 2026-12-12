@@ -1,0 +1,47 @@
+name: 'Build Deterministic SCODI Release Tarball'
+description: 'Builds shared, server, and client artifacts into /tmp/release_artifact without GitHub Artifact quota dependency'
+outputs:
+  sha:
+    description: 'Short commit SHA'
+    value: ${{ steps.meta.outputs.sha }}
+  tag:
+    description: 'Release tag'
+    value: ${{ steps.meta.outputs.tag }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup Node.js 22
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: 'npm'
+
+    - name: Install & build production artifacts
+      shell: bash
+      env:
+        VITE_OTA_BASE_URL: https://syscodi.org/ota
+        OTA_BASE_URL: https://syscodi.org/ota
+      run: |
+        npm ci
+        npm run build:shared
+        npm run build:server
+        npm --prefix client run build
+
+    - name: Package minimal runtime release tarball + SHA-256
+      id: meta
+      shell: bash
+      run: |
+        SHORT_SHA="$(git rev-parse --short HEAD)"
+        TAG="$(date -u +%Y%m%dT%H%M%SZ)-${SHORT_SHA}"
+        rm -rf /tmp/release_pkg /tmp/release_artifact
+        mkdir -p /tmp/release_pkg/client /tmp/release_pkg/server /tmp/release_artifact
+        cp -a package.json package-lock.json tsconfig.json dist shared docs deploy migrations scripts /tmp/release_pkg/
+        cp -a client/dist /tmp/release_pkg/client/
+        cp -a client/package.json /tmp/release_pkg/client/
+        cp -a server/package.json /tmp/release_pkg/server/
+        printf '%s\n' "${SHORT_SHA}" > /tmp/release_pkg/.build_sha
+        tar -C /tmp/release_pkg -czf "/tmp/release_artifact/scodi-release-${TAG}.tar.gz" .
+        sha256sum "/tmp/release_artifact/scodi-release-${TAG}.tar.gz" > "/tmp/release_artifact/scodi-release-${TAG}.tar.gz.sha256"
+        echo "sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+        echo "tag=${TAG}" >> "$GITHUB_OUTPUT"

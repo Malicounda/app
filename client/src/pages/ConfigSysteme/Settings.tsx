@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { AlertTriangle, CalendarIcon, CheckCircle2, Edit, FileText, Info, Loader2, MapPin, Plus, Trash2, Upload, Search, Filter } from "lucide-react";
 import ShapefileImportPanel from "@/components/settings/ShapefileImportPanel";
+import { compressImageFilesToWebp } from "@/lib/imageCompression";
 import LayerTableManagerPanel from "@/components/settings/LayerTableManagerPanel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -6439,9 +6440,10 @@ export default function Settings() {
                 <div className="space-y-2">
                   <Label>Pièces jointes du code (PDF/Images)</Label>
                   <Input type="file" multiple accept="application/pdf,image/*"
-                    onChange={(e) => {
+                    onChange={async (e) => {
                       const files = Array.from(e.target.files || []);
-                      const sanitized = files.map((f) => sanitizeFileForUpload(f));
+                      const compressed = await compressImageFilesToWebp(files, { maxDimension: 1600, quality: 0.82 });
+                      const sanitized = compressed.map((f) => sanitizeFileForUpload(f));
                       setNewCodeFiles(sanitized as File[]);
                     }}
                   />

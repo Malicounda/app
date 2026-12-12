@@ -40,11 +40,11 @@ import proj4 from 'proj4';
 import { useCallback, useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react';
 import { Cell, Pie, PieChart, Label as PieLabel, ResponsiveContainer, Sector, Tooltip } from 'recharts';
 import { useLocation } from 'wouter';
-import { compressImageFileToWebp } from '@/lib/imageCompression';
+import { compressImageFileToWebp, isImageUploadFile } from '@/lib/imageCompression';
 
 async function optimizeInfractionImage(file: File | undefined, maxDimension = 1280): Promise<File | null> {
   if (!file) return null;
-  return file.type.startsWith('image/')
+  return isImageUploadFile(file)
     ? compressImageFileToWebp(file, { maxDimension, quality: 0.82 })
     : file;
 }

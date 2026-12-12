@@ -6,7 +6,7 @@ import { Alert, AlertDescription } from '../ui/alert';
 import { AlertCircle, FileText, Upload as UploadIcon, X, Camera } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import CameraCaptureModal from '../messaging/CameraCaptureModal';
-import { compressImageFileToWebp } from '../../lib/imageCompression';
+import { compressImageFileToWebp, isImageUploadFile, resolveImageMime } from '../../lib/imageCompression';
 
 interface FileUploadDialogProps {
   open: boolean;
@@ -38,14 +38,15 @@ export function FileUploadDialog({ open, onOpenChange, document, onUpload, provi
       const selectedFile = e.target.files[0];
 
       // Validate file type (with extension fallback for mobile WebViews)
-      const mimeOk = ALLOWED_FILE_TYPES.includes(selectedFile.type);
-      const extOk = !selectedFile.type && ALLOWED_EXTENSIONS.test(selectedFile.name || '');
+      const resolvedMime = resolveImageMime(selectedFile);
+      const mimeOk = ALLOWED_FILE_TYPES.includes(resolvedMime);
+      const extOk = !resolvedMime && ALLOWED_EXTENSIONS.test(selectedFile.name || '');
       if (!mimeOk && !extOk) {
         setError('Type de fichier non pris en charge. Veuillez télécharger un fichier PDF, JPG, PNG ou WebP.');
         return;
       }
 
-      const processedFile = selectedFile.type.startsWith('image/')
+      const processedFile = isImageUploadFile(selectedFile)
         ? await compressImageFileToWebp(selectedFile, {
             maxDimension: isHunterPhoto ? 1024 : 1600,
             quality: 0.82,

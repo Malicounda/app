@@ -21,6 +21,7 @@ import {
   resolveConversationDeleteIdentifier,
 } from "@/lib/messagingUtils";
 import { useInternalMessaging } from "@/hooks/useInternalMessaging";
+import { compressImageFileToWebp, isImageUploadFile } from "@/lib/imageCompression";
 import { getMessagingDomaineIdForHook } from "@/utils/messagingDomain";
 import { ArrowLeft, MoreVertical, Plus, Search, Send, Trash2, User, Users, X, Paperclip, Check, CheckCheck, Clock, Camera, Image as ImageIcon, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -40,6 +41,12 @@ const GLOBAL_TARGETS = [
   { key: "amodiataires", label: "Amodiataires", target: { role: "amodiataire" } },
   { key: "agents", label: "Agents", target: { role: "agent" } },
 ];
+
+async function optimizeSmsAttachment(file: File): Promise<File> {
+  return isImageUploadFile(file)
+    ? compressImageFileToWebp(file, { maxDimension: 1400, quality: 0.82 })
+    : file;
+}
 
 function renderFormattedMessageText(text: string, isSentBubble = false) {
   const isInvalidationMessage = /invalidée?s?/i.test(text) && text.includes('• ');
@@ -1196,10 +1203,10 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                       type="file"
                       accept={inboxOnly ? "image/*" : undefined}
                       className="hidden"
-                      onChange={e => {
+                      onChange={async e => {
                         const f = e.target.files?.[0];
                         if (!f) return;
-                        if (inboxOnly && !f.type.startsWith('image/')) {
+                        if (inboxOnly && !isImageUploadFile(f)) {
                           toast({
                             title: "Photo uniquement",
                             description: "Vous pouvez uniquement joindre des photos (images) dans la messagerie.",
@@ -1208,11 +1215,11 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                           e.target.value = '';
                           return;
                         }
-                        setDefaultAttachment(f);
+                        setDefaultAttachment(await optimizeSmsAttachment(f));
                         setShowAttachMenu(false);
                       }}
                     />
-                    <input id="camera-capture-input-2" type="file" accept="image/*" capture="environment" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) { setDefaultAttachment(f); setShowAttachMenu(false); } }} />
+                    <input id="camera-capture-input-2" type="file" accept="image/*" capture="environment" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (f) { setDefaultAttachment(await optimizeSmsAttachment(f)); setShowAttachMenu(false); } }} />
                     <div className="relative shrink-0">
                       <button
                         type="button"
@@ -1471,9 +1478,9 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                       ref={defaultFileRef}
                       type="file"
                       className="hidden"
-                      onChange={(e) => {
+                      onChange={async (e) => {
                         const file = e.target.files?.[0];
-                        if (file) setDefaultAttachment(file);
+                        if (file) setDefaultAttachment(await optimizeSmsAttachment(file));
                       }}
                     />
                     <button
@@ -1492,9 +1499,9 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                       accept="image/*"
                       capture="environment"
                       className="hidden"
-                      onChange={(e) => {
+                      onChange={async (e) => {
                         const file = e.target.files?.[0];
-                        if (file) setDefaultAttachment(file);
+                        if (file) setDefaultAttachment(await optimizeSmsAttachment(file));
                       }}
                     />
                     <button
@@ -2019,11 +2026,11 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                     )}
                     <div className="px-1 sm:px-3 py-2 border-t border-gray-200 bg-white shrink-0">
                       <div className="flex items-end gap-1 sm:gap-2">
-                        <input ref={defaultFileRef} type="file" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) setDefaultAttachment(f); }} />
+                        <input ref={defaultFileRef} type="file" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (f) setDefaultAttachment(await optimizeSmsAttachment(f)); }} />
                         <button type="button" onClick={() => defaultFileRef.current?.click()} className="shrink-0 h-9 w-9 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center"><Plus className="h-4 w-4 text-gray-500" /></button>
 
                         {/* Hidden input and button for direct Camera capture */}
-                        <input id="camera-capture-input" type="file" accept="image/*" capture="environment" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) setDefaultAttachment(f); }} />
+                        <input id="camera-capture-input" type="file" accept="image/*" capture="environment" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (f) setDefaultAttachment(await optimizeSmsAttachment(f)); }} />
                         <button type="button" onClick={() => setShowCameraModal(true)} className="shrink-0 h-9 w-9 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center"><Camera className="h-4 w-4 text-gray-500" /></button>
 
                         <div className="flex-1 relative">

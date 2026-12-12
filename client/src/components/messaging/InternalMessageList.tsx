@@ -23,6 +23,7 @@ import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { repairAttachmentFileName } from "@/lib/attachmentMime";
 import { formatMessagingParticipantLabel } from "@/lib/messagingUtils";
 import MessageAttachmentViewer from "@/components/messaging/MessageAttachmentViewer";
+import { compressImageFileToWebp } from "@/lib/imageCompression";
 
 interface InternalMessageListProps {
   messages: InternalMessageRecord[];
@@ -884,9 +885,13 @@ export default function InternalMessageList({
                     ref={replyFileInputRef}
                     type="file"
                     className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
+                    onChange={async (e) => {
+                      const rawFile = e.target.files?.[0];
+                      if (!rawFile) return;
+                      const file = await compressImageFileToWebp(rawFile, {
+                        maxDimension: 1400,
+                        quality: 0.82,
+                      });
                       if (file.size > 5 * 1024 * 1024) {
                         setReplyError("La pièce jointe ne doit pas dépasser 5 Mo.");
                         e.target.value = "";

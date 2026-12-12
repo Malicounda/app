@@ -47,6 +47,7 @@ export const validateFileUpload = (
   allowedMimeTypes: string[] = [
     'image/jpeg',
     'image/png',
+    'image/webp',
     'image/gif',
     'application/pdf',
     'application/msword',

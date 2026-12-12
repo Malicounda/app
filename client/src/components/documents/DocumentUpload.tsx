@@ -13,6 +13,7 @@ import {
 import { Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { useDocumentUpload } from '@/hooks/usePermitRequests';
+import { compressImageFileToWebp, resolveImageMime } from '@/lib/imageCompression';
 
 interface DocumentUploadProps {
   hunterId: number;
@@ -32,22 +33,26 @@ const DocumentUpload: React.FC<DocumentUploadProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { uploadDocument, uploading } = useDocumentUpload();
 
-  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (file) {
-      // Vérifier la taille du fichier (5MB max)
-      if (file.size > 5 * 1024 * 1024) {
-        toast.error('Le fichier est trop volumineux (5MB maximum)');
-        return;
-      }
-      // Vérifier le type de fichier
-      const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'];
-      if (!allowedTypes.includes(file.type)) {
-        toast.error('Type de fichier non autorisé. Seuls les formats JPEG, PNG et PDF sont acceptés.');
-        return;
-      }
-      setSelectedFile(file);
+  const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const rawFile = event.target.files?.[0];
+    if (!rawFile) return;
+
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+    if (!allowedTypes.includes(resolveImageMime(rawFile))) {
+      toast.error('Type de fichier non autorisé. Seuls les formats JPEG, PNG, WebP et PDF sont acceptés.');
+      return;
     }
+
+    const processed = await compressImageFileToWebp(rawFile, {
+      maxDimension: documentType === 'hunterPhoto' ? 1024 : 1600,
+      quality: 0.82,
+    });
+
+    if (processed.size > 5 * 1024 * 1024) {
+      toast.error('Le fichier est trop volumineux (5MB maximum)');
+      return;
+    }
+    setSelectedFile(processed);
   };
 
   const handleUpload = async () => {
@@ -102,11 +107,11 @@ const DocumentUpload: React.FC<DocumentUploadProps> = ({
               type="file"
               ref={fileInputRef}
               onChange={handleFileSelect}
-              accept=".jpg,.jpeg,.png,.pdf"
+              accept=".jpg,.jpeg,.png,.webp,.pdf"
               className="mt-1"
             />
             <p className="text-sm text-muted-foreground mt-1">
-              Formats acceptés: JPEG, PNG, PDF (5MB maximum)
+              Formats acceptés: JPEG, PNG, WebP, PDF (5MB maximum)
             </p>
           </div>
           {selectedFile && (

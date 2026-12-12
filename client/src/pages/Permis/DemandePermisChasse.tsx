@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from '@/lib/queryClient';
-import { compressImageFileToWebp } from '@/lib/imageCompression';
+import { compressImageFileToWebp, isImageUploadFile } from '@/lib/imageCompression';
 import { 
   Upload, 
   FileText, 
@@ -230,7 +230,7 @@ export default function DemandePermisChasse() {
       return;
     }
 
-    const processedFile = file.type.startsWith('image/')
+    const processedFile = isImageUploadFile(file)
       ? await compressImageFileToWebp(file, {
           maxDimension: docCode === 'hunterPhoto' ? 1024 : 1600,
           quality: 0.82,
@@ -738,7 +738,7 @@ export default function DemandePermisChasse() {
                                         <input
                                           type="file"
                                           multiple={category === 'AUTRE'}
-                                          accept=".pdf,.jpg,.jpeg,.png"
+                                          accept=".pdf,.jpg,.jpeg,.png,.webp"
                                           className="hidden"
                                           id={`upload-${docCode}`}
                                           onChange={async (e) => {

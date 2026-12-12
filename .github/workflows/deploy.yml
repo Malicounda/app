@@ -32,16 +32,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-release-artifact:
-    name: Build Deterministic Release Artifact
+  deploy-staging:
+    name: Deploy Staging (scodi-bench, auto after CI green)
     if: >-
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') ||
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    environment:
+      name: Staging
+      url: ${{ vars.STAGING_HEALTH_URL }}
     timeout-minutes: 20
-    outputs:
-      release_sha: ${{ steps.meta.outputs.sha }}
-      release_tag: ${{ steps.meta.outputs.tag }}
 
     steps:
       - name: Checkout target commit on main
@@ -49,62 +49,9 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'main' }}
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-
-      - name: Install & build production artifacts
-        env:
-          VITE_OTA_BASE_URL: https://syscodi.org/ota
-          OTA_BASE_URL: https://syscodi.org/ota
-        run: |
-          npm ci
-          npm run build:shared
-          npm run build:server
-          npm --prefix client run build
-
-      - name: Package minimal runtime release tarball + SHA-256
-        id: meta
-        run: |
-          SHORT_SHA="$(git rev-parse --short HEAD)"
-          TAG="$(date -u +%Y%m%dT%H%M%SZ)-${SHORT_SHA}"
-          mkdir -p /tmp/release_pkg/client /tmp/release_pkg/server
-          cp -a package.json package-lock.json tsconfig.json dist shared docs deploy migrations scripts /tmp/release_pkg/
-          cp -a client/dist /tmp/release_pkg/client/
-          cp -a client/package.json /tmp/release_pkg/client/
-          cp -a server/package.json /tmp/release_pkg/server/
-          printf '%s\n' "${SHORT_SHA}" > /tmp/release_pkg/.build_sha
-          tar -C /tmp/release_pkg -czf "scodi-release-${TAG}.tar.gz" .
-          sha256sum "scodi-release-${TAG}.tar.gz" > "scodi-release-${TAG}.tar.gz.sha256"
-          echo "sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-
-      - name: Upload release bundle
-        uses: actions/upload-artifact@v4
-        with:
-          name: scodi-release-${{ steps.meta.outputs.tag }}
-          path: |
-            scodi-release-${{ steps.meta.outputs.tag }}.tar.gz
-            scodi-release-${{ steps.meta.outputs.tag }}.tar.gz.sha256
-          retention-days: 7
-
-  deploy-staging:
-    name: Deploy Staging (scodi-bench, auto after CI green)
-    needs: build-release-artifact
-    runs-on: ubuntu-latest
-    environment:
-      name: Staging
-      url: ${{ vars.STAGING_HEALTH_URL }}
-    timeout-minutes: 15
-
-    steps:
-      - name: Download release artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: scodi-release-${{ needs.build-release-artifact.outputs.release_tag }}
-          path: /tmp/artifact
+      - name: Build deterministic release tarball
+        id: release
+        uses: ./.github/actions/build-release
 
       - name: Configure SSH key (limited scodi-deploy user)
         run: |
@@ -116,11 +63,11 @@ jobs:
 
       - name: Upload & deploy release to Staging
         env:
-          TAG: ${{ needs.build-release-artifact.outputs.release_tag }}
+          TAG: ${{ steps.release.outputs.tag }}
         run: |
           scp -i ~/.ssh/deploy_key -P "${{ secrets.VPS_SSH_PORT || 22 }}" \
-            "/tmp/artifact/scodi-release-${TAG}.tar.gz" \
-            "/tmp/artifact/scodi-release-${TAG}.tar.gz.sha256" \
+            "/tmp/release_artifact/scodi-release-${TAG}.tar.gz" \
+            "/tmp/release_artifact/scodi-release-${TAG}.tar.gz.sha256" \
             "${{ secrets.VPS_DEPLOY_USER }}@${{ secrets.VPS_HOST }}:/tmp/"
           ssh -i ~/.ssh/deploy_key -p "${{ secrets.VPS_SSH_PORT || 22 }}" \
             "${{ secrets.VPS_DEPLOY_USER }}@${{ secrets.VPS_HOST }}" \
@@ -132,7 +79,7 @@ jobs:
           WEBHOOK_URL: ${{ secrets.DEPLOY_NOTIFY_WEBHOOK_URL }}
         run: |
           STATUS="${{ job.status }}"
-          MSG="[SCoDi CD][Staging] Release=${{ needs.build-release-artifact.outputs.release_tag }} Status=${STATUS}"
+          MSG="[SCoDi CD][Staging] Release=${{ steps.release.outputs.tag }} Status=${STATUS}"
           echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
           if [ -n "$WEBHOOK_URL" ]; then
             curl -fsS -X POST -H "Content-Type: application/json" \
@@ -141,20 +88,23 @@ jobs:
 
   deploy-production:
     name: Deploy Production (manual workflow_dispatch + confirm guard + backup + 5xx auto-rollback)
-    needs: [build-release-artifact, deploy-staging]
+    needs: [deploy-staging]
     if: github.event_name == 'workflow_dispatch' && inputs.deploy_target == 'production-pipeline' && inputs.confirm_production == 'DEPLOY-PRODUCTION'
     runs-on: ubuntu-latest
     environment:
       name: Production
       url: https://syscodi.org
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     steps:
-      - name: Download release artifact
-        uses: actions/download-artifact@v4
+      - name: Checkout target commit on main
+        uses: actions/checkout@v4
         with:
-          name: scodi-release-${{ needs.build-release-artifact.outputs.release_tag }}
-          path: /tmp/artifact
+          ref: 'main'
+
+      - name: Build deterministic release tarball
+        id: release
+        uses: ./.github/actions/build-release
 
       - name: Configure SSH key (limited scodi-deploy user)
         run: |
@@ -167,11 +117,11 @@ jobs:
       - name: Execute Pre-deploy Backup, Atomic Switch, Health Check & 5xx Auto-Rollback Watch
         id: prod_deploy
         env:
-          TAG: ${{ needs.build-release-artifact.outputs.release_tag }}
+          TAG: ${{ steps.release.outputs.tag }}
         run: |
           scp -i ~/.ssh/deploy_key -P "${{ secrets.VPS_SSH_PORT || 22 }}" \
-            "/tmp/artifact/scodi-release-${TAG}.tar.gz" \
-            "/tmp/artifact/scodi-release-${TAG}.tar.gz.sha256" \
+            "/tmp/release_artifact/scodi-release-${TAG}.tar.gz" \
+            "/tmp/release_artifact/scodi-release-${TAG}.tar.gz.sha256" \
             "${{ secrets.VPS_DEPLOY_USER }}@${{ secrets.VPS_HOST }}:/tmp/"
           ssh -i ~/.ssh/deploy_key -p "${{ secrets.VPS_SSH_PORT || 22 }}" \
             "${{ secrets.VPS_DEPLOY_USER }}@${{ secrets.VPS_HOST }}" \
@@ -183,7 +133,7 @@ jobs:
           WEBHOOK_URL: ${{ secrets.DEPLOY_NOTIFY_WEBHOOK_URL }}
         run: |
           STATUS="${{ job.status }}"
-          MSG="[SCoDi CD][Production] Release=${{ needs.build-release-artifact.outputs.release_tag }} Status=${STATUS} Run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          MSG="[SCoDi CD][Production] Release=${{ steps.release.outputs.tag }} Status=${STATUS} Run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
           if [ -n "$WEBHOOK_URL" ]; then
             curl -fsS -X POST -H "Content-Type: application/json" \

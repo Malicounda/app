@@ -11,7 +11,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { User as UserIcon, Users as UsersIcon } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { compressImageFileToWebp } from "@/lib/imageCompression";
+import { compressImageFileToWebp, isImageUploadFile } from "@/lib/imageCompression";
 
 export interface InternalMessageComposerTarget {
   key: string;
@@ -322,7 +322,7 @@ export function InternalMessageComposer({
           onChange={async (event) => {
             const rawFile = event.target.files?.[0];
             if (rawFile) {
-              const processed = rawFile.type.startsWith("image/")
+              const processed = isImageUploadFile(rawFile)
                 ? await compressImageFileToWebp(rawFile, { maxDimension: 1400, quality: 0.82 })
                 : rawFile;
               setAttachment(processed);

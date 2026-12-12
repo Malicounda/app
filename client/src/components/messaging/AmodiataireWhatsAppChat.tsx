@@ -4,7 +4,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { getApiBaseUrl } from "@/utils/environment";
-import { compressImageFileToWebp } from "@/lib/imageCompression";
+import { compressImageFileToWebp, isImageUploadFile, resolveImageMime } from "@/lib/imageCompression";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -562,7 +562,7 @@ export default function AmodiataireWhatsAppChat({
 
     for (const rawFile of files) {
       const extOk = ALLOWED_ATTACHMENT_EXT_RE.test(rawFile.name || "");
-      const mimeLower = String(rawFile.type || "").toLowerCase().trim();
+      const mimeLower = resolveImageMime(rawFile);
       const mimeOk = !mimeLower || ALLOWED_ATTACHMENT_MIMES.has(mimeLower);
       if (!extOk || !mimeOk) {
         errors.push(
@@ -570,7 +570,7 @@ export default function AmodiataireWhatsAppChat({
         );
         continue;
       }
-      const file = rawFile.type.startsWith("image/")
+      const file = isImageUploadFile(rawFile)
         ? await compressImageFileToWebp(rawFile, { maxDimension: 1400, quality: 0.82 })
         : rawFile;
       if (file.size > MAX_ATTACHMENT_BYTES) {

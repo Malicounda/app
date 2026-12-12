@@ -23,6 +23,7 @@ import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { exportMultiSheetXlsx, type ExcelSheetData } from "@/utils/export";
 import { getMessagingDomaineIdForHook } from "@/utils/messagingDomain";
 import { formatSenegalPhone, isValidSenegalPhone } from "@/utils/phone";
+import { compressImageFileToWebp, compressImageFilesToWebp } from "@/lib/imageCompression";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3,
@@ -460,7 +461,7 @@ export default function AmodiatairesPage() {
     campagneLabel: "Campagne 2025-2026",
     notes: "",
   });
-  const [licenceFiles, setLicenceFiles] = useState<FileList | null>(null);
+  const [licenceFiles, setLicenceFiles] = useState<File[] | null>(null);
 
   const [amoPayForm, setAmoPayForm] = useState({
     zoneId: "",
@@ -471,7 +472,7 @@ export default function AmodiatairesPage() {
     campagneLabel: "Campagne 2025-2026",
     notes: "",
   });
-  const [amoPayFiles, setAmoPayFiles] = useState<FileList | null>(null);
+  const [amoPayFiles, setAmoPayFiles] = useState<File[] | null>(null);
 
   const [pisteurForm, setPisteurForm] = useState({
     zoneId: "",
@@ -491,7 +492,7 @@ export default function AmodiatairesPage() {
     activityDate: new Date().toISOString().slice(0, 10),
     observations: "",
   });
-  const [habitatFiles, setHabitatFiles] = useState<FileList | null>(null);
+  const [habitatFiles, setHabitatFiles] = useState<File[] | null>(null);
 
   const [socioForm, setSocioForm] = useState({
     zoneId: "",
@@ -503,7 +504,7 @@ export default function AmodiatairesPage() {
     investmentDate: new Date().toISOString().slice(0, 10),
     observations: "",
   });
-  const [socioFiles, setSocioFiles] = useState<FileList | null>(null);
+  const [socioFiles, setSocioFiles] = useState<File[] | null>(null);
 
   useEffect(() => {
     document.title = isAmodiataireUser
@@ -2686,7 +2687,10 @@ export default function AmodiatairesPage() {
                   <Input
                     type="file"
                     accept="image/*"
-                    onChange={(e) => setAmoPhotoFile(e.target.files?.[0] || null)}
+                    onChange={async (e) => {
+                      const raw = e.target.files?.[0];
+                      setAmoPhotoFile(raw ? await compressImageFileToWebp(raw, { maxDimension: 1024, quality: 0.82 }) : null);
+                    }}
                     className="mt-1 h-9 text-xs bg-white"
                   />
                 </div>
@@ -2895,7 +2899,15 @@ export default function AmodiatairesPage() {
               </div>
               <div>
                 <Label className="text-xs">Pièces jointes (Licence scannée, quittance...)</Label>
-                <Input type="file" multiple onChange={(e) => setLicenceFiles(e.target.files)} className="mt-1 h-9 text-xs bg-white" />
+                <Input
+                  type="file"
+                  multiple
+                  onChange={async (e) => {
+                    const list = Array.from(e.target.files || []);
+                    setLicenceFiles(list.length ? await compressImageFilesToWebp(list, { maxDimension: 1600, quality: 0.82 }) : null);
+                  }}
+                  className="mt-1 h-9 text-xs bg-white"
+                />
               </div>
             </div>
           </div>
@@ -2958,7 +2970,15 @@ export default function AmodiatairesPage() {
               </div>
               <div>
                 <Label className="text-xs">Pièces jointes (Quittance scannée...)</Label>
-                <Input type="file" multiple onChange={(e) => setAmoPayFiles(e.target.files)} className="mt-1 h-9 text-xs bg-white" />
+                <Input
+                  type="file"
+                  multiple
+                  onChange={async (e) => {
+                    const list = Array.from(e.target.files || []);
+                    setAmoPayFiles(list.length ? await compressImageFilesToWebp(list, { maxDimension: 1600, quality: 0.82 }) : null);
+                  }}
+                  className="mt-1 h-9 text-xs bg-white"
+                />
               </div>
             </div>
           </div>
@@ -3126,7 +3146,18 @@ export default function AmodiatairesPage() {
                 <div><Label className="text-xs">Date</Label><Input type="date" value={habitatForm.activityDate} onChange={(e) => setHabitatForm({ ...habitatForm, activityDate: e.target.value })} className="mt-1 h-9 text-sm bg-white" /></div>
               </div>
               <div><Label className="text-xs">Description / Observations</Label><Textarea value={habitatForm.description} onChange={(e) => setHabitatForm({ ...habitatForm, description: e.target.value })} className="mt-1 text-sm bg-white" /></div>
-              <div><Label className="text-xs">Preuves (Photos, factures, PV...)</Label><Input type="file" multiple onChange={(e) => setHabitatFiles(e.target.files)} className="mt-1 h-9 text-xs bg-white" /></div>
+              <div>
+                <Label className="text-xs">Preuves (Photos, factures, PV...)</Label>
+                <Input
+                  type="file"
+                  multiple
+                  onChange={async (e) => {
+                    const list = Array.from(e.target.files || []);
+                    setHabitatFiles(list.length ? await compressImageFilesToWebp(list, { maxDimension: 1400, quality: 0.82 }) : null);
+                  }}
+                  className="mt-1 h-9 text-xs bg-white"
+                />
+              </div>
             </div>
           </div>
           <DialogFooter className="pt-2 gap-2">
@@ -3180,7 +3211,18 @@ export default function AmodiatairesPage() {
                 <div><Label className="text-xs">Valeur en FCFA</Label><Input type="number" value={socioForm.amountFcfa} onChange={(e) => setSocioForm({ ...socioForm, amountFcfa: e.target.value })} className="mt-1 h-9 text-sm bg-white" /></div>
                 <div><Label className="text-xs">Date</Label><Input type="date" value={socioForm.investmentDate} onChange={(e) => setSocioForm({ ...socioForm, investmentDate: e.target.value })} className="mt-1 h-9 text-sm bg-white" /></div>
               </div>
-              <div><Label className="text-xs">Preuves (Photos, reçus, attestations...)</Label><Input type="file" multiple onChange={(e) => setSocioFiles(e.target.files)} className="mt-1 h-9 text-xs bg-white" /></div>
+              <div>
+                <Label className="text-xs">Preuves (Photos, reçus, attestations...)</Label>
+                <Input
+                  type="file"
+                  multiple
+                  onChange={async (e) => {
+                    const list = Array.from(e.target.files || []);
+                    setSocioFiles(list.length ? await compressImageFilesToWebp(list, { maxDimension: 1400, quality: 0.82 }) : null);
+                  }}
+                  className="mt-1 h-9 text-xs bg-white"
+                />
+              </div>
             </div>
           </div>
           <DialogFooter className="pt-2 gap-2">

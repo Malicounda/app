@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/hooks/use-toast';
 import { apiRequest } from '@/lib/api';
-import { compressImageFileToDataUrlWebp, readFileAsDataUrl } from '@/lib/imageCompression';
+import { compressImageFileToDataUrlWebp, isImageUploadFile, readFileAsDataUrl } from '@/lib/imageCompression';
 import { queryClient } from '@/lib/queryClient';
 import { AlertTriangle, Edit, Eye, Image, Loader2, Plus, Trash2 } from 'lucide-react';
 import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
@@ -509,7 +509,7 @@ const EspecesFauniques: React.FC = () => {
 
   // Upload de photo avec compression automatique côté client (max 800px) + état de chargement fiable
   const handlePhotoUpload = useCallback(async (rawFile: File, isEdit: boolean = false) => {
-    if (!rawFile.type.startsWith('image/')) {
+    if (!isImageUploadFile(rawFile)) {
       toast({ title: 'Erreur', description: 'Veuillez sélectionner une image valide (JPG, PNG, WEBP)', variant: 'destructive' });
       return;
     }

@@ -31,6 +31,7 @@ import { Ban, CheckCircle2, Edit, FileText, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 // Supprime les imports non utilisés et doublons de queryClient
 import { apiRequest, apiRequestBlob } from "@/lib/api";
+import { compressImageFileToWebp } from "@/lib/imageCompression";
 import { useHunterDetails } from "@/lib/hooks/useHunters";
 import { usePermissions } from "@/lib/hooks/usePermissions";
 import type { Hunter } from "@shared/schema";
@@ -681,9 +682,17 @@ const handleDocumentSubmit = () => {
               <Input
                 id="document-file"
                 type="file"
-                accept=".pdf,.jpg,.jpeg,.png"
+                accept=".pdf,.jpg,.jpeg,.png,.webp"
                 className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
-                onChange={(e) => e.target.files?.[0] && setFileToUpload(e.target.files[0])}
+                onChange={async (e) => {
+                  const rawFile = e.target.files?.[0];
+                  if (!rawFile) return;
+                  const processed = await compressImageFileToWebp(rawFile, {
+                    maxDimension: updatingDoc === 'hunterPhoto' ? 1024 : 1600,
+                    quality: 0.82,
+                  });
+                  setFileToUpload(processed);
+                }}
               />
               {fileToUpload && (
                 <p className="text-sm text-gray-500 break-all [overflow-wrap:anywhere]">

@@ -1,5 +1,5 @@
 import { useToast } from "@/hooks/use-toast";
-import { compressImageFileToWebp } from "@/lib/imageCompression";
+import { compressImageFileToWebp, resolveImageMime } from "@/lib/imageCompression";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { format } from "date-fns";
@@ -49,7 +49,7 @@ const validateFile = (file: File | string | undefined): boolean => {
     const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
     const maxSize = 5 * 1024 * 1024; // 5MB
 
-    if (!validTypes.includes(file.type)) {
+    if (!validTypes.includes(resolveImageMime(file))) {
       return false;
     }
 

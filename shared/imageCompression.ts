@@ -141,6 +141,41 @@ export interface CompressImageFileOptions {
 
 const SKIP_IMAGE_MIMES = new Set(['image/svg+xml', 'image/gif']);
 
+const IMAGE_EXTENSION_MIMES: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  jpe: 'image/jpeg',
+  jfif: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  avif: 'image/avif',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  svg: 'image/svg+xml',
+  gif: 'image/gif',
+};
+
+/**
+ * Résout le type MIME réel d'un fichier uploadé, avec repli sur l'extension
+ * lorsque le navigateur / WebView mobile renvoie un `file.type` vide ou générique.
+ */
+export function resolveImageMime(file: Pick<File, 'type' | 'name'> | null | undefined): string {
+  if (!file) return '';
+  const rawMime = String(file.type || '').toLowerCase().trim();
+  if (rawMime && rawMime !== 'application/octet-stream') {
+    return rawMime === 'image/jpg' || rawMime === 'image/pjpeg' ? 'image/jpeg' : rawMime;
+  }
+  const name = String(file.name || '').toLowerCase().trim();
+  const match = /\.([a-z0-9]+)$/.exec(name);
+  if (!match) return rawMime;
+  return IMAGE_EXTENSION_MIMES[match[1]] || rawMime;
+}
+
+export function isImageUploadFile(file: Pick<File, 'type' | 'name'> | null | undefined): boolean {
+  return resolveImageMime(file).startsWith('image/');
+}
+
 function replaceExtension(filename: string, ext: string): string {
   const base = (filename || 'image').trim();
   const stripped = base.replace(/\.[a-z0-9]+$/i, '');
@@ -188,7 +223,7 @@ export async function compressImageFileToWebp(
   options: CompressImageFileOptions = {}
 ): Promise<File> {
   if (!file) return file;
-  const mimeLower = String(file.type || '').toLowerCase().trim();
+  const mimeLower = resolveImageMime(file);
   if (!mimeLower.startsWith('image/') || SKIP_IMAGE_MIMES.has(mimeLower)) {
     return file;
   }
@@ -271,6 +306,17 @@ export async function compressImageFileToDataUrlWebp(
   return {
     dataUrl,
     file: optimized,
-    mime: optimized.type || file.type || 'image/webp',
+    mime: resolveImageMime(optimized) || optimized.type || file.type || 'image/webp',
   };
+}
+
+export async function compressImageFilesToWebp(
+  files: File[],
+  options: CompressImageFileOptions = {}
+): Promise<File[]> {
+  return Promise.all(
+    files.map((file) =>
+      isImageUploadFile(file) ? compressImageFileToWebp(file, options) : Promise.resolve(file)
+    )
+  );
 }

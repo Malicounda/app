@@ -469,22 +469,26 @@ export default function ThemePage() {
     return match?.name || "";
   }, [appliedCfg.superAdmin.bg, appliedCfg.superAdmin.text, appliedCfg.superAdmin.sidebarBg, appliedCfg.superAdmin.headerBg, appliedCfg.superAdmin.surface, appliedCfg.superAdmin.border, appliedCfg.superAdmin.accent]);
 
-  const onUploadDomainLogo = async (file: File | null) => {
+  const onUploadDomainImage = async (
+    file: File | null | undefined,
+    field: 'logoUrl' | 'bgImage' | 'loginBgImage',
+    maxDimension: number,
+    quality: number
+  ) => {
     if (!file) return;
     try {
-      const { dataUrl } = await compressImageFileToDataUrlWebp(file, {
-        maxDimension: 512,
-        quality: 0.85,
-      });
-      updateDomain({ logoUrl: dataUrl });
+      const { dataUrl } = await compressImageFileToDataUrlWebp(file, { maxDimension, quality });
+      updateDomain({ [field]: dataUrl });
     } catch (e) {
       if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
       try {
         const dataUrl = await readFileAsDataUrl(file);
-        updateDomain({ logoUrl: dataUrl });
+        updateDomain({ [field]: dataUrl });
       } catch {}
     }
   };
+
+  const onUploadDomainLogo = (file: File | null) => onUploadDomainImage(file, 'logoUrl', 512, 0.85);
 
   return (
     <div className="space-y-4 w-full min-w-0 max-w-6xl mx-auto py-3 sm:py-4">
@@ -836,23 +840,7 @@ export default function ThemePage() {
                   type="file"
                   accept="image/*"
                   className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:py-2 file:text-sm"
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    try {
-                      const { dataUrl } = await compressImageFileToDataUrlWebp(file, {
-                        maxDimension: 1600,
-                        quality: 0.82,
-                      });
-                      updateDomain({ bgImage: dataUrl });
-                    } catch (err) {
-                      if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', err);
-                      try {
-                        const dataUrl = await readFileAsDataUrl(file);
-                        updateDomain({ bgImage: dataUrl });
-                      } catch {}
-                    }
-                  }}
+                  onChange={(e) => void onUploadDomainImage(e.target.files?.[0], 'bgImage', 1600, 0.82)}
                 />
                 {domainTheme.bgImage ? (
                   <div className="mt-2 flex items-center gap-3">
@@ -895,23 +883,7 @@ export default function ThemePage() {
                     type="file"
                     accept="image/*"
                     className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:py-2 file:text-sm"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      try {
-                        const { dataUrl } = await compressImageFileToDataUrlWebp(file, {
-                          maxDimension: 1600,
-                          quality: 0.82,
-                        });
-                        updateDomain({ loginBgImage: dataUrl });
-                      } catch (err) {
-                        if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', err);
-                        try {
-                          const dataUrl = await readFileAsDataUrl(file);
-                          updateDomain({ loginBgImage: dataUrl });
-                        } catch {}
-                      }
-                    }}
+                    onChange={(e) => void onUploadDomainImage(e.target.files?.[0], 'loginBgImage', 1600, 0.82)}
                   />
                   {(domainTheme.loginBgImage || activeTab === 'CHASSE') ? (
                     <div className="mt-2 flex items-center gap-3">

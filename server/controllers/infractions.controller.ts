@@ -1219,7 +1219,8 @@ export const getContrevenantDetails = async (req: Request, res: Response) => {
     const row = result.rows[0];
     const encodeImage = (buffer: Buffer | null, fallbackMime = 'image/jpeg') => {
       if (!buffer) return null;
-      return `data:${fallbackMime};base64,${buffer.toString('base64')}`;
+      const detected = detectMime(buffer, fallbackMime);
+      return `data:${detected};base64,${buffer.toString('base64')}`;
     };
 
     const historyResult = await db.query(
@@ -1297,7 +1298,8 @@ export const getContrevenantPhoto = async (req: Request, res: Response) => {
     }
 
     const { photo } = result.rows[0];
-    res.setHeader('Content-Type', 'image/jpeg');
+    const mime = detectMime(photo, 'image/jpeg');
+    res.setHeader('Content-Type', mime);
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     return res.send(photo);
   } catch (error) {
@@ -1316,7 +1318,8 @@ export const getContrevenantPieceIdentite = async (req: Request, res: Response) 
     }
 
     const { piece_identite } = result.rows[0];
-    res.setHeader('Content-Type', 'image/jpeg');
+    const mime = detectMime(piece_identite, 'image/jpeg');
+    res.setHeader('Content-Type', mime);
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     return res.send(piece_identite);
   } catch (error) {

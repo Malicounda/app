@@ -12,6 +12,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { apiRequest } from "@/lib/api";
 import { formatSenegalPhone } from "@/utils/phone";
+import { compressImageFileToWebp, compressImageFilesToWebp } from "@/lib/imageCompression";
 import { BarChart3, Check, Edit, Eye, FileSpreadsheet, FileText, Lightbulb, Link2, MapPin, Plus, Search, Trash2, Upload, Users, X } from "lucide-react";
 import proj4 from 'proj4';
 import { useEffect, useMemo, useState } from "react";
@@ -853,8 +854,9 @@ export default function RegionsZones() {
   const existingAttachments = currentZone?.attachments || [];
 
   // Fonctions pour la gestion des pièces jointes
-  const handleFiles = (files: File[]) => {
-    const validFiles = files.filter(file => {
+  const handleFiles = async (files: File[]) => {
+    const processed = await compressImageFilesToWebp(files, { maxDimension: 1400, quality: 0.82 });
+    const validFiles = processed.filter(file => {
       // Vérifier la taille (max 10MB)
       if (file.size > 10 * 1024 * 1024) {
         toast({
@@ -3876,10 +3878,11 @@ export default function RegionsZones() {
                     <Input
                       type="file"
                       accept="image/*"
-                      onChange={(e) => {
+                      onChange={async (e) => {
                         const file = e.target.files?.[0];
                         if (file) {
-                          setEditForm({ ...editForm, responsible_photo: file });
+                          const processed = await compressImageFileToWebp(file, { maxDimension: 1024, quality: 0.82 });
+                          setEditForm((prev) => ({ ...prev, responsible_photo: processed }));
                         }
                       }}
                       className="mt-1 h-9 text-xs rounded-md bg-white w-full max-w-full min-w-0 overflow-hidden text-ellipsis"

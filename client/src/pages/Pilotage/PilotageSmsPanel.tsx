@@ -10,6 +10,7 @@ import { guessAttachmentMime, repairAttachmentFileName } from "@/lib/attachmentM
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { buildMessageAttachmentUrl } from "@/lib/messageAttachments";
 import { isGroupConversationKey, resolveConversationDeleteIdentifier } from "@/lib/messagingUtils";
+import { compressImageFileToWebp } from "@/lib/imageCompression";
 import {
   ArrowLeft,
   Check,
@@ -1050,7 +1051,10 @@ export default function PilotageSmsPanel({
                       ref={groupFileInputRef}
                       type="file"
                       className="hidden"
-                      onChange={(e) => setGroupAttachment(e.target.files?.[0] || null)}
+                      onChange={async (e) => {
+                        const raw = e.target.files?.[0];
+                        setGroupAttachment(raw ? await compressImageFileToWebp(raw, { maxDimension: 1400, quality: 0.82 }) : null);
+                      }}
                     />
                     <Button
                       type="button"
@@ -1278,7 +1282,10 @@ export default function PilotageSmsPanel({
                   ref={fileInputRef}
                   type="file"
                   className="hidden"
-                  onChange={(e) => setDraftAttachment(e.target.files?.[0] || null)}
+                  onChange={async (e) => {
+                    const raw = e.target.files?.[0];
+                    setDraftAttachment(raw ? await compressImageFileToWebp(raw, { maxDimension: 1400, quality: 0.82 }) : null);
+                  }}
                 />
                 <button
                   type="button"
