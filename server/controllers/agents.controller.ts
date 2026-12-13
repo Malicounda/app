@@ -15,6 +15,7 @@ import {
   syncAgentChangesToAffectations,
 } from '../lib/agentSyncUtils.js';
 import { ensureRolesMetierPilotageColumns } from './rolesMetier.controller.js';
+import { ensureNavMenuAndPasswordAuditSchema } from './navMenuRules.controller.js';
 import { validateEmailDomainDeliverable } from '../lib/emailDomainValidation.js';
 import {
   maybeSendDeferredWelcomeOnEmailFix,
@@ -938,6 +939,13 @@ export async function updateAgent(req: Request, res: Response) {
     });
 
     if (!updated) return res.status(404).json({ message: 'Non trouvé' });
+
+    if (parsed.password) {
+      await ensureNavMenuAndPasswordAuditSchema().catch(() => {});
+      await db.execute(
+        sql`UPDATE users SET password_change_count = COALESCE(password_change_count, 0) + 1 WHERE id = ${Number(updated.userId)}`
+      ).catch(() => {});
+    }
 
     if (typeof userUpdateData.email === 'string' && userUpdateData.email.trim().length > 0) {
       maybeSendDeferredWelcomeOnEmailFix({

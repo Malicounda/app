@@ -1,4 +1,5 @@
 import { useAuth } from "@/contexts/AuthContext";
+import { useNavMenuPolicy } from "@/hooks/useNavMenuPolicy";
 import { getHomePage, getUserSubType, isSectorSubRole, isUserSuperAdmin } from "@/utils/navigation";
 import { ReactNode, useEffect } from "react";
 import { useLocation, Redirect } from "wouter";
@@ -63,6 +64,7 @@ export function ProtectedRoute({
 }: ProtectedRouteProps) {
   const { user, isAuthenticated, isLoading } = useAuth();
   const [location, setLocation] = useLocation();
+  const { isPathAllowed } = useNavMenuPolicy();
 
   const checkUserPermission = (): boolean => {
     if (!user) return false;
@@ -78,6 +80,11 @@ export function ProtectedRoute({
 
     // Les utilisateurs non-SuperAdmin ne peuvent jamais accéder aux routes superAdminOnly
     if (superAdminOnly) {
+      return false;
+    }
+
+    // Contrôle dynamique des pages/menus configuré par le SuperAdmin (par rôle ou par compte)
+    if (!isPathAllowed(location)) {
       return false;
     }
 
@@ -176,6 +183,18 @@ export function ProtectedRoute({
 
   // Ne jamais rendre la page si l'utilisateur n'a pas la permission (évite tout flash ou appel API parasite)
   if (!hasPermission) {
+    if (user && location === resolveUserHomePath(user)) {
+      return (
+        <div className="flex min-h-[60vh] items-center justify-center p-6">
+          <div className="max-w-md rounded-2xl border bg-white p-6 text-center shadow-sm">
+            <h2 className="text-base font-semibold text-slate-900">Page non disponible</h2>
+            <p className="mt-2 text-sm text-slate-500">
+              Cette page n&apos;est pas activée pour votre compte. Utilisez le menu de navigation pour accéder à vos autres rubriques.
+            </p>
+          </div>
+        </div>
+      );
+    }
     return null;
   }
 

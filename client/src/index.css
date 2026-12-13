@@ -269,6 +269,42 @@ body {
   height: 0;
 }
 
+/* Barre de défilement subtile du volet de navigation : invisible au repos, visible uniquement au survol s'il y a débordement */
+.sidebar-hover-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.sidebar-hover-scroll:hover {
+  scrollbar-color: rgba(100, 116, 139, 0.42) transparent;
+}
+.sidebar-hover-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.sidebar-hover-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sidebar-hover-scroll::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  border-radius: 9999px;
+  transition: background-color 180ms ease;
+}
+.sidebar-hover-scroll:hover::-webkit-scrollbar-thumb {
+  background-color: rgba(100, 116, 139, 0.38);
+}
+.sidebar-hover-scroll:hover::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(71, 85, 105, 0.6);
+}
+.sidebar-hover-scroll-dark:hover {
+  scrollbar-color: rgba(148, 163, 184, 0.4) transparent;
+}
+.sidebar-hover-scroll-dark:hover::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.35);
+}
+.sidebar-hover-scroll-dark:hover::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(148, 163, 184, 0.58);
+}
+
 /* Fallback global léger pour tout élément scrollable */
 * {
   scrollbar-width: thin;

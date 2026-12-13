@@ -26,6 +26,7 @@ import {
     maskEmailForAlert,
     verifyAndConsumeEmailChangeOtp,
 } from '../lib/emailChange.js';
+import { ensureNavMenuAndPasswordAuditSchema } from './navMenuRules.controller.js';
 import { validateEmailDomainDeliverable } from '../lib/emailDomainValidation.js';
 import {
     isPasswordResetSmtpConfigured,
@@ -1404,9 +1405,12 @@ export const resetPassword = async (req: Request, res: Response) => {
 
         const resetUserId = 'userId' in otpResult ? otpResult.userId : 0;
         const hashedPassword = await hashPassword(parsed.data.newPassword);
+        await ensureNavMenuAndPasswordAuditSchema();
         const updatedUserRes = await pg.query(
             `UPDATE users
-             SET password = $1, updated_at = NOW()
+             SET password = $1,
+                 password_reset_count = COALESCE(password_reset_count, 0) + 1,
+                 updated_at = NOW()
              WHERE id = $2
              RETURNING username, email, first_name, last_name, matricule`,
             [hashedPassword, resetUserId],

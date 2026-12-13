@@ -54,7 +54,9 @@ export default function AppErrorDialog() {
       const isAgentProfileByMatricule = url.includes(
         "/api/users/agent-profile-by-matricule"
       );
-      const isActionPolicyCheck = url.includes("/api/domaines/action-policies/me");
+      const isActionPolicyCheck =
+        url.includes("/api/domaines/action-policies/me") ||
+        url.includes("/api/domaines/nav-menu/me");
       const isDuplicateAlert =
         Number(d.status) === 409 && url.includes("/api/alerts");
       const isStaleMessaging404 =
@@ -105,7 +107,19 @@ export default function AppErrorDialog() {
   const accessDenied = isAccessDeniedView(detail);
   const sessionExpired = isSessionExpiredView(detail);
 
+  const rawMsgCleaned = typeof detail?.message === "string"
+    ? detail.message.replace(/^\s*(?:Erreur\s*\(?\d{3}\)?|HTTP\s+\d{3}|\d{3})\s*[:\-\u2013]\s*/i, "").trim()
+    : "";
+
+  const isConnectionError =
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
+    detail?.status === 0 ||
+    /pas de connexion|hors[\s-]ligne|offline|failed to fetch|networkerror|network request failed|err_internet_disconnected|impossible de se connecter|vérifiez votre connexion/i.test(
+      rawMsgCleaned
+    );
+
   const title = (() => {
+    if (isConnectionError) return "Problème de connexion";
     if (loginRefusal) return "Connexion impossible";
     if (accessDenied) return "Accès refusé";
     if (sessionExpired) return "Session expirée";
@@ -116,11 +130,14 @@ export default function AppErrorDialog() {
     if (detail.status === 409) return "Conflit";
     if (detail.status === 413) return "Fichier trop volumineux";
     if (detail.status === 429) return "Trop de tentatives";
-    if (detail.status >= 500) return "Erreur serveur";
+    if (detail.status >= 500) return "Incident technique";
     return "Erreur";
   })();
 
   const bodyText = (() => {
+    if (isConnectionError) {
+      return "Vérifiez votre connexion Internet puis réessayez.";
+    }
     // Par sécurité : aucune précision sur les identifiants, rôles, fonctions ou comptes lors d'un refus d'accès ou de connexion
     if (loginRefusal || accessDenied) {
       return null;
@@ -128,9 +145,10 @@ export default function AppErrorDialog() {
     if (sessionExpired) {
       return "Reconnectez-vous depuis la page de connexion, puis réessayez.";
     }
-    const rawMsg = typeof detail?.message === "string"
-      ? detail.message.replace(/^\s*(?:Erreur\s*\(?\d{3}\)?|HTTP\s+\d{3}|\d{3})\s*[:\-\u2013]\s*/i, "").trim()
-      : "";
+    if (detail?.status && detail.status >= 500) {
+      return "Une difficulté temporaire est survenue. Veuillez contacter l'équipe support.";
+    }
+    const rawMsg = rawMsgCleaned;
     const hasRoleOrPrivilegeLeak =
       /\b(super[\s_-]*admin(?:istrateur)?|administrateur|admin|r[oô]le|fonction|privil[eè]ge|réserv[eé]e?\s+au(?:x)?|agent|chasseur|guide|observateur|cadre|secteur)\b/i.test(
         rawMsg
@@ -140,9 +158,6 @@ export default function AppErrorDialog() {
     }
     if (detail?.status === 404) {
       return "La ressource demandée est introuvable ou n'est plus disponible.";
-    }
-    if (detail?.status && detail.status >= 500) {
-      return "Le serveur rencontre une difficulté temporaire. Veuillez réessayer dans quelques instants.";
     }
     return "Une erreur est survenue lors du traitement de votre requête.";
   })();

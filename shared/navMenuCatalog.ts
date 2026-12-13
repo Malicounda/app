@@ -1,0 +1,318 @@
+export type NavRoleKey =
+  | 'admin'
+  | 'agent'
+  | 'sub-agent'
+  | 'hunting-guide'
+  | 'hunter'
+  | 'amodiataire'
+  | 'kpi-observer';
+
+export interface NavRoleOption {
+  key: NavRoleKey;
+  label: string;
+}
+
+export const NAV_ROLE_OPTIONS: NavRoleOption[] = [
+  { key: 'admin', label: 'Administrateur' },
+  { key: 'agent', label: 'Agent Régional' },
+  { key: 'sub-agent', label: 'Agent Secteur / Brigade / Triage' },
+  { key: 'hunting-guide', label: 'Guide de Chasse' },
+  { key: 'hunter', label: 'Chasseur' },
+  { key: 'amodiataire', label: 'Amodiataire' },
+  { key: 'kpi-observer', label: 'Observateur KPI' },
+];
+
+export interface NavMenuCatalogItem {
+  key: string;
+  label: string;
+  category: 'Général' | 'Gestion' | 'Opérations' | 'Suivi';
+  paths: string[];
+  roles: NavRoleKey[];
+}
+
+export const NAV_MENU_CATALOG: NavMenuCatalogItem[] = [
+  {
+    key: 'profile',
+    label: 'Mon Profil',
+    category: 'Général',
+    paths: [
+      '/profile',
+      '/sous-secteur/profile',
+      '/brigade/profile',
+      '/triage/profile',
+      '/poste-control/profile',
+    ],
+    roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire', 'kpi-observer'],
+  },
+  {
+    key: 'dashboard',
+    label: 'Tableau de Bord',
+    category: 'Général',
+    paths: [
+      '/admin',
+      '/regional-dashboard',
+      '/sector-dashboard',
+      '/sous-secteur/dashboard',
+      '/brigade/dashboard',
+      '/triage/dashboard',
+      '/poste-control/dashboard',
+      '/dashboard-hunter',
+      '/hunting-guide-dashboard',
+      '/amodiataire/dashboard',
+      '/reboisement/dashboard',
+    ],
+    roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire'],
+  },
+  {
+    key: 'pilotage',
+    label: 'Pilotage KPI',
+    category: 'Général',
+    paths: ['/pilotage'],
+    roles: ['admin', 'agent', 'sub-agent', 'kpi-observer'],
+  },
+  {
+    key: 'statistics',
+    label: 'Statistiques',
+    category: 'Suivi',
+    paths: ['/statistics'],
+    roles: ['admin', 'agent', 'sub-agent', 'kpi-observer'],
+  },
+  {
+    key: 'agents',
+    label: 'Agents & Sous-comptes',
+    category: 'Gestion',
+    paths: ['/agents', '/agents-secteur', '/subaccounts', '/sector-subagents'],
+    roles: ['admin', 'agent', 'sub-agent'],
+  },
+  {
+    key: 'guides',
+    label: 'Guides de Chasse',
+    category: 'Gestion',
+    paths: ['/guides', '/associate-hunters'],
+    roles: ['admin', 'agent', 'sub-agent'],
+  },
+  {
+    key: 'amodiataires',
+    label: 'Amodiataires',
+    category: 'Gestion',
+    paths: ['/amodiataires'],
+    roles: ['admin', 'agent', 'sub-agent'],
+  },
+  {
+    key: 'hunters',
+    label: 'Chasseurs',
+    category: 'Gestion',
+    paths: ['/hunters', '/sector-hunters', '/guide-hunters', '/myhunters'],
+    roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'amodiataire'],
+  },
+  {
+    key: 'permit-requests',
+    label: 'Demandes de Permis',
+    category: 'Opérations',
+    paths: ['/permit-requests', '/sector-permit-requests', '/myrequests', '/guide-requests'],
+    roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter'],
+  },
+  {
+    key: 'permits',
+    label: 'Permis',
+    category: 'Opérations',
+    paths: ['/permits', '/mypermits', '/guide-permits'],
+    roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire'],
+  },
+  {
+    key: 'taxes',
+    label: "Taxes d'Abattage",
+    category: 'Opérations',
+    paths: ['/taxes'],
+    roles: ['admin', 'agent', 'sub-agent', 'amodiataire'],
+  },
+  {
+    key: 'hunting-activities',
+    label: 'Activités & Prélèvements',
+    category: 'Opérations',
+    paths: ['/hunting-activities', '/hunting-reports', '/harvest-declarations', '/carnet'],
+    roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire'],
+  },
+  {
+    key: 'messaging',
+    label: 'Messagerie',
+    category: 'Suivi',
+    paths: ['/messages', '/messagerie'],
+    roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire', 'kpi-observer'],
+  },
+  {
+    key: 'alerts',
+    label: 'Alertes',
+    category: 'Suivi',
+    paths: ['/alerts'],
+    roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire', 'kpi-observer'],
+  },
+  {
+    key: 'map',
+    label: 'Carte',
+    category: 'Suivi',
+    paths: ['/map', '/carte'],
+    roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire', 'kpi-observer'],
+  },
+  {
+    key: 'zones',
+    label: 'Régions et Zones',
+    category: 'Gestion',
+    paths: ['/regions-zones', '/zones'],
+    roles: ['admin', 'agent', 'sub-agent'],
+  },
+  {
+    key: 'species',
+    label: 'Espèces Fauniques',
+    category: 'Gestion',
+    paths: ['/especes-fauniques'],
+    roles: ['admin', 'agent', 'sub-agent'],
+  },
+  {
+    key: 'infractions',
+    label: 'Infractions',
+    category: 'Opérations',
+    paths: ['/infractions'],
+    roles: ['admin', 'agent', 'sub-agent'],
+  },
+  {
+    key: 'history',
+    label: 'Historique',
+    category: 'Suivi',
+    paths: ['/history'],
+    roles: ['admin', 'agent', 'sub-agent', 'hunter'],
+  },
+  {
+    key: 'archives',
+    label: 'Archives',
+    category: 'Suivi',
+    paths: ['/archives'],
+    roles: ['admin', 'agent', 'sub-agent'],
+  },
+  {
+    key: 'reboisement',
+    label: 'Reboisement & Pépinières',
+    category: 'Opérations',
+    paths: ['/reboisement', '/reforestation'],
+    roles: ['admin', 'agent', 'sub-agent'],
+  },
+];
+
+export const VALID_NAV_PAGE_KEYS = new Set(NAV_MENU_CATALOG.map((item) => item.key));
+
+export interface NavMenuRuleRecord {
+  id: number;
+  targetType: 'ROLE' | 'USER';
+  targetRole: string | null;
+  targetUserId: number | null;
+  pageKey: string;
+  isEnabled: boolean;
+  updatedAt?: string;
+}
+
+export function resolveUserNavRoleKey(user?: {
+  role?: string | null;
+  territorialScope?: string | null;
+  isKpiObserver?: boolean | null;
+} | null): NavRoleKey {
+  const role = String(user?.role || '').trim().toLowerCase();
+  if (
+    user?.isKpiObserver ||
+    (Boolean(user?.territorialScope) && !['admin', 'agent', 'sub-agent', 'hunter', 'hunting-guide', 'amodiataire'].includes(role))
+  ) {
+    return 'kpi-observer';
+  }
+  if (role === 'admin') return 'admin';
+  if (role === 'agent') return 'agent';
+  if (role === 'sub-agent' || role === 'brigade' || role === 'triage' || role === 'poste-control' || role === 'sous-secteur') {
+    return 'sub-agent';
+  }
+  if (role === 'hunting-guide') return 'hunting-guide';
+  if (role === 'hunter') return 'hunter';
+  if (role === 'amodiataire') return 'amodiataire';
+  return 'agent';
+}
+
+/**
+ * Résout si une page de menu est active pour un utilisateur donné.
+ * Priorité : règle spécifique `USER` > règle globale `ROLE` > `true` par défaut.
+ */
+export function resolveEffectiveNavPageEnabled(
+  rules: NavMenuRuleRecord[],
+  roleKey: string,
+  userId: number | null | undefined,
+  pageKey: string,
+): { enabled: boolean; source: 'user' | 'role' | 'default' } {
+  if (userId) {
+    const userRule = rules.find(
+      (r) => r.targetType === 'USER' && Number(r.targetUserId) === Number(userId) && r.pageKey === pageKey,
+    );
+    if (userRule) {
+      return { enabled: userRule.isEnabled !== false, source: 'user' };
+    }
+  }
+  const roleRule = rules.find(
+    (r) => r.targetType === 'ROLE' && String(r.targetRole || '').toLowerCase() === String(roleKey || '').toLowerCase() && r.pageKey === pageKey,
+  );
+  if (roleRule) {
+    return { enabled: roleRule.isEnabled !== false, source: 'role' };
+  }
+  return { enabled: true, source: 'default' };
+}
+
+/** Trouve la clé de page canonique associée à un chemin d'URL. */
+export function findNavPageKeyForPath(pathname: string): string | null {
+  const cleanPath = String(pathname || '').split('?')[0].replace(/\/+$/, '') || '/';
+  for (const item of NAV_MENU_CATALOG) {
+    for (const p of item.paths) {
+      if (cleanPath === p || cleanPath.startsWith(`${p}/`)) {
+        return item.key;
+      }
+    }
+  }
+  return null;
+}
+
+/** Résume proprement le support/appareil utilisé à partir du User-Agent ou device_info. */
+export function parseDeviceSummary(userAgent?: string | null, deviceInfo?: string | null): string {
+  const raw = `${String(deviceInfo || '')} ${String(userAgent || '')}`.trim();
+  if (!raw) return 'Non renseigné';
+
+  if (/ChasseAPK/i.test(raw)) return 'APK Android (Chasse)';
+  if (/AlerteAPK/i.test(raw)) return 'APK Android (Alerte)';
+  if (/Electron|SYSCODI[- ]?Desktop/i.test(raw)) {
+    const os = /Windows/i.test(raw) ? 'Windows' : /Mac OS|Macintosh/i.test(raw) ? 'macOS' : /Linux/i.test(raw) ? 'Linux' : 'Desktop';
+    return `Logiciel Desktop (${os})`;
+  }
+  if (/Capacitor|; wv\)/i.test(raw)) {
+    return /iPhone|iPad|iOS/i.test(raw) ? 'App Mobile (iOS)' : 'App Mobile (Android)';
+  }
+
+  const browser = /Edg\//i.test(raw)
+    ? 'Edge'
+    : /OPR\/|Opera/i.test(raw)
+      ? 'Opera'
+      : /Chrome\//i.test(raw)
+        ? 'Chrome'
+        : /Firefox\//i.test(raw)
+          ? 'Firefox'
+          : /Safari\//i.test(raw)
+            ? 'Safari'
+            : 'Navigateur';
+
+  const os = /iPhone/i.test(raw)
+    ? 'iPhone'
+    : /iPad/i.test(raw)
+      ? 'iPad'
+      : /Android/i.test(raw)
+        ? 'Android'
+        : /Windows/i.test(raw)
+          ? 'Windows'
+          : /Mac OS X|Macintosh/i.test(raw)
+            ? 'macOS'
+            : /Linux/i.test(raw)
+              ? 'Linux'
+              : 'Web';
+
+  return `Web · ${browser} (${os})`;
+}

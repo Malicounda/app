@@ -1,4 +1,5 @@
 import AddAgentForm from "@/components/agents/AddAgentForm";
+import NavMenuVisibilityTab from "@/components/superadmin/NavMenuVisibilityTab";
 import { exportMultiSheetExcel } from "@/lib/excelWorkbook";
 import AgentForm from "@/components/agents/AgentForm";
 // ResponsivePage removed: MainLayout supplies the page-frame wrapper
@@ -63,6 +64,34 @@ import { isUserSuperAdmin } from "@/utils/navigation";
 import { apiRequest } from "@/lib/queryClient";
 import { exportArrayToCsv } from "@/utils/export";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { KeyRound, Laptop, LayoutGrid, Settings2, Users as UsersIcon } from "lucide-react";
+
+type UserActivitySummary = {
+  userId: number;
+  isOnline: boolean;
+  lastSeenAt: string | null;
+  disconnectedAt: string | null;
+  deviceLabel: string;
+  domain: string | null;
+  ipAddress: string | null;
+  passwordResetCount: number;
+  passwordChangeCount: number;
+};
+
+function formatDisconnectDuration(iso?: string | null): string {
+  if (!iso) return "Jamais connecté";
+  const ts = new Date(iso).getTime();
+  if (!Number.isFinite(ts)) return "Inconnu";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return "à l'instant";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `il y a ${diffMin} min`;
+  const diffH = Math.floor(diffMin / 60);
+  if (diffH < 24) return `il y a ${diffH} h`;
+  const diffD = Math.floor(diffH / 24);
+  if (diffD < 30) return `depuis ${diffD} j`;
+  return `le ${new Date(ts).toLocaleDateString("fr-FR")}`;
+}
 import { AlertTriangle, Check, ChevronDownIcon, Download, Edit, Eye, EyeOff, Printer, RefreshCw, Search, Trash2, User, UserPlus } from "lucide-react";
 import { useState } from "react";
 
@@ -216,6 +245,25 @@ export default function Accounts() {
       toast({ variant: "destructive", title: "Erreur", description: msg });
     }
   });
+
+  const { data: usersActivity = [] } = useQuery<UserActivitySummary[]>({
+    queryKey: ["/api/domaines/nav-menu/users-activity"],
+    queryFn: () =>
+      apiRequest<UserActivitySummary[]>({
+        url: "/api/domaines/nav-menu/users-activity",
+        method: "GET",
+        silent: true,
+      }),
+    enabled: isViewerSuperAdmin,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    staleTime: 15_000,
+  });
+
+  const userActivityMap = new Map<number, UserActivitySummary>(
+    (Array.isArray(usersActivity) ? usersActivity : []).map((item) => [item.userId, item])
+  );
+  const onlineUsersCount = (Array.isArray(usersActivity) ? usersActivity : []).filter((a) => a.isOnline).length;
 
   // Requête pour récupérer tous les utilisateurs
   const { data: users = [], isLoading, refetch: refetchUsers } = useQuery<User[]>({
@@ -614,7 +662,7 @@ export default function Accounts() {
     const startIndex = (currentPage[tab] - 1) * itemsPerPage;
     const endIndex = Math.min(startIndex + itemsPerPage, filteredList.length);
     const hideId = tab === 'agents' || tab === 'subagents' || tab === 'hunters' || tab === 'admins' || tab === 'allUsers' || tab === 'amodiataires' || tab === 'kpiObservers';
-    const emptyColSpan = hideId ? 7 : 8; // (optional ID) + username + nom + prenom + email + phone + region + actions
+    const emptyColSpan = hideId ? 9 : 10; // (optional ID) + username + nom + prenom + email + phone + region + presence/appareil + securite mdp + actions
 
     return (
       <>
@@ -630,6 +678,8 @@ export default function Accounts() {
               <TableHead className="hidden md:table-cell">Email</TableHead>
               <TableHead>Téléphone</TableHead>
               <TableHead className="hidden sm:table-cell">Région</TableHead>
+              <TableHead className="hidden lg:table-cell">Présence &amp; Appareil</TableHead>
+              <TableHead className="hidden xl:table-cell">Sécurité MDP</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
@@ -697,6 +747,64 @@ export default function Accounts() {
                   <TableCell className="hidden md:table-cell">{user.email}</TableCell>
                   <TableCell>{user.phone || "-"}</TableCell>
                   <TableCell className="hidden sm:table-cell">{user.region || "-"}</TableCell>
+                  <TableCell className="hidden lg:table-cell">
+                    {(() => {
+                      const act = userActivityMap.get(user.id);
+                      const online = Boolean(act?.isOnline);
+                      return (
+                        <div className="space-y-1 min-w-[165px]">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`h-2 w-2 rounded-full shrink-0 ${
+                                online ? "bg-emerald-500 animate-pulse" : "bg-slate-300"
+                              }`}
+                            />
+                            <span
+                              className={`text-xs font-medium ${
+                                online ? "text-emerald-700" : "text-slate-600"
+                              }`}
+                            >
+                              {online
+                                ? "En ligne"
+                                : act?.disconnectedAt
+                                  ? `Déconnecté ${formatDisconnectDuration(act.disconnectedAt)}`
+                                  : "Jamais connecté"}
+                            </span>
+                          </div>
+                          {act?.deviceLabel && act.deviceLabel !== "Non renseigné" && (
+                            <div
+                              className="flex items-center gap-1 text-[11px] text-slate-500 truncate max-w-[200px]"
+                              title={`${act.deviceLabel}${act.ipAddress ? ` · IP ${act.ipAddress}` : ""}`}
+                            >
+                              <Laptop className="h-3 w-3 shrink-0 text-slate-400" />
+                              <span className="truncate">{act.deviceLabel}</span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </TableCell>
+                  <TableCell className="hidden xl:table-cell">
+                    {(() => {
+                      const act = userActivityMap.get(user.id);
+                      const resets = act?.passwordResetCount ?? 0;
+                      const changes = act?.passwordChangeCount ?? 0;
+                      return (
+                        <div
+                          className="flex flex-col gap-1 text-[11px] min-w-[125px]"
+                          title={`Réinitialisations par e-mail OTP : ${resets} | Changements de mot de passe : ${changes}`}
+                        >
+                          <span className="inline-flex items-center gap-1 text-slate-700">
+                            <KeyRound className="h-3 w-3 text-amber-600 shrink-0" />
+                            Réinit. : <strong>{resets}</strong>
+                          </span>
+                          <span className="text-slate-500">
+                            Modifs : <strong className="text-slate-700">{changes}</strong>
+                          </span>
+                        </div>
+                      );
+                    })()}
+                  </TableCell>
                   <TableCell className="text-right">
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -884,8 +992,35 @@ export default function Accounts() {
 
   return (
     <div className="space-y-6">
-      {/* Administrative options card */}
-      <Card className="min-w-0 overflow-hidden">
+      <Tabs defaultValue="users" className="space-y-4">
+        <div className="overflow-x-auto">
+          <TabsList className="inline-flex h-auto flex-wrap sm:flex-nowrap gap-1 bg-slate-100 p-1 rounded-xl border">
+            <TabsTrigger value="users" className="gap-2 px-4 py-2 rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm">
+              <UsersIcon className="h-4 w-4" />
+              <span>Gestion des utilisateurs</span>
+              <Badge variant="secondary" className="ml-0.5 text-[11px]">
+                {users.length}
+              </Badge>
+              {onlineUsersCount > 0 && (
+                <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200 text-[11px]">
+                  {onlineUsersCount} en ligne
+                </Badge>
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="options" className="gap-2 px-4 py-2 rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm">
+              <Settings2 className="h-4 w-4" />
+              <span>Options administratives</span>
+            </TabsTrigger>
+            <TabsTrigger value="menus" className="gap-2 px-4 py-2 rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm">
+              <LayoutGrid className="h-4 w-4" />
+              <span>Menus &amp; Visibilité des pages</span>
+            </TabsTrigger>
+          </TabsList>
+        </div>
+
+        <TabsContent value="options" className="mt-0">
+          {/* Administrative options card */}
+          <Card className="min-w-0 overflow-hidden">
         <CardHeader className="p-4 sm:p-6">
           <CardTitle>Options administratives</CardTitle>
           <CardDescription>Paramètres globaux pour le comportement des agents</CardDescription>
@@ -945,7 +1080,9 @@ export default function Accounts() {
           </div>
         </CardContent>
       </Card>
+        </TabsContent>
 
+        <TabsContent value="users" className="mt-0">
       <Card className="min-w-0 overflow-hidden">
         <CardHeader className="p-4 sm:p-6">
           <CardTitle>Gestion des utilisateurs</CardTitle>
@@ -1102,6 +1239,12 @@ export default function Accounts() {
           </Tabs>
         </CardContent>
       </Card>
+        </TabsContent>
+
+        <TabsContent value="menus" className="mt-0">
+          <NavMenuVisibilityTab users={users} />
+        </TabsContent>
+      </Tabs>
 
       {/* Dialogue de confirmation pour réinitialiser le mot de passe */}
       <Dialog open={isResetPasswordDialogOpen} onOpenChange={setIsResetPasswordDialogOpen}>

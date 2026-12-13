@@ -14,6 +14,7 @@ import {
   maybeSendDeferredWelcomeOnEmailFix,
   notifyNewAccountWelcomeActivation,
 } from '../lib/passwordReset.js';
+import { ensureNavMenuAndPasswordAuditSchema } from '../controllers/navMenuRules.controller.js';
 import { isAdmin, isAdminAgentOrSubAgent } from '../src/middleware/roles.js';
 import { DatabaseStorage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
@@ -1697,6 +1698,12 @@ router.put('/:id', isAuthenticated, async (req, res) => {
           isSuspended: usersTableSchema.isSuspended,
         });
       updatedDbUser = u;
+      if (validatedData.password && updatedDbUser?.id) {
+        await ensureNavMenuAndPasswordAuditSchema().catch(() => {});
+        await db.execute(
+          sql`UPDATE users SET password_change_count = COALESCE(password_change_count, 0) + 1 WHERE id = ${updatedDbUser.id}`
+        ).catch(() => {});
+      }
     } else {
       // Pas de champ users à modifier, mais on peut vouloir modifier grade/genre (table agents)
       const [u] = await db

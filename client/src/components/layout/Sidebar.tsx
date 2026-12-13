@@ -31,12 +31,13 @@ import { useAuth } from '@/contexts/AuthContext';
 import { apiRequest } from '@/lib/api';
 import { useUnreadNotificationsCount } from '@/lib/hooks/useUnreadNotifications';
 import { SLOW_POLLING_FALLBACK_MS, useSocketConnected } from '@/hooks/use-notifications';
+import { useNavMenuPolicy } from '@/hooks/useNavMenuPolicy';
 import { cn } from '@/lib/utils';
 import { getUserSubType, isUserSuperAdmin } from '@/utils/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { FileText, Activity, Server, Database, Archive } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { Link, useLocation } from 'wouter';
+import { type ComponentProps, useCallback, useEffect, useState } from 'react';
+import { Link as WouterLink, useLocation } from 'wouter';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
 
 interface SidebarProps {
@@ -53,6 +54,19 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
 
   const isSuperAdminNav = isUserSuperAdmin(user);
   const subType = getUserSubType(user);
+  const { disabledSet, isPathAllowed } = useNavMenuPolicy();
+
+  // Enveloppe légère autour de Wouter Link : masque dynamiquement les pages désactivées par le SuperAdmin
+  const Link = useCallback(
+    (props: ComponentProps<typeof WouterLink>) => {
+      const targetHref = typeof props.href === 'string' ? props.href : '';
+      if (!isSuperAdminNav && targetHref && !isPathAllowed(targetHref)) {
+        return null;
+      }
+      return <WouterLink {...props} />;
+    },
+    [disabledSet, isSuperAdminNav]
+  );
 
   // Fermer les sections au changement de page
   useEffect(() => {
@@ -257,8 +271,13 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
   return (
     <nav className={cn(sidebarStyle, 'sidebar')}>
       <div className="flex flex-col h-full">
-        {/* Zone de navigation scrollable */}
-        <div className="flex flex-col space-y-0.5 pb-1 flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar">
+        {/* Zone de navigation scrollable (barre subtile visible uniquement au survol si débordement) */}
+        <div
+          className={cn(
+            'flex flex-col space-y-0.5 pb-1 flex-1 min-h-0 overflow-y-auto overflow-x-hidden sidebar-hover-scroll',
+            isSuperAdminNav && 'sidebar-hover-scroll-dark'
+          )}
+        >
         {/* Section Profil - commune à tous les utilisateurs (sauf guides de chasse et amodiataires qui ont leur bloc dédié) */}
         {user?.role !== 'hunting-guide' && user?.role !== 'amodiataire' && !isUserSuperAdmin(user) && (
           <Link

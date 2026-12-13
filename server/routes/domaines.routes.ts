@@ -18,6 +18,13 @@ import {
   updateExportActionRule,
   upsertExportActionRule,
 } from '../controllers/domaines.controller.js';
+import {
+  getMyNavMenuPolicy,
+  listNavMenuRules,
+  listUsersActivitySummary,
+  resetUserNavMenuRules,
+  upsertNavMenuRule,
+} from '../controllers/navMenuRules.controller.js';
 import { isAuthenticated, isSuperAdmin } from './middlewares/auth.middleware.js';
 
 const router = Router();
@@ -26,8 +33,14 @@ router.get('/public/active', listActiveDomainesPublic);
 
 router.use(isAuthenticated);
 router.get('/action-policies/me', getMyActionPolicies);
+router.get('/nav-menu/me', getMyNavMenuPolicy);
 
 router.use(isSuperAdmin);
+
+router.get('/nav-menu/rules', listNavMenuRules);
+router.put('/nav-menu/rules', upsertNavMenuRule);
+router.delete('/nav-menu/rules/user/:userId', resetUserNavMenuRules);
+router.get('/nav-menu/users-activity', listUsersActivitySummary);
 
 router.get('/action-policies', listExportActionRules);
 router.get('/action-policies/users', listActionPolicyUsers);

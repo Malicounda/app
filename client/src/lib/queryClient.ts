@@ -2,14 +2,12 @@ import { resolveApiUrl } from "@/utils/environment";
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
 
 function getFriendlyErrorMessage(error: any): string {
-  if (error?.message === "Failed to fetch" || (error instanceof TypeError && error.message.includes("Failed to fetch"))) {
-    const isLocal = typeof window !== 'undefined' &&
-      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || window.location.hostname.startsWith('192.168.'));
-    if (isLocal) {
-      return "Impossible de se connecter au serveur de développement local. Vérifiez que le serveur backend est démarré sur http://localhost:3000 et que PostgreSQL est accessible.";
-    } else {
-      return "Impossible de se connecter au serveur de production. Veuillez vérifier votre connexion Internet ou réessayer plus tard. Le serveur est peut-être en cours de redémarrage.";
-    }
+  if (
+    (typeof navigator !== "undefined" && !navigator.onLine) ||
+    error?.message === "Failed to fetch" ||
+    (error instanceof TypeError && error.message.includes("Failed to fetch"))
+  ) {
+    return "Vérifiez votre connexion Internet puis réessayez.";
   }
   return error?.message || "Une erreur s'est produite lors de la requête.";
 }
@@ -33,10 +31,10 @@ function getHumanHttpErrorMessage(status: number): string {
     case 502:
     case 503:
     case 504:
-      return "Le serveur est momentanément indisponible. Veuillez réessayer dans quelques secondes.";
+      return "Une difficulté temporaire est survenue. Veuillez contacter l'équipe support.";
     default:
       return status >= 500
-        ? "Une erreur serveur est survenue. Veuillez réessayer ultérieurement."
+        ? "Une difficulté temporaire est survenue. Veuillez contacter l'équipe support."
         : "Une erreur est survenue lors du traitement de votre requête.";
   }
 }
