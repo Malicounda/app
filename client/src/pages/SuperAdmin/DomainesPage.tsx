@@ -30,7 +30,7 @@ import {
 } from "@/hooks/useActionPolicy";
 import { apiRequest } from "@/lib/queryClient";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileDown, Printer, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
+import { FileDown, Globe, Monitor, Printer, RotateCcw, ShieldCheck, Smartphone, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 
 type Domaine = {
@@ -43,6 +43,9 @@ type Domaine = {
   isVisible?: boolean;
   allowSelfRegistration?: boolean;
   allowPasswordReset?: boolean;
+  allowWeb?: boolean;
+  allowDesktop?: boolean;
+  allowApk?: boolean;
   createdAt: string;
 };
 
@@ -240,6 +243,62 @@ export default function DomainesPage() {
       toast({ title: "Erreur", description: e?.message || "Mise à jour de la réinitialisation impossible", variant: "destructive" });
     },
   });
+
+  const updateChannelsMutation = useMutation({
+    mutationFn: async (vars: { id: number; allowWeb?: boolean; allowDesktop?: boolean; allowApk?: boolean }) => {
+      const { id, ...body } = vars;
+      return apiRequest<Domaine>({
+        url: `/api/domaines/${id}/channels`,
+        method: "PATCH",
+        data: body,
+      });
+    },
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["/api/domaines"] });
+      await qc.invalidateQueries({ queryKey: ["/api/domaines/public/active"] });
+    },
+    onError: (e: any) => {
+      toast({ title: "Erreur", description: e?.message || "Mise à jour des canaux impossible", variant: "destructive" });
+    },
+  });
+
+  const updateAllChannelsMutation = useMutation({
+    mutationFn: async (body: { allowWeb?: boolean; allowDesktop?: boolean; allowApk?: boolean }) => {
+      return apiRequest<{ updatedCount: number; domaines: Domaine[] }>({
+        url: "/api/domaines/channels/all",
+        method: "PATCH",
+        data: body,
+      });
+    },
+    onSuccess: async (_res, vars) => {
+      await qc.invalidateQueries({ queryKey: ["/api/domaines"] });
+      await qc.invalidateQueries({ queryKey: ["/api/domaines/public/active"] });
+      const label =
+        vars.allowWeb !== undefined
+          ? `Accès Web ${vars.allowWeb ? "activé" : "masqué (mode maintenance)"}`
+          : vars.allowDesktop !== undefined
+            ? `Accès Desktop ${vars.allowDesktop ? "activé" : "désactivé"}`
+            : `Accès APK ${vars.allowApk ? "activé" : "désactivé"}`;
+      toast({ title: "Canaux mis à jour", description: `${label} pour tous les domaines actifs.` });
+    },
+    onError: (e: any) => {
+      toast({ title: "Erreur", description: e?.message || "Mise à jour globale impossible", variant: "destructive" });
+    },
+  });
+
+  const activeDomainesList = useMemo(() => domaines.filter((d) => d.isActive), [domaines]);
+  const allActiveAllowWeb = useMemo(
+    () => activeDomainesList.length > 0 && activeDomainesList.every((d) => d.allowWeb !== false),
+    [activeDomainesList]
+  );
+  const allActiveAllowDesktop = useMemo(
+    () => activeDomainesList.length > 0 && activeDomainesList.every((d) => d.allowDesktop !== false),
+    [activeDomainesList]
+  );
+  const allActiveAllowApk = useMemo(
+    () => activeDomainesList.length > 0 && activeDomainesList.every((d) => d.allowApk !== false),
+    [activeDomainesList]
+  );
 
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => {
@@ -451,12 +510,57 @@ export default function DomainesPage() {
                   </div>
                 </div>
               </CardHeader>
-              <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 min-w-0">
+              <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 min-w-0 space-y-4">
+                {/* Barre de contrôle global des canaux sur tous les domaines actifs */}
+                {activeDomainesList.length > 0 && (
+                  <div className="rounded-lg border bg-slate-50/80 p-3 flex flex-col gap-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                          Contrôle global des canaux (tous les domaines actifs)
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Le Super-Administrateur conserve toujours l&apos;accès Web (raccourci <kbd className="rounded border bg-white px-1 py-0.5 font-mono text-[10px]">Ctrl+Shift+G</kbd> sur la page de maintenance).
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
+                          <Globe className="h-3.5 w-3.5 text-emerald-700" />
+                          <span>Web</span>
+                          <Switch
+                            checked={allActiveAllowWeb}
+                            disabled={updateAllChannelsMutation.isPending}
+                            onCheckedChange={(checked) => updateAllChannelsMutation.mutate({ allowWeb: checked })}
+                          />
+                        </label>
+                        <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
+                          <Monitor className="h-3.5 w-3.5 text-blue-700" />
+                          <span>Desktop</span>
+                          <Switch
+                            checked={allActiveAllowDesktop}
+                            disabled={updateAllChannelsMutation.isPending}
+                            onCheckedChange={(checked) => updateAllChannelsMutation.mutate({ allowDesktop: checked })}
+                          />
+                        </label>
+                        <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
+                          <Smartphone className="h-3.5 w-3.5 text-violet-700" />
+                          <span>APK</span>
+                          <Switch
+                            checked={allActiveAllowApk}
+                            disabled={updateAllChannelsMutation.isPending}
+                            onCheckedChange={(checked) => updateAllChannelsMutation.mutate({ allowApk: checked })}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {isLoading ? (
                   <div className="py-6">Chargement...</div>
                 ) : (
                   <div className="w-full overflow-x-auto rounded-md border">
-                    <Table className="min-w-[840px]">
+                    <Table className="min-w-[1040px]">
                       <TableHeader>
                         <TableRow>
                           <TableHead>Nom du Domaine</TableHead>
@@ -465,6 +569,7 @@ export default function DomainesPage() {
                           <TableHead className="w-[165px]">Affichage</TableHead>
                           <TableHead className="w-[180px]">Auto-inscription</TableHead>
                           <TableHead className="w-[190px]">Mot de passe oublié</TableHead>
+                          <TableHead className="w-[230px]">Canaux autorisés</TableHead>
                           <TableHead className="text-right">Actions</TableHead>
                         </TableRow>
                       </TableHeader>
@@ -473,6 +578,9 @@ export default function DomainesPage() {
                           const effectivelyVisible = d.isActive && d.isVisible !== false;
                           const effectivelyAllowsRegistration = d.isActive && d.allowSelfRegistration !== false;
                           const effectivelyAllowsPasswordReset = d.isActive && d.allowPasswordReset !== false;
+                          const allowsWeb = d.isActive && d.allowWeb !== false;
+                          const allowsDesktop = d.isActive && d.allowDesktop !== false;
+                          const allowsApk = d.isActive && d.allowApk !== false;
                           return (
                           <TableRow key={d.id}>
                             <TableCell>{d.nomDomaine}</TableCell>
@@ -568,6 +676,70 @@ export default function DomainesPage() {
                                     togglePasswordResetMutation.mutate({ id: d.id, allowPasswordReset: checked })
                                   }
                                 />
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={!d.isActive || updateChannelsMutation.isPending}
+                                  onClick={() =>
+                                    updateChannelsMutation.mutate({ id: d.id, allowWeb: !allowsWeb })
+                                  }
+                                  title={
+                                    allowsWeb
+                                      ? "Web autorisé — cliquer pour passer le Web en mode maintenance pour ce domaine"
+                                      : "Web bloqué (mode maintenance) — cliquer pour réautoriser l'accès Web"
+                                  }
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                                    allowsWeb
+                                      ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
+                                      : "bg-red-50 text-red-700 border-red-200 line-through hover:bg-red-100"
+                                  }`}
+                                >
+                                  <Globe className="h-3 w-3" />
+                                  Web
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!d.isActive || updateChannelsMutation.isPending}
+                                  onClick={() =>
+                                    updateChannelsMutation.mutate({ id: d.id, allowDesktop: !allowsDesktop })
+                                  }
+                                  title={
+                                    allowsDesktop
+                                      ? "Logiciel Desktop (Electron) autorisé — cliquer pour bloquer"
+                                      : "Logiciel Desktop bloqué — cliquer pour réautoriser"
+                                  }
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                                    allowsDesktop
+                                      ? "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100"
+                                      : "bg-red-50 text-red-700 border-red-200 line-through hover:bg-red-100"
+                                  }`}
+                                >
+                                  <Monitor className="h-3 w-3" />
+                                  Desktop
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!d.isActive || updateChannelsMutation.isPending}
+                                  onClick={() =>
+                                    updateChannelsMutation.mutate({ id: d.id, allowApk: !allowsApk })
+                                  }
+                                  title={
+                                    allowsApk
+                                      ? "Application mobile APK autorisée — cliquer pour bloquer"
+                                      : "Application mobile APK bloquée — cliquer pour réautoriser"
+                                  }
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                                    allowsApk
+                                      ? "bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100"
+                                      : "bg-red-50 text-red-700 border-red-200 line-through hover:bg-red-100"
+                                  }`}
+                                >
+                                  <Smartphone className="h-3 w-3" />
+                                  APK
+                                </button>
                               </div>
                             </TableCell>
                             <TableCell>

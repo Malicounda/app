@@ -87,6 +87,63 @@ export function usePortalDomains() {
     return matched.isActive !== false && matched.allowPasswordReset !== false;
   };
 
+  /**
+   * Indique si l'accès via navigateur Web classique est autorisé pour un domaine donné.
+   * Retourne true en cas d'erreur réseau transitoire afin de ne jamais bloquer la prod.
+   */
+  const isDomainWebEnabled = (domainKeyOrName: string): boolean => {
+    if (isError) return true;
+    if (isLoading) return true;
+    const matched = findDomaineByKeyOrName(domainKeyOrName);
+    if (!matched) {
+      if (activeDomaines.length === 0) return true;
+      return activeDomaines.some((d) => d.allowWeb !== false);
+    }
+    return matched.isActive !== false && matched.allowWeb !== false;
+  };
+
+  /**
+   * Indique si TOUS les domaines visibles (ou actifs) ont désactivé l'accès Web.
+   */
+  const areAllVisibleDomainsWebDisabled = useMemo(() => {
+    if (isLoading || isError) return false;
+    const scope = visibleDomaines.length > 0 ? visibleDomaines : activeDomaines;
+    if (scope.length === 0) return false;
+    return scope.every((d) => d.allowWeb === false);
+  }, [isLoading, isError, visibleDomaines, activeDomaines]);
+
+  /**
+   * Détermine si une route publique/connexion donnée doit afficher la page de maintenance
+   * sur un navigateur Web classique (jamais appliqué sur APK ni Electron).
+   */
+  const isPathWebDisabled = (pathname: string): boolean => {
+    if (isLoading || isError) return false;
+    const cleanPath = (pathname || "/").split("?")[0].split("#")[0].toLowerCase() || "/";
+
+    if (
+      cleanPath === "/login" ||
+      cleanPath === "/select-profile" ||
+      cleanPath === "/register" ||
+      cleanPath === "/permit-simple" ||
+      cleanPath === "/chasse"
+    ) {
+      return !isDomainWebEnabled("chasse");
+    }
+    if (cleanPath === "/alerte-login" || cleanPath === "/alerte" || cleanPath === "/alertes") {
+      return !isDomainWebEnabled("alerte");
+    }
+    if (cleanPath === "/reboisement-login" || cleanPath === "/reboisement-pepinieres") {
+      return !isDomainWebEnabled("reboisement");
+    }
+    if (cleanPath === "/produits-forestiers") {
+      return !isDomainWebEnabled("produits_forestiers");
+    }
+    if (cleanPath === "/" || cleanPath === "/connexion" || cleanPath === "/a-propos") {
+      return areAllVisibleDomainsWebDisabled;
+    }
+    return false;
+  };
+
   return {
     activeDomaines,
     visibleDomaines,
@@ -95,6 +152,9 @@ export function usePortalDomains() {
     canShowBackToModules,
     isDomainRegistrationEnabled,
     isDomainPasswordResetEnabled,
+    isDomainWebEnabled,
+    areAllVisibleDomainsWebDisabled,
+    isPathWebDisabled,
     isLoading,
     isError,
   };

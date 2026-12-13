@@ -38,6 +38,29 @@ export const isChasseAPK = (): boolean => {
   }
 };
 
+/** Logiciel de bureau Electron (SN-Chasse / SYSCODI-PORTAIL). */
+export const isElectronDesktop = (): boolean => {
+  try {
+    if (typeof window === 'undefined') return false;
+    const ua = window.navigator.userAgent || '';
+    if (/\bElectron\/\d+/i.test(ua)) return true;
+    if (ua.includes('SYSCODI-Desktop') || ua.includes('SN-Chasse-Desktop')) return true;
+    if (typeof (window as any).chasseDesktop !== 'undefined') return true;
+  } catch {
+    // ignore
+  }
+  return false;
+};
+
+export type ClientChannel = 'apk' | 'desktop' | 'web';
+
+/** Retourne le canal courant de l'application côté client ('apk' | 'desktop' | 'web'). */
+export const getClientChannel = (): ClientChannel => {
+  if (isCapacitorNative()) return 'apk';
+  if (isElectronDesktop()) return 'desktop';
+  return 'web';
+};
+
 export const getAppLogo = (): string => {
   if (isChasseAPK()) return '/logo_chasse.png';
   try {

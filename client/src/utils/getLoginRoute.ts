@@ -12,6 +12,9 @@ export interface PortalDomaine {
   isVisible?: boolean;
   allowSelfRegistration?: boolean;
   allowPasswordReset?: boolean;
+  allowWeb?: boolean;
+  allowDesktop?: boolean;
+  allowApk?: boolean;
   createdAt: string;
 }
 

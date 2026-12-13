@@ -79,6 +79,9 @@ export const insertUserSchema = createInsertSchema(users).omit({
    isVisible: boolean("is_visible").notNull().default(true),
    allowSelfRegistration: boolean("allow_self_registration").notNull().default(true),
    allowPasswordReset: boolean("allow_password_reset").notNull().default(true),
+   allowWeb: boolean("allow_web").notNull().default(true),
+   allowDesktop: boolean("allow_desktop").notNull().default(true),
+   allowApk: boolean("allow_apk").notNull().default(true),
    createdAt: timestamp("created_at").defaultNow().notNull(),
  });
 

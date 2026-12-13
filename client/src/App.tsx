@@ -21,7 +21,8 @@ import { Button } from "@/components/ui/button";
 import NotFound from "@/pages/not-found";
 import { getHomePage, isUserSuperAdmin } from "@/utils/navigation";
 import { getLoginRoute } from "@/utils/getLoginRoute";
-import { isChasseAPK } from "@/utils/environment";
+import { getClientChannel, isChasseAPK } from "@/utils/environment";
+import WebStealthGate from "@/components/auth/WebStealthGate";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Redirect, Route, Switch, useLocation, Router as WouterRouter } from "wouter";
@@ -162,6 +163,8 @@ function MyRequestsRedirect() {
 function Router() {
   const [location, setLocation] = useLocation();
   const { user, isLoading } = useAuth();
+  const portalDomains = usePortalDomains();
+  const clientChannel = getClientChannel();
   const isAuthenticated = !!user;
 
   // Mémoriser si l'utilisateur était connecté AVANT que isLoading devienne true.
@@ -256,6 +259,17 @@ function Router() {
   ) : null;
 
   if (isPublicRoute) {
+    // Sur navigateur Web classique (jamais sur APK ni Electron), masquer la page publique/connexion
+    // derrière la page de maintenance si l'accès Web est désactivé pour le domaine ciblé (ou globalement).
+    if (!isAuthenticated && clientChannel === 'web') {
+      if (portalDomains.isLoading) {
+        return <div className="min-h-[100svh] w-full bg-[#f5f5f5]" />;
+      }
+      if (portalDomains.isPathWebDisabled(normalizedLocation)) {
+        return <WebStealthGate />;
+      }
+    }
+
     return (
       <>
       {lockOverlay}
@@ -263,7 +277,7 @@ function Router() {
       <Switch>
         <Route path="/" component={HomePageWrapper} />
         <Route path="/login" component={Login} />
-        <Route path="/connexion" component={SystemLogin} />
+        <Route path="/connexion">{() => <SystemLogin />}</Route>
         <Route
           path="/select-profile"
           component={() => {
@@ -374,6 +388,14 @@ function Router() {
   // Empêcher tout flash 404 sur les routes protégées ou anciennes URLs opaques (/c/<uuid>)
   // lors d'une déconnexion ou d'une réouverture du navigateur après expiration de session.
   if (!isAuthenticated) {
+    if (clientChannel === 'web') {
+      if (portalDomains.isLoading) {
+        return <div className="min-h-[100svh] w-full bg-[#f5f5f5]" />;
+      }
+      if (portalDomains.areAllVisibleDomainsWebDisabled) {
+        return <WebStealthGate />;
+      }
+    }
     return <Redirect to={getLoginRoute()} replace />;
   }
 

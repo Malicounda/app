@@ -137,6 +137,7 @@ const corsOptions: cors.CorsOptions = {
   allowedHeaders: [
     'Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin',
     'Cache-Control', 'Pragma', 'X-Domain',
+    'X-Client-Channel', 'x-client-channel',
     'X-Idempotency-Key', 'x-idempotency-key',
     'X-Outbox-Managed', 'x-outbox-managed',
     'If-None-Match', 'If-Match', 'X-Resource-Version',
@@ -336,6 +337,30 @@ const authLimiter = rateLimit({
   },
 });
 
+const strictAdminAuthRateStore = createExpressRateLimitStore('auth_admin_strict');
+const strictAdminLoginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 5, // 5 échecs maximum par IP sur le portail admin furtif (SYSTEM)
+  skipSuccessfulRequests: true,
+  standardHeaders: true,
+  legacyHeaders: false,
+  passOnStoreError: true,
+  ...(strictAdminAuthRateStore ? { store: strictAdminAuthRateStore } : {}),
+  skip: (req) => {
+    const rawHeader = (req.headers as any)?.['x-domain'];
+    const domain = String(
+      Array.isArray(rawHeader) ? rawHeader[0] : rawHeader || (req.body as any)?.domain || ''
+    )
+      .trim()
+      .toUpperCase();
+    return domain !== 'SYSTEM';
+  },
+  handler: (req, res) => {
+    recordRateLimitHit(req, 'auth');
+    res.status(429).json({ message: 'Trop de tentatives échouées. Veuillez réessayer dans 15 minutes.' });
+  },
+});
+
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
   max: 1000, // 1000 requêtes par IP par minute (confortable pour Wi-Fi/NAT partagé, tout en bloquant le scraping)
@@ -349,7 +374,7 @@ const apiLimiter = rateLimit({
   },
 });
 
-app.use(['/api/auth/login', '/api/v1/auth/login'], authLimiter);
+app.use(['/api/auth/login', '/api/v1/auth/login'], strictAdminLoginLimiter, authLimiter);
 app.use(['/api/auth/register', '/api/v1/auth/register'], authLimiter);
 app.use(['/api/auth/forgot-password', '/api/v1/auth/forgot-password'], authLimiter);
 app.use(['/api/auth/reset-password', '/api/v1/auth/reset-password'], authLimiter);

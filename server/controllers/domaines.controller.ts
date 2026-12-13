@@ -3,11 +3,20 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { affectations, domaines, exportActionRules, userDomains } from '../../shared/schema.js';
 import { db, pg } from '../db.js';
+import type { ClientChannel } from '../lib/clientChannel.js';
 import { TtlCache } from '../lib/ttlCache.js';
 
 let visibilityColumnPromise: Promise<void> | null = null;
 let exportRulesTablePromise: Promise<void> | null = null;
 const visibleActiveDomainesCache = new TtlCache<number>(30_000, 4);
+const domainChannelPolicyCache = new TtlCache<
+  { allowed: boolean; reason?: 'DOMAIN_INACTIVE' | 'CHANNEL_DISABLED'; domaineName?: string }
+>(15_000, 64);
+
+function clearDomainesPolicyCaches(): void {
+  visibleActiveDomainesCache.clear();
+  domainChannelPolicyCache.clear();
+}
 
 /** Assure de façon idempotente la présence de la table `export_action_rules`. */
 export async function ensureExportActionRulesTable(): Promise<void> {
@@ -37,7 +46,7 @@ export async function ensureExportActionRulesTable(): Promise<void> {
   return exportRulesTablePromise;
 }
 
-/** Assure de façon idempotente la présence des colonnes `is_visible`, `allow_self_registration` et `allow_password_reset` sur `domaines`. */
+/** Assure de façon idempotente la présence des colonnes de visibilité et de contrôle de canaux sur `domaines`. */
 export async function ensureDomaineVisibilityColumn(): Promise<void> {
   if (!visibilityColumnPromise) {
     visibilityColumnPromise = (async () => {
@@ -45,7 +54,10 @@ export async function ensureDomaineVisibilityColumn(): Promise<void> {
         ALTER TABLE domaines
         ADD COLUMN IF NOT EXISTS is_visible BOOLEAN NOT NULL DEFAULT true,
         ADD COLUMN IF NOT EXISTS allow_self_registration BOOLEAN NOT NULL DEFAULT true,
-        ADD COLUMN IF NOT EXISTS allow_password_reset BOOLEAN NOT NULL DEFAULT true
+        ADD COLUMN IF NOT EXISTS allow_password_reset BOOLEAN NOT NULL DEFAULT true,
+        ADD COLUMN IF NOT EXISTS allow_web BOOLEAN NOT NULL DEFAULT true,
+        ADD COLUMN IF NOT EXISTS allow_desktop BOOLEAN NOT NULL DEFAULT true,
+        ADD COLUMN IF NOT EXISTS allow_apk BOOLEAN NOT NULL DEFAULT true
       `);
     })().catch((err) => {
       visibilityColumnPromise = null;
@@ -112,7 +124,22 @@ const createSchema = z.object({
   isVisible: z.boolean().optional(),
   allowSelfRegistration: z.boolean().optional(),
   allowPasswordReset: z.boolean().optional(),
+  allowWeb: z.boolean().optional(),
+  allowDesktop: z.boolean().optional(),
+  allowApk: z.boolean().optional(),
 });
+
+const channelsPatchSchema = z
+  .object({
+    allowWeb: z.boolean().optional(),
+    allowDesktop: z.boolean().optional(),
+    allowApk: z.boolean().optional(),
+  })
+  .refine(
+    (data) =>
+      data.allowWeb !== undefined || data.allowDesktop !== undefined || data.allowApk !== undefined,
+    { message: 'Au moins un canal (allowWeb, allowDesktop ou allowApk) doit être fourni.' }
+  );
 
 const updateSchema = createSchema.partial().extend({
   id: z.number().int().positive(),
@@ -182,6 +209,9 @@ export const createDomaine = async (req: Request, res: Response) => {
     const isVisible = isActive ? (parsed.data.isVisible ?? true) : false;
     const allowSelfRegistration = isActive ? (parsed.data.allowSelfRegistration ?? true) : false;
     const allowPasswordReset = isActive ? (parsed.data.allowPasswordReset ?? true) : false;
+    const allowWeb = parsed.data.allowWeb ?? true;
+    const allowDesktop = parsed.data.allowDesktop ?? true;
+    const allowApk = parsed.data.allowApk ?? true;
     const values: any = {
       nomDomaine,
       codeSlug,
@@ -191,10 +221,13 @@ export const createDomaine = async (req: Request, res: Response) => {
       isVisible,
       allowSelfRegistration,
       allowPasswordReset,
+      allowWeb,
+      allowDesktop,
+      allowApk,
     };
 
     const created = await db.insert(domaines).values(values).returning();
-    visibleActiveDomainesCache.clear();
+    clearDomainesPolicyCaches();
     return res.status(201).json(created[0]);
   } catch (err) {
     console.error('[domaines.create] failed', err);
@@ -223,6 +256,9 @@ export const updateDomaine = async (req: Request, res: Response) => {
     if (parsed.data.isVisible !== undefined) patch.isVisible = parsed.data.isVisible;
     if (parsed.data.allowSelfRegistration !== undefined) patch.allowSelfRegistration = parsed.data.allowSelfRegistration;
     if (parsed.data.allowPasswordReset !== undefined) patch.allowPasswordReset = parsed.data.allowPasswordReset;
+    if (parsed.data.allowWeb !== undefined) patch.allowWeb = parsed.data.allowWeb;
+    if (parsed.data.allowDesktop !== undefined) patch.allowDesktop = parsed.data.allowDesktop;
+    if (parsed.data.allowApk !== undefined) patch.allowApk = parsed.data.allowApk;
 
     if (patch.nomDomaine !== undefined || patch.codeSlug !== undefined) {
       const orParts: any[] = [];
@@ -247,7 +283,7 @@ export const updateDomaine = async (req: Request, res: Response) => {
 
     const updated = await db.update(domaines).set(patch).where(eq(domaines.id, id)).returning();
     if (!updated[0]) return res.status(404).json({ message: 'Domaine introuvable' });
-    visibleActiveDomainesCache.clear();
+    clearDomainesPolicyCaches();
     return res.json(updated[0]);
   } catch (err) {
     console.error('[domaines.update] failed', err);
@@ -272,7 +308,7 @@ export const setDomaineActive = async (req: Request, res: Response) => {
 
     const updated = await db.update(domaines).set(patch as any).where(eq(domaines.id, id)).returning();
     if (!updated[0]) return res.status(404).json({ message: 'Domaine introuvable' });
-    visibleActiveDomainesCache.clear();
+    clearDomainesPolicyCaches();
     return res.json(updated[0]);
   } catch (err) {
     console.error('[domaines.setActive] failed', err);
@@ -304,7 +340,7 @@ export const setDomaineVisible = async (req: Request, res: Response) => {
       .set({ isVisible } as any)
       .where(eq(domaines.id, id))
       .returning();
-    visibleActiveDomainesCache.clear();
+    clearDomainesPolicyCaches();
     return res.json(updated[0]);
   } catch (err) {
     console.error('[domaines.setVisible] failed', err);
@@ -467,10 +503,146 @@ export const setDomainePasswordReset = async (req: Request, res: Response) => {
       .set({ allowPasswordReset } as any)
       .where(eq(domaines.id, id))
       .returning();
+    clearDomainesPolicyCaches();
     return res.json(updated[0]);
   } catch (err) {
     console.error('[domaines.setPasswordReset] failed', err);
     return res.status(500).json({ message: 'Erreur lors de la mise à jour de la réinitialisation de mot de passe' });
+  }
+};
+
+/**
+ * Vérifie en base (avec cache TTL 15s) si un canal client ('web' | 'desktop' | 'apk')
+ * est autorisé à se connecter pour un domaine donné.
+ * En cas d'absence de domaine correspondant, reste rétrocompatible (allowed: true).
+ */
+export async function isDomainChannelAllowed(
+  domainIdentifier: string | null | undefined,
+  channel: ClientChannel
+): Promise<{ allowed: boolean; reason?: 'DOMAIN_INACTIVE' | 'CHANNEL_DISABLED'; domaineName?: string }> {
+  const targetRaw = String(domainIdentifier || '').trim();
+  const cacheKey = `${targetRaw.toUpperCase() || '__ANY__'}::${channel}`;
+  const cached = domainChannelPolicyCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  await ensureDomaineVisibilityColumn();
+  const rows = await db.select().from(domaines);
+  if (!rows || rows.length === 0) {
+    const res = { allowed: true };
+    domainChannelPolicyCache.set(cacheKey, res);
+    return res;
+  }
+
+  const readFlag = (row: (typeof rows)[number]): boolean => {
+    if (channel === 'web') return row.allowWeb !== false;
+    if (channel === 'desktop') return row.allowDesktop !== false;
+    return row.allowApk !== false;
+  };
+
+  if (!targetRaw) {
+    const activeRows = rows.filter((r) => r.isActive !== false);
+    if (activeRows.length === 0) {
+      const res = { allowed: true };
+      domainChannelPolicyCache.set(cacheKey, res);
+      return res;
+    }
+    const anyAllowed = activeRows.some(readFlag);
+    const res = anyAllowed
+      ? { allowed: true }
+      : { allowed: false, reason: 'CHANNEL_DISABLED' as const };
+    domainChannelPolicyCache.set(cacheKey, res);
+    return res;
+  }
+
+  const targetNorm = targetRaw.toLowerCase().replace(/[\s-]+/g, '_');
+  const targetFamily = canonicalDomainFamily(targetRaw, targetRaw);
+
+  const matched =
+    rows.find(
+      (r) =>
+        r.nomDomaine.trim().toLowerCase() === targetRaw.toLowerCase() ||
+        r.codeSlug.trim().toLowerCase().replace(/[\s-]+/g, '_') === targetNorm
+    ) || rows.find((r) => canonicalDomainFamily(r.nomDomaine, r.codeSlug) === targetFamily);
+
+  if (!matched) {
+    const res = { allowed: true };
+    domainChannelPolicyCache.set(cacheKey, res);
+    return res;
+  }
+
+  if (!matched.isActive) {
+    const res = { allowed: false, reason: 'DOMAIN_INACTIVE' as const, domaineName: matched.nomDomaine };
+    domainChannelPolicyCache.set(cacheKey, res);
+    return res;
+  }
+
+  if (!readFlag(matched)) {
+    const res = { allowed: false, reason: 'CHANNEL_DISABLED' as const, domaineName: matched.nomDomaine };
+    domainChannelPolicyCache.set(cacheKey, res);
+    return res;
+  }
+
+  const res = { allowed: true, domaineName: matched.nomDomaine };
+  domainChannelPolicyCache.set(cacheKey, res);
+  return res;
+}
+
+export const setDomaineChannels = async (req: Request, res: Response) => {
+  try {
+    await ensureDomaineVisibilityColumn();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'ID de domaine invalide' });
+    }
+    const parsed = channelsPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Paramètres de canaux invalides', errors: parsed.error.issues });
+    }
+
+    const [existing] = await db.select().from(domaines).where(eq(domaines.id, id)).limit(1);
+    if (!existing) return res.status(404).json({ message: 'Domaine introuvable' });
+
+    const patch: Record<string, boolean> = {};
+    if (parsed.data.allowWeb !== undefined) patch.allowWeb = parsed.data.allowWeb;
+    if (parsed.data.allowDesktop !== undefined) patch.allowDesktop = parsed.data.allowDesktop;
+    if (parsed.data.allowApk !== undefined) patch.allowApk = parsed.data.allowApk;
+
+    const updated = await db
+      .update(domaines)
+      .set(patch as any)
+      .where(eq(domaines.id, id))
+      .returning();
+    clearDomainesPolicyCaches();
+    return res.json(updated[0]);
+  } catch (err) {
+    console.error('[domaines.setChannels] failed', err);
+    return res.status(500).json({ message: 'Erreur lors de la mise à jour des canaux de connexion' });
+  }
+};
+
+export const setAllDomainesChannels = async (req: Request, res: Response) => {
+  try {
+    await ensureDomaineVisibilityColumn();
+    const parsed = channelsPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Paramètres de canaux invalides', errors: parsed.error.issues });
+    }
+
+    const patch: Record<string, boolean> = {};
+    if (parsed.data.allowWeb !== undefined) patch.allowWeb = parsed.data.allowWeb;
+    if (parsed.data.allowDesktop !== undefined) patch.allowDesktop = parsed.data.allowDesktop;
+    if (parsed.data.allowApk !== undefined) patch.allowApk = parsed.data.allowApk;
+
+    const updated = await db
+      .update(domaines)
+      .set(patch as any)
+      .where(eq(domaines.isActive, true))
+      .returning();
+    clearDomainesPolicyCaches();
+    return res.json({ updatedCount: updated.length, domaines: updated });
+  } catch (err) {
+    console.error('[domaines.setAllChannels] failed', err);
+    return res.status(500).json({ message: 'Erreur lors de la mise à jour globale des canaux de connexion' });
   }
 };
 
@@ -502,7 +674,7 @@ export const deleteDomaine = async (req: Request, res: Response) => {
 
     const deleted = await db.delete(domaines).where(eq(domaines.id, id)).returning();
     if (!deleted?.[0]) return res.status(404).json({ message: 'Domaine introuvable' });
-    visibleActiveDomainesCache.clear();
+    clearDomainesPolicyCaches();
     return res.json(deleted[0]);
   } catch (err: any) {
     console.error('[domaines.delete] failed', err);

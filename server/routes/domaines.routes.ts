@@ -10,7 +10,9 @@ import {
   listDomaines,
   listExportActionRules,
   resetDomaineStats,
+  setAllDomainesChannels,
   setDomaineActive,
+  setDomaineChannels,
   setDomainePasswordReset,
   setDomaineSelfRegistration,
   setDomaineVisible,
@@ -53,6 +55,8 @@ router.get('/reset-data-types', getResetDataTypes);
 router.post('/', createDomaine);
 router.post('/reset-stats', resetDomaineStats);
 router.put('/:id', updateDomaine);
+router.patch('/channels/all', setAllDomainesChannels);
+router.patch('/:id/channels', setDomaineChannels);
 router.patch('/:id/active/:active', setDomaineActive);
 router.patch('/:id/visible/:visible', setDomaineVisible);
 router.patch('/:id/registration/:enabled', setDomaineSelfRegistration);

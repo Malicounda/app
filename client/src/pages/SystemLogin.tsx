@@ -25,7 +25,12 @@ const systemLoginSchema = z.object({
   password: z.string().min(1, "La saisie de \"Mot de passe\" est obligatoire"),
 });
 
-export default function SystemLogin() {
+interface SystemLoginProps {
+  stealthMode?: boolean;
+  onExitStealth?: () => void;
+}
+
+export default function SystemLogin({ stealthMode = false, onExitStealth }: SystemLoginProps = {}) {
   const { login, isLoading, isAuthenticated, user } = useAuth();
   const {
     isDomainPasswordResetEnabled,
@@ -63,8 +68,9 @@ export default function SystemLogin() {
   }, [isAuthenticated, user, setLocation]);
 
   // Si au moins un domaine redevient visible, quitter la page de secours neutre vers le flux normal
+  // (désactivé en mode furtif Ctrl+Shift+G afin que le formulaire reste accessible au Super-Admin).
   useEffect(() => {
-    if (isAuthenticated || isDomainsLoading || isDomainsError) return;
+    if (stealthMode || isAuthenticated || isDomainsLoading || isDomainsError) return;
     if (singleVisibleDomain) {
       const target = resolveDomainLoginTarget(singleVisibleDomain);
       try {
@@ -84,6 +90,7 @@ export default function SystemLogin() {
       setLocation("/", { replace: true });
     }
   }, [
+    stealthMode,
     isAuthenticated,
     isDomainsLoading,
     isDomainsError,
@@ -126,7 +133,7 @@ export default function SystemLogin() {
     }
   };
 
-  if (isDomainsLoading || (!isDomainsError && visibleDomaines.length > 0)) {
+  if (!stealthMode && (isDomainsLoading || (!isDomainsError && visibleDomaines.length > 0))) {
     return (
       <div className="min-h-[100svh] bg-slate-50 flex items-center justify-center">
         <Spinner className="h-8 w-8 text-slate-400" />
@@ -136,7 +143,18 @@ export default function SystemLogin() {
 
   return (
     <div className="min-h-[100svh] w-full bg-slate-50/70 flex flex-col justify-between p-4 sm:p-6 overflow-auto">
-      <div className="h-6 shrink-0" aria-hidden />
+      <div className="h-6 shrink-0 flex justify-end" aria-hidden={!stealthMode}>
+        {stealthMode && onExitStealth && (
+          <button
+            type="button"
+            onClick={onExitStealth}
+            className="text-xs text-slate-400 hover:text-slate-600 transition-colors"
+            title="Fermer (Échap)"
+          >
+            Fermer
+          </button>
+        )}
+      </div>
 
       <main className="flex-1 flex items-center justify-center py-4">
         <div className="w-full max-w-sm bg-white border border-slate-200/80 rounded-2xl shadow-sm p-7 sm:p-8">

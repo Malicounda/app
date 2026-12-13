@@ -8,7 +8,8 @@ import { agents, rolesMetier, users } from '../../shared/schema.js';
 import { db, pg } from '../db.js';
 import { storage } from '../storage.js';
 import { ensureRolesMetierPilotageColumns } from './rolesMetier.controller.js';
-import { countVisibleActiveDomaines, isDomainPasswordResetAllowed, isDomainSelfRegistrationAllowed } from './domaines.controller.js';
+import { countVisibleActiveDomaines, isDomainChannelAllowed, isDomainPasswordResetAllowed, isDomainSelfRegistrationAllowed } from './domaines.controller.js';
+import { detectClientChannel, getChannelBlockedMessage } from '../lib/clientChannel.js';
 import { getSessionInactivityLockMs, getSessionMaxAgeMs } from '../sessionConfig.js';
 import { loadPersistedSessionPolicy } from '../lib/sessionHealth.js';
 import { getJwtSecret } from '../lib/securitySecrets.js';
@@ -89,6 +90,14 @@ export const login = async (req: Request, res: Response) => {
         const normalizedLoginDomain = currentDomain.toUpperCase().trim();
         const isAlerteLogin = normalizedLoginDomain === 'ALERTE';
         const isSystemLogin = normalizedLoginDomain === 'SYSTEM';
+        const clientChannelInfo = detectClientChannel(req);
+        if (clientChannelInfo.suspiciousSpoof) {
+            recordAuthFailure(
+                req,
+                idValue,
+                `usurpation canal client détectée (${clientChannelInfo.spoofReason || 'unknown'})`
+            );
+        }
 
         console.log(`[LOGIN] Recherche par identifiant: ${idValue}, Domaine: ${currentDomain}`);
         const isBcryptHash = (value: string | null | undefined): boolean => {
@@ -275,7 +284,7 @@ export const login = async (req: Request, res: Response) => {
             currentDomain && !skipPassword && !isDefaultRole && !isSupervisorRole && !territorialScope
         );
         let domainsLookupError: any = null;
-        const [isSuperAdmin, visibleActiveCount, userDomainsList] = await Promise.all([
+        const [isSuperAdmin, visibleActiveCount, userDomainsList, channelPolicy] = await Promise.all([
             storage.isSuperAdmin(user.id),
             isSystemLogin ? Promise.resolve(-1) : countVisibleActiveDomaines().catch(() => -1),
             needDomainLookup
@@ -284,11 +293,18 @@ export const login = async (req: Request, res: Response) => {
                       return null;
                   })
                 : Promise.resolve(null),
+            isSystemLogin
+                ? Promise.resolve<{ allowed: boolean; domaineName?: string }>({ allowed: true })
+                : isDomainChannelAllowed(normalizedLoginDomain, clientChannelInfo.channel).catch(
+                      (): { allowed: boolean; domaineName?: string } => ({ allowed: true })
+                  ),
         ]);
 
         // Mesure de sécurité :
-        // 1) L'accès neutre SYSTEM (/connexion) est réservé exclusivement au Super-Administrateur.
+        // 1) L'accès neutre SYSTEM (/connexion ou Ctrl+Shift+G) est réservé exclusivement au Super-Administrateur.
         // 2) Lorsque 0 domaine actif n'est marqué visible, seul le Super-Administrateur peut se connecter.
+        // 3) Contrôle des canaux (Web / Desktop / APK) par domaine — règle absolue : le Super-Administrateur
+        //    conserve TOUJOURS l'accès Web (bypass inconditionnel).
         if (!isSuperAdmin) {
             if (isSystemLogin) {
                 recordAuthFailure(req, user.username || idValue, 'accès SYSTEM refusé (non Super-Admin)');
@@ -314,6 +330,37 @@ export const login = async (req: Request, res: Response) => {
                 }).catch(() => {});
                 return res.status(401).json({
                     message: "Connexion impossible",
+                });
+            }
+
+            if (channelPolicy && !channelPolicy.allowed) {
+                const clientIp = extractClientIp(req);
+                recordAuthFailure(
+                    req,
+                    user.username || idValue,
+                    `canal ${clientChannelInfo.channel} désactivé (${channelPolicy.domaineName || normalizedLoginDomain || 'global'})`
+                );
+                void storage.createHistory({
+                    userId: user.id,
+                    operation: 'login_failed',
+                    entityType: 'auth',
+                    entityId: user.id,
+                    details: `Connexion refusée sur canal ${clientChannelInfo.channel} pour ${user.username} (domaine: ${channelPolicy.domaineName || normalizedLoginDomain || 'défaut'}) - IP: ${clientIp}`,
+                }).catch(() => {});
+
+                if (clientChannelInfo.channel === 'web') {
+                    const rl = await checkDistributedRateLimit(`web_blocked_login:${clientIp}`, 5, 15 * 60);
+                    if (!rl.allowed) {
+                        return res.status(429).json({
+                            message: 'Trop de tentatives échouées. Veuillez réessayer dans 15 minutes.',
+                        });
+                    }
+                }
+
+                return res.status(403).json({
+                    message: getChannelBlockedMessage(clientChannelInfo.channel),
+                    code: 'CHANNEL_ACCESS_DISABLED',
+                    channel: clientChannelInfo.channel,
                 });
             }
         }
