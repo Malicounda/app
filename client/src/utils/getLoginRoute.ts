@@ -1,6 +1,6 @@
 import { resolveDomainConfig } from "@/lib/domainConfig";
 import { queryClient } from "@/lib/queryClient";
-import { resolveApiUrl } from "@/utils/environment";
+import { getClientChannel, resolveApiUrl } from "@/utils/environment";
 
 export interface PortalDomaine {
   id: number;
@@ -100,9 +100,14 @@ export function getLoginRouteFromList(
   const visibleDomaines = domaines.filter(
     (d) => d && d.isActive !== false && d.isVisible !== false
   );
+  const isClassicWeb = getClientChannel() === "web";
 
   if (visibleDomaines.length === 1) {
-    const target = resolveDomainLoginTarget(visibleDomaines[0]);
+    const onlyDomain = visibleDomaines[0];
+    if (isClassicWeb && onlyDomain.allowWeb === false) {
+      return "/";
+    }
+    const target = resolveDomainLoginTarget(onlyDomain);
     if (syncStorage && typeof window !== "undefined") {
       try {
         localStorage.setItem("domain", target.domainValue);
@@ -114,6 +119,10 @@ export function getLoginRouteFromList(
   }
 
   if (visibleDomaines.length === 0) {
+    const activeDomaines = domaines.filter((d) => d && d.isActive !== false);
+    if (isClassicWeb && activeDomaines.length > 0 && activeDomaines.every((d) => d.allowWeb === false)) {
+      return "/";
+    }
     if (syncStorage && typeof window !== "undefined") {
       try {
         localStorage.setItem("domain", "SYSTEM");
@@ -122,6 +131,10 @@ export function getLoginRouteFromList(
       }
     }
     return "/connexion";
+  }
+
+  if (isClassicWeb && visibleDomaines.every((d) => d.allowWeb === false)) {
+    return "/";
   }
 
   // Plusieurs domaines sont visibles : garder le domaine de l'utilisateur s'il est toujours visible

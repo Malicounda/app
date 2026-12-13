@@ -3,13 +3,29 @@ import { lazyWithRetry } from "@/utils/lazyWithRetry";
 
 const MaintenanceAccessForm = lazyWithRetry(() => import("@/pages/SystemLogin"));
 
+interface WebStealthGateProps {
+  /** Nettoie silencieusement la barre d'adresse vers la racine `/` (ex: `syscodi.org`) sans exposer `/login`. */
+  cleanUrlToRoot?: boolean;
+}
+
 /**
  * Écran public neutre affiché sur navigateur Web classique lorsque l'accès Web est désactivé.
  * Le module d'authentification est chargé exclusivement en lazy-loading lors de la combinaison
  * clavier dédiée (Ctrl + Shift + G), sans aucun code d'administration dans le bundle initial.
  */
-export default function WebStealthGate() {
+export default function WebStealthGate({ cleanUrlToRoot = true }: WebStealthGateProps = {}) {
   const [revealed, setRevealed] = useState(false);
+
+  useEffect(() => {
+    if (!cleanUrlToRoot || typeof window === "undefined") return;
+    if (window.location.pathname !== "/" || window.location.search || window.location.hash) {
+      try {
+        window.history.replaceState(null, "", "/");
+      } catch {
+        // ignore
+      }
+    }
+  }, [cleanUrlToRoot]);
 
   useEffect(() => {
     if (!revealed) {

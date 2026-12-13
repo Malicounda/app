@@ -266,7 +266,7 @@ function Router() {
         return <div className="min-h-[100svh] w-full bg-[#f5f5f5]" />;
       }
       if (portalDomains.isPathWebDisabled(normalizedLocation)) {
-        return <WebStealthGate />;
+        return <WebStealthGate cleanUrlToRoot={portalDomains.areAllVisibleDomainsWebDisabled} />;
       }
     }
 
@@ -393,7 +393,7 @@ function Router() {
         return <div className="min-h-[100svh] w-full bg-[#f5f5f5]" />;
       }
       if (portalDomains.areAllVisibleDomainsWebDisabled) {
-        return <WebStealthGate />;
+        return <WebStealthGate cleanUrlToRoot />;
       }
     }
     return <Redirect to={getLoginRoute()} replace />;
