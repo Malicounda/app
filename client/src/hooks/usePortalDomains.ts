@@ -73,6 +73,20 @@ export function usePortalDomains() {
     return matched.isActive !== false && matched.allowSelfRegistration !== false;
   };
 
+  /**
+   * Indique si le lien "Mot de passe oublié ?" est activé pour un domaine donné.
+   * Pour le portail SYSTEM (sans ligne dédiée par défaut), reste autorisé sauf si un domaine SYSTEM le désactive.
+   */
+  const isDomainPasswordResetEnabled = (domainKeyOrName: string): boolean => {
+    if (isLoading) return false;
+    if (isError) return true;
+    const matched = findDomaineByKeyOrName(domainKeyOrName);
+    if (!matched) {
+      return String(domainKeyOrName || "").trim().toLowerCase() === "system";
+    }
+    return matched.isActive !== false && matched.allowPasswordReset !== false;
+  };
+
   return {
     activeDomaines,
     visibleDomaines,
@@ -80,6 +94,7 @@ export function usePortalDomains() {
     isSingleDomainPortal,
     canShowBackToModules,
     isDomainRegistrationEnabled,
+    isDomainPasswordResetEnabled,
     isLoading,
     isError,
   };

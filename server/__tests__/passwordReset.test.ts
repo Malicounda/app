@@ -1,0 +1,40 @@
+import {
+  generateNumericOtp,
+  hashPasswordResetOtp,
+  isValidResetOtpFormat,
+  normalizeResetEmail,
+  verifyPasswordResetOtpHash,
+} from '../lib/passwordReset.js';
+
+describe('Password reset OTP cryptography & validation', () => {
+  const secret = 'test-secret-key-for-otp-hmac';
+
+  test('1. Génère uniquement des codes numériques à 6 chiffres', () => {
+    for (let i = 0; i < 50; i++) {
+      const code = generateNumericOtp();
+      expect(code).toMatch(/^\d{6}$/);
+      expect(isValidResetOtpFormat(code)).toBe(true);
+    }
+    expect(isValidResetOtpFormat('12345')).toBe(false);
+    expect(isValidResetOtpFormat('1234567')).toBe(false);
+    expect(isValidResetOtpFormat('12ab56')).toBe(false);
+  });
+
+  test('2. Normalise proprement les adresses e-mail', () => {
+    expect(normalizeResetEmail('  User.Name@Example.COM  ')).toBe('user.name@example.com');
+  });
+
+  test('3. Lie le hash HMAC au userId et valide en temps constant', () => {
+    const hash = hashPasswordResetOtp(42, '739104', secret);
+    expect(hash).toMatch(/^[a-f0-9]{64}$/);
+    expect(verifyPasswordResetOtpHash(42, '739104', hash, secret)).toBe(true);
+    // Mauvais code
+    expect(verifyPasswordResetOtpHash(42, '739105', hash, secret)).toBe(false);
+    // Mauvais utilisateur (empêche toute réutilisation inter-comptes)
+    expect(verifyPasswordResetOtpHash(99, '739104', hash, secret)).toBe(false);
+    // Mauvais secret
+    expect(verifyPasswordResetOtpHash(42, '739104', hash, 'other-secret')).toBe(false);
+    // Format invalide
+    expect(verifyPasswordResetOtpHash(42, 'abc', hash, secret)).toBe(false);
+  });
+});

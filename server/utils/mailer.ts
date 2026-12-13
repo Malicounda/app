@@ -20,6 +20,14 @@ export interface SupportContactEmailInput {
   submittedAt?: Date;
 }
 
+export interface PasswordResetOtpEmailInput {
+  toEmail: string;
+  recipientName?: string | null;
+  code: string;
+  ttlMinutes?: number;
+  domainLabel?: string | null;
+}
+
 const EMAIL_ADDRESS_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
 function parseBooleanEnv(raw: string | undefined, defaultValue: boolean): boolean {
@@ -159,6 +167,138 @@ export async function sendSupportContactEmail(
   });
 
   const mailOptions = buildSupportContactMailOptions(input, cfg);
+  const info = await transporter.sendMail(mailOptions);
+  return { messageId: info?.messageId };
+}
+
+/**
+ * Résout la configuration SMTP pour les e-mails de réinitialisation de mot de passe :
+ * - Priorité aux variables dédiées `RESET_SMTP_*` (ex. Gmail personnel ou boîte neutre dédiée)
+ * - Fallback transparent sur la configuration `SMTP_*` existante.
+ */
+export function resolvePasswordResetSmtpConfig(env: NodeJS.ProcessEnv = process.env): SmtpConfig | null {
+  const resetUser = String(env.RESET_SMTP_USER || '').trim();
+  const resetPass = String(env.RESET_SMTP_PASS || '').trim();
+
+  if (resetUser && resetPass) {
+    const defaultHost = resetUser.toLowerCase().endsWith('@gmail.com') ? 'smtp.gmail.com' : 'ssl0.ovh.net';
+    const host = String(env.RESET_SMTP_HOST || defaultHost).trim() || defaultHost;
+    const parsedPort = Number(env.RESET_SMTP_PORT || '465');
+    const port = Number.isInteger(parsedPort) && parsedPort > 0 ? parsedPort : 465;
+    const secure = parseBooleanEnv(env.RESET_SMTP_SECURE, port === 465);
+    const fromAddress = String(env.RESET_SMTP_FROM || resetUser).trim() || resetUser;
+    const fromName = String(env.RESET_SMTP_FROM_NAME || 'Sécurité Compte').trim() || 'Sécurité Compte';
+
+    return {
+      host,
+      port,
+      secure,
+      user: resetUser,
+      pass: resetPass,
+      fromAddress,
+      fromName,
+      supportTo: fromAddress,
+    };
+  }
+
+  const fallback = resolveSmtpConfig(env);
+  if (!fallback) return null;
+
+  const customFromName = String(env.RESET_SMTP_FROM_NAME || 'Sécurité Compte').trim() || 'Sécurité Compte';
+  const customFromAddress = String(env.RESET_SMTP_FROM || '').trim();
+
+  return {
+    ...fallback,
+    fromAddress: customFromAddress || fallback.fromAddress,
+    fromName: customFromName,
+  };
+}
+
+export function isPasswordResetSmtpConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return resolvePasswordResetSmtpConfig(env) !== null;
+}
+
+/**
+ * Construit un e-mail de réinitialisation par code OTP à 6 chiffres
+ * (sans aucun lien ni URL de domaine dans le corps).
+ */
+export function buildPasswordResetOtpMailOptions(
+  input: PasswordResetOtpEmailInput,
+  cfg: Pick<SmtpConfig, 'fromAddress' | 'fromName'>,
+) {
+  const toEmail = stripHeaderBreaks(input.toEmail);
+  const recipientName = stripHeaderBreaks(input.recipientName || '');
+  const safeCode = stripHeaderBreaks(input.code);
+  const ttlMinutes = Math.max(1, Math.round(Number(input.ttlMinutes || 15)));
+  const spacedCode = safeCode.split('').join(' ');
+
+  const greeting = recipientName ? `Bonjour ${recipientName},` : 'Bonjour,';
+  const subject = 'Code de réinitialisation de votre mot de passe';
+
+  const text = [
+    greeting,
+    '',
+    'Vous avez demandé la réinitialisation de votre mot de passe.',
+    `Votre code de vérification à 6 chiffres est : ${safeCode}`,
+    '',
+    `Ce code est valable pendant ${ttlMinutes} minutes et ne peut être utilisé qu'une seule fois.`,
+    "Saisissez ce code directement dans votre application pour définir votre nouveau mot de passe.",
+    '',
+    "Si vous n'êtes pas à l'origine de cette demande, ignorez simplement cet e-mail : votre mot de passe actuel reste inchangé.",
+  ].join('\n');
+
+  const html = `<!DOCTYPE html>
+<html lang="fr">
+<body style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;padding:24px;margin:0;">
+  <div style="max-width:540px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+    <div style="background:#0f172a;color:#ffffff;padding:18px 24px;">
+      <h2 style="margin:0;font-size:18px;font-weight:600;">Réinitialisation du mot de passe</h2>
+    </div>
+    <div style="padding:24px;font-size:14px;line-height:1.6;">
+      <p style="margin:0 0 12px;">${escapeHtml(greeting)}</p>
+      <p style="margin:0 0 18px;">Vous avez demandé la réinitialisation de votre mot de passe. Utilisez le code de vérification ci-dessous dans votre application&nbsp;:</p>
+      <div style="text-align:center;margin:20px 0;padding:18px;background:#f1f5f9;border:1px dashed #94a3b8;border-radius:10px;">
+        <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:30px;font-weight:700;letter-spacing:6px;color:#0f172a;">${escapeHtml(spacedCode)}</span>
+      </div>
+      <p style="margin:0 0 10px;color:#334155;">Ce code est valable pendant <strong>${ttlMinutes} minutes</strong> et à usage unique.</p>
+      <p style="margin:16px 0 0;color:#64748b;font-size:12px;">Si vous n'avez pas effectué cette demande, vous pouvez ignorer cet e-mail en toute sécurité.</p>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  return {
+    from: { name: cfg.fromName, address: cfg.fromAddress },
+    to: toEmail,
+    subject,
+    text,
+    html,
+  };
+}
+
+export async function sendPasswordResetOtpEmail(
+  input: PasswordResetOtpEmailInput,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ messageId?: string; skipped?: boolean }> {
+  const cfg = resolvePasswordResetSmtpConfig(env);
+  if (!cfg) {
+    return { skipped: true };
+  }
+
+  const transporter = nodemailer.createTransport({
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    auth: {
+      user: cfg.user,
+      pass: cfg.pass,
+    },
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
+  });
+
+  const mailOptions = buildPasswordResetOtpMailOptions(input, cfg);
   const info = await transporter.sendMail(mailOptions);
   return { messageId: info?.messageId };
 }

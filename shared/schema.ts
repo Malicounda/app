@@ -78,6 +78,7 @@ export const insertUserSchema = createInsertSchema(users).omit({
    isActive: boolean("is_active").notNull().default(true),
    isVisible: boolean("is_visible").notNull().default(true),
    allowSelfRegistration: boolean("allow_self_registration").notNull().default(true),
+   allowPasswordReset: boolean("allow_password_reset").notNull().default(true),
    createdAt: timestamp("created_at").defaultNow().notNull(),
  });
 

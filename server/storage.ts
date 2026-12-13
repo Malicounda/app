@@ -3269,7 +3269,8 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
         await db.execute(sql`
           ALTER TABLE domaines
           ADD COLUMN IF NOT EXISTS is_visible BOOLEAN NOT NULL DEFAULT true,
-          ADD COLUMN IF NOT EXISTS allow_self_registration BOOLEAN NOT NULL DEFAULT true
+          ADD COLUMN IF NOT EXISTS allow_self_registration BOOLEAN NOT NULL DEFAULT true,
+          ADD COLUMN IF NOT EXISTS allow_password_reset BOOLEAN NOT NULL DEFAULT true
         `).catch(() => {});
         return await db.select().from(domaines).where(eq(domaines.isActive, true));
       } catch (error) {

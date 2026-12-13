@@ -37,14 +37,15 @@ export async function ensureExportActionRulesTable(): Promise<void> {
   return exportRulesTablePromise;
 }
 
-/** Assure de façon idempotente la présence des colonnes `is_visible` et `allow_self_registration` sur `domaines`. */
+/** Assure de façon idempotente la présence des colonnes `is_visible`, `allow_self_registration` et `allow_password_reset` sur `domaines`. */
 export async function ensureDomaineVisibilityColumn(): Promise<void> {
   if (!visibilityColumnPromise) {
     visibilityColumnPromise = (async () => {
       await db.execute(sql`
         ALTER TABLE domaines
         ADD COLUMN IF NOT EXISTS is_visible BOOLEAN NOT NULL DEFAULT true,
-        ADD COLUMN IF NOT EXISTS allow_self_registration BOOLEAN NOT NULL DEFAULT true
+        ADD COLUMN IF NOT EXISTS allow_self_registration BOOLEAN NOT NULL DEFAULT true,
+        ADD COLUMN IF NOT EXISTS allow_password_reset BOOLEAN NOT NULL DEFAULT true
       `);
     })().catch((err) => {
       visibilityColumnPromise = null;
@@ -110,6 +111,7 @@ const createSchema = z.object({
   isActive: z.boolean().optional(),
   isVisible: z.boolean().optional(),
   allowSelfRegistration: z.boolean().optional(),
+  allowPasswordReset: z.boolean().optional(),
 });
 
 const updateSchema = createSchema.partial().extend({
@@ -179,6 +181,7 @@ export const createDomaine = async (req: Request, res: Response) => {
     const isActive = parsed.data.isActive ?? true;
     const isVisible = isActive ? (parsed.data.isVisible ?? true) : false;
     const allowSelfRegistration = isActive ? (parsed.data.allowSelfRegistration ?? true) : false;
+    const allowPasswordReset = isActive ? (parsed.data.allowPasswordReset ?? true) : false;
     const values: any = {
       nomDomaine,
       codeSlug,
@@ -187,6 +190,7 @@ export const createDomaine = async (req: Request, res: Response) => {
       isActive,
       isVisible,
       allowSelfRegistration,
+      allowPasswordReset,
     };
 
     const created = await db.insert(domaines).values(values).returning();
@@ -218,6 +222,7 @@ export const updateDomaine = async (req: Request, res: Response) => {
     }
     if (parsed.data.isVisible !== undefined) patch.isVisible = parsed.data.isVisible;
     if (parsed.data.allowSelfRegistration !== undefined) patch.allowSelfRegistration = parsed.data.allowSelfRegistration;
+    if (parsed.data.allowPasswordReset !== undefined) patch.allowPasswordReset = parsed.data.allowPasswordReset;
 
     if (patch.nomDomaine !== undefined || patch.codeSlug !== undefined) {
       const orParts: any[] = [];
@@ -397,6 +402,75 @@ export const setDomaineSelfRegistration = async (req: Request, res: Response) =>
   } catch (err) {
     console.error('[domaines.setSelfRegistration] failed', err);
     return res.status(500).json({ message: "Erreur lors de la mise à jour de l'auto-inscription" });
+  }
+};
+
+/** Vérifie en base si la réinitialisation de mot de passe ("Mot de passe oublié") est autorisée pour un domaine donné. */
+export async function isDomainPasswordResetAllowed(
+  domainIdentifier?: string | null
+): Promise<{ allowed: boolean; reason?: 'DOMAIN_INACTIVE' | 'PASSWORD_RESET_DISABLED'; domaineName?: string }> {
+  await ensureDomaineVisibilityColumn();
+  const rows = await db.select().from(domaines);
+  if (!rows || rows.length === 0) {
+    return { allowed: true };
+  }
+
+  const targetRaw = String(domainIdentifier || 'CHASSE').trim();
+  const targetNorm = targetRaw.toLowerCase().replace(/[\s-]+/g, '_');
+  const targetFamily = canonicalDomainFamily(targetRaw, targetRaw);
+
+  const matched =
+    rows.find(
+      (r) =>
+        r.nomDomaine.trim().toLowerCase() === targetRaw.toLowerCase() ||
+        r.codeSlug.trim().toLowerCase().replace(/[\s-]+/g, '_') === targetNorm
+    ) ||
+    rows.find((r) => canonicalDomainFamily(r.nomDomaine, r.codeSlug) === targetFamily);
+
+  // Pour le portail SYSTEM (ou un domaine sans ligne dédiée), autorisé par défaut sauf si explicitement configuré et désactivé.
+  if (!matched) {
+    return { allowed: true };
+  }
+
+  if (!matched.isActive) {
+    return { allowed: false, reason: 'DOMAIN_INACTIVE', domaineName: matched.nomDomaine };
+  }
+
+  if (matched.allowPasswordReset === false) {
+    return { allowed: false, reason: 'PASSWORD_RESET_DISABLED', domaineName: matched.nomDomaine };
+  }
+
+  return { allowed: true, domaineName: matched.nomDomaine };
+}
+
+export const setDomainePasswordReset = async (req: Request, res: Response) => {
+  try {
+    await ensureDomaineVisibilityColumn();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'ID de domaine invalide' });
+    }
+    const enabledParam = String(req.params.enabled);
+    const allowPasswordReset = enabledParam === 'true' || enabledParam === '1';
+
+    const [existing] = await db.select().from(domaines).where(eq(domaines.id, id)).limit(1);
+    if (!existing) return res.status(404).json({ message: 'Domaine introuvable' });
+
+    if (allowPasswordReset && !existing.isActive) {
+      return res.status(400).json({
+        message: "Un domaine inactif ne peut pas autoriser la réinitialisation de mot de passe. Activez d'abord son statut.",
+      });
+    }
+
+    const updated = await db
+      .update(domaines)
+      .set({ allowPasswordReset } as any)
+      .where(eq(domaines.id, id))
+      .returning();
+    return res.json(updated[0]);
+  } catch (err) {
+    console.error('[domaines.setPasswordReset] failed', err);
+    return res.status(500).json({ message: 'Erreur lors de la mise à jour de la réinitialisation de mot de passe' });
   }
 };
 

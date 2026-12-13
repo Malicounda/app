@@ -11,6 +11,7 @@ export interface PortalDomaine {
   isActive: boolean;
   isVisible?: boolean;
   allowSelfRegistration?: boolean;
+  allowPasswordReset?: boolean;
   createdAt: string;
 }
 

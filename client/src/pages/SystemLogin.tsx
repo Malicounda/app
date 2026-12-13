@@ -1,3 +1,4 @@
+import ForgotPasswordDialog from "@/components/auth/ForgotPasswordDialog";
 import { Button } from "@/components/ui/button";
 import {
   Form,
@@ -13,7 +14,7 @@ import { resolveDomainLoginTarget, usePortalDomains } from "@/hooks/usePortalDom
 import { toast } from "@/hooks/use-toast";
 import { getHomePage } from "@/utils/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Eye, EyeOff, Lock, Mail, User } from "lucide-react";
+import { Eye, EyeOff, Lock, User } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useLocation } from "wouter";
@@ -27,11 +28,13 @@ const systemLoginSchema = z.object({
 export default function SystemLogin() {
   const { login, isLoading, isAuthenticated, user } = useAuth();
   const {
+    isDomainPasswordResetEnabled,
     visibleDomaines,
     singleVisibleDomain,
     isLoading: isDomainsLoading,
     isError: isDomainsError,
   } = usePortalDomains();
+  const allowSystemPasswordReset = isDomainPasswordResetEnabled("system");
   const [showPassword, setShowPassword] = useState(false);
   const [, setLocation] = useLocation();
 
@@ -209,6 +212,17 @@ export default function SystemLogin() {
                 )}
               />
 
+              {allowSystemPasswordReset && (
+                <div className="flex justify-end -mt-2">
+                  <ForgotPasswordDialog
+                    domain="SYSTEM"
+                    accentColor="#475569"
+                    triggerClassName="text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 hover:underline transition-colors disabled:opacity-50"
+                    disabled={isLoading}
+                  />
+                </div>
+              )}
+
               <Button
                 type="submit"
                 disabled={isLoading}
@@ -229,13 +243,6 @@ export default function SystemLogin() {
       </main>
 
       <footer className="flex flex-wrap justify-center sm:justify-end items-center gap-2.5 sm:gap-4 pt-3 sm:pt-4 pb-[env(safe-area-inset-bottom)] shrink-0">
-        <a
-          href="mailto:contact@syscodi.org"
-          className="inline-flex items-center gap-1.5 max-w-[calc(100vw-2rem)] rounded-full bg-slate-900/90 hover:bg-slate-900 text-white hover:text-emerald-300 border border-white/15 px-2.5 py-1 sm:px-3 sm:py-1.5 text-[11px] sm:text-xs font-medium shadow-md transition-colors"
-        >
-          <Mail className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
-          <span className="truncate">contact@syscodi.org</span>
-        </a>
         <div className="flex items-center gap-2 opacity-80 pointer-events-none select-none">
           <span className="text-xs text-slate-400 font-medium">Powered by</span>
           <img

@@ -42,6 +42,7 @@ type Domaine = {
   isActive: boolean;
   isVisible?: boolean;
   allowSelfRegistration?: boolean;
+  allowPasswordReset?: boolean;
   createdAt: string;
 };
 
@@ -221,6 +222,22 @@ export default function DomainesPage() {
     },
     onError: (e: any) => {
       toast({ title: "Erreur", description: e?.message || "Mise à jour de l'auto-inscription impossible", variant: "destructive" });
+    },
+  });
+
+  const togglePasswordResetMutation = useMutation({
+    mutationFn: async (vars: { id: number; allowPasswordReset: boolean }) => {
+      return apiRequest<Domaine>({
+        url: `/api/domaines/${vars.id}/password-reset/${vars.allowPasswordReset ? "true" : "false"}`,
+        method: "PATCH",
+      });
+    },
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["/api/domaines"] });
+      await qc.invalidateQueries({ queryKey: ["/api/domaines/public/active"] });
+    },
+    onError: (e: any) => {
+      toast({ title: "Erreur", description: e?.message || "Mise à jour de la réinitialisation impossible", variant: "destructive" });
     },
   });
 
@@ -447,6 +464,7 @@ export default function DomainesPage() {
                           <TableHead className="w-[155px]">Statut</TableHead>
                           <TableHead className="w-[165px]">Affichage</TableHead>
                           <TableHead className="w-[180px]">Auto-inscription</TableHead>
+                          <TableHead className="w-[190px]">Mot de passe oublié</TableHead>
                           <TableHead className="text-right">Actions</TableHead>
                         </TableRow>
                       </TableHeader>
@@ -454,6 +472,7 @@ export default function DomainesPage() {
                         {filteredDomaines.map((d) => {
                           const effectivelyVisible = d.isActive && d.isVisible !== false;
                           const effectivelyAllowsRegistration = d.isActive && d.allowSelfRegistration !== false;
+                          const effectivelyAllowsPasswordReset = d.isActive && d.allowPasswordReset !== false;
                           return (
                           <TableRow key={d.id}>
                             <TableCell>{d.nomDomaine}</TableCell>
@@ -521,6 +540,32 @@ export default function DomainesPage() {
                                   }
                                   onCheckedChange={(checked) =>
                                     toggleRegistrationMutation.mutate({ id: d.id, allowSelfRegistration: checked })
+                                  }
+                                />
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex items-center gap-2">
+                                <Badge
+                                  variant={effectivelyAllowsPasswordReset ? "secondary" : "outline"}
+                                  className={
+                                    effectivelyAllowsPasswordReset
+                                      ? "bg-sky-50 text-sky-700 border-sky-200"
+                                      : "bg-slate-100 text-slate-600 border-slate-200"
+                                  }
+                                >
+                                  {effectivelyAllowsPasswordReset ? "Affiché" : "Masqué"}
+                                </Badge>
+                                <Switch
+                                  checked={effectivelyAllowsPasswordReset}
+                                  disabled={!d.isActive || togglePasswordResetMutation.isPending}
+                                  title={
+                                    !d.isActive
+                                      ? "Activez d'abord le statut du domaine pour gérer la réinitialisation"
+                                      : "Afficher ou masquer « Mot de passe oublié ? » sur la page de connexion de ce domaine"
+                                  }
+                                  onCheckedChange={(checked) =>
+                                    togglePasswordResetMutation.mutate({ id: d.id, allowPasswordReset: checked })
                                   }
                                 />
                               </div>

@@ -1,7 +1,10 @@
 import {
+  buildPasswordResetOtpMailOptions,
   buildSupportContactMailOptions,
   extractValidReplyTo,
+  isPasswordResetSmtpConfigured,
   isSmtpConfigured,
+  resolvePasswordResetSmtpConfig,
   resolveSmtpConfig,
 } from '../utils/mailer.js';
 
@@ -56,5 +59,60 @@ describe('SMTP OVHcloud Contact Support mailer', () => {
     expect(mail.subject).toBe('[SYSCoDi Support] Demande info - Moussa Diop');
     expect(mail.subject).not.toMatch(/[\r\n]/);
     expect(mail.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+  });
+
+  test('4. RESET_SMTP_* prioritaire sur SMTP_* (auto-détection Gmail) et fallback sur SMTP_*', () => {
+    const gmailCfg = resolvePasswordResetSmtpConfig({
+      SMTP_USER: 'contact@syscodi.org',
+      SMTP_PASS: 'ovh-pass',
+      RESET_SMTP_USER: 'mon.compte@gmail.com',
+      RESET_SMTP_PASS: 'app-password-16ch',
+    } as NodeJS.ProcessEnv);
+
+    expect(gmailCfg).toMatchObject({
+      host: 'smtp.gmail.com',
+      port: 465,
+      secure: true,
+      user: 'mon.compte@gmail.com',
+      pass: 'app-password-16ch',
+      fromAddress: 'mon.compte@gmail.com',
+      fromName: 'Sécurité Compte',
+    });
+
+    const fallbackCfg = resolvePasswordResetSmtpConfig({
+      SMTP_USER: 'contact@syscodi.org',
+      SMTP_PASS: 'ovh-pass',
+    } as NodeJS.ProcessEnv);
+
+    expect(fallbackCfg).toMatchObject({
+      host: 'ssl0.ovh.net',
+      user: 'contact@syscodi.org',
+      fromName: 'Sécurité Compte',
+    });
+    expect(isPasswordResetSmtpConfigured({} as NodeJS.ProcessEnv)).toBe(false);
+  });
+
+  test('5. E-mail OTP mot de passe oublié : 6 chiffres visibles et aucune URL syscodi.org', () => {
+    const mail = buildPasswordResetOtpMailOptions(
+      {
+        toEmail: 'chasseur@exemple.sn',
+        recipientName: 'Ibrahima Fall',
+        code: '482915',
+        ttlMinutes: 15,
+      },
+      {
+        fromAddress: 'mon.compte@gmail.com',
+        fromName: 'Sécurité Compte',
+      },
+    );
+
+    expect(mail.to).toBe('chasseur@exemple.sn');
+    expect(mail.text).toContain('482915');
+    expect(mail.html).toContain('4 8 2 9 1 5');
+    expect(mail.text.toLowerCase()).not.toContain('syscodi.org');
+    expect(mail.html.toLowerCase()).not.toContain('syscodi.org');
+    expect(mail.text.toLowerCase()).not.toContain('http://');
+    expect(mail.text.toLowerCase()).not.toContain('https://');
+    expect(mail.html.toLowerCase()).not.toContain('href=');
   });
 });

@@ -1,12 +1,13 @@
 import { resolveDomainLoginTarget, usePortalDomains } from "@/hooks/usePortalDomains";
 import { useDomainVisual } from "@/lib/domainIcons";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Eye, EyeOff, Lock, Mail, User } from "lucide-react";
+import { Eye, EyeOff, Lock, User } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useLocation } from "wouter";
 import { z } from "zod";
 
+import ForgotPasswordDialog from "@/components/auth/ForgotPasswordDialog";
 import { Button } from "@/components/ui/button";
 import {
     Form,
@@ -32,12 +33,14 @@ export default function Login() {
   const { login, isLoading, isAuthenticated, user } = useAuth();
   const {
     isDomainRegistrationEnabled,
+    isDomainPasswordResetEnabled,
     singleVisibleDomain,
     visibleDomaines,
     isLoading: isDomainsLoading,
     isError: isDomainsError,
   } = usePortalDomains();
   const allowChasseSelfRegistration = isDomainRegistrationEnabled("chasse");
+  const allowChassePasswordReset = isDomainPasswordResetEnabled("chasse");
   const [showPassword, setShowPassword] = useState(false);
   const [, setLocation] = useLocation();
   const [loginTheme, setLoginTheme] = useState<{ bgImage?: string; bgColor?: string; primary?: string }>({});
@@ -258,6 +261,17 @@ export default function Login() {
                 )}
               />
 
+              {allowChassePasswordReset && (
+                <div className="flex justify-end -mt-2">
+                  <ForgotPasswordDialog
+                    domain="CHASSE"
+                    accentColor={loginTheme.primary}
+                    triggerClassName="text-xs sm:text-sm font-medium text-green-700 hover:text-green-800 hover:underline transition-colors disabled:opacity-50"
+                    disabled={isLoading}
+                  />
+                </div>
+              )}
+
               <Button
                 type="submit"
                 className="w-full h-12 bg-green-600 hover:bg-green-700 text-white font-medium rounded-lg"
@@ -290,15 +304,6 @@ export default function Login() {
           </Form>
         </div>
       </div>
-
-      {/* Lien de contact compact et responsive */}
-      <a
-        href="mailto:contact@syscodi.org"
-        className="mt-3 sm:mt-0 sm:fixed sm:bottom-3 sm:right-3 z-[110] inline-flex items-center gap-1.5 max-w-[calc(100vw-2rem)] rounded-full bg-slate-900/90 hover:bg-slate-900 text-white hover:text-emerald-300 border border-white/15 px-2.5 py-1 sm:px-3 sm:py-1.5 text-[11px] sm:text-xs font-medium shadow-md backdrop-blur-md transition-colors"
-      >
-        <Mail className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
-        <span className="truncate">contact@syscodi.org</span>
-      </a>
       </div>
     </div>
   );

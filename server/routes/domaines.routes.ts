@@ -11,6 +11,7 @@ import {
   listExportActionRules,
   resetDomaineStats,
   setDomaineActive,
+  setDomainePasswordReset,
   setDomaineSelfRegistration,
   setDomaineVisible,
   updateDomaine,
@@ -42,6 +43,7 @@ router.put('/:id', updateDomaine);
 router.patch('/:id/active/:active', setDomaineActive);
 router.patch('/:id/visible/:visible', setDomaineVisible);
 router.patch('/:id/registration/:enabled', setDomaineSelfRegistration);
+router.patch('/:id/password-reset/:enabled', setDomainePasswordReset);
 router.delete('/:id/hard', deleteDomaine);
 
 export default router;

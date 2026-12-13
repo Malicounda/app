@@ -8,13 +8,23 @@ import { agents, rolesMetier, users } from '../../shared/schema.js';
 import { db, pg } from '../db.js';
 import { storage } from '../storage.js';
 import { ensureRolesMetierPilotageColumns } from './rolesMetier.controller.js';
-import { countVisibleActiveDomaines, isDomainSelfRegistrationAllowed } from './domaines.controller.js';
+import { countVisibleActiveDomaines, isDomainPasswordResetAllowed, isDomainSelfRegistrationAllowed } from './domaines.controller.js';
 import { getSessionInactivityLockMs, getSessionMaxAgeMs } from '../sessionConfig.js';
 import { loadPersistedSessionPolicy } from '../lib/sessionHealth.js';
 import { getJwtSecret } from '../lib/securitySecrets.js';
 import { extractClientIp } from '../lib/clientIp.js';
 import { recordAuthFailure } from '../lib/securityMonitor.js';
 import { disconnectReplacedUserSockets, disconnectSessionSockets } from '../lib/socketAuth.js';
+import { checkDistributedRateLimit } from '../lib/redisClient.js';
+import {
+    issuePasswordResetOtp,
+    normalizeResetEmail,
+    verifyAndConsumePasswordResetOtp,
+} from '../lib/passwordReset.js';
+import {
+    isPasswordResetSmtpConfigured,
+    sendPasswordResetOtpEmail,
+} from '../utils/mailer.js';
 import {
     activateSingleUserSession,
     backfillSessionRouteMap,
@@ -1180,5 +1190,223 @@ export const bulkDeleteActiveSessions = async (req: Request, res: Response) => {
     } catch (error) {
         console.error('[AUTH] Erreur dans bulkDeleteActiveSessions:', error);
         return res.status(500).json({ message: 'Erreur lors de la suppression des sessions' });
+    }
+};
+
+const forgotPasswordSchema = z.object({
+    email: z.string().trim().email('Veuillez saisir une adresse e-mail valide'),
+    domain: z.string().trim().max(80).optional(),
+});
+
+const resetPasswordSchema = z.object({
+    email: z.string().trim().email('Veuillez saisir une adresse e-mail valide'),
+    code: z.string().trim().regex(/^\d{6}$/, 'Le code de vérification doit contenir exactement 6 chiffres'),
+    newPassword: z
+        .string()
+        .min(6, 'Le nouveau mot de passe doit contenir au moins 6 caractères')
+        .max(128, 'Le mot de passe ne peut pas dépasser 128 caractères'),
+    domain: z.string().trim().max(80).optional(),
+});
+
+const GENERIC_FORGOT_PASSWORD_MESSAGE =
+    "Si un compte est associé à cette adresse e-mail, un code de réinitialisation à 6 chiffres vient d'être envoyé (valable 15 minutes).";
+
+function resolveAuthDomain(req: Request, bodyDomain?: string): string {
+    const raw =
+        (typeof bodyDomain === 'string' && bodyDomain.trim()) ||
+        (typeof req.headers['x-domain'] === 'string' && req.headers['x-domain'].trim()) ||
+        'CHASSE';
+    return raw.toUpperCase();
+}
+
+export const forgotPassword = async (req: Request, res: Response) => {
+    try {
+        const parsed = forgotPasswordSchema.safeParse(req.body || {});
+        if (!parsed.success) {
+            return res.status(400).json({
+                message: parsed.error.issues[0]?.message || 'Adresse e-mail invalide',
+            });
+        }
+
+        const domain = resolveAuthDomain(req, parsed.data.domain);
+        const policy = await isDomainPasswordResetAllowed(domain);
+        if (!policy.allowed) {
+            return res.status(403).json({
+                code: policy.reason || 'PASSWORD_RESET_DISABLED',
+                message:
+                    policy.reason === 'DOMAIN_INACTIVE'
+                        ? 'Ce domaine est actuellement inactif.'
+                        : "La réinitialisation de mot de passe n'est pas activée pour ce domaine.",
+            });
+        }
+
+        const email = normalizeResetEmail(parsed.data.email);
+        const clientIp = extractClientIp(req);
+
+        const [ipLimit, emailLimit] = await Promise.all([
+            checkDistributedRateLimit(`pwd-reset-req:ip:${clientIp}`, 10, 15 * 60),
+            checkDistributedRateLimit(`pwd-reset-req:email:${email}`, 3, 15 * 60),
+        ]);
+        if (!ipLimit.allowed || !emailLimit.allowed) {
+            return res.status(429).json({
+                message: 'Trop de demandes de réinitialisation. Veuillez patienter quelques minutes avant de réessayer.',
+            });
+        }
+
+        if (!isPasswordResetSmtpConfigured()) {
+            console.warn('[AUTH] forgotPassword appelé sans configuration SMTP active');
+            return res.status(503).json({
+                message: "Le service d'envoi d'e-mail n'est pas configuré. Contactez un administrateur.",
+            });
+        }
+
+        const userRes = await pg.query(
+            `SELECT id, email, first_name, last_name, is_active, is_suspended
+             FROM users
+             WHERE LOWER(TRIM(email)) = $1
+             ORDER BY id ASC
+             LIMIT 1`,
+            [email],
+        );
+
+        const account = userRes?.rows?.[0] as
+            | {
+                  id: number;
+                  email: string;
+                  first_name: string | null;
+                  last_name: string | null;
+                  is_active: boolean | null;
+                  is_suspended: boolean | null;
+              }
+            | undefined;
+        if (account && account.is_active !== false && account.is_suspended !== true) {
+            const otp = await issuePasswordResetOtp({
+                userId: account.id,
+                email: account.email,
+                domain,
+                ipAddress: clientIp,
+            });
+            const recipientName = [account.first_name, account.last_name].filter(Boolean).join(' ').trim();
+            try {
+                await sendPasswordResetOtpEmail({
+                    toEmail: account.email,
+                    recipientName: recipientName || undefined,
+                    code: otp.code,
+                    ttlMinutes: otp.ttlMinutes,
+                    domainLabel: policy.domaineName || domain,
+                });
+            } catch (mailErr) {
+                console.error('[AUTH] Échec envoi e-mail OTP mot de passe oublié:', mailErr);
+                return res.status(503).json({
+                    message: "Impossible d'envoyer le code pour le moment. Veuillez réessayer dans quelques instants.",
+                });
+            }
+        }
+
+        return res.status(200).json({
+            ok: true,
+            message: GENERIC_FORGOT_PASSWORD_MESSAGE,
+        });
+    } catch (error) {
+        console.error('[AUTH] Erreur dans forgotPassword:', error);
+        return res.status(500).json({
+            message: 'Erreur lors de la demande de réinitialisation du mot de passe',
+        });
+    }
+};
+
+export const resetPassword = async (req: Request, res: Response) => {
+    try {
+        const parsed = resetPasswordSchema.safeParse(req.body || {});
+        if (!parsed.success) {
+            return res.status(400).json({
+                message: parsed.error.issues[0]?.message || 'Données de réinitialisation invalides',
+            });
+        }
+
+        const domain = resolveAuthDomain(req, parsed.data.domain);
+        const policy = await isDomainPasswordResetAllowed(domain);
+        if (!policy.allowed) {
+            return res.status(403).json({
+                code: policy.reason || 'PASSWORD_RESET_DISABLED',
+                message:
+                    policy.reason === 'DOMAIN_INACTIVE'
+                        ? 'Ce domaine est actuellement inactif.'
+                        : "La réinitialisation de mot de passe n'est pas activée pour ce domaine.",
+            });
+        }
+
+        const email = normalizeResetEmail(parsed.data.email);
+        const clientIp = extractClientIp(req);
+
+        const [ipLimit, emailLimit] = await Promise.all([
+            checkDistributedRateLimit(`pwd-reset-verify:ip:${clientIp}`, 15, 15 * 60),
+            checkDistributedRateLimit(`pwd-reset-verify:email:${email}`, 10, 15 * 60),
+        ]);
+        if (!ipLimit.allowed || !emailLimit.allowed) {
+            return res.status(429).json({
+                message: 'Trop de tentatives. Veuillez patienter avant de réessayer.',
+            });
+        }
+
+        const otpResult = await verifyAndConsumePasswordResetOtp({
+            email,
+            code: parsed.data.code,
+        });
+
+        if (!otpResult.ok) {
+            const failReason = 'reason' in otpResult ? otpResult.reason : 'INVALID_CODE';
+            if (failReason === 'MAX_ATTEMPTS') {
+                return res.status(400).json({
+                    code: 'OTP_MAX_ATTEMPTS',
+                    message: 'Trop de tentatives incorrectes. Veuillez demander un nouveau code.',
+                });
+            }
+            if (failReason === 'EXPIRED') {
+                return res.status(400).json({
+                    code: 'OTP_EXPIRED',
+                    message: 'Ce code a expiré. Veuillez demander un nouveau code.',
+                });
+            }
+            return res.status(400).json({
+                code: 'OTP_INVALID',
+                message: 'Code invalide ou expiré. Vérifiez le code reçu ou demandez-en un nouveau.',
+            });
+        }
+
+        const resetUserId = 'userId' in otpResult ? otpResult.userId : 0;
+        const hashedPassword = await hashPassword(parsed.data.newPassword);
+        await pg.query(
+            `UPDATE users
+             SET password = $1, updated_at = NOW()
+             WHERE id = $2`,
+            [hashedPassword, resetUserId],
+        );
+
+        // Révoquer toutes les sessions actives de l'utilisateur après changement de mot de passe
+        await revokeUserActiveSession(resetUserId).catch((err) => {
+            console.warn('[AUTH] Révocation session post-reset échouée:', err);
+        });
+        disconnectReplacedUserSockets(
+            (req.app as any)?.io,
+            (req.app as any)?.userSockets,
+            resetUserId,
+            '__password_reset_revoked__',
+            {
+                code: 'SESSION_REVOKED',
+                reason: 'password_reset',
+                message: "Votre mot de passe vient d'être réinitialisé. Veuillez vous reconnecter.",
+            },
+        );
+
+        return res.status(200).json({
+            ok: true,
+            message: 'Votre mot de passe a été réinitialisé avec succès. Vous pouvez maintenant vous connecter.',
+        });
+    } catch (error) {
+        console.error('[AUTH] Erreur dans resetPassword:', error);
+        return res.status(500).json({
+            message: 'Erreur lors de la réinitialisation du mot de passe',
+        });
     }
 };
