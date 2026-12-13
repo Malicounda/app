@@ -116,14 +116,14 @@ export async function issuePasswordResetOtp(params: {
   await pg.query(
     `INSERT INTO password_reset_tokens
        (user_id, email, domain, code_hash, attempts, max_attempts, expires_at, ip_address)
-     VALUES ($1, $2, $3, $4, 0, $5, $6, $7)`,
+     VALUES ($1, $2, $3, $4, 0, $5, $6::timestamptz, $7)`,
     [
       params.userId,
       normalizedEmail,
       String(params.domain || 'CHASSE').trim().toUpperCase(),
       codeHash,
       PASSWORD_RESET_MAX_ATTEMPTS,
-      expiresAt,
+      expiresAt.toISOString(),
       params.ipAddress ? String(params.ipAddress).slice(0, 128) : null,
     ],
   );

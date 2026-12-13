@@ -1689,6 +1689,20 @@ router.put('/:id', isAuthenticated, async (req, res) => {
     if (error instanceof z.ZodError) {
       return res.status(400).json({ message: "Données de mise à jour invalides", errors: error.errors });
     }
+    const pgErr = error?.cause ?? error;
+    if (pgErr?.code === '23505') {
+      const constraint = String(pgErr?.constraint_name || pgErr?.constraint || '').toLowerCase();
+      if (constraint.includes('email')) {
+        return res.status(409).json({ message: "Cette adresse e-mail est déjà utilisée par un autre compte." });
+      }
+      if (constraint.includes('username')) {
+        return res.status(409).json({ message: "Ce nom d'utilisateur est déjà utilisé par un autre compte." });
+      }
+      if (constraint.includes('matricule')) {
+        return res.status(409).json({ message: "Ce matricule est déjà utilisé par un autre compte." });
+      }
+      return res.status(409).json({ message: "Une valeur unique (e-mail, identifiant ou matricule) est déjà utilisée par un autre compte." });
+    }
     console.error("Erreur lors de la mise à jour de l'utilisateur:", error);
     res.status(500).json({ message: error.message || "Erreur interne du serveur lors de la mise à jour" });
   }

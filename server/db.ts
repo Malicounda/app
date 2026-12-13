@@ -68,7 +68,11 @@ export const db = drizzle(client, { schema });
 export const pg = {
   query: async (text: string, params?: any[]) => {
     // La lib 'postgres' accepte un SQL + tableau de paramètres via .unsafe
-    const rows = await client.unsafe(text, params as any);
+    // Normalise les instances Date en chaîne ISO (postgres.js unsafe rejette les objets Date bruts)
+    const normalizedParams = Array.isArray(params)
+      ? params.map((p) => (p instanceof Date ? p.toISOString() : p))
+      : params;
+    const rows = await client.unsafe(text, normalizedParams as any);
     return { rows } as { rows: any[] };
   },
 };

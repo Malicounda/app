@@ -47,4 +47,9 @@ describe('Password reset OTP cryptography & validation', () => {
     expect(indexSrc).toContain("'/api/auth/forgot-password', '/api/v1/auth/forgot-password'");
     expect(indexSrc).toContain("'/api/auth/reset-password', '/api/v1/auth/reset-password'");
   });
+
+  test('5. expires_at est sérialisé en ISO string (compatible postgres.js unsafe)', () => {
+    const resetSrc = fs.readFileSync(path.resolve(process.cwd(), 'server', 'lib', 'passwordReset.ts'), 'utf8');
+    expect(resetSrc).toContain('expiresAt.toISOString()');
+  });
 });
