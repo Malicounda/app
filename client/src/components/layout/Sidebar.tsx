@@ -35,7 +35,8 @@ import { useNavMenuPolicy } from '@/hooks/useNavMenuPolicy';
 import { cn } from '@/lib/utils';
 import { getUserSubType, isUserSuperAdmin } from '@/utils/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, Activity, Server, Database, Archive } from 'lucide-react';
+import { FileText, Activity, Server, Database, Archive, SlidersHorizontal } from 'lucide-react';
+import { useAppearanceStore } from '@/stores/useAppearanceStore';
 import { type ComponentProps, useCallback, useEffect, useState } from 'react';
 import { Link as WouterLink, useLocation } from 'wouter';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
@@ -54,7 +55,9 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
 
   const isSuperAdminNav = isUserSuperAdmin(user);
   const subType = getUserSubType(user);
-  const { disabledSet, isPathAllowed, isLoading: isNavPolicyLoading } = useNavMenuPolicy();
+  const { disabledSet, isPathAllowed, isMenuPageVisible, isLoading: isNavPolicyLoading } = useNavMenuPolicy();
+  const openAppearancePanel = useAppearanceStore((s) => s.openPanel);
+  const canShowAppearanceButton = isSuperAdminNav || isMenuPageVisible('appearance');
 
   // Enveloppe légère autour de Wouter Link : masque dynamiquement les pages désactivées par le SuperAdmin
   const Link = useCallback(
@@ -1764,6 +1767,33 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
           </>
         )}
         </div>
+
+        {/* Raccourci Apparence (contrôlable par le Super-Admin via Menus & Visibilité des pages) */}
+        {canShowAppearanceButton && (
+          <div className={cn(
+            "shrink-0 border-t px-2 py-2",
+            isSuperAdminNav ? 'border-[#3d4947]' : 'border-gray-200'
+          )}>
+            <button
+              type="button"
+              onClick={() => {
+                handleLinkClick();
+                openAppearancePanel();
+              }}
+              title="Apparence et affichage"
+              className={cn(
+                "w-full flex items-center rounded-lg transition-colors whitespace-nowrap",
+                collapsed ? "justify-center px-2 py-2" : "gap-3 px-3 py-2 text-sm font-medium",
+                isSuperAdminNav
+                  ? "text-slate-300 hover:bg-teal-900/30 hover:text-teal-300"
+                  : "text-gray-700 hover:bg-gray-100 hover:text-gray-900"
+              )}
+            >
+              <SlidersHorizontal className="h-5 w-5 shrink-0 text-emerald-600" />
+              {!collapsed && <span className="truncate">Apparence</span>}
+            </button>
+          </div>
+        )}
 
         {/* Bloc branding SCODI collé en bas */}
         <div className={cn(

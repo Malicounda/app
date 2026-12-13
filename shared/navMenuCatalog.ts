@@ -237,6 +237,13 @@ export const NAV_MENU_CATALOG: NavMenuCatalogItem[] = [
     paths: ['/reboisement', '/reforestation'],
     roles: ['admin', 'agent', 'sub-agent'],
   },
+  {
+    key: 'appearance',
+    label: 'Apparence',
+    category: 'Général',
+    paths: ['/appearance'],
+    roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire', 'kpi-observer'],
+  },
 ];
 
 export const VALID_NAV_PAGE_KEYS = new Set(NAV_MENU_CATALOG.map((item) => item.key));

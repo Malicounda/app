@@ -128,6 +128,8 @@ const Taxes = lazy(() => import("@/pages/Taxes"));
 const TriageDashboard = lazy(() => import("@/pages/triage/TriageDashboard"));
 
 import AppErrorDialog from "@/components/ui/AppErrorDialog";
+import AppearanceManager from "@/components/appearance/AppearanceManager";
+import AppearanceDialog from "@/components/appearance/AppearanceDialog";
 import { queryClient } from "./lib/queryClient";
 
 function ProfileRouteGuard() {
@@ -1486,6 +1488,8 @@ function AppContent() {
   return (
     <>
       <GlobalThemeLoader />
+      <AppearanceManager />
+      <AppearanceDialog />
       <NetworkStatusBanner />
       <Suspense fallback={<PageLoader />}>
         <Router />

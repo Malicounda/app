@@ -18,6 +18,7 @@ import Sidebar from "./Sidebar";
 import Navbar from "./Navbar";
 import AmodiataireNavBar from "./AmodiataireNavBar";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
+import { useAppearanceStore } from "@/stores/useAppearanceStore";
 
 interface MainLayoutProps {
   children: React.ReactNode;
@@ -167,13 +168,9 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
       window.removeEventListener('scodi:navigate', navHandler);
     };
   }, [setLocation]);
-  // État pour sidebar rétractée (rail à icônes) sur desktop + déploiement temporaire au survol si repliée via bouton
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
-    try {
-      const v = localStorage.getItem('sidebar:collapsed');
-      return v === '1';
-    } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  return false;  }
-  });
+  // État pour sidebar rétractée (rail à icônes) synchronisé avec le store Zustand d'apparence (isolé par compte)
+  const isSidebarCollapsed = useAppearanceStore((s) => s.prefs.sidebarCollapsed);
+  const updateAppearancePrefs = useAppearanceStore((s) => s.updatePrefs);
   const [isSidebarHovered, setIsSidebarHovered] = useState<boolean>(false);
   const isEffectiveSidebarCollapsed = isSidebarCollapsed && !isSidebarHovered;
 
@@ -190,11 +187,8 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
 
     const handleToggleSidebarCollapse = () => {
       setIsSidebarHovered(false);
-      setIsSidebarCollapsed((prev) => {
-        const next = !prev;
-        try { localStorage.setItem('sidebar:collapsed', next ? '1' : '0'); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-        return next;
-      });
+      const current = useAppearanceStore.getState().prefs.sidebarCollapsed;
+      updateAppearancePrefs({ sidebarCollapsed: !current });
     };
 
     window.addEventListener('toggle-sidebar', handleToggleSidebar);

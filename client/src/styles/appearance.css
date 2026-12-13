@@ -1,0 +1,224 @@
+/* ============================================================================
+   Gestionnaire d'apparence personnelle SCODI (isolé par compte sur l'appareil)
+   - Piloté via attributs orthogonaux sur <html> :
+       data-ui-header="compact" | "minimal"
+       data-ui-density="compact" | "comfortable"
+       data-ui-mode="light" | "dark" | "high-contrast"
+   - Préserve 100 % la charte institutionnelle (GlobalThemeLoader) par défaut,
+     les cartes Leaflet / MapLibre, les portails Radix et le calage au viewport.
+   ============================================================================ */
+
+/* ----------------------------------------------------------------------------
+   1. HAUTEUR & STYLE DE L'EN-TÊTE (#app-header et ReforestLayout)
+   ---------------------------------------------------------------------------- */
+
+html[data-ui-header="compact"] #app-header {
+  padding-top: 0.25rem !important;
+  padding-bottom: 0.25rem !important;
+  min-height: 44px;
+}
+
+html[data-ui-header="compact"] #app-header .header-ministry-line3,
+html[data-ui-header="compact"] #app-header .header-pill-subtitle {
+  display: none !important;
+}
+
+html[data-ui-header="compact"] #app-header .header-center-pill {
+  padding-top: 0.2rem !important;
+  padding-bottom: 0.2rem !important;
+}
+
+html[data-ui-header="compact"] #app-header .header-flag-img {
+  width: 24px !important;
+  height: 18px !important;
+}
+
+html[data-ui-header="minimal"] #app-header {
+  padding-top: 0.2rem !important;
+  padding-bottom: 0.2rem !important;
+  min-height: 38px;
+}
+
+html[data-ui-header="minimal"] #app-header .header-ministry-line2,
+html[data-ui-header="minimal"] #app-header .header-ministry-line3,
+html[data-ui-header="minimal"] #app-header .header-pill-subtitle {
+  display: none !important;
+}
+
+html[data-ui-header="minimal"] #app-header .header-center-pill {
+  padding: 0.15rem 0.65rem !important;
+}
+
+html[data-ui-header="minimal"] #app-header .header-flag-img {
+  width: 22px !important;
+  height: 15px !important;
+}
+
+/* En-tête Reboisement */
+html[data-ui-header="compact"] .reforest-header-inner {
+  padding-top: 0.35rem !important;
+  padding-bottom: 0.35rem !important;
+}
+
+html[data-ui-header="minimal"] .reforest-header-inner {
+  padding-top: 0.2rem !important;
+  padding-bottom: 0.2rem !important;
+}
+
+/* ----------------------------------------------------------------------------
+   2. DENSITÉ D'AFFICHAGE (Tableaux, Cartes, Conteneurs)
+   ---------------------------------------------------------------------------- */
+
+html[data-ui-density="compact"] .page-frame-container {
+  padding-top: 0.25rem;
+}
+
+html[data-ui-density="compact"] .page-frame-inner {
+  padding-left: 0.65rem;
+  padding-right: 0.65rem;
+}
+
+html[data-ui-density="compact"] .page-frame-inner table th,
+html[data-ui-density="compact"] .page-frame-inner table td {
+  padding-top: 0.35rem !important;
+  padding-bottom: 0.35rem !important;
+  padding-left: 0.5rem !important;
+  padding-right: 0.5rem !important;
+}
+
+html[data-ui-density="comfortable"] .page-frame-inner table th,
+html[data-ui-density="comfortable"] .page-frame-inner table td {
+  padding-top: 0.85rem !important;
+  padding-bottom: 0.85rem !important;
+}
+
+/* ----------------------------------------------------------------------------
+   3. MODE VISUEL PERSONNEL : CLAIR FORCÉ (neutralise un thème sombre global)
+   ---------------------------------------------------------------------------- */
+
+html[data-ui-mode="light"] body,
+html[data-ui-mode="light"] .main-content,
+html[data-ui-mode="light"] .page-frame-container,
+html[data-ui-mode="light"] .page-frame-inner {
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
+}
+
+html[data-ui-mode="light"] .page-frame-inner h1,
+html[data-ui-mode="light"] .page-frame-inner h2,
+html[data-ui-mode="light"] .page-frame-inner .page-title {
+  color: #0f172a !important;
+}
+
+html[data-ui-mode="light"] .bg-card,
+html[data-ui-mode="light"] .card {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border-color: #e2e8f0 !important;
+}
+
+/* ----------------------------------------------------------------------------
+   4. MODE VISUEL PERSONNEL : SOMBRE CONFORT (sans altérer Leaflet / MapLibre)
+   ---------------------------------------------------------------------------- */
+
+html[data-ui-mode="dark"] body,
+html[data-ui-mode="dark"] .main-content,
+html[data-ui-mode="dark"] .page-frame-container,
+html[data-ui-mode="dark"] .page-frame-inner {
+  background-color: #0f172a !important;
+  color: #e2e8f0 !important;
+}
+
+html[data-ui-mode="dark"] .sidebar,
+html[data-ui-mode="dark"] .sidebar-desktop {
+  background-color: #0b1120 !important;
+  border-right-color: #1e293b !important;
+  color: #cbd5e1 !important;
+}
+
+html[data-ui-mode="dark"] .sidebar a,
+html[data-ui-mode="dark"] .sidebar button {
+  color: #cbd5e1 !important;
+}
+
+html[data-ui-mode="dark"] .sidebar a:hover,
+html[data-ui-mode="dark"] .sidebar button:hover {
+  background-color: rgba(56, 189, 248, 0.12) !important;
+  color: #f8fafc !important;
+}
+
+html[data-ui-mode="dark"] .page-frame-inner h1,
+html[data-ui-mode="dark"] .page-frame-inner h2,
+html[data-ui-mode="dark"] .page-frame-inner .page-title {
+  color: #f8fafc !important;
+}
+
+html[data-ui-mode="dark"] .bg-card,
+html[data-ui-mode="dark"] .card,
+html[data-ui-mode="dark"] [role="dialog"] {
+  background-color: #1e293b !important;
+  color: #e2e8f0 !important;
+  border-color: #334155 !important;
+}
+
+html[data-ui-mode="dark"] .page-frame-inner .bg-white:not(.leaflet-container *):not(.maplibregl-map *),
+html[data-ui-mode="dark"] .page-frame-inner .bg-slate-50:not(.leaflet-container *),
+html[data-ui-mode="dark"] .page-frame-inner .bg-gray-50:not(.leaflet-container *) {
+  background-color: #1e293b !important;
+  color: #e2e8f0 !important;
+  border-color: #334155 !important;
+}
+
+html[data-ui-mode="dark"] .page-frame-inner table thead th,
+html[data-ui-mode="dark"] .table-sticky thead th {
+  background-color: #0f172a !important;
+  color: #e2e8f0 !important;
+  border-color: #334155 !important;
+}
+
+html[data-ui-mode="dark"] .page-frame-inner table td,
+html[data-ui-mode="dark"] .page-frame-inner table tr {
+  border-color: #334155 !important;
+  color: #e2e8f0 !important;
+}
+
+html[data-ui-mode="dark"] input:not([type="color"]):not([type="checkbox"]):not([type="radio"]),
+html[data-ui-mode="dark"] select,
+html[data-ui-mode="dark"] textarea {
+  background-color: #0f172a !important;
+  color: #f8fafc !important;
+  border-color: #475569 !important;
+}
+
+html[data-ui-mode="dark"] .text-muted-foreground,
+html[data-ui-mode="dark"] .text-slate-500,
+html[data-ui-mode="dark"] .text-gray-500 {
+  color: #94a3b8 !important;
+}
+
+/* ----------------------------------------------------------------------------
+   5. MODE VISUEL PERSONNEL : CONTRASTE ÉLEVÉ (Lisibilité terrain plein soleil)
+   ---------------------------------------------------------------------------- */
+
+html[data-ui-mode="high-contrast"] body,
+html[data-ui-mode="high-contrast"] .main-content,
+html[data-ui-mode="high-contrast"] .page-frame-container,
+html[data-ui-mode="high-contrast"] .page-frame-inner {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+}
+
+html[data-ui-mode="high-contrast"] .bg-card,
+html[data-ui-mode="high-contrast"] .card,
+html[data-ui-mode="high-contrast"] table,
+html[data-ui-mode="high-contrast"] input,
+html[data-ui-mode="high-contrast"] select,
+html[data-ui-mode="high-contrast"] textarea {
+  border-color: #0f172a !important;
+  color: #000000 !important;
+}
+
+html[data-ui-mode="high-contrast"] *:focus-visible {
+  outline: 2.5px solid #0284c7 !important;
+  outline-offset: 2px !important;
+}

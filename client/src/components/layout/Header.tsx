@@ -122,36 +122,36 @@ export default function Header({ hideMenuToggle = false, isPilotage = false }: H
 
         {/* Bouton avec le drapeau du Sénégal pour desktop (ne doit pas ouvrir la sidebar) */}
         <button
-          className="hidden md:flex text-white bg-transparent border-none cursor-default mr-2 items-center"
+          className="hidden md:flex text-white bg-transparent border-none cursor-default mr-2 items-center shrink-0"
           onClick={(e) => e.stopPropagation()}
           aria-label="Drapeau du Sénégal"
           type="button"
         >
-          <img src="/assets/Flag_of_Senegal.svg" alt="Drapeau du Sénégal" width="30" height="24" className="mr-2" />
+          <img src="/assets/Flag_of_Senegal.svg" alt="Drapeau du Sénégal" width="30" height="24" className="header-flag-img mr-2 transition-all" />
         </button>
 
-        <div className="leading-3 sm:leading-tight">
-          <h1 className="uppercase text-[8px] sm:text-xs font-semibold">République du Sénégal</h1>
-          <p className="uppercase text-[7px] sm:text-[10px] whitespace-normal break-words">
-            Ministère de l'Environnement
+        <div className="leading-snug py-0.5">
+          <h1 className="uppercase text-[9px] sm:text-xs font-semibold leading-tight">République du Sénégal</h1>
+          <p className="header-ministry-line2 uppercase text-[7px] sm:text-[10px] leading-tight whitespace-normal break-words">
+            Ministère de l&apos;Environnement
             <br className="md:hidden" />
-            et de la Transition Écologique
+            {' '}et de la Transition Écologique
           </p>
-          <p className="uppercase text-[9px] hidden sm:block">Direction des Eaux et Forêts, Chasse et Conservation des Sols</p>
+          <p className="header-ministry-line3 uppercase text-[9px] leading-tight hidden sm:block">Direction des Eaux et Forêts, Chasse et Conservation des Sols</p>
         </div>
       </div>
 
       {/* Titre centré dynamique selon le rôle */}
       <div className="absolute left-1/2 -translate-x-1/2 hidden md:flex items-center justify-center pointer-events-none">
         <div
-          className={`flex items-center gap-2 px-3.5 py-1.5 rounded-full border backdrop-blur-sm ${
+          className={`header-center-pill flex items-center gap-2 px-3.5 py-1.5 rounded-full border backdrop-blur-sm transition-all ${
             isLightPilotageHeader
               ? 'bg-white/85 border-emerald-300 text-emerald-950 shadow-xs'
               : 'bg-black/20 border-white/10'
           }`}
         >
           <div
-            className={`w-7 h-7 rounded-full flex items-center justify-center ${
+            className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
               isLightPilotageHeader ? 'bg-emerald-100' : 'bg-white/20'
             }`}
           >
@@ -166,7 +166,7 @@ export default function Header({ hideMenuToggle = false, isPilotage = false }: H
               {isSuperAdmin ? "Super-Administrateur Central" : isPilotage ? "Pilotage Territorial" : "Gestion de la Faune"}
             </div>
             <div
-              className={`text-[9px] sm:text-[10px] font-medium ${
+              className={`header-pill-subtitle text-[9px] sm:text-[10px] font-medium ${
                 isSuperAdmin
                   ? 'text-teal-200 opacity-90'
                   : isLightPilotageHeader
