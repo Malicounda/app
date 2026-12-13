@@ -52,6 +52,7 @@ export default function AlerteLogin() {
   } = usePortalDomains();
   const allowAlertePasswordReset = isDomainPasswordResetEnabled("alerte");
   const [, setLocation] = useLocation();
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [loginTheme, setLoginTheme] = useState<{ bgImage?: string; bgColor?: string; primary?: string }>({});
 
   useEffect(() => {
@@ -261,12 +262,14 @@ export default function AlerteLogin() {
 
             {allowAlertePasswordReset && (
               <div className="flex justify-end -mt-2">
-                <ForgotPasswordDialog
-                  domain="ALERTE"
-                  accentColor={loginTheme.primary || "#d97706"}
-                  triggerClassName="text-xs sm:text-sm font-medium text-amber-700 hover:text-amber-800 hover:underline transition-colors disabled:opacity-50"
+                <button
+                  type="button"
                   disabled={isLoading}
-                />
+                  onClick={() => setShowForgotPassword(true)}
+                  className="text-xs sm:text-sm font-medium text-amber-700 hover:text-amber-800 hover:underline transition-colors disabled:opacity-50"
+                >
+                  Mot de passe oublié ?
+                </button>
               </div>
             )}
 
@@ -295,6 +298,13 @@ export default function AlerteLogin() {
       <LicenseDialog
         isOpen={showLicense}
         onClose={() => setShowLicense(false)}
+      />
+
+      <ForgotPasswordDialog
+        open={showForgotPassword}
+        onOpenChange={setShowForgotPassword}
+        domain="ALERTE"
+        accentColor={loginTheme.primary || "#d97706"}
       />
     </div>
   );

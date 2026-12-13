@@ -353,6 +353,8 @@ app.use(['/api/auth/login', '/api/v1/auth/login'], authLimiter);
 app.use(['/api/auth/register', '/api/v1/auth/register'], authLimiter);
 app.use(['/api/auth/forgot-password', '/api/v1/auth/forgot-password'], authLimiter);
 app.use(['/api/auth/reset-password', '/api/v1/auth/reset-password'], authLimiter);
+app.use(['/api/auth/check-email', '/api/v1/auth/check-email'], authLimiter);
+app.use(['/api/auth/check-username', '/api/v1/auth/check-username'], authLimiter);
 app.use(['/api/users/register', '/api/v1/users/register'], authLimiter);
 app.use('/api', apiLimiter);
 

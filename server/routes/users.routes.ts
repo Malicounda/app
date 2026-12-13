@@ -8,6 +8,7 @@ import { db } from '../db.js';
 import { getDepartementCentroid, getRegionCentroid } from '../lib/geoAgentLookup.js';
 import { resolveUserActiveDomains, syncUserDomainToAffectation } from '../lib/agentSyncUtils.js';
 import { buildParticipantMap } from '../lib/messagingParticipants.js';
+import { comparePassword } from '../lib/passwordHash.js';
 import { isAdmin, isAdminAgentOrSubAgent } from '../src/middleware/roles.js';
 import { DatabaseStorage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
@@ -1560,6 +1561,34 @@ router.put('/:id', isAuthenticated, async (req, res) => {
       return res.status(403).json({ message: "Non autorisé à modifier le grade/genre." });
     }
 
+    // Durcissement OWASP : tout changement d'e-mail ou de mot de passe sur son propre compte exige le mot de passe actuel
+    const isSelfUpdate = Number(currentUser.id) === userIdToUpdate;
+    const isChangingEmail =
+      validatedData.email !== undefined &&
+      String(validatedData.email).trim().toLowerCase() !== String((targetUser as any).email || '').trim().toLowerCase();
+    const isChangingPassword = Boolean(validatedData.password);
+
+    if (isSelfUpdate && (isChangingEmail || isChangingPassword)) {
+      const providedCurrentPassword =
+        typeof rawBody?.currentPassword === 'string' ? rawBody.currentPassword : '';
+      if (!providedCurrentPassword) {
+        return res.status(400).json({
+          code: 'CURRENT_PASSWORD_REQUIRED',
+          message: "Veuillez saisir votre mot de passe actuel pour confirmer cette modification.",
+        });
+      }
+      const storedPassword = String((targetUser as any).password || '');
+      const validCurrent = storedPassword
+        ? await comparePassword(providedCurrentPassword, storedPassword)
+        : false;
+      if (!validCurrent) {
+        return res.status(403).json({
+          code: 'INVALID_CURRENT_PASSWORD',
+          message: "Mot de passe actuel incorrect.",
+        });
+      }
+    }
+
     const updateValues: Partial<typeof usersTableSchema.$inferInsert> = {};
 
     Object.keys(validatedData).forEach(key => {
@@ -1693,15 +1722,15 @@ router.put('/:id', isAuthenticated, async (req, res) => {
     if (pgErr?.code === '23505') {
       const constraint = String(pgErr?.constraint_name || pgErr?.constraint || '').toLowerCase();
       if (constraint.includes('email')) {
-        return res.status(409).json({ message: "Cette adresse e-mail est déjà utilisée par un autre compte." });
+        return res.status(409).json({ message: "Impossible d'utiliser cette adresse e-mail. Veuillez en choisir une autre." });
       }
       if (constraint.includes('username')) {
-        return res.status(409).json({ message: "Ce nom d'utilisateur est déjà utilisé par un autre compte." });
+        return res.status(409).json({ message: "Impossible d'utiliser ce nom d'utilisateur. Veuillez en choisir un autre." });
       }
       if (constraint.includes('matricule')) {
-        return res.status(409).json({ message: "Ce matricule est déjà utilisé par un autre compte." });
+        return res.status(409).json({ message: "Impossible d'utiliser ce matricule. Veuillez vérifier votre saisie." });
       }
-      return res.status(409).json({ message: "Une valeur unique (e-mail, identifiant ou matricule) est déjà utilisée par un autre compte." });
+      return res.status(409).json({ message: "Impossible d'enregistrer ces informations. Veuillez vérifier votre saisie." });
     }
     console.error("Erreur lors de la mise à jour de l'utilisateur:", error);
     res.status(500).json({ message: error.message || "Erreur interne du serveur lors de la mise à jour" });

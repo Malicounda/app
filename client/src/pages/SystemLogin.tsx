@@ -36,6 +36,7 @@ export default function SystemLogin() {
   } = usePortalDomains();
   const allowSystemPasswordReset = isDomainPasswordResetEnabled("system");
   const [showPassword, setShowPassword] = useState(false);
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [, setLocation] = useLocation();
 
   useEffect(() => {
@@ -214,12 +215,14 @@ export default function SystemLogin() {
 
               {allowSystemPasswordReset && (
                 <div className="flex justify-end -mt-2">
-                  <ForgotPasswordDialog
-                    domain="SYSTEM"
-                    accentColor="#475569"
-                    triggerClassName="text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 hover:underline transition-colors disabled:opacity-50"
+                  <button
+                    type="button"
                     disabled={isLoading}
-                  />
+                    onClick={() => setShowForgotPassword(true)}
+                    className="text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 hover:underline transition-colors disabled:opacity-50"
+                  >
+                    Mot de passe oublié ?
+                  </button>
                 </div>
               )}
 
@@ -252,6 +255,12 @@ export default function SystemLogin() {
           />
         </div>
       </footer>
+      <ForgotPasswordDialog
+        open={showForgotPassword}
+        onOpenChange={setShowForgotPassword}
+        domain="SYSTEM"
+        accentColor="#475569"
+      />
     </div>
   );
 }

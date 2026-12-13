@@ -257,6 +257,7 @@ export default function HunterProfilePage() {
 
   const [credentialsForm, setCredentialsForm] = useState({
     username: "",
+    currentPassword: "",
     password: "",
     confirmPassword: ""
   });
@@ -283,7 +284,7 @@ export default function HunterProfilePage() {
         description: "Données mises à jour avec succès.",
         variant: "default",
       });
-      setCredentialsForm(prev => ({ ...prev, password: "", confirmPassword: "" }));
+      setCredentialsForm(prev => ({ ...prev, currentPassword: "", password: "", confirmPassword: "" }));
       setUnlockUsername(false);
       setUnlockPassword(false);
     },
@@ -825,7 +826,7 @@ export default function HunterProfilePage() {
                       onClick={() => {
                         setUnlockPassword(!unlockPassword);
                         if (unlockPassword) {
-                          setCredentialsForm(prev => ({ ...prev, password: "", confirmPassword: "" }));
+                          setCredentialsForm(prev => ({ ...prev, currentPassword: "", password: "", confirmPassword: "" }));
                         }
                       }}
                     >
@@ -851,21 +852,34 @@ export default function HunterProfilePage() {
                   </div>
                 </div>
                 {credentialsForm.password.length > 0 && (
-                  <div className="space-y-2">
-                    <Label>Confirmer le mot de passe</Label>
-                    <div className="relative">
+                  <>
+                    <div className="space-y-2">
+                      <Label>Confirmer le mot de passe</Label>
+                      <div className="relative">
+                        <Input
+                          type={showPassword ? "text" : "password"}
+                          placeholder="Répétez le nouveau mot de passe"
+                          value={credentialsForm.confirmPassword}
+                          onChange={e => setCredentialsForm(prev => ({ ...prev, confirmPassword: e.target.value }))}
+                          className={`pr-10 ${credentialsForm.confirmPassword && credentialsForm.password !== credentialsForm.confirmPassword ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
+                        />
+                      </div>
+                      {credentialsForm.confirmPassword && credentialsForm.password !== credentialsForm.confirmPassword && (
+                        <p className="text-xs text-red-500">Les mots de passe ne correspondent pas.</p>
+                      )}
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Mot de passe actuel (requis)</Label>
                       <Input
                         type={showPassword ? "text" : "password"}
-                        placeholder="Répétez le nouveau mot de passe"
-                        value={credentialsForm.confirmPassword}
-                        onChange={e => setCredentialsForm(prev => ({ ...prev, confirmPassword: e.target.value }))}
-                        className={`pr-10 ${credentialsForm.confirmPassword && credentialsForm.password !== credentialsForm.confirmPassword ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
+                        autoComplete="current-password"
+                        placeholder="Saisissez votre mot de passe actuel"
+                        value={credentialsForm.currentPassword}
+                        onChange={e => setCredentialsForm(prev => ({ ...prev, currentPassword: e.target.value }))}
+                        className="border-amber-300"
                       />
                     </div>
-                    {credentialsForm.confirmPassword && credentialsForm.password !== credentialsForm.confirmPassword && (
-                      <p className="text-xs text-red-500">Les mots de passe ne correspondent pas.</p>
-                    )}
-                  </div>
+                  </>
                 )}
               </div>
               <div className="mt-4 flex justify-end max-w-2xl">
@@ -895,8 +909,19 @@ export default function HunterProfilePage() {
                       });
                       return;
                     }
+                    if (unlockPassword && credentialsForm.password && !credentialsForm.currentPassword.trim()) {
+                      toast({
+                        title: "Confirmation requise",
+                        description: "Veuillez saisir votre mot de passe actuel.",
+                        variant: "destructive",
+                      });
+                      return;
+                    }
                     const payload: any = { username: credentialsForm.username };
-                    if (unlockPassword && credentialsForm.password) payload.password = credentialsForm.password;
+                    if (unlockPassword && credentialsForm.password) {
+                      payload.password = credentialsForm.password;
+                      payload.currentPassword = credentialsForm.currentPassword;
+                    }
                     updateCredentialsMutation.mutate(payload);
                   }}
                   disabled={

@@ -57,6 +57,8 @@ export default function ProfilePage() {
   const [editMode, setEditMode] = useState(false);
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -109,6 +111,8 @@ export default function ProfilePage() {
       await refreshUser();
       toast({ title: "Profil mis à jour" });
       setEditMode(false);
+      setCurrentPassword("");
+      setShowCurrentPassword(false);
       setPassword("");
       setConfirmPassword("");
       setShowPassword(false);
@@ -497,6 +501,31 @@ export default function ProfilePage() {
                         </div>
                       </div>
                     )}
+
+                    {(email.trim().toLowerCase() !== String(user.email || "").trim().toLowerCase() || Boolean(password)) && (
+                      <div className="space-y-2 sm:col-span-2 animate-in slide-in-from-top-2 duration-200">
+                        <Label className="text-slate-700 font-medium ml-1">
+                          {isAlerteDomain ? "Code secret actuel (requis pour confirmer)" : "Mot de passe actuel (requis pour confirmer)"}
+                        </Label>
+                        <div className="relative">
+                          <Input
+                            type={showCurrentPassword ? "text" : "password"}
+                            autoComplete="current-password"
+                            value={currentPassword}
+                            onChange={(e) => setCurrentPassword(e.target.value)}
+                            placeholder={isAlerteDomain ? "Saisissez votre code secret actuel" : "Saisissez votre mot de passe actuel"}
+                            className="rounded-xl border-amber-300 focus:ring-emerald-500 h-11 pr-12"
+                          />
+                          <button
+                            type="button"
+                            className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                            onClick={() => setShowCurrentPassword(!showCurrentPassword)}
+                          >
+                            {showCurrentPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-col sm:flex-row gap-3 pt-2 border-t border-slate-100">
@@ -505,6 +534,8 @@ export default function ProfilePage() {
                       className="flex-1 rounded-2xl py-5 border-slate-200 text-slate-600"
                       onClick={() => {
                         setEditMode(false);
+                        setCurrentPassword("");
+                        setShowCurrentPassword(false);
                         setPassword("");
                         setConfirmPassword("");
                       }}
@@ -519,6 +550,8 @@ export default function ProfilePage() {
                       }`}
                       disabled={updateMyProfileMutation.isPending}
                       onClick={() => {
+                        const emailChanged =
+                          email.trim().toLowerCase() !== String(user.email || "").trim().toLowerCase();
                         if (password && password !== confirmPassword) {
                           toast({
                             title: "Erreur",
@@ -527,10 +560,19 @@ export default function ProfilePage() {
                           });
                           return;
                         }
+                        if ((emailChanged || password) && !currentPassword.trim()) {
+                          toast({
+                            title: "Confirmation requise",
+                            description: "Veuillez saisir votre mot de passe actuel pour confirmer cette modification.",
+                            variant: "destructive",
+                          });
+                          return;
+                        }
                         updateMyProfileMutation.mutate({
                           email: email.trim(),
                           phone: phone.trim(),
                           ...(password ? { password } : {}),
+                          ...(emailChanged || password ? { currentPassword } : {}),
                         });
                       }}
                     >

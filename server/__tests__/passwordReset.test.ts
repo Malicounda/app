@@ -52,4 +52,28 @@ describe('Password reset OTP cryptography & validation', () => {
     const resetSrc = fs.readFileSync(path.resolve(process.cwd(), 'server', 'lib', 'passwordReset.ts'), 'utf8');
     expect(resetSrc).toContain('expiresAt.toISOString()');
   });
+
+  test('6. Durcissement OWASP : ForgotPasswordDialog hors <Form>, stopPropagation, currentPassword requis et 409 neutre', () => {
+    const dialogSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'client', 'src', 'components', 'auth', 'ForgotPasswordDialog.tsx'),
+      'utf8',
+    );
+    expect(dialogSrc).toContain('e.stopPropagation()');
+    expect(dialogSrc).toContain('silent: true');
+
+    for (const page of ['Login.tsx', 'AlerteLogin.tsx', 'ReboisementLogin.tsx', 'SystemLogin.tsx']) {
+      const src = fs.readFileSync(path.resolve(process.cwd(), 'client', 'src', 'pages', page), 'utf8');
+      const formCloseIdx = src.lastIndexOf('</Form>');
+      const dialogMountIdx = src.lastIndexOf('<ForgotPasswordDialog');
+      expect(formCloseIdx).toBeGreaterThan(-1);
+      expect(dialogMountIdx).toBeGreaterThan(formCloseIdx);
+    }
+
+    const usersRouteSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'server', 'routes', 'users.routes.ts'),
+      'utf8',
+    );
+    expect(usersRouteSrc).toContain('CURRENT_PASSWORD_REQUIRED');
+    expect(usersRouteSrc).toContain("Impossible d'utiliser cette adresse e-mail");
+  });
 });

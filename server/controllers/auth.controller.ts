@@ -1013,6 +1013,14 @@ export const getMe = async (req: Request, res: Response) => {
 // Vérifier la disponibilité d'un nom d'utilisateur (public)
 export const checkUsername = async (req: Request, res: Response) => {
     try {
+        const isSignedIn = Boolean((req.session as any)?.user || (req as any).user);
+        if (!isSignedIn) {
+            const domain = resolveAuthDomain(req);
+            const policy = await isDomainSelfRegistrationAllowed(domain);
+            if (!policy.allowed) {
+                return res.status(403).json({ message: 'Vérification indisponible.' });
+            }
+        }
         const u = String(req.query.u || '').trim();
         if (!u) return res.status(400).json({ message: "Paramètre 'u' requis" });
         const existing = await storage.getUserByUsername(u);
@@ -1023,9 +1031,17 @@ export const checkUsername = async (req: Request, res: Response) => {
     }
 };
 
-// Vérifier la disponibilité d'un email (public)
+// Vérifier la disponibilité d'un email (protégé contre l'énumération si auto-inscription fermée)
 export const checkEmail = async (req: Request, res: Response) => {
     try {
+        const isSignedIn = Boolean((req.session as any)?.user || (req as any).user);
+        if (!isSignedIn) {
+            const domain = resolveAuthDomain(req);
+            const policy = await isDomainSelfRegistrationAllowed(domain);
+            if (!policy.allowed) {
+                return res.status(403).json({ message: 'Vérification indisponible.' });
+            }
+        }
         const e = String(req.query.e || '').trim();
         if (!e) return res.status(400).json({ message: "Paramètre 'e' requis" });
         const existing = await storage.getUserByEmail(e);
@@ -1220,6 +1236,7 @@ function resolveAuthDomain(req: Request, bodyDomain?: string): string {
 }
 
 export const forgotPassword = async (req: Request, res: Response) => {
+    const startedAt = Date.now();
     try {
         const parsed = forgotPasswordSchema.safeParse(req.body || {});
         if (!parsed.success) {
@@ -1287,20 +1304,22 @@ export const forgotPassword = async (req: Request, res: Response) => {
                 ipAddress: clientIp,
             });
             const recipientName = [account.first_name, account.last_name].filter(Boolean).join(' ').trim();
-            try {
-                await sendPasswordResetOtpEmail({
-                    toEmail: account.email,
-                    recipientName: recipientName || undefined,
-                    code: otp.code,
-                    ttlMinutes: otp.ttlMinutes,
-                    domainLabel: policy.domaineName || domain,
-                });
-            } catch (mailErr) {
+            // Envoi SMTP découplé pour éviter toute fuite par temps de réponse (timing side-channel OWASP)
+            void sendPasswordResetOtpEmail({
+                toEmail: account.email,
+                recipientName: recipientName || undefined,
+                code: otp.code,
+                ttlMinutes: otp.ttlMinutes,
+                domainLabel: policy.domaineName || domain,
+            }).catch((mailErr) => {
                 console.error('[AUTH] Échec envoi e-mail OTP mot de passe oublié:', mailErr);
-                return res.status(503).json({
-                    message: "Impossible d'envoyer le code pour le moment. Veuillez réessayer dans quelques instants.",
-                });
-            }
+            });
+        }
+
+        // Temps de réponse plancher uniforme (anti-énumération temporelle)
+        const elapsedMs = Date.now() - startedAt;
+        if (elapsedMs < 180) {
+            await new Promise((resolve) => setTimeout(resolve, 180 - elapsedMs));
         }
 
         return res.status(200).json({

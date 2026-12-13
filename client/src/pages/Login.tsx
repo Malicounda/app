@@ -42,6 +42,7 @@ export default function Login() {
   const allowChasseSelfRegistration = isDomainRegistrationEnabled("chasse");
   const allowChassePasswordReset = isDomainPasswordResetEnabled("chasse");
   const [showPassword, setShowPassword] = useState(false);
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [, setLocation] = useLocation();
   const [loginTheme, setLoginTheme] = useState<{ bgImage?: string; bgColor?: string; primary?: string }>({});
 
@@ -263,12 +264,14 @@ export default function Login() {
 
               {allowChassePasswordReset && (
                 <div className="flex justify-end -mt-2">
-                  <ForgotPasswordDialog
-                    domain="CHASSE"
-                    accentColor={loginTheme.primary}
-                    triggerClassName="text-xs sm:text-sm font-medium text-green-700 hover:text-green-800 hover:underline transition-colors disabled:opacity-50"
+                  <button
+                    type="button"
                     disabled={isLoading}
-                  />
+                    onClick={() => setShowForgotPassword(true)}
+                    className="text-xs sm:text-sm font-medium text-green-700 hover:text-green-800 hover:underline transition-colors disabled:opacity-50"
+                  >
+                    Mot de passe oublié ?
+                  </button>
                 </div>
               )}
 
@@ -305,6 +308,13 @@ export default function Login() {
         </div>
       </div>
       </div>
+
+      <ForgotPasswordDialog
+        open={showForgotPassword}
+        onOpenChange={setShowForgotPassword}
+        domain="CHASSE"
+        accentColor={loginTheme.primary}
+      />
     </div>
   );
 }

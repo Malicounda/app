@@ -39,6 +39,7 @@ export default function ReboisementLogin() {
   } = usePortalDomains();
   const allowReboisementPasswordReset = isDomainPasswordResetEnabled("reboisement");
   const [, setLocation] = useLocation();
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [loginTheme, setLoginTheme] = useState<{ bgImage?: string; bgColor?: string; primary?: string }>({});
 
   useEffect(() => {
@@ -224,12 +225,14 @@ export default function ReboisementLogin() {
 
               {allowReboisementPasswordReset && (
                 <div className="flex justify-end -mt-2">
-                  <ForgotPasswordDialog
-                    domain="REBOISEMENT"
-                    accentColor={loginTheme.primary}
-                    triggerClassName="text-xs sm:text-sm font-medium text-green-700 hover:text-green-800 hover:underline transition-colors disabled:opacity-50"
+                  <button
+                    type="button"
                     disabled={isLoading}
-                  />
+                    onClick={() => setShowForgotPassword(true)}
+                    className="text-xs sm:text-sm font-medium text-green-700 hover:text-green-800 hover:underline transition-colors disabled:opacity-50"
+                  >
+                    Mot de passe oublié ?
+                  </button>
                 </div>
               )}
 
@@ -245,6 +248,13 @@ export default function ReboisementLogin() {
           </Form>
         </div>
       </div>
+
+      <ForgotPasswordDialog
+        open={showForgotPassword}
+        onOpenChange={setShowForgotPassword}
+        domain="REBOISEMENT"
+        accentColor={loginTheme.primary}
+      />
     </div>
   );
 }
