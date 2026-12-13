@@ -54,7 +54,7 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
 
   const isSuperAdminNav = isUserSuperAdmin(user);
   const subType = getUserSubType(user);
-  const { disabledSet, isPathAllowed } = useNavMenuPolicy();
+  const { disabledSet, isPathAllowed, isLoading: isNavPolicyLoading } = useNavMenuPolicy();
 
   // Enveloppe légère autour de Wouter Link : masque dynamiquement les pages désactivées par le SuperAdmin
   const Link = useCallback(
@@ -65,7 +65,7 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
       }
       return <WouterLink {...props} />;
     },
-    [disabledSet, isSuperAdminNav]
+    [disabledSet, isSuperAdminNav, isNavPolicyLoading]
   );
 
   // Fermer les sections au changement de page

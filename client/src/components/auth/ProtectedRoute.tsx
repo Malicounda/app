@@ -64,7 +64,7 @@ export function ProtectedRoute({
 }: ProtectedRouteProps) {
   const { user, isAuthenticated, isLoading } = useAuth();
   const [location, setLocation] = useLocation();
-  const { isPathAllowed } = useNavMenuPolicy();
+  const { isPathAllowed, isLoading: isNavPolicyLoading } = useNavMenuPolicy();
 
   const checkUserPermission = (): boolean => {
     if (!user) return false;
@@ -151,17 +151,18 @@ export function ProtectedRoute({
     return true;
   };
 
-  const hasPermission = !isLoading && isAuthenticated && user ? checkUserPermission() : false;
+  const effectiveLoading = isLoading || isNavPolicyLoading;
+  const hasPermission = !effectiveLoading && isAuthenticated && user ? checkUserPermission() : false;
 
   useEffect(() => {
-    if (!isLoading && isAuthenticated && user && !hasPermission) {
+    if (!effectiveLoading && isAuthenticated && user && !hasPermission) {
       const homePath = resolveUserHomePath(user);
       if (location !== homePath) {
         setLocation(homePath);
       }
     }
   }, [
-    isLoading,
+    effectiveLoading,
     isAuthenticated,
     user,
     hasPermission,
@@ -169,7 +170,7 @@ export function ProtectedRoute({
     setLocation,
   ]);
 
-  if (isLoading) {
+  if (effectiveLoading) {
     return (
       <div className="flex h-screen items-center justify-center">
         <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-green-600"></div>

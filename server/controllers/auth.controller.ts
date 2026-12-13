@@ -26,7 +26,10 @@ import {
     maskEmailForAlert,
     verifyAndConsumeEmailChangeOtp,
 } from '../lib/emailChange.js';
-import { ensureNavMenuAndPasswordAuditSchema } from './navMenuRules.controller.js';
+import {
+    ensureNavMenuAndPasswordAuditSchema,
+    resolveDisabledNavKeysForUser,
+} from './navMenuRules.controller.js';
 import { validateEmailDomainDeliverable } from '../lib/emailDomainValidation.js';
 import {
     isPasswordResetSmtpConfigured,
@@ -475,6 +478,13 @@ export const login = async (req: Request, res: Response) => {
             console.warn("[LOGIN] Erreur lors de l'enregistrement de l'historique de connexion:", e);
         });
 
+        const { disabledKeys: disabledNavKeys } = await resolveDisabledNavKeysForUser({
+            id: user.id,
+            role: user.role,
+            isSuperAdmin,
+            territorialScope,
+        }).catch(() => ({ disabledKeys: [] as string[], roleKey: '' }));
+
         if (req.session?.cookie) {
             req.session.cookie.maxAge = getSessionMaxAgeMs();
         }
@@ -518,6 +528,7 @@ export const login = async (req: Request, res: Response) => {
                         roleMetierLabel: userRoleMetierLabel,
                         territorialScope,
                         pilotageDomains,
+                        disabledNavKeys,
                     },
                     token,
                     routeMap: sessionRouteMap,
@@ -527,7 +538,13 @@ export const login = async (req: Request, res: Response) => {
                 const { password: _pwd3, activeSessionId: _asi3, ...safeUser } = user as any;
                 return res.json({
                     message: "Connexion réussie",
-                    user: { ...safeUser, isSuperAdmin, isDefaultRole, isSupervisorRole },
+                    user: {
+                        ...safeUser,
+                        isSuperAdmin,
+                        isDefaultRole,
+                        isSupervisorRole,
+                        disabledNavKeys,
+                    },
                     routeMap: sessionRouteMap,
                 });
             }
@@ -987,6 +1004,13 @@ export const getMe = async (req: Request, res: Response) => {
             }
         }
 
+        const { disabledKeys: disabledNavKeys } = await resolveDisabledNavKeysForUser({
+            id: u.id,
+            role: u.role,
+            isSuperAdmin: isSuperAdminFlag,
+            territorialScope: u.territorialScope ?? null,
+        }).catch(() => ({ disabledKeys: [] as string[], roleKey: '' }));
+
         return res.json({
             id: u.id,
             publicId: u.publicId,
@@ -1013,6 +1037,7 @@ export const getMe = async (req: Request, res: Response) => {
             isSupervisorRole: !!u.roleMetierIsSupervisor,
             territorialScope: u.territorialScope ?? null,
             pilotageDomains: Array.isArray(u.pilotageDomains) ? u.pilotageDomains : [],
+            disabledNavKeys,
             ...(sessionRouteMap ? { routeMap: sessionRouteMap } : {}),
         });
     } catch (e: any) {

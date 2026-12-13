@@ -55,36 +55,57 @@ function mapRuleRow(row: any): NavMenuRuleRecord {
   };
 }
 
+/** Calcule les clés de pages désactivées pour un utilisateur (partagé par `/login`, `/me` et `/nav-menu/me`). */
+export async function resolveDisabledNavKeysForUser(user: {
+  id: number;
+  role?: string | null;
+  isSuperAdmin?: boolean | null;
+  territorialScope?: string | null;
+}): Promise<{ disabledKeys: string[]; roleKey: string }> {
+  await ensureNavMenuAndPasswordAuditSchema();
+  const userId = Number(user?.id);
+  if (!Number.isInteger(userId) || userId <= 0) {
+    return { disabledKeys: [], roleKey: 'unknown' };
+  }
+
+  const isSA = Boolean(user?.isSuperAdmin || (await storage.isSuperAdmin(userId).catch(() => false)));
+  if (isSA) {
+    return { disabledKeys: [], roleKey: 'superadmin' };
+  }
+
+  const roleKey = resolveUserNavRoleKey(user);
+  const rulesRes = await pg.query(
+    `SELECT id, target_type, target_role, target_user_id, page_key, is_enabled, updated_at
+     FROM nav_menu_rules
+     WHERE (target_type = 'USER' AND target_user_id = $1)
+        OR (target_type = 'ROLE' AND LOWER(COALESCE(target_role, '')) = $2)`,
+    [userId, roleKey],
+  );
+  const rules = (rulesRes?.rows || []).map(mapRuleRow);
+
+  const disabledKeys = NAV_MENU_CATALOG
+    .filter((item) => !resolveEffectiveNavPageEnabled(rules, roleKey, userId, item.key).enabled)
+    .map((item) => item.key);
+
+  return { disabledKeys, roleKey };
+}
+
 /** Retourne les pages désactivées pour l'utilisateur connecté (SuperAdmin jamais restreint). */
 export async function getMyNavMenuPolicy(req: Request, res: Response) {
   try {
-    await ensureNavMenuAndPasswordAuditSchema();
     const sessionUser: any = (req.session as any)?.user || (req as any).user;
     const userId = Number(sessionUser?.id);
     if (!Number.isInteger(userId) || userId <= 0) {
       return res.status(401).json({ message: 'Non authentifié' });
     }
 
-    const isSA = Boolean(sessionUser?.isSuperAdmin || (await storage.isSuperAdmin(userId).catch(() => false)));
-    if (isSA) {
-      return res.json({ disabledKeys: [], roleKey: 'superadmin' });
-    }
-
-    const roleKey = resolveUserNavRoleKey(sessionUser);
-    const rulesRes = await pg.query(
-      `SELECT id, target_type, target_role, target_user_id, page_key, is_enabled, updated_at
-       FROM nav_menu_rules
-       WHERE (target_type = 'USER' AND target_user_id = $1)
-          OR (target_type = 'ROLE' AND LOWER(COALESCE(target_role, '')) = $2)`,
-      [userId, roleKey],
-    );
-    const rules = (rulesRes?.rows || []).map(mapRuleRow);
-
-    const disabledKeys = NAV_MENU_CATALOG
-      .filter((item) => !resolveEffectiveNavPageEnabled(rules, roleKey, userId, item.key).enabled)
-      .map((item) => item.key);
-
-    return res.json({ disabledKeys, roleKey });
+    const policy = await resolveDisabledNavKeysForUser({
+      id: userId,
+      role: sessionUser?.role,
+      isSuperAdmin: sessionUser?.isSuperAdmin,
+      territorialScope: sessionUser?.territorialScope,
+    });
+    return res.json(policy);
   } catch (err) {
     console.error('[navMenu.getMyPolicy] failed', err);
     return res.json({ disabledKeys: [], roleKey: 'unknown' });
