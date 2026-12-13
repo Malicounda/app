@@ -183,7 +183,7 @@ export default function SystemLogin({ stealthMode = false, onExitStealth }: Syst
                           autoComplete="username"
                           {...field}
                           disabled={isLoading}
-                          className="h-11 pl-10 bg-slate-50/70 border border-slate-200 focus:border-slate-400 focus:bg-white rounded-lg text-slate-800 placeholder:text-slate-400 transition-colors"
+                          className="h-12 pl-10 text-base sm:text-[17px] font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 tracking-wide bg-slate-50/70 border border-slate-200 focus:border-slate-400 focus:bg-white rounded-lg transition-colors"
                         />
                       </div>
                     </FormControl>
@@ -209,7 +209,7 @@ export default function SystemLogin({ stealthMode = false, onExitStealth }: Syst
                           {...field}
                           value={field.value ?? ""}
                           disabled={isLoading}
-                          className="h-11 pl-10 pr-10 bg-slate-50/70 border border-slate-200 focus:border-slate-400 focus:bg-white rounded-lg text-slate-800 placeholder:text-slate-400 transition-colors"
+                          className="h-12 pl-10 pr-10 text-base sm:text-[17px] font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 tracking-wide bg-slate-50/70 border border-slate-200 focus:border-slate-400 focus:bg-white rounded-lg transition-colors"
                         />
                         <button
                           type="button"

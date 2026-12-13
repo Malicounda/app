@@ -216,7 +216,7 @@ export default function Login() {
                           placeholder="Nom d'utilisateur"
                           {...field}
                           disabled={isLoading}
-                          className="h-12 pl-10 bg-white/95 border-2 border-green-600/30 focus:border-green-600 focus:ring-4 focus:ring-green-600/20 rounded-xl shadow-sm transition-all"
+                          className="h-12 pl-10 text-base sm:text-[17px] font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 tracking-wide bg-white/95 border-2 border-green-600/30 focus:border-green-600 focus:ring-4 focus:ring-green-600/20 rounded-xl shadow-sm transition-all"
                         />
                       </div>
                     </FormControl>
@@ -241,7 +241,7 @@ export default function Login() {
                           {...field}
                           value={field.value ?? ''}
                           disabled={isLoading}
-                          className="h-12 pl-10 pr-10 bg-white/95 border-2 border-green-600/30 focus:border-green-600 focus:ring-4 focus:ring-green-600/20 rounded-xl shadow-sm transition-all"
+                          className="h-12 pl-10 pr-10 text-base sm:text-[17px] font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 tracking-wide bg-white/95 border-2 border-green-600/30 focus:border-green-600 focus:ring-4 focus:ring-green-600/20 rounded-xl shadow-sm transition-all"
                         />
                         <button
                           type="button"

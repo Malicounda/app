@@ -222,7 +222,7 @@ export default function AlerteLogin() {
                         {...field}
                         placeholder="matricule"
                         disabled={isLoading}
-                        className="h-12 pl-10"
+                        className="h-12 pl-10 text-base sm:text-[17px] font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 tracking-wide"
                       />
                     </div>
                   </FormControl>
@@ -244,7 +244,7 @@ export default function AlerteLogin() {
                         type={showPassword ? "text" : "password"}
                         placeholder="Code secret"
                         disabled={isLoading}
-                        className="h-12 pl-10 pr-10"
+                        className="h-12 pl-10 pr-10 text-base sm:text-[17px] font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 tracking-wide"
                       />
                       <button
                         type="button"

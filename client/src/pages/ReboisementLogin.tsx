@@ -178,7 +178,7 @@ export default function ReboisementLogin() {
                           placeholder="nom_utilisateur ou e-mail"
                           {...field}
                           disabled={isLoading}
-                          className="h-12 pl-10 bg-white border-2 focus:border-green-300 rounded-lg shadow-sm"
+                          className="h-12 pl-10 text-base sm:text-[17px] font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 tracking-wide bg-white border-2 focus:border-green-300 rounded-lg shadow-sm"
                         />
                       </div>
                     </FormControl>
@@ -202,7 +202,7 @@ export default function ReboisementLogin() {
                           placeholder="********"
                           {...field}
                           disabled={isLoading}
-                          className="h-12 pl-10 pr-10 bg-white border-2 focus:border-green-300 rounded-lg shadow-sm"
+                          className="h-12 pl-10 pr-10 text-base sm:text-[17px] font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 tracking-wide bg-white border-2 focus:border-green-300 rounded-lg shadow-sm"
                         />
                         <button
                           type="button"
