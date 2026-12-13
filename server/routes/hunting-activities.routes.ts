@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
 import { resolveStoredBinary } from '../lib/objectStorage.js';
+import { resolveSpeciesDefaultPhoto } from '../lib/speciesPhotoFallback.js';
 import { sendCachedBinary } from '../lib/httpMediaCache.js';
 import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
 import { applyCursorPagination } from '../../shared/carnetOfflineHelpers.js';
@@ -673,15 +674,25 @@ router.get('/:id/photo', async (req, res) => {
       }
     }
 
+    let fallbackSpeciesId: unknown = null;
+    let fallbackSpeciesName: string | null = null;
+    let fallbackScientificName: string | null = null;
+
     if (searchInValidated) {
       const activityResult = await db.execute(sql`
-        SELECT photo_data, photo_mime, photo_name 
+        SELECT photo_data, photo_mime, photo_name, species_id, species_name, scientific_name
         FROM hunting_activities 
         WHERE id = ${activityId}
            OR (source_type = 'guide_declaration' AND source_id = ${activityId})
         LIMIT 1
       `);
       const activityPhoto = Array.isArray(activityResult) ? activityResult[0] : activityResult;
+
+      if (activityPhoto) {
+        fallbackSpeciesId = activityPhoto.species_id ?? fallbackSpeciesId;
+        if (typeof activityPhoto.species_name === 'string') fallbackSpeciesName = activityPhoto.species_name;
+        if (typeof activityPhoto.scientific_name === 'string') fallbackScientificName = activityPhoto.scientific_name;
+      }
 
       if (activityPhoto?.photo_data) {
         const binary = await resolveStoredBinary(activityPhoto.photo_data);
@@ -698,11 +709,17 @@ router.get('/:id/photo', async (req, res) => {
 
     if (searchInPending) {
       const declarationResult = await db.execute(sql`
-        SELECT photo_data, photo_mime, photo_name 
+        SELECT photo_data, photo_mime, photo_name, species_id, espece_id, nom_espece, nom_scientifique
         FROM declaration_especes 
         WHERE id = ${activityId}
       `);
       const declarationPhoto = Array.isArray(declarationResult) ? declarationResult[0] : declarationResult;
+
+      if (declarationPhoto) {
+        fallbackSpeciesId = declarationPhoto.espece_id ?? declarationPhoto.species_id ?? fallbackSpeciesId;
+        if (typeof declarationPhoto.nom_espece === 'string') fallbackSpeciesName = declarationPhoto.nom_espece;
+        if (typeof declarationPhoto.nom_scientifique === 'string') fallbackScientificName = declarationPhoto.nom_scientifique;
+      }
 
       if (declarationPhoto?.photo_data) {
         const binary = await resolveStoredBinary(declarationPhoto.photo_data);
@@ -715,6 +732,21 @@ router.get('/:id/photo', async (req, res) => {
           });
         }
       }
+    }
+
+    // Fallback sur la photo d'illustration par défaut de l'espèce (`especes`)
+    const speciesFallback = await resolveSpeciesDefaultPhoto({
+      speciesId: fallbackSpeciesId,
+      speciesName: fallbackSpeciesName,
+      scientificName: fallbackScientificName,
+    });
+    if (speciesFallback) {
+      return sendCachedBinary(req, res, speciesFallback.binary, {
+        mime: speciesFallback.mime,
+        filename: speciesFallback.filename,
+        disposition: 'inline',
+        etagPrefix: speciesFallback.etagPrefix,
+      });
     }
 
     return res.status(404).json({ message: 'Photo non trouvée' });

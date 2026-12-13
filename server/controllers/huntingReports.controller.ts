@@ -6,6 +6,7 @@ import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { sendCachedBinary } from '../lib/httpMediaCache.js';
 import { readMessageAttachment } from '../lib/messageAttachmentStorage.js';
 import { resolveStoredBinary, storeBinaryMedia } from '../lib/objectStorage.js';
+import { resolveSpeciesDefaultPhoto } from '../lib/speciesPhotoFallback.js';
 import { enqueueBackgroundJob } from '../lib/jobQueue.js';
 import { generateUniqueActivityNumber } from '../lib/activityNumber.js';
 import { emitCarnetUpdated } from '../lib/socketEvents.js';
@@ -674,20 +675,41 @@ export const getHuntingReportPhoto = async (req: Request, res: Response) => {
     if (!id) return res.status(400).json({ error: 'id manquant' });
 
     const rows: any[] = await db.execute(sql`
-      SELECT photo_data, photo_mime, photo_name FROM declaration_especes WHERE id = ${id} LIMIT 1
+      SELECT photo_data, photo_mime, photo_name, species_id, espece_id, nom_espece, nom_scientifique
+      FROM declaration_especes
+      WHERE id = ${id}
+      LIMIT 1
     ` as any);
     const row = Array.isArray(rows) ? rows[0] : (rows as any)[0];
-    if (!row || !row.photo_data) return res.status(404).json({ error: 'Photo non trouvée' });
 
-    const binary = await resolveStoredBinary(row.photo_data);
-    if (!binary) return res.status(404).json({ error: 'Photo non trouvée' });
+    if (row?.photo_data) {
+      const binary = await resolveStoredBinary(row.photo_data);
+      if (binary && binary.length > 0) {
+        return sendCachedBinary(req, res, binary, {
+          mime: row.photo_mime || 'image/jpeg',
+          filename: row.photo_name || null,
+          disposition: 'inline',
+          etagPrefix: `hr-${id}`,
+        });
+      }
+    }
 
-    return sendCachedBinary(req, res, binary, {
-      mime: row.photo_mime || 'image/jpeg',
-      filename: row.photo_name || null,
-      disposition: 'inline',
-      etagPrefix: `hr-${id}`,
+    // Fallback sur la photo d'illustration par défaut de l'espèce (`especes`) pour la Carte
+    const speciesFallback = await resolveSpeciesDefaultPhoto({
+      speciesId: row?.espece_id ?? row?.species_id,
+      speciesName: row?.nom_espece ?? null,
+      scientificName: row?.nom_scientifique ?? null,
     });
+    if (speciesFallback) {
+      return sendCachedBinary(req, res, speciesFallback.binary, {
+        mime: speciesFallback.mime,
+        filename: speciesFallback.filename,
+        disposition: 'inline',
+        etagPrefix: speciesFallback.etagPrefix,
+      });
+    }
+
+    return res.status(404).json({ error: 'Photo non trouvée' });
   } catch (error) {
     console.error('Error fetching hunting report photo:', error);
     return res.status(500).json({ error: 'Failed to fetch photo' });

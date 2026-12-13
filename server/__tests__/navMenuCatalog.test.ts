@@ -38,6 +38,14 @@ describe('Navigation Menu Visibility Catalog & Device Parser', () => {
   test('2. Résout correctement les clés de pages depuis les chemins URL et les rôles utilisateur', () => {
     expect(findNavPageKeyForPath('/taxes')).toBe('taxes');
     expect(findNavPageKeyForPath('/permits/123')).toBe('permits');
+    expect(findNavPageKeyForPath('/sector-permits')).toBe('permits');
+    expect(findNavPageKeyForPath('/permit-requests-reception')).toBe('permit-requests');
+    expect(findNavPageKeyForPath('/sector-requests')).toBe('permit-requests');
+    expect(findNavPageKeyForPath('/permit-request')).toBe('permit-requests');
+    expect(findNavPageKeyForPath('/regional')).toBe('dashboard');
+    expect(findNavPageKeyForPath('/regional-sms')).toBe('messaging');
+    expect(findNavPageKeyForPath('/sous-secteur/sms')).toBe('messaging');
+    expect(findNavPageKeyForPath('/sous-secteur')).toBe('dashboard');
     expect(findNavPageKeyForPath('/messages?domaine=1')).toBe('messaging');
     expect(findNavPageKeyForPath('/profile')).toBe('profile');
     expect(findNavPageKeyForPath('/superadmin/database')).toBeNull();

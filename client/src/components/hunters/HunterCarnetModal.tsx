@@ -342,33 +342,44 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
                     </div>
 
                     {/* Colonne droite */}
-                    {activity.permit_number && (
+                    {(activity.permit_number || activity.photo_data || activity.has_photo || activity.species_id || activity.species_name) && (
                       <div className="flex items-start gap-2">
-                        <Target className="h-4 w-4 text-green-600 mt-0.5 flex-shrink-0" />
-                        <div>
-                          <p className="text-xs text-gray-500 font-medium">N° Permis</p>
-                          <p className="text-sm text-gray-700 mb-2">{activity.permit_number}</p>
-
-                          {/* Photo miniature sous le numéro de permis */}
-                          {activity.photo_data && (
-                            <div
-                              className="relative w-32 rounded border border-green-200 overflow-hidden cursor-pointer hover:border-green-400 transition-colors shadow-sm bg-white"
-                              onClick={() => setSelectedPhoto(`/api/hunting-activities/${activity.id}/photo?source_type=${activity.source_type || ''}&status=${activity.status || ''}&is_validated=${activity.is_validated_activity ? 'true' : 'false'}`)}
-                            >
-                              <img
-                                src={`/api/hunting-activities/${activity.id}/photo?source_type=${activity.source_type || ''}&status=${activity.status || ''}&is_validated=${activity.is_validated_activity ? 'true' : 'false'}`}
-                                alt={`Photo de ${activity.species_name}`}
-                                className="w-full h-20 object-cover hover:opacity-90 transition-opacity"
-                                onError={(e) => {
-                                  (e.target as HTMLImageElement).src = '/fallback-image-url.png'; // Optionnel: image de secours si la photo ne charge pas
-                                  (e.target as HTMLImageElement).style.display = 'none'; // Ou masquer l'image
-                                }}
-                              />
-                              <div className="absolute inset-0 flex items-center justify-center bg-black/0 hover:bg-black/20 transition-colors">
-                                <ImageIcon className="h-5 w-5 text-white opacity-0 hover:opacity-100 transition-opacity" />
-                              </div>
-                            </div>
+                        {activity.permit_number && (
+                          <Target className="h-4 w-4 text-green-600 mt-0.5 flex-shrink-0" />
+                        )}
+                        <div className="min-w-0">
+                          {activity.permit_number && (
+                            <>
+                              <p className="text-xs text-gray-500 font-medium">N° Permis</p>
+                              <p className="text-sm text-gray-700 mb-2">{activity.permit_number}</p>
+                            </>
                           )}
+
+                          {/* Photo miniature (photo caméra prise sur le terrain OU illustration par défaut de l'espèce) */}
+                          {(activity.photo_data || activity.has_photo || activity.species_id || activity.species_name) && (() => {
+                            const photoUrl = `/api/hunting-activities/${activity.id}/photo?source_type=${activity.source_type || ''}&status=${activity.status || ''}&is_validated=${activity.is_validated_activity ? 'true' : 'false'}`;
+                            return (
+                              <div
+                                data-activity-photo-box="true"
+                                className="relative w-32 rounded-md border border-green-200 overflow-hidden cursor-pointer hover:border-green-400 transition-colors shadow-sm bg-white"
+                                onClick={() => setSelectedPhoto(photoUrl)}
+                              >
+                                <img
+                                  src={photoUrl}
+                                  alt={`Photo de ${activity.species_name || 'espèce'}`}
+                                  loading="lazy"
+                                  className="w-full h-20 object-cover hover:opacity-90 transition-opacity"
+                                  onError={(e) => {
+                                    const box = e.currentTarget.closest('[data-activity-photo-box]') as HTMLElement | null;
+                                    if (box) box.style.display = 'none';
+                                  }}
+                                />
+                                <div className="absolute inset-0 flex items-center justify-center bg-black/0 hover:bg-black/20 transition-colors">
+                                  <ImageIcon className="h-5 w-5 text-white opacity-0 hover:opacity-100 transition-opacity" />
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
                     )}

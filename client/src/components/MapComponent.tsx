@@ -2389,7 +2389,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         const permit = escapeHtmlReport(r.permitNumber || '');
         const niceCoords = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
         const photoHtml = r.photoUrl
-          ? `<div style="margin:8px 0 6px; width:100%; border-radius:8px; overflow:hidden; border:1px solid #e2e8f0; background:#f8fafc;"><a href="${escapeHtmlReport(r.photoUrl)}" target="_blank" rel="noopener noreferrer" style="display:block; width:100%;"><img src="${escapeHtmlReport(r.photoUrl)}" alt="photo" style="width:100%; height:auto; max-height:260px; object-fit:cover; display:block;"/></a></div>`
+          ? `<div class="scodi-report-photo" style="margin:8px 0 6px; width:100%; border-radius:8px; overflow:hidden; border:1px solid #e2e8f0; background:#f8fafc;"><a href="${escapeHtmlReport(r.photoUrl)}" target="_blank" rel="noopener noreferrer" style="display:block; width:100%;"><img src="${escapeHtmlReport(r.photoUrl)}" alt="photo" onerror="var w=this.closest('.scodi-report-photo');if(w)w.style.display='none';" style="width:100%; height:auto; max-height:260px; object-fit:cover; display:block;"/></a></div>`
           : '';
 
         if (isHunter) {

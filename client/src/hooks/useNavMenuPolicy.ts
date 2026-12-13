@@ -25,7 +25,9 @@ export function useNavMenuPolicy() {
         silent: true,
       }),
     enabled: Boolean(isAuthenticated && user && !isSA),
-    staleTime: 60_000,
+    staleTime: 15_000,
+    refetchOnMount: true,
+    refetchOnWindowFocus: true,
     retry: false,
   });
 

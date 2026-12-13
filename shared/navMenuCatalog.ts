@@ -50,15 +50,26 @@ export const NAV_MENU_CATALOG: NavMenuCatalogItem[] = [
     category: 'Général',
     paths: [
       '/admin',
+      '/regional',
       '/regional-dashboard',
+      '/sector',
       '/sector-dashboard',
+      '/sous-secteur',
       '/sous-secteur/dashboard',
+      '/brigade',
       '/brigade/dashboard',
+      '/triage',
       '/triage/dashboard',
+      '/poste-control',
       '/poste-control/dashboard',
+      '/hunter',
       '/dashboard-hunter',
+      '/guide',
       '/hunting-guide-dashboard',
+      '/amodiataire',
       '/amodiataire/dashboard',
+      '/default-home',
+      '/supervisor',
       '/reboisement/dashboard',
     ],
     roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire'],
@@ -74,22 +85,22 @@ export const NAV_MENU_CATALOG: NavMenuCatalogItem[] = [
     key: 'statistics',
     label: 'Statistiques',
     category: 'Suivi',
-    paths: ['/statistics'],
+    paths: ['/statistics', '/sous-secteur/statistiques'],
     roles: ['admin', 'agent', 'sub-agent', 'kpi-observer'],
   },
   {
     key: 'agents',
     label: 'Agents & Sous-comptes',
     category: 'Gestion',
-    paths: ['/agents', '/agents-secteur', '/subaccounts', '/sector-subagents'],
+    paths: ['/agents', '/agents-secteur', '/subaccounts', '/sector-agents', '/sector-subagents'],
     roles: ['admin', 'agent', 'sub-agent'],
   },
   {
     key: 'guides',
     label: 'Guides de Chasse',
     category: 'Gestion',
-    paths: ['/guides', '/associate-hunters'],
-    roles: ['admin', 'agent', 'sub-agent'],
+    paths: ['/guides', '/regional-guides', '/sector-guides', '/guides/associate-hunters', '/associate-hunters'],
+    roles: ['admin', 'agent', 'sub-agent', 'hunting-guide'],
   },
   {
     key: 'amodiataires',
@@ -109,14 +120,22 @@ export const NAV_MENU_CATALOG: NavMenuCatalogItem[] = [
     key: 'permit-requests',
     label: 'Demandes de Permis',
     category: 'Opérations',
-    paths: ['/permit-requests', '/sector-permit-requests', '/myrequests', '/guide-requests'],
+    paths: [
+      '/permit-requests-reception',
+      '/permit-requests',
+      '/sector-permit-requests',
+      '/sector-requests',
+      '/permit-request',
+      '/myrequests',
+      '/guide-requests',
+    ],
     roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter'],
   },
   {
     key: 'permits',
     label: 'Permis',
     category: 'Opérations',
-    paths: ['/permits', '/mypermits', '/guide-permits'],
+    paths: ['/permits', '/sector-permits', '/mypermits', '/guide-permits'],
     roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire'],
   },
   {
@@ -130,28 +149,44 @@ export const NAV_MENU_CATALOG: NavMenuCatalogItem[] = [
     key: 'hunting-activities',
     label: 'Activités & Prélèvements',
     category: 'Opérations',
-    paths: ['/hunting-activities', '/hunting-reports', '/harvest-declarations', '/carnet'],
+    paths: [
+      '/hunting-activities',
+      '/hunting-reports',
+      '/hunting-declarations',
+      '/harvest-declarations',
+      '/carnet',
+    ],
     roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire'],
   },
   {
     key: 'messaging',
     label: 'Messagerie',
     category: 'Suivi',
-    paths: ['/messages', '/messagerie'],
+    paths: [
+      '/sms',
+      '/regional-sms',
+      '/sector-sms',
+      '/sous-secteur/sms',
+      '/brigade/sms',
+      '/triage/sms',
+      '/poste-control/sms',
+      '/messages',
+      '/messagerie',
+    ],
     roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire', 'kpi-observer'],
   },
   {
     key: 'alerts',
     label: 'Alertes',
     category: 'Suivi',
-    paths: ['/alerts'],
+    paths: ['/alerts', '/sous-secteur/alertes'],
     roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire', 'kpi-observer'],
   },
   {
     key: 'map',
     label: 'Carte',
     category: 'Suivi',
-    paths: ['/map', '/carte'],
+    paths: ['/map', '/carte', '/sous-secteur/carte'],
     roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire', 'kpi-observer'],
   },
   {
@@ -172,7 +207,13 @@ export const NAV_MENU_CATALOG: NavMenuCatalogItem[] = [
     key: 'infractions',
     label: 'Infractions',
     category: 'Opérations',
-    paths: ['/infractions'],
+    paths: [
+      '/infractions',
+      '/sous-secteur/infractions',
+      '/brigade/infractions',
+      '/triage/infractions',
+      '/poste-control/infractions',
+    ],
     roles: ['admin', 'agent', 'sub-agent'],
   },
   {
@@ -260,17 +301,22 @@ export function resolveEffectiveNavPageEnabled(
   return { enabled: true, source: 'default' };
 }
 
-/** Trouve la clé de page canonique associée à un chemin d'URL. */
+/** Trouve la clé de page canonique associée à un chemin d'URL (correspondance la plus spécifique / plus longue). */
 export function findNavPageKeyForPath(pathname: string): string | null {
   const cleanPath = String(pathname || '').split('?')[0].replace(/\/+$/, '') || '/';
+  let bestKey: string | null = null;
+  let bestLen = -1;
   for (const item of NAV_MENU_CATALOG) {
     for (const p of item.paths) {
       if (cleanPath === p || cleanPath.startsWith(`${p}/`)) {
-        return item.key;
+        if (p.length > bestLen) {
+          bestLen = p.length;
+          bestKey = item.key;
+        }
       }
     }
   }
-  return null;
+  return bestKey;
 }
 
 /** Résume proprement le support/appareil utilisé à partir du User-Agent ou device_info. */

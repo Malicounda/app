@@ -1,4 +1,5 @@
 import { useAuth } from "@/contexts/AuthContext";
+import { useNavMenuPolicy } from "@/hooks/useNavMenuPolicy";
 import { DashboardIcon, TaxesIcon } from "@/components/icons/CustomIcons";
 import { useUnreadMessagesCount } from "@/lib/hooks/useUnreadMessages";
 import { useUnreadNotificationsCount } from "@/lib/hooks/useUnreadNotifications";
@@ -16,6 +17,7 @@ import { useLocation } from "wouter";
 export default function Navbar() {
   const [location, navigate] = useLocation();
   const { user } = useAuth();
+  const { isPathAllowed } = useNavMenuPolicy();
   const { data: unreadAlertsData } = useUnreadNotificationsCount();
   const unreadAlerts = unreadAlertsData?.count ?? 0;
   const { data: unreadMessagesData } = useUnreadMessagesCount();
@@ -100,6 +102,8 @@ export default function Navbar() {
     // Par défaut: administrateur ou autres rôles assimilés
     navItems = isSuperAdmin ? [] : adminNavItems;
   }
+
+  navItems = navItems.filter((item) => isPathAllowed(item.path));
 
   return (
     <nav className="sticky top-0 z-50 w-full bg-[#e9edf3] pt-2.5 pb-1.5 px-2 sm:px-4">
