@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   generateNumericOtp,
   hashPasswordResetOtp,
@@ -36,5 +38,13 @@ describe('Password reset OTP cryptography & validation', () => {
     expect(verifyPasswordResetOtpHash(42, '739104', hash, 'other-secret')).toBe(false);
     // Format invalide
     expect(verifyPasswordResetOtpHash(42, 'abc', hash, secret)).toBe(false);
+  });
+
+  test('4. Routes publiques /api/auth/forgot-password et /api/auth/reset-password autorisées dans server/index.ts', () => {
+    const indexSrc = fs.readFileSync(path.resolve(process.cwd(), 'server', 'index.ts'), 'utf8');
+    expect(indexSrc).toContain("p === '/api/auth/forgot-password'");
+    expect(indexSrc).toContain("p === '/api/auth/reset-password'");
+    expect(indexSrc).toContain("'/api/auth/forgot-password', '/api/v1/auth/forgot-password'");
+    expect(indexSrc).toContain("'/api/auth/reset-password', '/api/v1/auth/reset-password'");
   });
 });

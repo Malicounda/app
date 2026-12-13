@@ -351,6 +351,8 @@ const apiLimiter = rateLimit({
 
 app.use(['/api/auth/login', '/api/v1/auth/login'], authLimiter);
 app.use(['/api/auth/register', '/api/v1/auth/register'], authLimiter);
+app.use(['/api/auth/forgot-password', '/api/v1/auth/forgot-password'], authLimiter);
+app.use(['/api/auth/reset-password', '/api/v1/auth/reset-password'], authLimiter);
 app.use(['/api/users/register', '/api/v1/users/register'], authLimiter);
 app.use('/api', apiLimiter);
 
@@ -373,7 +375,13 @@ app.use((req: Request, res: Response, next: NextFunction) => {
         : rawPath;
     if (p === '/api/health' || p === '/api/health/ready') return true;
     // Auth publiques
-    if (p === '/api/auth/login' || p === '/api/auth/register' || p === '/api/auth/verify-password') return true;
+    if (
+      p === '/api/auth/login' ||
+      p === '/api/auth/register' ||
+      p === '/api/auth/forgot-password' ||
+      p === '/api/auth/reset-password' ||
+      p === '/api/auth/verify-password'
+    ) return true;
     // Public username/email availability checks
     if (p.startsWith('/api/auth/check-username') || p.startsWith('/api/auth/check-email')) return true;
     // Vérification d'identifiant chasseur (utilisée à l'inscription)
