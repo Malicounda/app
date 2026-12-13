@@ -523,3 +523,101 @@ export async function sendPasswordChangedConfirmEmail(
   const info = await createResetTransporter(cfg).sendMail(buildPasswordChangedConfirmMailOptions(input, cfg));
   return { messageId: info?.messageId };
 }
+
+export interface AccountWelcomeActivationEmailInput {
+  toEmail: string;
+  recipientName?: string | null;
+  username: string;
+  matricule?: string | null;
+  roleLabel?: string | null;
+  activationCode: string;
+  ttlHours?: number;
+}
+
+/**
+ * E-mail de bienvenue sécurisé lors de la création d'un compte :
+ * transmet l'identifiant (et matricule) + un code d'activation à 6 chiffres (24 h)
+ * pour définir soi-même son mot de passe, SANS jamais envoyer de mot de passe en clair.
+ */
+export function buildAccountWelcomeActivationMailOptions(
+  input: AccountWelcomeActivationEmailInput,
+  cfg: Pick<SmtpConfig, 'fromAddress' | 'fromName'>,
+) {
+  const toEmail = stripHeaderBreaks(input.toEmail);
+  const recipientName = stripHeaderBreaks(input.recipientName || '');
+  const safeUsername = stripHeaderBreaks(input.username);
+  const safeMatricule = stripHeaderBreaks(input.matricule || '');
+  const safeRole = stripHeaderBreaks(input.roleLabel || '');
+  const safeCode = stripHeaderBreaks(input.activationCode);
+  const spacedCode = safeCode.split('').join(' ');
+  const ttlHours = Math.max(1, Math.round(Number(input.ttlHours || 24)));
+  const greeting = recipientName ? `Bonjour ${recipientName},` : 'Bonjour,';
+
+  const text = [
+    greeting,
+    '',
+    'Votre compte vient d\'être créé avec succès.',
+    `Identifiant de connexion : ${safeUsername}`,
+    ...(safeMatricule && safeMatricule !== safeUsername ? [`Matricule : ${safeMatricule}`] : []),
+    ...(safeRole ? [`Profil : ${safeRole}`] : []),
+    '',
+    `Pour sécuriser votre accès, définissez votre mot de passe personnel avec le code d'activation à 6 chiffres ci-dessous (valable ${ttlHours} heures, usage unique) :`,
+    `Code d'activation : ${safeCode}`,
+    '',
+    'Procédure :',
+    '1. Ouvrez votre application sur la page de connexion.',
+    '2. Cliquez sur « Mot de passe oublié ? » puis sur « J\'ai déjà un code à 6 chiffres ».',
+    '3. Saisissez votre adresse e-mail, ce code à 6 chiffres et choisissez votre nouveau mot de passe personnel.',
+    '',
+    "Par mesure de sécurité, aucun mot de passe en clair n'est envoyé par e-mail.",
+  ].join('\n');
+
+  const html = `<!DOCTYPE html>
+<html lang="fr">
+<body style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;padding:24px;margin:0;">
+  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+    <div style="background:#065f46;color:#ffffff;padding:18px 24px;">
+      <h2 style="margin:0;font-size:18px;font-weight:600;">Bienvenue — Activation de votre compte</h2>
+    </div>
+    <div style="padding:24px;font-size:14px;line-height:1.6;">
+      <p style="margin:0 0 12px;">${escapeHtml(greeting)}</p>
+      <p style="margin:0 0 16px;">Votre compte vient d'être créé. Voici vos informations de connexion&nbsp;:</p>
+      <div style="margin:14px 0;padding:14px 16px;background:#f1f5f9;border-radius:8px;border:1px solid #e2e8f0;">
+        <p style="margin:0 0 6px;"><strong>Identifiant de connexion :</strong> <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;">${escapeHtml(safeUsername)}</span></p>
+        ${safeMatricule && safeMatricule !== safeUsername ? `<p style="margin:0 0 6px;"><strong>Matricule :</strong> <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;">${escapeHtml(safeMatricule)}</span></p>` : ''}
+        ${safeRole ? `<p style="margin:0;"><strong>Profil :</strong> ${escapeHtml(safeRole)}</p>` : ''}
+      </div>
+      <p style="margin:16px 0 8px;">Utilisez ce code d'activation à 6 chiffres pour définir votre mot de passe personnel&nbsp;:</p>
+      <div style="text-align:center;margin:16px 0;padding:18px;background:#ecfdf5;border:1px dashed #10b981;border-radius:10px;">
+        <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:30px;font-weight:700;letter-spacing:6px;color:#064e3b;">${escapeHtml(spacedCode)}</span>
+      </div>
+      <p style="margin:0 0 12px;color:#334155;font-size:13px;">Valable pendant <strong>${ttlHours} heures</strong> et à usage unique.</p>
+      <ol style="margin:0 0 16px;padding-left:20px;color:#334155;font-size:13px;">
+        <li>Ouvrez votre application sur la page de connexion.</li>
+        <li>Cliquez sur <strong>« Mot de passe oublié ? »</strong> puis sur <strong>« J'ai déjà un code à 6 chiffres »</strong>.</li>
+        <li>Saisissez votre adresse e-mail, ce code et choisissez votre mot de passe personnel.</li>
+      </ol>
+      <p style="margin:0;color:#64748b;font-size:12px;">Par mesure de sécurité, aucun mot de passe en clair n'est jamais envoyé par e-mail.</p>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  return {
+    from: { name: cfg.fromName, address: cfg.fromAddress },
+    to: toEmail,
+    subject: 'Bienvenue — Identifiant et code d\'activation de votre compte',
+    text,
+    html,
+  };
+}
+
+export async function sendAccountWelcomeActivationEmail(
+  input: AccountWelcomeActivationEmailInput,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ messageId?: string; skipped?: boolean }> {
+  const cfg = resolvePasswordResetSmtpConfig(env);
+  if (!cfg) return { skipped: true };
+  const info = await createResetTransporter(cfg).sendMail(buildAccountWelcomeActivationMailOptions(input, cfg));
+  return { messageId: info?.messageId };
+}

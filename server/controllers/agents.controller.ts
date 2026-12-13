@@ -15,6 +15,7 @@ import {
   syncAgentChangesToAffectations,
 } from '../lib/agentSyncUtils.js';
 import { ensureRolesMetierPilotageColumns } from './rolesMetier.controller.js';
+import { notifyNewAccountWelcomeActivation } from '../lib/passwordReset.js';
 import { storage } from '../storage.js';
 
 const createAgentSchema = z.object({
@@ -540,6 +541,15 @@ export async function createAgent(req: Request, res: Response) {
     }
 
     const normalizedEmail = parsed.email.trim().toLowerCase();
+    let createdNewUserInfo: {
+      userId: number;
+      email: string;
+      username: string;
+      matricule: string;
+      firstName: string | null;
+      lastName: string | null;
+      role: string;
+    } | null = null;
     const created = await db.transaction(async (tx) => {
       const existingUser = await findUserByMatriculeKey(tx, userMatricule);
       const existingAgentBySol = await findAgentByMatriculeSolKey(tx, normalizedMatriculeSol);
@@ -649,6 +659,15 @@ export async function createAgent(req: Request, res: Response) {
           throw Object.assign(new Error("Erreur lors de la création de l'utilisateur"), { statusCode: 500 });
         }
         userId = createdUser.id;
+        createdNewUserInfo = {
+          userId: createdUser.id,
+          email: normalizedEmail,
+          username: userMatricule,
+          matricule: userMatricule,
+          firstName: parsed.firstName ?? parsed.prenom ?? null,
+          lastName: parsed.lastName ?? parsed.nom ?? null,
+          role: effectiveRole,
+        };
       }
 
       // Vérifier si le rôle métier attribué est un Observateur KPI (portée territoriale renseignée)
@@ -733,6 +752,13 @@ export async function createAgent(req: Request, res: Response) {
 
       return createdAgent;
     });
+
+    if (createdNewUserInfo) {
+      notifyNewAccountWelcomeActivation({
+        ...createdNewUserInfo,
+        domain: String(req.headers['x-domain'] || 'CHASSE'),
+      });
+    }
 
     const joined = await getAgentJoinedRow(Number(created.idAgent));
     return res.status(201).json(joined || created);

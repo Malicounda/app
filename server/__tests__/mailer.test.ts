@@ -1,4 +1,5 @@
 import {
+  buildAccountWelcomeActivationMailOptions,
   buildEmailChangedAlertMailOptions,
   buildEmailChangeOtpMailOptions,
   buildPasswordChangedConfirmMailOptions,
@@ -147,5 +148,29 @@ describe('SMTP OVHcloud Contact Support mailer', () => {
     expect(pwdMail.text).toContain('250250');
     expect(pwdMail.html).toContain('250250');
     expect(pwdMail.text.toLowerCase()).not.toContain('syscodi.org');
+  });
+
+  test('7. E-mail de bienvenue création de compte : identifiant + code 6 chiffres 24h, sans mot de passe en clair', () => {
+    const mail = buildAccountWelcomeActivationMailOptions(
+      {
+        toEmail: 'directeur@exemple.sn',
+        recipientName: 'Mamadou Ndiaye',
+        username: '250250',
+        matricule: 'MAT-250250',
+        roleLabel: 'Administrateur',
+        activationCode: '519823',
+        ttlHours: 24,
+      },
+      { fromAddress: 'securite@exemple.sn', fromName: 'Sécurité Compte' },
+    );
+
+    expect(mail.to).toBe('directeur@exemple.sn');
+    expect(mail.text).toContain('250250');
+    expect(mail.text).toContain('MAT-250250');
+    expect(mail.text).toContain('519823');
+    expect(mail.text).toContain('24 heures');
+    expect(mail.html).toContain('5 1 9 8 2 3');
+    expect(mail.text.toLowerCase()).not.toContain('syscodi.org');
+    expect(mail.html.toLowerCase()).not.toContain('syscodi.org');
   });
 });

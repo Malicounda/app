@@ -1,12 +1,35 @@
 import crypto from 'node:crypto';
 import { pg } from '../db.js';
 import { getJwtSecret } from './securitySecrets.js';
+import {
+  isPasswordResetSmtpConfigured,
+  sendAccountWelcomeActivationEmail,
+} from '../utils/mailer.js';
 
 export const PASSWORD_RESET_OTP_LENGTH = 6;
 export const PASSWORD_RESET_OTP_TTL_MINUTES = 15;
+export const WELCOME_ACTIVATION_OTP_TTL_MINUTES = 24 * 60;
 export const PASSWORD_RESET_MAX_ATTEMPTS = 5;
 
 const OTP_FORMAT_RE = /^\d{6}$/;
+const DELIVERABLE_EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+const PLACEHOLDER_EMAIL_DOMAINS = [
+  '.scodi.sn',
+  '@scodi.sn',
+  '.scodippc.com',
+  '@scodippc.com',
+  '@scodi.local',
+  '@example.com',
+  '@example.invalid',
+  '@test.local',
+];
+
+/** Détermine si une adresse e-mail est une vraie boîte destinataire (exclut les adresses synthétiques internes). */
+export function isDeliverableRealEmail(email?: string | null): boolean {
+  const norm = normalizeResetEmail(email || '');
+  if (!norm || !DELIVERABLE_EMAIL_RE.test(norm)) return false;
+  return !PLACEHOLDER_EMAIL_DOMAINS.some((suffix) => norm.endsWith(suffix));
+}
 
 let tableEnsuredPromise: Promise<void> | null = null;
 
@@ -98,13 +121,15 @@ export async function issuePasswordResetOtp(params: {
   email: string;
   domain: string;
   ipAddress?: string | null;
+  ttlMinutes?: number;
 }): Promise<IssueResetOtpResult> {
   await ensurePasswordResetTable();
 
   const normalizedEmail = normalizeResetEmail(params.email);
   const code = generateNumericOtp();
   const codeHash = hashPasswordResetOtp(params.userId, code);
-  const expiresAt = new Date(Date.now() + PASSWORD_RESET_OTP_TTL_MINUTES * 60 * 1000);
+  const ttlMinutes = Math.max(1, Math.round(Number(params.ttlMinutes || PASSWORD_RESET_OTP_TTL_MINUTES)));
+  const expiresAt = new Date(Date.now() + ttlMinutes * 60 * 1000);
 
   await pg.query(
     `UPDATE password_reset_tokens
@@ -131,7 +156,7 @@ export async function issuePasswordResetOtp(params: {
   return {
     code,
     expiresAt,
-    ttlMinutes: PASSWORD_RESET_OTP_TTL_MINUTES,
+    ttlMinutes,
   };
 }
 
@@ -225,4 +250,61 @@ export async function verifyAndConsumePasswordResetOtp(params: {
     userId: token.user_id,
     email: token.email,
   };
+}
+
+const ROLE_WELCOME_LABELS: Record<string, string> = {
+  admin: 'Administrateur',
+  agent: 'Agent',
+  'sub-agent': 'Agent de secteur',
+  cadre: 'Cadre',
+  amodiataire: 'Amodiataire',
+  'hunting-guide': 'Guide de chasse',
+  hunter: 'Chasseur',
+};
+
+/**
+ * Envoie de façon asynchrone et non-bloquante un e-mail de bienvenue sécurisé
+ * (identifiant + code d'activation à 6 chiffres valable 24 h, SANS mot de passe en clair)
+ * dès qu'un nouveau compte est créé avec une vraie adresse e-mail.
+ */
+export function notifyNewAccountWelcomeActivation(params: {
+  userId: number;
+  email?: string | null;
+  username: string;
+  matricule?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  role?: string | null;
+  domain?: string | null;
+}): void {
+  if (!Number.isInteger(params.userId) || params.userId <= 0) return;
+  if (!isDeliverableRealEmail(params.email)) return;
+  if (!isPasswordResetSmtpConfigured()) return;
+
+  const targetEmail = normalizeResetEmail(params.email || '');
+  const recipientName = [params.firstName, params.lastName].filter(Boolean).join(' ').trim();
+  const roleKey = String(params.role || '').trim().toLowerCase();
+  const roleLabel = ROLE_WELCOME_LABELS[roleKey] || (roleKey ? roleKey : undefined);
+
+  void (async () => {
+    try {
+      const otp = await issuePasswordResetOtp({
+        userId: params.userId,
+        email: targetEmail,
+        domain: String(params.domain || 'CHASSE').trim().toUpperCase(),
+        ttlMinutes: WELCOME_ACTIVATION_OTP_TTL_MINUTES,
+      });
+      await sendAccountWelcomeActivationEmail({
+        toEmail: targetEmail,
+        recipientName: recipientName || undefined,
+        username: params.username,
+        matricule: params.matricule || undefined,
+        roleLabel,
+        activationCode: otp.code,
+        ttlHours: Math.round(otp.ttlMinutes / 60),
+      });
+    } catch (err) {
+      console.error('[WELCOME-ACTIVATION] Échec envoi e-mail de bienvenue (non bloquant):', err);
+    }
+  })();
 }

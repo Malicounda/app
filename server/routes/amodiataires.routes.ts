@@ -7,6 +7,7 @@ import path from 'path';
 import { db } from '../db.js';
 import { ensureAmodiatairesSchema } from '../lib/amodiatairesBootstrap.js';
 import { normalizeOriginalFilename } from '../lib/filenameEncoding.js';
+import { notifyNewAccountWelcomeActivation } from '../lib/passwordReset.js';
 import { getUploadsDir } from '../lib/uploadsPath.js';
 import amodiataireChatRoutes from './amodiataire-chat.routes.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
@@ -126,6 +127,15 @@ async function createAndActivateChasseAmodiataireAccount(params: {
         SELECT 1 FROM user_domains WHERE user_id = ${linkedUserId} AND UPPER(domain) = 'CHASSE'
       )
     `);
+    notifyNewAccountWelcomeActivation({
+      userId: linkedUserId,
+      email: userEmail,
+      username: cleanUsername,
+      firstName: String(params.name).trim(),
+      lastName: params.companyName || '',
+      role: 'amodiataire',
+      domain: 'CHASSE',
+    });
   }
   return linkedUserId;
 }

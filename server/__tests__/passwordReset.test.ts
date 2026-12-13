@@ -8,6 +8,7 @@ import {
 import {
   generateNumericOtp,
   hashPasswordResetOtp,
+  isDeliverableRealEmail,
   isValidResetOtpFormat,
   normalizeResetEmail,
   verifyPasswordResetOtpHash,
@@ -89,5 +90,15 @@ describe('Password reset OTP cryptography & validation', () => {
     expect(verifyEmailChangeOtpHash(7, 'other@example.com', '654321', hash, secret)).toBe(false);
     expect(verifyEmailChangeOtpHash(8, 'new.mail@example.com', '654321', hash, secret)).toBe(false);
     expect(maskEmailForAlert('layesene.98@gmail.com')).toBe('la***@gmail.com');
+  });
+
+  test('8. Filtre les adresses synthétiques internes avant envoi e-mail de bienvenue', () => {
+    expect(isDeliverableRealEmail('agent.forets@gmail.com')).toBe(true);
+    expect(isDeliverableRealEmail('directeur@gouv.sn')).toBe(true);
+    expect(isDeliverableRealEmail('hunter123@scodi.sn')).toBe(false);
+    expect(isDeliverableRealEmail('amod@amodiataire.scodi.sn')).toBe(false);
+    expect(isDeliverableRealEmail('guide1@guide.scodippc.com')).toBe(false);
+    expect(isDeliverableRealEmail('test@example.invalid')).toBe(false);
+    expect(isDeliverableRealEmail('')).toBe(false);
   });
 });

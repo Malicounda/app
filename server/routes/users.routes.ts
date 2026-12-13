@@ -9,6 +9,7 @@ import { getDepartementCentroid, getRegionCentroid } from '../lib/geoAgentLookup
 import { resolveUserActiveDomains, syncUserDomainToAffectation } from '../lib/agentSyncUtils.js';
 import { buildParticipantMap } from '../lib/messagingParticipants.js';
 import { comparePassword } from '../lib/passwordHash.js';
+import { notifyNewAccountWelcomeActivation } from '../lib/passwordReset.js';
 import { isAdmin, isAdminAgentOrSubAgent } from '../src/middleware/roles.js';
 import { DatabaseStorage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
@@ -475,6 +476,17 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
 
       const [created] = await db.insert(usersTableSchema).values(insertValues as any).returning();
 
+      notifyNewAccountWelcomeActivation({
+        userId: created.id,
+        email: created.email,
+        username: created.username,
+        matricule: created.matricule,
+        firstName: created.firstName,
+        lastName: created.lastName,
+        role: created.role,
+        domain: (validatedData as any).domain || String(req.headers['x-domain'] || 'CHASSE'),
+      });
+
       try {
         await db
           .insert(agents)
@@ -694,6 +706,17 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
       const [createdSub] = await db.insert(usersTableSchema)
         .values(insertValues as any)
         .returning();
+
+      notifyNewAccountWelcomeActivation({
+        userId: createdSub.id,
+        email: createdSub.email,
+        username: createdSub.username,
+        matricule: createdSub.matricule,
+        firstName: createdSub.firstName,
+        lastName: createdSub.lastName,
+        role: createdSub.role,
+        domain: (validatedData as any).domain || String(req.headers['x-domain'] || 'CHASSE'),
+      });
 
       try {
         await db
@@ -925,6 +948,17 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
     const [createdRow] = await db.insert(usersTableSchema)
       .values(insertValues as any)
       .returning();
+
+    notifyNewAccountWelcomeActivation({
+      userId: createdRow.id,
+      email: createdRow.email,
+      username: createdRow.username,
+      matricule: createdRow.matricule,
+      firstName: createdRow.firstName,
+      lastName: createdRow.lastName,
+      role: createdRow.role,
+      domain: (validatedData as any).domain || String(req.headers['x-domain'] || 'CHASSE'),
+    });
 
     try {
       await db

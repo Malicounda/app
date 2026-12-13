@@ -218,6 +218,27 @@ export default function ForgotPasswordDialog({
                 "Envoyer le code par e-mail"
               )}
             </Button>
+
+            <div className="text-center pt-1">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => {
+                  const cleaned = email.trim().toLowerCase();
+                  if (!cleaned || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+                    setErrorMessage("Saisissez d'abord votre adresse e-mail ci-dessus, puis cliquez ici.");
+                    return;
+                  }
+                  setEmail(cleaned);
+                  setErrorMessage(null);
+                  setInfoMessage("Saisissez le code à 6 chiffres reçu par e-mail et définissez votre nouveau mot de passe.");
+                  setStep("reset");
+                }}
+                className="text-xs text-slate-600 hover:text-slate-900 hover:underline disabled:opacity-50"
+              >
+                J&apos;ai déjà un code à 6 chiffres
+              </button>
+            </div>
           </form>
         ) : (
           <form onSubmit={handleResetSubmit} className="space-y-3.5">
