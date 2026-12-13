@@ -32,6 +32,23 @@ export function isDeliverableRealEmail(email?: string | null): boolean {
 }
 
 let tableEnsuredPromise: Promise<void> | null = null;
+let welcomeColEnsuredPromise: Promise<void> | null = null;
+
+/** Assure de façon idempotente la présence de la colonne `users.welcome_email_sent_at`. */
+export async function ensureWelcomeEmailSentColumn(): Promise<void> {
+  if (!welcomeColEnsuredPromise) {
+    welcomeColEnsuredPromise = (async () => {
+      await pg.query(`
+        ALTER TABLE users
+        ADD COLUMN IF NOT EXISTS welcome_email_sent_at TIMESTAMPTZ
+      `);
+    })().catch((err) => {
+      welcomeColEnsuredPromise = null;
+      throw err;
+    });
+  }
+  return welcomeColEnsuredPromise;
+}
 
 /** Assure de façon idempotente la présence de la table `password_reset_tokens`. */
 export async function ensurePasswordResetTable(): Promise<void> {
@@ -294,7 +311,7 @@ export function notifyNewAccountWelcomeActivation(params: {
         domain: String(params.domain || 'CHASSE').trim().toUpperCase(),
         ttlMinutes: WELCOME_ACTIVATION_OTP_TTL_MINUTES,
       });
-      await sendAccountWelcomeActivationEmail({
+      const sendRes = await sendAccountWelcomeActivationEmail({
         toEmail: targetEmail,
         recipientName: recipientName || undefined,
         username: params.username,
@@ -303,8 +320,74 @@ export function notifyNewAccountWelcomeActivation(params: {
         activationCode: otp.code,
         ttlHours: Math.round(otp.ttlMinutes / 60),
       });
+      if (!sendRes?.skipped) {
+        await ensureWelcomeEmailSentColumn();
+        await pg.query(
+          `UPDATE users SET welcome_email_sent_at = NOW() WHERE id = $1`,
+          [params.userId],
+        );
+      }
     } catch (err) {
       console.error('[WELCOME-ACTIVATION] Échec envoi e-mail de bienvenue (non bloquant):', err);
+    }
+  })();
+}
+
+/**
+ * Lorsqu'un administrateur corrige l'adresse e-mail d'un compte qui n'a jamais reçu
+ * son e-mail de bienvenue et ne s'est jamais connecté, déclenche automatiquement
+ * l'envoi de l'e-mail de bienvenue (identifiant + code d'activation 24 h).
+ */
+export function maybeSendDeferredWelcomeOnEmailFix(params: {
+  userId: number;
+  newEmail?: string | null;
+  domain?: string | null;
+}): void {
+  if (!Number.isInteger(params.userId) || params.userId <= 0) return;
+  if (!isDeliverableRealEmail(params.newEmail)) return;
+  if (!isPasswordResetSmtpConfigured()) return;
+
+  void (async () => {
+    try {
+      await ensureWelcomeEmailSentColumn();
+      const res = await pg.query(
+        `SELECT id, username, matricule, first_name, last_name, role, is_active, is_suspended, last_login, welcome_email_sent_at
+         FROM users
+         WHERE id = $1
+         LIMIT 1`,
+        [params.userId],
+      );
+      const row = res?.rows?.[0] as
+        | {
+            id: number;
+            username: string;
+            matricule: string | null;
+            first_name: string | null;
+            last_name: string | null;
+            role: string | null;
+            is_active: boolean | null;
+            is_suspended: boolean | null;
+            last_login: Date | string | null;
+            welcome_email_sent_at: Date | string | null;
+          }
+        | undefined;
+
+      if (!row) return;
+      if (row.welcome_email_sent_at || row.last_login) return;
+      if (row.is_active === false || row.is_suspended === true) return;
+
+      notifyNewAccountWelcomeActivation({
+        userId: row.id,
+        email: params.newEmail,
+        username: row.username,
+        matricule: row.matricule,
+        firstName: row.first_name,
+        lastName: row.last_name,
+        role: row.role,
+        domain: params.domain || 'CHASSE',
+      });
+    } catch (err) {
+      console.error('[WELCOME-ACTIVATION] Vérification renvoi différé échouée (non bloquant):', err);
     }
   })();
 }

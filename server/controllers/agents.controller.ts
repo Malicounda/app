@@ -15,7 +15,11 @@ import {
   syncAgentChangesToAffectations,
 } from '../lib/agentSyncUtils.js';
 import { ensureRolesMetierPilotageColumns } from './rolesMetier.controller.js';
-import { notifyNewAccountWelcomeActivation } from '../lib/passwordReset.js';
+import { validateEmailDomainDeliverable } from '../lib/emailDomainValidation.js';
+import {
+  maybeSendDeferredWelcomeOnEmailFix,
+  notifyNewAccountWelcomeActivation,
+} from '../lib/passwordReset.js';
 import { storage } from '../storage.js';
 
 const createAgentSchema = z.object({
@@ -432,6 +436,18 @@ export async function upsertAgentByUser(req: Request, res: Response) {
       return res.status(400).json({ message: 'Aucune donnée à mettre à jour' });
     }
 
+    if (typeof userUpdateData.email === 'string' && userUpdateData.email.trim().length > 0) {
+      userUpdateData.email = userUpdateData.email.trim().toLowerCase();
+      const emailCheck = await validateEmailDomainDeliverable(userUpdateData.email);
+      if (!emailCheck.valid) {
+        return res.status(400).json({
+          code: 'INVALID_EMAIL_DOMAIN',
+          message: emailCheck.message || "L'adresse e-mail saisie est invalide.",
+          ...(emailCheck.suggestion ? { suggestion: emailCheck.suggestion } : {}),
+        });
+      }
+    }
+
     const isCallerSuperAdmin = Boolean((req.session as any)?.user?.isSuperAdmin);
     const agentRow = await db.transaction(async (tx) => {
       if (isCallerSuperAdmin && parsed.userRole !== undefined && parsed.userRole !== null) {
@@ -541,6 +557,14 @@ export async function createAgent(req: Request, res: Response) {
     }
 
     const normalizedEmail = parsed.email.trim().toLowerCase();
+    const emailCheck = await validateEmailDomainDeliverable(normalizedEmail);
+    if (!emailCheck.valid) {
+      return res.status(400).json({
+        code: 'INVALID_EMAIL_DOMAIN',
+        message: emailCheck.message || "L'adresse e-mail saisie est invalide.",
+        ...(emailCheck.suggestion ? { suggestion: emailCheck.suggestion } : {}),
+      });
+    }
     let createdNewUserInfo: {
       userId: number;
       email: string;
@@ -835,6 +859,18 @@ export async function updateAgent(req: Request, res: Response) {
       return res.status(400).json({ message: 'Aucune donnée à mettre à jour' });
     }
 
+    if (typeof userUpdateData.email === 'string' && userUpdateData.email.trim().length > 0) {
+      userUpdateData.email = userUpdateData.email.trim().toLowerCase();
+      const emailCheck = await validateEmailDomainDeliverable(userUpdateData.email);
+      if (!emailCheck.valid) {
+        return res.status(400).json({
+          code: 'INVALID_EMAIL_DOMAIN',
+          message: emailCheck.message || "L'adresse e-mail saisie est invalide.",
+          ...(emailCheck.suggestion ? { suggestion: emailCheck.suggestion } : {}),
+        });
+      }
+    }
+
     const updated = await db.transaction(async (tx) => {
       let agentRow: { idAgent: number; userId: number } | null = null;
 
@@ -902,6 +938,14 @@ export async function updateAgent(req: Request, res: Response) {
     });
 
     if (!updated) return res.status(404).json({ message: 'Non trouvé' });
+
+    if (typeof userUpdateData.email === 'string' && userUpdateData.email.trim().length > 0) {
+      maybeSendDeferredWelcomeOnEmailFix({
+        userId: Number(updated.userId),
+        newEmail: userUpdateData.email,
+        domain: String(req.headers['x-domain'] || 'CHASSE'),
+      });
+    }
 
     const joined = await getAgentJoinedRow(idAgent);
     return res.json(joined || updated);

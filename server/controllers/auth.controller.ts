@@ -26,6 +26,7 @@ import {
     maskEmailForAlert,
     verifyAndConsumeEmailChangeOtp,
 } from '../lib/emailChange.js';
+import { validateEmailDomainDeliverable } from '../lib/emailDomainValidation.js';
 import {
     isPasswordResetSmtpConfigured,
     sendEmailChangedAlertEmail,
@@ -1529,6 +1530,15 @@ export const requestEmailChange = async (req: Request, res: Response) => {
         if (currentNorm === newNorm) {
             return res.status(400).json({
                 message: 'La nouvelle adresse e-mail doit être différente de votre adresse actuelle.',
+            });
+        }
+
+        const emailCheck = await validateEmailDomainDeliverable(newNorm);
+        if (!emailCheck.valid) {
+            return res.status(400).json({
+                code: 'INVALID_EMAIL_DOMAIN',
+                message: emailCheck.message || "L'adresse e-mail saisie est invalide.",
+                ...(emailCheck.suggestion ? { suggestion: emailCheck.suggestion } : {}),
             });
         }
 

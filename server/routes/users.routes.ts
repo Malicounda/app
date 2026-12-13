@@ -8,8 +8,12 @@ import { db } from '../db.js';
 import { getDepartementCentroid, getRegionCentroid } from '../lib/geoAgentLookup.js';
 import { resolveUserActiveDomains, syncUserDomainToAffectation } from '../lib/agentSyncUtils.js';
 import { buildParticipantMap } from '../lib/messagingParticipants.js';
+import { validateEmailDomainDeliverable } from '../lib/emailDomainValidation.js';
 import { comparePassword } from '../lib/passwordHash.js';
-import { notifyNewAccountWelcomeActivation } from '../lib/passwordReset.js';
+import {
+  maybeSendDeferredWelcomeOnEmailFix,
+  notifyNewAccountWelcomeActivation,
+} from '../lib/passwordReset.js';
 import { isAdmin, isAdminAgentOrSubAgent } from '../src/middleware/roles.js';
 import { DatabaseStorage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
@@ -400,6 +404,17 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
       agentLat: rawBody.agentLat !== undefined ? Number(rawBody.agentLat) : (rawBody.agent_lat !== undefined ? Number(rawBody.agent_lat) : undefined),
       agentLon: rawBody.agentLon !== undefined ? Number(rawBody.agentLon) : (rawBody.agent_lon !== undefined ? Number(rawBody.agent_lon) : undefined),
     };
+
+    if (typeof normalizedBody.email === 'string' && normalizedBody.email.length > 0) {
+      const emailCheck = await validateEmailDomainDeliverable(normalizedBody.email);
+      if (!emailCheck.valid) {
+        return res.status(400).json({
+          code: 'INVALID_EMAIL_DOMAIN',
+          message: emailCheck.message || "L'adresse e-mail saisie est invalide.",
+          ...(emailCheck.suggestion ? { suggestion: emailCheck.suggestion } : {}),
+        });
+      }
+    }
 
     const rawRequestedSubRole = String(normalizedBody?.role || '').trim().toLowerCase();
     const isSectorCreator =
@@ -1609,6 +1624,17 @@ router.put('/:id', isAuthenticated, async (req, res) => {
       });
     }
 
+    if (!isSelfUpdate && isChangingEmail && validatedData.email) {
+      const emailCheck = await validateEmailDomainDeliverable(String(validatedData.email));
+      if (!emailCheck.valid) {
+        return res.status(400).json({
+          code: 'INVALID_EMAIL_DOMAIN',
+          message: emailCheck.message || "L'adresse e-mail saisie est invalide.",
+          ...(emailCheck.suggestion ? { suggestion: emailCheck.suggestion } : {}),
+        });
+      }
+    }
+
     if (isSelfUpdate && isChangingPassword) {
       const providedCurrentPassword =
         typeof rawBody?.currentPassword === 'string' ? rawBody.currentPassword : '';
@@ -1753,6 +1779,14 @@ router.put('/:id', isAuthenticated, async (req, res) => {
       entityId: updatedDbUser.id,
       details: `Mise à jour de l'utilisateur ${updatedDbUser.username} (ID: ${updatedDbUser.id}). Champs modifiés: ${Object.keys(updateValues).join(', ')}`
     });
+
+    if (!isSelfUpdate && isChangingEmail && updatedDbUser.email) {
+      maybeSendDeferredWelcomeOnEmailFix({
+        userId: updatedDbUser.id,
+        newEmail: updatedDbUser.email,
+        domain: String(req.headers['x-domain'] || 'CHASSE'),
+      });
+    }
 
     res.json(responsePayload);
   } catch (error: any) {

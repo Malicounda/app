@@ -7,6 +7,7 @@ import path from 'path';
 import { db } from '../db.js';
 import { ensureAmodiatairesSchema } from '../lib/amodiatairesBootstrap.js';
 import { normalizeOriginalFilename } from '../lib/filenameEncoding.js';
+import { validateEmailDomainDeliverable } from '../lib/emailDomainValidation.js';
 import { notifyNewAccountWelcomeActivation } from '../lib/passwordReset.js';
 import { getUploadsDir } from '../lib/uploadsPath.js';
 import amodiataireChatRoutes from './amodiataire-chat.routes.js';
@@ -93,9 +94,17 @@ async function createAndActivateChasseAmodiataireAccount(params: {
   }
 
   const hashed = await bcrypt.hash(cleanPassword, 10);
-  const userEmail = params.email && String(params.email).trim()
-    ? String(params.email).trim()
-    : `${cleanUsername.toLowerCase()}@amodiataire.scodi.sn`;
+  const explicitEmail = params.email && String(params.email).trim() ? String(params.email).trim() : '';
+  if (explicitEmail) {
+    const emailCheck = await validateEmailDomainDeliverable(explicitEmail);
+    if (!emailCheck.valid) {
+      throw Object.assign(new Error(emailCheck.message || "L'adresse e-mail saisie est invalide."), {
+        statusCode: 400,
+        code: 'INVALID_EMAIL_DOMAIN',
+      });
+    }
+  }
+  const userEmail = explicitEmail || `${cleanUsername.toLowerCase()}@amodiataire.scodi.sn`;
 
   const createdUserRows = asRows(
     await db.execute(sql`

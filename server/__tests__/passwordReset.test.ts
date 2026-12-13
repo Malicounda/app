@@ -1,6 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  suggestKnownMailDomain,
+  validateEmailDomainDeliverable,
+} from '../lib/emailDomainValidation.js';
+import {
   hashEmailChangeOtp,
   maskEmailForAlert,
   verifyEmailChangeOtpHash,
@@ -100,5 +104,43 @@ describe('Password reset OTP cryptography & validation', () => {
     expect(isDeliverableRealEmail('guide1@guide.scodippc.com')).toBe(false);
     expect(isDeliverableRealEmail('test@example.invalid')).toBe(false);
     expect(isDeliverableRealEmail('')).toBe(false);
+  });
+
+  test('9. Validation DNS MX e-mail : rejette hotmail.coom avec suggestion hotmail.com, fail-open sur timeout', async () => {
+    expect(suggestKnownMailDomain('hotmail.coom')).toBe('hotmail.com');
+    expect(suggestKnownMailDomain('gmial.com')).toBe('gmail.com');
+    expect(suggestKnownMailDomain('gmail.com')).toBeNull();
+
+    const notFoundErr: any = Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' });
+    const rejected = await validateEmailDomainDeliverable('layesene_98@hotmail.coom', {
+      bypassCache: true,
+      resolver: {
+        resolveMx: async () => { throw notFoundErr; },
+        resolve4: async () => { throw notFoundErr; },
+      },
+    });
+    expect(rejected.valid).toBe(false);
+    expect(rejected.reason).toBe('DOMAIN_NOT_FOUND');
+    expect(rejected.suggestion).toBe('hotmail.com');
+    expect(rejected.message).toContain('hotmail.com');
+
+    const accepted = await validateEmailDomainDeliverable('layesene_98@hotmail.com', {
+      bypassCache: true,
+      resolver: {
+        resolveMx: async () => [{ exchange: 'hotmail-com.olc.protection.outlook.com', priority: 5 }],
+        resolve4: async () => [],
+      },
+    });
+    expect(accepted.valid).toBe(true);
+
+    const timeoutErr: any = Object.assign(new Error('ETIMEOUT'), { code: 'ETIMEOUT' });
+    const failOpen = await validateEmailDomainDeliverable('agent@domaine-lent.sn', {
+      bypassCache: true,
+      resolver: {
+        resolveMx: async () => { throw timeoutErr; },
+        resolve4: async () => { throw timeoutErr; },
+      },
+    });
+    expect(failOpen.valid).toBe(true);
   });
 });
