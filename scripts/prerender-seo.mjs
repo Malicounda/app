@@ -173,7 +173,7 @@ function buildNoIndexSpaShell(baseHtml) {
 }
 
 function precompressDist(dir) {
-  const compressibleExts = new Set(['.html', '.js', '.css', '.svg', '.xml', '.txt', '.json']);
+  const compressibleExts = new Set(['.html', '.js', '.css', '.svg', '.xml', '.txt', '.json', '.geojson']);
   let count = 0;
   function walk(cur) {
     for (const entry of fs.readdirSync(cur, { withFileTypes: true })) {

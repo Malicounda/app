@@ -65,9 +65,12 @@ server {
     client_body_buffer_size 1M;
 
     gzip on;
+    gzip_static on;
+    gzip_proxied any;
+    gzip_comp_level 5;
     gzip_vary on;
     gzip_min_length 1024;
-    gzip_types text/plain text/css application/json application/javascript text/xml application/xml image/svg+xml;
+    gzip_types text/plain text/css application/json application/geo+json application/vnd.geo+json application/javascript text/xml application/xml image/svg+xml;
 
     access_log /var/log/nginx/scodi_access.log;
     error_log  /var/log/nginx/scodi_error.log warn;
@@ -158,6 +161,11 @@ server {
     location /assets/ {
         expires 30d;
         add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+
+    location ~* ^/(?!assets/|ota/).*\.(?:webp|png|jpe?g|gif|svg|ico|woff2?|geojson)$ {
+        add_header Cache-Control "public, max-age=604800, stale-while-revalidate=86400" always;
         try_files $uri =404;
     }
 

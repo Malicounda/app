@@ -24,12 +24,21 @@ export default defineConfig({
         chunkFileNames: 'assets/[name].[hash].js',
         assetFileNames: 'assets/[name].[hash].[ext]',
         manualChunks(id) {
-          if (!id.includes('node_modules')) return;
-          if (id.includes('jspdf') || id.includes('html2canvas')) return 'vendor-pdf';
-          if (id.includes('recharts') || id.includes('d3-')) return 'vendor-charts';
-          if (id.includes('leaflet')) return 'vendor-leaflet';
-          if (id.includes('@radix-ui')) return 'vendor-radix';
-          if (id.includes('lucide-react')) return 'vendor-icons';
+          const normalized = id.replace(/\\/g, '/');
+          // Garder les helpers runtime Vite/Rollup et micro-utilitaires CSS hors des chunks paresseux (PDF/Charts)
+          if (
+            normalized.includes('vite/preload-helper') ||
+            normalized.includes('commonjsHelpers') ||
+            /\/node_modules\/(?:clsx|tailwind-merge|class-variance-authority)\//.test(normalized)
+          ) {
+            return 'vendor-runtime';
+          }
+          if (!normalized.includes('/node_modules/')) return;
+          if (/\/node_modules\/(?:jspdf|html2canvas)\//.test(normalized)) return 'vendor-pdf';
+          if (/\/node_modules\/(?:recharts|d3-[^/]+|victory-vendor)\//.test(normalized)) return 'vendor-charts';
+          if (/\/node_modules\/leaflet\//.test(normalized)) return 'vendor-leaflet';
+          if (/\/node_modules\/@radix-ui\//.test(normalized)) return 'vendor-radix';
+          if (/\/node_modules\/lucide-react\//.test(normalized)) return 'vendor-icons';
         }
       }
     }
