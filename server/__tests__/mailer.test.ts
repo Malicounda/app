@@ -1,4 +1,7 @@
 import {
+  buildEmailChangedAlertMailOptions,
+  buildEmailChangeOtpMailOptions,
+  buildPasswordChangedConfirmMailOptions,
   buildPasswordResetOtpMailOptions,
   buildSupportContactMailOptions,
   extractValidReplyTo,
@@ -114,5 +117,35 @@ describe('SMTP OVHcloud Contact Support mailer', () => {
     expect(mail.text.toLowerCase()).not.toContain('http://');
     expect(mail.text.toLowerCase()).not.toContain('https://');
     expect(mail.html.toLowerCase()).not.toContain('href=');
+  });
+
+  test('6. E-mails Cas 2 (OTP nouvelle adresse, alerte ancienne adresse, confirmation mot de passe sans clair)', () => {
+    const cfg = { fromAddress: 'securite@exemple.sn', fromName: 'Sécurité Compte' };
+
+    const otpMail = buildEmailChangeOtpMailOptions(
+      { toNewEmail: 'nouveau@exemple.sn', recipientName: 'Sidy Sene', code: '901234', ttlMinutes: 15 },
+      cfg,
+    );
+    expect(otpMail.to).toBe('nouveau@exemple.sn');
+    expect(otpMail.text).toContain('901234');
+    expect(otpMail.html).toContain('9 0 1 2 3 4');
+    expect(otpMail.html.toLowerCase()).not.toContain('syscodi.org');
+
+    const alertMail = buildEmailChangedAlertMailOptions(
+      { toOldEmail: 'ancien@exemple.sn', recipientName: 'Sidy Sene', maskedNewEmail: 'no***@exemple.sn' },
+      cfg,
+    );
+    expect(alertMail.to).toBe('ancien@exemple.sn');
+    expect(alertMail.text).toContain('no***@exemple.sn');
+    expect(alertMail.text).not.toContain('nouveau@exemple.sn');
+
+    const pwdMail = buildPasswordChangedConfirmMailOptions(
+      { toEmail: 'sidy@exemple.sn', recipientName: 'Sidy Sene', username: '250250', matricule: '250250' },
+      cfg,
+    );
+    expect(pwdMail.to).toBe('sidy@exemple.sn');
+    expect(pwdMail.text).toContain('250250');
+    expect(pwdMail.html).toContain('250250');
+    expect(pwdMail.text.toLowerCase()).not.toContain('syscodi.org');
   });
 });

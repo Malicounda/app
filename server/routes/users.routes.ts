@@ -1568,7 +1568,14 @@ router.put('/:id', isAuthenticated, async (req, res) => {
       String(validatedData.email).trim().toLowerCase() !== String((targetUser as any).email || '').trim().toLowerCase();
     const isChangingPassword = Boolean(validatedData.password);
 
-    if (isSelfUpdate && (isChangingEmail || isChangingPassword)) {
+    if (isSelfUpdate && isChangingEmail) {
+      return res.status(400).json({
+        code: 'EMAIL_CONFIRMATION_REQUIRED',
+        message: "Le changement d'adresse e-mail nécessite une confirmation par code envoyé à la nouvelle adresse.",
+      });
+    }
+
+    if (isSelfUpdate && isChangingPassword) {
       const providedCurrentPassword =
         typeof rawBody?.currentPassword === 'string' ? rawBody.currentPassword : '';
       if (!providedCurrentPassword) {

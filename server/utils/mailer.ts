@@ -302,3 +302,224 @@ export async function sendPasswordResetOtpEmail(
   const info = await transporter.sendMail(mailOptions);
   return { messageId: info?.messageId };
 }
+
+export interface EmailChangeOtpEmailInput {
+  toNewEmail: string;
+  recipientName?: string | null;
+  code: string;
+  ttlMinutes?: number;
+}
+
+export interface EmailChangedAlertEmailInput {
+  toOldEmail: string;
+  recipientName?: string | null;
+  maskedNewEmail: string;
+  changedAt?: Date;
+}
+
+export interface PasswordChangedConfirmEmailInput {
+  toEmail: string;
+  recipientName?: string | null;
+  username: string;
+  matricule?: string | null;
+  changedAt?: Date;
+}
+
+function createResetTransporter(cfg: SmtpConfig) {
+  return nodemailer.createTransport({
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    auth: { user: cfg.user, pass: cfg.pass },
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
+  });
+}
+
+/** Code OTP à 6 chiffres envoyé à la NOUVELLE adresse pour confirmer le changement d'e-mail (Cas 2 OWASP). */
+export function buildEmailChangeOtpMailOptions(
+  input: EmailChangeOtpEmailInput,
+  cfg: Pick<SmtpConfig, 'fromAddress' | 'fromName'>,
+) {
+  const toEmail = stripHeaderBreaks(input.toNewEmail);
+  const recipientName = stripHeaderBreaks(input.recipientName || '');
+  const safeCode = stripHeaderBreaks(input.code);
+  const ttlMinutes = Math.max(1, Math.round(Number(input.ttlMinutes || 15)));
+  const spacedCode = safeCode.split('').join(' ');
+  const greeting = recipientName ? `Bonjour ${recipientName},` : 'Bonjour,';
+
+  const text = [
+    greeting,
+    '',
+    "Vous avez demandé à associer cette nouvelle adresse e-mail à votre compte.",
+    `Votre code de confirmation à 6 chiffres est : ${safeCode}`,
+    '',
+    `Ce code est valable pendant ${ttlMinutes} minutes et à usage unique.`,
+    "Si vous n'êtes pas à l'origine de cette demande, ignorez simplement cet e-mail : aucune modification ne sera appliquée.",
+  ].join('\n');
+
+  const html = `<!DOCTYPE html>
+<html lang="fr">
+<body style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;padding:24px;margin:0;">
+  <div style="max-width:540px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+    <div style="background:#065f46;color:#ffffff;padding:18px 24px;">
+      <h2 style="margin:0;font-size:18px;font-weight:600;">Confirmation de votre nouvelle adresse e-mail</h2>
+    </div>
+    <div style="padding:24px;font-size:14px;line-height:1.6;">
+      <p style="margin:0 0 12px;">${escapeHtml(greeting)}</p>
+      <p style="margin:0 0 18px;">Saisissez le code ci-dessous dans votre espace profil pour confirmer votre nouvelle adresse e-mail&nbsp;:</p>
+      <div style="text-align:center;margin:20px 0;padding:18px;background:#f1f5f9;border:1px dashed #94a3b8;border-radius:10px;">
+        <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:30px;font-weight:700;letter-spacing:6px;color:#0f172a;">${escapeHtml(spacedCode)}</span>
+      </div>
+      <p style="margin:0 0 10px;color:#334155;">Ce code est valable pendant <strong>${ttlMinutes} minutes</strong> et à usage unique.</p>
+      <p style="margin:16px 0 0;color:#64748b;font-size:12px;">Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail : aucune modification ne sera effectuée.</p>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  return {
+    from: { name: cfg.fromName, address: cfg.fromAddress },
+    to: toEmail,
+    subject: 'Code de confirmation de votre nouvelle adresse e-mail',
+    text,
+    html,
+  };
+}
+
+export async function sendEmailChangeOtpEmail(
+  input: EmailChangeOtpEmailInput,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ messageId?: string; skipped?: boolean }> {
+  const cfg = resolvePasswordResetSmtpConfig(env);
+  if (!cfg) return { skipped: true };
+  const info = await createResetTransporter(cfg).sendMail(buildEmailChangeOtpMailOptions(input, cfg));
+  return { messageId: info?.messageId };
+}
+
+/** Alerte de sécurité envoyée à l'ANCIENNE adresse après confirmation du changement d'e-mail (Cas 2 OWASP). */
+export function buildEmailChangedAlertMailOptions(
+  input: EmailChangedAlertEmailInput,
+  cfg: Pick<SmtpConfig, 'fromAddress' | 'fromName'>,
+) {
+  const toEmail = stripHeaderBreaks(input.toOldEmail);
+  const recipientName = stripHeaderBreaks(input.recipientName || '');
+  const maskedNew = stripHeaderBreaks(input.maskedNewEmail);
+  const when = (input.changedAt || new Date()).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  const greeting = recipientName ? `Bonjour ${recipientName},` : 'Bonjour,';
+
+  const text = [
+    greeting,
+    '',
+    `L'adresse e-mail associée à votre compte vient d'être modifiée le ${when}.`,
+    `Nouvelle adresse enregistrée : ${maskedNew}`,
+    '',
+    "Si vous êtes à l'origine de cette modification, aucune action n'est requise.",
+    "Si vous n'avez pas autorisé ce changement, contactez immédiatement votre administrateur afin de sécuriser votre compte.",
+  ].join('\n');
+
+  const html = `<!DOCTYPE html>
+<html lang="fr">
+<body style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;padding:24px;margin:0;">
+  <div style="max-width:540px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+    <div style="background:#991b1b;color:#ffffff;padding:18px 24px;">
+      <h2 style="margin:0;font-size:18px;font-weight:600;">Alerte sécurité : adresse e-mail modifiée</h2>
+    </div>
+    <div style="padding:24px;font-size:14px;line-height:1.6;">
+      <p style="margin:0 0 12px;">${escapeHtml(greeting)}</p>
+      <p style="margin:0 0 12px;">L'adresse e-mail associée à votre compte vient d'être modifiée le <strong>${escapeHtml(when)}</strong>.</p>
+      <div style="margin:16px 0;padding:12px 16px;background:#fef2f2;border-left:4px solid #dc2626;border-radius:6px;color:#7f1d1d;">
+        Nouvelle adresse : <strong>${escapeHtml(maskedNew)}</strong>
+      </div>
+      <p style="margin:0 0 8px;color:#334155;">Si vous êtes à l'origine de cette opération, vous pouvez ignorer cet avis.</p>
+      <p style="margin:0;color:#991b1b;font-weight:600;">Si vous n'avez pas effectué cette modification, prévenez immédiatement votre administrateur pour bloquer tout accès non autorisé.</p>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  return {
+    from: { name: cfg.fromName, address: cfg.fromAddress },
+    to: toEmail,
+    subject: 'Alerte sécurité : votre adresse e-mail a été modifiée',
+    text,
+    html,
+  };
+}
+
+export async function sendEmailChangedAlertEmail(
+  input: EmailChangedAlertEmailInput,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ messageId?: string; skipped?: boolean }> {
+  const cfg = resolvePasswordResetSmtpConfig(env);
+  if (!cfg) return { skipped: true };
+  const info = await createResetTransporter(cfg).sendMail(buildEmailChangedAlertMailOptions(input, cfg));
+  return { messageId: info?.messageId };
+}
+
+/**
+ * Confirmation envoyée après réinitialisation réussie du mot de passe :
+ * rappelle l'identifiant (et matricule éventuel) SANS jamais inclure le mot de passe en clair (standard OWASP/NIST).
+ */
+export function buildPasswordChangedConfirmMailOptions(
+  input: PasswordChangedConfirmEmailInput,
+  cfg: Pick<SmtpConfig, 'fromAddress' | 'fromName'>,
+) {
+  const toEmail = stripHeaderBreaks(input.toEmail);
+  const recipientName = stripHeaderBreaks(input.recipientName || '');
+  const safeUsername = stripHeaderBreaks(input.username);
+  const safeMatricule = stripHeaderBreaks(input.matricule || '');
+  const when = (input.changedAt || new Date()).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  const greeting = recipientName ? `Bonjour ${recipientName},` : 'Bonjour,';
+
+  const text = [
+    greeting,
+    '',
+    `Votre mot de passe a bien été réinitialisé le ${when}.`,
+    `Identifiant de connexion : ${safeUsername}`,
+    ...(safeMatricule && safeMatricule !== safeUsername ? [`Matricule : ${safeMatricule}`] : []),
+    '',
+    'Pour votre sécurité, votre nouveau mot de passe ne figure jamais dans cet e-mail.',
+    "Toutes vos sessions précédentes ont été déconnectées. Si vous n'êtes pas à l'origine de cette opération, réinitialisez immédiatement votre mot de passe ou contactez votre administrateur.",
+  ].join('\n');
+
+  const html = `<!DOCTYPE html>
+<html lang="fr">
+<body style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;padding:24px;margin:0;">
+  <div style="max-width:540px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+    <div style="background:#0f172a;color:#ffffff;padding:18px 24px;">
+      <h2 style="margin:0;font-size:18px;font-weight:600;">Mot de passe mis à jour avec succès</h2>
+    </div>
+    <div style="padding:24px;font-size:14px;line-height:1.6;">
+      <p style="margin:0 0 12px;">${escapeHtml(greeting)}</p>
+      <p style="margin:0 0 14px;">Votre mot de passe a bien été réinitialisé le <strong>${escapeHtml(when)}</strong>.</p>
+      <div style="margin:16px 0;padding:14px 16px;background:#f1f5f9;border-radius:8px;border:1px solid #e2e8f0;">
+        <p style="margin:0 0 6px;"><strong>Identifiant de connexion :</strong> <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;">${escapeHtml(safeUsername)}</span></p>
+        ${safeMatricule && safeMatricule !== safeUsername ? `<p style="margin:0;"><strong>Matricule :</strong> <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;">${escapeHtml(safeMatricule)}</span></p>` : ''}
+      </div>
+      <p style="margin:0 0 10px;color:#334155;">Par mesure de sécurité, votre nouveau mot de passe n'est jamais envoyé par e-mail et toutes vos anciennes sessions ont été fermées.</p>
+      <p style="margin:0;color:#64748b;font-size:12px;">Si vous n'êtes pas à l'origine de cette modification, changez immédiatement votre mot de passe ou prévenez votre administrateur.</p>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  return {
+    from: { name: cfg.fromName, address: cfg.fromAddress },
+    to: toEmail,
+    subject: 'Confirmation : votre mot de passe a été modifié',
+    text,
+    html,
+  };
+}
+
+export async function sendPasswordChangedConfirmEmail(
+  input: PasswordChangedConfirmEmailInput,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ messageId?: string; skipped?: boolean }> {
+  const cfg = resolvePasswordResetSmtpConfig(env);
+  if (!cfg) return { skipped: true };
+  const info = await createResetTransporter(cfg).sendMail(buildPasswordChangedConfirmMailOptions(input, cfg));
+  return { messageId: info?.messageId };
+}

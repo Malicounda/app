@@ -22,7 +22,15 @@ import {
     verifyAndConsumePasswordResetOtp,
 } from '../lib/passwordReset.js';
 import {
+    issueEmailChangeOtp,
+    maskEmailForAlert,
+    verifyAndConsumeEmailChangeOtp,
+} from '../lib/emailChange.js';
+import {
     isPasswordResetSmtpConfigured,
+    sendEmailChangedAlertEmail,
+    sendEmailChangeOtpEmail,
+    sendPasswordChangedConfirmEmail,
     sendPasswordResetOtpEmail,
 } from '../utils/mailer.js';
 import {
@@ -1395,12 +1403,22 @@ export const resetPassword = async (req: Request, res: Response) => {
 
         const resetUserId = 'userId' in otpResult ? otpResult.userId : 0;
         const hashedPassword = await hashPassword(parsed.data.newPassword);
-        await pg.query(
+        const updatedUserRes = await pg.query(
             `UPDATE users
              SET password = $1, updated_at = NOW()
-             WHERE id = $2`,
+             WHERE id = $2
+             RETURNING username, email, first_name, last_name, matricule`,
             [hashedPassword, resetUserId],
         );
+        const updatedAccount = updatedUserRes?.rows?.[0] as
+            | {
+                  username: string;
+                  email: string;
+                  first_name: string | null;
+                  last_name: string | null;
+                  matricule: string | null;
+              }
+            | undefined;
 
         // Révoquer toutes les sessions actives de l'utilisateur après changement de mot de passe
         await revokeUserActiveSession(resetUserId).catch((err) => {
@@ -1418,6 +1436,19 @@ export const resetPassword = async (req: Request, res: Response) => {
             },
         );
 
+        // Envoyer une confirmation avec l'identifiant (SANS le mot de passe en clair — OWASP/NIST)
+        if (updatedAccount?.email && updatedAccount?.username && isPasswordResetSmtpConfigured()) {
+            const recipientName = [updatedAccount.first_name, updatedAccount.last_name].filter(Boolean).join(' ').trim();
+            void sendPasswordChangedConfirmEmail({
+                toEmail: updatedAccount.email,
+                recipientName: recipientName || undefined,
+                username: updatedAccount.username,
+                matricule: updatedAccount.matricule,
+            }).catch((mailErr) => {
+                console.error('[AUTH] Échec envoi confirmation mot de passe modifié:', mailErr);
+            });
+        }
+
         return res.status(200).json({
             ok: true,
             message: 'Votre mot de passe a été réinitialisé avec succès. Vous pouvez maintenant vous connecter.',
@@ -1426,6 +1457,222 @@ export const resetPassword = async (req: Request, res: Response) => {
         console.error('[AUTH] Erreur dans resetPassword:', error);
         return res.status(500).json({
             message: 'Erreur lors de la réinitialisation du mot de passe',
+        });
+    }
+};
+
+const requestEmailChangeSchema = z.object({
+    newEmail: z.string().trim().email('Veuillez saisir une nouvelle adresse e-mail valide'),
+    currentPassword: z.string().min(1, 'Veuillez saisir votre mot de passe actuel pour confirmer'),
+});
+
+const confirmEmailChangeSchema = z.object({
+    code: z.string().trim().regex(/^\d{6}$/, 'Le code de confirmation doit contenir exactement 6 chiffres'),
+});
+
+/** Étape 1 (Cas 2 OWASP) : Vérifie le mot de passe actuel et envoie un code OTP à 6 chiffres à la NOUVELLE adresse. */
+export const requestEmailChange = async (req: Request, res: Response) => {
+    try {
+        const sessionUser: any = (req.session as any)?.user || (req as any).user;
+        const userId = Number(sessionUser?.id);
+        if (!Number.isInteger(userId) || userId <= 0) {
+            return res.status(401).json({ message: 'Non authentifié' });
+        }
+
+        const parsed = requestEmailChangeSchema.safeParse(req.body || {});
+        if (!parsed.success) {
+            return res.status(400).json({
+                message: parsed.error.issues[0]?.message || 'Données invalides',
+            });
+        }
+
+        const clientIp = extractClientIp(req);
+        const [userLimit, ipLimit] = await Promise.all([
+            checkDistributedRateLimit(`email-change-req:user:${userId}`, 3, 15 * 60),
+            checkDistributedRateLimit(`email-change-req:ip:${clientIp}`, 10, 15 * 60),
+        ]);
+        if (!userLimit.allowed || !ipLimit.allowed) {
+            return res.status(429).json({
+                message: 'Trop de demandes de changement d\'adresse e-mail. Veuillez patienter quelques minutes.',
+            });
+        }
+
+        if (!isPasswordResetSmtpConfigured()) {
+            return res.status(503).json({
+                message: "Le service d'envoi d'e-mail n'est pas configuré. Contactez un administrateur.",
+            });
+        }
+
+        const userRes = await pg.query(
+            `SELECT id, email, password, first_name, last_name FROM users WHERE id = $1 LIMIT 1`,
+            [userId],
+        );
+        const account = userRes?.rows?.[0] as
+            | { id: number; email: string; password: string; first_name: string | null; last_name: string | null }
+            | undefined;
+        if (!account) {
+            return res.status(404).json({ message: 'Utilisateur introuvable' });
+        }
+
+        const passwordOk = account.password
+            ? await comparePassword(parsed.data.currentPassword, account.password)
+            : false;
+        if (!passwordOk) {
+            return res.status(403).json({
+                code: 'INVALID_CURRENT_PASSWORD',
+                message: 'Mot de passe actuel incorrect.',
+            });
+        }
+
+        const currentNorm = normalizeResetEmail(account.email);
+        const newNorm = normalizeResetEmail(parsed.data.newEmail);
+        if (currentNorm === newNorm) {
+            return res.status(400).json({
+                message: 'La nouvelle adresse e-mail doit être différente de votre adresse actuelle.',
+            });
+        }
+
+        const conflictRes = await pg.query(
+            `SELECT id FROM users WHERE LOWER(TRIM(email)) = $1 AND id <> $2 LIMIT 1`,
+            [newNorm, userId],
+        );
+        if (conflictRes?.rows?.[0]) {
+            return res.status(409).json({
+                message: "Impossible d'utiliser cette adresse e-mail. Veuillez en choisir une autre.",
+            });
+        }
+
+        const otp = await issueEmailChangeOtp({
+            userId,
+            oldEmail: currentNorm,
+            newEmail: newNorm,
+            ipAddress: clientIp,
+        });
+
+        const recipientName = [account.first_name, account.last_name].filter(Boolean).join(' ').trim();
+        await sendEmailChangeOtpEmail({
+            toNewEmail: newNorm,
+            recipientName: recipientName || undefined,
+            code: otp.code,
+            ttlMinutes: otp.ttlMinutes,
+        });
+
+        return res.status(200).json({
+            ok: true,
+            pendingEmail: newNorm,
+            message:
+                "Un code de confirmation à 6 chiffres vient d'être envoyé à votre nouvelle adresse e-mail (valable 15 minutes).",
+        });
+    } catch (error) {
+        console.error('[AUTH] Erreur dans requestEmailChange:', error);
+        return res.status(500).json({
+            message: "Impossible d'envoyer le code de confirmation pour le moment.",
+        });
+    }
+};
+
+/** Étape 2 (Cas 2 OWASP) : Valide le code OTP, applique la nouvelle adresse et notifie l'ancienne adresse. */
+export const confirmEmailChange = async (req: Request, res: Response) => {
+    try {
+        const sessionUser: any = (req.session as any)?.user || (req as any).user;
+        const userId = Number(sessionUser?.id);
+        if (!Number.isInteger(userId) || userId <= 0) {
+            return res.status(401).json({ message: 'Non authentifié' });
+        }
+
+        const parsed = confirmEmailChangeSchema.safeParse(req.body || {});
+        if (!parsed.success) {
+            return res.status(400).json({
+                message: parsed.error.issues[0]?.message || 'Code de confirmation invalide',
+            });
+        }
+
+        const userLimit = await checkDistributedRateLimit(`email-change-verify:user:${userId}`, 10, 15 * 60);
+        if (!userLimit.allowed) {
+            return res.status(429).json({
+                message: 'Trop de tentatives. Veuillez patienter avant de réessayer.',
+            });
+        }
+
+        const otpResult = await verifyAndConsumeEmailChangeOtp({
+            userId,
+            code: parsed.data.code,
+        });
+
+        if (!otpResult.ok) {
+            const reason = 'reason' in otpResult ? otpResult.reason : 'INVALID_CODE';
+            if (reason === 'MAX_ATTEMPTS') {
+                return res.status(400).json({
+                    code: 'OTP_MAX_ATTEMPTS',
+                    message: 'Trop de tentatives incorrectes. Veuillez demander un nouveau code.',
+                });
+            }
+            if (reason === 'EXPIRED') {
+                return res.status(400).json({
+                    code: 'OTP_EXPIRED',
+                    message: 'Ce code a expiré. Veuillez demander un nouveau code.',
+                });
+            }
+            return res.status(400).json({
+                code: 'OTP_INVALID',
+                message: 'Code invalide ou expiré. Vérifiez le code reçu ou demandez-en un nouveau.',
+            });
+        }
+
+        const oldEmail = 'oldEmail' in otpResult ? otpResult.oldEmail : '';
+        const newEmail = 'newEmail' in otpResult ? otpResult.newEmail : '';
+
+        let updatedAccount: { first_name: string | null; last_name: string | null; username: string } | undefined;
+        try {
+            const updateRes = await pg.query(
+                `UPDATE users SET email = $1, updated_at = NOW() WHERE id = $2 RETURNING username, first_name, last_name`,
+                [newEmail, userId],
+            );
+            updatedAccount = updateRes?.rows?.[0];
+        } catch (dbErr: any) {
+            const pgErr = dbErr?.cause ?? dbErr;
+            if (pgErr?.code === '23505') {
+                return res.status(409).json({
+                    message: "Impossible d'utiliser cette adresse e-mail. Veuillez en choisir une autre.",
+                });
+            }
+            throw dbErr;
+        }
+
+        if (req.session?.user && Number((req.session.user as any)?.id) === userId) {
+            (req.session.user as any).email = newEmail;
+        }
+
+        await storage.createHistory({
+            userId,
+            operation: 'update',
+            entityType: 'user',
+            entityId: userId,
+            details: `Changement d'adresse e-mail confirmé par OTP pour ${updatedAccount?.username || userId}.`,
+        }).catch(() => {});
+
+        // Notification de sécurité envoyée à l'ANCIENNE adresse e-mail
+        if (oldEmail && oldEmail !== newEmail && isPasswordResetSmtpConfigured()) {
+            const recipientName = [updatedAccount?.first_name, updatedAccount?.last_name].filter(Boolean).join(' ').trim();
+            void sendEmailChangedAlertEmail({
+                toOldEmail: oldEmail,
+                recipientName: recipientName || undefined,
+                maskedNewEmail: maskEmailForAlert(newEmail),
+            }).catch((mailErr) => {
+                console.error('[AUTH] Échec envoi alerte ancienne adresse e-mail:', mailErr);
+            });
+        }
+
+        return res.status(200).json({
+            ok: true,
+            email: newEmail,
+            message:
+                "Votre adresse e-mail a été mise à jour avec succès. Une notification de sécurité a été envoyée à votre ancienne adresse.",
+        });
+    } catch (error) {
+        console.error('[AUTH] Erreur dans confirmEmailChange:', error);
+        return res.status(500).json({
+            message: "Erreur lors de la confirmation du changement d'adresse e-mail.",
         });
     }
 };

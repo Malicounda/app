@@ -1,3 +1,7 @@
+import {
+  PasswordMatchIndicator,
+  PasswordStrengthMeter,
+} from "@/components/auth/PasswordStrengthMeter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import AgentTopHeader from "@/components/layout/AgentTopHeader";
@@ -63,6 +67,9 @@ export default function ProfilePage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [pendingNewEmail, setPendingNewEmail] = useState<string | null>(null);
+  const [emailChangeCode, setEmailChangeCode] = useState("");
+  const [isEmailChangeSubmitting, setIsEmailChangeSubmitting] = useState(false);
 
   const formatPhoneNumber = (value: string) => {
     const numbers = value.replace(/\D/g, "");
@@ -477,6 +484,7 @@ export default function ProfilePage() {
                           {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                         </button>
                       </div>
+                      <PasswordStrengthMeter password={password} />
                     </div>
 
                     {password && (
@@ -489,7 +497,13 @@ export default function ProfilePage() {
                             type={showConfirmPassword ? "text" : "password"}
                             value={confirmPassword}
                             onChange={(e) => setConfirmPassword(e.target.value)}
-                            className="rounded-xl border-slate-200 focus:ring-emerald-500 h-11 pr-12"
+                            className={`rounded-xl h-11 pr-12 ${
+                              confirmPassword
+                                ? password === confirmPassword
+                                  ? "border-emerald-500 focus:ring-emerald-500"
+                                  : "border-red-500 focus:ring-red-500"
+                                : "border-slate-200 focus:ring-emerald-500"
+                            }`}
                           />
                           <button
                             type="button"
@@ -499,6 +513,7 @@ export default function ProfilePage() {
                             {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                           </button>
                         </div>
+                        <PasswordMatchIndicator password={password} confirmPassword={confirmPassword} />
                       </div>
                     )}
 
@@ -528,6 +543,82 @@ export default function ProfilePage() {
                     )}
                   </div>
 
+                  {pendingNewEmail && (
+                    <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-3 animate-in slide-in-from-top-2 duration-200">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-semibold text-emerald-900">
+                            Confirmez votre nouvelle adresse e-mail
+                          </p>
+                          <p className="text-xs text-emerald-800 mt-0.5">
+                            Saisissez le code à 6 chiffres envoyé à <strong>{pendingNewEmail}</strong>. Une alerte sera également envoyée à votre ancienne adresse.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPendingNewEmail(null);
+                            setEmailChangeCode("");
+                          }}
+                          className="text-xs text-emerald-700 hover:underline shrink-0"
+                        >
+                          Annuler
+                        </button>
+                      </div>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <Input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          placeholder="000000"
+                          value={emailChangeCode}
+                          onChange={(e) => setEmailChangeCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                          disabled={isEmailChangeSubmitting}
+                          className="h-11 bg-white text-center font-mono text-lg tracking-[0.35em] sm:w-48"
+                        />
+                        <Button
+                          type="button"
+                          disabled={isEmailChangeSubmitting || emailChangeCode.length !== 6}
+                          className="h-11 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white flex-1"
+                          onClick={async () => {
+                            setIsEmailChangeSubmitting(true);
+                            try {
+                              const res = await apiRequest<{ ok?: boolean; message?: string }>({
+                                url: "/api/auth/confirm-email-change",
+                                method: "POST",
+                                data: { code: emailChangeCode },
+                                silent: true,
+                              });
+                              await qc.invalidateQueries({ queryKey: ["/api/users/agents"] });
+                              await refreshUser();
+                              toast({
+                                title: "Adresse e-mail confirmée",
+                                description:
+                                  res?.message ||
+                                  "Votre nouvelle adresse e-mail est active. Une notification a été envoyée à l'ancienne adresse.",
+                              });
+                              setPendingNewEmail(null);
+                              setEmailChangeCode("");
+                              setCurrentPassword("");
+                              setShowCurrentPassword(false);
+                              setEditMode(false);
+                            } catch (err: any) {
+                              toast({
+                                title: "Erreur",
+                                description: String(err?.message || "Code invalide ou expiré."),
+                                variant: "destructive",
+                              });
+                            } finally {
+                              setIsEmailChangeSubmitting(false);
+                            }
+                          }}
+                        >
+                          {isEmailChangeSubmitting ? "Validation..." : "Confirmer la nouvelle adresse"}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex flex-col sm:flex-row gap-3 pt-2 border-t border-slate-100">
                     <Button
                       variant="outline"
@@ -538,6 +629,8 @@ export default function ProfilePage() {
                         setShowCurrentPassword(false);
                         setPassword("");
                         setConfirmPassword("");
+                        setPendingNewEmail(null);
+                        setEmailChangeCode("");
                       }}
                     >
                       Annuler
@@ -548,10 +641,12 @@ export default function ProfilePage() {
                           ? "bg-amber-600 hover:bg-amber-700"
                           : "bg-emerald-600 hover:bg-emerald-700"
                       }`}
-                      disabled={updateMyProfileMutation.isPending}
-                      onClick={() => {
+                      disabled={updateMyProfileMutation.isPending || isEmailChangeSubmitting}
+                      onClick={async () => {
                         const emailChanged =
                           email.trim().toLowerCase() !== String(user.email || "").trim().toLowerCase();
+                        const phoneChanged =
+                          phone.trim() !== String(user.phone || "").trim();
                         if (password && password !== confirmPassword) {
                           toast({
                             title: "Erreur",
@@ -568,15 +663,57 @@ export default function ProfilePage() {
                           });
                           return;
                         }
+
+                        if (emailChanged) {
+                          setIsEmailChangeSubmitting(true);
+                          try {
+                            const res = await apiRequest<{ ok?: boolean; pendingEmail?: string; message?: string }>({
+                              url: "/api/auth/request-email-change",
+                              method: "POST",
+                              data: {
+                                newEmail: email.trim(),
+                                currentPassword,
+                              },
+                              silent: true,
+                            });
+                            setPendingNewEmail(res?.pendingEmail || email.trim().toLowerCase());
+                            setEmailChangeCode("");
+                            toast({
+                              title: "Code de confirmation envoyé",
+                              description:
+                                res?.message ||
+                                "Saisissez le code à 6 chiffres envoyé à votre nouvelle adresse e-mail.",
+                            });
+                            // Mettre à jour téléphone / mot de passe en parallèle s'ils ont aussi changé
+                            if (phoneChanged || password) {
+                              updateMyProfileMutation.mutate({
+                                phone: phone.trim(),
+                                ...(password ? { password, currentPassword } : {}),
+                              });
+                            }
+                          } catch (err: any) {
+                            toast({
+                              title: "Erreur",
+                              description: String(err?.message || "Impossible de demander le changement d'adresse e-mail."),
+                              variant: "destructive",
+                            });
+                          } finally {
+                            setIsEmailChangeSubmitting(false);
+                          }
+                          return;
+                        }
+
                         updateMyProfileMutation.mutate({
-                          email: email.trim(),
                           phone: phone.trim(),
-                          ...(password ? { password } : {}),
-                          ...(emailChanged || password ? { currentPassword } : {}),
+                          ...(password ? { password, currentPassword } : {}),
                         });
                       }}
                     >
-                      {updateMyProfileMutation.isPending ? "Enregistrement..." : "Enregistrer"}
+                      {updateMyProfileMutation.isPending || isEmailChangeSubmitting
+                        ? "Enregistrement..."
+                        : email.trim().toLowerCase() !== String(user.email || "").trim().toLowerCase()
+                          ? "Envoyer le code de confirmation"
+                          : "Enregistrer"}
                     </Button>
                   </div>
                 </div>

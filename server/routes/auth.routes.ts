@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { bulkDeleteActiveSessions, checkEmail, checkUsername, deleteActiveSession, forgotPassword, getActiveSessions, getMe, getSessionClientConfig, heartbeat, login, logout, register, resetPassword, verifyPassword } from '../controllers/auth.controller.js';
+import { bulkDeleteActiveSessions, checkEmail, checkUsername, confirmEmailChange, deleteActiveSession, forgotPassword, getActiveSessions, getMe, getSessionClientConfig, heartbeat, login, logout, register, requestEmailChange, resetPassword, verifyPassword } from '../controllers/auth.controller.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
 const router = Router();
@@ -19,6 +19,8 @@ router.get('/check-email', checkEmail);
 
 // Route nécessitant d'être connecté
 router.post('/verify-password', isAuthenticated, verifyPassword);
+router.post('/request-email-change', isAuthenticated, requestEmailChange);
+router.post('/confirm-email-change', isAuthenticated, confirmEmailChange);
 
 // Historique des sessions (Audit APK)
 router.get('/active-sessions', isAuthenticated, getActiveSessions);

@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import {
+  PasswordMatchIndicator,
+  PasswordStrengthMeter,
+} from "@/components/auth/PasswordStrengthMeter";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -850,6 +854,7 @@ export default function HunterProfilePage() {
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
                   </div>
+                  <PasswordStrengthMeter password={credentialsForm.password} />
                 </div>
                 {credentialsForm.password.length > 0 && (
                   <>
@@ -861,12 +866,19 @@ export default function HunterProfilePage() {
                           placeholder="Répétez le nouveau mot de passe"
                           value={credentialsForm.confirmPassword}
                           onChange={e => setCredentialsForm(prev => ({ ...prev, confirmPassword: e.target.value }))}
-                          className={`pr-10 ${credentialsForm.confirmPassword && credentialsForm.password !== credentialsForm.confirmPassword ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
+                          className={`pr-10 ${
+                            credentialsForm.confirmPassword
+                              ? credentialsForm.password === credentialsForm.confirmPassword
+                                ? "border-emerald-500 focus-visible:ring-emerald-500"
+                                : "border-red-500 focus-visible:ring-red-500"
+                              : ""
+                          }`}
                         />
                       </div>
-                      {credentialsForm.confirmPassword && credentialsForm.password !== credentialsForm.confirmPassword && (
-                        <p className="text-xs text-red-500">Les mots de passe ne correspondent pas.</p>
-                      )}
+                      <PasswordMatchIndicator
+                        password={credentialsForm.password}
+                        confirmPassword={credentialsForm.confirmPassword}
+                      />
                     </div>
                     <div className="space-y-2">
                       <Label>Mot de passe actuel (requis)</Label>

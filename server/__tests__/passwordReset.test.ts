@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  hashEmailChangeOtp,
+  maskEmailForAlert,
+  verifyEmailChangeOtpHash,
+} from '../lib/emailChange.js';
+import {
   generateNumericOtp,
   hashPasswordResetOtp,
   isValidResetOtpFormat,
@@ -74,6 +79,15 @@ describe('Password reset OTP cryptography & validation', () => {
       'utf8',
     );
     expect(usersRouteSrc).toContain('CURRENT_PASSWORD_REQUIRED');
+    expect(usersRouteSrc).toContain('EMAIL_CONFIRMATION_REQUIRED');
     expect(usersRouteSrc).toContain("Impossible d'utiliser cette adresse e-mail");
+  });
+
+  test('7. OTP changement e-mail (Cas 2) : lié à (userId, newEmail) + masquage alerte', () => {
+    const hash = hashEmailChangeOtp(7, 'New.Mail@Example.com', '654321', secret);
+    expect(verifyEmailChangeOtpHash(7, 'new.mail@example.com', '654321', hash, secret)).toBe(true);
+    expect(verifyEmailChangeOtpHash(7, 'other@example.com', '654321', hash, secret)).toBe(false);
+    expect(verifyEmailChangeOtpHash(8, 'new.mail@example.com', '654321', hash, secret)).toBe(false);
+    expect(maskEmailForAlert('layesene.98@gmail.com')).toBe('la***@gmail.com');
   });
 });

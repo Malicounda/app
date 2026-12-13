@@ -1,3 +1,7 @@
+import {
+  PasswordMatchIndicator,
+  PasswordStrengthMeter,
+} from "@/components/auth/PasswordStrengthMeter";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -266,46 +270,59 @@ export default function ForgotPasswordDialog({
                   required
                   className="h-11 pl-10 pr-10"
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowNewPassword((prev) => !prev)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                  aria-label={showNewPassword ? "Masquer" : "Afficher"}
-                >
-                  {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    aria-label={showNewPassword ? "Masquer" : "Afficher"}
+                  >
+                    {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+                <PasswordStrengthMeter password={newPassword} />
               </div>
-            </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="forgot-password-confirm">Confirmer le nouveau mot de passe</Label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <Input
-                  id="forgot-password-confirm"
-                  type={showConfirmPassword ? "text" : "password"}
-                  autoComplete="new-password"
-                  placeholder="Répétez le mot de passe"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  disabled={isSubmitting}
-                  required
-                  className="h-11 pl-10 pr-10"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowConfirmPassword((prev) => !prev)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                  aria-label={showConfirmPassword ? "Masquer" : "Afficher"}
-                >
-                  {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
+              <div className="space-y-1.5">
+                <Label htmlFor="forgot-password-confirm">Confirmer le nouveau mot de passe</Label>
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <Input
+                    id="forgot-password-confirm"
+                    type={showConfirmPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    placeholder="Répétez le mot de passe"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    disabled={isSubmitting}
+                    required
+                    className={`h-11 pl-10 pr-10 ${
+                      confirmPassword
+                        ? newPassword === confirmPassword
+                          ? "border-emerald-500 focus-visible:ring-emerald-500"
+                          : "border-red-500 focus-visible:ring-red-500"
+                        : ""
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    aria-label={showConfirmPassword ? "Masquer" : "Afficher"}
+                  >
+                    {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+                <PasswordMatchIndicator password={newPassword} confirmPassword={confirmPassword} />
               </div>
-            </div>
 
-            <Button
-              type="submit"
-              disabled={isSubmitting || code.length !== 6 || newPassword.length < 6}
+              <Button
+                type="submit"
+                disabled={
+                  isSubmitting ||
+                  code.length !== 6 ||
+                  newPassword.length < 6 ||
+                  newPassword !== confirmPassword
+                }
               className="w-full h-11 bg-emerald-700 hover:bg-emerald-800 text-white"
               style={buttonStyle}
             >
