@@ -1,8 +1,11 @@
 import { useAuth } from "@/contexts/AuthContext";
 import { useNavMenuPolicy } from "@/hooks/useNavMenuPolicy";
+import { CampaignStatusBanner } from "@/components/campaign/CampaignStatusBanner";
 import { DashboardIcon, TaxesIcon } from "@/components/icons/CustomIcons";
 import { useUnreadMessagesCount } from "@/lib/hooks/useUnreadMessages";
 import { useUnreadNotificationsCount } from "@/lib/hooks/useUnreadNotifications";
+import { apiRequest } from "@/lib/queryClient";
+import { useQuery } from "@tanstack/react-query";
 import {
     Bell, FilePlus2,
     FileText,
@@ -24,6 +27,13 @@ export default function Navbar() {
   const unreadMessages = unreadMessagesData?.total ?? 0;
 
   const isSuperAdmin = (user as any)?.isSuperAdmin === true;
+
+  const { data: activeCampaign } = useQuery<any>({
+    queryKey: ["/api/settings/campaign"],
+    queryFn: () => apiRequest({ url: "/api/settings/campaign", method: "GET" }),
+    enabled: Boolean(user && !isSuperAdmin),
+    staleTime: 30_000,
+  });
 
   // Normaliser le rôle utilisateur pour la sélection de menu (insensible à la casse/accents/underscores)
   const normalizedRole = (user?.role || '')
@@ -107,10 +117,14 @@ export default function Navbar() {
 
   return (
     <nav className="sticky top-0 z-50 w-full bg-[#e9edf3] pt-2.5 pb-1.5 px-2 sm:px-4">
-      <div className="w-full max-w-7xl mx-auto">
+      <div className="w-full max-w-[1600px] mx-auto">
         <div className="flex justify-between items-center gap-2">
-          <div className="hidden md:block flex-1" />
-          <div className="w-full md:w-auto flex-auto overflow-x-auto no-scrollbar py-1 px-0.5">
+          <div className="hidden lg:flex items-center shrink-0 min-w-0 max-w-[340px]">
+            {!isSuperAdmin && navItems.length > 0 && activeCampaign && (
+              <CampaignStatusBanner campaign={activeCampaign} fallbackToDefaultText compact />
+            )}
+          </div>
+          <div className="w-full lg:w-auto flex-1 lg:flex-initial overflow-x-auto no-scrollbar py-1 px-0.5">
             <ul className="flex w-full md:w-auto justify-around md:justify-center items-center gap-1.5 md:gap-2.5">
               {navItems.map((item) => {
                 const active = isActive(item.path);

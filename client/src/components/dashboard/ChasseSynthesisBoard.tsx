@@ -47,11 +47,13 @@ function formatCategoryDisplay(header: string): string {
 function CategoryRowItem({
   section,
   dotColor,
+  defaultOpen = false,
 }: {
   section: CategorySection;
   dotColor: string;
+  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const hunters = section.totals.hunters;
   const permits = section.totals.permits;
   const amount = section.totals.amount;
@@ -192,6 +194,48 @@ export function ChasseSynthesisBoard({
       entry.totals.amount += Number(r.totalAmount || 0);
       byGenre.set(genre, entry);
     }
+    // Toujours garantir la présence de la catégorie RESIDENT (même à 0) sur tous les tableaux de bord
+    if (!byGenre.has("resident")) {
+      byGenre.set("resident", {
+        header: "resident",
+        items: [
+          {
+            groupe: "resident",
+            genre: "resident",
+            sousCategorie: null,
+            categoryKey: "resident_gibier_eau_default",
+            labelFr: "Résident – Gibier d'eau",
+            displayOrder: 1,
+            huntersCount: 0,
+            permitsCount: 0,
+            totalAmount: 0,
+          },
+          {
+            groupe: "resident",
+            genre: "resident",
+            sousCategorie: null,
+            categoryKey: "resident_grande_chasse_default",
+            labelFr: "Résident – Grande chasse",
+            displayOrder: 2,
+            huntersCount: 0,
+            permitsCount: 0,
+            totalAmount: 0,
+          },
+          {
+            groupe: "resident",
+            genre: "resident",
+            sousCategorie: null,
+            categoryKey: "resident_petite_chasse_default",
+            labelFr: "Résident – Petite chasse",
+            displayOrder: 3,
+            huntersCount: 0,
+            permitsCount: 0,
+            totalAmount: 0,
+          },
+        ],
+        totals: { hunters: 0, permits: 0, amount: 0 },
+      });
+    }
     const order = [
       "resident",
       "coutumier",
@@ -207,6 +251,7 @@ export function ChasseSynthesisBoard({
     };
     const sections = Array.from(byGenre.values()).sort(
       (a, b) =>
+        (a.header === "resident" ? -1 : b.header === "resident" ? 1 : 0) ||
         b.totals.amount - a.totals.amount ||
         sortKey(a.header) - sortKey(b.header) ||
         a.header.localeCompare(b.header)
@@ -220,11 +265,17 @@ export function ChasseSynthesisBoard({
   }, [categoriesBreakdown]);
 
   const activeSections = useMemo(
-    () => grouped.filter((s) => s.totals.amount > 0 || s.totals.permits > 0 || s.totals.hunters > 0),
+    () =>
+      grouped.filter(
+        (s) => s.header === "resident" || s.totals.amount > 0 || s.totals.permits > 0 || s.totals.hunters > 0
+      ),
     [grouped]
   );
   const zeroSections = useMemo(
-    () => grouped.filter((s) => s.totals.amount === 0 && s.totals.permits === 0 && s.totals.hunters === 0),
+    () =>
+      grouped.filter(
+        (s) => s.header !== "resident" && s.totals.amount === 0 && s.totals.permits === 0 && s.totals.hunters === 0
+      ),
     [grouped]
   );
 
@@ -267,26 +318,30 @@ export function ChasseSynthesisBoard({
         <div
           className={
             topBarRightSlot
-              ? "grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] items-center gap-2.5 w-full"
-              : "flex flex-col items-center gap-2 w-full"
+              ? "flex flex-wrap items-center justify-between gap-2 w-full"
+              : pendingRequestsCount > 0 && onPendingRequestsClick
+                ? "flex flex-wrap items-center justify-between gap-2 w-full"
+                : "flex flex-col items-center gap-2 w-full lg:hidden"
           }
         >
-          {topBarRightSlot && <div className="hidden md:block" />}
-          <div className="flex flex-col items-center gap-2">
-            <CampaignStatusBanner campaign={campaign} fallbackToDefaultText />
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Sur grand écran (>= lg), la bannière campagne est déjà intégrée à gauche dans Navbar pour gagner de la hauteur */}
+            <div className="lg:hidden">
+              <CampaignStatusBanner campaign={campaign} fallbackToDefaultText />
+            </div>
             {pendingRequestsCount > 0 && onPendingRequestsClick && (
               <button
                 type="button"
                 onClick={onPendingRequestsClick}
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-900 border border-amber-300 hover:bg-amber-100 transition-colors"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-900 border border-amber-300 hover:bg-amber-100 transition-colors whitespace-nowrap"
               >
-                <FileCheck2 className="h-3.5 w-3.5" />
+                <FileCheck2 className="h-3.5 w-3.5 shrink-0" />
                 {pendingRequestsCount} demande(s) en attente
               </button>
             )}
           </div>
           {topBarRightSlot && (
-            <div className="flex items-center justify-center md:justify-end">
+            <div className="flex items-center justify-end ml-auto">
               {topBarRightSlot}
             </div>
           )}
@@ -394,8 +449,9 @@ export function ChasseSynthesisBoard({
                 <CategoryRowItem
                   key={section.header}
                   section={section}
+                  defaultOpen={section.header === "resident"}
                   dotColor={
-                    section.totals.amount > 0
+                    section.header === "resident" || section.totals.amount > 0
                       ? CATEGORY_COLORS[idx % CATEGORY_COLORS.length]
                       : "#64748b"
                   }

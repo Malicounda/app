@@ -16,9 +16,9 @@ export interface UserAppearancePrefs {
 }
 
 export const DEFAULT_APPEARANCE_PREFS: UserAppearancePrefs = {
-  scale: 100,
+  scale: 90,
   headerMode: 'standard',
-  density: 'normal',
+  density: 'compact',
   colorScheme: 'institutional',
   sidebarCollapsed: false,
 };
@@ -28,7 +28,7 @@ const VALID_DENSITIES = new Set<AppearanceDensity>(['compact', 'normal', 'comfor
 const VALID_COLOR_SCHEMES = new Set<AppearanceColorScheme>(['institutional', 'light', 'dark', 'high-contrast']);
 
 export function getAppearanceStorageKey(userId: number | string): string {
-  return `scodi:appearance:v1:user:${userId}`;
+  return `scodi:appearance:v2:user:${userId}`;
 }
 
 function sanitizeScale(value: unknown): AppearanceScale {

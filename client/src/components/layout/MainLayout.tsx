@@ -214,8 +214,12 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
     const compute = () => {
       const headerEl = document.getElementById('app-header');
       const measured = headerEl?.offsetHeight || 0;
-      const h = measured > 0 ? `${measured}px` : headerHeight;
-      const fixedTop = hideMinistryHeader ? navHeight : h;
+      const desktopBar =
+        parseFloat(
+          getComputedStyle(document.documentElement).getPropertyValue('--desktop-titlebar-height')
+        ) || 0;
+      const h = measured > 0 ? `${measured + desktopBar}px` : `calc(${headerHeight} + ${desktopBar}px)`;
+      const fixedTop = hideMinistryHeader ? `${desktopBar}px` : h;
       document.documentElement.style.setProperty('--fixed-top', fixedTop);
     };
     compute();

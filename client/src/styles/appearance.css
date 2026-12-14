@@ -9,6 +9,18 @@
    ============================================================================ */
 
 /* ----------------------------------------------------------------------------
+   0. BARRE DE TITRE INTÉGRÉE ELECTRON (SN Chasse — 32px mono-ligne)
+   ---------------------------------------------------------------------------- */
+
+html[data-desktop-titlebar="1"] #app-header {
+  top: var(--desktop-titlebar-height, 32px) !important;
+}
+
+html[data-desktop-titlebar="1"] .desktop-titlebar-pad {
+  padding-top: var(--desktop-titlebar-height, 32px);
+}
+
+/* ----------------------------------------------------------------------------
    1. HAUTEUR & STYLE DE L'EN-TÊTE (#app-header et ReforestLayout)
    ---------------------------------------------------------------------------- */
 
