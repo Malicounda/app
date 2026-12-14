@@ -199,7 +199,6 @@ export default function Header({ hideMenuToggle = false, isPilotage = false }: H
           ]
             .filter(Boolean)
             .join(" ") || user.username || "Utilisateur";
-          const initials = `${(user.firstName || user.username || "U").charAt(0)}${(user.lastName || "").charAt(0)}`.toUpperCase();
           const roleSubtitle = isSuperAdmin
             ? "Super-Administrateur"
             : user.roleMetierLabel ||
@@ -228,9 +227,7 @@ export default function Header({ hideMenuToggle = false, isPilotage = false }: H
                   aria-label="Menu du compte"
                   className="relative flex items-center justify-center w-9 h-9 rounded-full bg-white/95 hover:bg-white text-slate-700 border-2 border-white/70 shadow-sm transition-transform active:scale-95 focus:outline-none shrink-0"
                 >
-                  <span className="text-xs font-bold tracking-tight text-emerald-900 select-none">
-                    {initials}
-                  </span>
+                  <User className="w-5 h-5 text-slate-600" strokeWidth={2} aria-hidden />
                   <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-slate-100 border border-white flex items-center justify-center shadow-xs">
                     <ChevronDown className="w-2.5 h-2.5 text-slate-800 stroke-[2.5]" />
                   </span>
@@ -238,8 +235,8 @@ export default function Header({ hideMenuToggle = false, isPilotage = false }: H
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" sideOffset={6} className="w-64 z-[260] rounded-xl p-1.5">
                 <div className="px-2.5 py-2 flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-xs shrink-0">
-                    {initials}
+                  <div className="w-9 h-9 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+                    <User className="w-5 h-5" strokeWidth={2} aria-hidden />
                   </div>
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-slate-900 truncate">{fullName}</div>

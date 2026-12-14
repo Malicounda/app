@@ -1623,6 +1623,45 @@ async function getCachedApiResponse(url: string): Promise<any | null> {
    }
 }
 
+// Nettoyer les caches API locaux lors d'une déconnexion (sans toucher à pendingSync ni aux assets statiques)
+export async function clearOfflineApiCaches(): Promise<void> {
+  try {
+    const db = await DatabaseManager.getDB();
+    if (db.objectStoreNames.contains('apiCache')) {
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction('apiCache', 'readwrite');
+          tx.objectStore('apiCache').clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof caches !== 'undefined') {
+      const names = await caches.keys();
+      await Promise.all(
+        names.map(async (name) => {
+          const cache = await caches.open(name);
+          const keys = await cache.keys();
+          await Promise.all(
+            keys
+              .filter((req) => req.url.includes('/api/'))
+              .map((req) => cache.delete(req))
+          );
+        })
+      );
+    }
+  } catch {
+    // ignore
+  }
+}
+
 // Nettoyer les entrées expirées du cache
 async function cleanExpiredCache(): Promise<void> {
   try {
@@ -1842,7 +1881,8 @@ export function createOfflineFetch() {
       }
 
       // Cache automatique des réponses GET API réussies dans IndexedDB
-      if (method === 'GET' && isApiRequest && response.ok) {
+      // SÉCURITÉ : ne JAMAIS mettre en cache /api/auth/* (évite toute bascule parasite vers un ancien compte hors-ligne)
+      if (method === 'GET' && isApiRequest && !isAuthRequest && response.ok) {
         try {
           const responseClone = response.clone();
           const data = await responseClone.json();
@@ -1856,6 +1896,22 @@ export function createOfflineFetch() {
       return response;
     } catch (error) {
       // === MODE OFFLINE / TIMEOUT ===
+
+      // Les routes /api/auth/* (me, heartbeat, session-config, login, verify-password) ne doivent JAMAIS
+      // renvoyer de cache périmé ni un tableau vide 200 [] qui expirerait ou corromprait la session locale.
+      if (isAuthRequest && isApiRequest) {
+        return new Response(JSON.stringify({
+          message: 'Pas de connexion Internet.',
+          offline: true
+        }), {
+          status: 503,
+          statusText: 'Service Unavailable',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Offline': 'true'
+          }
+        });
+      }
 
       // Pour les requêtes GET sur l'API, fallback silencieux multi-couches
       if (method === 'GET' && isApiRequest) {

@@ -1,4 +1,5 @@
 import { ComponentType, lazy } from "react";
+import { isElectronDesktop } from "@/utils/environment";
 
 const RELOAD_STORAGE_KEY = "scodi_chunk_reload_at";
 const RELOAD_COOLDOWN_MS = 15_000;
@@ -22,6 +23,10 @@ export function isChunkLoadError(error: unknown): boolean {
 export function tryReloadOnceForStaleChunk(): boolean {
   if (typeof window === "undefined") return false;
   if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+  // Sur Desktop Electron, ne jamais déclencher un reload complet automatique sur erreur de chunk
+  // (sur Windows sans Internet derrière un routeur, navigator.onLine peut rester true et le reload
+  // renverrait vers l'écran hors-ligne Electron).
+  if (isElectronDesktop()) return false;
 
   try {
     const rawLast = sessionStorage.getItem(RELOAD_STORAGE_KEY);

@@ -448,10 +448,11 @@ export function useSessionHeartbeat(
     window.location.replace(targetRoute);
   }, []);
 
-  // ── Envoi du heartbeat (uniquement si l'utilisateur est réellement actif) ──
+  // ── Envoi du heartbeat (uniquement si l'utilisateur est réellement actif et en ligne) ──
   const sendHeartbeat = useCallback(async (forceInitial = false) => {
     if (!isActiveRef.current) return;
     if (lockStateRef.current === "locked" || lockStateRef.current === "expired") return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     const elapsedSinceActivity = Date.now() - lastActivityRef.current;
     if (!forceInitial && !disableLockRef.current && elapsedSinceActivity >= HEARTBEAT_INTERVAL_MS + 15_000) {
       // Ne pas maintenir artificiellement la session ni mettre à jour last_activity si l'utilisateur est inactif
@@ -461,12 +462,13 @@ export function useSessionHeartbeat(
       const res = await apiRequest<{ active: boolean; expiresAt?: number; inactivityLockMs?: number }>({
         url: "/api/auth/heartbeat",
         method: "GET",
+        silent: true,
       });
       if (res?.inactivityLockMs) {
         applyDynamicInactivityTimeout(res.inactivityLockMs);
       }
-      if (!res?.active) {
-        // Session serveur expirée
+      if (res && typeof res === "object" && "active" in res && res.active === false) {
+        // Session serveur explicitement expirée (ne jamais expirer sur réponse vide/hors-ligne)
         setLockState("expired");
       }
     } catch (err: any) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', err);

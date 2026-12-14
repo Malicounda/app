@@ -2,6 +2,8 @@ import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { MdError } from 'react-icons/md';
 import { isChunkLoadError, tryReloadOnceForStaleChunk } from '@/utils/lazyWithRetry';
 import { reportApkCrash } from '@/lib/apkCrashReporter';
+import { getHomePage, isUserSuperAdmin } from '@/utils/navigation';
+import { isElectronDesktop } from '@/utils/environment';
 
 interface Props {
   children: ReactNode;
@@ -35,7 +37,7 @@ export class ErrorBoundary extends Component<Props, State> {
       stackTrace: error?.stack || null,
       componentStack: errorInfo?.componentStack || null,
     });
-    if (isChunk && tryReloadOnceForStaleChunk()) {
+    if (isChunk && !isElectronDesktop() && tryReloadOnceForStaleChunk()) {
       return;
     }
     this.setState({
@@ -52,8 +54,31 @@ export class ErrorBoundary extends Component<Props, State> {
 
       const isChunkError = isChunkLoadError(this.state.error);
       const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const isDesktopOrOfflineChunk = isChunkError && (isOffline || isElectronDesktop());
 
-      if (isChunkError && isOffline) {
+      if (isDesktopOrOfflineChunk) {
+        const goHomeSafely = () => {
+          this.setState({ hasError: false, error: undefined, errorInfo: undefined });
+          try {
+            const raw = localStorage.getItem('scodi_session');
+            const u = raw ? JSON.parse(raw) : null;
+            if (u && u.role) {
+              const target = getHomePage(
+                u.role,
+                u.type,
+                isUserSuperAdmin(u),
+                Boolean(u.isDefaultRole),
+                Boolean(u.isSupervisorRole),
+                u
+              );
+              window.dispatchEvent(new CustomEvent('scodi:navigate', { detail: target }));
+              return;
+            }
+          } catch {
+            // ignore
+          }
+        };
+
         return (
           <div className="min-h-screen flex items-center justify-center bg-slate-100 px-4">
             <div className="max-w-sm w-full max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-lg border border-slate-200 p-5 text-center">
@@ -69,13 +94,10 @@ export class ErrorBoundary extends Component<Props, State> {
               <div className="flex justify-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    this.setState({ hasError: false, error: undefined, errorInfo: undefined });
-                    window.history.back();
-                  }}
+                  onClick={goHomeSafely}
                   className="bg-emerald-700 text-white px-4 py-1.5 rounded-lg text-xs font-medium hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0"
                 >
-                  Retour
+                  Accueil
                 </button>
                 <button
                   type="button"

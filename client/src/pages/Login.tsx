@@ -80,8 +80,12 @@ export default function Login() {
 
   useEffect(() => {
     document.title = "Connexion | Système de Contrôle et de Digitalisation";
-    try { localStorage.setItem('domain', 'CHASSE'); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-  }, []);
+    try {
+      if (!(isAuthenticated && (user as any)?.isSuperAdmin)) {
+        localStorage.setItem('domain', 'CHASSE');
+      }
+    } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
+  }, [isAuthenticated, user]);
 
   // Ouvre automatiquement l'inscription si l'URL contient ?selectProfile=1 et que l'auto-inscription est autorisée
   useEffect(() => {
@@ -114,7 +118,7 @@ export default function Login() {
   useEffect(() => {
     if (isAuthenticated && user) {
       const homePage = getHomePage(user.role, user.type, (user as any)?.isSuperAdmin, (user as any)?.isDefaultRole, (user as any)?.isSupervisorRole, user);
-      setLocation(homePage);
+      setLocation(homePage, { replace: true });
     }
   }, [isAuthenticated, user, setLocation]);
 

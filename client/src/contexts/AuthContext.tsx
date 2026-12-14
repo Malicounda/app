@@ -203,10 +203,14 @@ export function AuthProvider({
 
   /* ========================= */
   const refreshUser = async () => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      return;
+    }
     try {
       const response = await apiRequest<User & { routeMap?: SessionRouteMap }>({
         url: "/api/auth/me",
         method: "GET",
+        silent: true,
       });
 
       if (response && response.id && response.role) {

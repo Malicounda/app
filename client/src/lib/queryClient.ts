@@ -390,6 +390,8 @@ export async function afterLogoutClearAll() {
     if (cachedDomains !== undefined) {
       queryClient.setQueryData(portalDomainsKey, cachedDomains);
     }
+    const { clearOfflineApiCaches } = await import('@/lib/pwaUtils');
+    await clearOfflineApiCaches();
   } catch (e) {
     console.warn('afterLogoutClearAll error:', e);
   }

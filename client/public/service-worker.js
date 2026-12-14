@@ -1,5 +1,5 @@
 // Service Worker pour la PWA / Desktop de Gestion des Permis de Chasse
-const CACHE_NAME = 'permis-chasse-cache-v10';
+const CACHE_NAME = 'permis-chasse-cache-v11';
 const OFFLINE_URL = '/offline.html';
 
 const PRECACHE_ASSETS = [
@@ -261,6 +261,20 @@ self.addEventListener('fetch', (event) => {
               });
             });
           })
+      );
+      return;
+    }
+
+    // SÉCURITÉ : ne jamais mettre en cache ni servir de cache périmé pour /api/auth/*
+    if (event.request.url.includes('/api/auth/')) {
+      event.respondWith(
+        fetch(event.request).catch(() =>
+          new Response(JSON.stringify({ error: 'Offline', offline: true }), {
+            status: 503,
+            statusText: 'Service Unavailable',
+            headers: { 'Content-Type': 'application/json', 'X-SW-Offline': '1' }
+          })
+        )
       );
       return;
     }
