@@ -890,19 +890,6 @@ export default function TerritorialDashboardPage() {
       <div className="w-full flex-1 min-h-0 overflow-y-auto overscroll-contain">
       <div className="w-full max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 pt-4 pb-10 space-y-5">
 
-      {/* État vide si aucun domaine actif configuré */}
-      {availableTabs.length === 0 && (
-        <Card className="border-emerald-200 bg-white shadow-sm">
-          <CardContent className="p-10 text-center space-y-2">
-            <Globe className="h-10 w-10 text-emerald-600 mx-auto opacity-80" />
-            <h2 className="text-lg font-bold text-emerald-950">Aucun domaine actif configuré</h2>
-            <p className="text-sm sm:text-base text-muted-foreground max-w-xl mx-auto">
-              Aucun domaine n&apos;est actuellement activé dans le système ou attribué à votre rôle métier pour l&apos;affichage des KPI.
-            </p>
-          </CardContent>
-        </Card>
-      )}
-
       {/* ══════════════════ AUTRES DOMAINES DYNAMIQUES ══════════════════ */}
       {activeTab.startsWith("extra:") && (() => {
         const slug = activeTab.slice(6);
