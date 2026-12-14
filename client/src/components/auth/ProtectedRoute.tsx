@@ -23,6 +23,7 @@ interface ProtectedRouteProps {
   allowAlerteRoles?: boolean;
   requireSupervisor?: boolean;
   requireDefaultRole?: boolean;
+  requireAlerteDomain?: boolean;
   requireTerritorialPilotage?: boolean;
   hunterOnly?: boolean;
   huntingGuideOnly?: boolean;
@@ -58,6 +59,7 @@ export function ProtectedRoute({
   allowAlerteRoles,
   requireSupervisor,
   requireDefaultRole,
+  requireAlerteDomain,
   requireTerritorialPilotage,
   hunterOnly,
   huntingGuideOnly
@@ -88,9 +90,16 @@ export function ProtectedRoute({
       return false;
     }
 
-    const isDefaultRole = Boolean((user as any)?.isDefaultRole);
     const isSupervisorRole = Boolean((user as any)?.isSupervisorRole);
     const isKpiObserver = Boolean((user as any)?.territorialScope);
+    const activeDomain =
+      typeof window !== "undefined"
+        ? (localStorage.getItem("domain") || "").trim().toUpperCase()
+        : "";
+    const roleLower = String(user.role || "").toLowerCase();
+    const isAlerteAgent =
+      activeDomain === "ALERTE" &&
+      !["hunter", "hunting-guide", "amodiataire"].includes(roleLower);
 
     // Isolation stricte des Observateurs KPI (Pilotage territorial) :
     // Ils restent exclusivement dans l'espace Pilotage KPI (/pilotage) sans bascule vers
@@ -107,16 +116,16 @@ export function ProtectedRoute({
       return isSupervisorRole;
     }
 
-    if (requireDefaultRole) {
-      return isDefaultRole;
+    if (requireAlerteDomain || requireDefaultRole) {
+      return isAlerteAgent;
     }
 
     if (requireTerritorialPilotage) {
       return false;
     }
 
-    // Si la route autorise explicitement les rôles Alerte (défaut / superviseur)
-    if (allowAlerteRoles && (isDefaultRole || isSupervisorRole)) {
+    // Si la route autorise explicitement les utilisateurs du domaine Alerte (agents affectés / superviseurs)
+    if (allowAlerteRoles && (isAlerteAgent || isSupervisorRole)) {
       return true;
     }
 

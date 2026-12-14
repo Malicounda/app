@@ -79,7 +79,6 @@ router.get('/agents', isAuthenticated, async (req: Request, res: Response) => {
         role: users.role,
         region: users.region,
         departement: users.departement,
-        roleMetierIsDefault: (rolesMetier as any).isDefault,
         roleMetierIsSupervisor: (rolesMetier as any).isSupervisor,
       })
       .from(users)
@@ -89,16 +88,13 @@ router.get('/agents', isAuthenticated, async (req: Request, res: Response) => {
       .limit(1);
 
     const resolvedCurrent = currentUserRow || current;
-    const isDefaultRoleUser = !!(resolvedCurrent as any)?.roleMetierIsDefault;
     const isSupervisorRoleUser = !!(resolvedCurrent as any)?.roleMetierIsSupervisor;
 
     const rawDomaineId = (req.query as any)?.domaineId;
     const sanitizedDomaineId = (!rawDomaineId || rawDomaineId === 'undefined')
       ? undefined
       : rawDomaineId;
-    const domaineId = isDefaultRoleUser
-      ? null
-      : await MessagingService.getAuthorizedContext(currentUserId, sanitizedDomaineId, res);
+    const domaineId = await MessagingService.getAuthorizedContext(currentUserId, sanitizedDomaineId, res);
     if (domaineId === false) return;
 
     // Contexte utilisateur courant pour filtrer par région/département
@@ -196,7 +192,7 @@ router.get('/agents', isAuthenticated, async (req: Request, res: Response) => {
       ? inArray(users.role as any, ['sub-agent'] as any)
       : eq(users.role as any, safeRoleParam as any);
 
-    const domainUsers = (isDefaultRoleUser || domaineId === null)
+    const domainUsers = domaineId === null
       ? await db
         .select({
           id: users.id,

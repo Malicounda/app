@@ -181,9 +181,7 @@ function Router() {
 
   // Déterminer si l'utilisateur doit avoir le verrouillage désactivé (Alerte, Chasseurs, Guides)
   const _appDomain = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase();
-  const isAlerteDomain = _appDomain === 'ALERTE' ||
-    ((_appDomain !== 'CHASSE' && _appDomain !== 'REBOISEMENT') &&
-      ((user as any)?.isDefaultRole || (user as any)?.isSupervisorRole));
+  const isAlerteDomain = _appDomain === 'ALERTE';
   const isHunterOrGuide = user?.role === 'hunter' || user?.role === 'hunting-guide';
   // Désactiver l'écran de verrouillage uniquement pour le terrain Alerte, les Chasseurs et les Guides
   const isPilotageUrl = location === '/pilotage' || location.endsWith('/pilotage');
@@ -1121,7 +1119,7 @@ function Router() {
           </ProtectedRoute>
         </Route>
         <Route path="/default-home">
-          <ProtectedRoute requireDefaultRole>
+          <ProtectedRoute requireAlerteDomain>
             <AgentDefaultPage />
           </ProtectedRoute>
         </Route>

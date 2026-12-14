@@ -46,9 +46,9 @@ export default function DashboardRedirector() {
       target = '/pilotage';
 
       // ──────────────────────────────────────────────
-      // 2. DOMAINE ALERTE ou Rôles Alerte
+      // 2. DOMAINE ALERTE (affectation explicite)
       // ──────────────────────────────────────────────
-    } else if (domain === 'ALERTE' || ((domain !== 'CHASSE' && domain !== 'REBOISEMENT') && ((user as any)?.isSupervisorRole || (user as any)?.isDefaultRole))) {
+    } else if (domain === 'ALERTE') {
       if ((user as any)?.isSupervisorRole) {
         target = '/supervisor';
       } else {

@@ -188,20 +188,14 @@ export const login = async (req: Request, res: Response) => {
                     agentGenre = agentRows[0].genre ?? null;
                     userRoleMetierCode = agentRows[0].roleMetierCode ?? null;
                     userRoleMetierLabel = agentRows[0].roleMetierLabel ?? null;
-                    isDefaultRole = agentRows[0].roleMetierIsDefault ?? false;
+                    isDefaultRole = false;
                     isSupervisorRole = agentRows[0].roleMetierIsSupervisor ?? false;
                     territorialScope = (agentRows[0] as any).territorialScope ?? null;
                     pilotageDomains = Array.isArray((agentRows[0] as any).pilotageDomains)
                         ? (agentRows[0] as any).pilotageDomains
                         : [];
 
-                    // Les rôles de pilotage KPI multi-domaines et l'accès SYSTEM exigent TOUJOURS un mot de passe
-                    const passwordEmpty = !password || String(password).trim() === '';
-
-                    if (passwordEmpty && !isAlerteLogin && !isSystemLogin && isSupervisorRole && !territorialScope) {
-                        skipPassword = true;
-                        console.log('[LOGIN] Connexion sans mot de passe autorisée (superviseur hors ALERTE) pour:', user.username);
-                    }
+                    // Un mot de passe / code secret est toujours requis (plus de connexion sans mot de passe).
                 }
             } catch (err) {
                 console.warn('[LOGIN] Erreur vérification rôle métier:', err);
@@ -272,16 +266,14 @@ export const login = async (req: Request, res: Response) => {
     }
 
         if ((user as any).active === false || (user as any).isActive === false) {
-            // Les agents avec rôle par défaut ou superviseur peuvent se connecter même si le compte est inactif
-            if (!isDefaultRole && !isSupervisorRole) {
-                console.warn(`[LOGIN] Compte inactif pour ${user.username} (role=${user.role})`);
-                return res.status(401).json({ message: "Ce compte est actuellement désactivé. Veuillez contacter un administrateur pour le réactiver." });
-            }
+            console.warn(`[LOGIN] Compte inactif pour ${user.username} (role=${user.role})`);
+            return res.status(401).json({ message: "Ce compte est actuellement désactivé. Veuillez contacter un administrateur pour le réactiver." });
         }
 
-        // Paralléliser les vérifications indépendantes (super-admin, domaines actifs visibles en cache, domaines utilisateur)
+        // Paralléliser les vérifications indépendantes (super-admin, domaines actifs visibles en cache, domaines utilisateur).
+        // Le domaine ALERTE dépend désormais strictement de l'affectation dans user_domains (comme CHASSE et REBOISEMENT).
         const needDomainLookup = Boolean(
-            currentDomain && !skipPassword && !isDefaultRole && !isSupervisorRole && !territorialScope
+            currentDomain && !skipPassword && !territorialScope
         );
         let domainsLookupError: any = null;
         const [isSuperAdmin, visibleActiveCount, userDomainsList, channelPolicy] = await Promise.all([
@@ -451,7 +443,7 @@ export const login = async (req: Request, res: Response) => {
             guideId: resolvedGuideId,
             sid: sessionToken,
             isSuperAdmin,
-            isDefaultRole,
+            isDefaultRole: false,
             isSupervisorRole,
             createdAt: user.createdAt,
             lastLogin: loginTime,
@@ -567,7 +559,7 @@ export const login = async (req: Request, res: Response) => {
                         ...safeUser,
                         guideId: resolvedGuideId ?? safeUser.guideId ?? null,
                         isSuperAdmin,
-                        isDefaultRole,
+                        isDefaultRole: false,
                         isSupervisorRole,
                         grade: agentGrade,
                         genre: agentGenre,
@@ -588,7 +580,7 @@ export const login = async (req: Request, res: Response) => {
                     user: {
                         ...safeUser,
                         isSuperAdmin,
-                        isDefaultRole,
+                        isDefaultRole: false,
                         isSupervisorRole,
                         disabledNavKeys,
                     },
@@ -1080,7 +1072,7 @@ export const getMe = async (req: Request, res: Response) => {
             genre: u.genre ?? null,
             roleMetierCode: u.roleMetierCode ?? null,
             roleMetierLabel: u.roleMetierLabel ?? null,
-            isDefaultRole: !!u.roleMetierIsDefault,
+            isDefaultRole: false,
             isSupervisorRole: !!u.roleMetierIsSupervisor,
             territorialScope: u.territorialScope ?? null,
             pilotageDomains: Array.isArray(u.pilotageDomains) ? u.pilotageDomains : [],
@@ -1157,16 +1149,6 @@ export const verifyPassword = async (req: Request, res: Response) => {
             if (!value) return false;
             return (/^\$2[aby]\$/.test(value) && value.length >= 59 && value.length <= 64);
         };
-
-        const normalizeKey = (v: string) => String(v || '').trim().toUpperCase().replace(/\s+/g, '');
-
-        // Comptes connectés sans mot de passe (ALERTE / rôle métier) : accepter le matricule
-        if (sessionUser.isDefaultRole || sessionUser.isSupervisorRole) {
-            const matriculeKey = normalizeKey(sessionUser.matricule || sessionUser.username || '');
-            if (matriculeKey && normalizeKey(password) === matriculeKey) {
-                return res.json({ success: true, method: 'matricule' });
-            }
-        }
 
         let passwordOk = false;
         if (isBcryptHash(user.password)) {

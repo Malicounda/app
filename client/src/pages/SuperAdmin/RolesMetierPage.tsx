@@ -37,7 +37,6 @@ import {
   Search,
   Shield,
   Trash2,
-  UserCheck,
   Users,
   X,
 } from "lucide-react";
@@ -65,8 +64,8 @@ type AgentGrade = {
   isActive: boolean;
 };
 
-type RoleProfileType = "standard" | "default" | "supervisor";
-type RoleFilter = "all" | "pilotage" | "default" | "supervisor" | "inactive";
+type RoleProfileType = "standard" | "supervisor";
+type RoleFilter = "all" | "pilotage" | "supervisor" | "inactive";
 
 type DomaineItem = {
   id: number;
@@ -95,7 +94,6 @@ function labelToCode(value: string): string {
 
 function getRoleProfile(r: RoleMetier): RoleProfileType {
   if (r.isSupervisor) return "supervisor";
-  if (r.isDefault) return "default";
   return "standard";
 }
 
@@ -169,7 +167,6 @@ export default function RolesMetierPage() {
   const [roleSearch, setRoleSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
   const [switchingRoleId, setSwitchingRoleId] = useState<number | null>(null);
-  const [bulkPending, setBulkPending] = useState(false);
 
   const [editingRole, setEditingRole] = useState<RoleMetier | null>(null);
   const [editRoleLabel, setEditRoleLabel] = useState("");
@@ -254,21 +251,19 @@ export default function RolesMetierPage() {
     },
   });
 
-  /** Bascule en 1 clic entre Standard / Terrain (Par défaut) / Superviseur */
+  /** Bascule en 1 clic entre Standard / Superviseur Alerte */
   const handleSwitchProfile = async (role: RoleMetier, next: RoleProfileType) => {
     const current = getRoleProfile(role);
     if (current === next || switchingRoleId === role.id) return;
     setSwitchingRoleId(role.id);
     try {
       if (next === "standard") {
-        if (role.isDefault) {
-          await apiRequest({ url: `/api/roles-metier/${role.id}/default`, method: "PATCH", data: { isDefault: false } });
-        }
         if (role.isSupervisor) {
           await apiRequest({ url: `/api/roles-metier/${role.id}/supervisor`, method: "PATCH", data: { isSupervisor: false } });
         }
-      } else if (next === "default") {
-        await apiRequest({ url: `/api/roles-metier/${role.id}/default`, method: "PATCH", data: { isDefault: true } });
+        if (role.isDefault) {
+          await apiRequest({ url: `/api/roles-metier/${role.id}/default`, method: "PATCH", data: { isDefault: false } });
+        }
       } else if (next === "supervisor") {
         await apiRequest({ url: `/api/roles-metier/${role.id}/supervisor`, method: "PATCH", data: { isSupervisor: true } });
       }
@@ -331,33 +326,6 @@ export default function RolesMetierPage() {
     void handleUpdatePilotage(role, role.territorialScope, next);
   };
 
-  const handleBulkDefault = async (enable: boolean) => {
-    const targets = roles.filter((r) => r.isActive && !r.isSupervisor && (enable ? !r.isDefault : r.isDefault));
-    if (!targets.length) return;
-    setBulkPending(true);
-    try {
-      await Promise.all(
-        targets.map((r) =>
-          apiRequest({
-            url: `/api/roles-metier/${r.id}/default`,
-            method: "PATCH",
-            data: { isDefault: enable },
-          })
-        )
-      );
-      await qc.invalidateQueries({ queryKey: ["/api/roles-metier"] });
-      toast({
-        title: enable
-          ? `${targets.length} rôle(s) passé(s) en Terrain (Par défaut)`
-          : `${targets.length} rôle(s) retiré(s) des rôles par défaut`,
-      });
-    } catch (e: any) {
-      toast({ title: "Erreur", description: e?.message || "Action partielle", variant: "destructive" });
-    } finally {
-      setBulkPending(false);
-    }
-  };
-
   // ── Grade Mutations ──────────────────────────────────────────────────────────
   const createGradeMutation = useMutation({
     mutationFn: async () => {
@@ -412,18 +380,15 @@ export default function RolesMetierPage() {
   const stats = useMemo(() => {
     const active = roles.filter((r) => r.isActive).length;
     const pilotage = roles.filter((r) => r.isActive && Boolean(r.territorialScope)).length;
-    const defaults = roles.filter((r) => r.isActive && r.isDefault).length;
     const supervisors = roles.filter((r) => r.isActive && r.isSupervisor).length;
     const inactive = roles.filter((r) => !r.isActive).length;
-    const eligibleForDefault = roles.filter((r) => r.isActive && !r.isSupervisor).length;
-    return { total: roles.length, active, pilotage, defaults, supervisors, inactive, eligibleForDefault };
+    return { total: roles.length, active, pilotage, supervisors, inactive };
   }, [roles]);
 
   const filteredRoles = useMemo(() => {
     const q = roleSearch.trim().toLowerCase();
     return roles.filter((r) => {
       if (roleFilter === "pilotage" && !(r.isActive && Boolean(r.territorialScope))) return false;
-      if (roleFilter === "default" && !(r.isActive && r.isDefault)) return false;
       if (roleFilter === "supervisor" && !(r.isActive && r.isSupervisor)) return false;
       if (roleFilter === "inactive" && r.isActive) return false;
       if (!q) return true;
@@ -461,7 +426,7 @@ export default function RolesMetierPage() {
         <div>
           <h2 className="text-2xl font-bold tracking-tight">Rôles métier &amp; Grades</h2>
           <p className="text-sm text-muted-foreground">
-            Gérez les fonctions des agents, les accès terrain / superviseur et les grades en un seul endroit.
+            Gérez les fonctions des agents, le mode superviseur Alerte, la portée KPI et les grades en un seul endroit.
           </p>
         </div>
 
@@ -572,7 +537,6 @@ export default function RolesMetierPage() {
                     [
                       { key: "all", label: `Tous (${stats.total})` },
                       { key: "pilotage", label: `Pilotage KPI (${stats.pilotage})` },
-                      { key: "default", label: `Terrain Alerte (${stats.defaults})` },
                       { key: "supervisor", label: `Superviseurs (${stats.supervisors})` },
                       ...(stats.inactive > 0 ? [{ key: "inactive" as const, label: `Inactifs (${stats.inactive})` }] : []),
                     ] as Array<{ key: RoleFilter; label: string }>
@@ -610,29 +574,6 @@ export default function RolesMetierPage() {
                       </button>
                     )}
                   </div>
-
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-8 text-xs"
-                    disabled={bulkPending || stats.defaults >= stats.eligibleForDefault || stats.eligibleForDefault === 0}
-                    onClick={() => void handleBulkDefault(true)}
-                    title="Passer tous les rôles actifs non-superviseurs en Terrain (Par défaut)"
-                  >
-                    Tout mettre Terrain
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-8 text-xs"
-                    disabled={bulkPending || stats.defaults === 0}
-                    onClick={() => void handleBulkDefault(false)}
-                    title="Retirer tous les rôles du mode Terrain (Par défaut)"
-                  >
-                    Retirer Terrain
-                  </Button>
                 </div>
               </div>
 
@@ -640,7 +581,7 @@ export default function RolesMetierPage() {
               <p className="text-xs text-muted-foreground">
                 <strong className="text-teal-700">Portée KPI (Pilotage)</strong> définit le niveau territorial visible par ce rôle
                 (<strong>National</strong>, <strong>Régional</strong>, <strong>Départemental</strong>, <strong>Arrondissement</strong>) sur les domaines choisis.{" "}
-                <strong className="text-foreground">Accès Alerte</strong> règle le mode mobile Alerte (<em>Terrain</em> ou <em>Superviseur</em>).
+                <strong className="text-foreground">Mode Alerte</strong> définit l&apos;interface dans le domaine Alerte (<em>Standard</em> ou <em>Superviseur</em>) ; l&apos;accès au domaine se gère dans <strong>Affectations</strong>.
               </p>
 
               {/* Table */}
@@ -660,14 +601,14 @@ export default function RolesMetierPage() {
                       <TableRow>
                         <TableHead>Rôle métier</TableHead>
                         <TableHead className="w-[260px]">Portée KPI &amp; Domaines</TableHead>
-                        <TableHead className="w-[250px]">Accès Alerte</TableHead>
+                        <TableHead className="w-[210px]">Mode Alerte</TableHead>
                         <TableHead className="text-right w-[150px]">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {filteredRoles.map((r) => {
                         const profile = getRoleProfile(r);
-                        const isBusy = switchingRoleId === r.id || bulkPending;
+                        const isBusy = switchingRoleId === r.id;
                         const activeDomains = Array.isArray(r.pilotageDomains) ? r.pilotageDomains : [];
                         return (
                           <TableRow key={r.id} className={!r.isActive ? "opacity-60 bg-muted/20" : ""}>
@@ -738,37 +679,25 @@ export default function RolesMetierPage() {
                             <TableCell>
                               <div
                                 className="inline-flex items-center rounded-lg border bg-muted/40 p-0.5 gap-0.5"
-                                title={!r.isActive ? "Réactivez ce rôle pour changer son accès Alerte" : undefined}
+                                title={!r.isActive ? "Réactivez ce rôle pour changer son mode Alerte" : undefined}
                               >
                                 <button
                                   type="button"
                                   disabled={!r.isActive || isBusy}
                                   onClick={() => void handleSwitchProfile(r, "standard")}
-                                  className={`rounded-md px-2 py-1 text-xs font-medium transition-all disabled:opacity-50 ${
+                                  className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-all disabled:opacity-50 ${
                                     profile === "standard"
                                       ? "bg-white text-slate-900 shadow-xs ring-1 ring-slate-200"
                                       : "text-muted-foreground hover:text-foreground"
                                   }`}
                                 >
-                                  Aucun
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={!r.isActive || isBusy}
-                                  onClick={() => void handleSwitchProfile(r, "default")}
-                                  className={`rounded-md px-2 py-1 text-xs font-medium transition-all disabled:opacity-50 ${
-                                    profile === "default"
-                                      ? "bg-emerald-600 text-white shadow-xs"
-                                      : "text-muted-foreground hover:text-emerald-700"
-                                  }`}
-                                >
-                                  Terrain
+                                  Standard
                                 </button>
                                 <button
                                   type="button"
                                   disabled={!r.isActive || isBusy}
                                   onClick={() => void handleSwitchProfile(r, "supervisor")}
-                                  className={`rounded-md px-2 py-1 text-xs font-medium transition-all disabled:opacity-50 ${
+                                  className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-all disabled:opacity-50 ${
                                     profile === "supervisor"
                                       ? "bg-blue-600 text-white shadow-xs"
                                       : "text-muted-foreground hover:text-blue-700"
@@ -800,12 +729,8 @@ export default function RolesMetierPage() {
                                     size="icon"
                                     className="h-8 w-8 text-amber-600 hover:bg-amber-50 hover:text-amber-700"
                                     onClick={() => setActiveMutation.mutate({ id: r.id, isActive: false })}
-                                    disabled={setActiveMutation.isPending || r.isDefault}
-                                    title={
-                                      r.isDefault
-                                        ? "Passez d'abord ce rôle en Standard pour le désactiver"
-                                        : "Désactiver ce rôle"
-                                    }
+                                    disabled={setActiveMutation.isPending}
+                                    title="Désactiver ce rôle"
                                   >
                                     <Power className="h-3.5 w-3.5" />
                                   </Button>
@@ -829,12 +754,8 @@ export default function RolesMetierPage() {
                                   size="icon"
                                   className="h-8 w-8 text-red-600 hover:bg-red-50 hover:text-red-700"
                                   onClick={() => setRoleToDelete(r)}
-                                  disabled={deleteRoleMutation.isPending || r.isDefault}
-                                  title={
-                                    r.isDefault
-                                      ? "Passez d'abord ce rôle en Standard pour le supprimer"
-                                      : "Supprimer ce rôle"
-                                  }
+                                  disabled={deleteRoleMutation.isPending}
+                                  title="Supprimer ce rôle"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </Button>
@@ -1209,21 +1130,6 @@ export default function RolesMetierPage() {
                   <div className="text-xl font-bold text-teal-900 leading-tight mt-0.5">
                     {stats.pilotage}{" "}
                     <span className="text-xs font-normal text-teal-800/75">cadres</span>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="border-emerald-200/80 bg-emerald-50/30 shadow-none">
-              <CardContent className="p-4 flex items-center gap-3">
-                <div className="h-10 w-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                  <UserCheck className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs text-emerald-800/80">Terrain Alerte</div>
-                  <div className="text-xl font-bold text-emerald-900 leading-tight mt-0.5">
-                    {stats.defaults}{" "}
-                    <span className="text-xs font-normal text-emerald-800/75">matricule seul</span>
                   </div>
                 </div>
               </CardContent>

@@ -21,9 +21,7 @@ export default function ChasseRoute({ children, allowedRoles }: ChasseRouteProps
 
   const isSA = isUserSuperAdmin(user);
   const domain = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase();
-  const isAlerteDomainUser = domain === 'ALERTE' ||
-    ((domain !== 'CHASSE' && domain !== 'REBOISEMENT') &&
-      (Boolean((user as any)?.isDefaultRole) || Boolean((user as any)?.isSupervisorRole)));
+  const isAlerteDomainUser = domain === 'ALERTE';
 
   const isAllowed =
     isSA ||

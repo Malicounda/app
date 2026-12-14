@@ -198,14 +198,6 @@ export async function setRoleMetierActive(req: Request, res: Response) {
 
     const parsed = setActiveSchema.parse(req.body);
 
-    // Empêcher la désactivation du rôle par défaut
-    if (!parsed.isActive) {
-      const [existing] = await db.select().from(rolesMetier).where(eq(rolesMetier.id, id)).limit(1);
-      if (existing?.isDefault) {
-        return res.status(403).json({ message: 'Impossible de désactiver le rôle métier par défaut. Retirez-le d\'abord de la liste par défaut.' });
-      }
-    }
-
     const [updated] = await db.update(rolesMetier)
       .set({ isActive: parsed.isActive } as any)
       .where(eq(rolesMetier.id, id))
@@ -327,12 +319,6 @@ export async function deactivateRoleMetier(req: Request, res: Response) {
     const id = Number(req.params.id);
     if (!id || !Number.isFinite(id)) return res.status(400).json({ message: 'ID invalide' });
 
-    // Empêcher la désactivation du rôle par défaut
-    const [existing] = await db.select().from(rolesMetier).where(eq(rolesMetier.id, id)).limit(1);
-    if (existing?.isDefault) {
-      return res.status(403).json({ message: 'Impossible de désactiver le rôle métier par défaut. Retirez-le d\'abord de la liste par défaut.' });
-    }
-
     const [updated] = await db.update(rolesMetier)
       .set({ isActive: false } as any)
       .where(eq(rolesMetier.id, id))
@@ -350,12 +336,6 @@ export async function deleteRoleMetier(req: Request, res: Response) {
   try {
     const id = Number(req.params.id);
     if (!id || !Number.isFinite(id)) return res.status(400).json({ message: 'ID invalide' });
-
-    // Empêcher la suppression du rôle par défaut
-    const [existing] = await db.select().from(rolesMetier).where(eq(rolesMetier.id, id)).limit(1);
-    if (existing?.isDefault) {
-      return res.status(403).json({ message: 'Impossible de supprimer le rôle métier par défaut. Retirez-le d\'abord de la liste par défaut.' });
-    }
 
     const [deleted] = await db
       .delete(rolesMetier)

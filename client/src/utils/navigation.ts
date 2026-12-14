@@ -47,10 +47,8 @@ export const getHomePage = (role?: string, type?: string, isSuperAdmin?: boolean
     return '/pilotage';
   }
 
-  // Redirection Alerte : uniquement si le domaine est explicitement ALERTE,
-  // OU si les flags isDefaultRole/isSupervisorRole sont actifs MAIS que le domaine
-  // n'est pas CHASSE ni REBOISEMENT (évite la contamination inter-domaines).
-  const isAlerteDomain = domain === 'ALERTE' || ((domain !== 'CHASSE' && domain !== 'REBOISEMENT') && !!(isSupervisorRole || isDefaultRole));
+  // Redirection Alerte : dépend strictement du domaine actif ALERTE (validé par affectation au login)
+  const isAlerteDomain = domain === 'ALERTE';
   if (isAlerteDomain) {
     if (isSupervisorRole) {
       return '/supervisor';

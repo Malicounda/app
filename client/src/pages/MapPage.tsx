@@ -1210,11 +1210,13 @@ const FullMapPage: React.FC = () => {
     const loadCount = async () => {
       try {
         const hasTerritorialPilotage = Boolean((user as any)?.territorialScope);
+        const activeDomain =
+          typeof window !== 'undefined' ? (localStorage.getItem('domain') || '').trim().toUpperCase() : '';
         if (
           !user ||
           user?.role === 'hunter' ||
           user?.role === 'hunting-guide' ||
-          (!hasTerritorialPilotage && ((user as any)?.isDefaultRole || (user as any)?.isSupervisorRole))
+          (!hasTerritorialPilotage && activeDomain === 'ALERTE')
         ) {
           setHuntingReportsCount(0);
           return;
@@ -1385,12 +1387,13 @@ const FullMapPage: React.FC = () => {
       roleLower.includes('regional');
     const hasTerritorialPilotage = Boolean((user as any)?.territorialScope);
     const currentDomain = String((user as any)?.currentDomain || '').toUpperCase();
-    const isChasseDomain = currentDomain === 'CHASSE';
+    const activeDomain =
+      typeof window !== 'undefined' ? (localStorage.getItem('domain') || '').trim().toUpperCase() : '';
+    const isChasseDomain = currentDomain === 'CHASSE' || activeDomain === 'CHASSE';
     const isPureAlerteRole =
-      !isChasseStaffRole &&
       !hasTerritorialPilotage &&
       !isChasseDomain &&
-      Boolean((user as any)?.isDefaultRole || (user as any)?.isSupervisorRole);
+      activeDomain === 'ALERTE';
     return !isPureAlerteRole;
   }, [user]);
 

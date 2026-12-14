@@ -288,7 +288,7 @@ export function AuthProvider({
       }
 
       if (isAlerteApk) {
-        const allowedRoles = ['agent', 'sub-agent', 'brigade', 'triage', 'poste-control', 'sous-secteur'];
+        const allowedRoles = ['admin', 'agent', 'sub-agent', 'brigade', 'triage', 'poste-control', 'sous-secteur'];
         if (!allowedRoles.includes(normalizedClientRole) || response.user.isSuperAdmin) {
           fetch(resolveApiUrl("/api/auth/logout"), {
             method: "POST",

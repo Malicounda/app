@@ -214,11 +214,7 @@ export default function ProfilePage() {
 
   // Profil Administrateurs & Agents
   const _profileDomain = (typeof window !== "undefined" ? localStorage.getItem("domain") || "" : "").toUpperCase().trim();
-  const isAlerteDomain =
-    _profileDomain === "ALERTE" ||
-    (_profileDomain !== "CHASSE" &&
-      _profileDomain !== "REBOISEMENT" &&
-      Boolean((user as any)?.isDefaultRole || (user as any)?.isSupervisorRole));
+  const isAlerteDomain = _profileDomain === "ALERTE";
 
   const initials =
     ((user?.firstName?.[0] || "") + (user?.lastName?.[0] || "")).toUpperCase() ||

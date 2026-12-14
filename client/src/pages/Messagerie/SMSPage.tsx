@@ -79,12 +79,9 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
   const { toast } = useToast();
   const { user } = useAuth();
   const role = (user?.role || '').toLowerCase();
-  const isDefaultRole = !!(user as any)?.isDefaultRole;
   const isSupervisorRole = !!(user as any)?.isSupervisorRole;
   const _smsDomain = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase();
-  const isAlerteDomain = _smsDomain === 'ALERTE' ||
-    ((_smsDomain !== 'CHASSE' && _smsDomain !== 'REBOISEMENT') &&
-      (isDefaultRole || isSupervisorRole));
+  const isAlerteDomain = _smsDomain === 'ALERTE';
   const usePhoneMessagingUi =
     isAlerteDomain ||
     role === 'hunter' ||
@@ -302,7 +299,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
 
   // Fetch all domaines
   useEffect(() => {
-    if (!isDefaultRole) return;
+    if (!isAlerteDomain) return;
     let cancelled = false;
     (async () => {
       try {
@@ -314,13 +311,13 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
       } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
     })();
     return () => { cancelled = true; };
-  }, [isDefaultRole]);
+  }, [isAlerteDomain]);
 
   // ── CHARGEMENT DES DESTINATAIRES AUTOMATIQUES ───────────────────────────────────────
   // Domaine ALERTE : hiérarchie spécifique
-  //   - isDefaultRole (agent terrain) -> superviseurs de son département
-  //   - isSupervisorRole + département -> superviseurs régionaux de sa région
-  //   - isSupervisorRole sans département (régional) -> pas de remountée auto
+  //   - Agent affecté ALERTE (Standard) -> superviseurs de son département / région
+  //   - Superviseur + département -> superviseurs régionaux de sa région
+  //   - Superviseur sans département (régional) -> Support Technique uniquement en auto
   // Autres domaines : logique inchangée (agent régional + secteur de la zone)
   useEffect(() => {
     if (!user) return;
@@ -361,14 +358,14 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
         if (isAlerteDomain) {
           // ══ ALERTE : routage hiérarchique vers superviseurs + Support Technique ══
           let url = '';
-          if (isDefaultRole) {
+          if (isSupervisorRole) {
+            if (userDept && userRegion) {
+              url = `/api/messages/agents?role=supervisor&region=${encodeURIComponent(userRegion)}`;
+            }
+          } else {
             if (userDept) {
               url = `/api/messages/agents?role=supervisor&departement=${encodeURIComponent(userDept)}`;
             } else if (userRegion) {
-              url = `/api/messages/agents?role=supervisor&region=${encodeURIComponent(userRegion)}`;
-            }
-          } else if (isSupervisorRole) {
-            if (userDept && userRegion) {
               url = `/api/messages/agents?role=supervisor&region=${encodeURIComponent(userRegion)}`;
             }
           }
@@ -409,42 +406,15 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
           return; // ne pas exécuter la logique des autres domaines
         }
 
-        // ══ AUTRES DOMAINES : logique inchangée ══
-        if (!isDefaultRole) return; // les autres domaines gèrent leurs destinataires dans le 2ème useEffect
-        const requests: Array<Promise<Response>> = [];
-        if (userRegion) {
-          requests.push(authenticatedFetch(`/api/messages/agents?role=agent&region=${encodeURIComponent(userRegion)}`));
-        }
-        if (userDept) {
-          requests.push(authenticatedFetch(`/api/messages/agents?role=sector&departement=${encodeURIComponent(userDept)}`));
-        }
-        if (!requests.length) {
-          requests.push(authenticatedFetch(`/api/messages/agents?role=admin`));
-        }
-        const responses = await Promise.all(requests);
-        const jsons = await Promise.all(responses.map(r => r.ok ? r.json() : Promise.resolve([])));
-        const allAgents = jsons.flatMap(arr => Array.isArray(arr) ? arr : []);
-        const isSelf = (u: any) => Number(u?.id) === Number((user as any)?.id);
-        const opts = allAgents
-          .filter(u => !isSelf(u))
-          .map((u: any) => {
-            const value = String(u?.id || u?.username || u?.email || u?.matricule || '').trim();
-            const full = [u?.firstName, u?.lastName].filter(Boolean).join(' ').trim();
-            const isSector = String(u?.role || '').toLowerCase().includes('sub-agent') || String(u?.role || '').toLowerCase().includes('sector');
-            const roleTag = isSector ? 'Agent secteur' : 'Agent régional';
-            const loc = u?.departement ? ` - ${u.departement}` : u?.region ? ` - ${u.region}` : '';
-            return { value, label: `${full || value}${loc}`, roleTag };
-          })
-          .filter(o => Boolean(o.value));
-        const unique = Array.from(new Map(opts.map(o => [o.value, o])).values());
-        if (!cancelled) setAutoRecipients(unique);
+        // ══ AUTRES DOMAINES : les destinataires sont gérés dans le 2ème useEffect ══
+        return;
       } catch (e) {
         if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
         if (!cancelled) setAutoRecipients([]);
       }
     })();
     return () => { cancelled = true; };
-  }, [isAlerteDomain, isDefaultRole, isSupervisorRole, user]);
+  }, [isAlerteDomain, isSupervisorRole, user]);
   // ───────────────────────────────────────────────────────────
 
   const handleDefaultSend = async () => {
@@ -1413,8 +1383,8 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
           </div>
         )}
 
-        {/* Form-style composer for default role */}
-        {isDefaultRole && !usePhoneMessagingUi && (
+        {/* Form-style composer (fallback desktop hors mode téléphone) */}
+        {isAlerteDomain && !isSupervisorRole && !usePhoneMessagingUi && (
           <div className="bg-white flex-grow flex flex-col min-h-0 w-full h-full overflow-y-auto">
             <div className="bg-[#114b26] text-white px-4 py-3 shrink-0 flex items-center justify-between">
               <div className="text-lg font-bold">Messages</div>
