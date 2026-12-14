@@ -13,8 +13,6 @@ import { getApiBaseUrl, getAppLogo } from '@/utils/environment';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import { motion, AnimatePresence } from 'framer-motion';
-import html2canvas from 'html2canvas';
-import jsPDF from 'jspdf';
 import {
   AlertCircle,
   AlertTriangle,
@@ -671,17 +669,20 @@ export default function HunterDashboard() {
     setSelectedDocument(doc);
   };
 
-  const handleDownloadPermit = () => {
+  const handleDownloadPermit = async () => {
     const permitCard = document.getElementById('permit-card');
     if (permitCard && selectedPermit) {
-      html2canvas(permitCard, { scale: 2 }).then((canvas: any) => {
-        const imgData = canvas.toDataURL('image/png');
-        const pdf = new jsPDF('p', 'mm', 'a6'); // A6 size for a small card
-        const pdfWidth = pdf.internal.pageSize.getWidth();
-        const pdfHeight = pdf.internal.pageSize.getHeight();
-        pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
-        pdf.save(`permis-${selectedPermit.permitNumber}.pdf`);
-      });
+      const [{ default: html2canvas }, { default: jsPDF }] = await Promise.all([
+        import('html2canvas'),
+        import('jspdf'),
+      ]);
+      const canvas = await html2canvas(permitCard, { scale: 2 });
+      const imgData = canvas.toDataURL('image/png');
+      const pdf = new jsPDF('p', 'mm', 'a6'); // A6 size for a small card
+      const pdfWidth = pdf.internal.pageSize.getWidth();
+      const pdfHeight = pdf.internal.pageSize.getHeight();
+      pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
+      pdf.save(`permis-${selectedPermit.permitNumber}.pdf`);
     }
   };
 

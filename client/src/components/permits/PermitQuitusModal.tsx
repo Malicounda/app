@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
-import html2canvas from "html2canvas";
-import jsPDF from "jspdf";
 import QRCode from "qrcode";
 import { Download, X } from "lucide-react";
 
@@ -247,17 +245,20 @@ export default function PermitQuitusModal({
     };
   }, [open, permit, hunterInfo, renewalCount, serviceLocation]);
 
-  const handleDownloadPermit = () => {
+  const handleDownloadPermit = async () => {
     const el = cardRef.current;
     if (!el || !permit) return;
-    html2canvas(el, { scale: 2 }).then((canvas: any) => {
-      const imgData = canvas.toDataURL("image/png");
-      const pdf = new jsPDF("p", "mm", "a6");
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = pdf.internal.pageSize.getHeight();
-      pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight);
-      pdf.save(`permis-${permit.permitNumber}.pdf`);
-    });
+    const [{ default: html2canvas }, { default: jsPDF }] = await Promise.all([
+      import("html2canvas"),
+      import("jspdf"),
+    ]);
+    const canvas = await html2canvas(el, { scale: 2 });
+    const imgData = canvas.toDataURL("image/png");
+    const pdf = new jsPDF("p", "mm", "a6");
+    const pdfWidth = pdf.internal.pageSize.getWidth();
+    const pdfHeight = pdf.internal.pageSize.getHeight();
+    pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight);
+    pdf.save(`permis-${permit.permitNumber}.pdf`);
   };
 
   return (

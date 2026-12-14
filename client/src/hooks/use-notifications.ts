@@ -67,45 +67,49 @@ async function ensureAndroidNotificationChannel(): Promise<void> {
   if (channelReady) return; // Ne pas recréer à chaque notification
 
   try {
-    // Supprimer TOUS les anciens channels (y compris v4 qui était sans son)
-    for (const oldId of OLD_CHANNEL_IDS) {
-      try { await LocalNotifications.deleteChannel({ id: oldId }); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  /* ignore */  }
+    // Le canal alerte_messages_v6 est créé nativement dans MainActivity.java avec RingtoneManager.TYPE_NOTIFICATION
+    // (son système par défaut de l'appareil) et les anciens canaux v1..v5 y sont déjà supprimés au boot.
+    // Fast-path : s'il existe déjà, on évite les appels bridge séquentiels au post-login.
+    const existing = await LocalNotifications.listChannels().catch(() => ({ channels: [] }));
+    const hasV6 = Array.isArray(existing?.channels) && existing.channels.some((c) => c.id === ANDROID_CHANNEL_ID);
+    if (hasV6) {
+      channelReady = true;
+      return;
     }
 
-      // Le canal alerte_messages_v6 est créé nativement dans MainActivity.java avec RingtoneManager.TYPE_NOTIFICATION
-      // (son système par défaut de l'appareil). On vérifie son existence sans écraser sa configuration sonore native.
-      const existing = await LocalNotifications.listChannels().catch(() => ({ channels: [] }));
-      const hasV6 = Array.isArray(existing?.channels) && existing.channels.some((c) => c.id === ANDROID_CHANNEL_ID);
-      if (!hasV6) {
-        await LocalNotifications.createChannel({
+    // Repli pour anciens APK sans création native dans MainActivity.java
+    await Promise.allSettled(
+      OLD_CHANNEL_IDS.map((oldId) => LocalNotifications.deleteChannel({ id: oldId }))
+    );
+
+    await LocalNotifications.createChannel({
+      id: ANDROID_CHANNEL_ID,
+      name: 'Alertes et messages',
+      description: "Son de notification de l'appareil, vibration et alerte en tête",
+      importance: 5,     // MAX - heads-up notification
+      visibility: 1,     // PUBLIC - visible sur l'écran verrouillé
+      vibration: true,
+      lights: true,
+      lightColor: '#114B26',
+    });
+    try {
+      const pushExisting = await PushNotifications.listChannels().catch(() => ({ channels: [] }));
+      const hasPushV6 = Array.isArray(pushExisting?.channels) && pushExisting.channels.some((c) => c.id === ANDROID_CHANNEL_ID);
+      if (!hasPushV6) {
+        await PushNotifications.createChannel({
           id: ANDROID_CHANNEL_ID,
           name: 'Alertes et messages',
           description: "Son de notification de l'appareil, vibration et alerte en tête",
-          importance: 5,     // MAX - heads-up notification
-          visibility: 1,     // PUBLIC - visible sur l'écran verrouillé
+          importance: 5,
+          visibility: 1,
           vibration: true,
           lights: true,
           lightColor: '#114B26',
         });
       }
-      try {
-        const pushExisting = await PushNotifications.listChannels().catch(() => ({ channels: [] }));
-        const hasPushV6 = Array.isArray(pushExisting?.channels) && pushExisting.channels.some((c) => c.id === ANDROID_CHANNEL_ID);
-        if (!hasPushV6) {
-          await PushNotifications.createChannel({
-            id: ANDROID_CHANNEL_ID,
-            name: 'Alertes et messages',
-            description: "Son de notification de l'appareil, vibration et alerte en tête",
-            importance: 5,
-            visibility: 1,
-            vibration: true,
-            lights: true,
-            lightColor: '#114B26',
-          });
-        }
-      } catch {
-        /* Certaines versions Android partagent déjà le canal créé ci-dessus */
-      }
+    } catch {
+      /* Certaines versions Android partagent déjà le canal créé ci-dessus */
+    }
     channelReady = true;
     console.log('[Notif] ✅ Channel Android créé:', ANDROID_CHANNEL_ID);
   } catch (e) {
