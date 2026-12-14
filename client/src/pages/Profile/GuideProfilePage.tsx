@@ -10,6 +10,12 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequestBlob } from "@/lib/api";
+import {
+    blobToDataUrl,
+    readOfflineSnapshot,
+    writeOfflineSnapshot,
+} from "@/lib/offlineSnapshotCache";
+import { isNetworkLikelyOffline } from "@/lib/pwaUtils";
 import { apiRequest } from "@/lib/queryClient";
 import { getApiBaseUrl } from "@/utils/environment";
 import "@/styles/profile.css"; // Importer un style spécifique pour la page de profil
@@ -65,18 +71,42 @@ export default function GuideProfilePage() {
         createdAt?: string | null;
     }
 
-    // Récupérer les informations détaillées du guide (mode léger sans photo inline + cache persistant partagé avec GuideDashboard)
+    // Récupérer les informations détaillées du guide (snapshot instantané + mode léger sans photo inline + cache persistant partagé avec GuideDashboard)
     const { data: guideData, isLoading } = useQuery<GuideProfileData>({
         queryKey: ['/api/guides', user?.id, 'lite'],
-        queryFn: () => apiRequest<GuideProfileData>({
-            url: `/api/guides/${user?.id}?includePhoto=false`,
-            method: 'GET',
-        }),
+        initialData: () => readOfflineSnapshot<GuideProfileData>(user?.id, 'guide_lite')?.data,
+        initialDataUpdatedAt: 0,
+        queryFn: async () => {
+            const existing = readOfflineSnapshot<GuideProfileData>(user?.id, 'guide_lite')?.data;
+            try {
+                const res = await apiRequest<GuideProfileData>({
+                    url: `/api/guides/${user?.id}?includePhoto=false`,
+                    method: 'GET',
+                });
+                if (
+                    res &&
+                    typeof res === 'object' &&
+                    !Array.isArray(res) &&
+                    (res.id || res.firstName || res.lastName || res.email)
+                ) {
+                    if (!isNetworkLikelyOffline()) {
+                        writeOfflineSnapshot(user?.id, 'guide_lite', res);
+                    }
+                    return res;
+                }
+                return existing ?? {};
+            } catch (err) {
+                if (existing) return existing;
+                if (isNetworkLikelyOffline()) return {};
+                throw err;
+            }
+        },
         enabled: !!user?.id,
         staleTime: 10 * 60_000,
         gcTime: 30 * 60_000,
         refetchOnMount: false,
         refetchOnWindowFocus: false,
+        refetchOnReconnect: true,
         placeholderData: keepPreviousData,
     });
 
@@ -110,7 +140,7 @@ export default function GuideProfilePage() {
                 firstName: user.firstName || "",
                 lastName: user.lastName || "",
                 email: user.email || "",
-                phone: (gd.phone || "") as string,
+                phone: (gd.phone || user.phone || "") as string,
                 address: (gd.address || "") as string,
                 dateOfBirth: gd.dateOfBirth ? new Date(gd.dateOfBirth).toISOString().split('T')[0] : "",
                 idNumber: (gd.idNumber || "") as string,
@@ -214,13 +244,15 @@ export default function GuideProfilePage() {
         setFormData(prev => ({ ...prev, [name]: value }));
     };
 
-    // Chargement de la photo du guide avec cache mémoire de session (0 rechargement au retour sur l'onglet)
+    // Chargement de la photo du guide avec cache mémoire de session + snapshot persistant (0 latence hors-ligne)
     const guideId: string | number | undefined = (guideData as any)?.id ?? (guideData as any)?.guideId;
     const photoOwnerId = guideId ?? user?.id;
     const photoCacheKey = photoOwnerId ? String(photoOwnerId) : "";
-    const [blobUrl, setBlobUrl] = useState<string>(() =>
-        photoCacheKey ? guideProfilePhotoCache.get(photoCacheKey) || "" : ""
-    );
+    const [blobUrl, setBlobUrl] = useState<string>(() => {
+        const mem = photoCacheKey ? guideProfilePhotoCache.get(photoCacheKey) : "";
+        if (mem) return mem;
+        return readOfflineSnapshot<string>(user?.id, 'guide_avatar')?.data || "";
+    });
 
     useEffect(() => {
         if (!photoCacheKey) return;
@@ -229,17 +261,33 @@ export default function GuideProfilePage() {
             setBlobUrl(cached);
             return;
         }
-        if (guideProfilePhotoMissing.has(photoCacheKey)) {
+        const persisted = readOfflineSnapshot<string>(user?.id, 'guide_avatar')?.data;
+        if (persisted) {
+            guideProfilePhotoCache.set(photoCacheKey, persisted);
+            setBlobUrl(persisted);
+            if (isNetworkLikelyOffline()) return;
+        }
+        if (isNetworkLikelyOffline() || guideProfilePhotoMissing.has(photoCacheKey)) {
             return;
         }
         let cancelled = false;
         (async () => {
+            const persistBlob = (blob: Blob) => {
+                if (blob.size <= 140_000) {
+                    blobToDataUrl(blob)
+                        .then((dataUrl) => {
+                            if (dataUrl) writeOfflineSnapshot(user?.id, 'guide_avatar', dataUrl);
+                        })
+                        .catch(() => {});
+                }
+            };
             try {
                 const res = await apiRequestBlob(`/api/guides/${photoCacheKey}/photo`, 'GET');
                 if (res.ok && res.blob && res.blob.size > 0) {
                     const url = URL.createObjectURL(res.blob);
                     guideProfilePhotoCache.set(photoCacheKey, url);
                     if (!cancelled) setBlobUrl(url);
+                    persistBlob(res.blob);
                     return;
                 }
             } catch {
@@ -252,17 +300,20 @@ export default function GuideProfilePage() {
                     const url = URL.createObjectURL(res2.blob);
                     guideProfilePhotoCache.set(photoCacheKey, url);
                     if (!cancelled) setBlobUrl(url);
+                    persistBlob(res2.blob);
                     return;
                 }
             } catch {
                 // Pas de photo disponible
             }
-            guideProfilePhotoMissing.add(photoCacheKey);
+            if (!isNetworkLikelyOffline()) {
+                guideProfilePhotoMissing.add(photoCacheKey);
+            }
         })();
         return () => {
             cancelled = true;
         };
-    }, [photoCacheKey]);
+    }, [photoCacheKey, user?.id]);
 
     // Ne pas faire de return anticipé ici pour préserver l'ordre des hooks.
 
@@ -352,8 +403,8 @@ export default function GuideProfilePage() {
     const primaryPhoto = decodePhoto(guideData?.photo) || decodePhoto((user as any)?.photo);
     const photoSrc = blobUrl || primaryPhoto || "";
 
-    // Afficher le spinner uniquement au tout premier chargement si aucune donnée en cache n'est disponible
-    if (isLoading && !guideData) {
+    // Afficher le spinner uniquement en ligne au tout premier chargement si aucune donnée en cache n'est disponible
+    if (!isNetworkLikelyOffline() && isLoading && !guideData) {
         return (
             <div className="p-4 md:p-8 pt-6">
                 <div className="flex-1 p-8 flex items-center justify-center">

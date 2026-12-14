@@ -174,8 +174,8 @@ export function setupConnectivityListeners(onlineCallback: () => void, offlineCa
 const DB_NAME = 'permis-chasse-offline-db';
 const DB_VERSION = 7; // v7: Ajout stores carnet_cache, harvest_outbox, harvest_photos (Lot 2 offline-first)
 
-// Durée maximale de validité du cache (24 heures)
-const CACHE_MAX_AGE = 24 * 60 * 60 * 1000;
+// Durée maximale de validité du cache terrain hors-ligne (30 jours, rafraîchi dès le retour en ligne)
+const CACHE_MAX_AGE = 30 * 24 * 60 * 60 * 1000;
 
 export function generateUUID(): string {
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
@@ -1829,12 +1829,32 @@ export async function resetDatabase(): Promise<boolean> {
   });
 }
 
-// Timeout pour les requêtes API (30 secondes)
+// Timeouts différenciés : 6s pour les lectures GET (bascule rapide vers IndexedDB en zone faible/hors-ligne),
+// 30s pour les écritures / uploads.
+const API_GET_TIMEOUT_MS = 6_000;
 const API_TIMEOUT_MS = 30_000;
+
+// Coupe-circuit réseau court (10s) : si un GET expire/échoue réseau alors que Android annonce encore navigator.onLine=true,
+// les lectures GET simultanées basculent immédiatement en 0 ms sur le cache local.
+const OFFLINE_CIRCUIT_COOLDOWN_MS = 10_000;
+let offlineCircuitUntilMs = 0;
+
+export function resetOfflineCircuitBreaker(): void {
+  offlineCircuitUntilMs = 0;
+}
+
+export function isNetworkLikelyOffline(): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  return Date.now() < offlineCircuitUntilMs;
+}
 
 // Fonction pour créer un wrapper fetch pour le mode hors ligne
 export function createOfflineFetch() {
   if (typeof window === 'undefined') return;
+
+  window.addEventListener('online', () => {
+    offlineCircuitUntilMs = 0;
+  });
 
   const originalFetch = window.fetch;
   rawFetchRef = originalFetch;
@@ -1846,22 +1866,27 @@ export function createOfflineFetch() {
         ? input.toString()
         : (input as Request).url;
 
-    const method = init?.method || 'GET';
+    const method = (init?.method || 'GET').toUpperCase();
     const isApiRequest = url.includes('/api/');
     const isAuthRequest = url.includes('/api/auth/');
 
     try {
-      // Basculer immédiatement en mode hors-ligne sans attendre le timeout réseau si le navigateur/Electron signale offline
+      // Basculer immédiatement en mode hors-ligne sans attendre le timeout réseau si le navigateur/APK signale offline
+      // ou si le coupe-circuit réseau vient de se déclencher pour une lecture GET
       if (isApiRequest && typeof navigator !== 'undefined' && navigator.onLine === false) {
         throw new TypeError('Offline');
       }
+      if (isApiRequest && method === 'GET' && !isAuthRequest && Date.now() < offlineCircuitUntilMs) {
+        throw new TypeError('Offline circuit open');
+      }
 
-      // Ajouter un timeout pour les requêtes API (évite l'attente infinie quand le serveur est injoignable)
+      // Timeout adapté : 6s pour GET (réactivité terrain), 30s pour mutations/uploads
       // Exclure les requêtes d'authentification pour éviter les AbortError lors du réveil du serveur
       let response: Response;
       if (isApiRequest && !init?.signal && !isAuthRequest) {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+        const timeoutMs = method === 'GET' ? API_GET_TIMEOUT_MS : API_TIMEOUT_MS;
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
         try {
           response = await originalFetch(input, {
@@ -1875,6 +1900,11 @@ export function createOfflineFetch() {
         response = await originalFetch(input, init);
       }
 
+      // Réseau joignable : refermer immédiatement le coupe-circuit
+      if (offlineCircuitUntilMs > 0) {
+        offlineCircuitUntilMs = 0;
+      }
+
       // Si le Service Worker renvoie son marqueur synthétique hors-ligne (503 X-SW-Offline), basculer sur le cache IndexedDB
       if (isApiRequest && response.status === 503 && response.headers.get('X-SW-Offline') === '1') {
         throw new TypeError('Service Worker offline');
@@ -1883,19 +1913,31 @@ export function createOfflineFetch() {
       // Cache automatique des réponses GET API réussies dans IndexedDB
       // SÉCURITÉ : ne JAMAIS mettre en cache /api/auth/* (évite toute bascule parasite vers un ancien compte hors-ligne)
       if (method === 'GET' && isApiRequest && !isAuthRequest && response.ok) {
-        try {
-          const responseClone = response.clone();
-          const data = await responseClone.json();
-          // Cacher en arrière-plan (non bloquant)
-          cacheApiResponse(url, data).catch(() => {});
-        } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-          // Silencieux : le cache est un bonus
-         }
+        const contentType = response.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          try {
+            const responseClone = response.clone();
+            const data = await responseClone.json();
+            // Cacher en arrière-plan (non bloquant)
+            cacheApiResponse(url, data).catch(() => {});
+          } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
+            // Silencieux : le cache est un bonus
+          }
+        }
       }
 
       return response;
     } catch (error) {
       // === MODE OFFLINE / TIMEOUT ===
+      // Ouvrir brièvement le coupe-circuit si un GET vient d'échouer sur le réseau (pas déjà déclenché par le coupe-circuit)
+      if (
+        isApiRequest &&
+        method === 'GET' &&
+        !isAuthRequest &&
+        (error as Error)?.message !== 'Offline circuit open'
+      ) {
+        offlineCircuitUntilMs = Date.now() + OFFLINE_CIRCUIT_COOLDOWN_MS;
+      }
 
       // Les routes /api/auth/* (me, heartbeat, session-config, login, verify-password) ne doivent JAMAIS
       // renvoyer de cache périmé ni un tableau vide 200 [] qui expirerait ou corromprait la session locale.

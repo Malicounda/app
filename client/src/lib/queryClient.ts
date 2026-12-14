@@ -1,4 +1,5 @@
 import { resolveApiUrl } from "@/utils/environment";
+import { clearAllOfflineSnapshots } from "@/lib/offlineSnapshotCache";
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
 
 function getFriendlyErrorMessage(error: any): string {
@@ -324,6 +325,8 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       queryFn: getQueryFn({ on401: "throw" }),
+      // Toujours exécuter queryFn même hors-ligne afin que createOfflineFetch serve IndexedDB immédiatement (zéro état 'paused' bloquant)
+      networkMode: "always",
       // Auto-refresh global: toujours rafraîchir au montage, au focus, et à la reconnexion
       refetchOnMount: false,
       refetchOnWindowFocus: false,
@@ -332,12 +335,13 @@ const queryClient = new QueryClient({
       staleTime: 5 * 60 * 1000,
       refetchInterval: false,
       gcTime: 30 * 60 * 1000,
-      // Retry intelligent : 1 tentative automatique sur erreur réseau/5xx, jamais sur 401/403/404
+      // Retry intelligent : 1 tentative automatique sur erreur réseau/5xx, jamais sur 401/403/404 ni hors-ligne
       retry: (failureCount, error: any) => {
         if (failureCount >= 1) return false;
+        if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
         const status = Number(error?.status);
-        if ([400, 401, 403, 404, 409, 422].includes(status)) return false;
-        return typeof navigator === 'undefined' || navigator.onLine;
+        if ([400, 401, 403, 404, 409, 422, 503].includes(status)) return false;
+        return true;
       },
       retryDelay: 800,
     },
@@ -390,6 +394,7 @@ export async function afterLogoutClearAll() {
     if (cachedDomains !== undefined) {
       queryClient.setQueryData(portalDomainsKey, cachedDomains);
     }
+    clearAllOfflineSnapshots();
     const { clearOfflineApiCaches } = await import('@/lib/pwaUtils');
     await clearOfflineApiCaches();
   } catch (e) {

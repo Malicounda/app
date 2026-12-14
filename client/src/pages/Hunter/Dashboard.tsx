@@ -10,6 +10,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { useResolvedCarnetDesign } from '@/hooks/useCarnetDesign';
 import { apiRequest, apiRequestBlob } from '@/lib/api';
+import { readOfflineSnapshot, writeOfflineSnapshot } from '@/lib/offlineSnapshotCache';
+import { isNetworkLikelyOffline } from '@/lib/pwaUtils';
 import { getApiBaseUrl, getAppLogo } from '@/utils/environment';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
@@ -404,17 +406,64 @@ export default function HunterDashboard() {
   const { data: cachedHunterDetail } = useQuery<HunterInfo | null>({
     queryKey: ['hunter-self-detail', user?.hunterId],
     enabled: Boolean(user?.hunterId),
+    initialData: () => readOfflineSnapshot<HunterInfo>(user?.id, 'hunter_detail')?.data,
+    initialDataUpdatedAt: 0,
     queryFn: async () => {
       if (!user?.hunterId) return null;
-      const res = await apiRequest<HunterInfo>('GET', `/api/hunters/${user.hunterId}`);
-      if (!res) return null;
-      return ((res as any).data || res) as HunterInfo;
+      const existing = readOfflineSnapshot<HunterInfo>(user?.id, 'hunter_detail')?.data ?? null;
+      try {
+        const res = await apiRequest<HunterInfo>('GET', `/api/hunters/${user.hunterId}`);
+        if (!res || (res as any).ok === false) return existing;
+        const payload = ((res as any).data ?? res) as any;
+        if (payload && typeof payload === 'object' && !Array.isArray(payload) && (payload.id || payload.firstName || payload.lastName)) {
+          if (!isNetworkLikelyOffline()) {
+            writeOfflineSnapshot(user?.id, 'hunter_detail', payload);
+          }
+          return payload as HunterInfo;
+        }
+        return existing;
+      } catch {
+        return existing;
+      }
     },
     staleTime: 10 * 60_000,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
     placeholderData: keepPreviousData,
   });
+
+  // Préchauffage silencieux du profil (/api/hunters/me) lorsque l'utilisateur est en ligne sur Accueil :
+  // garantit une ouverture instantanée (< 10 ms) de la page Profil même après passage hors-ligne.
+  useEffect(() => {
+    if (!user?.id || !user?.hunterId || isNetworkLikelyOffline()) return;
+    if (queryClient.getQueryData(['/api/hunters/me']) !== undefined && readOfflineSnapshot(user.id, 'hunter_me')) {
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      if (cancelled || isNetworkLikelyOffline()) return;
+      try {
+        const res = await apiRequest<any>('GET', '/api/hunters/me');
+        const payload = (res as any)?.data ?? res;
+        if (
+          !cancelled &&
+          payload &&
+          typeof payload === 'object' &&
+          !Array.isArray(payload) &&
+          (payload.id || payload.firstName || payload.lastName)
+        ) {
+          queryClient.setQueryData(['/api/hunters/me'], payload);
+          writeOfflineSnapshot(user.id, 'hunter_me', payload);
+        }
+      } catch {
+        // Silencieux : ne jamais perturber l'écran Accueil
+      }
+    }, 600);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [user?.id, user?.hunterId, queryClient]);
 
   const hunterInfo = hunterInfoOverride || cachedHunterDetail || null;
 
@@ -489,20 +538,33 @@ export default function HunterDashboard() {
   const { data: profileCompleteData, isLoading: completionStatusLoading } = useQuery({
     queryKey: ['hunter-completion-status', user?.id],
     enabled: Boolean(user && user.role === 'hunter'),
+    initialData: () => readOfflineSnapshot<boolean>(user?.id, 'hunter_completion')?.data,
+    initialDataUpdatedAt: 0,
     queryFn: async () => {
+      const existing = readOfflineSnapshot<boolean>(user?.id, 'hunter_completion')?.data;
       try {
         const response = await apiRequest<{
           hasHunterProfile: boolean;
           isComplete: boolean;
         }>('GET', '/api/hunters/me/completion-status');
-        if (response && response.ok && response.data) {
-          return Boolean(response.data.hasHunterProfile && response.data.isComplete);
+        if (
+          response &&
+          response.ok &&
+          response.data &&
+          !Array.isArray(response.data) &&
+          typeof response.data.isComplete === 'boolean'
+        ) {
+          const complete = Boolean(response.data.hasHunterProfile && response.data.isComplete);
+          if (!isNetworkLikelyOffline()) {
+            writeOfflineSnapshot(user?.id, 'hunter_completion', complete);
+          }
+          return complete;
         }
-        // Si erreur réseau / hors-ligne : ne pas verrouiller à tort un chasseur déjà inscrit
-        return Boolean(user?.hunterId);
+        // Si erreur réseau / hors-ligne : préserver le dernier statut connu ou ne pas verrouiller un chasseur déjà inscrit
+        return existing ?? Boolean(user?.hunterId);
       } catch (error) {
         console.error('Erreur lors de la vérification du statut de complétion:', error);
-        return Boolean(user?.hunterId);
+        return existing ?? Boolean(user?.hunterId);
       }
     },
     staleTime: 5 * 60_000,
@@ -537,20 +599,30 @@ export default function HunterDashboard() {
   // Récupération des permis
   const { data: permits = [], isLoading: permitsLoading, error: permitsError } = useQuery({
     queryKey: ['hunter-permits'],
+    initialData: () => readOfflineSnapshot<HunterPermit[]>(user?.id, 'hunter_permits')?.data,
+    initialDataUpdatedAt: 0,
     queryFn: async () => {
-      console.log('[Dashboard] Récupération des permis pour user:', user);
-      console.log('[Dashboard] hunterId:', user?.hunterId);
-      const response = await apiRequest<HunterPermit[]>('GET', '/api/permits/hunter/my-permits');
-      console.log('[Dashboard] Réponse API permis:', response);
-      if (!response) {
-        throw new Error('Erreur lors du chargement des permis');
+      const existing = readOfflineSnapshot<HunterPermit[]>(user?.id, 'hunter_permits')?.data;
+      try {
+        const response = await apiRequest<HunterPermit[]>('GET', '/api/permits/hunter/my-permits');
+        if (!response) {
+          return existing ?? [];
+        }
+        // Si l'API répond avec une erreur (ex: 404 pour nouveau compte), préserver le snapshot si hors-ligne
+        if ((response as any).ok === false) {
+          return isNetworkLikelyOffline() ? (existing ?? []) : ([] as HunterPermit[]);
+        }
+        const list = (Array.isArray(response) ? response : (response as any)?.data || []) as HunterPermit[];
+        if (isNetworkLikelyOffline()) {
+          return list.length > 0 ? list : (existing ?? list);
+        }
+        writeOfflineSnapshot(user?.id, 'hunter_permits', list);
+        return list;
+      } catch (err) {
+        if (existing) return existing;
+        if (isNetworkLikelyOffline()) return [] as HunterPermit[];
+        throw err;
       }
-      // Si l'API répond avec une erreur (ex: 404 pour nouveau compte), retourner un tableau vide
-      if ((response as any).ok === false) {
-        return [] as HunterPermit[];
-      }
-      const permits = Array.isArray(response) ? response : (response as any)?.data || [];
-      return permits;
     },
     refetchOnMount: false,
     refetchOnWindowFocus: false,
@@ -563,16 +635,30 @@ export default function HunterDashboard() {
   // Récupération des documents
   const { data: documents = [], isLoading: documentsLoading, error: documentsError } = useQuery({
     queryKey: ['hunter-documents'],
+    initialData: () => readOfflineSnapshot<HunterDocument[]>(user?.id, 'hunter_documents')?.data,
+    initialDataUpdatedAt: 0,
     queryFn: async () => {
-      const response = await apiRequest<HunterDocument[]>('GET', '/api/hunters/my-documents');
-      if (!response) {
-        throw new Error('Erreur lors du chargement des documents');
+      const existing = readOfflineSnapshot<HunterDocument[]>(user?.id, 'hunter_documents')?.data;
+      try {
+        const response = await apiRequest<HunterDocument[]>('GET', '/api/hunters/my-documents');
+        if (!response) {
+          return existing ?? [];
+        }
+        // Si l'API répond avec une erreur (ex: 400/404 pour nouveau compte), préserver le snapshot si hors-ligne
+        if ((response as any).ok === false) {
+          return isNetworkLikelyOffline() ? (existing ?? []) : ([] as HunterDocument[]);
+        }
+        const list = (Array.isArray(response) ? response : (response as any)?.data || []) as HunterDocument[];
+        if (isNetworkLikelyOffline()) {
+          return list.length > 0 ? list : (existing ?? list);
+        }
+        writeOfflineSnapshot(user?.id, 'hunter_documents', list);
+        return list;
+      } catch (err) {
+        if (existing) return existing;
+        if (isNetworkLikelyOffline()) return [] as HunterDocument[];
+        throw err;
       }
-      // Si l'API répond avec une erreur (ex: 400/404 pour nouveau compte), retourner []
-      if ((response as any).ok === false) {
-        return [] as HunterDocument[];
-      }
-      return Array.isArray(response) ? response : (response as any)?.data || [];
     },
     refetchOnMount: false,
     refetchOnWindowFocus: false,
@@ -585,12 +671,28 @@ export default function HunterDashboard() {
   // Vérification de l'association avec un guide
   const { data: guideStatus } = useQuery({
     queryKey: ['hunter-active-guide'],
+    initialData: () => readOfflineSnapshot<{ hasActiveGuide: boolean }>(user?.id, 'hunter_active_guide')?.data,
+    initialDataUpdatedAt: 0,
     queryFn: async () => {
-      const response = await apiRequest<{ hasActiveGuide: boolean }>('GET', '/api/hunters/me/active-guide');
-      if (response && response.ok && response.data) {
-        return response.data;
+      const existing = readOfflineSnapshot<{ hasActiveGuide: boolean }>(user?.id, 'hunter_active_guide')?.data;
+      try {
+        const response = await apiRequest<{ hasActiveGuide: boolean }>('GET', '/api/hunters/me/active-guide');
+        if (
+          response &&
+          response.ok &&
+          response.data &&
+          !Array.isArray(response.data) &&
+          typeof response.data.hasActiveGuide === 'boolean'
+        ) {
+          if (!isNetworkLikelyOffline()) {
+            writeOfflineSnapshot(user?.id, 'hunter_active_guide', response.data);
+          }
+          return response.data;
+        }
+      } catch {
+        // Fallback sécurisé
       }
-      return { hasActiveGuide: false };
+      return existing ?? { hasActiveGuide: false };
     },
     refetchOnMount: false,
     refetchOnWindowFocus: false,
@@ -601,12 +703,30 @@ export default function HunterDashboard() {
   // Statut de vérification / validation du dossier par l'administration (tenant compte de la campagne)
   const { data: dossierStatus } = useQuery({
     queryKey: ['hunter-dossier-status'],
+    initialData: () =>
+      readOfflineSnapshot<{
+        status: 'pending' | 'validated' | 'rejected';
+        invalidatedDocs: string[];
+        reason: string | null;
+        campaignOpen?: boolean;
+        campaignYear?: string | null;
+        expiredForNewCampaign?: boolean;
+      }>(user?.id, 'hunter_dossier_status')?.data,
+    initialDataUpdatedAt: 0,
     queryFn: async () => {
+      const existing = readOfflineSnapshot<{
+        status: 'pending' | 'validated' | 'rejected';
+        invalidatedDocs: string[];
+        reason: string | null;
+        campaignOpen?: boolean;
+        campaignYear?: string | null;
+        expiredForNewCampaign?: boolean;
+      }>(user?.id, 'hunter_dossier_status')?.data;
       try {
         const response: any = await apiRequest('GET', '/api/hunters/me/dossier-status');
         const payload = response?.data || response;
-        if (payload?.status) {
-          return payload as {
+        if (payload && !Array.isArray(payload) && payload.status) {
+          const parsed = payload as {
             status: 'pending' | 'validated' | 'rejected';
             invalidatedDocs: string[];
             reason: string | null;
@@ -614,18 +734,24 @@ export default function HunterDashboard() {
             campaignYear?: string | null;
             expiredForNewCampaign?: boolean;
           };
+          if (!isNetworkLikelyOffline()) {
+            writeOfflineSnapshot(user?.id, 'hunter_dossier_status', parsed);
+          }
+          return parsed;
         }
       } catch {
-        // Fallback sécurisé : en attente
+        // Fallback sécurisé : préserver le dernier statut connu
       }
-      return {
-        status: 'pending' as const,
-        invalidatedDocs: [] as string[],
-        reason: null as string | null,
-        campaignOpen: true,
-        campaignYear: null as string | null,
-        expiredForNewCampaign: false,
-      };
+      return (
+        existing ?? {
+          status: 'pending' as const,
+          invalidatedDocs: [] as string[],
+          reason: null as string | null,
+          campaignOpen: true,
+          campaignYear: null as string | null,
+          expiredForNewCampaign: false,
+        }
+      );
     },
     refetchOnMount: false,
     refetchOnWindowFocus: false,
@@ -637,14 +763,22 @@ export default function HunterDashboard() {
   const { data: hunterTaxes = [], isLoading: taxesLoading } = useQuery({
     queryKey: ['hunter-taxes', user?.hunterId],
     enabled: Boolean(user?.hunterId),
+    initialData: () => readOfflineSnapshot<any[]>(user?.id, 'hunter_taxes')?.data,
+    initialDataUpdatedAt: 0,
     queryFn: async () => {
+      const existing = readOfflineSnapshot<any[]>(user?.id, 'hunter_taxes')?.data;
       try {
         const response: any = await apiRequest('GET', `/api/taxes/hunter/${user?.hunterId}`);
-        if (Array.isArray(response)) return response;
-        if (Array.isArray(response?.data)) return response.data;
-        return [];
+        const list = Array.isArray(response) ? response : Array.isArray(response?.data) ? response.data : [];
+        if (isNetworkLikelyOffline()) {
+          return list.length > 0 ? list : (existing ?? list);
+        }
+        if (response?.ok !== false) {
+          writeOfflineSnapshot(user?.id, 'hunter_taxes', list);
+        }
+        return list;
       } catch {
-        return [];
+        return existing ?? [];
       }
     },
     refetchOnMount: false,
@@ -833,8 +967,13 @@ export default function HunterDashboard() {
     }
   };
 
-  const hasInitialCache = permitsArr.length > 0 || documentsArr.length > 0 || profileCompleteData !== undefined;
-  if (!hasInitialCache && (permitsLoading || documentsLoading || completionStatusLoading)) {
+  const hasInitialCache =
+    permitsArr.length > 0 ||
+    documentsArr.length > 0 ||
+    profileCompleteData !== undefined ||
+    cachedHunterDetail != null ||
+    dossierStatus !== undefined;
+  if (!isNetworkLikelyOffline() && !hasInitialCache && (permitsLoading || documentsLoading || completionStatusLoading)) {
     return (
       <div className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50">
         <AgentTopHeader />

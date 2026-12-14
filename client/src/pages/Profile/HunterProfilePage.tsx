@@ -19,6 +19,13 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { apiRequestBlob } from "@/lib/api";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
+import {
+  blobToDataUrl,
+  readOfflineSnapshot,
+  removeOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offlineSnapshotCache";
+import { isNetworkLikelyOffline } from "@/lib/pwaUtils";
 import CameraCaptureModal from "@/components/messaging/CameraCaptureModal";
 import { compressImageFileToWebp, isImageUploadFile } from "@/lib/imageCompression";
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -58,20 +65,44 @@ export default function HunterProfilePage() {
   const queryClient = useQueryClient();
   const [editMode, setEditMode] = useState(false); // Mode d'édition désactivé pour les chasseurs
 
-  // Récupérer les informations détaillées du chasseur (cache persistant sans rechargement entre onglets)
+  // Récupérer les informations détaillées du chasseur (snapshot instantané + cache persistant sans rechargement entre onglets)
   const { data: hunterData, isLoading } = useQuery<HunterProfileData | null>({
     queryKey: ['/api/hunters/me'],
+    initialData: () =>
+      readOfflineSnapshot<HunterProfileData>(user?.id, 'hunter_me')?.data ??
+      readOfflineSnapshot<HunterProfileData>(user?.id, 'hunter_detail')?.data,
+    initialDataUpdatedAt: 0,
     queryFn: async () => {
+      const existing =
+        readOfflineSnapshot<HunterProfileData>(user?.id, 'hunter_me')?.data ??
+        readOfflineSnapshot<HunterProfileData>(user?.id, 'hunter_detail')?.data ??
+        null;
       try {
-        return await apiRequest<HunterProfileData>({
+        const res = await apiRequest<HunterProfileData>({
           url: '/api/hunters/me',
           method: 'GET',
         });
-      } catch (err: any) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', err);
+        if (
+          res &&
+          typeof res === 'object' &&
+          !Array.isArray(res) &&
+          (res.id || res.firstName || res.lastName || res.email)
+        ) {
+          if (!isNetworkLikelyOffline()) {
+            writeOfflineSnapshot(user?.id, 'hunter_me', res);
+          }
+          return res;
+        }
+        return existing;
+      } catch (err: any) {
+        if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', err);
         const msg = String(err?.message || '').toLowerCase();
         if (msg.includes('chasseur non trouvé') || msg.includes('aucun profil chasseur') || err?.status === 404) {
           return null;
-         }
+        }
+        if (isNetworkLikelyOffline() || existing) {
+          return existing;
+        }
         throw err;
       }
     },
@@ -80,6 +111,7 @@ export default function HunterProfilePage() {
     gcTime: 30 * 60_000,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: true,
     placeholderData: keepPreviousData,
   });
 
@@ -87,10 +119,12 @@ export default function HunterProfilePage() {
   const hunterId = (user as any)?.hunterId ?? (hunterData as any)?.id;
   const avatarCacheKey = hunterId ? String(hunterId) : "";
 
-  // URL de l'avatar initialisée immédiatement depuis le cache mémoire de session
-  const [avatarUrl, setAvatarUrl] = useState<string>(() =>
-    avatarCacheKey ? hunterProfileAvatarCache.get(avatarCacheKey) || "" : ""
-  );
+  // URL de l'avatar initialisée immédiatement depuis le cache mémoire de session ou le snapshot local persistant
+  const [avatarUrl, setAvatarUrl] = useState<string>(() => {
+    const mem = avatarCacheKey ? hunterProfileAvatarCache.get(avatarCacheKey) : "";
+    if (mem) return mem;
+    return readOfflineSnapshot<string>(user?.id, 'hunter_avatar')?.data || "";
+  });
   const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
   const [showCameraModal, setShowCameraModal] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -99,15 +133,41 @@ export default function HunterProfilePage() {
 
   const { data: attachmentsStatus } = useQuery<{ updatedAt: string | null; items: Array<{ type: string; present: boolean }> }, Error>({
     queryKey: ['/api/attachments', hunterId],
-    queryFn: () => apiRequest({
-      url: `/api/attachments/${hunterId}`,
-      method: 'GET',
-    }),
+    initialData: () =>
+      readOfflineSnapshot<{ updatedAt: string | null; items: Array<{ type: string; present: boolean }> }>(
+        user?.id,
+        'hunter_attachments'
+      )?.data,
+    initialDataUpdatedAt: 0,
+    queryFn: async () => {
+      const existing = readOfflineSnapshot<{ updatedAt: string | null; items: Array<{ type: string; present: boolean }> }>(
+        user?.id,
+        'hunter_attachments'
+      )?.data;
+      try {
+        const res = await apiRequest<{ updatedAt: string | null; items: Array<{ type: string; present: boolean }> }>({
+          url: `/api/attachments/${hunterId}`,
+          method: 'GET',
+        });
+        if (res && typeof res === 'object' && !Array.isArray(res) && Array.isArray(res.items)) {
+          if (!isNetworkLikelyOffline()) {
+            writeOfflineSnapshot(user?.id, 'hunter_attachments', res);
+          }
+          return res;
+        }
+        return existing ?? { updatedAt: null, items: [] };
+      } catch (err) {
+        if (existing) return existing;
+        if (isNetworkLikelyOffline()) return { updatedAt: null, items: [] };
+        throw err;
+      }
+    },
     enabled: Boolean(hunterId),
     staleTime: 10 * 60_000,
     gcTime: 30 * 60_000,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: true,
     placeholderData: keepPreviousData,
   });
 
@@ -117,6 +177,9 @@ export default function HunterProfilePage() {
       if (avatarCacheKey) {
         hunterProfileAvatarCache.delete(avatarCacheKey);
       }
+      if (!isNetworkLikelyOffline()) {
+        removeOfflineSnapshot(user?.id, 'hunter_avatar');
+      }
       setPhotoVersion((v) => v + 1);
       if (hunterId) {
         queryClient.invalidateQueries({ queryKey: ['/api/attachments', hunterId] });
@@ -124,7 +187,7 @@ export default function HunterProfilePage() {
     };
     window.addEventListener('hunter:photo-updated', onPhotoUpdated);
     return () => window.removeEventListener('hunter:photo-updated', onPhotoUpdated);
-  }, [hunterId, avatarCacheKey, queryClient]);
+  }, [hunterId, avatarCacheKey, user?.id, queryClient]);
 
   // Téléverser directement la Photo du Chasseur depuis le profil (caméra ou fichier)
   const handleUploadHunterPhoto = async (rawFile: File) => {
@@ -172,7 +235,7 @@ export default function HunterProfilePage() {
     }
   };
 
-  // Charger la photo du chasseur une seule fois par session grâce au cache mémoire (0 rechargement au retour sur l'onglet)
+  // Charger la photo du chasseur une seule fois par session grâce au cache mémoire + snapshot persistant (0 latence hors-ligne)
   useEffect(() => {
     if (!avatarCacheKey) return;
     if (photoVersion === 0) {
@@ -181,7 +244,14 @@ export default function HunterProfilePage() {
         setAvatarUrl(cached);
         return;
       }
+      const persisted = readOfflineSnapshot<string>(user?.id, 'hunter_avatar')?.data;
+      if (persisted) {
+        hunterProfileAvatarCache.set(avatarCacheKey, persisted);
+        setAvatarUrl(persisted);
+        if (isNetworkLikelyOffline()) return;
+      }
     }
+    if (isNetworkLikelyOffline()) return;
     let cancelled = false;
     const hasPhoto = attachmentsStatus?.items?.some(i => i.type === 'hunterPhoto' && i.present);
     if (hunterId && (hasPhoto || photoVersion > 0)) {
@@ -192,21 +262,29 @@ export default function HunterProfilePage() {
             const url = URL.createObjectURL(res.blob);
             hunterProfileAvatarCache.set(avatarCacheKey, url);
             if (!cancelled) setAvatarUrl(url);
-          } else if (!cancelled) {
+            if (res.blob.size <= 140_000) {
+              blobToDataUrl(res.blob)
+                .then((dataUrl) => {
+                  if (dataUrl) writeOfflineSnapshot(user?.id, 'hunter_avatar', dataUrl);
+                })
+                .catch(() => {});
+            }
+          } else if (!cancelled && !isNetworkLikelyOffline()) {
             setAvatarUrl("");
           }
         } catch (_) {
           if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', _);
         }
       })();
-    } else if (attachmentsStatus && !hasPhoto) {
+    } else if (attachmentsStatus && !hasPhoto && !isNetworkLikelyOffline()) {
       hunterProfileAvatarCache.delete(avatarCacheKey);
+      removeOfflineSnapshot(user?.id, 'hunter_avatar');
       setAvatarUrl("");
     }
     return () => {
       cancelled = true;
     };
-  }, [hunterId, avatarCacheKey, attachmentsStatus?.updatedAt, photoVersion]);
+  }, [hunterId, avatarCacheKey, user?.id, attachmentsStatus?.updatedAt, photoVersion]);
 
   // État du formulaire
   const [formData, setFormData] = useState({
@@ -239,7 +317,7 @@ export default function HunterProfilePage() {
         firstName: user.firstName || "",
         lastName: user.lastName || "",
         email: user.email || "",
-        phone: (hd.phone || "") as string,
+        phone: (hd.phone || user.phone || "") as string,
         address: (hd.address || "") as string,
         dateOfBirth: hd.dateOfBirth ? new Date(hd.dateOfBirth).toISOString().split('T')[0] : "",
         idNumber: (hd.idNumber || "") as string,
@@ -415,7 +493,7 @@ export default function HunterProfilePage() {
     { value: "AUTRE", label: "Autre" }
   ];
 
-  if (isLoading && hunterData === undefined) {
+  if (!isNetworkLikelyOffline() && isLoading && hunterData === undefined) {
     return (
       <div className="flex-1 p-8 flex items-center justify-center">
         <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-green-600"></div>

@@ -22,6 +22,7 @@ import {
   setOpaqueRouteMap,
 } from "@/lib/opaqueRouter";
 import { getPendingHarvestCount, wipeCarnetOfflineData } from "@/lib/carnetOfflineDb";
+import { clearAllOfflineSnapshots } from "@/lib/offlineSnapshotCache";
 import type { SessionRouteMap } from "@shared/opaqueRoutes";
 
 /* =========================
@@ -149,6 +150,8 @@ async function saveSession(u: User) {
         firstName: u.firstName,
         lastName: u.lastName,
         username: u.username,
+        email: u.email,
+        phone: u.phone,
         guideId: u.guideId,
         hunterId: u.hunterId,
         region: u.region,
@@ -320,6 +323,7 @@ export function AuthProvider({
           const prevUser = JSON.parse(prevSessionStr);
           if (prevUser?.id && Number(prevUser.id) !== Number(response.user.id)) {
             await wipeCarnetOfflineData();
+            clearAllOfflineSnapshots();
           }
         }
       } catch {}

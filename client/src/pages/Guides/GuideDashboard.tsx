@@ -17,6 +17,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Badge } from "@/components/ui/badge";
 import AssociateHunters from "@/components/guides/AssociateHunters";
 import { apiRequest } from "@/lib/queryClient";
+import { readOfflineSnapshot, writeOfflineSnapshot } from "@/lib/offlineSnapshotCache";
+import { isNetworkLikelyOffline } from "@/lib/pwaUtils";
 import { getAppLogo } from "@/utils/environment";
 
 // Types basés sur l'API réelle
@@ -81,11 +83,31 @@ export default function GuideDashboard() {
     }
   }, [location]);
 
-  // Données réelles: guide connecté puis ses chasseurs associés (cache persistant sans rechargement au changement d'onglet)
+  // Données réelles: guide connecté puis ses chasseurs associés (snapshot instantané + cache persistant sans rechargement au changement d'onglet)
   const isHuntingGuide = user?.role === "hunting-guide";
   const { data: guideInfo } = useQuery<{ id: number } | undefined>({
     queryKey: ["/api/guides", user?.id, "lite"],
-    queryFn: () => apiRequest({ url: `/api/guides/${user?.id}?includePhoto=false`, method: "GET" }),
+    initialData: () => readOfflineSnapshot<{ id: number }>(user?.id, "guide_lite")?.data,
+    initialDataUpdatedAt: 0,
+    queryFn: async () => {
+      const existing = readOfflineSnapshot<{ id: number }>(user?.id, "guide_lite")?.data;
+      try {
+        const res = await apiRequest<{ id: number }>({
+          url: `/api/guides/${user?.id}?includePhoto=false`,
+          method: "GET",
+        });
+        if (res && typeof res === "object" && !Array.isArray(res) && res.id) {
+          if (!isNetworkLikelyOffline()) {
+            writeOfflineSnapshot(user?.id, "guide_lite", res);
+          }
+          return res;
+        }
+        return existing;
+      } catch (err) {
+        if (existing || isNetworkLikelyOffline()) return existing;
+        throw err;
+      }
+    },
     enabled: !!user?.id && isHuntingGuide,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
@@ -97,7 +119,27 @@ export default function GuideDashboard() {
 
   const { data: associatedHunters = [], isLoading } = useQuery<GuideHunter[]>({
     queryKey: ["/api/guides", guideInfo?.id, "hunters"],
-    queryFn: () => apiRequest({ url: `/api/guides/${guideInfo?.id}/hunters`, method: "GET" }),
+    initialData: () => readOfflineSnapshot<GuideHunter[]>(user?.id, "guide_hunters")?.data,
+    initialDataUpdatedAt: 0,
+    queryFn: async () => {
+      const existing = readOfflineSnapshot<GuideHunter[]>(user?.id, "guide_hunters")?.data;
+      try {
+        const res = await apiRequest<GuideHunter[]>({
+          url: `/api/guides/${guideInfo?.id}/hunters`,
+          method: "GET",
+        });
+        const list = Array.isArray(res) ? res : [];
+        if (isNetworkLikelyOffline()) {
+          return list.length > 0 ? list : (existing ?? list);
+        }
+        writeOfflineSnapshot(user?.id, "guide_hunters", list);
+        return list;
+      } catch (err) {
+        if (existing) return existing;
+        if (isNetworkLikelyOffline()) return [];
+        throw err;
+      }
+    },
     enabled: !!guideInfo?.id,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
@@ -112,17 +154,33 @@ export default function GuideDashboard() {
   const { data: declarations = [], isLoading: isLoadingDeclarations } = useQuery<Tax[]>({
     queryKey: ["/api/taxes", "by-associated-hunters", hunterIds],
     enabled: hunterIds.length > 0,
+    initialData: () => readOfflineSnapshot<Tax[]>(user?.id, "guide_taxes")?.data,
+    initialDataUpdatedAt: 0,
     queryFn: async () => {
-      const lists: Tax[][] = await Promise.all(
-        hunterIds.map((hid) => apiRequest<Tax[]>({ url: `/api/taxes/hunter/${hid}`, method: "GET" }))
-      );
-      const flat: Tax[] = lists.flat();
-      // Trier par createdAt ou issueDate desc
-      return flat.sort((a, b) => {
-        const da = new Date(a.createdAt || a.issueDate || 0).getTime();
-        const db = new Date(b.createdAt || b.issueDate || 0).getTime();
-        return db - da;
-      });
+      const existing = readOfflineSnapshot<Tax[]>(user?.id, "guide_taxes")?.data;
+      try {
+        const lists: Tax[][] = await Promise.all(
+          hunterIds.map((hid) =>
+            apiRequest<Tax[]>({ url: `/api/taxes/hunter/${hid}`, method: "GET" }).catch(() => [])
+          )
+        );
+        const flat: Tax[] = lists.flat();
+        // Trier par createdAt ou issueDate desc
+        const sorted = flat.sort((a, b) => {
+          const da = new Date(a.createdAt || a.issueDate || 0).getTime();
+          const db = new Date(b.createdAt || b.issueDate || 0).getTime();
+          return db - da;
+        });
+        if (isNetworkLikelyOffline()) {
+          return sorted.length > 0 ? sorted : (existing ?? sorted);
+        }
+        writeOfflineSnapshot(user?.id, "guide_taxes", sorted);
+        return sorted;
+      } catch (err) {
+        if (existing) return existing;
+        if (isNetworkLikelyOffline()) return [];
+        throw err;
+      }
     },
     refetchOnMount: false,
     refetchOnWindowFocus: false,
@@ -148,7 +206,10 @@ export default function GuideDashboard() {
   const { data: permitsByHunter = {}, isLoading: loadingPermits } = useQuery<Record<number, any[]>>({
     queryKey: ["/api/permits", "by-associated-hunters", hunterIds],
     enabled: hunterIds.length > 0,
+    initialData: () => readOfflineSnapshot<Record<number, any[]>>(user?.id, "guide_permits")?.data,
+    initialDataUpdatedAt: 0,
     queryFn: async () => {
+      const existing = readOfflineSnapshot<Record<number, any[]>>(user?.id, "guide_permits")?.data;
       const entries = await Promise.all(
         associatedHunters.map(async (a) => {
           try {
@@ -156,11 +217,17 @@ export default function GuideDashboard() {
             const list = Array.isArray(res) ? res : (res?.data ?? []);
             return [a.hunterId, list] as const;
           } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-            return [a.hunterId, []] as const;
+            return [a.hunterId, existing?.[a.hunterId] ?? []] as const;
            }
         })
       );
-      return Object.fromEntries(entries);
+      const map = Object.fromEntries(entries) as Record<number, any[]>;
+      const hasAny = Object.values(map).some((arr) => Array.isArray(arr) && arr.length > 0);
+      if (isNetworkLikelyOffline()) {
+        return hasAny ? map : (existing ?? map);
+      }
+      writeOfflineSnapshot(user?.id, "guide_permits", map);
+      return map;
     },
     refetchOnMount: false,
     refetchOnWindowFocus: false,
@@ -312,7 +379,7 @@ export default function GuideDashboard() {
               <Users className="w-5 h-5 text-green-600" /> Mes Chasseurs Associés
             </h2>
             <div className="mt-4">
-            {isLoading || loadingPermits ? (
+            {!isNetworkLikelyOffline() && (isLoading || loadingPermits) && associatedHunters.length === 0 ? (
               <div className="py-8 text-center text-muted-foreground bg-white rounded-lg border">Chargement…</div>
             ) : filteredHunters.length === 0 ? (
               <div className="py-8 text-center text-muted-foreground bg-white rounded-lg border">Aucun chasseur associé</div>
