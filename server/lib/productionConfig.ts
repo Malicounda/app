@@ -10,6 +10,7 @@ const CAPACITOR_ALLOWED_ORIGINS = [
   'http://localhost',
   'https://localhost',
   'capacitor://localhost',
+  'scodi://app',
 ];
 
 const DEV_LOCAL_ORIGINS = [

@@ -52,6 +52,16 @@ export const isElectronDesktop = (): boolean => {
   return false;
 };
 
+/** Logiciel de bureau Electron chargé depuis son bundle local embarqué (scodi://app). */
+export const isElectronLocalBundle = (): boolean => {
+  try {
+    if (typeof window === 'undefined') return false;
+    return window.location.protocol === 'scodi:' && isElectronDesktop();
+  } catch {
+    return false;
+  }
+};
+
 export type ClientChannel = 'apk' | 'desktop' | 'web';
 
 /** Retourne le canal courant de l'application côté client ('apk' | 'desktop' | 'web'). */
@@ -89,6 +99,7 @@ const CAPACITOR_DEFAULT_API_URL = 'https://syscodi.org/api';
 // Centralized robust dynamic API Base URL resolver
 export const getApiBaseUrl = (): string => {
   const nativeApp = isCapacitorNative();
+  const desktopLocal = isElectronLocalBundle();
 
   // 1. Prioritize explicit environment variables FIRST
   const rawEnv = (import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL) as string | undefined;
@@ -98,14 +109,14 @@ export const getApiBaseUrl = (): string => {
     if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
       return trimmed.endsWith("/api") ? trimmed : `${trimmed}/api`;
     }
-    // En Capacitor natif (https://localhost), ne jamais utiliser un chemin relatif '/api' qui résoudrait sur localhost
-    if (trimmed.startsWith("/") && !nativeApp) {
+    // En Capacitor natif (https://localhost) ou Desktop local (scodi://app), ne jamais utiliser un chemin relatif '/api'
+    if (trimmed.startsWith("/") && !nativeApp && !desktopLocal) {
       return trimmed.endsWith("/api") ? trimmed : `${trimmed}/api`;
     }
   }
 
-  // 2. APK / IPA Capacitor : toujours cibler l'API HTTPS absolue (indispensable pour les bundles OTA)
-  if (nativeApp) {
+  // 2. APK / IPA Capacitor ou Desktop Electron embarqué : toujours cibler l'API HTTPS absolue
+  if (nativeApp || desktopLocal) {
     return CAPACITOR_DEFAULT_API_URL;
   }
 

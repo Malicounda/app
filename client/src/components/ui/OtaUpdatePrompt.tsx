@@ -54,6 +54,20 @@ export function OtaUpdatePrompt() {
     };
 
     window.addEventListener('ota-update-ready', onOtaReady);
+    const desktopBridge = (
+      window as Window & { chasseDesktop?: { getStagedOtaManifest?: () => Promise<OtaManifest | null> } }
+    ).chasseDesktop;
+    if (desktopBridge && typeof desktopBridge.getStagedOtaManifest === 'function') {
+      desktopBridge
+        .getStagedOtaManifest()
+        .then((staged) => {
+          if (staged) {
+            setManifest(staged);
+            setDismissed(false);
+          }
+        })
+        .catch(() => {});
+    }
     return () => window.removeEventListener('ota-update-ready', onOtaReady);
   }, []);
 

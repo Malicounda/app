@@ -224,8 +224,16 @@ export async function checkAndStageOtaUpdate(options?: {
   return inFlightCheck;
 }
 
-/** Applique immédiatement la mise à jour préparée en rechargeant la WebView sur le nouveau bundle. */
+/** Applique immédiatement la mise à jour préparée en rechargeant la WebView (APK ou Desktop Electron). */
 export async function applyStagedOtaUpdate(): Promise<void> {
+  const desktopBridge =
+    typeof window !== 'undefined'
+      ? (window as Window & { chasseDesktop?: { applyOtaUpdate?: () => Promise<void> | void } }).chasseDesktop
+      : undefined;
+  if (desktopBridge && typeof desktopBridge.applyOtaUpdate === 'function') {
+    await desktopBridge.applyOtaUpdate();
+    return;
+  }
   if (!isLiveUpdateSupported()) return;
   const { LiveUpdate } = await import('@capawesome/capacitor-live-update');
   await LiveUpdate.reload();

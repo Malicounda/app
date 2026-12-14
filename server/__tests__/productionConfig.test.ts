@@ -45,6 +45,7 @@ describe('SCODI Lot 6D3 - Configuration production, CORS, DB & continuité URL',
     expect(isOriginAllowedInProduction('https://admin.scodi.example.sn', allowed)).toBe(true);
     expect(isOriginAllowedInProduction('capacitor://localhost', allowed)).toBe(true);
     expect(isOriginAllowedInProduction('https://localhost', allowed)).toBe(true);
+    expect(isOriginAllowedInProduction('scodi://app', allowed)).toBe(true);
 
     expect(isOriginAllowedInProduction('https://eforets.pages.dev', allowed)).toBe(false);
     expect(isOriginAllowedInProduction('https://preview-123.eforets.pages.dev', allowed)).toBe(false);
