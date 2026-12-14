@@ -51,6 +51,45 @@ export class ErrorBoundary extends Component<Props, State> {
       }
 
       const isChunkError = isChunkLoadError(this.state.error);
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+      if (isChunkError && isOffline) {
+        return (
+          <div className="min-h-screen flex items-center justify-center bg-slate-100 px-4">
+            <div className="max-w-md w-full max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-lg border border-slate-200 p-6">
+              <div className="flex items-center mb-3 gap-2">
+                <MdError className="text-amber-500 text-2xl shrink-0" />
+                <h2 className="text-lg font-semibold text-slate-900">
+                  Écran non mis en cache hors-ligne
+                </h2>
+              </div>
+              <p className="text-sm text-slate-600 mb-5 leading-relaxed">
+                Vous êtes actuellement hors-ligne et cet écran n&apos;a pas encore été téléchargé localement.
+                Votre session reste active : revenez à la page précédente ou reconnectez-vous un instant pour le synchroniser.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    this.setState({ hasError: false, error: undefined, errorInfo: undefined });
+                    window.history.back();
+                  }}
+                  className="flex-1 bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-emerald-800 transition-colors whitespace-nowrap"
+                >
+                  Retour
+                </button>
+                <button
+                  type="button"
+                  onClick={() => this.setState({ hasError: false, error: undefined, errorInfo: undefined })}
+                  className="flex-1 bg-slate-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-slate-700 transition-colors whitespace-nowrap"
+                >
+                  Réessayer
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      }
 
       return (
         <div className="min-h-screen flex items-center justify-center bg-gray-100 px-4">

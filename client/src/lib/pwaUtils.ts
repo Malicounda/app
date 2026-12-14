@@ -95,6 +95,15 @@ export function registerServiceWorker() {
         .then(registration => {
           console.log('Service Worker enregistré avec succès:', registration.scope);
 
+          // Pré-chauffer silencieusement tous les écrans JS/CSS en cache dès qu'on est en ligne
+          if (navigator.onLine) {
+            navigator.serviceWorker.ready
+              .then((readyReg) => {
+                readyReg.active?.postMessage({ type: 'WARM_OFFLINE_CACHE' });
+              })
+              .catch(() => {});
+          }
+
           // Vérifier régulièrement les mises à jour (optionnel, mais utile pour les PWA ouvertes longtemps)
           setInterval(() => {
             registration.update();

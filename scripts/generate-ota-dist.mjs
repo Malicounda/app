@@ -155,6 +155,29 @@ function main() {
   }
 
   const files = collectDistFiles(distDir);
+
+  // Générer un manifeste léger des chunks JS/CSS actifs pour le pré-cache hors-ligne complet du Service Worker (Web & Desktop Electron)
+  const swPrecacheUrls = [
+    '/',
+    '/login',
+    '/index.html',
+    ...files
+      .map((f) => `/${f.relPath}`)
+      .filter(
+        (u) =>
+          (u.startsWith('/assets/') && (u.endsWith('.js') || u.endsWith('.css') || u.endsWith('.woff2') || u.endsWith('.svg'))) ||
+          u === '/scodi-logo-badge.webp' ||
+          u === '/login_bg_chasse.webp' ||
+          u === '/login_icon_chasse.webp' ||
+          u === '/maintenance-lion.webp'
+      ),
+  ];
+  fs.writeFileSync(
+    path.join(distDir, 'sw-precache-manifest.json'),
+    JSON.stringify({ urls: Array.from(new Set(swPrecacheUrls)) }, null, 2) + '\n',
+    'utf8'
+  );
+
   const zipBuffer = buildZipBuffer(files);
   const checksum = crypto.createHash('sha256').update(zipBuffer).digest('hex');
 

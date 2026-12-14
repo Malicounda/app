@@ -1,5 +1,5 @@
 // Service Worker pour la PWA / Desktop de Gestion des Permis de Chasse
-const CACHE_NAME = 'permis-chasse-cache-v8';
+const CACHE_NAME = 'permis-chasse-cache-v9';
 const OFFLINE_URL = '/offline.html';
 
 const PRECACHE_ASSETS = [
@@ -10,35 +10,79 @@ const PRECACHE_ASSETS = [
   '/manifest.json',
   '/scodi-icon-192.png',
   '/scodi-icon-512.png',
+  '/scodi-logo-badge.webp',
   '/icon-blason.svg'
 ];
 
-// Installation du service worker
+async function cacheUrlsResilient(cache, urls, batchSize = 6) {
+  for (let i = 0; i < urls.length; i += batchSize) {
+    const slice = urls.slice(i, i + batchSize);
+    await Promise.allSettled(
+      slice.map(async (url) => {
+        try {
+          const existing = await cache.match(url);
+          if (existing) return;
+          const resp = await fetch(url, { cache: 'no-cache' });
+          if (resp && resp.ok) {
+            await cache.put(url, resp);
+          }
+        } catch {
+          // ignorer silencieusement un fichier isolé
+        }
+      })
+    );
+  }
+}
+
+async function warmAppShellChunks() {
+  try {
+    const resp = await fetch('/sw-precache-manifest.json', { cache: 'no-store' });
+    if (!resp || !resp.ok) return;
+    const data = await resp.json();
+    const urls = Array.isArray(data?.urls) ? data.urls : [];
+    if (urls.length === 0) return;
+    const cache = await caches.open(CACHE_NAME);
+    await cacheUrlsResilient(cache, urls, 6);
+    console.log(`Service Worker: pré-cache hors-ligne complet (${urls.length} ressources prêtes)`);
+  } catch {
+    // hors-ligne ou manifeste absent
+  }
+}
+
+// Installation du service worker (résiliente : un asset optionnel manquant ne bloque jamais l'installation)
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => {
-        console.log('Service Worker: Mise en cache des ressources essentielles');
-        return cache.addAll(PRECACHE_ASSETS);
-      })
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cacheUrlsResilient(cache, PRECACHE_ASSETS, 4))
       .then(() => self.skipWaiting())
   );
 });
 
-// Activation du service worker et nettoyage des anciens caches
+// Activation du service worker, nettoyage des anciens caches et pré-chauffage de tous les écrans JS/CSS
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
-        cacheNames.map((cacheName) => {
-          if (cacheName !== CACHE_NAME) {
-            console.log('Service Worker: Suppression de l\'ancien cache', cacheName);
-            return caches.delete(cacheName);
-          }
-        })
-      );
-    }).then(() => self.clients.claim())
+    caches
+      .keys()
+      .then((cacheNames) =>
+        Promise.all(
+          cacheNames.map((cacheName) => {
+            if (cacheName !== CACHE_NAME) {
+              console.log('Service Worker: Suppression de l\'ancien cache', cacheName);
+              return caches.delete(cacheName);
+            }
+          })
+        )
+      )
+      .then(() => self.clients.claim())
+      .then(() => warmAppShellChunks())
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event?.data?.type === 'WARM_OFFLINE_CACHE') {
+    event.waitUntil(warmAppShellChunks());
+  }
 });
 
 // Fonction d'aide pour récupérer les pièces jointes stockées hors ligne dans IndexedDB
