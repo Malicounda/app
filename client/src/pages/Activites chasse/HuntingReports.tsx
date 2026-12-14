@@ -10,10 +10,11 @@ import { useToast } from '@/hooks/use-toast';
 import { useCarnetOffline } from '@/hooks/useCarnetOffline';
 import { apiRequest } from '@/lib/api';
 import { enqueueHarvestOptimistic } from '@/lib/carnetOutboxEnqueue';
-import { compressVideoFrameToPhoto } from '@/lib/imageCompression';
+import type { CompressedPhotoResult } from '@/lib/imageCompression';
 import { setSharedLastGpsFix } from '@/lib/fastGps';
 import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
 import { CarnetSyncBanner } from '@/components/carnet/CarnetSyncBanner';
+import { FullscreenCameraOverlay } from '@/components/carnet/FullscreenCameraOverlay';
 import { mergeActivitiesWithOutbox, resolveHarvestQuantity, stripTokenQueryParam } from '../../../../shared/carnetOfflineHelpers';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -298,26 +299,12 @@ export default function HuntingReports() {
     Array.isArray(queryPermitCategories) && queryPermitCategories.length > 0
       ? queryPermitCategories
       : ((carnetOffline.snapshot?.permitCategories as PermitCategory[]) || EMPTY_ARRAY);
-  // Camera capture (pour espèce non listée)
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const [isCameraOn, setIsCameraOn] = useState(false);
+  // Caméra plein écran (capture directe anti-fraude galerie)
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [hasCaptured, setHasCaptured] = useState(false);
-  const [cameraError, setCameraError] = useState<string | null>(null);
   const [capturedDataUrl, setCapturedDataUrl] = useState<string | null>(null);
-  // Pour forcer l'affichage du viseur dès que l'utilisateur clique sur l'icône caméra (espèce listée)
-  const [cameraRequested, setCameraRequested] = useState(false);
   // Affichage conditionnel des champs texte pour espèce non listée (un seul interrupteur)
   const [showCustomName, setShowCustomName] = useState(false);
-
-  const stopCamera = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t: MediaStreamTrack) => t.stop());
-      streamRef.current = null;
-    }
-    setIsCameraOn(false);
-  }, []);
 
   const setPreviewObjectUrl = useCallback((nextUrl: string | null) => {
     setCapturedDataUrl((prev) => {
@@ -343,78 +330,22 @@ export default function HuntingReports() {
     };
   }, []);
 
-  const startCamera = useCallback(async () => {
-    setCameraError(null);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
-        audio: false,
-      });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-
-        videoRef.current.onloadedmetadata = async () => {
-          try {
-            await videoRef.current!.play();
-            setIsCameraOn(true);
-          } catch (playError) {
-            console.error('Erreur lors de la lecture vidéo:', playError);
-            setCameraError("Impossible de démarrer l'aperçu vidéo. Réessayez.");
-          }
-        };
-
-        setTimeout(() => {
-          if (!isCameraOn && videoRef.current && videoRef.current.srcObject) {
-            videoRef.current.play().then(() => {
-              setIsCameraOn(true);
-            }).catch(console.error);
-          }
-        }, 1000);
-      }
-    } catch (e: any) {
-      console.error('Erreur accès caméra:', e);
-      setCameraError("Impossible d'accéder à la caméra. Autorisez l'accès et réessayez.");
-    }
-  }, [isCameraOn]);
-
-  // Capture unique avec redimensionnement 1280px max + WebP/JPEG 0.75 (sans double encodage toDataURL)
-  const capturePhoto = useCallback(async () => {
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
-    if (!video || !canvas) return;
-    const compressed = await compressVideoFrameToPhoto(video, canvas, {
-      maxDimension: 1280,
-      quality: 0.75,
-      filenameBase: 'capture',
-    });
-    if (compressed) {
+  const handleFullscreenCapture = useCallback(
+    (compressed: CompressedPhotoResult) => {
       setPhotoFile(compressed.file);
       setHasCaptured(true);
       setPreviewObjectUrl(compressed.previewUrl);
-      // On éteint la caméra après capture pour économiser la batterie
-      stopCamera();
-    }
-  }, [stopCamera, setPreviewObjectUrl]);
+      setIsCameraOpen(false);
+    },
+    [setPreviewObjectUrl]
+  );
 
   const retakePhoto = useCallback(() => {
     setHasCaptured(false);
     setPhotoFile(null);
     setPreviewObjectUrl(null);
-    startCamera();
-  }, [startCamera, setPreviewObjectUrl]);
-
-  // Démarrer automatiquement la caméra quand l'utilisateur choisit "espèce non listée"
-  useEffect(() => {
-    if (selectedSpecies && isCustomSpecies && !isCameraOn && !hasCaptured) {
-      console.log('Auto-démarrage caméra pour espèce non listée');
-      startCamera();
-    }
-  }, [selectedSpecies, isCustomSpecies, isCameraOn, hasCaptured, startCamera]);
+    setIsCameraOpen(true);
+  }, [setPreviewObjectUrl]);
 
   const arraysEqual = <T,>(a: T[], b: T[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
@@ -881,18 +812,17 @@ export default function HuntingReports() {
     setHasCaptured(false);
     setPhotoFile(null);
     setPreviewObjectUrl(null);
-    setCameraRequested(false);
+    setIsCameraOpen(false);
     setQuantityInput('1');
     setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Mâle' }));
     getDialogGeolocation(true);
   };
 
   const handleConfirmSpecies = async (sex: 'Mâle' | 'Femelle' | 'Inconnu') => {
-    // Garde-fou strict : si la caméra est active/demandée, obliger la capture (ou fermeture caméra) avant de confirmer
-    if ((cameraRequested || isCameraOn) && !hasCaptured) {
+    if (isCameraOpen && !hasCaptured) {
       toast({
         title: 'Capture photo en attente',
-        description: 'Appuyez sur le déclencheur pour capturer la photo, ou fermez la caméra avant de confirmer.',
+        description: 'Prenez la photo ou fermez la caméra avant de confirmer.',
         variant: 'destructive',
       });
       return;
@@ -1023,7 +953,7 @@ export default function HuntingReports() {
       setPhotoFile(null);
       setPreviewObjectUrl(null);
       setHasCaptured(false);
-      setCameraRequested(false);
+      setIsCameraOpen(false);
     } catch {
       // L'erreur est déjà notifiée dans onError - on conserve la photo et la saisie pour réessayer
     }
@@ -1245,6 +1175,7 @@ export default function HuntingReports() {
                                     setQuantityInput('1');
                                     setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Mâle' }));
                                     setSelectedSpecies({ id: 'custom', name: 'Espèce non listée', category: cat as any, emoji: '🦌' });
+                                    setIsCameraOpen(true);
                                     getDialogGeolocation(true);
                                   }}
                                 >
@@ -1327,7 +1258,6 @@ export default function HuntingReports() {
           </div>
         )}
         {selectedSpecies && (() => {
-          const isCameraPendingCapture = (cameraRequested || isCameraOn) && !hasCaptured;
           const isTaxableSpecies = !isCustomSpecies && selectedSpecies ? ((selectedSpecies as any).taxable !== false) : false;
           const maxQuantity = isTaxableSpecies ? (remainingBySpeciesId[selectedSpecies.id] ?? Infinity) : Infinity;
           const currentQtyNum = (() => {
@@ -1345,11 +1275,10 @@ export default function HuntingReports() {
             setShowCustomName(false);
             setCustomSpeciesName('');
             setCustomScientificName('');
-            stopCamera();
+            setIsCameraOpen(false);
             setHasCaptured(false);
             setPhotoFile(null);
             setPreviewObjectUrl(null);
-            setCameraRequested(false);
             setQuantityInput('1');
             setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Mâle' }));
           };
@@ -1357,9 +1286,8 @@ export default function HuntingReports() {
             isEnqueuing ||
             !dialogGpsCoords ||
             (isCustomSpecies && !hasCaptured) ||
-            isCameraPendingCapture;
+            isCameraOpen;
           const showGpsRefresh = geolocationStatus === 'error' || !dialogGpsCoords || Boolean(gpsFix?.approximate);
-          const showCameraStage = isCustomSpecies || cameraRequested || isCameraOn || hasCaptured;
 
           return (
             <div className="fixed inset-0 z-[9999] flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -1408,121 +1336,54 @@ export default function HuntingReports() {
                 <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-3 space-y-3">
                   {/* Zone Photo / Caméra unifiée */}
                   <div className="relative">
-                    {cameraError && (
-                      <div className="mb-2 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-700 flex items-center justify-between gap-2">
-                        <span>{cameraError}</span>
+                    {hasCaptured && capturedDataUrl ? (
+                      <div className="relative rounded-xl overflow-hidden bg-stone-950 border-2 border-emerald-500 shadow-sm">
+                        <img
+                          src={capturedDataUrl}
+                          alt="Photo capturée"
+                          className="w-full h-56 sm:h-64 object-contain bg-stone-950"
+                        />
+                        <div className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white px-2.5 py-1 text-xs font-semibold shadow whitespace-nowrap">
+                          <Check className="h-3.5 w-3.5 shrink-0" />
+                          Capturée
+                        </div>
                         <button
                           type="button"
-                          onClick={startCamera}
-                          className="font-semibold underline shrink-0"
+                          onClick={retakePhoto}
+                          className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-white/95 hover:bg-white text-amber-800 border border-amber-300 px-3 py-1.5 text-xs font-semibold shadow-sm whitespace-nowrap shrink-0 transition-colors"
                         >
-                          Réessayer
+                          <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                          Reprendre
                         </button>
-                      </div>
-                    )}
-
-                    {showCameraStage ? (
-                      !hasCaptured ? (
-                        <div className="relative rounded-xl overflow-hidden bg-stone-950 border-2 border-amber-400 shadow-inner">
-                          <video
-                            ref={videoRef}
-                            className="w-full h-56 sm:h-64 object-cover bg-black"
-                            playsInline
-                            muted
-                            autoPlay
-                            style={{ display: isCameraOn ? 'block' : 'none' }}
-                          />
-                          {!isCameraOn && (
-                            <div className="w-full h-56 sm:h-64 bg-amber-50 flex flex-col items-center justify-center text-amber-800 px-4 text-center">
-                              <Camera className="h-8 w-8 mb-2 text-amber-600 animate-pulse" />
-                              <div className="text-sm font-semibold">Activation de la caméra...</div>
-                              <div className="text-xs text-amber-700 mt-0.5">Autorisez l&apos;accès pour photographier le prélèvement</div>
-                              <button
-                                type="button"
-                                className="mt-2.5 text-xs font-semibold text-amber-900 underline"
-                                onClick={startCamera}
-                              >
-                                Réessayer
-                              </button>
-                            </div>
-                          )}
-
-                          {/* Bandeau d'instruction discret */}
-                          {isCameraOn && (
-                            <div className="absolute top-2.5 left-2.5 rounded-full bg-black/60 backdrop-blur-xs px-2.5 py-1 text-[11px] font-medium text-white">
-                              Appuyez sur le déclencheur
-                            </div>
-                          )}
-
-                          {/* Bouton fermer caméra (espèce listée uniquement) */}
-                          {!isCustomSpecies && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCameraRequested(false);
-                                setHasCaptured(false);
-                                setPhotoFile(null);
-                                setPreviewObjectUrl(null);
-                                stopCamera();
-                              }}
-                              className="absolute top-2.5 right-2.5 rounded-full bg-white/90 hover:bg-white text-slate-800 px-2.5 py-1 text-[11px] font-semibold shadow-sm transition-colors"
-                            >
-                              Fermer caméra
-                            </button>
-                          )}
-
-                          {/* Déclencheur circulaire natif */}
-                          {isCameraOn && (
-                            <div className="absolute bottom-3 left-1/2 -translate-x-1/2">
-                              <button
-                                type="button"
-                                onClick={capturePhoto}
-                                aria-label="Prendre la photo"
-                                className="h-14 w-14 rounded-full bg-white/25 backdrop-blur-xs p-1 border-2 border-white shadow-lg flex items-center justify-center active:scale-90 transition-transform"
-                              >
-                                <span className="h-full w-full rounded-full bg-white flex items-center justify-center text-slate-900">
-                                  <Camera className="h-5 w-5" />
-                                </span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="relative rounded-xl overflow-hidden bg-stone-950 border-2 border-emerald-500 shadow-sm">
-                          <img
-                            src={capturedDataUrl || ''}
-                            alt="Photo capturée"
-                            className="w-full h-56 sm:h-64 object-contain bg-stone-950"
-                          />
-                          <div className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white px-2.5 py-1 text-xs font-semibold shadow">
-                            <Check className="h-3.5 w-3.5" />
-                            Capturée
-                          </div>
+                        {!isCustomSpecies && (
                           <button
                             type="button"
-                            onClick={retakePhoto}
-                            className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-white/95 hover:bg-white text-amber-800 border border-amber-300 px-3 py-1.5 text-xs font-semibold shadow-sm transition-colors"
+                            onClick={() => {
+                              setHasCaptured(false);
+                              setPhotoFile(null);
+                              setPreviewObjectUrl(null);
+                            }}
+                            className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-full bg-white/95 hover:bg-white text-slate-700 border border-slate-300 px-3 py-1.5 text-xs font-semibold shadow-sm whitespace-nowrap shrink-0 transition-colors"
                           >
-                            <RotateCcw className="h-3.5 w-3.5" />
-                            Reprendre
+                            Image prédéfinie
                           </button>
-                          {!isCustomSpecies && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCameraRequested(false);
-                                setHasCaptured(false);
-                                setPhotoFile(null);
-                                setPreviewObjectUrl(null);
-                                stopCamera();
-                              }}
-                              className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-full bg-white/95 hover:bg-white text-slate-700 border border-slate-300 px-3 py-1.5 text-xs font-semibold shadow-sm transition-colors"
-                            >
-                              Image prédéfinie
-                            </button>
-                          )}
-                        </div>
-                      )
+                        )}
+                      </div>
+                    ) : isCustomSpecies ? (
+                      <div className="rounded-xl border-2 border-dashed border-amber-300 bg-amber-50/70 px-4 py-8 text-center flex flex-col items-center justify-center gap-2.5">
+                        <Camera className="h-8 w-8 text-amber-600" />
+                        <p className="text-xs font-medium text-amber-900">
+                          Photo obligatoire pour une espèce non listée
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setIsCameraOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#0b3d2e] hover:bg-emerald-900 text-white px-4 py-2 text-xs font-semibold shadow-md whitespace-nowrap shrink-0 active:scale-95 transition-all"
+                        >
+                          <Camera className="h-4 w-4 shrink-0" />
+                          Prendre photo
+                        </button>
+                      </div>
                     ) : (
                       <div className="relative rounded-xl overflow-hidden border border-emerald-200 bg-stone-50">
                         {selectedSpecies.image ? (
@@ -1544,26 +1405,20 @@ export default function HuntingReports() {
                           </div>
                         )}
                         {isTaxableSpecies && (
-                          <div className="absolute top-2.5 left-2.5 rounded-full bg-white/90 border border-emerald-200 text-emerald-900 px-2.5 py-0.5 text-[11px] font-semibold shadow-xs">
+                          <div className="absolute top-2.5 left-2.5 rounded-full bg-white/90 border border-emerald-200 text-emerald-900 px-2.5 py-0.5 text-[11px] font-semibold shadow-xs whitespace-nowrap">
                             Image prédéfinie
                           </div>
                         )}
                         <button
                           type="button"
-                          onClick={() => {
-                            setHasCaptured(false);
-                            setPreviewObjectUrl(null);
-                            setCameraRequested(true);
-                            startCamera();
-                          }}
-                          className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#0b3d2e] hover:bg-emerald-900 text-white px-3.5 py-2 text-xs font-semibold shadow-md active:scale-95 transition-all"
+                          onClick={() => setIsCameraOpen(true)}
+                          className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#0b3d2e] hover:bg-emerald-900 text-white px-3.5 py-2 text-xs font-semibold shadow-md whitespace-nowrap shrink-0 active:scale-95 transition-all"
                         >
-                          <Camera className="h-4 w-4" />
-                          Prendre une photo
+                          <Camera className="h-4 w-4 shrink-0" />
+                          Prendre photo
                         </button>
                       </div>
                     )}
-                    <canvas ref={canvasRef} className="hidden" />
                   </div>
 
                   {/* Sexe de l'animal - sélecteur segmenté horizontal */}
@@ -1769,17 +1624,23 @@ export default function HuntingReports() {
                   >
                     {isEnqueuing
                       ? 'Enregistrement...'
-                      : isCameraPendingCapture || (isCustomSpecies && !hasCaptured)
-                        ? 'Capturez la photo'
+                      : isCustomSpecies && !hasCaptured
+                        ? 'Photo requise'
                         : geolocationStatus === 'loading' && !dialogGpsCoords
                           ? 'Attente GPS...'
-                          : "Confirmer l'espèce"}
+                          : "Confirmer"}
                   </Button>
                 </div>
               </div>
             </div>
           );
         })()}
+        <FullscreenCameraOverlay
+          open={isCameraOpen}
+          title={selectedSpecies ? (isCustomSpecies ? 'Espèce non listée' : selectedSpecies.name) : undefined}
+          onCapture={handleFullscreenCapture}
+          onClose={() => setIsCameraOpen(false)}
+        />
       </div>
     </div>
   </div>

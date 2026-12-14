@@ -19,6 +19,8 @@ export interface CompressPhotoOptions {
   maxDimension?: number;
   quality?: number;
   filenameBase?: string;
+  /** Facteur de zoom numérique (>= 1) appliqué au recadrage centré lors de la capture */
+  digitalZoom?: number;
 }
 
 export interface VideoFrameSource {
@@ -32,7 +34,7 @@ export interface Canvas2DLike {
   getContext: (contextId: '2d') => {
     imageSmoothingEnabled?: boolean;
     imageSmoothingQuality?: string;
-    drawImage: (image: any, dx: number, dy: number, dw: number, dh: number) => void;
+    drawImage: (...args: any[]) => void;
   } | null;
   toBlob: (cb: (blob: Blob | null) => void, type?: string, quality?: number) => void;
 }
@@ -77,10 +79,18 @@ export async function compressVideoFrameToPhoto(
   const maxDimension = options.maxDimension ?? 1280;
   const quality = options.quality ?? 0.75;
   const filenameBase = options.filenameBase ?? 'capture';
+  const digitalZoom =
+    typeof options.digitalZoom === 'number' && Number.isFinite(options.digitalZoom) && options.digitalZoom > 1
+      ? Math.min(options.digitalZoom, 8)
+      : 1;
 
   const originalWidth = video.videoWidth || 1280;
   const originalHeight = video.videoHeight || 720;
-  const { width, height } = computeScaledDimensions(originalWidth, originalHeight, maxDimension);
+  const srcWidth = digitalZoom > 1 ? Math.max(1, Math.round(originalWidth / digitalZoom)) : originalWidth;
+  const srcHeight = digitalZoom > 1 ? Math.max(1, Math.round(originalHeight / digitalZoom)) : originalHeight;
+  const srcX = digitalZoom > 1 ? Math.round((originalWidth - srcWidth) / 2) : 0;
+  const srcY = digitalZoom > 1 ? Math.round((originalHeight - srcHeight) / 2) : 0;
+  const { width, height } = computeScaledDimensions(srcWidth, srcHeight, maxDimension);
 
   canvas.width = width;
   canvas.height = height;
@@ -89,7 +99,11 @@ export async function compressVideoFrameToPhoto(
 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(video, 0, 0, width, height);
+  if (digitalZoom > 1) {
+    ctx.drawImage(video, srcX, srcY, srcWidth, srcHeight, 0, 0, width, height);
+  } else {
+    ctx.drawImage(video, 0, 0, width, height);
+  }
 
   // Préférer WebP (meilleur taux compression sur Android WebView & navigateurs modernes),
   // avec repli automatique en JPEG 0.75 si le navigateur renvoie PNG/null pour WebP.
