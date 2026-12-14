@@ -74,6 +74,7 @@ export function useResolvedCarnetDesign(
 
   const keysSignature = (ctx.permitCategoryKeys || []).filter(Boolean).join('|');
   const genresSignature = (ctx.permitGenres || []).filter(Boolean).join('|');
+  const groupsSignature = (ctx.permitGroups || []).filter(Boolean).join('|');
 
   return useMemo(
     () =>
@@ -82,8 +83,9 @@ export function useResolvedCarnetDesign(
         isGuide: ctx.isGuide,
         permitCategoryKeys: ctx.permitCategoryKeys,
         permitGenres: ctx.permitGenres,
+        permitGroups: ctx.permitGroups,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [config, ctx.userId, ctx.isGuide, keysSignature, genresSignature]
+    [config, ctx.userId, ctx.isGuide, keysSignature, genresSignature, groupsSignature]
   );
 }

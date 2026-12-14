@@ -22,6 +22,8 @@ export interface CarnetInfoSection {
 export interface CarnetTargetRule {
   /** Genres dynamiques issus de `permit_categories.genre` (ex: resident, touriste, coutumier). */
   permitGenres: string[];
+  /** Groupes dynamiques issus de `permit_categories.groupe` (ex: petite-chasse, grande-chasse, gibier-eau). */
+  permitGroups: string[];
   /** Clés exactes issues de `permit_categories.key` (ex: resident-petite, touriste-grande). */
   permitCategoryKeys: string[];
   /** Appliquer ce modèle aux Guides de Chasse (rôle hunting-guide). */
@@ -90,6 +92,7 @@ export interface CarnetResolutionContext {
   isGuide?: boolean;
   permitCategoryKeys?: Array<string | null | undefined>;
   permitGenres?: Array<string | null | undefined>;
+  permitGroups?: Array<string | null | undefined>;
 }
 
 export interface CarnetPalettePreset {
@@ -368,6 +371,7 @@ export const DEFAULT_CARNET_MODEL: CarnetDesignModel = {
   permitPdf: { ...DEFAULT_PERMIT_PDF_STYLE },
   targets: {
     permitGenres: [],
+    permitGroups: [],
     permitCategoryKeys: [],
     applyToGuides: false,
     userIds: [],
@@ -403,6 +407,7 @@ export function cloneCarnetModel(model: CarnetDesignModel): CarnetDesignModel {
     permitPdf: { ...model.permitPdf },
     targets: {
       permitGenres: [...model.targets.permitGenres],
+      permitGroups: [...(model.targets.permitGroups || [])],
       permitCategoryKeys: [...model.targets.permitCategoryKeys],
       applyToGuides: Boolean(model.targets.applyToGuides),
       userIds: [...model.targets.userIds],
@@ -529,9 +534,10 @@ export function sanitizeCarnetModel(raw: any, fallbackIndex = 0): CarnetDesignMo
     sections: rawSections.map((s: any, idx: number) => sanitizeSection(s, idx)),
     permitPdf: sanitizePermitPdf(raw?.permitPdf),
     targets: isDefault
-      ? { permitGenres: [], permitCategoryKeys: [], applyToGuides: false, userIds: [] }
+      ? { permitGenres: [], permitGroups: [], permitCategoryKeys: [], applyToGuides: false, userIds: [] }
       : {
           permitGenres: sanitizeSlugList(raw?.targets?.permitGenres),
+          permitGroups: sanitizeSlugList(raw?.targets?.permitGroups),
           permitCategoryKeys: sanitizeSlugList(raw?.targets?.permitCategoryKeys),
           applyToGuides: Boolean(raw?.targets?.applyToGuides),
           userIds: sanitizeUserIdList(raw?.targets?.userIds),
@@ -565,7 +571,7 @@ export function sanitizeCarnetDesignConfig(raw: unknown): CarnetDesignConfig {
     m.isDefault = idx === 0;
     if (idx === 0) {
       m.enabled = true;
-      m.targets = { permitGenres: [], permitCategoryKeys: [], applyToGuides: false, userIds: [] };
+      m.targets = { permitGenres: [], permitGroups: [], permitCategoryKeys: [], applyToGuides: false, userIds: [] };
     }
   });
 
@@ -606,13 +612,29 @@ export function inferPermitGenres(values: Array<string | null | undefined>): str
   return Array.from(out);
 }
 
+/** Déduit les groupes de permis normalisés (petite-chasse, grande-chasse, gibier-eau, etc.). */
+export function inferPermitGroups(values: Array<string | null | undefined>): string[] {
+  const out = new Set<string>();
+  for (const raw of values) {
+    const norm = normalizeToken(raw);
+    if (!norm) continue;
+    out.add(norm);
+    if (norm.includes('petite')) out.add('petite-chasse');
+    if (norm.includes('grande')) out.add('grande-chasse');
+    if (norm.includes('gibier') || norm.includes('eau')) out.add('gibier-eau');
+  }
+  return Array.from(out);
+}
+
 /**
  * Résout le modèle de Carnet & Carte Permis PDF à appliquer selon la cascade de priorité :
  * 1. Utilisateur spécifique (`targets.userIds`)
  * 2. Modèle dédié Guide de Chasse (`targets.applyToGuides`)
  * 3. Catégorie exacte de permis (`targets.permitCategoryKeys`)
- * 4. Genre de permis (`targets.permitGenres` : résident, touriste, coutumier...)
- * 5. Modèle général par défaut
+ * 4. Combinaison Genre + Groupe de permis (`permitGenres` ET `permitGroups`)
+ * 5. Groupe de permis seul (`targets.permitGroups` : petite-chasse, grande-chasse, gibier-eau...)
+ * 6. Genre de permis seul (`targets.permitGenres` : résident, touriste, coutumier...)
+ * 7. Modèle général par défaut
  */
 export function resolveCarnetDesign(
   config: CarnetDesignConfig | null | undefined,
@@ -646,9 +668,40 @@ export function resolveCarnetDesign(
   const inferredGenres = new Set(
     inferPermitGenres([...(ctx.permitGenres || []), ...(ctx.permitCategoryKeys || [])])
   );
+  const inferredGroups = new Set(
+    inferPermitGroups([...(ctx.permitGroups || []), ...(ctx.permitCategoryKeys || [])])
+  );
+
+  // Combinaison Genre + Groupe (ex: Touriste + Grande chasse)
+  if (inferredGenres.size > 0 && inferredGroups.size > 0) {
+    const comboMatch = activeSpecificModels.find(
+      (m) =>
+        m.targets.permitGenres.length > 0 &&
+        (m.targets.permitGroups?.length || 0) > 0 &&
+        m.targets.permitGenres.some((g) => inferredGenres.has(normalizeToken(g))) &&
+        m.targets.permitGroups.some((gr) => inferredGroups.has(normalizeToken(gr)))
+    );
+    if (comboMatch) return comboMatch;
+  }
+
+  // Groupe de permis seul (ex: Grande chasse, Petite chasse, Gibier d'eau)
+  if (inferredGroups.size > 0) {
+    const groupMatch = activeSpecificModels.find(
+      (m) =>
+        (m.targets.permitGroups?.length || 0) > 0 &&
+        m.targets.permitGenres.length === 0 &&
+        m.targets.permitGroups.some((gr) => inferredGroups.has(normalizeToken(gr)))
+    );
+    if (groupMatch) return groupMatch;
+  }
+
+  // Genre de permis seul (ex: Résident, Touriste, Coutumier)
   if (inferredGenres.size > 0) {
-    const genreMatch = activeSpecificModels.find((m) =>
-      m.targets.permitGenres.some((g) => inferredGenres.has(normalizeToken(g)))
+    const genreMatch = activeSpecificModels.find(
+      (m) =>
+        m.targets.permitGenres.length > 0 &&
+        (m.targets.permitGroups?.length || 0) === 0 &&
+        m.targets.permitGenres.some((g) => inferredGenres.has(normalizeToken(g)))
     );
     if (genreMatch) return genreMatch;
   }

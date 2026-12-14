@@ -91,10 +91,24 @@ const GENRE_LABELS: Record<string, string> = {
   special: 'Spécial',
 };
 
+const GROUP_LABELS: Record<string, string> = {
+  'petite-chasse': 'Petite chasse',
+  'grande-chasse': 'Grande chasse',
+  'gibier-eau': "Gibier d'eau",
+};
+
 function formatGenreLabel(genre: string): string {
   const norm = normalizeToken(genre);
   if (GENRE_LABELS[norm]) return GENRE_LABELS[norm];
   return genre
+    .replace(/[-_]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatGroupLabel(groupe: string): string {
+  const norm = normalizeToken(groupe);
+  if (GROUP_LABELS[norm]) return GROUP_LABELS[norm];
+  return groupe
     .replace(/[-_]+/g, ' ')
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
@@ -209,6 +223,19 @@ export default function CarnetDesignerPanel({ permitCategories: propCategories }
       const norm = normalizeToken(cat.genre);
       if (norm && !map.has(norm)) {
         map.set(norm, formatGenreLabel(cat.genre));
+      }
+    }
+    return Array.from(map.entries()).map(([key, label]) => ({ key, label }));
+  }, [permitCategories]);
+
+  // Liste dynamique des groupes de permis (Petite chasse, Grande chasse, Gibier d'eau + groupes DB)
+  const availableGroups = useMemo(() => {
+    const map = new Map<string, string>();
+    ['petite-chasse', 'grande-chasse', 'gibier-eau'].forEach((g) => map.set(g, formatGroupLabel(g)));
+    for (const cat of permitCategories) {
+      const norm = normalizeToken(cat.groupe);
+      if (norm && !map.has(norm)) {
+        map.set(norm, formatGroupLabel(cat.groupe));
       }
     }
     return Array.from(map.entries()).map(([key, label]) => ({ key, label }));
@@ -372,7 +399,7 @@ export default function CarnetDesignerPanel({ permitCategories: propCategories }
       name: `Modèle personnalisé ${draft.models.length}`,
       isDefault: false,
       enabled: true,
-      targets: { permitGenres: [], permitCategoryKeys: [], applyToGuides: false, userIds: [] },
+      targets: { permitGenres: [], permitGroups: [], permitCategoryKeys: [], applyToGuides: false, userIds: [] },
     };
     setDraft((prev) => ({ ...prev, models: [...prev.models, nextModel] }));
     setSelectedModelId(newId);
@@ -387,7 +414,7 @@ export default function CarnetDesignerPanel({ permitCategories: propCategories }
     copy.isDefault = false;
     copy.enabled = true;
     copy.name = `${selectedModel.name} (copie)`.slice(0, 80);
-    copy.targets = { permitGenres: [], permitCategoryKeys: [], applyToGuides: false, userIds: [] };
+    copy.targets = { permitGenres: [], permitGroups: [], permitCategoryKeys: [], applyToGuides: false, userIds: [] };
     setDraft((prev) => ({ ...prev, models: [...prev.models, copy] }));
     setSelectedModelId(newId);
     setDirty(true);
@@ -503,6 +530,23 @@ export default function CarnetDesignerPanel({ permitCategories: propCategories }
     });
   };
 
+  const toggleGroupTarget = (groupKey: string) => {
+    if (selectedModel.isDefault) return;
+    updateSelectedModel((m) => {
+      const current = m.targets.permitGroups || [];
+      const exists = current.includes(groupKey);
+      return {
+        ...m,
+        targets: {
+          ...m.targets,
+          permitGroups: exists
+            ? current.filter((g) => g !== groupKey)
+            : [...current, groupKey],
+        },
+      };
+    });
+  };
+
   const toggleCategoryKeyTarget = (catKey: string) => {
     if (selectedModel.isDefault) return;
     const norm = normalizeToken(catKey);
@@ -575,6 +619,9 @@ export default function CarnetDesignerPanel({ permitCategories: propCategories }
     if (m.targets.userIds.length > 0) parts.push(`${m.targets.userIds.length} util.`);
     if (m.targets.applyToGuides) parts.push('Guides');
     if (m.targets.permitCategoryKeys.length > 0) parts.push(`${m.targets.permitCategoryKeys.length} permis`);
+    if ((m.targets.permitGroups?.length || 0) > 0) {
+      parts.push(m.targets.permitGroups.map(formatGroupLabel).join(', '));
+    }
     if (m.targets.permitGenres.length > 0) {
       parts.push(m.targets.permitGenres.map(formatGenreLabel).join(', '));
     }
@@ -1336,7 +1383,7 @@ export default function CarnetDesignerPanel({ permitCategories: propCategories }
                 ) : (
                   <>
                     <div className="p-3 rounded-lg bg-slate-50 border text-[11px] text-slate-600">
-                      <strong>Ordre de priorité :</strong> 1. Utilisateur spécifique &rarr; 2. Guide de Chasse &rarr; 3. Catégorie exacte de permis &rarr; 4. Genre de permis &rarr; 5. Modèle général.
+                      <strong>Ordre de priorité :</strong> 1. Utilisateur spécifique &rarr; 2. Guide de Chasse &rarr; 3. Catégorie exacte &rarr; 4. Genre + Groupe combinés &rarr; 5. Groupe de permis &rarr; 6. Genre de permis &rarr; 7. Modèle général.
                     </div>
 
                     {/* 1. Genres de permis dynamiques */}
@@ -1360,6 +1407,38 @@ export default function CarnetDesignerPanel({ permitCategories: propCategories }
                             >
                               {checked && <Check className="h-3.5 w-3.5 shrink-0" />}
                               {g.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 1b. Groupes de permis dynamiques (Grande chasse, Petite chasse, Gibier d'eau...) */}
+                    <div className="p-3.5 rounded-xl border bg-white space-y-2.5">
+                      <div className="space-y-0.5">
+                        <Label className="text-xs font-semibold text-slate-800 block">
+                          Par groupe de permis (dynamique)
+                        </Label>
+                        <p className="text-[11px] text-slate-500">
+                          Seul : cible tout le groupe. Combiné avec un genre ci-dessus : cible uniquement leur croisement (ex. Touriste + Grande chasse).
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {availableGroups.map((gr) => {
+                          const checked = (selectedModel.targets.permitGroups || []).includes(gr.key);
+                          return (
+                            <button
+                              key={gr.key}
+                              type="button"
+                              onClick={() => toggleGroupTarget(gr.key)}
+                              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                                checked
+                                  ? 'border-emerald-700 bg-emerald-700 text-white'
+                                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              {checked && <Check className="h-3.5 w-3.5 shrink-0" />}
+                              {gr.label}
                             </button>
                           );
                         })}

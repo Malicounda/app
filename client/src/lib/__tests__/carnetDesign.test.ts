@@ -17,7 +17,34 @@ describe('carnetDesign resolver & sanitizer', () => {
       isDefault: false,
       enabled: true,
       coverFrom: '#0f294a',
-      targets: { permitGenres: ['touriste'], permitCategoryKeys: [], applyToGuides: false, userIds: [] },
+      targets: { permitGenres: ['touriste'], permitGroups: [], permitCategoryKeys: [], applyToGuides: false, userIds: [] },
+    };
+    const grandeChasse = {
+      ...cloneCarnetModel(DEFAULT_CARNET_MODEL),
+      id: 'grande-chasse',
+      name: 'Carnet Grande Chasse',
+      isDefault: false,
+      enabled: true,
+      coverFrom: '#7c2d12',
+      targets: { permitGenres: [], permitGroups: ['grande-chasse'], permitCategoryKeys: [], applyToGuides: false, userIds: [] },
+    };
+    const gibierEau = {
+      ...cloneCarnetModel(DEFAULT_CARNET_MODEL),
+      id: 'gibier-eau',
+      name: "Carnet Gibier d'eau",
+      isDefault: false,
+      enabled: true,
+      coverFrom: '#134e4a',
+      targets: { permitGenres: [], permitGroups: ['gibier-eau'], permitCategoryKeys: [], applyToGuides: false, userIds: [] },
+    };
+    const touristeGibierEauCombo = {
+      ...cloneCarnetModel(DEFAULT_CARNET_MODEL),
+      id: 'touriste-gibier-eau',
+      name: "Touriste Gibier d'eau",
+      isDefault: false,
+      enabled: true,
+      coverFrom: '#1e3a8a',
+      targets: { permitGenres: ['touriste'], permitGroups: ['gibier-eau'], permitCategoryKeys: [], applyToGuides: false, userIds: [] },
     };
     const grandeTouriste = {
       ...cloneCarnetModel(DEFAULT_CARNET_MODEL),
@@ -28,6 +55,7 @@ describe('carnetDesign resolver & sanitizer', () => {
       coverFrom: '#4c0519',
       targets: {
         permitGenres: [],
+        permitGroups: [],
         permitCategoryKeys: ['touriste-grande'],
         applyToGuides: false,
         userIds: [],
@@ -40,7 +68,7 @@ describe('carnetDesign resolver & sanitizer', () => {
       isDefault: false,
       enabled: true,
       coverFrom: '#0f172a',
-      targets: { permitGenres: [], permitCategoryKeys: [], applyToGuides: true, userIds: [] },
+      targets: { permitGenres: [], permitGroups: [], permitCategoryKeys: [], applyToGuides: true, userIds: [] },
     };
     const vipUser = {
       ...cloneCarnetModel(DEFAULT_CARNET_MODEL),
@@ -49,12 +77,14 @@ describe('carnetDesign resolver & sanitizer', () => {
       isDefault: false,
       enabled: true,
       coverFrom: '#5c2d0c',
-      targets: { permitGenres: [], permitCategoryKeys: [], applyToGuides: false, userIds: [42] },
+      targets: { permitGenres: [], permitGroups: [], permitCategoryKeys: [], applyToGuides: false, userIds: [42] },
     };
-    return sanitizeCarnetDesignConfig({ models: [def, touriste, grandeTouriste, guides, vipUser] });
+    return sanitizeCarnetDesignConfig({
+      models: [def, touriste, grandeChasse, gibierEau, touristeGibierEauCombo, grandeTouriste, guides, vipUser],
+    });
   };
 
-  it('respecte la cascade de priorité : utilisateur > guide > catégorie exacte > genre > défaut', () => {
+  it('respecte la cascade : utilisateur > guide > catégorie exacte > combo genre+groupe > groupe > genre > défaut', () => {
     const cfg = buildConfig();
 
     expect(
@@ -66,6 +96,18 @@ describe('carnetDesign resolver & sanitizer', () => {
     expect(
       resolveCarnetDesign(cfg, { userId: 99, isGuide: false, permitCategoryKeys: ['touriste-grande'] }).id
     ).toBe('grande-touriste');
+
+    expect(
+      resolveCarnetDesign(cfg, { userId: 99, isGuide: false, permitCategoryKeys: ['touriste-gibier-eau'] }).id
+    ).toBe('touriste-gibier-eau');
+
+    expect(
+      resolveCarnetDesign(cfg, { userId: 99, isGuide: false, permitCategoryKeys: ['resident-grande'] }).id
+    ).toBe('grande-chasse');
+
+    expect(
+      resolveCarnetDesign(cfg, { userId: 99, isGuide: false, permitCategoryKeys: ['resident-gibier-eau'] }).id
+    ).toBe('gibier-eau');
 
     expect(
       resolveCarnetDesign(cfg, { userId: 99, isGuide: false, permitCategoryKeys: ['touriste-petite'] }).id
