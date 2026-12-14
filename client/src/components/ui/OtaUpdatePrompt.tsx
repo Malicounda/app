@@ -22,7 +22,7 @@ async function notifyOtaReadyNative(manifest: OtaManifest): Promise<void> {
           id: 900_000_001,
           title: `Mise à jour disponible (v${manifest.version})`,
           body: manifest.notes || "Une nouvelle version de l'application est prête à être appliquée.",
-          channelId: 'alerte_messages_v5',
+          channelId: 'alerte_messages_v6',
           smallIcon: 'ic_launcher_foreground',
           iconColor: '#114B26',
           schedule: { at: new Date(Date.now() + 150) },

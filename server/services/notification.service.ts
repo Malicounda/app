@@ -103,8 +103,9 @@ export class NotificationService {
                     priority: 'high',
                     ttl: 24 * 60 * 60 * 1000,
                     notification: {
-                      channelId: 'alerte_messages_v5', // Forcer le channel avec son
+                      channelId: 'alerte_messages_v6', // Canal natif avec son système par défaut de l'appareil
                       sound: 'default',
+                      defaultSound: true,
                       priority: 'max',
                       visibility: 'public',
                       defaultVibrateTimings: true,

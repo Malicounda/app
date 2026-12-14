@@ -8,8 +8,9 @@ type Target = 'alerte' | 'chasse';
 const rawArgs = process.argv.slice(2);
 const arg = rawArgs.find((a) => !a.startsWith('--')) || 'all';
 const skipClientBuild = rawArgs.includes('--skip-client-build');
+const explicitBundleId = rawArgs.find((a) => a.startsWith('--bundle-id='))?.split('=')[1]?.trim() || '';
 if (arg !== 'all' && arg !== 'alerte' && arg !== 'chasse') {
-  console.error('Usage: tsx scripts/build-apks.ts [all|alerte|chasse] [--skip-client-build]');
+  console.error('Usage: tsx scripts/build-apks.ts [all|alerte|chasse] [--skip-client-build] [--bundle-id=<id>]');
   process.exit(1);
 }
 
@@ -53,10 +54,34 @@ function readVersionInfo(): { versionCode: string; versionName: string } {
   return { versionCode: vc, versionName: vn };
 }
 
-function updateOtaBuildInfo(versionName: string): string {
+async function resolveTargetBundleId(preferredTarget: Target): Promise<string> {
+  if (explicitBundleId) {
+    return explicitBundleId;
+  }
+  const otaBase = (process.env.OTA_BASE_URL || process.env.VITE_OTA_BASE_URL || 'https://syscodi.org/ota')
+    .trim()
+    .replace(/\/+$/, '');
+  try {
+    const resp = await fetch(`${otaBase}/${preferredTarget}/manifest.json?t=${Date.now()}`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (resp.ok) {
+      const data = (await resp.json()) as { bundleId?: string };
+      if (typeof data?.bundleId === 'string' && /^[a-zA-Z0-9._-]{1,64}$/.test(data.bundleId)) {
+        console.log(`   🔗 bundleId OTA live synchronisé depuis ${otaBase}: ${data.bundleId}`);
+        return data.bundleId;
+      }
+    }
+  } catch {
+    // Repli horodaté uniquement hors-ligne
+  }
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
-  const bundleId = `${now.getUTCFullYear()}.${pad(now.getUTCMonth() + 1)}.${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}`;
+  return `${now.getUTCFullYear()}.${pad(now.getUTCMonth() + 1)}.${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}`;
+}
+
+function writeOtaBuildInfo(versionName: string, bundleId: string): void {
   const filePath = path.join(rootDir, 'client', 'src', 'lib', 'otaBuildInfo.ts');
   fs.writeFileSync(
     filePath,
@@ -72,7 +97,6 @@ export const OTA_BASE_URL =
 `,
     'utf8'
   );
-  return bundleId;
 }
 
 function verifyApk(apkPath: string, target: Target): void {
@@ -108,7 +132,8 @@ function verifyApk(apkPath: string, target: Target): void {
 async function main() {
   if (!skipClientBuild) {
     const { versionName } = readVersionInfo();
-    const bundleId = updateOtaBuildInfo(versionName);
+    const bundleId = await resolveTargetBundleId(targets[0]);
+    writeOtaBuildInfo(versionName, bundleId);
     console.log(`\n📦 Build SCODI APK (version=${versionName}, bundleId=${bundleId})\n`);
 
     // Préparer les deux logos in-app avant le build Vite pour que client/dist contienne toujours les deux
