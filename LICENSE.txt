@@ -1,24 +1,18 @@
 Système de Contrôle et de Digitalisation (SYSCoDi)
-SYSCoDi est une application de gestion forestière destinée à la digitalisation et au contrôle des activités des Eaux et Forêts au Sénégal.
-Elle permet la traçabilité des opérations, le suivi des activités forestières et l'amélioration de la réponse face aux menaces (braconnage, trafic de bois, feux de brousse).
+
+SYSCoDi propose des solutions numériques dédiées à la gestion forestière, à la digitalisation et au contrôle des activités des Eaux et Forêts au Sénégal. Elle assure la traçabilité des opérations, le suivi des ressources et optimise la réponse opérationnelle face aux menaces environnementales (braconnage, trafic de bois et feux de brousse).
 
 CONDITIONS D'UTILISATION
-En utilisant cette application, vous acceptez les conditions suivantes :
-Usage strictement professionnel et autorisé uniquement
-Interdiction de copie, modification ou distribution
-Interdiction de rétro-ingénierie
-Protection des données et confidentialité obligatoire
-L'application reste la propriété exclusive de son auteur
+L'utilisation de cette application implique l'acceptation sans réserve des conditions suivantes :
 
-LIMITATION DE RESPONSABILITÉ
-L'application est fournie « en l'état », sans garantie. L'auteur ne peut être tenu responsable des dommages liés à son utilisation.
-
-APPUI 
-Lt-Col Elhadji Malick JOHN
-Lt-Col Daniel MANGA
+Usage : Strictement professionnel et réservé aux personnels autorisés.
+Propriété intellectuelle : Toute copie, modification ou distribution non autorisée est formellement interdite.
+Confidentialité : La protection des données et le respect du secret professionnel sont impératifs.
+Droit de propriété : L'application demeure la propriété exclusive de son auteur.
 
 VALIDATION
-En installant ou utilisant SYSCoDi, vous acceptez automatiquement cette licence.
-VERSION
-v1.0.0 — 2025-00-491
-© Abdoulaye SENE — Tous droits réservés
+En installant ou en utilisant SYSCoDi, vous adhérez automatiquement aux termes de la présente licence.
+
+Version : v1.0.0 - 2025-00491
+
+© Abdoulaye SENE - Tous droits réservés.
