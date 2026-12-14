@@ -8,6 +8,7 @@ import { Badge } from "@/components/layout/HunterLayout";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { apiRequest } from "@/lib/queryClient";
+import { useResolvedCarnetDesign } from "@/hooks/useCarnetDesign";
 
 const quitusQrCache = new Map<string, string>();
 let cachedForetsLogoPromise: Promise<HTMLImageElement | null> | null = null;
@@ -109,6 +110,17 @@ export default function PermitQuitusModal({
   }, [permit]);
 
   const permitTypeDisplay = useMemo(() => formatPermitTypeLabel(permit), [permit]);
+
+  const permitDesign = useResolvedCarnetDesign(
+    {
+      userId: hunterInfo?.userId ?? hunterInfo?.user_id ?? null,
+      isGuide: false,
+      permitCategoryKeys: [permit?.categoryId, permit?.type],
+      permitGenres: [hunterInfo?.category, permit?.categoryId, permit?.type],
+    },
+    open
+  );
+  const pdfStyle = permitDesign.permitPdf;
 
   const serviceLocation = useMemo(() => {
     const createdBy = permit?.metadata?.createdByUser;
@@ -267,13 +279,19 @@ export default function PermitQuitusModal({
         hideClose
         className="w-[95vw] max-w-4xl max-h-[90dvh] p-0 overflow-hidden flex flex-col rounded-2xl border-emerald-900/20"
       >
-        {/* En-tête harmonisé (identique au compte Chasseur) */}
-        <div className="sticky top-0 z-20 bg-gradient-to-r from-[#0b3d2e] to-[#14532d] text-white px-4 sm:px-6 py-3.5 flex items-center justify-between shrink-0">
+        {/* En-tête harmonisé (personnalisable depuis Paramètres > Carnet de Chasse) */}
+        <div
+          className="sticky top-0 z-20 px-4 sm:px-6 py-3.5 flex items-center justify-between shrink-0"
+          style={{
+            background: `linear-gradient(90deg, ${pdfStyle.headerBgFrom}, ${pdfStyle.headerBgTo})`,
+            color: pdfStyle.headerTextColor,
+          }}
+        >
           <div className="min-w-0">
             <h2 className="text-base sm:text-lg font-bold tracking-tight truncate">
               Quitus du Permis
             </h2>
-            <p className="text-xs text-emerald-200 truncate">
+            <p className="text-xs opacity-85 truncate">
               {permit ? `N° ${permit.permitNumber} · Détails officiels` : "Détails officiels"}
             </p>
           </div>
@@ -298,18 +316,44 @@ export default function PermitQuitusModal({
               <div className="flex flex-col items-center w-full lg:sticky lg:top-4 bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4">
                 <div
                   ref={cardRef}
-                  className="w-64 p-4 bg-white border-2 border-dashed border-black text-left font-sans text-black rounded-lg"
+                  className="w-64 border-2 border-dashed text-left font-sans text-black rounded-lg overflow-hidden"
+                  style={{
+                    backgroundColor: pdfStyle.cardBgColor,
+                    borderColor: pdfStyle.borderColor,
+                  }}
                 >
-                  <h2 className="text-sm font-bold mb-1 text-center">Direction Eaux et Forêts</h2>
-                  <p className="text-xs mb-3 text-center">Chasse et Conservation des Sols</p>
+                  {pdfStyle.showColoredHeaderBanner ? (
+                    <div
+                      className="px-4 py-3 text-center"
+                      style={{
+                        background: `linear-gradient(135deg, ${pdfStyle.headerBgFrom}, ${pdfStyle.headerBgTo})`,
+                        color: pdfStyle.headerTextColor,
+                      }}
+                    >
+                      <h2 className="text-sm font-bold leading-tight">{pdfStyle.headerTitle}</h2>
+                      {pdfStyle.headerSubtitle && (
+                        <p className="text-[11px] opacity-90 mt-0.5">{pdfStyle.headerSubtitle}</p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="px-4 pt-4 pb-1 text-center">
+                      <h2 className="text-sm font-bold mb-1" style={{ color: pdfStyle.accentTextColor }}>
+                        {pdfStyle.headerTitle}
+                      </h2>
+                      {pdfStyle.headerSubtitle && (
+                        <p className="text-xs mb-2">{pdfStyle.headerSubtitle}</p>
+                      )}
+                    </div>
+                  )}
 
+                  <div className={pdfStyle.showColoredHeaderBanner ? "p-4" : "px-4 pb-4"}>
                   {qrCodeUrl && (
                     <div className="w-32 h-32 mx-auto mb-3">
                       <img src={qrCodeUrl} alt="QR Code" className="w-full h-full" />
                     </div>
                   )}
 
-                  <p className="text-xs font-semibold mb-2 text-center">
+                  <p className="text-xs font-semibold mb-2 text-center" style={{ color: pdfStyle.accentTextColor }}>
                     Service des Eaux et Forêts
                     <br />
                     {serviceLocation}
@@ -347,15 +391,20 @@ export default function PermitQuitusModal({
                   <p className="text-xs text-left">
                     <span className="font-bold">Quittance :</span> {permit.receiptNumber || "N/A"}
                   </p>
+                  </div>
                 </div>
 
                 <Button
                   type="button"
                   onClick={handleDownloadPermit}
                   size="sm"
-                  className="mt-4 w-full max-w-[256px] bg-emerald-700 hover:bg-emerald-800 text-xs font-semibold h-9 rounded-xl shadow-sm"
+                  style={{
+                    backgroundColor: pdfStyle.headerBgFrom,
+                    color: pdfStyle.headerTextColor,
+                  }}
+                  className="mt-4 w-full max-w-[256px] hover:brightness-110 text-xs font-semibold h-9 rounded-xl shadow-sm whitespace-nowrap"
                 >
-                  <Download className="w-4 h-4 mr-2" />
+                  <Download className="w-4 h-4 mr-2 shrink-0" />
                   Télécharger le Permis
                 </Button>
               </div>

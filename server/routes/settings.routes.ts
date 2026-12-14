@@ -5,6 +5,11 @@ import { db } from '../db.js';
 import { resolveStoredBinary } from '../lib/objectStorage.js';
 import { storage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
+import {
+  DEFAULT_CARNET_DESIGN_CONFIG,
+  sanitizeCarnetDesignConfig,
+  type CarnetDesignConfig,
+} from '../../shared/carnetDesign.js';
 
 const router = Router();
 
@@ -1508,6 +1513,202 @@ router.post('/regional-filter-protected-zones', isAuthenticated, async (req, res
   } catch (error) {
     console.error('[POST /api/settings/regional-filter-protected-zones] error', error);
     return res.status(500).json({ message: 'Erreur interne du serveur.' });
+  }
+});
+
+// ============ PERSONNALISATION CARNET DE CHASSE & CARTE PERMIS PDF ============
+
+const CARNET_DESIGN_SETTING_KEY = 'carnet_design_config';
+const CARNET_DESIGN_CACHE_TTL_MS = 60_000;
+let carnetDesignCache: { config: CarnetDesignConfig; expiresAt: number } | null = null;
+
+async function isRequestSuperAdmin(req: any): Promise<boolean> {
+  const user = req?.user;
+  if (!user) return false;
+  const role = String(user.role || '').toLowerCase();
+  if (user.isSuperAdmin === true || role === 'superadmin' || role === 'super_admin') {
+    return true;
+  }
+  const uid = Number(user.id);
+  if (Number.isInteger(uid) && uid > 0) {
+    try {
+      return await storage.isSuperAdmin(uid);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+// GET /api/settings/carnet-design -> configuration globale + modèles spécifiques
+router.get('/carnet-design', isAuthenticated, async (_req, res) => {
+  try {
+    const now = Date.now();
+    if (carnetDesignCache && carnetDesignCache.expiresAt > now) {
+      res.setHeader('Cache-Control', 'private, max-age=60');
+      return res.json({ ok: true, data: carnetDesignCache.config });
+    }
+
+    const rows = extractRows<{ setting_value?: string | null }>(
+      await db.execute(sql`
+        SELECT setting_value
+        FROM system_settings
+        WHERE setting_key = ${CARNET_DESIGN_SETTING_KEY}
+        LIMIT 1
+      `)
+    );
+
+    let config: CarnetDesignConfig = DEFAULT_CARNET_DESIGN_CONFIG;
+    if (rows.length > 0 && typeof rows[0]?.setting_value === 'string' && rows[0].setting_value.trim()) {
+      try {
+        config = sanitizeCarnetDesignConfig(JSON.parse(rows[0].setting_value));
+      } catch {
+        config = DEFAULT_CARNET_DESIGN_CONFIG;
+      }
+    }
+
+    carnetDesignCache = { config, expiresAt: now + CARNET_DESIGN_CACHE_TTL_MS };
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    return res.json({ ok: true, data: config });
+  } catch (error) {
+    console.error('[GET /api/settings/carnet-design] error', error);
+    return res.status(500).json({ ok: false, error: 'Impossible de charger la configuration du carnet.' });
+  }
+});
+
+// PUT /api/settings/carnet-design -> sauvegarde Super Admin uniquement
+router.put('/carnet-design', isAuthenticated, async (req, res) => {
+  try {
+    if (!(await isRequestSuperAdmin(req))) {
+      return res.status(403).json({ ok: false, error: 'Accès réservé au Super Administrateur.' });
+    }
+
+    const sanitized = sanitizeCarnetDesignConfig({
+      ...(req.body || {}),
+      updatedAt: new Date().toISOString(),
+    });
+
+    const serialized = JSON.stringify(sanitized);
+    if (serialized.length > 1_500_000) {
+      return res.status(413).json({
+        ok: false,
+        error: 'Configuration trop volumineuse (réduisez la taille ou le nombre de logos personnalisés).',
+      });
+    }
+
+    await db.execute(sql`
+      INSERT INTO system_settings(setting_key, setting_value, description)
+      VALUES (
+        ${CARNET_DESIGN_SETTING_KEY},
+        ${serialized},
+        'Personnalisation globale et spécifique du Carnet de Chasse et de la Carte Permis PDF'
+      )
+      ON CONFLICT (setting_key) DO UPDATE SET
+        setting_value = EXCLUDED.setting_value,
+        description = EXCLUDED.description,
+        updated_at = CURRENT_TIMESTAMP
+    `);
+
+    carnetDesignCache = { config: sanitized, expiresAt: Date.now() + CARNET_DESIGN_CACHE_TTL_MS };
+    return res.json({ ok: true, data: sanitized });
+  } catch (error) {
+    console.error('[PUT /api/settings/carnet-design] error', error);
+    return res.status(500).json({ ok: false, error: 'Impossible de sauvegarder la configuration du carnet.' });
+  }
+});
+
+// GET /api/settings/carnet-design/users -> recherche de chasseurs / guides ciblables par le Super Admin
+router.get('/carnet-design/users', isAuthenticated, async (req, res) => {
+  try {
+    if (!(await isRequestSuperAdmin(req))) {
+      return res.status(403).json({ ok: false, error: 'Accès réservé au Super Administrateur.' });
+    }
+
+    const idsParam = String(req.query.ids || '').trim();
+    const q = String(req.query.q || '').trim();
+
+    if (idsParam) {
+      const ids = idsParam
+        .split(',')
+        .map((s) => Number(s.trim()))
+        .filter((n) => Number.isInteger(n) && n > 0)
+        .slice(0, 200);
+      if (ids.length === 0) {
+        return res.json({ ok: true, data: [] });
+      }
+      const idSql = sql.join(ids.map((id) => sql`${id}`), sql`, `);
+      const rows = extractRows(
+        await db.execute(sql`
+          SELECT
+            u.id,
+            u.username,
+            u.first_name AS "firstName",
+            u.last_name AS "lastName",
+            u.role,
+            u.region,
+            u.phone,
+            h.category AS "hunterCategory"
+          FROM users u
+          LEFT JOIN hunters h ON h.id = u.hunter_id
+          WHERE u.id IN (${idSql})
+          ORDER BY u.last_name ASC NULLS LAST, u.first_name ASC NULLS LAST
+        `)
+      );
+      return res.json({ ok: true, data: rows });
+    }
+
+    const pattern = `%${q}%`;
+    const rows = q
+      ? extractRows(
+          await db.execute(sql`
+            SELECT
+              u.id,
+              u.username,
+              u.first_name AS "firstName",
+              u.last_name AS "lastName",
+              u.role,
+              u.region,
+              u.phone,
+              h.category AS "hunterCategory"
+            FROM users u
+            LEFT JOIN hunters h ON h.id = u.hunter_id
+            WHERE u.role IN ('hunter', 'hunting-guide')
+              AND (
+                COALESCE(u.first_name, '') ILIKE ${pattern}
+                OR COALESCE(u.last_name, '') ILIKE ${pattern}
+                OR COALESCE(u.username, '') ILIKE ${pattern}
+                OR COALESCE(u.phone, '') ILIKE ${pattern}
+                OR COALESCE(u.region, '') ILIKE ${pattern}
+                OR COALESCE(h.category, '') ILIKE ${pattern}
+                OR (COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')) ILIKE ${pattern}
+              )
+            ORDER BY u.role ASC, u.last_name ASC NULLS LAST, u.first_name ASC NULLS LAST
+            LIMIT 30
+          `)
+        )
+      : extractRows(
+          await db.execute(sql`
+            SELECT
+              u.id,
+              u.username,
+              u.first_name AS "firstName",
+              u.last_name AS "lastName",
+              u.role,
+              u.region,
+              u.phone,
+              h.category AS "hunterCategory"
+            FROM users u
+            LEFT JOIN hunters h ON h.id = u.hunter_id
+            WHERE u.role IN ('hunter', 'hunting-guide')
+            ORDER BY u.role ASC, u.last_name ASC NULLS LAST, u.first_name ASC NULLS LAST
+            LIMIT 25
+          `)
+        );
+
+    return res.json({ ok: true, data: rows });
+  } catch (error) {
+    console.error('[GET /api/settings/carnet-design/users] error', error);
+    return res.status(500).json({ ok: false, error: 'Erreur lors de la recherche des utilisateurs.' });
   }
 });
 

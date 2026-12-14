@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
+import { useResolvedCarnetDesign } from '@/hooks/useCarnetDesign';
 import { apiRequest, apiRequestBlob } from '@/lib/api';
 import { getApiBaseUrl, getAppLogo } from '@/utils/environment';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -416,6 +417,17 @@ export default function HunterDashboard() {
   });
 
   const hunterInfo = hunterInfoOverride || cachedHunterDetail || null;
+
+  const selectedPermitDesign = useResolvedCarnetDesign(
+    {
+      userId: user?.id ?? null,
+      isGuide: false,
+      permitCategoryKeys: [selectedPermit?.categoryId, selectedPermit?.type],
+      permitGenres: [hunterInfo?.category, selectedPermit?.categoryId, selectedPermit?.type],
+    },
+    Boolean(selectedPermit)
+  );
+  const selectedPermitPdfStyle = selectedPermitDesign.permitPdf;
 
   const handleFileUpload = async (file: File, meta?: { expiryDate?: string; type?: string }) => {
     const docType = meta?.type || selectedDocument?.documentType;
@@ -1454,11 +1466,17 @@ export default function HunterDashboard() {
       {/* Modal de détails du permis - Adaptatif mobile & desktop */}
       <Dialog open={!!selectedPermit} onOpenChange={() => setSelectedPermit(null)}>
         <DialogContent hideClose className="w-[95vw] max-w-4xl max-h-[90vh] p-0 overflow-hidden flex flex-col rounded-2xl border-emerald-900/20">
-          {/* En-tête harmonisé */}
-          <div className="sticky top-0 z-20 bg-gradient-to-r from-[#0b3d2e] to-[#14532d] text-white px-4 sm:px-6 py-3.5 flex items-center justify-between shrink-0">
+          {/* En-tête harmonisé (personnalisable depuis Paramètres > Carnet de Chasse) */}
+          <div
+            className="sticky top-0 z-20 px-4 sm:px-6 py-3.5 flex items-center justify-between shrink-0"
+            style={{
+              background: `linear-gradient(90deg, ${selectedPermitPdfStyle.headerBgFrom}, ${selectedPermitPdfStyle.headerBgTo})`,
+              color: selectedPermitPdfStyle.headerTextColor,
+            }}
+          >
             <div className="min-w-0">
               <h2 className="text-base sm:text-lg font-bold tracking-tight truncate">Quitus du Permis</h2>
-              <p className="text-xs text-emerald-200 truncate">
+              <p className="text-xs opacity-85 truncate">
                 {selectedPermit ? `N° ${selectedPermit.permitNumber} · Détails officiels` : 'Détails officiels'}
               </p>
             </div>
@@ -1476,19 +1494,54 @@ export default function HunterDashboard() {
           {selectedPermit && (
             <div className="p-4 sm:p-6 pb-10 grid grid-cols-1 lg:grid-cols-[296px_1fr] gap-5 items-start">
 
-              {/* COLONNE GAUCHE (ou haut sur mobile) : Carte de permis téléchargeable intacte */}
+              {/* COLONNE GAUCHE (ou haut sur mobile) : Carte de permis téléchargeable */}
               <div className="flex flex-col items-center w-full lg:sticky lg:top-4 bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4">
-                <div id="permit-card" className="w-64 p-4 bg-white border-2 border-dashed border-black text-left font-sans text-black bg-gray-50 rounded-lg border border-gray-200">
-                  <h2 className="text-sm font-bold mb-1 text-center">Direction Eaux et Forêts</h2>
-                  <p className="text-xs mb-3 text-center">Chasse et Conservation des Sols</p>
+                <div
+                  id="permit-card"
+                  className="w-64 border-2 border-dashed text-left font-sans text-black rounded-lg overflow-hidden"
+                  style={{
+                    backgroundColor: selectedPermitPdfStyle.cardBgColor,
+                    borderColor: selectedPermitPdfStyle.borderColor,
+                  }}
+                >
+                  {selectedPermitPdfStyle.showColoredHeaderBanner ? (
+                    <div
+                      className="px-4 py-3 text-center"
+                      style={{
+                        background: `linear-gradient(135deg, ${selectedPermitPdfStyle.headerBgFrom}, ${selectedPermitPdfStyle.headerBgTo})`,
+                        color: selectedPermitPdfStyle.headerTextColor,
+                      }}
+                    >
+                      <h2 className="text-sm font-bold leading-tight">{selectedPermitPdfStyle.headerTitle}</h2>
+                      {selectedPermitPdfStyle.headerSubtitle && (
+                        <p className="text-[11px] opacity-90 mt-0.5">{selectedPermitPdfStyle.headerSubtitle}</p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="px-4 pt-4 pb-1 text-center">
+                      <h2
+                        className="text-sm font-bold mb-1"
+                        style={{ color: selectedPermitPdfStyle.accentTextColor }}
+                      >
+                        {selectedPermitPdfStyle.headerTitle}
+                      </h2>
+                      {selectedPermitPdfStyle.headerSubtitle && (
+                        <p className="text-xs mb-2">{selectedPermitPdfStyle.headerSubtitle}</p>
+                      )}
+                    </div>
+                  )}
 
+                  <div className={selectedPermitPdfStyle.showColoredHeaderBanner ? 'p-4' : 'px-4 pb-4'}>
                   {qrCodeUrl && (
                     <div className="w-32 h-32 mx-auto mb-3">
                       <img src={qrCodeUrl} alt="QR Code" className="w-full h-full" />
                     </div>
                   )}
 
-                  <p className="text-xs font-semibold mb-2 text-center">
+                  <p
+                    className="text-xs font-semibold mb-2 text-center"
+                    style={{ color: selectedPermitPdfStyle.accentTextColor }}
+                  >
                     Service des Eaux et Forêts<br />
                     {selectedPermit.metadata?.createdByUser?.region ?
                       `IREF/${selectedPermit.metadata.createdByUser.region}` :
@@ -1528,14 +1581,19 @@ export default function HunterDashboard() {
                   <p className="text-xs text-left">
                     <span className="font-bold">Quittance :</span> {selectedPermit.receiptNumber || 'N/A'}
                   </p>
+                  </div>
                 </div>
 
                 <Button
                   onClick={handleDownloadPermit}
                   size="sm"
-                  className="mt-4 w-full max-w-[256px] bg-emerald-700 hover:bg-emerald-800 text-xs font-semibold h-9 rounded-xl shadow-sm"
+                  style={{
+                    backgroundColor: selectedPermitPdfStyle.headerBgFrom,
+                    color: selectedPermitPdfStyle.headerTextColor,
+                  }}
+                  className="mt-4 w-full max-w-[256px] hover:brightness-110 text-xs font-semibold h-9 rounded-xl shadow-sm whitespace-nowrap"
                 >
-                  <Download className="w-4 h-4 mr-2" />
+                  <Download className="w-4 h-4 mr-2 shrink-0" />
                   Télécharger le Permis
                 </Button>
               </div>

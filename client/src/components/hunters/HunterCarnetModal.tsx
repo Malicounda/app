@@ -7,6 +7,8 @@ import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { Calendar, ChevronLeft, ChevronRight, FileText, Image as ImageIcon, MapPin, Target, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { useResolvedCarnetDesign } from "@/hooks/useCarnetDesign";
+import { getCarnetCoverPatternCss } from "@shared/carnetDesign";
 
 interface HunterCarnetModalProps {
   hunterId: number;
@@ -58,6 +60,21 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
   };
 
   const computedPermitCategory: string | null = normalizeCategory((hunterInfo as any)?.category ?? null);
+
+  const carnetDesign = useResolvedCarnetDesign(
+    {
+      userId: (hunterInfo as any)?.userId ?? (hunterInfo as any)?.user_id ?? null,
+      isGuide: false,
+      permitCategoryKeys: [
+        (hunterInfo as any)?.activePermitCategoryId,
+        (hunterInfo as any)?.permitCategoryId,
+        (hunterInfo as any)?.category,
+      ],
+      permitGenres: [(hunterInfo as any)?.category, computedPermitCategory],
+    },
+    open
+  );
+  const coverPatternCss = getCarnetCoverPatternCss(carnetDesign.coverPattern);
 
   // Nom à afficher: utilise la prop puis retombe sur les champs de hunterInfo
   const displayName = (() => {
@@ -111,23 +128,43 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="max-w-[620px] h-[86vh] overflow-hidden p-0 flex flex-col gap-0 bg-emerald-50/70 border-emerald-900/30 [&>button]:text-emerald-100 [&>button]:hover:text-white">
+      <DialogContent
+        className="max-w-[620px] h-[86vh] overflow-hidden p-0 flex flex-col gap-0 border-black/20 [&>button]:text-white/90 [&>button]:hover:text-white"
+        style={{ backgroundColor: carnetDesign.innerPageBg }}
+      >
         <DialogTitle className="sr-only">Carnet de chasse</DialogTitle>
         {/* En-tête du carnet - Style couverture harmonisé */}
-        <div className="bg-gradient-to-br from-[#0b3d2e] to-[#14532d] text-white p-5 sm:p-6 relative overflow-hidden font-serif shrink-0 shadow-lg">
+        <div
+          className="text-white p-5 sm:p-6 relative overflow-hidden font-serif shrink-0 shadow-lg"
+          style={{
+            background: `linear-gradient(135deg, ${carnetDesign.coverFrom}, ${carnetDesign.coverTo})`,
+          }}
+        >
           {/* Texture subtile de couverture */}
-          <div
-            className="absolute inset-0 opacity-20 pointer-events-none"
-            style={{
-              backgroundImage: `repeating-linear-gradient(45deg, transparent, transparent 2px, rgba(34,139,34,0.15) 2px, rgba(34,139,34,0.15) 4px), repeating-linear-gradient(-45deg, transparent, transparent 2px, rgba(34,139,34,0.15) 2px, rgba(34,139,34,0.15) 4px)`,
-            }}
-          />
+          {coverPatternCss && (
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                backgroundImage: coverPatternCss,
+                backgroundSize: carnetDesign.coverPattern === 'dots' ? '14px 14px' : undefined,
+              }}
+            />
+          )}
 
-          {/* Reliure latérale gauche avec points dorés */}
-          <div className="absolute left-0 top-0 bottom-0 w-5 sm:w-7 bg-gradient-to-r from-emerald-900 to-emerald-800 shadow-inner">
+          {/* Reliure latérale gauche avec points */}
+          <div
+            className="absolute left-0 top-0 bottom-0 w-5 sm:w-7 shadow-inner"
+            style={{
+              background: `linear-gradient(90deg, ${carnetDesign.spineFrom}, ${carnetDesign.spineTo})`,
+            }}
+          >
             <div className="flex flex-col justify-evenly h-full px-0.5 sm:px-1">
               {[...Array(8)].map((_, i) => (
-                <div key={i} className="w-1.5 h-1.5 sm:w-2 sm:h-2 bg-yellow-600 rounded-full shadow-inner mx-auto" />
+                <div
+                  key={i}
+                  className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shadow-inner mx-auto"
+                  style={{ backgroundColor: carnetDesign.rivetColor }}
+                />
               ))}
             </div>
           </div>
@@ -135,15 +172,18 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
           {/* Contenu de la couverture */}
           <div className="ml-5 sm:ml-7 relative z-10 text-center">
             <h1
-              className="text-2xl sm:text-3xl font-bold text-emerald-100 mb-4 font-serif tracking-wide"
-              style={{ textShadow: '2px 2px 4px rgba(1, 124, 57, 0.36)' }}
+              className="text-2xl sm:text-3xl font-bold mb-4 font-serif tracking-wide"
+              style={{
+                color: carnetDesign.titleColor,
+                textShadow: '2px 2px 4px rgba(0, 0, 0, 0.25)',
+              }}
             >
-              CARNET DE CHASSE
+              {carnetDesign.titleText || 'CARNET DE CHASSE'}
             </h1>
 
             {/* Photo du chasseur (fallback icône) */}
             <div className="flex justify-center mb-4">
-              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-emerald-100 ring-2 ring-white/80 flex items-center justify-center shadow-lg overflow-hidden">
+              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-white/95 ring-2 ring-white/80 flex items-center justify-center shadow-lg overflow-hidden">
                 {!hunterPhotoError ? (
                   <img
                     src={`/api/attachments/${hunterId}/hunter_photo`}
@@ -152,17 +192,17 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
                     onError={() => setHunterPhotoError(true)}
                   />
                 ) : (
-                  <svg className="w-16 h-16 text-emerald-900" fill="currentColor" viewBox="0 0 24 24">
+                  <svg className="w-16 h-16 text-slate-700" fill="currentColor" viewBox="0 0 24 24">
                     <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 3c1.93 0 3.5 1.57 3.5 3.5S13.93 13 12 13s-3.5-1.57-3.5-3.5S10.07 6 12 6zm7 13H5v-.23c0-.62.28-1.2.76-1.58C7.47 15.82 9.64 15 12 15s4.53.82 6.24 2.19c.48.38.76.97.76 1.58V19z"/>
                   </svg>
                 )}
               </div>
             </div>
 
-            <div className="text-emerald-200 text-base sm:text-lg font-serif">
+            <div className="text-base sm:text-lg font-serif" style={{ color: carnetDesign.subtitleColor }}>
               <p>
                 Chasseur:{' '}
-                <span className="font-bold text-emerald-100 text-lg sm:text-xl">
+                <span className="font-bold text-lg sm:text-xl" style={{ color: carnetDesign.titleColor }}>
                   {displayName || "-"}
                 </span>
               </p>
@@ -170,22 +210,37 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
           </div>
 
           {/* Catégorie du permis (badge bas-droite) */}
-          {computedPermitCategory && (
+          {(carnetDesign.categoryBadgeLabel || computedPermitCategory) && (
             <div className="absolute bottom-3 right-3 z-10">
-              <span className="inline-block px-3 py-1 rounded-md border border-emerald-200/40 bg-emerald-950/60 text-emerald-100 text-xs sm:text-sm font-sans font-medium shadow-sm">
-                {computedPermitCategory}
+              <span
+                className="inline-block px-3 py-1 rounded-md border border-white/30 bg-black/30 text-xs sm:text-sm font-sans font-medium shadow-sm"
+                style={{ color: carnetDesign.titleColor }}
+              >
+                {carnetDesign.categoryBadgeLabel || computedPermitCategory}
               </span>
             </div>
           )}
         </div>
 
         {/* Section des activités de chasse - Page intérieure harmonisée */}
-        <div className="relative flex-1 min-h-0 bg-emerald-50/70 flex flex-col overflow-hidden">
+        <div
+          className="relative flex-1 min-h-0 flex flex-col overflow-hidden"
+          style={{ backgroundColor: carnetDesign.innerPageBg }}
+        >
           {/* Reliure latérale gauche sur la page intérieure */}
-          <div className="absolute left-0 top-0 bottom-0 w-5 sm:w-7 bg-gradient-to-r from-emerald-900 to-emerald-800 shadow-inner z-10">
+          <div
+            className="absolute left-0 top-0 bottom-0 w-5 sm:w-7 shadow-inner z-10"
+            style={{
+              background: `linear-gradient(90deg, ${carnetDesign.spineFrom}, ${carnetDesign.spineTo})`,
+            }}
+          >
             <div className="flex flex-col justify-evenly h-full px-0.5 sm:px-1">
               {[...Array(8)].map((_, i) => (
-                <div key={i} className="w-1.5 h-1.5 sm:w-2 sm:h-2 bg-yellow-600 rounded-full shadow-inner mx-auto" />
+                <div
+                  key={i}
+                  className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shadow-inner mx-auto"
+                  style={{ backgroundColor: carnetDesign.rivetColor }}
+                />
               ))}
             </div>
           </div>

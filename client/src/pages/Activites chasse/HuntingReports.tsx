@@ -8,6 +8,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { useCarnetOffline } from '@/hooks/useCarnetOffline';
+import { useResolvedCarnetDesign } from '@/hooks/useCarnetDesign';
+import { getCarnetCoverPatternCss, getCarnetSectionColors } from '@shared/carnetDesign';
 import { apiRequest } from '@/lib/api';
 import { enqueueHarvestOptimistic } from '@/lib/carnetOutboxEnqueue';
 import type { CompressedPhotoResult } from '@/lib/imageCompression';
@@ -466,6 +468,27 @@ export default function HuntingReports() {
       return isActive && isNotExpired;
     });
   }, [isGuide, selectedHunterId, hunterPermits, permitsByHunter]);
+
+  const designSourcePermits = useMemo(() => {
+    if (activePermits.length > 0) return activePermits;
+    return Array.isArray(hunterPermits) ? hunterPermits : [];
+  }, [activePermits, hunterPermits]);
+
+  const carnetDesign = useResolvedCarnetDesign({
+    userId: user?.id ?? null,
+    isGuide,
+    permitCategoryKeys: designSourcePermits.flatMap((p: any) => [p?.categoryId, p?.type]),
+    permitGenres: [
+      (user as any)?.category,
+      (user as any)?.hunterCategory,
+      ...designSourcePermits.flatMap((p: any) => [p?.categoryId, p?.type]),
+    ],
+  });
+  const carnetCoverPatternCss = getCarnetCoverPatternCss(carnetDesign.coverPattern);
+  const carnetVisibleSections = useMemo(
+    () => carnetDesign.sections.filter((s) => s.visible),
+    [carnetDesign.sections]
+  );
 
   useEffect(() => {
     if (!isGuide) return;
@@ -969,11 +992,25 @@ export default function HuntingReports() {
         <div className="container mx-auto max-w-4xl px-2 sm:px-4 pt-1.5 pb-2 sm:py-3 flex-1 flex flex-col min-h-0 overflow-hidden">
         <div className="mb-2 shrink-0">
           <Tabs value="carnet" onValueChange={(v) => { if (v === 'activites') setLocation('/hunting-activities'); }} className="w-full">
-            <TabsList className="grid grid-cols-2 bg-[#0b3d2e] border border-emerald-700/50 rounded-lg w-full p-1 shadow-md">
-              <TabsTrigger value="carnet" className="flex items-center justify-center gap-2 data-[state=active]:bg-amber-500 data-[state=active]:text-amber-950 text-emerald-100 font-serif transition-all">
+            <TabsList
+              className="grid grid-cols-2 border border-white/15 rounded-lg w-full p-1 shadow-md"
+              style={{ backgroundColor: carnetDesign.tabsBg }}
+            >
+              <TabsTrigger
+                value="carnet"
+                className="flex items-center justify-center gap-2 font-serif transition-all"
+                style={{
+                  backgroundColor: carnetDesign.tabsActiveBg,
+                  color: carnetDesign.tabsActiveText,
+                }}
+              >
                 Carnet de Chasse
               </TabsTrigger>
-              <TabsTrigger value="activites" className="flex items-center justify-center gap-2 data-[state=active]:bg-amber-500 data-[state=active]:text-amber-950 text-emerald-100 font-serif transition-all">
+              <TabsTrigger
+                value="activites"
+                className="flex items-center justify-center gap-2 font-serif transition-all"
+                style={{ color: carnetDesign.titleColor }}
+              >
                 <FileText className="h-4 w-4" />
                 Mes Activités
               </TabsTrigger>
@@ -991,64 +1028,168 @@ export default function HuntingReports() {
 
         {!showForm ? (
           <div className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
-            {/* Carnet unifié en un seul bloc continu avec reliure dorée */}
-            <div className="w-full max-w-4xl mx-auto rounded-xl shadow-2xl overflow-hidden flex flex-col flex-1 min-h-0 bg-emerald-50/70">
+            {/* Carnet unifié en un seul bloc continu avec reliure personnalisable */}
+            <div
+              className="w-full max-w-4xl mx-auto rounded-xl shadow-2xl overflow-hidden flex flex-col flex-1 min-h-0"
+              style={{ backgroundColor: carnetDesign.innerPageBg }}
+            >
               {/* Couverture */}
-              <div className="bg-gradient-to-br from-[#0b3d2e] to-[#14532d] p-3 sm:p-5 relative overflow-hidden flex flex-col justify-center items-center font-serif text-white shrink-0">
-                <div className="absolute inset-0 opacity-20" style={{ backgroundImage: `repeating-linear-gradient(45deg, transparent, transparent 2px, rgba(34,139,34,0.15) 2px, rgba(34,139,34,0.15) 4px), repeating-linear-gradient(-45deg, transparent, transparent 2px, rgba(34,139,34,0.15) 2px, rgba(34,139,34,0.15) 4px)` }}></div>
-                <div className="absolute left-0 top-0 bottom-0 w-4 sm:w-8 bg-gradient-to-r from-emerald-900 to-emerald-800 shadow-inner">
-                  <div className="flex flex-col justify-evenly h-full px-0.5 sm:px-1">{[...Array(8)].map((_, i) => (<div key={i} className="w-1.5 h-1.5 sm:w-2 sm:h-2 bg-yellow-600 rounded-full shadow-inner mx-auto"></div>))}</div>
+              <div
+                className="p-3 sm:p-5 relative overflow-hidden flex flex-col justify-center items-center font-serif text-white shrink-0"
+                style={{
+                  background: `linear-gradient(135deg, ${carnetDesign.coverFrom}, ${carnetDesign.coverTo})`,
+                }}
+              >
+                {carnetCoverPatternCss && (
+                  <div
+                    className="absolute inset-0 pointer-events-none"
+                    style={{
+                      backgroundImage: carnetCoverPatternCss,
+                      backgroundSize: carnetDesign.coverPattern === 'dots' ? '14px 14px' : undefined,
+                    }}
+                  />
+                )}
+                <div
+                  className="absolute left-0 top-0 bottom-0 w-4 sm:w-8 shadow-inner"
+                  style={{
+                    background: `linear-gradient(90deg, ${carnetDesign.spineFrom}, ${carnetDesign.spineTo})`,
+                  }}
+                >
+                  <div className="flex flex-col justify-evenly h-full px-0.5 sm:px-1">
+                    {[...Array(8)].map((_, i) => (
+                      <div
+                        key={i}
+                        className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shadow-inner mx-auto"
+                        style={{ backgroundColor: carnetDesign.rivetColor }}
+                      />
+                    ))}
+                  </div>
                 </div>
                 <div className="ml-6 sm:ml-12 relative z-10 text-center w-full px-2">
-                  <h1 className="text-xl sm:text-3xl md:text-4xl font-bold text-emerald-100 mb-2 font-serif" style={{ textShadow: '2px 2px 4px rgba(1, 124, 57, 0.36)' }}>CARNET DE CHASSE</h1>
-                  <div className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 mx-auto mb-3 sm:mb-6 bg-emerald-100 rounded-full flex items-center justify-center shadow-lg overflow-hidden">
-                    <img src="/images/logo_carnet.jpg" alt="Logo carnet" className="max-w-full h-auto object-contain" />
+                  <h1
+                    className="text-xl sm:text-3xl md:text-4xl font-bold mb-2 font-serif"
+                    style={{
+                      color: carnetDesign.titleColor,
+                      textShadow: '2px 2px 4px rgba(0, 0, 0, 0.25)',
+                    }}
+                  >
+                    {carnetDesign.titleText || 'CARNET DE CHASSE'}
+                  </h1>
+                  {carnetDesign.categoryBadgeLabel && (
+                    <div className="mb-2">
+                      <span
+                        className="inline-block px-3 py-0.5 rounded-full text-xs font-sans font-semibold border border-white/25 bg-black/20"
+                        style={{ color: carnetDesign.titleColor }}
+                      >
+                        {carnetDesign.categoryBadgeLabel}
+                      </span>
+                    </div>
+                  )}
+                  <div className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 mx-auto mb-3 sm:mb-6 bg-white/95 rounded-full flex items-center justify-center shadow-lg overflow-hidden">
+                    <img
+                      src={carnetDesign.logoDataUrl || '/images/logo_carnet.jpg'}
+                      alt="Logo carnet"
+                      className="max-w-full max-h-full object-contain"
+                    />
                   </div>
-                  <div className="text-emerald-200 text-sm sm:text-base md:text-lg font-serif mb-3 sm:mb-6">
-                    <p>{isGuide ? 'Guide de Chasse' : 'Chasseur'}: <span className="font-bold text-emerald-100">{user ? `${user.firstName} ${user.lastName}` : 'Non identifié'}</span></p>
+                  <div
+                    className="text-sm sm:text-base md:text-lg font-serif mb-3 sm:mb-6"
+                    style={{ color: carnetDesign.subtitleColor }}
+                  >
+                    <p>
+                      {isGuide ? 'Guide de Chasse' : 'Chasseur'}:{' '}
+                      <span className="font-bold" style={{ color: carnetDesign.titleColor }}>
+                        {user ? `${user.firstName} ${user.lastName}` : 'Non identifié'}
+                      </span>
+                    </p>
                   </div>
                   {(hasActivePermits || user?.role === 'hunting-guide') && (
-                    <Button onClick={() => setShowForm(true)} className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-2 px-4 sm:py-3 sm:px-8 md:py-4 md:px-10 text-sm sm:text-base md:text-lg rounded-lg shadow-lg transform transition-all duration-200 hover:scale-105 inline-flex items-center gap-2">
-                      <Crosshair className="h-4 w-4 sm:h-5 sm:w-5" />
-                      Nouveau prélèvement
+                    <Button
+                      onClick={() => setShowForm(true)}
+                      style={{
+                        backgroundColor: carnetDesign.buttonBg,
+                        color: carnetDesign.buttonTextColor,
+                      }}
+                      className="font-bold py-2 px-4 sm:py-3 sm:px-8 md:py-4 md:px-10 text-sm sm:text-base md:text-lg rounded-lg shadow-lg transform transition-all duration-200 hover:scale-105 hover:brightness-110 inline-flex items-center gap-2 whitespace-nowrap"
+                    >
+                      <Crosshair className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
+                      {carnetDesign.buttonLabel || 'Nouveau prélèvement'}
                     </Button>
                   )}
                 </div>
               </div>
 
               {/* Page intérieure collée en continuité */}
-              <div className="bg-emerald-50/70 p-2 sm:p-4 md:p-6 relative flex-1 min-h-0 overflow-hidden flex flex-col border-t border-emerald-900/15">
-                <div className="absolute left-0 top-0 bottom-0 w-4 sm:w-8 bg-gradient-to-r from-emerald-900 to-emerald-800 shadow-inner">
-                  <div className="flex flex-col justify-evenly h-full px-0.5 sm:px-1">{[...Array(8)].map((_, i) => (<div key={i} className="w-1.5 h-1.5 sm:w-2 sm:h-2 bg-yellow-600 rounded-full shadow-inner mx-auto"></div>))}</div>
+              <div
+                className="p-2 sm:p-4 md:p-6 relative flex-1 min-h-0 overflow-hidden flex flex-col border-t border-black/10"
+                style={{ backgroundColor: carnetDesign.innerPageBg }}
+              >
+                <div
+                  className="absolute left-0 top-0 bottom-0 w-4 sm:w-8 shadow-inner"
+                  style={{
+                    background: `linear-gradient(90deg, ${carnetDesign.spineFrom}, ${carnetDesign.spineTo})`,
+                  }}
+                >
+                  <div className="flex flex-col justify-evenly h-full px-0.5 sm:px-1">
+                    {[...Array(8)].map((_, i) => (
+                      <div
+                        key={i}
+                        className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shadow-inner mx-auto"
+                        style={{ backgroundColor: carnetDesign.rivetColor }}
+                      />
+                    ))}
+                  </div>
                 </div>
                 <div className="ml-5 sm:ml-10 md:ml-12 pb-2 flex-1 min-h-0 overflow-y-auto subtle-scrollbar pr-1 space-y-3">
                   <div className="bg-white p-3 sm:p-4 md:p-6 rounded-lg shadow-md">
-                    <h2 className="text-base sm:text-lg md:text-xl font-bold text-amber-900 mb-3 sm:mb-4">Informations importantes</h2>
+                    <h2
+                      className="text-base sm:text-lg md:text-xl font-bold mb-3 sm:mb-4"
+                      style={{ color: carnetDesign.infoCardTitleColor }}
+                    >
+                      {carnetDesign.infoCardTitle || 'Informations importantes'}
+                    </h2>
                     <div className="space-y-3 sm:space-y-4">
-                      <div className="p-2 sm:p-3 md:p-4 bg-amber-50 border-l-4 border-amber-500 rounded">
-                        <h3 className="text-sm sm:text-base font-semibold text-amber-800">Règles de chasse</h3>
-                        <p className="text-xs sm:text-sm text-amber-700 mt-1">
-                          Consultez les réglementations en vigueur dans votre région avant toute activité de chasse.
-                          Les périodes d'ouverture et les quotas sont stricts.
-                        </p>
-                      </div>
-
-                      <div className="p-2 sm:p-3 md:p-4 bg-blue-50 border-l-4 border-blue-500 rounded">
-                        <h3 className="text-sm sm:text-base font-semibold text-blue-800">Sécurité</h3>
-                        <ul className="list-disc pl-4 sm:pl-5 text-xs sm:text-sm text-blue-700 space-y-1 mt-1">
-                          <li>Portez un gilet de chasse haute visibilité</li>
-                          <li>Vérifiez toujours votre matériel</li>
-                          <li>Respectez les zones d'exclusion</li>
-                        </ul>
-                      </div>
-
-                      <div className="p-2 sm:p-3 md:p-4 bg-green-50 border-l-4 border-green-500 rounded">
-                        <h3 className="text-sm sm:text-base font-semibold text-green-800">Contacts utiles</h3>
-                        <div className="text-xs sm:text-sm text-green-700 mt-1 space-y-2">
-                          <p className="break-words">Service des Eaux et Forêts : <span className="font-medium">+221 33 831 01 01</span> / BP: 1831 Dakar-Hann</p>
-                          <p className="break-words">Urgences : <span className="font-medium">18</span> (Sapeurs-Pompiers)</p>
-                        </div>
-                      </div>
+                      {carnetVisibleSections.map((sec) => {
+                        const colors = getCarnetSectionColors(sec);
+                        const lines = sec.content
+                          .split('\n')
+                          .map((l) => l.trim())
+                          .filter(Boolean);
+                        return (
+                          <div
+                            key={sec.id}
+                            className="p-2 sm:p-3 md:p-4 border-l-4 rounded"
+                            style={{
+                              backgroundColor: colors.bg,
+                              borderLeftColor: colors.border,
+                            }}
+                          >
+                            <h3
+                              className="text-sm sm:text-base font-semibold"
+                              style={{ color: colors.title }}
+                            >
+                              {sec.title}
+                            </h3>
+                            {sec.type === 'list' ? (
+                              <ul
+                                className="list-disc pl-4 sm:pl-5 text-xs sm:text-sm space-y-1 mt-1"
+                                style={{ color: colors.text }}
+                              >
+                                {lines.map((line, i) => (
+                                  <li key={i}>{line}</li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <div
+                                className="text-xs sm:text-sm mt-1 whitespace-pre-line break-words space-y-1"
+                                style={{ color: colors.text }}
+                              >
+                                {sec.content}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>

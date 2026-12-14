@@ -7,6 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { useCarnetOffline } from '@/hooks/useCarnetOffline';
+import { useResolvedCarnetDesign } from '@/hooks/useCarnetDesign';
 import { SLOW_POLLING_FALLBACK_MS, useSocketConnected } from '@/hooks/use-notifications';
 import { LocalOutboxImage } from '@/components/carnet/LocalOutboxImage';
 import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
@@ -174,6 +175,22 @@ export default function HuntingActivities() {
   }, []);
 
   const isGuide = user?.role === 'hunting-guide';
+  const carnetDesign = useResolvedCarnetDesign({
+    userId: user?.id ?? null,
+    isGuide,
+    permitCategoryKeys: (Array.isArray(hunterPermits) ? hunterPermits : []).flatMap((p: any) => [
+      p?.categoryId,
+      p?.type,
+    ]),
+    permitGenres: [
+      (user as any)?.category,
+      (user as any)?.hunterCategory,
+      ...(Array.isArray(hunterPermits) ? hunterPermits : []).flatMap((p: any) => [
+        p?.categoryId,
+        p?.type,
+      ]),
+    ],
+  });
   const { data: guideProfile } = useQuery<{ id: number } | null>({
     queryKey: ['/api/guides', user?.id, 'lite'],
     queryFn: async () => {
@@ -520,11 +537,25 @@ export default function HuntingActivities() {
         <div className="container mx-auto max-w-4xl px-2 sm:px-4 pt-1.5 pb-2 sm:py-3 flex-1 flex flex-col min-h-0 overflow-hidden">
           <div className="mb-2 shrink-0">
             <Tabs value="activites" onValueChange={(v) => { if (v === 'carnet') setLocation('/hunting-reports'); }} className="w-full">
-              <TabsList className="grid grid-cols-2 bg-[#0b3d2e] border border-emerald-700/50 rounded-lg w-full p-1 shadow-md">
-                <TabsTrigger value="carnet" className="flex items-center justify-center gap-2 data-[state=active]:bg-amber-500 data-[state=active]:text-amber-950 text-emerald-100 font-serif transition-all">
+              <TabsList
+                className="grid grid-cols-2 border border-white/15 rounded-lg w-full p-1 shadow-md"
+                style={{ backgroundColor: carnetDesign.tabsBg }}
+              >
+                <TabsTrigger
+                  value="carnet"
+                  className="flex items-center justify-center gap-2 font-serif transition-all"
+                  style={{ color: carnetDesign.titleColor }}
+                >
                   Carnet de Chasse
                 </TabsTrigger>
-                <TabsTrigger value="activites" className="flex items-center justify-center gap-2 data-[state=active]:bg-amber-500 data-[state=active]:text-amber-950 text-emerald-100 font-serif transition-all">
+                <TabsTrigger
+                  value="activites"
+                  className="flex items-center justify-center gap-2 font-serif transition-all"
+                  style={{
+                    backgroundColor: carnetDesign.tabsActiveBg,
+                    color: carnetDesign.tabsActiveText,
+                  }}
+                >
                   <FileText className="h-4 w-4" />
                   Mes Activités
                 </TabsTrigger>

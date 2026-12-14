@@ -21,6 +21,7 @@ import { AlertTriangle, CalendarIcon, CheckCircle2, Edit, FileText, Info, Loader
 import ShapefileImportPanel from "@/components/settings/ShapefileImportPanel";
 import { compressImageFilesToWebp } from "@/lib/imageCompression";
 import LayerTableManagerPanel from "@/components/settings/LayerTableManagerPanel";
+import CarnetDesignerPanel from "@/components/settings/CarnetDesignerPanel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FaDrawPolygon, FaGlobeEurope, FaLeaf, FaMapMarkedAlt, FaTree, FaPaw } from "react-icons/fa";
@@ -2818,6 +2819,7 @@ export default function Settings() {
             <TabsTrigger value="regions-zones" className="px-2 sm:px-3">Régions et Shp</TabsTrigger>
             <TabsTrigger value="codes-infractions" className="px-2 sm:px-3">Codes Infractions</TabsTrigger>
             <TabsTrigger value="localites" className="px-2 sm:px-3">Localités</TabsTrigger>
+            <TabsTrigger value="carnet-design" className="px-2 sm:px-3 whitespace-nowrap">Carnet de Chasse</TabsTrigger>
           </TabsList>
 
           <Dialog open={campaignInfoModal.open} onOpenChange={(o) => setCampaignInfoModal(prev => ({ ...prev, open: o }))}>
@@ -6885,6 +6887,11 @@ export default function Settings() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+      </TabsContent>
+
+      {/* Onglet Carnet de Chasse & Carte Permis PDF */}
+      <TabsContent value="carnet-design" className="min-w-0">
+        <CarnetDesignerPanel permitCategories={categories} />
       </TabsContent>
 
       {/* Modal d'erreur de suppression de Type de Zone Protégée */}

@@ -3,6 +3,7 @@ import { format } from "date-fns";
 import QRCode from "qrcode";
 // Importation statique remplacée par des URLs directes pour éviter les problèmes d'import
 import { Hunter, Permit } from "@shared/schema";
+import { useResolvedCarnetDesign } from "@/hooks/useCarnetDesign";
 
 const permitCardQrCache = new Map<string, string>();
 
@@ -64,6 +65,14 @@ const computeServiceLocation = (roleLike: string, regionRaw: string, zoneRaw: st
 };
 
 export default function PermitCard({ permit, hunter }: PermitCardProps) {
+  const permitDesign = useResolvedCarnetDesign({
+    userId: (hunter as any)?.userId ?? (hunter as any)?.user_id ?? null,
+    isGuide: false,
+    permitCategoryKeys: [(permit as any)?.categoryId, permit?.type],
+    permitGenres: [(hunter as any)?.category, (permit as any)?.categoryId, permit?.type],
+  });
+  const pdfStyle = permitDesign.permitPdf;
+
   // URLs directes des images pour éviter les problèmes d'import
   const senegalFlag = "https://upload.wikimedia.org/wikipedia/commons/f/fd/Flag_of_Senegal.svg";
   const eauxForetsLogo = "/logo_forets.png";
@@ -236,14 +245,46 @@ export default function PermitCard({ permit, hunter }: PermitCardProps) {
   }, [qrData]);
 
   return (
-    <div className="max-w-3xl mx-auto bg-white border border-gray-200 rounded-lg overflow-hidden shadow-md p-3 sm:p-6 print:shadow-none">
+    <div
+      className="max-w-3xl mx-auto rounded-lg overflow-hidden shadow-md print:shadow-none border-2"
+      style={{
+        backgroundColor: pdfStyle.cardBgColor,
+        borderColor: pdfStyle.borderColor,
+      }}
+    >
       {/* Entête */}
-      <div className="flex flex-col sm:flex-row justify-between items-center gap-4 border-b pb-4 mb-4">
+      <div
+        className={`flex flex-col sm:flex-row justify-between items-center gap-4 border-b p-3 sm:p-5 mb-4 ${
+          pdfStyle.showColoredHeaderBanner ? '' : 'bg-transparent'
+        }`}
+        style={
+          pdfStyle.showColoredHeaderBanner
+            ? {
+                background: `linear-gradient(135deg, ${pdfStyle.headerBgFrom}, ${pdfStyle.headerBgTo})`,
+                color: pdfStyle.headerTextColor,
+              }
+            : { borderBottomColor: pdfStyle.borderColor }
+        }
+      >
         <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-start">
           <img src={senegalFlag} alt="Drapeau du Sénégal" className="h-8 sm:h-10 shrink-0" />
           <div className="text-left flex-1 sm:flex-initial">
-            <div className="font-bold text-green-800 text-xs sm:text-base leading-tight">RÉPUBLIQUE DU SÉNÉGAL</div>
-            <div className="text-[10px] sm:text-sm text-green-700 leading-tight mt-0.5">Ministère de l'Environnement et de la Transition Écologique</div>
+            <div
+              className="font-bold text-xs sm:text-base leading-tight"
+              style={{
+                color: pdfStyle.showColoredHeaderBanner ? pdfStyle.headerTextColor : pdfStyle.accentTextColor,
+              }}
+            >
+              RÉPUBLIQUE DU SÉNÉGAL
+            </div>
+            <div
+              className="text-[10px] sm:text-sm leading-tight mt-0.5 opacity-90"
+              style={{
+                color: pdfStyle.showColoredHeaderBanner ? pdfStyle.headerTextColor : pdfStyle.accentTextColor,
+              }}
+            >
+              Ministère de l'Environnement et de la Transition Écologique
+            </div>
           </div>
           <img src={eauxForetsLogo} alt="Logo Eaux et Forêts" className="h-10 sm:h-16 shrink-0 sm:hidden block" />
         </div>
@@ -253,11 +294,21 @@ export default function PermitCard({ permit, hunter }: PermitCardProps) {
         </div>
       </div>
 
+      <div className="px-3 sm:px-6 pb-3 sm:pb-6">
       {/* Titre */}
       <div className="text-center my-2 sm:my-4">
-        <h1 className="text-lg sm:text-2xl font-bold uppercase text-green-900">PERMIS DE CHASSE</h1>
+        <h1 className="text-lg sm:text-2xl font-bold uppercase" style={{ color: pdfStyle.accentTextColor }}>
+          PERMIS DE CHASSE
+        </h1>
         {renewalCount > 0 && (
-          <span className="inline-block mt-1 sm:mt-2 px-2 sm:px-3 py-0.5 sm:py-1 text-[10px] sm:text-xs font-semibold rounded-full bg-green-100 text-green-700 border border-green-200">
+          <span
+            className="inline-block mt-1 sm:mt-2 px-2 sm:px-3 py-0.5 sm:py-1 text-[10px] sm:text-xs font-semibold rounded-full border"
+            style={{
+              backgroundColor: pdfStyle.badgeBgColor,
+              color: pdfStyle.badgeTextColor,
+              borderColor: pdfStyle.borderColor,
+            }}
+          >
             Renouvelé
           </span>
         )}
@@ -398,6 +449,7 @@ export default function PermitCard({ permit, hunter }: PermitCardProps) {
             <p className="italic">Document officiel - Le titulaire doit présenter ce permis sur demande des autorités.</p>
           </div>
         </div>
+      </div>
       </div>
     </div>
   );
