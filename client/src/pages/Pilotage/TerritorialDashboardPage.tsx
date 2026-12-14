@@ -81,8 +81,9 @@ interface TerritorialOverviewResponse {
   extraDomains?: Array<{ codeSlug: string; nomDomaine: string; agentsCount: number }>;
 }
 
-type TabKey = "chasse" | "reboisement" | "alerte" | "inbox-alerts" | "sms" | "map" | `extra:${string}`;
+type TabKey = "chasse" | "reboisement" | "alerte" | "sms" | "map" | `extra:${string}`;
 type ChasseSubTab = "synthese" | "regions" | "categories" | "especes" | "infractions" | "alertes" | "recette" | "armes";
+type AlerteSubTab = "synthese" | "inbox";
 
 const NATURE_LABELS: Record<string, string> = {
   feux_de_brousse: "Feux de brousse",
@@ -120,6 +121,7 @@ export default function TerritorialDashboardPage() {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState<TabKey>("chasse");
   const [chasseSubTab, setChasseSubTab] = useState<ChasseSubTab>("synthese");
+  const [alerteSubTab, setAlerteSubTab] = useState<AlerteSubTab>("synthese");
   const [refreshing, setRefreshing] = useState(false);
   const [smsReplyTarget, setSmsReplyTarget] = useState<{ identifier: string; label: string } | null>(null);
   const [liveUnreadSmsCount, setLiveUnreadSmsCount] = useState<number | null>(null);
@@ -220,12 +222,11 @@ export default function TerritorialDashboardPage() {
     const list: Array<{ key: TabKey; label: string }> = [];
     if (chasse) list.push({ key: "chasse", label: "Situation Chasse" });
     if (reboisement) list.push({ key: "reboisement", label: "Reboisement" });
-    if (alerte) list.push({ key: "alerte", label: "Alertes" });
     for (const dom of extraDomains) {
       list.push({ key: `extra:${dom.codeSlug}`, label: dom.nomDomaine });
     }
     return list;
-  }, [chasse, reboisement, alerte, extraDomains]);
+  }, [chasse, reboisement, extraDomains]);
 
   // Compteur léger de SMS non lus pour la pastille du bandeau haut
   const { data: smsInboxPreview } = useQuery<any[]>({
@@ -253,11 +254,15 @@ export default function TerritorialDashboardPage() {
   // Sélectionner automatiquement le premier onglet de domaine disponible
   // sans écraser les onglets dédiés (Alertes, SMS, Carte dynamique)
   useEffect(() => {
-    if (activeTab === "inbox-alerts" || activeTab === "sms" || activeTab === "map") return;
-    if (availableTabs.length > 0 && !availableTabs.some((t) => t.key === activeTab)) {
-      setActiveTab(availableTabs[0].key);
+    if (activeTab === "alerte" || activeTab === "sms" || activeTab === "map") return;
+    if (availableTabs.length > 0) {
+      if (!availableTabs.some((t) => t.key === activeTab)) {
+        setActiveTab(availableTabs[0].key);
+      }
+    } else if (alerte || data) {
+      setActiveTab("alerte");
     }
-  }, [availableTabs, activeTab]);
+  }, [availableTabs, activeTab, alerte, data]);
 
   // Recalculer la taille Leaflet dès l'ouverture de l'onglet Carte dynamique
   useEffect(() => {
@@ -325,7 +330,8 @@ export default function TerritorialDashboardPage() {
   const handleExportExcel = () =>
     guardPilotageExport(() => {
     if (
-      ((activeTab === "chasse" && chasseSubTab !== "synthese") || activeTab === "alerte") &&
+      ((activeTab === "chasse" && chasseSubTab !== "synthese") ||
+        (activeTab === "alerte" && alerte && alerteSubTab === "synthese")) &&
       embeddedExportFnRef.current
     ) {
       void embeddedExportFnRef.current();
@@ -693,15 +699,15 @@ export default function TerritorialDashboardPage() {
 
             <button
               type="button"
-              onClick={() => setActiveTab("inbox-alerts")}
-              aria-current={activeTab === "inbox-alerts" ? "page" : undefined}
-              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-xl px-3 sm:px-3.5 text-xs sm:text-[13px] whitespace-nowrap border-2 transition-all duration-150 active:border-amber-400 active:ring-2 active:ring-amber-300/60 active:scale-[0.98] focus-visible:outline-none focus-visible:border-amber-400 focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
-                activeTab === "inbox-alerts"
+              onClick={() => setActiveTab("alerte")}
+              aria-current={activeTab === "alerte" ? "page" : undefined}
+              className={`inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-xl px-3 sm:px-3.5 text-xs sm:text-[13px] whitespace-nowrap shrink-0 border-2 transition-all duration-150 active:border-amber-400 active:ring-2 active:ring-amber-300/60 active:scale-[0.98] focus-visible:outline-none focus-visible:border-amber-400 focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
+                activeTab === "alerte"
                   ? "bg-white border-amber-400 text-slate-950 font-semibold shadow-xs ring-2 ring-amber-300/45"
                   : "bg-white/75 border-slate-200/80 text-slate-700 font-medium hover:bg-white hover:text-slate-950 hover:border-amber-300/90"
               }`}
             >
-              <Bell className={`h-3.5 w-3.5 ${activeTab === "inbox-alerts" ? "text-amber-600" : "text-emerald-700"}`} />
+              <Bell className={`h-3.5 w-3.5 shrink-0 ${activeTab === "alerte" ? "text-amber-600" : "text-emerald-700"}`} />
               <span>Alertes</span>
               {(alerte?.unreadAlerts ?? 0) > 0 && (
                 <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-semibold leading-none">
@@ -805,6 +811,40 @@ export default function TerritorialDashboardPage() {
                     }`}
                   >
                     {sub.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        {/* Sous-onglets Alertes unifiés : Synthèse KPI & Boîte d'alertes */}
+        {activeTab === "alerte" && alerte && (
+          <div className="w-full overflow-x-auto bg-[#d2e7dd]/90 border-b border-emerald-900/10 px-3 sm:px-5 lg:px-6">
+            <div className="inline-flex items-center gap-1 sm:gap-2 min-w-max">
+              {(
+                [
+                  { key: "synthese" as AlerteSubTab, label: "Synthèse KPI" },
+                  { key: "inbox" as AlerteSubTab, label: "Boîte d'alertes", badge: alerte.unreadAlerts },
+                ] as Array<{ key: AlerteSubTab; label: string; badge?: number }>
+              ).map((sub) => {
+                const isSubActive = alerteSubTab === sub.key;
+                return (
+                  <button
+                    key={sub.key}
+                    type="button"
+                    onClick={() => setAlerteSubTab(sub.key)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs sm:text-[13px] transition-all whitespace-nowrap shrink-0 border-b-2 active:border-amber-400 ${
+                      isSubActive
+                        ? "border-amber-500 text-emerald-950 font-semibold"
+                        : "border-transparent text-slate-700 hover:text-emerald-950 hover:border-amber-400/60 font-medium"
+                    }`}
+                  >
+                    <span>{sub.label}</span>
+                    {(sub.badge ?? 0) > 0 && (
+                      <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-semibold leading-none">
+                        {sub.badge}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -1010,66 +1050,65 @@ export default function TerritorialDashboardPage() {
         </div>
       )}
 
-      {/* ══════════════════ SITUATION ALERTES ══════════════════ */}
-      {activeTab === "alerte" && alerte && (
-        <div className="w-full space-y-6">
-          <Suspense
-            fallback={
-              <div className="w-full py-10 flex items-center justify-center gap-3 text-emerald-800">
-                <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
-                <span className="text-sm font-medium">Chargement du suivi analytique des alertes…</span>
-              </div>
-            }
-          >
-            <LazyNationalStatistics
-              embedded
-              hideEmbeddedTabs
-              controlledTab="alertes"
-              onRegisterExport={registerEmbeddedExport}
-              territorialScope={{
+      {/* ══════════════════ ALERTES UNIFIÉES (SYNTHÈSE KPI & BOÎTE TERRAIN) ══════════════════ */}
+      {activeTab === "alerte" && (
+        alerte && alerteSubTab === "synthese" ? (
+          <div className="w-full space-y-6">
+            <Suspense
+              fallback={
+                <div className="w-full py-10 flex items-center justify-center gap-3 text-emerald-800">
+                  <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
+                  <span className="text-sm font-medium">Chargement du suivi analytique des alertes…</span>
+                </div>
+              }
+            >
+              <LazyNationalStatistics
+                embedded
+                hideEmbeddedTabs
+                controlledTab="alertes"
+                onRegisterExport={registerEmbeddedExport}
+                territorialScope={{
+                  level: scope.level,
+                  region: scope.region,
+                  departement: scope.departement,
+                  arrondissement: scope.arrondissement,
+                  commune: scope.commune,
+                  territoryDisplay: scope.territoryDisplay,
+                  subZoneHeading: scope.subZoneHeading,
+                  subZoneBreakdown:
+                    chasse?.breakdownBySubZone ??
+                    alerte.breakdownBySubZone.map((z) => ({
+                      zone: z.zone,
+                      hunters: 0,
+                      guides: 0,
+                      activePermits: 0,
+                      pendingRequests: 0,
+                      permitsRevenue: 0,
+                      taxesRevenue: 0,
+                      infractions: 0,
+                    })),
+                }}
+              />
+            </Suspense>
+          </div>
+        ) : (
+          <div className="w-full space-y-4">
+            <PilotageAlertsPanel
+              scope={{
                 level: scope.level,
                 region: scope.region,
                 departement: scope.departement,
                 arrondissement: scope.arrondissement,
                 commune: scope.commune,
                 territoryDisplay: scope.territoryDisplay,
-                subZoneHeading: scope.subZoneHeading,
-                subZoneBreakdown:
-                  chasse?.breakdownBySubZone ??
-                  alerte.breakdownBySubZone.map((z) => ({
-                    zone: z.zone,
-                    hunters: 0,
-                    guides: 0,
-                    activePermits: 0,
-                    pendingRequests: 0,
-                    permitsRevenue: 0,
-                    taxesRevenue: 0,
-                    infractions: 0,
-                  })),
+              }}
+              onReplyBySms={(identifier, label) => {
+                setSmsReplyTarget({ identifier, label });
+                setActiveTab("sms");
               }}
             />
-          </Suspense>
-        </div>
-      )}
-
-      {/* ══════════════════ BOÎTE DES ALERTES TERRAIN ══════════════════ */}
-      {activeTab === "inbox-alerts" && (
-        <div className="w-full space-y-4">
-          <PilotageAlertsPanel
-            scope={{
-              level: scope.level,
-              region: scope.region,
-              departement: scope.departement,
-              arrondissement: scope.arrondissement,
-              commune: scope.commune,
-              territoryDisplay: scope.territoryDisplay,
-            }}
-            onReplyBySms={(identifier, label) => {
-              setSmsReplyTarget({ identifier, label });
-              setActiveTab("sms");
-            }}
-          />
-        </div>
+          </div>
+        )
       )}
 
       </div>
