@@ -7,12 +7,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/contexts/AuthContext";
-import { useNavMenuPolicy } from "@/hooks/useNavMenuPolicy";
 import { useToast } from "@/hooks/use-toast";
-import { useAppearanceStore } from "@/stores/useAppearanceStore";
 import { isElectronDesktop } from "@/utils/environment";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, LogOut, PawPrint, RefreshCw, Settings, SlidersHorizontal, User } from "lucide-react";
+import { ChevronDown, LogOut, PawPrint, RefreshCw, Settings, User } from "lucide-react";
 import { useEffect, useState } from "react";
 import { MdLogout, MdMenu } from 'react-icons/md';
 import { useLocation } from "wouter";
@@ -27,14 +25,11 @@ export default function Header({ hideMenuToggle = false, isPilotage = false }: H
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [, setLocation] = useLocation();
-  const { isMenuPageVisible } = useNavMenuPolicy();
-  const openAppearancePanel = useAppearanceStore((s) => s.openPanel);
   const [showRefresh, setShowRefresh] = useState<boolean>(true);
   const [showLogout, setShowLogout] = useState<boolean>(true);
 
   const isSuperAdmin = (user as any)?.isSuperAdmin === true;
   const isDesktopApp = isElectronDesktop();
-  const canOpenAppearance = isSuperAdmin || isMenuPageVisible('appearance');
 
   // Écouter les événements globaux pour masquer/afficher le bouton Actualiser
   useEffect(() => {
@@ -255,24 +250,17 @@ export default function Header({ hideMenuToggle = false, isPilotage = false }: H
                 </div>
                 <DropdownMenuSeparator />
                 {!isSuperAdmin && (
-                  <DropdownMenuItem
-                    onSelect={() => setLocation('/profile')}
-                    className="gap-2 cursor-pointer rounded-lg text-xs"
-                  >
-                    <User className="h-3.5 w-3.5 text-slate-600 shrink-0" />
-                    <span>Mon Profil</span>
-                  </DropdownMenuItem>
+                  <>
+                    <DropdownMenuItem
+                      onSelect={() => setLocation('/profile')}
+                      className="gap-2 cursor-pointer rounded-lg text-xs"
+                    >
+                      <User className="h-3.5 w-3.5 text-slate-600 shrink-0" />
+                      <span>Mon Profil</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                  </>
                 )}
-                {canOpenAppearance && (
-                  <DropdownMenuItem
-                    onSelect={() => openAppearancePanel()}
-                    className="gap-2 cursor-pointer rounded-lg text-xs"
-                  >
-                    <SlidersHorizontal className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>Apparence</span>
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
                 {showLogout && (
                   <DropdownMenuItem
                     onSelect={() => logout()}

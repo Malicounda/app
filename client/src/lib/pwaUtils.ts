@@ -90,7 +90,7 @@ export function registerServiceWorker() {
       return;
     }
 
-    window.addEventListener('load', () => {
+    const registerNow = () => {
       navigator.serviceWorker.register('/service-worker.js')
         .then(registration => {
           console.log('Service Worker enregistré avec succès:', registration.scope);
@@ -127,7 +127,13 @@ export function registerServiceWorker() {
         .catch(error => {
           console.error('Erreur lors de l\'enregistrement du Service Worker:', error);
         });
-    });
+    };
+
+    if (document.readyState === 'complete') {
+      registerNow();
+    } else {
+      window.addEventListener('load', registerNow, { once: true });
+    }
 
     // Recharger la page dès que le nouveau Service Worker prend le contrôle
     let refreshing = false;

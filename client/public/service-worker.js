@@ -1,5 +1,5 @@
 // Service Worker pour la PWA / Desktop de Gestion des Permis de Chasse
-const CACHE_NAME = 'permis-chasse-cache-v9';
+const CACHE_NAME = 'permis-chasse-cache-v10';
 const OFFLINE_URL = '/offline.html';
 
 const PRECACHE_ASSETS = [
@@ -20,9 +20,9 @@ async function cacheUrlsResilient(cache, urls, batchSize = 6) {
     await Promise.allSettled(
       slice.map(async (url) => {
         try {
-          const existing = await cache.match(url);
+          const existing = await cache.match(url, { ignoreVary: true });
           if (existing) return;
-          const resp = await fetch(url, { cache: 'no-cache' });
+          const resp = await fetch(url, { credentials: 'same-origin' });
           if (resp && resp.ok) {
             await cache.put(url, resp);
           }
@@ -190,10 +190,7 @@ self.addEventListener('fetch', (event) => {
                 event.request.url.endsWith('.tsx') || 
                 event.request.url.endsWith('.ts') || 
                 event.request.url.endsWith('.jsx') || 
-                event.request.url.endsWith('.svg') || 
-                event.request.url.endsWith('.png') || 
-                event.request.url.endsWith('.ico') || 
-                event.request.url.endsWith('.json') || 
+                event.request.url.includes('/sw-precache-manifest.json') ||
                 (event.request.url.includes('/src/') && (event.request.url.endsWith('.js') || event.request.url.endsWith('.ts') || event.request.url.endsWith('.tsx')));
   
   if (isDev) {
@@ -291,7 +288,7 @@ self.addEventListener('fetch', (event) => {
         })
         .catch((err) => {
           // Si réseau indisponible, essayer le cache
-          return caches.match(event.request)
+          return caches.match(event.request, { ignoreVary: true })
             .then((cachedResponse) => {
               if (cachedResponse) {
                 const headers = new Headers(cachedResponse.headers);
@@ -329,20 +326,20 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(async () => {
           return (
-            (await caches.match(event.request)) ||
-            (await caches.match('/login')) ||
-            (await caches.match('/index.html')) ||
-            (await caches.match('/')) ||
-            (await caches.match(OFFLINE_URL))
+            (await caches.match(event.request, { ignoreVary: true })) ||
+            (await caches.match('/login', { ignoreVary: true })) ||
+            (await caches.match('/index.html', { ignoreVary: true })) ||
+            (await caches.match('/', { ignoreVary: true })) ||
+            (await caches.match(OFFLINE_URL, { ignoreVary: true }))
           );
         })
     );
     return;
   }
 
-  // Autres ressources statiques - Stratégie Stale-While-Revalidate
+  // Autres ressources statiques - Stratégie Cache First avec rafraîchissement en arrière-plan (ignoreVary pour Nginx gzip)
   event.respondWith(
-    caches.match(event.request)
+    caches.match(event.request, { ignoreVary: true })
       .then((cachedResponse) => {
         const fetchPromise = fetch(event.request)
           .then((networkResponse) => {
