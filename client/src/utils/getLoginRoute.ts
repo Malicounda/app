@@ -1,6 +1,6 @@
 import { resolveDomainConfig } from "@/lib/domainConfig";
 import { queryClient } from "@/lib/queryClient";
-import { getClientChannel, resolveApiUrl } from "@/utils/environment";
+import { getClientChannel, isElectronLocalBundle, resolveApiUrl } from "@/utils/environment";
 
 export interface PortalDomaine {
   id: number;
@@ -47,6 +47,7 @@ export function resolveDomainLoginTarget(
 function getApkForcedLoginRoute(): string | null {
   if (typeof window === "undefined") return null;
   try {
+    if (isElectronLocalBundle()) return "/login";
     const ua = window.navigator.userAgent || "";
     if (ua.includes("ChasseAPK")) return "/login";
     if (

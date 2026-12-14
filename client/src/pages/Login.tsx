@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "@/hooks/use-toast";
+import { isElectronLocalBundle } from "@/utils/environment";
 import { getHomePage } from "@/utils/navigation";
 
 import "../styles/login.css";
@@ -63,8 +64,10 @@ export default function Login() {
   const { icon: DomainIcon, logoUrl } = useDomainVisual('CHASSE');
 
   useEffect(() => {
-    const isChasseApkCheck = typeof navigator !== 'undefined' && navigator.userAgent.includes('ChasseAPK');
-    if (isChasseApkCheck || isAuthenticated || isDomainsLoading || isDomainsError) return;
+    const isLockedChasseApp =
+      (typeof navigator !== 'undefined' && navigator.userAgent.includes('ChasseAPK')) ||
+      isElectronLocalBundle();
+    if (isLockedChasseApp || isAuthenticated || isDomainsLoading || isDomainsError) return;
     if (visibleDomaines.length === 0) {
       try { localStorage.setItem("domain", "SYSTEM"); } catch {}
       setLocation("/connexion", { replace: true });
@@ -149,6 +152,7 @@ export default function Login() {
   }, [form]);
 
   const isChasseApk = typeof navigator !== 'undefined' && navigator.userAgent.includes('ChasseAPK');
+  const isLockedChasseClient = isChasseApk || isElectronLocalBundle();
 
   const onSubmit = async (values: z.infer<typeof loginSchema>) => {
     try {
@@ -184,7 +188,7 @@ export default function Login() {
   }
 
   if (
-    !isChasseApk &&
+    !isLockedChasseClient &&
     !isAuthenticated &&
     !isDomainsLoading &&
     !isDomainsError &&
