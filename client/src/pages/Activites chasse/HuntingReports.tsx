@@ -340,6 +340,10 @@ export default function HuntingReports() {
     [setPreviewObjectUrl]
   );
 
+  const handleCloseCamera = useCallback(() => {
+    setIsCameraOpen(false);
+  }, []);
+
   const retakePhoto = useCallback(() => {
     setHasCaptured(false);
     setPhotoFile(null);
@@ -1639,7 +1643,7 @@ export default function HuntingReports() {
           open={isCameraOpen}
           title={selectedSpecies ? (isCustomSpecies ? 'Espèce non listée' : selectedSpecies.name) : undefined}
           onCapture={handleFullscreenCapture}
-          onClose={() => setIsCameraOpen(false)}
+          onClose={handleCloseCamera}
         />
       </div>
     </div>

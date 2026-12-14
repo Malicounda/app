@@ -70,6 +70,10 @@ export function FullscreenCameraOverlay({
   zoomRef.current = zoom;
   const zoomCapsRef = useRef<ZoomCapabilities>(DEFAULT_DIGITAL_ZOOM);
   zoomCapsRef.current = zoomCaps;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onCaptureRef = useRef(onCapture);
+  onCaptureRef.current = onCapture;
 
   const stopStream = useCallback(() => {
     streamSessionRef.current += 1;
@@ -245,13 +249,13 @@ export function FullscreenCameraOverlay({
       if (e.key === 'Escape') {
         e.preventDefault();
         stopStream();
-        onClose();
+        onCloseRef.current();
       }
     };
     const onVisibility = () => {
       if (document.hidden) {
         stopStream();
-        onClose();
+        onCloseRef.current();
       }
     };
 
@@ -263,7 +267,7 @@ export function FullscreenCameraOverlay({
       document.removeEventListener('visibilitychange', onVisibility);
       stopStream();
     };
-  }, [open, startStream, stopStream, onClose]);
+  }, [open, startStream, stopStream]);
 
   const toggleTorch = useCallback(async () => {
     const track = videoTrackRef.current;
@@ -295,7 +299,7 @@ export function FullscreenCameraOverlay({
       });
       if (compressed) {
         stopStream();
-        onCapture(compressed);
+        onCaptureRef.current(compressed);
       }
     } finally {
       window.setTimeout(() => {
@@ -303,7 +307,7 @@ export function FullscreenCameraOverlay({
         setIsCapturing(false);
       }, 120);
     }
-  }, [isReady, isCapturing, stopStream, onCapture]);
+  }, [isReady, isCapturing, stopStream]);
 
   const handleTouchStart = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length === 2) {
@@ -372,53 +376,16 @@ export function FullscreenCameraOverlay({
         )}
       </div>
 
-      {/* État de chargement ou d'erreur */}
-      {!isReady && (
-        <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 text-center">
-          {error ? (
-            <div className="max-w-xs w-full rounded-2xl bg-slate-900/90 border border-white/15 p-5 shadow-2xl">
-              <Camera className="h-9 w-9 mx-auto mb-3 text-amber-400" />
-              <p className="text-sm font-semibold text-white">{error}</p>
-              <div className="mt-4 flex items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    stopStream();
-                    onClose();
-                  }}
-                  className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
-                >
-                  Fermer
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void startStream()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
-                >
-                  <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-                  Réessayer
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col items-center gap-3">
-              <div className="h-10 w-10 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-              <span className="text-xs font-medium text-white/85">Ouverture de la caméra...</span>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Barre supérieure (Fermer | Espèce | Torche) */}
+      {/* Barre supérieure toujours ancrée en haut (Fermer | Espèce | Torche) */}
       <div
-        className="relative z-20 flex items-center justify-between gap-2 px-4 pb-2"
+        className="relative z-20 flex items-center justify-between gap-2 px-4 pb-2 shrink-0"
         style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))' }}
       >
         <button
           type="button"
           onClick={() => {
             stopStream();
-            onClose();
+            onCloseRef.current();
           }}
           aria-label="Fermer la caméra"
           className="h-10 w-10 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md border border-white/15 flex items-center justify-center text-white shrink-0 active:scale-95 transition-all"
@@ -449,6 +416,43 @@ export function FullscreenCameraOverlay({
           <div className="w-10 shrink-0" aria-hidden />
         )}
       </div>
+
+      {/* État de chargement ou d'erreur */}
+      {!isReady && (
+        <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 text-center">
+          {error ? (
+            <div className="max-w-xs w-full rounded-2xl bg-slate-900/90 border border-white/15 p-5 shadow-2xl">
+              <Camera className="h-9 w-9 mx-auto mb-3 text-amber-400" />
+              <p className="text-sm font-semibold text-white">{error}</p>
+              <div className="mt-4 flex items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopStream();
+                    onCloseRef.current();
+                  }}
+                  className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                >
+                  Fermer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void startStream()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                  Réessayer
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-3">
+              <div className="h-10 w-10 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+              <span className="text-xs font-medium text-white/85">Ouverture de la caméra...</span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Espace central transparent laissant voir tout le capteur */}
       {isReady && <div className="relative z-10 flex-1 min-h-0" />}

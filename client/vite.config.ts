@@ -4,8 +4,8 @@ import path from 'path'
 import { defineConfig } from 'vite'
 import mkcert from 'vite-plugin-mkcert'
 
-// Vérifier si on est en mode développement
-const isDev = process.env.NODE_ENV !== 'production'
+// Vérifier si on est en mode développement (jamais pendant Vitest pour éviter mkcert réseau en CI)
+const isDev = process.env.NODE_ENV !== 'production' && !process.env.VITEST
 
 // Détecter l'IP locale IPv4 (non interne) pour HMR si VITE_HMR_HOST non défini
 function getLocalExternalIP(): string | undefined {
