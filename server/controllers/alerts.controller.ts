@@ -1,6 +1,6 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { NextFunction, Request, Response } from 'express';
-import { agents, alerts, notifications, rolesMetier, users } from '../../shared/schema.js';
+import { agents, alerts, notifications, rolesMetier, userDomains, users } from '../../shared/schema.js';
 import { db } from '../db.js';
 import { storage } from '../storage.js';
 import { persistMessageAttachment, readMessageAttachment } from '../lib/messageAttachmentStorage.js';
@@ -1106,22 +1106,22 @@ export const createAlert = async (req: Request, res: Response, next: NextFunctio
         const normEffectiveRegion = normalize(effectiveRegion);
         const normAlertDepartement = normalize(alertDepartement);
 
-        // 1) Agents régionaux: filtrage côté JS pour être insensible aux accents/majuscules
+        // 1) Agents régionaux actifs : filtrage côté JS pour être insensible aux accents/majuscules
         let regionalAgents: { id: number }[] = [];
         if (normEffectiveRegion) {
             const candidates = await db.select({ id: users.id as any, region: users.region as any })
                 .from(users as any)
-                .where(eq(users.role as any, 'agent'));
+                .where(and(eq(users.role as any, 'agent'), eq(users.isActive as any, true as any)) as any);
             regionalAgents = candidates.filter(u => normalize(u.region) === normEffectiveRegion)
                                        .map(u => ({ id: u.id }));
         }
 
-        // 2) Agents de secteur du département de l'alerte (si dispo)
+        // 2) Agents de secteur actifs du département de l'alerte (si dispo)
         let sectorAgents: { id: number }[] = [];
         if (normAlertDepartement) {
             const candidates = await db.select({ id: users.id as any, departement: users.departement as any })
                 .from(users as any)
-                .where(eq(users.role as any, 'sub-agent'));
+                .where(and(eq(users.role as any, 'sub-agent'), eq(users.isActive as any, true as any)) as any);
             sectorAgents = candidates.filter(u => normalize(u.departement) === normAlertDepartement)
                                      .map(u => ({ id: u.id }));
         }
@@ -1165,35 +1165,46 @@ export const createAlert = async (req: Request, res: Response, next: NextFunctio
                 .map((u: any) => ({ id: u.id }));
         }
 
-        // 2ter) Rôles métier par défaut (isDefault) : agents terrain dans la même zone
-        // Ils reçoivent également les alertes de leur région ou département
-        let defaultRoleUsers: { id: number }[] = [];
+        // 2ter) Agents actifs affectés au domaine ALERTE dans la même zone :
+        // si l'agent a un département renseigné -> filtrage sur son département ; sinon -> sur sa région.
+        let alerteDomainUsers: { id: number }[] = [];
         if (normEffectiveRegion || normAlertDepartement) {
             const candidates = await db
                 .select({
                     id: users.id as any,
+                    role: users.role as any,
                     region: users.region as any,
                     departement: users.departement as any,
                 })
                 .from(users as any)
-                .innerJoin(agents as any, eq(agents.userId as any, users.id as any))
-                .innerJoin(rolesMetier as any, eq(rolesMetier.id as any, agents.roleMetierId as any))
-                .where(and(eq((rolesMetier as any).isDefault as any, true as any), eq(users.isActive as any, true as any)) as any);
+                .innerJoin(userDomains as any, eq(userDomains.userId as any, users.id as any))
+                .where(and(
+                    sql`UPPER(TRIM(${userDomains.domain})) = 'ALERTE'`,
+                    eq(userDomains.active as any, true as any),
+                    eq(users.isActive as any, true as any)
+                ) as any);
 
-            defaultRoleUsers = candidates
+            alerteDomainUsers = candidates
                 .filter((u: any) => {
-                    const okRegion = normEffectiveRegion ? normalize(u.region) === normEffectiveRegion : false;
-                    const okDept = normAlertDepartement ? normalize(u.departement) === normAlertDepartement : false;
-                    return okRegion || okDept;
+                    const roleLower = String(u.role || '').toLowerCase();
+                    if (roleLower === 'hunter' || roleLower === 'hunting-guide' || roleLower === 'amodiataire') {
+                        return false;
+                    }
+                    const uDept = normalize(u.departement);
+                    if (uDept) {
+                        return Boolean(normAlertDepartement && uDept === normAlertDepartement);
+                    }
+                    const uReg = normalize(u.region);
+                    return Boolean(normEffectiveRegion && uReg && uReg === normEffectiveRegion);
                 })
                 .map((u: any) => ({ id: u.id }));
         }
 
-        // 3) Admins: toujours inclus comme destinataires
+        // 3) Admins actifs : inclus comme destinataires
         let admins: { id: number }[] = [];
         admins = await db.select({ id: users.id as any })
             .from(users as any)
-            .where(eq(users.role as any, 'admin'));
+            .where(and(eq(users.role as any, 'admin'), eq(users.isActive as any, true as any)) as any);
 
         // 4) Amodiataires concernés si l'alerte émane d'un guide ou chasseur rattaché ou situé dans leur zone amodiée
         let amodiataireRecipients: { id: number }[] = [];
@@ -1251,7 +1262,7 @@ export const createAlert = async (req: Request, res: Response, next: NextFunctio
 
         // Fusionner, dedupliquer, et exclure l'emetteur
         const recipientMap = new Map<number, true>();
-        for (const r of [...regionalAgents, ...sectorAgents, ...supervisorUsers, ...defaultRoleUsers, ...admins, ...amodiataireRecipients]) {
+        for (const r of [...regionalAgents, ...sectorAgents, ...supervisorUsers, ...alerteDomainUsers, ...admins, ...amodiataireRecipients]) {
             if (r.id !== authenticatedUser.id) recipientMap.set(r.id, true);
         }
         const recipients = Array.from(recipientMap.keys()).map(id => ({ id }));
@@ -1265,7 +1276,7 @@ export const createAlert = async (req: Request, res: Response, next: NextFunctio
                 regionalAgents: regionalAgents.length,
                 sectorAgents: sectorAgents.length,
                 supervisorUsers: supervisorUsers.length,
-                defaultRoleUsers: defaultRoleUsers.length,
+                alerteDomainUsers: alerteDomainUsers.length,
                 admins: admins.length,
                 totalUnique: recipients.length,
             }
