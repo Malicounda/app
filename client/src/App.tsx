@@ -239,13 +239,14 @@ function Router() {
   // Plus aucune logique de redirection globale ici pour éviter les conflits.
 
   if (isLoading) {
-    const isApkSplash =
-      typeof navigator !== 'undefined' &&
-      (navigator.userAgent.includes('ChasseAPK') ||
-        navigator.userAgent.includes('AlerteAPK') ||
-        Boolean((window as any)?.Capacitor?.isNativePlatform?.()));
-    if (isApkSplash) {
-      return <div className="min-h-screen bg-white" />;
+    const hasNativeSplash =
+      clientChannel === 'desktop' ||
+      (typeof navigator !== 'undefined' &&
+        (navigator.userAgent.includes('ChasseAPK') ||
+          navigator.userAgent.includes('AlerteAPK') ||
+          Boolean((window as any)?.Capacitor?.isNativePlatform?.())));
+    if (hasNativeSplash) {
+      return <div className="min-h-screen bg-[#f8fafc]" />;
     }
     return <SplashScreen message={wasAuthenticatedRef.current ? "Déconnexion en cours..." : "Connexion en cours..."} />;
   }

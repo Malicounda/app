@@ -179,6 +179,10 @@ export default function Login() {
     }
   };
 
+  if (isAuthenticated && user) {
+    return null;
+  }
+
   if (
     !isChasseApk &&
     !isAuthenticated &&

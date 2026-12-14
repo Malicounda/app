@@ -373,7 +373,14 @@ export default function ApiCenterPage() {
     }));
   }, [performanceQuery.data]);
 
-  const overview = overviewQuery.data;
+  const overview =
+    overviewQuery.data &&
+    typeof overviewQuery.data === "object" &&
+    !Array.isArray(overviewQuery.data) &&
+    "health" in overviewQuery.data &&
+    overviewQuery.data.health
+      ? overviewQuery.data
+      : undefined;
 
   return (
     <div className="space-y-5 w-full px-2 sm:px-4 py-3">
@@ -444,37 +451,37 @@ export default function ApiCenterPage() {
                   <div className="p-3 rounded-md border">
                     <div className="text-muted-foreground text-xs">En attente (buffer)</div>
                     <div className="text-lg font-semibold">
-                      {overview?.health.telemetryCollector.buffered ?? 0}
+                      {overview?.health?.telemetryCollector?.buffered ?? 0}
                     </div>
                   </div>
                   <div className="p-3 rounded-md border">
                     <div className="text-muted-foreground text-xs">Capturés</div>
                     <div className="text-lg font-semibold">
-                      {overview?.health.telemetryCollector.enqueued ?? 0}
+                      {overview?.health?.telemetryCollector?.enqueued ?? 0}
                     </div>
                   </div>
                   <div className="p-3 rounded-md border">
                     <div className="text-muted-foreground text-xs">Persistés (flush)</div>
                     <div className="text-lg font-semibold">
-                      {overview?.health.telemetryCollector.flushed ?? 0}
+                      {overview?.health?.telemetryCollector?.flushed ?? 0}
                     </div>
                   </div>
                   <div className="p-3 rounded-md border">
                     <div className="text-muted-foreground text-xs">Évictions (buffer plein)</div>
                     <div className="text-lg font-semibold">
-                      {overview?.health.telemetryCollector.dropped ?? 0}
+                      {overview?.health?.telemetryCollector?.dropped ?? 0}
                     </div>
                   </div>
                   <div className="p-3 rounded-md border">
                     <div className="text-muted-foreground text-xs">Échecs flush SQL</div>
                     <div className="text-lg font-semibold">
-                      {overview?.health.telemetryCollector.failedFlushes ?? 0}
+                      {overview?.health?.telemetryCollector?.failedFlushes ?? 0}
                     </div>
                   </div>
                   <div className="p-3 rounded-md border">
                     <div className="text-muted-foreground text-xs">Purgés</div>
                     <div className="text-lg font-semibold">
-                      {overview?.health.telemetryCollector.purged ?? 0}
+                      {overview?.health?.telemetryCollector?.purged ?? 0}
                     </div>
                   </div>
                 </CardContent>
@@ -1242,7 +1249,7 @@ export default function ApiCenterPage() {
                 <CardTitle className="text-xs font-medium text-muted-foreground">
                   Disponibilité &amp; Base
                 </CardTitle>
-                {overview?.health.dbHealthy ? (
+                {overview?.health?.dbHealthy ? (
                   <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
                 ) : (
                   <XCircle className="h-4 w-4 text-rose-500 shrink-0" />
@@ -1252,13 +1259,13 @@ export default function ApiCenterPage() {
                 <div className="text-xl font-bold">
                   {overviewQuery.isLoading
                     ? "..."
-                    : overview?.health.dbHealthy
+                    : overview?.health?.dbHealthy
                       ? "Opérationnel"
                       : "Dégradé"}
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
-                  DB : {overview?.health.dbLatencyMs ?? 0} ms - Uptime :{" "}
-                  {overview ? formatUptime(overview.health.uptimeSeconds) : "-"}
+                  DB : {overview?.health?.dbLatencyMs ?? 0} ms - Uptime :{" "}
+                  {overview?.health ? formatUptime(overview.health.uptimeSeconds) : "-"}
                 </p>
               </CardContent>
             </Card>
@@ -1272,11 +1279,11 @@ export default function ApiCenterPage() {
               </CardHeader>
               <CardContent className="px-4 pb-3.5">
                 <div className="text-xl font-bold tabular-nums">
-                  {overview?.summary.totalRequests ?? 0}
+                  {overview?.summary?.totalRequests ?? 0}
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Erreurs : {overview?.summary.errorRatePercent ?? 0}% ({overview?.summary.error4xx ?? 0} 4xx /{" "}
-                  {overview?.summary.error5xx ?? 0} 5xx)
+                  Erreurs : {overview?.summary?.errorRatePercent ?? 0}% ({overview?.summary?.error4xx ?? 0} 4xx /{" "}
+                  {overview?.summary?.error5xx ?? 0} 5xx)
                 </p>
               </CardContent>
             </Card>
@@ -1290,10 +1297,10 @@ export default function ApiCenterPage() {
               </CardHeader>
               <CardContent className="px-4 pb-3.5">
                 <div className="text-xl font-bold tabular-nums">
-                  {overview?.summary.avgDurationMs ?? 0} ms
+                  {overview?.summary?.avgDurationMs ?? 0} ms
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
-                  p50 : {overview?.summary.p50DurationMs ?? 0} ms - p95 : {overview?.summary.p95DurationMs ?? 0} ms
+                  p50 : {overview?.summary?.p50DurationMs ?? 0} ms - p95 : {overview?.summary?.p95DurationMs ?? 0} ms
                 </p>
               </CardContent>
             </Card>
@@ -1307,11 +1314,11 @@ export default function ApiCenterPage() {
               </CardHeader>
               <CardContent className="px-4 pb-3.5">
                 <div className="text-xl font-bold tabular-nums">
-                  {overview?.summary.conflict409 ?? 0}
+                  {overview?.summary?.conflict409 ?? 0}
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
-                  {overview?.health.nodeVersion ?? "Node"} - Heap {overview?.health.memoryMb.heapUsed ?? 0} MB / RSS{" "}
-                  {overview?.health.memoryMb.rss ?? 0} MB
+                  {overview?.health?.nodeVersion ?? "Node"} - Heap {overview?.health?.memoryMb?.heapUsed ?? 0} MB / RSS{" "}
+                  {overview?.health?.memoryMb?.rss ?? 0} MB
                 </p>
               </CardContent>
             </Card>
