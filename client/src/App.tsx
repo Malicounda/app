@@ -130,7 +130,6 @@ const TriageDashboard = lazy(() => import("@/pages/triage/TriageDashboard"));
 import AppErrorDialog from "@/components/ui/AppErrorDialog";
 import AppearanceManager from "@/components/appearance/AppearanceManager";
 import AppearanceDialog from "@/components/appearance/AppearanceDialog";
-import DesktopTitleBar from "@/components/layout/DesktopTitleBar";
 import { queryClient } from "./lib/queryClient";
 
 function ProfileRouteGuard() {
@@ -1489,7 +1488,6 @@ function AppContent() {
   return (
     <>
       <GlobalThemeLoader />
-      <DesktopTitleBar />
       <AppearanceManager />
       <AppearanceDialog />
       <NetworkStatusBanner />

@@ -20,6 +20,19 @@ export function initPWA() {
       console.warn('[PWA] Erreur initialisation IndexedDB:', err);
     });
 
+  // Permettre au logiciel Desktop Electron (menu Paramètres) de déclencher une synchronisation manuelle
+  if (typeof window !== 'undefined') {
+    window.addEventListener('scodi:sync-offline-now', () => {
+      syncPendingRequests()
+        .then(({ success, failed }) => {
+          window.dispatchEvent(
+            new CustomEvent('scodi:offline-sync-result', { detail: { success, failed } })
+          );
+        })
+        .catch(() => {});
+    });
+  }
+
   // Configurer les écouteurs de connectivité
   setupConnectivityListeners(
     () => {
@@ -48,9 +61,11 @@ const isElectron = typeof window !== 'undefined' && (
 // Fonction pour enregistrer le service worker
 export function registerServiceWorker() {
   const isCapacitor = typeof window !== 'undefined' && !!(window as any).Capacitor;
-  // En environnement Electron ou Capacitor, ne pas enregistrer de service worker
-  if (isElectron || isCapacitor) {
-    console.log('PWA: exécution native détectée, pas d\'enregistrement de Service Worker');
+  // En environnement Capacitor natif (bundle embarqué https://localhost), ne pas enregistrer de service worker.
+  // Sur Desktop Electron (https://syscodi.org avec partition persistante), le Service Worker est activé pour
+  // garantir le démarrage et le fonctionnement complet hors-ligne même après fermeture/réouverture du logiciel.
+  if (isCapacitor || (isElectron && location.protocol !== 'https:')) {
+    console.log('PWA: exécution native locale détectée, pas d\'enregistrement de Service Worker');
     return;
   }
 
@@ -1782,7 +1797,12 @@ export function createOfflineFetch() {
     const isAuthRequest = url.includes('/api/auth/');
 
     try {
-      // Ajouter un timeout pour les requêtes API (évite l'attente infinie quand Render est en sleep)
+      // Basculer immédiatement en mode hors-ligne sans attendre le timeout réseau si le navigateur/Electron signale offline
+      if (isApiRequest && typeof navigator !== 'undefined' && navigator.onLine === false) {
+        throw new TypeError('Offline');
+      }
+
+      // Ajouter un timeout pour les requêtes API (évite l'attente infinie quand le serveur est injoignable)
       // Exclure les requêtes d'authentification pour éviter les AbortError lors du réveil du serveur
       let response: Response;
       if (isApiRequest && !init?.signal && !isAuthRequest) {
@@ -1799,6 +1819,11 @@ export function createOfflineFetch() {
         }
       } else {
         response = await originalFetch(input, init);
+      }
+
+      // Si le Service Worker renvoie son marqueur synthétique hors-ligne (503 X-SW-Offline), basculer sur le cache IndexedDB
+      if (isApiRequest && response.status === 503 && response.headers.get('X-SW-Offline') === '1') {
+        throw new TypeError('Service Worker offline');
       }
 
       // Cache automatique des réponses GET API réussies dans IndexedDB

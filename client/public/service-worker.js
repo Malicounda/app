@@ -1,9 +1,10 @@
-// Service Worker pour la PWA de Gestion des Permis de Chasse
-const CACHE_NAME = 'permis-chasse-cache-v7';
+// Service Worker pour la PWA / Desktop de Gestion des Permis de Chasse
+const CACHE_NAME = 'permis-chasse-cache-v8';
 const OFFLINE_URL = '/offline.html';
 
 const PRECACHE_ASSETS = [
   '/',
+  '/login',
   '/index.html',
   '/offline.html',
   '/manifest.json',
@@ -166,20 +167,10 @@ self.addEventListener('fetch', (event) => {
 
   const req = event.request;
 
-  // Ne jamais tenter de mettre en cache les requêtes non-GET (POST/PUT/DELETE/...) 
+  // Ne jamais intercepter les requêtes non-GET (POST/PUT/PATCH/DELETE) :
+  // laisser la couche applicative createOfflineFetch() (pwaUtils.ts) capturer l'absence de réseau
+  // afin d'enregistrer automatiquement la mutation dans IndexedDB (pendingSync) et la synchroniser au retour du réseau.
   if (req.method !== 'GET') {
-    event.respondWith(
-      fetch(req).catch((error) => {
-        console.error('Service Worker: Fetch failed for non-GET request:', req.url, error);
-        // Retourner une erreur formattée au lieu de laisser l'exception non gérée
-        // (les exceptions non gérées dans le SW sont souvent interprétées comme des erreurs CORS par Chrome)
-        return new Response(JSON.stringify({ error: "Network error or Server unreachable" }), {
-          status: 503,
-          statusText: "Service Unavailable",
-          headers: { 'Content-Type': 'application/json' }
-        });
-      })
-    );
     return;
   }
 
@@ -271,7 +262,7 @@ self.addEventListener('fetch', (event) => {
               return new Response(JSON.stringify({ error: "Network error or Server unreachable" }), {
                 status: 503,
                 statusText: "Service Unavailable",
-                headers: { 'Content-Type': 'application/json' }
+                headers: { 'Content-Type': 'application/json', 'X-SW-Offline': '1' }
               });
             });
         })
@@ -279,21 +270,27 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Requêtes de navigation (HTML) - Stratégie Network First
+  // Requêtes de navigation (HTML) - Stratégie Network First avec fallback SPA garanti hors-ligne
   if (event.request.mode === 'navigate') {
     event.respondWith(
       fetch(event.request)
         .then((networkResponse) => {
-          const responseToCache = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseToCache);
-          });
+          if (networkResponse && networkResponse.ok) {
+            const responseToCache = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, responseToCache).catch(() => {});
+            });
+          }
           return networkResponse;
         })
-        .catch(() => {
-          return caches.match(event.request).then((cachedResponse) => {
-            return cachedResponse || caches.match('/index.html') || caches.match('/') || caches.match(OFFLINE_URL);
-          });
+        .catch(async () => {
+          return (
+            (await caches.match(event.request)) ||
+            (await caches.match('/login')) ||
+            (await caches.match('/index.html')) ||
+            (await caches.match('/')) ||
+            (await caches.match(OFFLINE_URL))
+          );
         })
     );
     return;
