@@ -68,7 +68,7 @@ const config: CapacitorConfig = {
       autoDeleteBundles: true,
       autoBlockRolledBackBundles: true,
       readyTimeout: 10000,
-      httpTimeout: 60000,
+      httpTimeout: 180000,
     },
   },
 };

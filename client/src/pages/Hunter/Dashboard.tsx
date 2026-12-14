@@ -931,9 +931,7 @@ export default function HunterDashboard() {
                                   ? 'Pièces à corriger'
                                   : dossierStatus?.expiredForNewCampaign
                                     ? 'Validation requise'
-                                    : documentsArr.length === 0
-                                      ? 'Déposez vos pièces'
-                                      : null;
+                                    : null;
                             if (!badgeText) return null;
                             return (
                               <span className={`mt-1 inline-block rounded-full px-1.5 py-0.5 text-[9px] font-semibold leading-tight ${
