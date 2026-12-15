@@ -133,7 +133,7 @@ export const getZones = async (req: Request, res: Response) => {
     `;
 
     const qZones = type
-      ? sql`${baseZones} WHERE type = ${type} ORDER BY id DESC`
+      ? sql`${baseZones} WHERE LOWER(type) = LOWER(${type}) ORDER BY id DESC`
       : sql`${baseZones} ORDER BY id DESC`;
 
     const rowsZones = await db.execute(qZones);
@@ -940,10 +940,8 @@ export const getZonesCounts = async (req: Request, res: Response) => {
     const out: Record<string, number> = { zic: 0, amodiee: 0, parc_visite: 0, regulation: 0 };
     for (const r of rows || []) {
       if (!r?.type) continue;
-      if (r.type === 'zic') out.zic += r.count;
-      else if (r.type === 'amodiee') out.amodiee += r.count;
-      else if (r.type === 'parc_visite') out.parc_visite += r.count;
-      else if (r.type === 'regulation') out.regulation += r.count;
+      const k = String(r.type).trim().toLowerCase();
+      out[k] = (out[k] || 0) + Number(r.count || 0);
     }
 
     return res.status(200).json(out);

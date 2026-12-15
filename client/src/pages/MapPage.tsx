@@ -1,8 +1,17 @@
 import { loadEcoZones } from '@/components/data/data';
 import { AbattageIcon, FeuxBrousseIcon } from '@/components/icons/CustomIcons';
 import AmodiataireMapView from '@/components/map/AmodiataireMapView';
+import { MapMenuIcon } from '@/components/map/MapMenuIcon';
 import MapComponent from '@/components/MapComponent';
 import { useAuth } from '@/contexts/AuthContext';
+import {
+  DEFAULT_MAP_SYSTEM_MENU_ITEMS,
+  DEFAULT_PROTECTED_ZONE_TYPES,
+  mergeMapSystemMenuItems,
+  type MapIconType,
+  type MapMenuSystemItem,
+  type ProtectedZonePlacement,
+} from '../../../shared/mapMenuConfig';
 import {
     DepartementProperties,
     GeoJSONProperties,
@@ -204,6 +213,294 @@ const FullMapPage: React.FC = () => {
   const [currentAmodieesGeoJson, setCurrentAmodieesGeoJson] = useState<GeoJSON.FeatureCollection | null>(null);
   const [currentParcVisiteGeoJson, setCurrentParcVisiteGeoJson] = useState<GeoJSON.FeatureCollection | null>(null);
   const [currentRegulationGeoJson, setCurrentRegulationGeoJson] = useState<GeoJSON.FeatureCollection | null>(null);
+  const [allHuntingZonesGeoJson, setAllHuntingZonesGeoJson] = useState<GeoJSON.FeatureCollection | null>(null);
+
+  // Configuration modulaire (source unique : zone_types, protected_zone_types, map_control_menu_config)
+  type DynamicHuntingType = {
+    id: number;
+    key: string;
+    label: string;
+    color: string;
+    isActive: boolean;
+    iconType: MapIconType;
+    iconValue: string;
+    sortOrder: number;
+    showInMapMenu: boolean;
+  };
+  type DynamicProtectedType = {
+    id?: number;
+    key: string;
+    label: string;
+    color: string;
+    isActive: boolean;
+    iconType: MapIconType;
+    iconValue: string;
+    sortOrder: number;
+    showInMapMenu: boolean;
+    placement: ProtectedZonePlacement;
+  };
+
+  const [huntingZoneTypesConfig, setHuntingZoneTypesConfig] = useState<DynamicHuntingType[]>([
+    { id: 1, key: 'zic', label: 'ZICs', color: '#3B82F6', isActive: true, iconType: 'builtin', iconValue: 'crosshairs', sortOrder: 1, showInMapMenu: true },
+    { id: 2, key: 'amodiee', label: 'Amodiées', color: '#F472B6', isActive: true, iconType: 'builtin', iconValue: 'crosshairs', sortOrder: 2, showInMapMenu: true },
+    { id: 3, key: 'parc_visite', label: 'Parcs', color: '#f59e0b', isActive: true, iconType: 'builtin', iconValue: 'paw', sortOrder: 3, showInMapMenu: true },
+    { id: 4, key: 'regulation', label: 'Régulation', color: '#dc2626', isActive: true, iconType: 'builtin', iconValue: 'bullseye', sortOrder: 4, showInMapMenu: true },
+  ]);
+  const [protectedZoneTypesConfig, setProtectedZoneTypesConfig] = useState<DynamicProtectedType[]>(
+    DEFAULT_PROTECTED_ZONE_TYPES.map((d) => ({ ...d, isActive: true, showInMapMenu: true }))
+  );
+  const [mapSystemMenuConfig, setMapSystemMenuConfig] = useState<MapMenuSystemItem[]>(DEFAULT_MAP_SYSTEM_MENU_ITEMS);
+  const [activeDynamicProtected, setActiveDynamicProtected] = useState<Record<string, boolean>>({});
+  const [activeDynamicHunting, setActiveDynamicHunting] = useState<Record<string, boolean>>({});
+
+  const normZoneKey = (s?: string | null) =>
+    String(s || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, '_')
+      .trim();
+
+  // Charger les configurations modulaires depuis l'API (avec rafraîchissement live lors d'une modification dans Paramètres)
+  useEffect(() => {
+    let cancelled = false;
+    const loadModularConfig = async () => {
+      try {
+        const [ztResp, pztResp, menuResp, allZonesResp] = await Promise.all([
+          apiRequest<any>({ url: '/api/settings/zone-types', method: 'GET' }).catch(() => null),
+          apiRequest<any>({ url: '/api/settings/protected-zone-types', method: 'GET' }).catch(() => null),
+          apiRequest<any>({ url: '/api/settings/map-menu-config', method: 'GET' }).catch(() => null),
+          apiRequest<GeoJSON.FeatureCollection>({ url: '/api/zones', method: 'GET' }).catch(() => null),
+        ]);
+        if (cancelled) return;
+
+        const ztRows = Array.isArray(ztResp?.data) ? ztResp.data : Array.isArray(ztResp) ? ztResp : null;
+        if (ztRows && ztRows.length > 0) {
+          const mappedZt: DynamicHuntingType[] = ztRows.map((r: any, idx: number) => ({
+            id: Number(r.id ?? idx + 1),
+            key: String(r.key || ''),
+            label: String(r.label || r.key || ''),
+            color: String(r.color || '#0ea5e9'),
+            isActive: Boolean(r.isActive ?? r.is_active ?? true),
+            iconType: (r.iconType ?? r.icon_type ?? 'builtin') as MapIconType,
+            iconValue: String(r.iconValue ?? r.icon_value ?? 'crosshairs'),
+            sortOrder: Number(r.sortOrder ?? r.sort_order ?? idx + 1),
+            showInMapMenu: (r.showInMapMenu ?? r.show_in_map_menu) !== false,
+          }));
+          mappedZt.sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label, 'fr'));
+          setHuntingZoneTypesConfig(mappedZt);
+        }
+
+        const pztRows = Array.isArray(pztResp?.data) ? pztResp.data : Array.isArray(pztResp) ? pztResp : null;
+        if (pztRows) {
+          const mappedPzt: DynamicProtectedType[] = pztRows.map((r: any, idx: number) => ({
+            id: Number(r.id ?? idx + 1),
+            key: String(r.key || ''),
+            label: String(r.label || r.key || ''),
+            color: String(r.color || '#065f46'),
+            isActive: Boolean(r.isActive ?? r.is_active ?? true),
+            iconType: (r.iconType ?? r.icon_type ?? 'builtin') as MapIconType,
+            iconValue: String(r.iconValue ?? r.icon_value ?? 'polygon'),
+            sortOrder: Number(r.sortOrder ?? r.sort_order ?? idx + 1),
+            showInMapMenu: (r.showInMapMenu ?? r.show_in_map_menu) !== false,
+            placement: ((r.placement ?? 'submenu') === 'main' ? 'main' : 'submenu') as ProtectedZonePlacement,
+          }));
+          mappedPzt.sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label, 'fr'));
+          setProtectedZoneTypesConfig(mappedPzt);
+        }
+
+        const menuRows = Array.isArray(menuResp?.data) ? menuResp.data : Array.isArray(menuResp) ? menuResp : null;
+        if (menuRows) {
+          setMapSystemMenuConfig(mergeMapSystemMenuItems(menuRows));
+        }
+
+        if (allZonesResp && Array.isArray(allZonesResp.features)) {
+          setAllHuntingZonesGeoJson(allZonesResp);
+        }
+      } catch (e) {
+        console.warn('[MapPage] Chargement config modulaire carte:', e);
+      }
+    };
+
+    void loadModularConfig();
+    const onUpdated = () => {
+      void loadModularConfig();
+    };
+    window.addEventListener('scodi:map-config-updated', onUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('scodi:map-config-updated', onUpdated);
+    };
+  }, []);
+
+  const sysMenuByKey = useMemo(() => {
+    const map = new Map<string, MapMenuSystemItem>();
+    for (const item of mapSystemMenuConfig) map.set(item.key, item);
+    return map;
+  }, [mapSystemMenuConfig]);
+
+  const getSysItem = (key: string): MapMenuSystemItem =>
+    sysMenuByKey.get(key) ||
+    DEFAULT_MAP_SYSTEM_MENU_ITEMS.find((d) => d.key === key) || {
+      key,
+      label: key,
+      visible: true,
+      iconType: 'builtin',
+      iconValue: 'marker',
+      color: '#111827',
+      sortOrder: 99,
+    };
+
+  const activeProtectedTypes = useMemo(
+    () => protectedZoneTypesConfig.filter((t) => t.isActive && t.showInMapMenu !== false),
+    [protectedZoneTypesConfig]
+  );
+  const submenuProtectedTypes = useMemo(
+    () => activeProtectedTypes.filter((t) => t.placement !== 'main'),
+    [activeProtectedTypes]
+  );
+  const mainProtectedTypes = useMemo(
+    () => activeProtectedTypes.filter((t) => t.placement === 'main'),
+    [activeProtectedTypes]
+  );
+  const activeHuntingTypes = useMemo(
+    () => huntingZoneTypesConfig.filter((t) => t.isActive && t.showInMapMenu !== false),
+    [huntingZoneTypesConfig]
+  );
+
+  const zoneTypeColors = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const t of huntingZoneTypesConfig) {
+      map[normZoneKey(t.key)] = t.color || '#0ea5e9';
+    }
+    return map;
+  }, [huntingZoneTypesConfig]);
+
+  const protectedGeoByType = useMemo(() => {
+    const byKey: Record<string, GeoJSON.FeatureCollection> = {};
+    const features = currentProtectedZonesGeoJson?.features || [];
+    for (const f of features) {
+      const k = normZoneKey((f as any)?.properties?.type);
+      if (!k) continue;
+      if (!byKey[k]) byKey[k] = { type: 'FeatureCollection', features: [] };
+      byKey[k].features.push(f);
+    }
+    return byKey;
+  }, [currentProtectedZonesGeoJson]);
+
+  const customHuntingGeoByType = useMemo(() => {
+    const byKey: Record<string, GeoJSON.FeatureCollection> = {};
+    const features = allHuntingZonesGeoJson?.features || [];
+    for (const f of features) {
+      const k = normZoneKey((f as any)?.properties?.type);
+      if (!k) continue;
+      if (!byKey[k]) byKey[k] = { type: 'FeatureCollection', features: [] };
+      byKey[k].features.push(f);
+    }
+    return byKey;
+  }, [allHuntingZonesGeoJson]);
+
+  const isHuntingKeyActive = (rawKey: string): boolean => {
+    const k = normZoneKey(rawKey);
+    if (k === 'zic') return finalShowZics;
+    if (k === 'amodiee') return finalShowAmodiees;
+    if (k === 'parc_visite') return finalShowParcVisite;
+    if (k === 'regulation') return finalShowRegulation;
+    return !!activeDynamicHunting[k];
+  };
+
+  const toggleHuntingKey = (rawKey: string) => {
+    const k = normZoneKey(rawKey);
+    if (k === 'zic') { setShowZics((v) => !v); return; }
+    if (k === 'amodiee') { setShowAmodiees((v) => !v); return; }
+    if (k === 'parc_visite') { setShowParcVisite((v) => !v); return; }
+    if (k === 'regulation') { setShowRegulation((v) => !v); return; }
+    setActiveDynamicHunting((prev) => ({ ...prev, [k]: !prev[k] }));
+  };
+
+  const getHuntingKeyCount = (rawKey: string): number => {
+    const k = normZoneKey(rawKey);
+    if (k === 'zic') return currentZicsGeoJson?.features?.length || 0;
+    if (k === 'amodiee') return currentAmodieesGeoJson?.features?.length || 0;
+    if (k === 'parc_visite') return currentParcVisiteGeoJson?.features?.length || 0;
+    if (k === 'regulation') return currentRegulationGeoJson?.features?.length || 0;
+    return customHuntingGeoByType[k]?.features?.length || (zonesCounts as any)?.[k] || 0;
+  };
+
+  const dynamicZoneLayers = useMemo(() => {
+    const layers: Array<{
+      key: string;
+      label: string;
+      color: string;
+      geoJSON: GeoJSON.FeatureCollection | null;
+      visible: boolean;
+      isProtected?: boolean;
+    }> = [];
+
+    // 1. Toutes les couches de zones protégées pilotées par protected_zone_types
+    for (const pt of activeProtectedTypes) {
+      const k = normZoneKey(pt.key);
+      layers.push({
+        key: `prot_${k}`,
+        label: pt.label,
+        color: pt.color || '#065f46',
+        geoJSON: protectedGeoByType[k] || null,
+        visible: !!activeDynamicProtected[k],
+        isProtected: true,
+      });
+    }
+
+    // 2. Tous les types de zones de chasse personnalisés (en dehors des 4 couches dédiées)
+    const builtinHuntingKeys = new Set(['zic', 'amodiee', 'parc_visite', 'regulation']);
+    for (const ht of activeHuntingTypes) {
+      const k = normZoneKey(ht.key);
+      if (builtinHuntingKeys.has(k)) continue;
+      layers.push({
+        key: `hunt_${k}`,
+        label: ht.label,
+        color: ht.color || '#0ea5e9',
+        geoJSON: customHuntingGeoByType[k] || null,
+        visible: !!activeDynamicHunting[k],
+        isProtected: false,
+      });
+    }
+
+    return layers;
+  }, [
+    activeProtectedTypes,
+    protectedGeoByType,
+    activeDynamicProtected,
+    activeHuntingTypes,
+    customHuntingGeoByType,
+    activeDynamicHunting,
+  ]);
+
+  const dynamicLegendItems = useMemo(() => {
+    const items: Array<{ key: string; label: string; color: string }> = [];
+    for (const ht of activeHuntingTypes) {
+      if (isAlerteMapMode && normZoneKey(ht.key) === 'regulation') continue;
+      if (isHuntingKeyActive(ht.key)) {
+        items.push({ key: `h_${ht.key}`, label: ht.label, color: ht.color || '#0ea5e9' });
+      }
+    }
+    for (const pt of activeProtectedTypes) {
+      const k = normZoneKey(pt.key);
+      if (activeDynamicProtected[k]) {
+        items.push({ key: `p_${pt.key}`, label: pt.label, color: pt.color || '#065f46' });
+      }
+    }
+    return items;
+  }, [
+    activeHuntingTypes,
+    activeProtectedTypes,
+    activeDynamicProtected,
+    activeDynamicHunting,
+    finalShowZics,
+    finalShowAmodiees,
+    finalShowParcVisite,
+    finalShowRegulation,
+    isAlerteMapMode,
+  ]);
   const [regionStatuses, setRegionStatuses] = useState<RegionStatusData>({});
   const [colorizeRegionsByStatus, setColorizeRegionsByStatus] = useState(false);
   const [regionStatusDataLoaded, setRegionStatusDataLoaded] = useState(false);
@@ -1015,7 +1312,8 @@ const FullMapPage: React.FC = () => {
   // Charger Zones protégées (global) et répartir par type quand l'un des affichages est activé si cache manquant
   useEffect(() => {
     const ensureProtectedZones = async () => {
-      const anyProtectedOn = !!(showProtectedZones || showForetClassee || showReserve || showParcNational || showAireCommunautaire || showZoneTampon || showAMP || showExploitationForestiere || showEmpietement || showFeuxBrousse || showCarriere || showConcessionMiniere || showAutre);
+      const anyDynamicProtOn = Object.values(activeDynamicProtected).some(Boolean);
+      const anyProtectedOn = !!(anyDynamicProtOn || showProtectedZones || showForetClassee || showReserve || showParcNational || showAireCommunautaire || showZoneTampon || showAMP || showExploitationForestiere || showEmpietement || showFeuxBrousse || showCarriere || showConcessionMiniere || showAutre);
       if (!anyProtectedOn) return;
       if (currentProtectedZonesGeoJson) return;
       try {
@@ -1048,7 +1346,7 @@ const FullMapPage: React.FC = () => {
       }
     };
     ensureProtectedZones();
-  }, [showProtectedZones, showForetClassee, showReserve, showParcNational, showAireCommunautaire, showZoneTampon, showAMP, showExploitationForestiere, showEmpietement, showFeuxBrousse, showCarriere, showConcessionMiniere, showAutre, currentProtectedZonesGeoJson]);
+  }, [activeDynamicProtected, showProtectedZones, showForetClassee, showReserve, showParcNational, showAireCommunautaire, showZoneTampon, showAMP, showExploitationForestiere, showEmpietement, showFeuxBrousse, showCarriere, showConcessionMiniere, showAutre, currentProtectedZonesGeoJson]);
 
   useEffect(() => {
     const fetchRegionStatuses = async () => {
@@ -1565,8 +1863,8 @@ const FullMapPage: React.FC = () => {
           </button>
           <div className="map-controls-list">
           {/* Alertes en premier (désormais visible pour tous les rôles) */}
-          {true && (
-            <>
+          {getSysItem('alerts').visible && (
+            <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '4px', order: getSysItem('alerts').sortOrder }}>
               <button
                 className={`map-control-button alertes ${showAlerts ? 'active' : ''}`}
                 onClick={async () => {
@@ -1578,31 +1876,41 @@ const FullMapPage: React.FC = () => {
                 title={
                   isSupervisor
                     ? "Alertes de votre zone administrative (région, département, commune ou arrondissement)"
-                    : "Afficher/Masquer les alertes"
+                    : `Afficher/Masquer ${getSysItem('alerts').label}`
                 }
               >
-                {/* Icône sirène avec badge rouge pour les alertes quotidiennes (actives) */}
+                {/* Icône sirène (ou personnalisée) avec badge rouge pour les alertes quotidiennes */}
                 <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: controlsCollapsed ? 0 : 6 }}>
-                  <svg className="siren-icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-                    <defs>
-                      <linearGradient id="sirenGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#fecaca"/>
-                        <stop offset="100%" stopColor="#ef4444"/>
-                      </linearGradient>
-                      <filter id="sirenShadow" x="-20%" y="-20%" width="140%" height="140%">
-                        <feDropShadow dx="0" dy="1" stdDeviation="1.2" floodColor="rgba(0,0,0,0.35)"/>
-                      </filter>
-                    </defs>
-                    <g filter="url(#sirenShadow)">
-                      <path d="M6 12a6 6 0 1 1 12 0v2H6v-2z" fill="url(#sirenGrad)" stroke="#991b1b" strokeWidth="1"/>
-                      <rect x="5" y="14" width="14" height="3.5" rx="1.2" fill="#f3f4f6" stroke="#9ca3af" strokeWidth="1"/>
-                      <circle cx="12" cy="9" r="2.4" fill="#fee2e2"/>
-                    </g>
-                    <g stroke="#ef4444" strokeWidth="1.4" strokeLinecap="round">
-                      <path d="M3.5 8.5 L6 10"/>
-                      <path d="M20.5 8.5 L18 10"/>
-                    </g>
-                  </svg>
+                  {getSysItem('alerts').iconType === 'builtin' && getSysItem('alerts').iconValue === 'warning' ? (
+                    <svg className="siren-icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+                      <defs>
+                        <linearGradient id="sirenGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#fecaca"/>
+                          <stop offset="100%" stopColor="#ef4444"/>
+                        </linearGradient>
+                        <filter id="sirenShadow" x="-20%" y="-20%" width="140%" height="140%">
+                          <feDropShadow dx="0" dy="1" stdDeviation="1.2" floodColor="rgba(0,0,0,0.35)"/>
+                        </filter>
+                      </defs>
+                      <g filter="url(#sirenShadow)">
+                        <path d="M6 12a6 6 0 1 1 12 0v2H6v-2z" fill="url(#sirenGrad)" stroke="#991b1b" strokeWidth="1"/>
+                        <rect x="5" y="14" width="14" height="3.5" rx="1.2" fill="#f3f4f6" stroke="#9ca3af" strokeWidth="1"/>
+                        <circle cx="12" cy="9" r="2.4" fill="#fee2e2"/>
+                      </g>
+                      <g stroke="#ef4444" strokeWidth="1.4" strokeLinecap="round">
+                        <path d="M3.5 8.5 L6 10"/>
+                        <path d="M20.5 8.5 L18 10"/>
+                      </g>
+                    </svg>
+                  ) : (
+                    <MapMenuIcon
+                      iconType={getSysItem('alerts').iconType}
+                      iconValue={getSysItem('alerts').iconValue}
+                      color={getSysItem('alerts').color}
+                      size={18}
+                      fallbackIcon="warning"
+                    />
+                  )}
                   {criticalAlertsCount > 0 && (
                     <span
                       style={{
@@ -1627,7 +1935,7 @@ const FullMapPage: React.FC = () => {
                   )}
                 </span>
                 <span className="alertes-label" style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%' }}>
-                  <span>Alertes</span>
+                  <span>{getSysItem('alerts').label}</span>
                   {totalCriticalAlertsCount > 0 && (
                     <span style={{
                       marginLeft: 'auto',
@@ -1739,7 +2047,7 @@ const FullMapPage: React.FC = () => {
                   )}
                 </div>
               )}
-            </>
+            </div>
           )}
           {/* Infractions: badge total + bascule d'étiquettes par région */}
           <span ref={infractionsButtonRef as any}>
@@ -1795,18 +2103,28 @@ const FullMapPage: React.FC = () => {
           </span>
           {/* Puis les autres boutons */}
           {/* Bouton Régions: masqué pour chasseur/guide et domaine ALERTE */}
-          {!isAlerteMapMode && !(user?.role === 'hunter' || user?.role === 'hunting-guide') && (
-            <div style={{ width: '100%', position: 'relative' }}>
+          {!isAlerteMapMode && getSysItem('regions').visible && !(user?.role === 'hunter' || user?.role === 'hunting-guide') && (
+            <div style={{ width: '100%', position: 'relative', order: getSysItem('regions').sortOrder }}>
               <button
                 className={`map-control-button ${showRegions ? 'active' : ''}`}
                 onClick={() => setShowRegions(!showRegions)}
-                title="Afficher/Masquer les régions"
+                title={`Afficher/Masquer ${getSysItem('regions').label}`}
                 style={{ display: 'flex', alignItems: 'center', justifyContent: controlsCollapsed ? 'center' : 'space-between', gap: controlsCollapsed ? 0 : '8px' }}
                 aria-expanded={regionsExpanded}
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                  <img src="/icone_Senegal.ico" alt="Sénégal" style={{ width: 26, height: 26, flexShrink: 0, mixBlendMode: 'multiply', margin: '-4px -2px' }} />
-                  <span>Régions</span>
+                  {getSysItem('regions').iconType === 'builtin' && getSysItem('regions').iconValue === 'map' ? (
+                    <img src="/icone_Senegal.ico" alt="Sénégal" style={{ width: 26, height: 26, flexShrink: 0, mixBlendMode: 'multiply', margin: '-4px -2px' }} />
+                  ) : (
+                    <MapMenuIcon
+                      iconType={getSysItem('regions').iconType}
+                      iconValue={getSysItem('regions').iconValue}
+                      color={getSysItem('regions').color}
+                      size={17}
+                      fallbackIcon="map"
+                    />
+                  )}
+                  <span>{getSysItem('regions').label}</span>
                 </span>
                 <span
                   role="button"
@@ -1866,15 +2184,22 @@ const FullMapPage: React.FC = () => {
               )}
             </div>
           )}
-          {!isAlerteMapMode && (
+          {!isAlerteMapMode && getSysItem('statuses').visible && (
             <button
               className={`map-control-button ${colorizeRegionsByStatus ? 'active' : ''}`}
               onClick={() => setColorizeRegionsByStatus(!colorizeRegionsByStatus)}
               title="Afficher/Masquer la coloration par statuts"
               disabled={!showRegions && !showDepartements && !showCommunes && !showArrondissements}
+              style={{ order: getSysItem('statuses').sortOrder }}
             >
-              <FaPalette />
-              <span>Statuts</span>
+              <MapMenuIcon
+                iconType={getSysItem('statuses').iconType}
+                iconValue={getSysItem('statuses').iconValue}
+                color={getSysItem('statuses').color}
+                size={16}
+                fallbackIcon="palette"
+              />
+              <span>{getSysItem('statuses').label}</span>
             </button>
           )}
           {/* Domaine ALERTE : bouton direct Localités à la place de Départements */}
@@ -1883,7 +2208,7 @@ const FullMapPage: React.FC = () => {
               className={`map-control-button ${showLocalites ? 'active' : ''}`}
               onClick={() => setShowLocalites(!showLocalites)}
               title="Afficher/Masquer les localités de votre circonscription"
-              style={{ display: 'flex', alignItems: 'center', justifyContent: controlsCollapsed ? 'center' : 'space-between', gap: controlsCollapsed ? 0 : '8px' }}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: controlsCollapsed ? 'center' : 'space-between', gap: controlsCollapsed ? 0 : '8px', order: getSysItem('departements').sortOrder }}
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                 <FaMapMarkerAlt />
@@ -1898,18 +2223,24 @@ const FullMapPage: React.FC = () => {
             </button>
           )}
           {/* Bouton Départements: masqué pour chasseur/guide et domaine ALERTE */}
-          {!isAlerteMapMode && !(user?.role === 'hunter' || user?.role === 'hunting-guide') && (
-            <div style={{ width: '100%', position: 'relative' }}>
+          {!isAlerteMapMode && getSysItem('departements').visible && !(user?.role === 'hunter' || user?.role === 'hunting-guide') && (
+            <div style={{ width: '100%', position: 'relative', order: getSysItem('departements').sortOrder }}>
               <button
                 className={`map-control-button ${showDepartements ? 'active' : ''}`}
                 onClick={() => setShowDepartements(!showDepartements)}
-                title="Afficher/Masquer les départements"
+                title={`Afficher/Masquer ${getSysItem('departements').label}`}
                 style={{ display: 'flex', alignItems: 'center', justifyContent: controlsCollapsed ? 'center' : 'space-between', gap: controlsCollapsed ? 0 : '8px' }}
                 aria-expanded={departementsExpanded}
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                  <FaMapMarkedAlt />
-                  <span>Départements</span>
+                  <MapMenuIcon
+                    iconType={getSysItem('departements').iconType}
+                    iconValue={getSysItem('departements').iconValue}
+                    color={getSysItem('departements').color}
+                    size={16}
+                    fallbackIcon="layers"
+                  />
+                  <span>{getSysItem('departements').label}</span>
                 </span>
                 <span
                   role="button"
@@ -1997,13 +2328,13 @@ const FullMapPage: React.FC = () => {
             </div>
           )}
 
-          {/* Panneau Zones protégées dépliable HORIZONTALEMENT: masqué pour chasseur/guide */}
-          {!(user?.role === 'hunter' || user?.role === 'hunting-guide') && (
-            <div style={{ width: '100%', position: 'relative' }}>
+          {/* Panneau Zones protégées dynamique (source unique : protected_zone_types) */}
+          {getSysItem('protected_zones').visible && submenuProtectedTypes.length > 0 && !(user?.role === 'hunter' || user?.role === 'hunting-guide') && (
+            <div style={{ width: '100%', position: 'relative', order: getSysItem('protected_zones').sortOrder }}>
               <button
                 className={`map-control-button ${protectedZonesExpanded ? 'active' : ''}`}
                 onClick={() => setProtectedZonesExpanded(!protectedZonesExpanded)}
-                title="Afficher/Masquer les types de zones protégées"
+                title={`Afficher/Masquer ${getSysItem('protected_zones').label}`}
                 style={{
                   display: 'flex',
                   justifyContent: controlsCollapsed ? 'center' : 'space-between',
@@ -2013,8 +2344,14 @@ const FullMapPage: React.FC = () => {
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <FaDrawPolygon style={{ color: '#000000' }} />
-                  <span>Zones protégées</span>
+                  <MapMenuIcon
+                    iconType={getSysItem('protected_zones').iconType}
+                    iconValue={getSysItem('protected_zones').iconValue}
+                    color={getSysItem('protected_zones').color}
+                    size={16}
+                    fallbackIcon="polygon"
+                  />
+                  <span>{getSysItem('protected_zones').label}</span>
                 </div>
                 {(() => {
                   const count = Array.isArray(currentProtectedZonesGeoJson?.features) ? currentProtectedZonesGeoJson!.features.length : 0;
@@ -2030,7 +2367,7 @@ const FullMapPage: React.FC = () => {
                 </span>
               </button>
 
-              {/* Sous-panneaux dépliables HORIZONTALEMENT VERS LA GAUCHE */}
+              {/* Sous-panneaux générés dynamiquement depuis protected_zone_types */}
               {protectedZonesExpanded && (
                 <div style={{
                   position: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'relative' : 'absolute',
@@ -2049,292 +2386,114 @@ const FullMapPage: React.FC = () => {
                   border: (typeof window !== 'undefined' && window.innerWidth < 768) ? '1px solid #e5e7eb' : 'none',
                   zIndex: 1000,
                   width: (typeof window !== 'undefined' && window.innerWidth < 768) ? '100%' : 'auto',
-                  minWidth: (typeof window !== 'undefined' && window.innerWidth < 768) ? '100%' : '140px',
-                  maxWidth: (typeof window !== 'undefined' && window.innerWidth < 768) ? '100%' : '220px',
+                  minWidth: (typeof window !== 'undefined' && window.innerWidth < 768) ? '100%' : '150px',
+                  maxWidth: (typeof window !== 'undefined' && window.innerWidth < 768) ? '100%' : '230px',
                   maxHeight: (typeof window !== 'undefined' && window.innerWidth < 768) ? '220px' : 'calc(100vh - 120px)',
                   overflowY: 'auto'
                 }}>
-                  {/* Forêt classée */}
-                  <button
-                    className={`map-control-button ${showForetClassee ? 'active' : ''}`}
-                    onClick={() => setShowForetClassee(!showForetClassee)}
-                    style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', minWidth: 'auto' }}
-                    title="Forêt classée"
-                  >
-                    <FaTree style={{ color: '#065f46', fontSize: '16px' }} />
-                    <span className="protected-label">Forêt classée</span>
-                    {renderProtectedZoneCount(foretClasseeGeoJSON)}
-                  </button>
-
-                  {/* Réserve */}
-                  <button
-                    className={`map-control-button ${showReserve ? 'active' : ''}`}
-                    onClick={() => setShowReserve(!showReserve)}
-                    style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', minWidth: 'auto' }}
-                    title="Réserve"
-                  >
-                    <span className="protected-initials">RÉ</span>
-                    <span className="protected-label">Réserve</span>
-                    {renderProtectedZoneCount(reserveGeoJSON)}
-                  </button>
-
-                  {/* AMP */}
-                  <button
-                    className={`map-control-button ${showAMP ? 'active' : ''}`}
-                    onClick={() => setShowAMP(!showAMP)}
-                    style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', minWidth: 'auto' }}
-                    title="Aire marine protégée"
-                  >
-                    <FaWater style={{ color: '#0891b2', fontSize: '16px' }} />
-                    <span className="protected-label">AMP</span>
-                    {renderProtectedZoneCount(ampGeoJSON)}
-                  </button>
-
-                  {/* Zone tampon */}
-                  <button
-                    className={`map-control-button ${showZoneTampon ? 'active' : ''}`}
-                    onClick={() => setShowZoneTampon(!showZoneTampon)}
-                    style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', minWidth: 'auto' }}
-                    title="Zone tampon"
-                  >
-                    <FaShieldAlt style={{ color: '#34d399', fontSize: '16px' }} />
-                    <span className="protected-label">Zone tampon</span>
-                    {renderProtectedZoneCount(zoneTamponGeoJSON)}
-                  </button>
-
-                  {/* Exploitations Forestières */}
-                  <button
-                    className={`map-control-button ${showExploitationForestiere ? 'active' : ''}`}
-                    onClick={() => setShowExploitationForestiere(!showExploitationForestiere)}
-                    style={{
-                      fontSize: '11px',
-                      padding: '5px 8px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                      whiteSpace: 'nowrap',
-                      minWidth: 'auto'
-                    }}
-                    title="Exploitations forestières"
-                  >
-                    <GiWoodPile style={{ color: '#b45309' }} />
-                    <span className="protected-label">Exploit. forest.</span>
-                    {renderProtectedZoneCount(exploitationForestiereGeoJSON)}
-                  </button>
-
-                  {/* Empiétement */}
-                  <button
-                    className={`map-control-button ${showEmpietement ? 'active' : ''}`}
-                    onClick={() => setShowEmpietement(!showEmpietement)}
-                    style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', minWidth: 'auto' }}
-                    title="Empiétement"
-                  >
-                    <FaExclamationTriangle style={{ color: '#f59e0b', fontSize: '16px' }} />
-                    <span className="protected-label">Empiétement</span>
-                    {renderProtectedZoneCount(empietementGeoJSON)}
-                  </button>
-
-                  {/* Feux de brousse */}
-                  <button
-                    className={`map-control-button ${showFeuxBrousse ? 'active' : ''}`}
-                    onClick={() => setShowFeuxBrousse(!showFeuxBrousse)}
-                    style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', minWidth: 'auto' }}
-                    title="Feux de brousse"
-                  >
-                    <FeuxBrousseIcon size={16} style={{ color: '#ea580c' }} />
-                    <span className="protected-label">Feux de brousse</span>
-                    {renderProtectedZoneCount(feuxBrousseGeoJSON)}
-                  </button>
-
-                  {/* Carrière */}
-                  <button
-                    className={`map-control-button ${showCarriere ? 'active' : ''}`}
-                    onClick={() => setShowCarriere(!showCarriere)}
-                    style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', minWidth: 'auto' }}
-                    title="Carrière"
-                  >
-                    <span className="protected-initials">CA</span>
-                    <span className="protected-label">Carrière</span>
-                    {renderProtectedZoneCount(carriereGeoJSON)}
-                  </button>
-
-                  {/* Concession */}
-                  <button
-                    className={`map-control-button ${showConcessionMiniere ? 'active' : ''}`}
-                    onClick={() => setShowConcessionMiniere(!showConcessionMiniere)}
-                    style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', minWidth: 'auto' }}
-                    title="Concession"
-                  >
-                    <FaIndustry style={{ color: '#9333ea', fontSize: '16px' }} />
-                    <span className="protected-label">Concession</span>
-                    {renderProtectedZoneCount(concessionMiniereGeoJSON)}
-                  </button>
-
-                  {/* Autre */}
-                  <button
-                    className={`map-control-button ${showAutre ? 'active' : ''}`}
-                    onClick={() => setShowAutre(!showAutre)}
-                    style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', minWidth: 'auto' }}
-                    title="Autre"
-                  >
-                    <FaMapMarkerAlt style={{ color: '#6b7280', fontSize: '16px' }} />
-                    <span className="protected-label">Autre</span>
-                    {renderProtectedZoneCount(autreGeoJSON)}
-                  </button>
-
+                  {submenuProtectedTypes.map((pt) => {
+                    const k = normZoneKey(pt.key);
+                    const isOn = !!activeDynamicProtected[k];
+                    const fc = protectedGeoByType[k] || null;
+                    return (
+                      <button
+                        key={pt.key}
+                        className={`map-control-button ${isOn ? 'active' : ''}`}
+                        onClick={() => setActiveDynamicProtected((prev) => ({ ...prev, [k]: !prev[k] }))}
+                        style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap', minWidth: 'auto' }}
+                        title={pt.label}
+                      >
+                        <MapMenuIcon
+                          iconType={pt.iconType}
+                          iconValue={pt.iconValue}
+                          color={pt.color}
+                          size={16}
+                          fallbackIcon="polygon"
+                        />
+                        <span className="protected-label">{pt.label}</span>
+                        {renderProtectedZoneCount(fc)}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
           )}
-          {user?.role === 'hunter' || user?.role === 'hunting-guide' ? (
-            <>
-              <button
-                className={`map-control-button active`}
-                disabled
-                title="Toujours actif pour ce rôle"
-              >
-                <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: 6 }}>
-                  <FaCrosshairs />
-                  {(() => {
-                    const count = Array.isArray(currentZicsGeoJson?.features) ? currentZicsGeoJson!.features.length : 0;
-                    if (!count || count <= 0) return null;
-                    return (
-                      <span style={{ position: 'absolute', top: -6, right: -10, width: 20, height: 20, background: '#065f46', color: 'white', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, lineHeight: '20px' }}>{count}</span>
-                    );
-                  })()}
-                </span>
-                <span>ZICs</span>
-              </button>
-              <button
-                className={`map-control-button active`}
-                disabled
-                title="Toujours actif pour ce rôle"
-              >
-                <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: 6 }}>
-                  <FaCrosshairs />
-                  {(() => {
-                    const count = Array.isArray(currentAmodieesGeoJson?.features) ? currentAmodieesGeoJson!.features.length : 0;
-                    if (!count || count <= 0) return null;
-                    return (
-                      <span style={{ position: 'absolute', top: -6, right: -10, width: 20, height: 20, background: '#065f46', color: 'white', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, lineHeight: '20px' }}>{count}</span>
-                    );
-                  })()}
-                </span>
-                <span>Amodiées</span>
-              </button>
-              <button
-                className={`map-control-button active`}
-                disabled
-                title="Toujours actif pour ce rôle"
-              >
-                <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: 6 }}>
-                  <FaPaw />
-                  {(() => {
-                    const count = Array.isArray(currentParcVisiteGeoJson?.features) ? currentParcVisiteGeoJson!.features.length : 0;
-                    if (!count || count <= 0) return null;
-                    return (
-                      <span style={{ position: 'absolute', top: -6, right: -10, width: 20, height: 20, background: '#065f46', color: 'white', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, lineHeight: '20px' }}>{count}</span>
-                    );
-                  })()}
-                </span>
-                <span>Parcs</span>
-              </button>
-              <button
-                className={`map-control-button active`}
-                disabled
-                title="Toujours actif pour ce rôle"
-              >
-                <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: 6 }}>
-                  <FaBullseye />
-                  {(() => {
-                    const count = Array.isArray(currentRegulationGeoJson?.features) ? currentRegulationGeoJson!.features.length : 0;
-                    if (!count || count <= 0) return null;
-                    return (
-                      <span style={{ position: 'absolute', top: -6, right: -10, width: 20, height: 20, background: '#065f46', color: 'white', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, lineHeight: '20px' }}>{count}</span>
-                    );
-                  })()}
-                </span>
-                <span>Régulation</span>
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                className={`map-control-button ${showZics ? 'active' : ''}`}
-                onClick={() => setShowZics(!showZics)}
-                title="Afficher/Masquer les ZICs"
-              >
-                <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: 6 }}>
-                  <FaCrosshairs />
-                  {(() => {
-                    const count = Array.isArray(currentZicsGeoJson?.features) ? currentZicsGeoJson!.features.length : 0;
-                    if (!count || count <= 0) return null;
-                    return (
-                      <span style={{ position: 'absolute', top: -6, right: -10, width: 20, height: 20, background: '#065f46', color: 'white', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, lineHeight: '20px' }}>{count}</span>
-                    );
-                  })()}
-                </span>
-                <span>ZICs</span>
-              </button>
-              <button
-                className={`map-control-button ${showAmodiees ? 'active' : ''}`}
-                onClick={() => setShowAmodiees(!showAmodiees)}
-                title="Afficher/Masquer les Amodiées"
-              >
-                <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: 6 }}>
-                  <FaCrosshairs />
-                  {(() => {
-                    const count = Array.isArray(currentAmodieesGeoJson?.features) ? currentAmodieesGeoJson!.features.length : 0;
-                    if (!count || count <= 0) return null;
-                    return (
-                      <span style={{ position: 'absolute', top: -6, right: -10, width: 20, height: 20, background: '#065f46', color: 'white', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, lineHeight: '20px' }}>{count}</span>
-                    );
-                  })()}
-                </span>
-                <span>Amodiées</span>
-              </button>
-              <button
-                className={`map-control-button ${showParcVisite ? 'active' : ''}`}
-                onClick={() => setShowParcVisite(!showParcVisite)}
-                title="Afficher/Masquer les Parcs de visite"
-              >
-                <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: 6 }}>
-                  <FaPaw />
-                  {(() => {
-                    const count = Array.isArray(currentParcVisiteGeoJson?.features) ? currentParcVisiteGeoJson!.features.length : 0;
-                    if (!count || count <= 0) return null;
-                    return (
-                      <span style={{ position: 'absolute', top: -6, right: -10, width: 20, height: 20, background: '#065f46', color: 'white', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, lineHeight: '20px' }}>{count}</span>
-                    );
-                  })()}
-                </span>
-                <span>Parcs</span>
-              </button>
-              {!isAlerteMapMode && (
+
+          {/* Types de zones protégées promus en bouton principal */}
+          {!(user?.role === 'hunter' || user?.role === 'hunting-guide') &&
+            mainProtectedTypes.map((pt, idx) => {
+              const k = normZoneKey(pt.key);
+              const isOn = !!activeDynamicProtected[k];
+              const fc = protectedGeoByType[k] || null;
+              const count = fc?.features?.length || 0;
+              return (
                 <button
-                  className={`map-control-button ${showRegulation ? 'active' : ''}`}
-                  onClick={() => setShowRegulation(!showRegulation)}
-                  title="Afficher/Masquer les zones de Régulation"
+                  key={`main_prot_${pt.key}`}
+                  className={`map-control-button ${isOn ? 'active' : ''}`}
+                  onClick={() => setActiveDynamicProtected((prev) => ({ ...prev, [k]: !prev[k] }))}
+                  title={`Afficher/Masquer ${pt.label}`}
+                  style={{ order: getSysItem('protected_zones').sortOrder + 0.1 + idx * 0.01 }}
                 >
                   <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: 6 }}>
-                    <FaBullseye />
-                    {(() => {
-                      const count = Array.isArray(currentRegulationGeoJson?.features) ? currentRegulationGeoJson!.features.length : 0;
-                      if (!count || count <= 0) return null;
-                      return (
-                        <span style={{ position: 'absolute', top: -6, right: -10, width: 20, height: 20, background: '#065f46', color: 'white', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, lineHeight: '20px' }}>{count}</span>
-                      );
-                    })()}
+                    <MapMenuIcon
+                      iconType={pt.iconType}
+                      iconValue={pt.iconValue}
+                      color={pt.color}
+                      size={16}
+                      fallbackIcon="polygon"
+                    />
+                    {count > 0 && (
+                      <span style={{ position: 'absolute', top: -6, right: -10, width: 20, height: 20, background: pt.color || '#065f46', color: 'white', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, lineHeight: '20px' }}>{count}</span>
+                    )}
                   </span>
-                  <span>Régulation</span>
+                  <span>{pt.label}</span>
                 </button>
-              )}
-            </>
-          )}
+              );
+            })}
+
+          {/* Types de zones de chasse dynamiques (source unique : zone_types) */}
+          {activeHuntingTypes
+            .filter((ht) => !(isAlerteMapMode && normZoneKey(ht.key) === 'regulation'))
+            .map((ht, idx) => {
+              const k = normZoneKey(ht.key);
+              const isLockedHunterLayer =
+                (user?.role === 'hunter' || user?.role === 'hunting-guide') &&
+                (k === 'zic' || k === 'amodiee' || k === 'parc_visite' || k === 'regulation');
+              const isOn = isLockedHunterLayer ? true : isHuntingKeyActive(k);
+              const count = getHuntingKeyCount(k);
+              return (
+                <button
+                  key={`hunt_btn_${ht.key}`}
+                  className={`map-control-button ${isOn ? 'active' : ''}`}
+                  disabled={isLockedHunterLayer}
+                  onClick={() => {
+                    if (!isLockedHunterLayer) toggleHuntingKey(k);
+                  }}
+                  title={isLockedHunterLayer ? 'Toujours actif pour ce rôle' : `Afficher/Masquer ${ht.label}`}
+                  style={{ order: getSysItem('protected_zones').sortOrder + 0.5 + idx * 0.01 }}
+                >
+                  <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: 6 }}>
+                    <MapMenuIcon
+                      iconType={ht.iconType}
+                      iconValue={ht.iconValue}
+                      color={ht.color}
+                      size={16}
+                      fallbackIcon="crosshairs"
+                    />
+                    {count > 0 && (
+                      <span style={{ position: 'absolute', top: -6, right: -10, width: 20, height: 20, background: '#065f46', color: 'white', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, lineHeight: '20px' }}>{count}</span>
+                    )}
+                  </span>
+                  <span>{ht.label}</span>
+                </button>
+              );
+            })}
           {/* Bouton Abattage: admin, agents secteur (circonscription), agents régionaux (région) et cadres pilotage territorial */}
-          {canViewAbattage && (
+          {canViewAbattage && getSysItem('abattage').visible && (
             <button
               className={`map-control-button ${showHuntingReports ? 'active' : ''}`}
+              style={{ order: getSysItem('abattage').sortOrder }}
               onClick={async () => {
                 const next = !showHuntingReports;
                 setShowHuntingReports(next);
@@ -2434,9 +2593,21 @@ const FullMapPage: React.FC = () => {
               }}
               title="Afficher/Masquer les espèces abattues (selon votre circonscription)"
             >
-              {/* Icône Abattage alignée à l'identique des autres boutons */}
-              <AbattageIcon size={18} style={{ color: '#be123c', marginRight: controlsCollapsed ? 0 : 6 }} />
-              <span>Abattage</span>
+              {/* Icône Abattage modulaire */}
+              {getSysItem('abattage').iconType === 'builtin' && getSysItem('abattage').iconValue === 'rifle' ? (
+                <AbattageIcon size={18} style={{ color: getSysItem('abattage').color || '#be123c', marginRight: controlsCollapsed ? 0 : 6 }} />
+              ) : (
+                <span style={{ marginRight: controlsCollapsed ? 0 : 6, display: 'inline-flex' }}>
+                  <MapMenuIcon
+                    iconType={getSysItem('abattage').iconType}
+                    iconValue={getSysItem('abattage').iconValue}
+                    color={getSysItem('abattage').color}
+                    size={17}
+                    fallbackIcon="rifle"
+                  />
+                </span>
+              )}
+              <span>{getSysItem('abattage').label}</span>
               {(() => {
                 const count = showHuntingReports ? huntingReportsData.length : huntingReportsCount;
                 if (!count || count <= 0) return null;
@@ -2445,7 +2616,7 @@ const FullMapPage: React.FC = () => {
                     className="protected-badge"
                     style={{
                       marginLeft: 'auto',
-                      background: '#be123c',
+                      background: getSysItem('abattage').color || '#be123c',
                       color: '#ffffff',
                       fontWeight: 700,
                     }}
@@ -2455,14 +2626,23 @@ const FullMapPage: React.FC = () => {
               })()}
             </button>
           )}
-          <button
-            className={`map-control-button ${useSatellite ? 'active' : ''}`}
-            onClick={() => setUseSatellite(!useSatellite)}
-            title="Activer/Désactiver le fond satellite"
-          >
-            <FaSatellite />
-            <span>Satellite</span>
-          </button>
+          {getSysItem('satellite').visible && (
+            <button
+              className={`map-control-button ${useSatellite ? 'active' : ''}`}
+              onClick={() => setUseSatellite(!useSatellite)}
+              title="Activer/Désactiver le fond satellite"
+              style={{ order: getSysItem('satellite').sortOrder }}
+            >
+              <MapMenuIcon
+                iconType={getSysItem('satellite').iconType}
+                iconValue={getSysItem('satellite').iconValue}
+                color={getSysItem('satellite').color}
+                size={16}
+                fallbackIcon="satellite"
+              />
+              <span>{getSysItem('satellite').label}</span>
+            </button>
+          )}
           </div>
         </div>
 
@@ -2503,18 +2683,21 @@ const FullMapPage: React.FC = () => {
           showRegulation={finalShowRegulation}
           showEcoZones={showEcoZones}
           showProtectedZones={showProtectedZones}
-          showForetClassee={showForetClassee}
-          showReserve={showReserve}
-          showParcNational={showParcNational}
-          showAireCommunautaire={showAireCommunautaire}
-          showZoneTampon={showZoneTampon}
-          showAMP={showAMP}
-          showExploitationForestiere={showExploitationForestiere}
-          showEmpietement={showEmpietement}
-          showFeuxBrousse={showFeuxBrousse}
-          showCarriere={showCarriere}
-          showConcessionMiniere={showConcessionMiniere}
-          showAutre={showAutre}
+          showForetClassee={false}
+          showReserve={false}
+          showParcNational={false}
+          showAireCommunautaire={false}
+          showZoneTampon={false}
+          showAMP={false}
+          showExploitationForestiere={false}
+          showEmpietement={false}
+          showFeuxBrousse={false}
+          showCarriere={false}
+          showConcessionMiniere={false}
+          showAutre={false}
+          dynamicZoneLayers={dynamicZoneLayers}
+          zoneTypeColors={zoneTypeColors}
+          dynamicLegendItems={dynamicLegendItems}
           showRegionalAgents={showAgents}
           showAlerts={showAlerts}
           alerts={filteredAlertsForMap}

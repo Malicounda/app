@@ -146,6 +146,19 @@ export interface MapComponentProps {
   amodieesGeoJSON?: GeoJSON.FeatureCollection | null;
   parcVisiteGeoJSON?: GeoJSON.FeatureCollection | null;
   regulationGeoJSON?: GeoJSON.FeatureCollection | null;
+  // Couches modulaires dynamiques (zones protégées et types de zones de chasse personnalisés)
+  dynamicZoneLayers?: Array<{
+    key: string;
+    label: string;
+    color: string;
+    geoJSON: GeoJSON.FeatureCollection | null;
+    visible: boolean;
+    isProtected?: boolean;
+  }>;
+  // Couleurs dynamiques configurées par clé de type de zone (reflétées sur polygones + légende)
+  zoneTypeColors?: Record<string, string>;
+  // Éléments dynamiques à afficher dans la légende carte
+  dynamicLegendItems?: Array<{ key: string; label: string; color: string }>;
   // Marqueurs centroïdes pour les zones
   showZoneCentroids?: boolean;
   regionStatuses?: RegionStatusData;
@@ -1329,7 +1342,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       }
 
       const styleFn = (feature?: GeoJSON.Feature) => {
-        const color = (feature?.properties as any)?.color || '#0ea5e9';
+        const color = props.zoneTypeColors?.zic || (feature?.properties as any)?.color || '#3B82F6';
         return {
           color,
           weight: 2,
@@ -1374,7 +1387,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           map.fitBounds(b, { padding: [24, 24], maxZoom: 11 });
         }
       } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-    }, [(props as any).zicsGeoJSON, (props as any).showZics]);
+    }, [(props as any).zicsGeoJSON, (props as any).showZics, props.zoneTypeColors?.zic]);
 
     // Rendu des zones Amodiées depuis les données GeoJSON en props
     useEffect(() => {
@@ -1395,7 +1408,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       }
 
       const styleFn = (feature?: GeoJSON.Feature) => {
-        const color = (feature?.properties as any)?.color || '#10b981';
+        const color = props.zoneTypeColors?.amodiee || (feature?.properties as any)?.color || '#F472B6';
         return {
           color,
           weight: 2,
@@ -1440,7 +1453,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           map.fitBounds(b, { padding: [24, 24], maxZoom: 11 });
         }
       } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-    }, [(props as any).amodieesGeoJSON, (props as any).showAmodiees]);
+    }, [(props as any).amodieesGeoJSON, (props as any).showAmodiees, props.zoneTypeColors?.amodiee]);
 
     // Rendu des Parcs de visite depuis les données GeoJSON en props
     useEffect(() => {
@@ -1461,22 +1474,23 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         return;
       }
 
+      const zoneTypeColorParc = props.zoneTypeColors?.parc_visite;
       const styleFn = (feature?: GeoJSON.Feature) => {
-        const props = feature?.properties || {};
-        const isInactive = props.isInactive || props.status === 'inactive';
+        const fProps = feature?.properties || {};
+        const isInactive = fProps.isInactive || fProps.status === 'inactive';
 
         // Utiliser les propriétés de style pour les zones inactives
         if (isInactive) {
           const baseStyle = {
-            color: props.mapColor || '#9ca3af',
-            fillColor: props.mapColor || '#9ca3af',
+            color: fProps.mapColor || '#9ca3af',
+            fillColor: fProps.mapColor || '#9ca3af',
             weight: 2,
-            opacity: props.mapOpacity || 0.5,
-            fillOpacity: (props.mapOpacity || 0.5) * 0.5,
+            opacity: fProps.mapOpacity || 0.5,
+            fillOpacity: (fProps.mapOpacity || 0.5) * 0.5,
           } as L.PathOptions;
 
           // Ajouter le motif de croix si demandé
-          if (props.showCrossPattern) {
+          if (fProps.showCrossPattern) {
             return {
               ...baseStyle,
               dashArray: '8,8',
@@ -1488,13 +1502,13 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         }
 
         // Style normal pour les zones actives
-        const color = props.mapColor || props.color || '#f59e0b';
+        const color = zoneTypeColorParc || fProps.mapColor || fProps.color || '#f59e0b';
         return {
           color,
           weight: 2,
-          opacity: props.mapOpacity || 0.9,
+          opacity: fProps.mapOpacity || 0.9,
           fillColor: color,
-          fillOpacity: (props.mapOpacity || 0.9) * 0.28,
+          fillOpacity: (fProps.mapOpacity || 0.9) * 0.28,
         } as L.PathOptions;
       };
 
@@ -1533,7 +1547,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           map.fitBounds(b, { padding: [24, 24], maxZoom: 11 });
         }
       } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-    }, [(props as any).parcVisiteGeoJSON, (props as any).showParcVisite]);
+    }, [(props as any).parcVisiteGeoJSON, (props as any).showParcVisite, props.zoneTypeColors?.parc_visite]);
 
     // Rendu des zones de Régulation depuis les données GeoJSON en props
     useEffect(() => {
@@ -1554,22 +1568,23 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         return;
       }
 
+      const zoneTypeColorReg = props.zoneTypeColors?.regulation;
       const styleFn = (feature?: GeoJSON.Feature) => {
-        const props = feature?.properties || {};
-        const isInactive = props.isInactive || props.status === 'inactive';
+        const fProps = feature?.properties || {};
+        const isInactive = fProps.isInactive || fProps.status === 'inactive';
 
         // Utiliser les propriétés de style pour les zones inactives
         if (isInactive) {
           const baseStyle = {
-            color: props.mapColor || '#9ca3af',
-            fillColor: props.mapColor || '#9ca3af',
+            color: fProps.mapColor || '#9ca3af',
+            fillColor: fProps.mapColor || '#9ca3af',
             weight: 2,
-            opacity: props.mapOpacity || 0.5,
-            fillOpacity: (props.mapOpacity || 0.5) * 0.5,
+            opacity: fProps.mapOpacity || 0.5,
+            fillOpacity: (fProps.mapOpacity || 0.5) * 0.5,
           } as L.PathOptions;
 
           // Ajouter le motif de croix si demandé
-          if (props.showCrossPattern) {
+          if (fProps.showCrossPattern) {
             return {
               ...baseStyle,
               dashArray: '8,8',
@@ -1581,13 +1596,13 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         }
 
         // Style normal pour les zones actives
-        const color = props.mapColor || props.color || '#dc2626';
+        const color = zoneTypeColorReg || fProps.mapColor || fProps.color || '#dc2626';
         return {
           color,
           weight: 2,
-          opacity: props.mapOpacity || 0.9,
+          opacity: fProps.mapOpacity || 0.9,
           fillColor: color,
-          fillOpacity: (props.mapOpacity || 0.9) * 0.28,
+          fillOpacity: (fProps.mapOpacity || 0.9) * 0.28,
         } as L.PathOptions;
       };
 
@@ -1626,7 +1641,73 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           map.fitBounds(b, { padding: [24, 24], maxZoom: 11 });
         }
       } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-    }, [(props as any).regulationGeoJSON, (props as any).showRegulation]);
+    }, [(props as any).regulationGeoJSON, (props as any).showRegulation, props.zoneTypeColors?.regulation]);
+
+    // Rendu unifié des couches modulaires dynamiques (zones protégées & types de zones de chasse personnalisés)
+    const dynamicLayersRef = useRef<Map<string, L.GeoJSON>>(new Map());
+    useEffect(() => {
+      const map = mapRef.current;
+      if (!map) return;
+
+      // Nettoyer les anciennes couches dynamiques
+      dynamicLayersRef.current.forEach((layer) => {
+        try {
+          map.removeLayer(layer);
+        } catch {}
+      });
+      dynamicLayersRef.current.clear();
+
+      const specs = props.dynamicZoneLayers || [];
+      if (!specs.length) return;
+
+      if (!map.getPane('dynamicZonesPane')) {
+        map.createPane('dynamicZonesPane');
+        const paneEl = map.getPane('dynamicZonesPane');
+        if (paneEl) paneEl.style.zIndex = '629';
+      }
+
+      for (const spec of specs) {
+        if (!spec.visible || !spec.geoJSON || !Array.isArray(spec.geoJSON.features)) continue;
+        const valid = spec.geoJSON.features.filter(
+          (f: any) => f?.geometry && typeof f.geometry === 'object' && f.geometry.type
+        );
+        if (valid.length === 0) continue;
+
+        const layerColor = spec.color || '#065f46';
+        try {
+          const geoLayer = L.geoJSON(
+            { ...spec.geoJSON, features: valid } as GeoJSON.FeatureCollection,
+            {
+              style: () => ({
+                color: layerColor,
+                weight: spec.isProtected ? 3 : 2,
+                opacity: 0.9,
+                fillColor: layerColor,
+                fillOpacity: spec.isProtected ? 0.3 : 0.25,
+              }),
+              pane: 'dynamicZonesPane',
+              onEachFeature: (feature, layer) => {
+                const p: any = feature.properties || {};
+                const area = Number(p.area_sq_km || 0);
+                const html = `
+                  <div>
+                    <strong>${p.name || spec.label}</strong><br/>
+                    <span style="font-size:12px;color:#374151">Type : ${spec.label}</span><br/>
+                    ${p.region ? `<span style="font-size:12px;color:#374151">Région : ${p.region}</span><br/>` : ''}
+                    ${p.departement ? `<span style="font-size:12px;color:#374151">Département : ${p.departement}</span><br/>` : ''}
+                    ${p.surface_ha ? `<span style="font-size:12px;color:#374151">Surface (ha) : ${Number(p.surface_ha).toFixed(2)}</span><br/>` : area > 0 ? `<span style="font-size:12px;color:#374151">Superficie : ${area.toFixed(2)} km²</span><br/>` : ''}
+                    ${p.perimetre_m ? `<span style="font-size:12px;color:#374151">Périmètre (m) : ${p.perimetre_m}</span>` : ''}
+                  </div>`;
+                (layer as any).bindPopup(html);
+              },
+            }
+          ).addTo(map);
+          dynamicLayersRef.current.set(spec.key, geoLayer);
+        } catch (e) {
+          console.error(`[MapComponent] Erreur couche dynamique ${spec.key}:`, e);
+        }
+      }
+    }, [props.dynamicZoneLayers]);
 
     // État pour filtrer les alertes par type
     const [alertTypeFilters, setAlertTypeFilters] = useState({
@@ -4391,7 +4472,10 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           );
         })()}
 
-        {(showLegendStatuses || showLegendZics || showLegendAmodiees || showLegendParcVisite || showLegendRegulation) && (
+        {(showLegendStatuses ||
+          (Array.isArray(props.dynamicLegendItems)
+            ? props.dynamicLegendItems.length > 0
+            : (showLegendZics || showLegendAmodiees || showLegendParcVisite || showLegendRegulation))) && (
           <div style={{ position: 'absolute', zIndex: 1200, ...(legendPos ? { left: legendPos.left, top: legendPos.top } : { left: 16, bottom: (typeof window !== 'undefined' && window.innerWidth < 768) ? 80 : 20 }) }}>
             <Legend
               showStatuses={showLegendStatuses}
@@ -4400,10 +4484,15 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
               showParcVisite={showLegendParcVisite}
               showRegulation={showLegendRegulation}
               statusColors={{ open: '#34D399', partial: '#FBBF24', closed: '#EF4444' }}
-              zicsColor="#3B82F6"
-              amodieesColor="#F472B6"
-              parcVisiteColor="#f59e0b"
-              regulationColor="#dc2626"
+              zicsColor={props.zoneTypeColors?.zic || "#3B82F6"}
+              amodieesColor={props.zoneTypeColors?.amodiee || "#F472B6"}
+              parcVisiteColor={props.zoneTypeColors?.parc_visite || "#f59e0b"}
+              regulationColor={props.zoneTypeColors?.regulation || "#dc2626"}
+              dynamicItems={
+                Array.isArray(props.dynamicLegendItems) && !props.minimal && !props.hideLegendForHunterGuide
+                  ? props.dynamicLegendItems
+                  : undefined
+              }
             />
           </div>
         )}

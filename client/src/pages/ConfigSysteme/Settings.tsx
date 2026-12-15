@@ -17,11 +17,14 @@ import { apiRequest } from "@/lib/api";
 import { queryClient } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
-import { AlertTriangle, CalendarIcon, CheckCircle2, Edit, FileText, Info, Loader2, MapPin, Plus, Trash2, Upload, Search, Filter } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, CalendarIcon, CheckCircle2, Edit, FileText, Info, Loader2, MapPin, Plus, SlidersHorizontal, Trash2, Upload, Search, Filter } from "lucide-react";
 import ShapefileImportPanel from "@/components/settings/ShapefileImportPanel";
 import { compressImageFilesToWebp } from "@/lib/imageCompression";
 import LayerTableManagerPanel from "@/components/settings/LayerTableManagerPanel";
 import CarnetDesignerPanel from "@/components/settings/CarnetDesignerPanel";
+import { MapMenuConfigPanel } from "@/components/settings/MapMenuConfigPanel";
+import { MapIconPicker, MapMenuIcon } from "@/components/map/MapMenuIcon";
+import type { MapIconType, ProtectedZonePlacement } from "../../../../shared/mapMenuConfig";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FaDrawPolygon, FaGlobeEurope, FaLeaf, FaMapMarkedAlt, FaTree, FaPaw } from "react-icons/fa";
@@ -195,7 +198,14 @@ export default function Settings() {
     id?: number;
     key: string;
     label: string;
+    color: string;
+    iconType: MapIconType;
+    iconValue: string;
+    sortOrder: number;
+    showInMapMenu: boolean;
+    placement: ProtectedZonePlacement;
     isActive: boolean;
+    usageCount?: number;
   };
   const [protectedZoneTypes, setProtectedZoneTypes] = useState<ProtectedZoneTypeItem[]>([]);
   const [newProtectedTypeOpen, setNewProtectedTypeOpen] = useState<boolean>(false);
@@ -204,12 +214,26 @@ export default function Settings() {
   const [newProtectedType, setNewProtectedType] = useState<Partial<ProtectedZoneTypeItem>>({
     key: '',
     label: '',
+    color: '#065f46',
+    iconType: 'builtin',
+    iconValue: 'polygon',
+    sortOrder: 99,
+    showInMapMenu: true,
+    placement: 'submenu',
     isActive: true
   });
   const [selectedProtectedTypesToDelete, setSelectedProtectedTypesToDelete] = useState<string[]>([]);
   const [deleteProtectedTypesConfirmOpen, setDeleteProtectedTypesConfirmOpen] = useState<boolean>(false);
   const [deletingProtectedTypes, setDeletingProtectedTypes] = useState<boolean>(false);
-  const [protectedTypeUsageError, setProtectedTypeUsageError] = useState<{ isOpen: boolean, message: string }>({ isOpen: false, message: '' });
+  const [protectedTypeUsageError, setProtectedTypeUsageError] = useState<{
+    isOpen: boolean;
+    message: string;
+    typeId?: number;
+    typeLabel?: string;
+    usageCount?: number;
+  }>({ isOpen: false, message: '' });
+  const [protectedReassignTargetId, setProtectedReassignTargetId] = useState<string>('');
+  const [resolvingProtectedDelete, setResolvingProtectedDelete] = useState<boolean>(false);
 
   // État pour le filtrage régional des zones protégées
   const [enableRegionalFilterProtectedZones, setEnableRegionalFilterProtectedZones] = useState<boolean>(false);
@@ -260,7 +284,7 @@ export default function Settings() {
   const [editingUnit, setEditingUnit] = useState<{ key: string; label: string }>({ key: '', label: '' });
   const [codesSubTab, setCodesSubTab] = useState<'items' | 'saisie'>('items');
   const [deleteZoneSubTab, setDeleteZoneSubTab] = useState<'supprimer-couches'>('supprimer-couches');
-  const [zonesConfigSubTab, setZonesConfigSubTab] = useState<'zones-chasse' | 'types-zones-protegees'>('zones-chasse');
+  const [zonesConfigSubTab, setZonesConfigSubTab] = useState<'zones-chasse' | 'types-zones-protegees' | 'menu-carte'>('zones-chasse');
 
   // Configuration des unités par item (dialog)
   const [unitConfigOpen, setUnitConfigOpen] = useState<boolean>(false);
@@ -1037,17 +1061,23 @@ export default function Settings() {
       const serverResponse = resp.data as any;
       if (resp.ok && serverResponse?.ok && Array.isArray(serverResponse.data)) {
         const rows = serverResponse.data as any[];
-        const mapped = rows.map((r) => ({
+        const mapped = rows.map((r, idx) => ({
           id: Number(r.id),
           key: String(r.key),
           label: String(r.label),
+          color: String(r.color ?? '#065f46'),
+          iconType: (r.iconType ?? r.icon_type ?? 'builtin') as MapIconType,
+          iconValue: String(r.iconValue ?? r.icon_value ?? 'polygon'),
+          sortOrder: Number(r.sortOrder ?? r.sort_order ?? idx + 1),
+          showInMapMenu: (r.showInMapMenu ?? r.show_in_map_menu) !== false,
+          placement: ((r.placement ?? 'submenu') === 'main' ? 'main' : 'submenu') as ProtectedZonePlacement,
           isActive: !!(r.isActive ?? r.is_active),
+          usageCount: Number(r.usageCount ?? r.usage_count ?? 0),
         })) as ProtectedZoneTypeItem[];
         setProtectedZoneTypes(mapped);
       }
     } catch (e: any) {
       console.error('[SETTINGS] load protected zone types error:', e);
-      // Garder les valeurs par défaut en cas d'erreur
     }
   }, []);
 
@@ -1220,6 +1250,9 @@ export default function Settings() {
       const resp = await apiRequest<any>(method, url, typeData);
       if (!resp.ok) throw new Error(resp.error || 'Erreur sauvegarde type de zone protégée');
 
+      try {
+        window.dispatchEvent(new CustomEvent('scodi:map-config-updated'));
+      } catch {}
       toast({
         title: 'Succès',
         description: isEdit ? 'Type de zone protégée mis à jour' : 'Type de zone protégée créé'
@@ -1237,27 +1270,65 @@ export default function Settings() {
     }
   };
 
-  // Supprimer un type de zone protégée
-  const deleteProtectedZoneType = async (id?: number) => {
+  // Réordonner un type de zone protégée
+  const moveProtectedZoneType = async (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= protectedZoneTypes.length) return;
+    const copy = [...protectedZoneTypes];
+    const [item] = copy.splice(index, 1);
+    copy.splice(target, 0, item);
+    const reordered = copy.map((t, i) => ({ ...t, sortOrder: i + 1 }));
+    setProtectedZoneTypes(reordered);
+    await Promise.all(
+      reordered.map((t) =>
+        t.id ? apiRequest<any>('PUT', `/settings/protected-zone-types/${t.id}`, t) : Promise.resolve()
+      )
+    );
+    try {
+      window.dispatchEvent(new CustomEvent('scodi:map-config-updated'));
+    } catch {}
+  };
+
+  // Supprimer un type de zone protégée (avec gestion sécurisée si utilisé par des polygones)
+  const deleteProtectedZoneType = async (id?: number, mode?: 'reassign' | 'deactivate' | 'cascade', targetTypeId?: number) => {
     if (!id) return;
+    const found = protectedZoneTypes.find((t) => t.id === id);
 
     try {
-      const resp = await apiRequest<any>('DELETE', `/settings/protected-zone-types/${id}`);
-      if (!resp.ok) throw new Error(resp.error || 'Erreur suppression type de zone protégée');
+      const body = mode ? { mode, targetTypeId } : undefined;
+      const resp = await apiRequest<any>('DELETE', `/settings/protected-zone-types/${id}`, body);
+      if (!resp.ok) {
+        const rawData = resp.data as any;
+        if (rawData?.inUse || resp.error?.includes('utilisé par')) {
+          setProtectedReassignTargetId('');
+          setProtectedTypeUsageError({
+            isOpen: true,
+            message: resp.error || rawData?.error || 'Ce type est utilisé par des zones protégées.',
+            typeId: id,
+            typeLabel: found?.label || found?.key,
+            usageCount: Number(rawData?.count ?? found?.usageCount ?? 0),
+          });
+          return;
+        }
+        throw new Error(resp.error || 'Erreur suppression type de zone protégée');
+      }
 
-      toast({ title: 'Succès', description: 'Type de zone protégée supprimé' });
+      try {
+        window.dispatchEvent(new CustomEvent('scodi:map-config-updated'));
+      } catch {}
+      toast({
+        title: 'Succès',
+        description: mode === 'deactivate' ? 'Type masqué de la carte' : 'Type de zone protégée supprimé',
+      });
+      setProtectedTypeUsageError({ isOpen: false, message: '' });
       await loadProtectedZoneTypes();
     } catch (e: any) {
       console.error('[SETTINGS] delete protected zone type error:', e);
-      if (e?.message?.includes('utilisé par')) {
-        setProtectedTypeUsageError({ isOpen: true, message: e.message });
-      } else {
-        toast({
-          title: 'Erreur',
-          description: e?.message || 'Suppression impossible',
-          variant: 'destructive'
-        });
-      }
+      toast({
+        title: 'Erreur',
+        description: e?.message || 'Suppression impossible',
+        variant: 'destructive'
+      });
     }
   };
 
@@ -1347,12 +1418,17 @@ export default function Settings() {
       const serverResponse = resp.data as any;
       if (resp.ok && serverResponse?.ok && Array.isArray(serverResponse.data)) {
         const rows = serverResponse.data as any[];
-        const mapped = rows.map((r) => ({
+        const mapped = rows.map((r, idx) => ({
           id: Number(r.id),
           key: String(r.key),
           label: String(r.label),
           color: String(r.color ?? '#0ea5e9'),
           isActive: !!(r.isActive ?? r.is_active),
+          iconType: (r.iconType ?? r.icon_type ?? 'builtin') as MapIconType,
+          iconValue: String(r.iconValue ?? r.icon_value ?? 'crosshairs'),
+          sortOrder: Number(r.sortOrder ?? r.sort_order ?? idx + 1),
+          showInMapMenu: (r.showInMapMenu ?? r.show_in_map_menu) !== false,
+          usageCount: Number(r.usageCount ?? r.usage_count ?? 0),
         })) as ZoneType[];
         setZoneTypes(mapped);
       } else {
@@ -1360,11 +1436,9 @@ export default function Settings() {
       }
     } catch (e: any) {
       console.error('[SETTINGS] load zone types error:', e);
-      // Ne pas afficher de toast d'erreur si c'est juste que les routes ne sont pas encore disponibles
       if (!e.message?.includes('Route non trouvée') && !e.message?.includes('404')) {
         toast({ title: 'Erreur', description: e?.message || 'Chargement des types de zones impossible', variant: 'destructive' });
       }
-      // Garder les données par défaut si le chargement échoue
     }
   }, [toast]);
 
@@ -1419,6 +1493,9 @@ export default function Settings() {
       if (!resp.ok) throw new Error(resp.error || 'Erreur sauvegarde type de zone');
 
       invalidateZoneCaches();
+      try {
+        window.dispatchEvent(new CustomEvent('scodi:map-config-updated'));
+      } catch {}
       toast({ title: 'Succès', description: isEdit ? 'Type de zone mis à jour' : 'Type de zone créé' });
       try {
         await loadZoneTypes();
@@ -2031,6 +2108,11 @@ export default function Settings() {
     label: string;
     color: string;
     isActive: boolean;
+    iconType: MapIconType;
+    iconValue: string;
+    sortOrder: number;
+    showInMapMenu: boolean;
+    usageCount?: number;
   };
 
   type ZoneStatus = {
@@ -2054,8 +2136,28 @@ export default function Settings() {
     key: '',
     label: '',
     color: '#0ea5e9',
+    iconType: 'builtin',
+    iconValue: 'crosshairs',
+    sortOrder: 99,
+    showInMapMenu: true,
     isActive: true
   });
+
+  const moveZoneType = async (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= zoneTypes.length) return;
+    const copy = [...zoneTypes];
+    const [item] = copy.splice(index, 1);
+    copy.splice(target, 0, item);
+    const reordered = copy.map((t, i) => ({ ...t, sortOrder: i + 1 }));
+    setZoneTypes(reordered);
+    await Promise.all(
+      reordered.map((t) => apiRequest<any>('PUT', `/settings/zone-types/${t.id}`, t))
+    );
+    try {
+      window.dispatchEvent(new CustomEvent('scodi:map-config-updated'));
+    } catch {}
+  };
 
   // Modals pour statuts de zones
   const [newZoneStatusOpen, setNewZoneStatusOpen] = useState<boolean>(false);
@@ -4407,8 +4509,8 @@ export default function Settings() {
               </div>
             </CardHeader>
             <CardContent className="pt-5">
-              <Tabs value={zonesConfigSubTab} onValueChange={(v) => setZonesConfigSubTab(v as 'zones-chasse' | 'types-zones-protegees')}>
-                <TabsList className="grid w-full grid-cols-1 sm:grid-cols-2 h-auto p-1 mb-6 bg-slate-100 rounded-xl gap-1">
+              <Tabs value={zonesConfigSubTab} onValueChange={(v) => setZonesConfigSubTab(v as 'zones-chasse' | 'types-zones-protegees' | 'menu-carte')}>
+                <TabsList className="grid w-full grid-cols-1 sm:grid-cols-3 h-auto p-1 mb-6 bg-slate-100 rounded-xl gap-1">
                   <TabsTrigger
                     value="zones-chasse"
                     className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg whitespace-normal text-center data-[state=active]:bg-white data-[state=active]:text-emerald-900 data-[state=active]:shadow-sm"
@@ -4423,6 +4525,13 @@ export default function Settings() {
                   >
                     <FaDrawPolygon className="h-4 w-4 shrink-0 text-blue-700" />
                     <span className="font-medium">Zones Protégées & Visibilité</span>
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="menu-carte"
+                    className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg whitespace-normal text-center data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm"
+                  >
+                    <SlidersHorizontal className="h-4 w-4 shrink-0 text-slate-700" />
+                    <span className="font-medium">Menu de la Carte</span>
                   </TabsTrigger>
                 </TabsList>
 
@@ -4450,13 +4559,13 @@ export default function Settings() {
                                 Nouveau Type
                               </Button>
                             </DialogTrigger>
-                            <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md">
+                            <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md max-h-[90vh] overflow-y-auto">
                               <DialogHeader>
                                 <DialogTitle>Créer un Type de Zone de Chasse</DialogTitle>
                               </DialogHeader>
                               <div className="space-y-4">
                                 <div>
-                                  <Label>Libellé (affiché à l'utilisateur) *</Label>
+                                  <Label>Libellé (affiché sur la carte et la légende) *</Label>
                                   <Input
                                     value={newZoneType.label || ''}
                                     onChange={(e) => {
@@ -4479,7 +4588,7 @@ export default function Settings() {
                                   />
                                 </div>
                                 <div>
-                                  <Label>Couleur sur la carte</Label>
+                                  <Label>Couleur sur la carte et la légende</Label>
                                   <div className="flex items-center gap-2 mt-1">
                                     <Input
                                       type="color"
@@ -4492,18 +4601,38 @@ export default function Settings() {
                                     </div>
                                   </div>
                                 </div>
-                                <div className="flex items-center space-x-2">
-                                  <Switch
-                                    checked={newZoneType.isActive}
-                                    onCheckedChange={(v) => setNewZoneType(prev => ({ ...prev, isActive: v }))}
+                                <div>
+                                  <Label className="mb-1.5 block">Icône du bouton carte</Label>
+                                  <MapIconPicker
+                                    iconType={(newZoneType.iconType || 'builtin') as MapIconType}
+                                    iconValue={newZoneType.iconValue || 'crosshairs'}
+                                    color={newZoneType.color || '#0ea5e9'}
+                                    onChange={({ iconType, iconValue }) =>
+                                      setNewZoneType(prev => ({ ...prev, iconType, iconValue }))
+                                    }
                                   />
-                                  <Label>Actif immédiatement</Label>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-4">
+                                  <div className="flex items-center space-x-2">
+                                    <Switch
+                                      checked={newZoneType.isActive}
+                                      onCheckedChange={(v) => setNewZoneType(prev => ({ ...prev, isActive: v }))}
+                                    />
+                                    <Label>Actif</Label>
+                                  </div>
+                                  <div className="flex items-center space-x-2">
+                                    <Switch
+                                      checked={newZoneType.showInMapMenu !== false}
+                                      onCheckedChange={(v) => setNewZoneType(prev => ({ ...prev, showInMapMenu: v }))}
+                                    />
+                                    <Label>Bouton sur la carte</Label>
+                                  </div>
                                 </div>
                               </div>
                               <DialogFooter>
                                 <Button variant="outline" onClick={() => {
                                   setNewZoneTypeOpen(false);
-                                  setNewZoneType({ key: '', label: '', color: '#0ea5e9', isActive: true });
+                                  setNewZoneType({ key: '', label: '', color: '#0ea5e9', iconType: 'builtin', iconValue: 'crosshairs', sortOrder: 99, showInMapMenu: true, isActive: true });
                                 }}>
                                   Annuler
                                 </Button>
@@ -4515,7 +4644,7 @@ export default function Settings() {
                                   const success = await saveZoneType(newZoneType);
                                   if (success) {
                                     setNewZoneTypeOpen(false);
-                                    setNewZoneType({ key: '', label: '', color: '#0ea5e9', isActive: true });
+                                    setNewZoneType({ key: '', label: '', color: '#0ea5e9', iconType: 'builtin', iconValue: 'crosshairs', sortOrder: 99, showInMapMenu: true, isActive: true });
                                   }
                                 }}>
                                   Créer
@@ -4535,30 +4664,67 @@ export default function Settings() {
                           <div className="py-8 text-center text-sm text-gray-500">Aucun type configuré.</div>
                         ) : (
                           <div className="divide-y">
-                            {(zoneTypes || []).map((type) => (
+                            {(zoneTypes || []).map((type, idx) => (
                               <div
                                 key={type.id}
                                 className={`flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between transition-colors ${type.isActive ? 'bg-white hover:bg-emerald-50/30' : 'bg-slate-50/70 opacity-75'}`}
                               >
-                                <div className="flex items-start gap-3 min-w-0">
-                                  <span
-                                    className="mt-1 h-4 w-4 rounded-full border border-slate-200 shadow-sm shrink-0"
-                                    style={{ backgroundColor: type.color }}
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div className="flex flex-col gap-0.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      disabled={idx === 0}
+                                      onClick={() => void moveZoneType(idx, -1)}
+                                      className="p-0.5 rounded hover:bg-slate-200 disabled:opacity-25"
+                                      title="Monter"
+                                    >
+                                      <ArrowUp className="h-3 w-3 text-slate-600" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={idx === zoneTypes.length - 1}
+                                      onClick={() => void moveZoneType(idx, 1)}
+                                      className="p-0.5 rounded hover:bg-slate-200 disabled:opacity-25"
+                                      title="Descendre"
+                                    >
+                                      <ArrowDown className="h-3 w-3 text-slate-600" />
+                                    </button>
+                                  </div>
+                                  <div
+                                    className="h-9 w-9 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center shrink-0"
                                     title={`Couleur : ${type.color}`}
-                                  />
+                                  >
+                                    <MapMenuIcon
+                                      iconType={type.iconType}
+                                      iconValue={type.iconValue}
+                                      color={type.color}
+                                      size={17}
+                                      fallbackIcon="crosshairs"
+                                    />
+                                  </div>
                                   <div className="space-y-1 min-w-0">
-                                    <div className="flex flex-wrap items-center gap-2">
+                                    <div className="flex flex-wrap items-center gap-1.5">
                                       <span className="font-semibold text-sm text-gray-900">{type.label}</span>
-                                      <Badge variant={type.isActive ? "default" : "secondary"} className="text-[11px]">
+                                      <Badge variant={type.isActive ? "default" : "secondary"} className="text-[10px]">
                                         {type.isActive ? "Actif" : "Inactif"}
                                       </Badge>
+                                      {!type.showInMapMenu && (
+                                        <Badge variant="outline" className="text-[10px] text-slate-500">
+                                          Masqué carte
+                                        </Badge>
+                                      )}
+                                      {(type.usageCount ?? 0) > 0 && (
+                                        <Badge variant="outline" className="text-[10px] text-emerald-700 border-emerald-200">
+                                          {type.usageCount} zone{(type.usageCount ?? 0) > 1 ? 's' : ''}
+                                        </Badge>
+                                      )}
                                     </div>
-                                    <div className="flex flex-wrap items-center gap-3 text-xs text-gray-600">
-                                      <span className="flex items-center gap-1">
-                                        <span className="font-medium text-gray-700">Clé :</span>
-                                        <code className="rounded bg-gray-100 px-1.5 py-0.5">{type.key}</code>
+                                    <div className="flex flex-wrap items-center gap-2.5 text-xs text-gray-600">
+                                      <code className="rounded bg-gray-100 px-1.5 py-0.5">{type.key}</code>
+                                      <span className="inline-flex items-center gap-1 font-mono text-gray-500">
+                                        <span className="h-2.5 w-2.5 rounded-full border border-slate-300" style={{ backgroundColor: type.color }} />
+                                        {type.color}
                                       </span>
-                                      <span className="font-mono text-gray-500">{type.color}</span>
                                     </div>
                                   </div>
                                 </div>
@@ -4742,7 +4908,7 @@ export default function Settings() {
 
                   {/* Modal d'édition des types de zones */}
                   <Dialog open={editZoneTypeOpen} onOpenChange={setEditZoneTypeOpen}>
-                    <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md">
+                    <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md max-h-[90vh] overflow-y-auto">
                       <DialogHeader>
                         <DialogTitle>Modifier le Type de Zone</DialogTitle>
                       </DialogHeader>
@@ -4756,14 +4922,14 @@ export default function Settings() {
                             />
                           </div>
                           <div>
-                            <Label>Libellé (affiché à l'utilisateur) *</Label>
+                            <Label>Libellé (affiché sur la carte et la légende) *</Label>
                             <Input
                               value={selectedZoneType.label}
                               onChange={(e) => setSelectedZoneType(prev => prev ? ({ ...prev, label: e.target.value }) : null)}
                             />
                           </div>
                           <div>
-                            <Label>Couleur sur la carte</Label>
+                            <Label>Couleur sur la carte et la légende</Label>
                             <div className="flex items-center gap-2 mt-1">
                               <Input
                                 type="color"
@@ -4776,12 +4942,32 @@ export default function Settings() {
                               </div>
                             </div>
                           </div>
-                          <div className="flex items-center space-x-2">
-                            <Switch
-                              checked={selectedZoneType.isActive}
-                              onCheckedChange={(v) => setSelectedZoneType(prev => prev ? ({ ...prev, isActive: v }) : null)}
+                          <div>
+                            <Label className="mb-1.5 block">Icône du bouton carte</Label>
+                            <MapIconPicker
+                              iconType={selectedZoneType.iconType || 'builtin'}
+                              iconValue={selectedZoneType.iconValue || 'crosshairs'}
+                              color={selectedZoneType.color || '#0ea5e9'}
+                              onChange={({ iconType, iconValue }) =>
+                                setSelectedZoneType(prev => prev ? ({ ...prev, iconType, iconValue }) : null)
+                              }
                             />
-                            <Label>Actif</Label>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-4">
+                            <div className="flex items-center space-x-2">
+                              <Switch
+                                checked={selectedZoneType.isActive}
+                                onCheckedChange={(v) => setSelectedZoneType(prev => prev ? ({ ...prev, isActive: v }) : null)}
+                              />
+                              <Label>Actif</Label>
+                            </div>
+                            <div className="flex items-center space-x-2">
+                              <Switch
+                                checked={selectedZoneType.showInMapMenu !== false}
+                                onCheckedChange={(v) => setSelectedZoneType(prev => prev ? ({ ...prev, showInMapMenu: v }) : null)}
+                              />
+                              <Label>Bouton sur la carte</Label>
+                            </div>
                           </div>
                         </div>
                       )}
@@ -5060,13 +5246,13 @@ export default function Settings() {
                               Ajouter un Type
                             </Button>
                           </DialogTrigger>
-                          <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md">
+                          <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md max-h-[90vh] overflow-y-auto">
                             <DialogHeader>
                               <DialogTitle>Nouveau Type de Zone Protégée</DialogTitle>
                             </DialogHeader>
                             <div className="space-y-4">
                               <div>
-                                <Label>Libellé (affiché à l'utilisateur) *</Label>
+                                <Label>Libellé (affiché sur la carte et la légende) *</Label>
                                 <Input
                                   value={newProtectedType.label || ''}
                                   onChange={(e) => {
@@ -5088,18 +5274,67 @@ export default function Settings() {
                                   placeholder="ex: reserve_naturelle"
                                 />
                               </div>
-                              <div className="flex items-center space-x-2">
-                                <Switch
-                                  checked={newProtectedType.isActive ?? true}
-                                  onCheckedChange={(v) => setNewProtectedType(prev => ({ ...prev, isActive: v }))}
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <Label>Couleur sur la carte</Label>
+                                  <div className="flex items-center gap-2 mt-1">
+                                    <Input
+                                      type="color"
+                                      value={newProtectedType.color || '#065f46'}
+                                      onChange={(e) => setNewProtectedType(prev => ({ ...prev, color: e.target.value }))}
+                                      className="w-14 h-9 p-1 cursor-pointer"
+                                    />
+                                    <span className="text-xs font-mono text-slate-600">{newProtectedType.color || '#065f46'}</span>
+                                  </div>
+                                </div>
+                                <div>
+                                  <Label>Emplacement carte</Label>
+                                  <Select
+                                    value={newProtectedType.placement || 'submenu'}
+                                    onValueChange={(v) => setNewProtectedType(prev => ({ ...prev, placement: v as ProtectedZonePlacement }))}
+                                  >
+                                    <SelectTrigger className="mt-1 h-9 text-xs">
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="submenu">Sous-menu Zones protégées</SelectItem>
+                                      <SelectItem value="main">Bouton principal</SelectItem>
+                                    </SelectContent>
+                                  </Select>
+                                </div>
+                              </div>
+                              <div>
+                                <Label className="mb-1.5 block">Icône</Label>
+                                <MapIconPicker
+                                  iconType={(newProtectedType.iconType || 'builtin') as MapIconType}
+                                  iconValue={newProtectedType.iconValue || 'polygon'}
+                                  color={newProtectedType.color || '#065f46'}
+                                  onChange={({ iconType, iconValue }) =>
+                                    setNewProtectedType(prev => ({ ...prev, iconType, iconValue }))
+                                  }
                                 />
-                                <Label>Actif</Label>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-4">
+                                <div className="flex items-center space-x-2">
+                                  <Switch
+                                    checked={newProtectedType.isActive ?? true}
+                                    onCheckedChange={(v) => setNewProtectedType(prev => ({ ...prev, isActive: v }))}
+                                  />
+                                  <Label>Actif</Label>
+                                </div>
+                                <div className="flex items-center space-x-2">
+                                  <Switch
+                                    checked={newProtectedType.showInMapMenu !== false}
+                                    onCheckedChange={(v) => setNewProtectedType(prev => ({ ...prev, showInMapMenu: v }))}
+                                  />
+                                  <Label>Visible dans le menu carte</Label>
+                                </div>
                               </div>
                             </div>
                             <DialogFooter>
                               <Button variant="outline" onClick={() => {
                                 setNewProtectedTypeOpen(false);
-                                setNewProtectedType({ key: '', label: '', isActive: true });
+                                setNewProtectedType({ key: '', label: '', color: '#065f46', iconType: 'builtin', iconValue: 'polygon', sortOrder: 99, showInMapMenu: true, placement: 'submenu', isActive: true });
                               }}>
                                 Annuler
                               </Button>
@@ -5115,7 +5350,7 @@ export default function Settings() {
                                 const success = await saveProtectedZoneType(newProtectedType, false);
                                 if (success) {
                                   setNewProtectedTypeOpen(false);
-                                  setNewProtectedType({ key: '', label: '', isActive: true });
+                                  setNewProtectedType({ key: '', label: '', color: '#065f46', iconType: 'builtin', iconValue: 'polygon', sortOrder: 99, showInMapMenu: true, placement: 'submenu', isActive: true });
                                 }
                               }}>
                                 Créer
@@ -5177,16 +5412,16 @@ export default function Settings() {
                                   aria-label="Tout sélectionner"
                                 />
                               </th>
-                              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                Nom
+                              <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                Ordre / Icône & Nom
                               </th>
-                              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                Clé
+                              <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                Clé & Menu
                               </th>
-                              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                              <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                                 Statut
                               </th>
-                              <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
+                              <th className="px-3 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
                                 Actions
                               </th>
                             </tr>
@@ -5199,7 +5434,7 @@ export default function Settings() {
                                 </td>
                               </tr>
                             ) : (
-                              protectedZoneTypes.map((type) => (
+                              protectedZoneTypes.map((type, idx) => (
                                 <tr
                                   key={type.key}
                                   className={`hover:bg-gray-50 cursor-pointer ${
@@ -5213,7 +5448,7 @@ export default function Settings() {
                                     }
                                   }}
                                 >
-                                  <td className="px-4 py-3">
+                                  <td className="px-3 py-3">
                                     <input
                                       type="checkbox"
                                       className="h-4 w-4 rounded border-gray-300"
@@ -5221,15 +5456,69 @@ export default function Settings() {
                                       onChange={() => {}}
                                     />
                                   </td>
-                                  <td className="px-4 py-3 text-sm font-medium text-gray-900">
-                                    {type.label}
+                                  <td className="px-3 py-3 text-sm font-medium text-gray-900" onClick={(e) => e.stopPropagation()}>
+                                    <div className="flex items-center gap-2.5">
+                                      <div className="flex flex-col gap-0.5 shrink-0">
+                                        <button
+                                          type="button"
+                                          disabled={idx === 0}
+                                          onClick={() => void moveProtectedZoneType(idx, -1)}
+                                          className="p-0.5 rounded hover:bg-slate-200 disabled:opacity-25"
+                                          title="Monter"
+                                        >
+                                          <ArrowUp className="h-3 w-3 text-slate-600" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={idx === protectedZoneTypes.length - 1}
+                                          onClick={() => void moveProtectedZoneType(idx, 1)}
+                                          className="p-0.5 rounded hover:bg-slate-200 disabled:opacity-25"
+                                          title="Descendre"
+                                        >
+                                          <ArrowDown className="h-3 w-3 text-slate-600" />
+                                        </button>
+                                      </div>
+                                      <div className="h-8 w-8 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center shrink-0">
+                                        <MapMenuIcon
+                                          iconType={type.iconType}
+                                          iconValue={type.iconValue}
+                                          color={type.color}
+                                          size={16}
+                                          fallbackIcon="polygon"
+                                        />
+                                      </div>
+                                      <div className="min-w-0">
+                                        <div className="font-semibold text-slate-900">{type.label}</div>
+                                        <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                                          <span className="h-2.5 w-2.5 rounded-full border border-slate-300" style={{ backgroundColor: type.color }} />
+                                          <span className="font-mono">{type.color}</span>
+                                          {(type.usageCount ?? 0) > 0 && (
+                                            <Badge variant="outline" className="text-[10px] py-0 px-1.5 text-blue-700 border-blue-200">
+                                              {type.usageCount} zone{(type.usageCount ?? 0) > 1 ? 's' : ''}
+                                            </Badge>
+                                          )}
+                                        </div>
+                                      </div>
+                                    </div>
                                   </td>
-                                  <td className="px-4 py-3 text-sm text-gray-600">
-                                    <code className="text-xs bg-gray-100 px-2 py-1 rounded">
-                                      {type.key}
-                                    </code>
+                                  <td className="px-3 py-3 text-sm text-gray-600">
+                                    <div className="flex flex-col gap-1 items-start">
+                                      <code className="text-xs bg-gray-100 px-2 py-0.5 rounded">
+                                        {type.key}
+                                      </code>
+                                      <div className="flex flex-wrap gap-1">
+                                        <Badge variant="outline" className="text-[10px] py-0 px-1.5">
+                                          {type.placement === 'main' ? 'Bouton principal' : 'Sous-menu'}
+                                        </Badge>
+                                        {!type.showInMapMenu && (
+                                          <Badge variant="secondary" className="text-[10px] py-0 px-1.5">
+                                            Masqué carte
+                                          </Badge>
+                                        )}
+                                      </div>
+                                    </div>
                                   </td>
-                                  <td className="px-4 py-3 text-sm" onClick={(e) => e.stopPropagation()}>
+                                  <td className="px-3 py-3 text-sm" onClick={(e) => e.stopPropagation()}>
                                     <div className="flex items-center gap-2">
                                       <Switch
                                         checked={type.isActive}
@@ -5241,7 +5530,7 @@ export default function Settings() {
                                       </Badge>
                                     </div>
                                   </td>
-                                  <td className="px-4 py-3 text-sm text-right" onClick={(e) => e.stopPropagation()}>
+                                  <td className="px-3 py-3 text-sm text-right" onClick={(e) => e.stopPropagation()}>
                                     <div className="flex justify-end gap-2">
                                       <Button
                                         variant="outline"
@@ -5250,7 +5539,7 @@ export default function Settings() {
                                           setSelectedProtectedType(type);
                                           setEditProtectedTypeOpen(true);
                                         }}
-                                        className="flex items-center gap-1"
+                                        className="flex items-center gap-1 whitespace-nowrap shrink-0"
                                       >
                                         <Edit className="h-3 w-3" />
                                         <span className="text-xs">Éditer</span>
@@ -5259,7 +5548,7 @@ export default function Settings() {
                                         variant="destructive"
                                         size="sm"
                                         onClick={() => deleteProtectedZoneType(type.id)}
-                                        className="flex items-center gap-1"
+                                        className="flex items-center gap-1 whitespace-nowrap shrink-0"
                                       >
                                         <Trash2 className="h-3 w-3" />
                                         <span className="text-xs">Suppr.</span>
@@ -5346,7 +5635,7 @@ export default function Settings() {
 
                       {/* Modal d'édition */}
                       <Dialog open={editProtectedTypeOpen} onOpenChange={setEditProtectedTypeOpen}>
-                        <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md">
+                        <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md max-h-[90vh] overflow-y-auto">
                           <DialogHeader>
                             <DialogTitle>Modifier le Type de Zone Protégée</DialogTitle>
                           </DialogHeader>
@@ -5362,18 +5651,67 @@ export default function Settings() {
                                 />
                               </div>
                               <div>
-                                <Label>Libellé (affiché à l'utilisateur) *</Label>
+                                <Label>Libellé (affiché sur la carte et la légende) *</Label>
                                 <Input
                                   value={selectedProtectedType.label}
                                   onChange={(e) => setSelectedProtectedType(prev => prev ? ({ ...prev, label: e.target.value }) : null)}
                                 />
                               </div>
-                              <div className="flex items-center space-x-2">
-                                <Switch
-                                  checked={selectedProtectedType.isActive}
-                                  onCheckedChange={(v) => setSelectedProtectedType(prev => prev ? ({ ...prev, isActive: v }) : null)}
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <Label>Couleur sur la carte</Label>
+                                  <div className="flex items-center gap-2 mt-1">
+                                    <Input
+                                      type="color"
+                                      value={selectedProtectedType.color || '#065f46'}
+                                      onChange={(e) => setSelectedProtectedType(prev => prev ? ({ ...prev, color: e.target.value }) : null)}
+                                      className="w-14 h-9 p-1 cursor-pointer"
+                                    />
+                                    <span className="text-xs font-mono text-slate-600">{selectedProtectedType.color || '#065f46'}</span>
+                                  </div>
+                                </div>
+                                <div>
+                                  <Label>Emplacement carte</Label>
+                                  <Select
+                                    value={selectedProtectedType.placement || 'submenu'}
+                                    onValueChange={(v) => setSelectedProtectedType(prev => prev ? ({ ...prev, placement: v as ProtectedZonePlacement }) : null)}
+                                  >
+                                    <SelectTrigger className="mt-1 h-9 text-xs">
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="submenu">Sous-menu Zones protégées</SelectItem>
+                                      <SelectItem value="main">Bouton principal</SelectItem>
+                                    </SelectContent>
+                                  </Select>
+                                </div>
+                              </div>
+                              <div>
+                                <Label className="mb-1.5 block">Icône</Label>
+                                <MapIconPicker
+                                  iconType={selectedProtectedType.iconType || 'builtin'}
+                                  iconValue={selectedProtectedType.iconValue || 'polygon'}
+                                  color={selectedProtectedType.color || '#065f46'}
+                                  onChange={({ iconType, iconValue }) =>
+                                    setSelectedProtectedType(prev => prev ? ({ ...prev, iconType, iconValue }) : null)
+                                  }
                                 />
-                                <Label>Actif</Label>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-4">
+                                <div className="flex items-center space-x-2">
+                                  <Switch
+                                    checked={selectedProtectedType.isActive}
+                                    onCheckedChange={(v) => setSelectedProtectedType(prev => prev ? ({ ...prev, isActive: v }) : null)}
+                                  />
+                                  <Label>Actif</Label>
+                                </div>
+                                <div className="flex items-center space-x-2">
+                                  <Switch
+                                    checked={selectedProtectedType.showInMapMenu !== false}
+                                    onCheckedChange={(v) => setSelectedProtectedType(prev => prev ? ({ ...prev, showInMapMenu: v }) : null)}
+                                  />
+                                  <Label>Visible dans le menu carte</Label>
+                                </div>
                               </div>
                             </div>
                           )}
@@ -5400,6 +5738,11 @@ export default function Settings() {
                       </Dialog>
                     </CardContent>
                   </Card>
+                </TabsContent>
+
+                {/* Sous-onglet 3 : Menu de la Carte (modulaire) */}
+                <TabsContent value="menu-carte" className="mt-0">
+                  <MapMenuConfigPanel />
                 </TabsContent>
 
               </Tabs>
@@ -6894,23 +7237,86 @@ export default function Settings() {
         <CarnetDesignerPanel permitCategories={categories} />
       </TabsContent>
 
-      {/* Modal d'erreur de suppression de Type de Zone Protégée */}
-      <Dialog open={protectedTypeUsageError.isOpen} onOpenChange={(open) => !open && setProtectedTypeUsageError({ isOpen: false, message: '' })}>
-        <DialogContent>
+      {/* Modal de suppression sécurisée d'un Type de Zone Protégée utilisé */}
+      <Dialog
+        open={protectedTypeUsageError.isOpen}
+        onOpenChange={(open) => {
+          if (!open) setProtectedTypeUsageError({ isOpen: false, message: '' });
+        }}
+      >
+        <DialogContent className="max-w-[calc(100vw-1.5rem)] sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-red-600 flex items-center gap-2">
-              <AlertTriangle className="w-5 h-5" />
-              Suppression impossible
+            <DialogTitle className="text-amber-700 flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              Type utilisé par des zones protégées
             </DialogTitle>
           </DialogHeader>
-          <div className="py-4">
-            <p className="text-gray-700 mb-4">{protectedTypeUsageError.message}</p>
-            <p className="text-sm text-gray-500 bg-gray-50 p-3 rounded-md border border-gray-100">
-              <strong>Action requise :</strong> Avant de pouvoir supprimer ce Type de Zone, vous devez d'abord vous rendre dans l'onglet <strong>"Gérer / Supprimer Couches"</strong>, sélectionner la table <strong>"Zones Protégées"</strong>, et supprimer ou modifier les entités qui utilisent ce type précis.
-            </p>
+          <div className="py-2 space-y-4">
+            <p className="text-sm text-gray-700">{protectedTypeUsageError.message}</p>
+
+            {protectedTypeUsageError.typeId && (
+              <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Option 1 : Réaffecter les zones vers un autre type puis supprimer</Label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Select value={protectedReassignTargetId} onValueChange={setProtectedReassignTargetId}>
+                      <SelectTrigger className="flex-1 min-w-[160px] h-9 bg-white text-xs">
+                        <SelectValue placeholder="Choisir le type cible..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {protectedZoneTypes
+                          .filter((t) => t.id && t.id !== protectedTypeUsageError.typeId)
+                          .map((t) => (
+                            <SelectItem key={t.id} value={String(t.id)}>
+                              {t.label} ({t.key})
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={!protectedReassignTargetId || resolvingProtectedDelete}
+                      onClick={async () => {
+                        setResolvingProtectedDelete(true);
+                        await deleteProtectedZoneType(
+                          protectedTypeUsageError.typeId,
+                          'reassign',
+                          Number(protectedReassignTargetId)
+                        );
+                        setResolvingProtectedDelete(false);
+                      }}
+                      className="whitespace-nowrap shrink-0"
+                    >
+                      Réaffecter & Suppr.
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="border-t border-slate-200 pt-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-slate-600">Option 2 : Conserver les polygones mais masquer le bouton</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={resolvingProtectedDelete}
+                    onClick={async () => {
+                      setResolvingProtectedDelete(true);
+                      await deleteProtectedZoneType(protectedTypeUsageError.typeId, 'deactivate');
+                      setResolvingProtectedDelete(false);
+                    }}
+                    className="whitespace-nowrap shrink-0"
+                  >
+                    Masquer de la carte
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setProtectedTypeUsageError({ isOpen: false, message: '' })}>Fermer</Button>
+            <Button variant="outline" onClick={() => setProtectedTypeUsageError({ isOpen: false, message: '' })}>
+              Fermer
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

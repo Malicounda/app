@@ -1,7 +1,14 @@
 import crypto from 'crypto';
 import { sql } from 'drizzle-orm';
 import { Router } from 'express';
+import multer from 'multer';
+import path from 'path';
 import { db } from '../db.js';
+import {
+  guessMimeFromFilename,
+  persistMessageAttachment,
+  readMessageAttachment,
+} from '../lib/messageAttachmentStorage.js';
 import { resolveStoredBinary } from '../lib/objectStorage.js';
 import { storage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
@@ -10,8 +17,63 @@ import {
   sanitizeCarnetDesignConfig,
   type CarnetDesignConfig,
 } from '../../shared/carnetDesign.js';
+import {
+  DEFAULT_MAP_SYSTEM_MENU_ITEMS,
+  DEFAULT_PROTECTED_ZONE_TYPES,
+  mergeMapSystemMenuItems,
+  sanitizeHexColor,
+  sanitizeIconType,
+  sanitizeIconValue,
+  sanitizePlacement,
+} from '../../shared/mapMenuConfig.js';
 
 const router = Router();
+
+const mapIconUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 1024 * 1024 }, // 1 Mo max pour une icône
+});
+
+let modularMapSchemaPromise: Promise<void> | null = null;
+async function ensureModularMapMenuSchema(): Promise<void> {
+  if (process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID) return;
+  if (!modularMapSchemaPromise) {
+    modularMapSchemaPromise = (async () => {
+      await db.execute(sql`
+        ALTER TABLE zone_types
+          ADD COLUMN IF NOT EXISTS icon_type TEXT NOT NULL DEFAULT 'builtin',
+          ADD COLUMN IF NOT EXISTS icon_value TEXT,
+          ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS show_in_map_menu BOOLEAN NOT NULL DEFAULT TRUE
+      `);
+      await db.execute(sql`
+        UPDATE zone_types SET icon_type = 'builtin', icon_value = 'crosshairs', sort_order = 1 WHERE LOWER(key) = 'zic' AND icon_value IS NULL
+      `);
+      await db.execute(sql`
+        UPDATE zone_types SET icon_type = 'builtin', icon_value = 'crosshairs', sort_order = 2 WHERE LOWER(key) = 'amodiee' AND icon_value IS NULL
+      `);
+      await db.execute(sql`
+        UPDATE zone_types SET icon_type = 'builtin', icon_value = 'paw', sort_order = 3 WHERE LOWER(key) = 'parc_visite' AND icon_value IS NULL
+      `);
+      await db.execute(sql`
+        UPDATE zone_types SET icon_type = 'builtin', icon_value = 'bullseye', sort_order = 4 WHERE LOWER(key) = 'regulation' AND icon_value IS NULL
+      `);
+      await db.execute(sql`
+        ALTER TABLE protected_zone_types
+          ADD COLUMN IF NOT EXISTS color TEXT NOT NULL DEFAULT '#065f46',
+          ADD COLUMN IF NOT EXISTS icon_type TEXT NOT NULL DEFAULT 'builtin',
+          ADD COLUMN IF NOT EXISTS icon_value TEXT,
+          ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS show_in_map_menu BOOLEAN NOT NULL DEFAULT TRUE,
+          ADD COLUMN IF NOT EXISTS placement TEXT NOT NULL DEFAULT 'submenu'
+      `);
+    })().catch((err) => {
+      modularMapSchemaPromise = null;
+      console.warn('[settings] ensureModularMapMenuSchema warning:', err);
+    });
+  }
+  await modularMapSchemaPromise;
+}
 
 /** Normalise les retours Drizzle / postgres-js (tableau direct ou `{ rows }`). */
 function extractRows<T = any>(result: unknown): T[] {
@@ -868,13 +930,39 @@ router.get('/weapon-calibers', isAuthenticated, async (req, res) => {
 // Route pour récupérer tous les types de zones
 router.get('/zone-types', isAuthenticated, async (req, res) => {
   try {
+    await ensureModularMapMenuSchema();
     const zoneTypes = await db.execute(sql`
-      SELECT id, key, label, color, (is_active IS TRUE) AS is_active, created_at, updated_at
-      FROM zone_types
-      ORDER BY label ASC
+      SELECT
+        zt.id,
+        zt.key,
+        zt.label,
+        zt.color,
+        (zt.is_active IS TRUE) AS is_active,
+        COALESCE(zt.icon_type, 'builtin') AS icon_type,
+        zt.icon_value,
+        COALESCE(zt.sort_order, 0) AS sort_order,
+        (zt.show_in_map_menu IS NOT FALSE) AS show_in_map_menu,
+        COALESCE(cnt.usage_count, 0)::int AS usage_count,
+        zt.created_at,
+        zt.updated_at
+      FROM zone_types zt
+      LEFT JOIN (
+        SELECT LOWER(type) AS tkey, COUNT(*)::int AS usage_count
+        FROM zones
+        GROUP BY LOWER(type)
+      ) cnt ON cnt.tkey = LOWER(zt.key)
+      ORDER BY COALESCE(zt.sort_order, 0) ASC, zt.label ASC
     `);
 
-    const rows = Array.isArray(zoneTypes) ? zoneTypes : (zoneTypes && Array.isArray((zoneTypes as any).rows) ? (zoneTypes as any).rows : []);
+    const rows = extractRows(zoneTypes).map((r: any) => ({
+      ...r,
+      isActive: Boolean(r.is_active),
+      iconType: sanitizeIconType(r.icon_type),
+      iconValue: r.icon_value ?? null,
+      sortOrder: Number(r.sort_order) || 0,
+      showInMapMenu: r.show_in_map_menu !== false,
+      usageCount: Number(r.usage_count) || 0,
+    }));
     res.json({ ok: true, data: rows });
   } catch (error) {
     console.error('Error fetching zone types:', error);
@@ -885,26 +973,35 @@ router.get('/zone-types', isAuthenticated, async (req, res) => {
 // Route pour créer un nouveau type de zone
 router.post('/zone-types', isAuthenticated, async (req, res) => {
   try {
-    const { key, label, color, isActive } = req.body;
+    await ensureModularMapMenuSchema();
+    const { key, label, color, isActive, iconType, iconValue, sortOrder, showInMapMenu } = req.body;
 
     if (!key || !label) {
       return res.status(400).json({ ok: false, error: "Les champs 'key' et 'label' sont requis" });
     }
 
+    const cleanKey = String(key).trim();
+    const cleanLabel = String(label).trim();
+    const cleanColor = sanitizeHexColor(color, '#0ea5e9');
+    const cleanIconType = sanitizeIconType(iconType);
+    const cleanIconValue = sanitizeIconValue(cleanIconType, iconValue, cleanIconType === 'initials' ? cleanLabel.slice(0, 2).toUpperCase() : 'crosshairs');
+    const cleanSortOrder = Number.isFinite(Number(sortOrder)) ? Number(sortOrder) : 99;
+    const cleanShowInMap = showInMapMenu !== false;
+
     // Vérifier si la clé existe déjà
-    const existing = await db.execute(sql`
-      SELECT id FROM zone_types WHERE key = ${key}
-    `);
+    const existing = extractRows(await db.execute(sql`
+      SELECT id FROM zone_types WHERE LOWER(key) = LOWER(${cleanKey})
+    `));
 
     if (existing.length > 0) {
       return res.status(400).json({ ok: false, error: "Cette clé existe déjà" });
     }
 
-    const result = await db.execute(sql`
-      INSERT INTO zone_types (key, label, color, is_active)
-      VALUES (${key}, ${label}, ${color || '#0ea5e9'}, ${isActive !== false})
+    const result = extractRows(await db.execute(sql`
+      INSERT INTO zone_types (key, label, color, is_active, icon_type, icon_value, sort_order, show_in_map_menu)
+      VALUES (${cleanKey}, ${cleanLabel}, ${cleanColor}, ${isActive !== false}, ${cleanIconType}, ${cleanIconValue}, ${cleanSortOrder}, ${cleanShowInMap})
       RETURNING id
-    `);
+    `));
 
     const newId = result[0]?.id;
     res.json({ ok: true, data: { id: newId } });
@@ -917,48 +1014,72 @@ router.post('/zone-types', isAuthenticated, async (req, res) => {
 // Route pour mettre à jour un type de zone
 router.put('/zone-types/:id', isAuthenticated, async (req, res) => {
   try {
-    const { id } = req.params;
-    const { key, label, color, isActive } = req.body;
+    await ensureModularMapMenuSchema();
+    const idNum = Number(req.params.id);
+    const { key, label, color, isActive, iconType, iconValue, sortOrder, showInMapMenu } = req.body;
 
     if (!key || !label) {
       return res.status(400).json({ ok: false, error: "Les champs 'key' et 'label' sont requis" });
     }
 
+    const cleanKey = String(key).trim();
+    const cleanLabel = String(label).trim();
+    const cleanColor = sanitizeHexColor(color, '#0ea5e9');
+
     // Vérifier si la clé existe déjà pour un autre enregistrement
-    const existing = await db.execute(sql`
-      SELECT id FROM zone_types WHERE key = ${key} AND id != ${id}
-    `);
+    const existing = extractRows(await db.execute(sql`
+      SELECT id FROM zone_types WHERE LOWER(key) = LOWER(${cleanKey}) AND id != ${idNum}
+    `));
 
     if (existing.length > 0) {
       return res.status(400).json({ ok: false, error: "Cette clé existe déjà" });
     }
 
-    // Récupérer l'ancienne clé pour propager la modification si besoin
-    const oldRows: any[] = await db.execute(sql`SELECT key FROM zone_types WHERE id = ${id} LIMIT 1`);
-    const oldKey = oldRows?.[0]?.key as string | undefined;
+    // Récupérer les valeurs actuelles pour préserver les champs optionnels si non fournis
+    const oldRows = extractRows(await db.execute(sql`
+      SELECT key, icon_type, icon_value, sort_order, show_in_map_menu FROM zone_types WHERE id = ${idNum} LIMIT 1
+    `));
+    const oldRow = oldRows[0];
+    const oldKey = oldRow?.key as string | undefined;
+
+    const cleanIconType = iconType !== undefined ? sanitizeIconType(iconType) : sanitizeIconType(oldRow?.icon_type);
+    const cleanIconValue = iconValue !== undefined
+      ? sanitizeIconValue(cleanIconType, iconValue, cleanIconType === 'initials' ? cleanLabel.slice(0, 2).toUpperCase() : 'crosshairs')
+      : (oldRow?.icon_value ?? 'crosshairs');
+    const cleanSortOrder = sortOrder !== undefined && Number.isFinite(Number(sortOrder))
+      ? Number(sortOrder)
+      : Number(oldRow?.sort_order ?? 0);
+    const cleanShowInMap = showInMapMenu !== undefined ? showInMapMenu !== false : (oldRow?.show_in_map_menu !== false);
 
     // Mettre à jour le type
     await db.execute(sql`
       UPDATE zone_types
-      SET key = ${key}, label = ${label}, color = ${color || '#0ea5e9'},
-          is_active = ${isActive !== false}, updated_at = CURRENT_TIMESTAMP
-      WHERE id = ${id}
+      SET key = ${cleanKey},
+          label = ${cleanLabel},
+          color = ${cleanColor},
+          is_active = ${isActive !== false},
+          icon_type = ${cleanIconType},
+          icon_value = ${cleanIconValue},
+          sort_order = ${cleanSortOrder},
+          show_in_map_menu = ${cleanShowInMap},
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ${idNum}
     `);
 
     // Si la clé a changé, propager vers les zones
-    if (oldKey && oldKey !== key) {
+    if (oldKey && oldKey !== cleanKey) {
       await db.execute(sql`
         UPDATE zones
-        SET type = ${key}
-        WHERE type = ${oldKey}
+        SET type = ${cleanKey}
+        WHERE LOWER(type) = LOWER(${oldKey})
       `);
     }
 
     // Propager la couleur du type vers les zones de ce type
     await db.execute(sql`
       UPDATE zones
-      SET color = ${color || '#0ea5e9'}
-      WHERE type = ${key}
+      SET color = ${cleanColor}
+      WHERE LOWER(type) = LOWER(${cleanKey})
     `);
 
     res.json({ ok: true });
@@ -971,6 +1092,7 @@ router.put('/zone-types/:id', isAuthenticated, async (req, res) => {
 // Route pour supprimer un type de zone
 router.delete('/zone-types/:id', isAuthenticated, async (req, res) => {
   try {
+    await ensureModularMapMenuSchema();
     const idNum = Number(req.params.id);
     if (!Number.isFinite(idNum) || idNum <= 0) {
       return res.status(400).json({ ok: false, error: 'ID invalide' });
@@ -991,6 +1113,13 @@ router.delete('/zone-types/:id', isAuthenticated, async (req, res) => {
 
     const mode = typeof req.body?.mode === 'string' ? req.body.mode : '';
     const targetTypeId = req.body?.targetTypeId ? Number(req.body.targetTypeId) : null;
+
+    if (mode === 'deactivate') {
+      await db.execute(sql`
+        UPDATE zone_types SET is_active = false, show_in_map_menu = false, updated_at = CURRENT_TIMESTAMP WHERE id = ${idNum}
+      `);
+      return res.json({ ok: true, deactivated: true });
+    }
 
     if (count > 0) {
       if (mode === 'reassign' && targetTypeId && targetTypeId !== idNum) {
@@ -1014,14 +1143,15 @@ router.delete('/zone-types/:id', isAuthenticated, async (req, res) => {
       } else {
         return res.status(400).json({
           ok: false,
-          error: "Impossible de supprimer ce type car il est utilisé par des zones existantes"
+          inUse: true,
+          count,
+          error: `Ce type est utilisé par ${count} zone(s) existante(s). Réaffectez-les ou masquez ce type.`
         });
       }
     }
 
-    // Suppression logique (désactivation)
     await db.execute(sql`
-      UPDATE zone_types SET is_active = false, updated_at = CURRENT_TIMESTAMP WHERE id = ${idNum}
+      DELETE FROM zone_types WHERE id = ${idNum}
     `);
 
     res.json({ ok: true });
@@ -1302,29 +1432,91 @@ router.put('/agent-permit-access', isAuthenticated, async (req, res) => {
 // ============ TYPES DE ZONES PROTÉGÉES ============
 
 // GET /api/settings/protected-zone-types
-router.get('/protected-zone-types', isAuthenticated, async (req, res) => {
+router.get('/protected-zone-types', isAuthenticated, async (_req, res) => {
   try {
-    // 1. Auto-seed : Créer dynamiquement les types qui sont utilisés dans protected_zones mais manquants dans protected_zone_types
+    await ensureModularMapMenuSchema();
+
+    // 1. Seed initial idempotent (une seule fois) pour aligner la base avec le menu carte historique
+    const seededRows = extractRows(await db.execute(sql`
+      SELECT setting_value FROM system_settings WHERE setting_key = 'protected_zone_types_seeded_v1' LIMIT 1
+    `));
+    if (seededRows.length === 0) {
+      for (const def of DEFAULT_PROTECTED_ZONE_TYPES) {
+        await db.execute(sql`
+          INSERT INTO protected_zone_types (key, label, color, icon_type, icon_value, sort_order, show_in_map_menu, placement, is_active)
+          VALUES (${def.key}, ${def.label}, ${def.color}, ${def.iconType}, ${def.iconValue}, ${def.sortOrder}, true, ${def.placement}, true)
+          ON CONFLICT (key) DO UPDATE SET
+            color = CASE WHEN protected_zone_types.icon_value IS NULL THEN EXCLUDED.color ELSE protected_zone_types.color END,
+            icon_type = CASE WHEN protected_zone_types.icon_value IS NULL THEN EXCLUDED.icon_type ELSE protected_zone_types.icon_type END,
+            icon_value = COALESCE(protected_zone_types.icon_value, EXCLUDED.icon_value),
+            sort_order = CASE WHEN protected_zone_types.sort_order = 0 THEN EXCLUDED.sort_order ELSE protected_zone_types.sort_order END
+        `);
+      }
+      await db.execute(sql`
+        INSERT INTO system_settings (setting_key, setting_value, description, updated_at)
+        VALUES ('protected_zone_types_seeded_v1', 'true', 'Seed initial des types de zones protégées', CURRENT_TIMESTAMP)
+        ON CONFLICT (setting_key) DO UPDATE SET setting_value = 'true', updated_at = CURRENT_TIMESTAMP
+      `);
+    }
+
+    // 2. Auto-découverte : créer les types présents dans protected_zones mais absents de protected_zone_types
     await db.execute(sql`
-      INSERT INTO protected_zone_types (key, label, is_active)
-      SELECT DISTINCT type, 
-             -- Formater la clé en label lisible (ex: concession_miniere -> Concession miniere)
-             INITCAP(REPLACE(type, '_', ' ')), 
+      INSERT INTO protected_zone_types (key, label, color, icon_type, icon_value, sort_order, show_in_map_menu, placement, is_active)
+      SELECT DISTINCT type,
+             INITCAP(REPLACE(type, '_', ' ')),
+             '#065f46',
+             'builtin',
+             'polygon',
+             50,
+             true,
+             'submenu',
              true
       FROM protected_zones
       WHERE type IS NOT NULL AND type != ''
-        AND type NOT IN (SELECT key FROM protected_zone_types)
-        AND type NOT IN ('amodiee', 'zic', 'parc_visite', 'regulation')
+        AND LOWER(type) NOT IN (SELECT LOWER(key) FROM protected_zone_types)
+        AND LOWER(type) NOT IN ('amodiee', 'zic', 'parc_visite', 'regulation')
     `);
 
-    // 2. Récupérer la liste complète
+    // 3. Récupérer la liste complète avec le nombre de polygones associés
     const result = await db.execute(sql`
-      SELECT id, key, label, is_active AS "isActive", created_at, updated_at
-      FROM protected_zone_types
-      ORDER BY label ASC
+      SELECT
+        pzt.id,
+        pzt.key,
+        pzt.label,
+        COALESCE(pzt.color, '#065f46') AS color,
+        COALESCE(pzt.icon_type, 'builtin') AS icon_type,
+        pzt.icon_value,
+        COALESCE(pzt.sort_order, 0) AS sort_order,
+        (pzt.show_in_map_menu IS NOT FALSE) AS show_in_map_menu,
+        COALESCE(pzt.placement, 'submenu') AS placement,
+        (pzt.is_active IS TRUE) AS "isActive",
+        COALESCE(cnt.usage_count, 0)::int AS usage_count,
+        pzt.created_at,
+        pzt.updated_at
+      FROM protected_zone_types pzt
+      LEFT JOIN (
+        SELECT LOWER(type) AS tkey, COUNT(*)::int AS usage_count
+        FROM protected_zones
+        GROUP BY LOWER(type)
+      ) cnt ON cnt.tkey = LOWER(pzt.key)
+      ORDER BY COALESCE(pzt.sort_order, 0) ASC, pzt.label ASC
     `);
 
-    const rows = Array.isArray(result) ? result : [];
+    const rows = extractRows(result).map((r: any) => ({
+      id: r.id,
+      key: r.key,
+      label: r.label,
+      color: sanitizeHexColor(r.color, '#065f46'),
+      iconType: sanitizeIconType(r.icon_type),
+      iconValue: r.icon_value ?? 'polygon',
+      sortOrder: Number(r.sort_order) || 0,
+      showInMapMenu: r.show_in_map_menu !== false,
+      placement: sanitizePlacement(r.placement),
+      isActive: Boolean(r.isActive),
+      usageCount: Number(r.usage_count) || 0,
+      created_at: r.created_at,
+      updated_at: r.updated_at,
+    }));
     return res.json({ ok: true, data: rows });
   } catch (error) {
     console.error('[GET /api/settings/protected-zone-types] error', error);
@@ -1335,32 +1527,42 @@ router.get('/protected-zone-types', isAuthenticated, async (req, res) => {
 // POST /api/settings/protected-zone-types
 router.post('/protected-zone-types', isAuthenticated, async (req, res) => {
   try {
+    await ensureModularMapMenuSchema();
     const role = (req as any)?.user?.role;
     if (role !== 'admin') {
       return res.status(403).json({ ok: false, error: "Accès refusé." });
     }
 
-    const { key, label, isActive } = req.body;
+    const { key, label, isActive, color, iconType, iconValue, sortOrder, showInMapMenu, placement } = req.body;
     if (!key || !label) {
       return res.status(400).json({ ok: false, error: "Les champs 'key' et 'label' sont requis" });
     }
 
-    // Vérifier si la clé existe déjà
-    const existing = await db.execute(sql`
-      SELECT id FROM protected_zone_types WHERE key = ${key}
-    `);
+    const cleanKey = String(key).trim();
+    const cleanLabel = String(label).trim();
+    const cleanColor = sanitizeHexColor(color, '#065f46');
+    const cleanIconType = sanitizeIconType(iconType);
+    const cleanIconValue = sanitizeIconValue(cleanIconType, iconValue, cleanIconType === 'initials' ? cleanLabel.slice(0, 2).toUpperCase() : 'polygon');
+    const cleanSortOrder = Number.isFinite(Number(sortOrder)) ? Number(sortOrder) : 99;
+    const cleanShowInMap = showInMapMenu !== false;
+    const cleanPlacement = sanitizePlacement(placement);
 
-    if (Array.isArray(existing) && existing.length > 0) {
+    // Vérifier si la clé existe déjà
+    const existing = extractRows(await db.execute(sql`
+      SELECT id FROM protected_zone_types WHERE LOWER(key) = LOWER(${cleanKey})
+    `));
+
+    if (existing.length > 0) {
       return res.status(400).json({ ok: false, error: "Cette clé existe déjà" });
     }
 
-    const result = await db.execute(sql`
-      INSERT INTO protected_zone_types (key, label, is_active)
-      VALUES (${key}, ${label}, ${isActive !== false})
+    const result = extractRows(await db.execute(sql`
+      INSERT INTO protected_zone_types (key, label, color, icon_type, icon_value, sort_order, show_in_map_menu, placement, is_active)
+      VALUES (${cleanKey}, ${cleanLabel}, ${cleanColor}, ${cleanIconType}, ${cleanIconValue}, ${cleanSortOrder}, ${cleanShowInMap}, ${cleanPlacement}, ${isActive !== false})
       RETURNING id
-    `);
+    `));
 
-    const newId = Array.isArray(result) && result.length > 0 ? (result[0] as any).id : null;
+    const newId = result.length > 0 ? (result[0] as any).id : null;
     return res.json({ ok: true, data: { id: newId } });
   } catch (error) {
     console.error('[POST /api/settings/protected-zone-types] error', error);
@@ -1371,48 +1573,72 @@ router.post('/protected-zone-types', isAuthenticated, async (req, res) => {
 // PUT /api/settings/protected-zone-types/:id
 router.put('/protected-zone-types/:id', isAuthenticated, async (req, res) => {
   try {
+    await ensureModularMapMenuSchema();
     const role = (req as any)?.user?.role;
     if (role !== 'admin') {
       return res.status(403).json({ ok: false, error: "Accès refusé." });
     }
 
-    const { id } = req.params;
-    const { key, label, isActive } = req.body;
+    const idNum = Number(req.params.id);
+    const { key, label, isActive, color, iconType, iconValue, sortOrder, showInMapMenu, placement } = req.body;
 
     if (!key || !label) {
       return res.status(400).json({ ok: false, error: "Les champs 'key' et 'label' sont requis" });
     }
 
-    // Vérifier si la clé existe déjà pour un autre enregistrement
-    const existing = await db.execute(sql`
-      SELECT id FROM protected_zone_types WHERE key = ${key} AND id != ${Number(id)}
-    `);
+    const cleanKey = String(key).trim();
+    const cleanLabel = String(label).trim();
 
-    if (Array.isArray(existing) && existing.length > 0) {
+    // Vérifier si la clé existe déjà pour un autre enregistrement
+    const existing = extractRows(await db.execute(sql`
+      SELECT id FROM protected_zone_types WHERE LOWER(key) = LOWER(${cleanKey}) AND id != ${idNum}
+    `));
+
+    if (existing.length > 0) {
       return res.status(400).json({ ok: false, error: "Cette clé existe déjà" });
     }
 
-    // Retrieve the old key to propagate changes to protected_zones
-    const oldRows = await db.execute(sql`
-      SELECT key FROM protected_zone_types WHERE id = ${Number(id)}
-    `);
-    const oldKey = Array.isArray(oldRows) && oldRows.length > 0 ? (oldRows[0] as any).key : null;
+    const oldRows = extractRows(await db.execute(sql`
+      SELECT key, color, icon_type, icon_value, sort_order, show_in_map_menu, placement
+      FROM protected_zone_types WHERE id = ${idNum}
+    `));
+    const oldRow = oldRows[0];
+    const oldKey = oldRow ? String(oldRow.key) : null;
+
+    const cleanColor = color !== undefined ? sanitizeHexColor(color, '#065f46') : sanitizeHexColor(oldRow?.color, '#065f46');
+    const cleanIconType = iconType !== undefined ? sanitizeIconType(iconType) : sanitizeIconType(oldRow?.icon_type);
+    const cleanIconValue = iconValue !== undefined
+      ? sanitizeIconValue(cleanIconType, iconValue, cleanIconType === 'initials' ? cleanLabel.slice(0, 2).toUpperCase() : 'polygon')
+      : (oldRow?.icon_value ?? 'polygon');
+    const cleanSortOrder = sortOrder !== undefined && Number.isFinite(Number(sortOrder))
+      ? Number(sortOrder)
+      : Number(oldRow?.sort_order ?? 0);
+    const cleanShowInMap = showInMapMenu !== undefined ? showInMapMenu !== false : (oldRow?.show_in_map_menu !== false);
+    const cleanPlacement = placement !== undefined ? sanitizePlacement(placement) : sanitizePlacement(oldRow?.placement);
 
     await db.execute(sql`
       UPDATE protected_zone_types
-      SET key = ${key}, label = ${label}, is_active = ${isActive !== false}, updated_at = CURRENT_TIMESTAMP
-      WHERE id = ${Number(id)}
+      SET key = ${cleanKey},
+          label = ${cleanLabel},
+          color = ${cleanColor},
+          icon_type = ${cleanIconType},
+          icon_value = ${cleanIconValue},
+          sort_order = ${cleanSortOrder},
+          show_in_map_menu = ${cleanShowInMap},
+          placement = ${cleanPlacement},
+          is_active = ${isActive !== false},
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ${idNum}
     `);
 
     // Propagate the key change to existing zones
-    if (oldKey && oldKey !== key) {
+    if (oldKey && oldKey !== cleanKey) {
       await db.execute(sql`
         UPDATE protected_zones
-        SET type = ${key}
-        WHERE type = ${oldKey}
+        SET type = ${cleanKey}
+        WHERE LOWER(type) = LOWER(${oldKey})
       `);
     }
-
 
     return res.json({ ok: true });
   } catch (error) {
@@ -1424,36 +1650,199 @@ router.put('/protected-zone-types/:id', isAuthenticated, async (req, res) => {
 // DELETE /api/settings/protected-zone-types/:id
 router.delete('/protected-zone-types/:id', isAuthenticated, async (req, res) => {
   try {
+    await ensureModularMapMenuSchema();
     const role = (req as any)?.user?.role;
     if (role !== 'admin') {
       return res.status(403).json({ ok: false, error: "Accès refusé." });
     }
 
-    const { id } = req.params;
+    const idNum = Number(req.params.id);
+    if (!Number.isFinite(idNum) || idNum <= 0) {
+      return res.status(400).json({ ok: false, error: 'ID invalide' });
+    }
+
+    const targetRows = extractRows(await db.execute(sql`
+      SELECT id, key FROM protected_zone_types WHERE id = ${idNum} LIMIT 1
+    `));
+    if (!targetRows.length) {
+      return res.status(404).json({ ok: false, error: 'Type de zone protégée introuvable' });
+    }
+    const typeKey = String(targetRows[0].key || '');
+
+    const mode = typeof req.body?.mode === 'string' ? req.body.mode : '';
+    const targetTypeId = req.body?.targetTypeId ? Number(req.body.targetTypeId) : null;
+
+    if (mode === 'deactivate') {
+      await db.execute(sql`
+        UPDATE protected_zone_types
+        SET is_active = false, show_in_map_menu = false, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ${idNum}
+      `);
+      return res.json({ ok: true, deactivated: true });
+    }
 
     // Vérifier si le type est utilisé par des zones protégées
-    const usage = await db.execute(sql`
-      SELECT COUNT(*) as count FROM protected_zones WHERE type = (
-        SELECT key FROM protected_zone_types WHERE id = ${Number(id)}
-      )
-    `);
+    const usage = extractRows(await db.execute(sql`
+      SELECT COUNT(*)::int AS count FROM protected_zones WHERE LOWER(type) = LOWER(${typeKey})
+    `));
+    const usageCount = Number(usage[0]?.count || 0);
 
-    const usageCount = Array.isArray(usage) && usage.length > 0 ? (usage[0] as any).count : 0;
     if (usageCount > 0) {
-      return res.status(400).json({
-        ok: false,
-        error: `Ce type est utilisé par ${usageCount} zone(s) protégée(s). Suppression impossible.`
-      });
+      if (mode === 'reassign' && targetTypeId && targetTypeId !== idNum) {
+        const destRows = extractRows(await db.execute(sql`
+          SELECT id, key FROM protected_zone_types WHERE id = ${targetTypeId} LIMIT 1
+        `));
+        if (!destRows.length) {
+          return res.status(400).json({ ok: false, error: 'Type cible introuvable' });
+        }
+        await db.execute(sql`
+          UPDATE protected_zones
+          SET type = ${String(destRows[0].key)}
+          WHERE LOWER(type) = LOWER(${typeKey})
+        `);
+      } else if (mode === 'cascade') {
+        await db.execute(sql`
+          DELETE FROM protected_zones WHERE LOWER(type) = LOWER(${typeKey})
+        `);
+      } else {
+        return res.status(409).json({
+          ok: false,
+          inUse: true,
+          count: usageCount,
+          error: `Ce type est utilisé par ${usageCount} zone(s) protégée(s). Réaffectez-les, masquez ce type ou confirmez la suppression.`
+        });
+      }
     }
 
     await db.execute(sql`
-      DELETE FROM protected_zone_types WHERE id = ${Number(id)}
+      DELETE FROM protected_zone_types WHERE id = ${idNum}
     `);
 
     return res.json({ ok: true });
   } catch (error) {
     console.error('[DELETE /api/settings/protected-zone-types/:id] error', error);
     return res.status(500).json({ ok: false, error: 'Erreur lors de la suppression du type de zone protégée' });
+  }
+});
+
+// ============ ICÔNES PERSONNALISÉES & MENU CARTE MODULAIRE ============
+
+// POST /api/settings/map-icons/upload
+router.post('/map-icons/upload', isAuthenticated, mapIconUpload.single('icon'), async (req, res) => {
+  try {
+    const role = (req as any)?.user?.role;
+    if (role !== 'admin') {
+      return res.status(403).json({ ok: false, error: 'Accès refusé.' });
+    }
+    const file = (req as any).file as Express.Multer.File | undefined;
+    if (!file || !file.buffer || file.buffer.length === 0) {
+      return res.status(400).json({ ok: false, error: 'Aucun fichier icône reçu.' });
+    }
+
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const allowedExts = new Set(['.png', '.jpg', '.jpeg', '.webp', '.svg', '.gif']);
+    if (!allowedExts.has(ext)) {
+      return res.status(400).json({ ok: false, error: 'Formats acceptés : PNG, JPG, WebP, SVG ou GIF (max 1 Mo).' });
+    }
+
+    let finalBuffer = file.buffer;
+    if (ext === '.svg') {
+      const svgText = file.buffer.toString('utf8');
+      if (/<script\b|javascript:|on[a-z]+\s*=/i.test(svgText)) {
+        return res.status(400).json({ ok: false, error: 'Le fichier SVG contient des scripts non autorisés.' });
+      }
+      finalBuffer = Buffer.from(svgText, 'utf8');
+    }
+
+    const storageKey = `map-icon-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
+    const persisted = await persistMessageAttachment({
+      buffer: finalBuffer,
+      originalName: file.originalname || storageKey,
+      mimeType: ext === '.svg' ? 'image/svg+xml' : file.mimetype,
+      storageKey,
+    });
+
+    return res.json({
+      ok: true,
+      data: {
+        key: persisted.key,
+        url: `/api/settings/map-icons/${encodeURIComponent(persisted.key)}`,
+      },
+    });
+  } catch (error) {
+    console.error('[POST /api/settings/map-icons/upload] error', error);
+    return res.status(500).json({ ok: false, error: "Erreur lors du téléversement de l'icône." });
+  }
+});
+
+// GET /api/settings/map-icons/:key (lecture publique sécurisée pour balises <img> Web/Desktop/APK)
+router.get('/map-icons/:key', async (req, res) => {
+  try {
+    const rawKey = String(req.params.key || '').trim();
+    if (!/^map-icon-[a-zA-Z0-9._-]{1,100}$/.test(rawKey)) {
+      return res.status(400).json({ error: 'Clé icône invalide' });
+    }
+    const data = await readMessageAttachment(rawKey);
+    if (!data) {
+      return res.status(404).json({ error: 'Icône introuvable' });
+    }
+    const isSvg = rawKey.toLowerCase().endsWith('.svg');
+    const mime = isSvg ? 'image/svg+xml' : guessMimeFromFilename(rawKey, 'image/png');
+    res.setHeader('Content-Type', mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    if (isSvg) {
+      res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
+    }
+    return res.send(data.buffer);
+  } catch (error) {
+    console.error('[GET /api/settings/map-icons/:key] error', error);
+    return res.status(500).json({ error: 'Erreur chargement icône' });
+  }
+});
+
+// GET /api/settings/map-menu-config
+router.get('/map-menu-config', isAuthenticated, async (_req, res) => {
+  try {
+    const rows = extractRows(await db.execute(sql`
+      SELECT setting_value FROM system_settings WHERE setting_key = 'map_control_menu_config' LIMIT 1
+    `));
+    let parsed: unknown = null;
+    if (rows.length > 0 && rows[0]?.setting_value) {
+      try {
+        parsed = JSON.parse(String(rows[0].setting_value));
+      } catch {
+        parsed = null;
+      }
+    }
+    const items = mergeMapSystemMenuItems(parsed);
+    return res.json({ ok: true, data: items });
+  } catch (error) {
+    console.error('[GET /api/settings/map-menu-config] error', error);
+    return res.json({ ok: true, data: DEFAULT_MAP_SYSTEM_MENU_ITEMS });
+  }
+});
+
+// PUT /api/settings/map-menu-config
+router.put('/map-menu-config', isAuthenticated, async (req, res) => {
+  try {
+    const role = (req as any)?.user?.role;
+    if (role !== 'admin') {
+      return res.status(403).json({ ok: false, error: 'Accès refusé.' });
+    }
+    const items = mergeMapSystemMenuItems(req.body?.items ?? req.body);
+    const serialized = JSON.stringify(items);
+    await db.execute(sql`
+      INSERT INTO system_settings (setting_key, setting_value, description, updated_at)
+      VALUES ('map_control_menu_config', ${serialized}, 'Configuration modulaire du panneau de contrôle carte', CURRENT_TIMESTAMP)
+      ON CONFLICT (setting_key) DO UPDATE SET
+        setting_value = EXCLUDED.setting_value,
+        updated_at = CURRENT_TIMESTAMP
+    `);
+    return res.json({ ok: true, data: items });
+  } catch (error) {
+    console.error('[PUT /api/settings/map-menu-config] error', error);
+    return res.status(500).json({ ok: false, error: 'Erreur lors de la sauvegarde du menu carte.' });
   }
 });
 

@@ -1,0 +1,109 @@
+/**
+ * Contrat partagé pour le panneau de contrôle carte modulaire et les icônes/couleurs
+ * des types de zones (Chasse & Zones protégées).
+ */
+
+export type MapIconType = 'builtin' | 'custom' | 'initials';
+export type ProtectedZonePlacement = 'submenu' | 'main';
+
+export interface MapMenuSystemItem {
+  key: string;
+  label: string;
+  visible: boolean;
+  iconType: MapIconType;
+  iconValue: string;
+  color: string;
+  sortOrder: number;
+}
+
+export interface DefaultProtectedZoneTypeSpec {
+  key: string;
+  label: string;
+  color: string;
+  iconType: MapIconType;
+  iconValue: string;
+  sortOrder: number;
+  placement: ProtectedZonePlacement;
+}
+
+export const DEFAULT_MAP_SYSTEM_MENU_ITEMS: MapMenuSystemItem[] = [
+  { key: 'regions', label: 'Régions', visible: true, iconType: 'builtin', iconValue: 'map', color: '#111827', sortOrder: 1 },
+  { key: 'statuses', label: 'Statuts', visible: true, iconType: 'builtin', iconValue: 'palette', color: '#059669', sortOrder: 2 },
+  { key: 'alerts', label: 'Alertes', visible: true, iconType: 'builtin', iconValue: 'warning', color: '#dc2626', sortOrder: 3 },
+  { key: 'departements', label: 'Départements', visible: true, iconType: 'builtin', iconValue: 'layers', color: '#1e293b', sortOrder: 4 },
+  { key: 'protected_zones', label: 'Zones protégées', visible: true, iconType: 'builtin', iconValue: 'polygon', color: '#000000', sortOrder: 5 },
+  { key: 'abattage', label: 'Abattage', visible: true, iconType: 'builtin', iconValue: 'rifle', color: '#be123c', sortOrder: 6 },
+  { key: 'satellite', label: 'Satellite', visible: true, iconType: 'builtin', iconValue: 'satellite', color: '#334155', sortOrder: 7 },
+];
+
+export const DEFAULT_PROTECTED_ZONE_TYPES: DefaultProtectedZoneTypeSpec[] = [
+  { key: 'foret_classee', label: 'Forêt classée', color: '#22c55e', iconType: 'builtin', iconValue: 'tree', sortOrder: 1, placement: 'submenu' },
+  { key: 'reserve', label: 'Réserve', color: '#0ea5e9', iconType: 'initials', iconValue: 'RÉ', sortOrder: 2, placement: 'submenu' },
+  { key: 'amp', label: 'AMP', color: '#0891b2', iconType: 'builtin', iconValue: 'water', sortOrder: 3, placement: 'submenu' },
+  { key: 'zone_tampon', label: 'Zone tampon', color: '#34d399', iconType: 'builtin', iconValue: 'shield', sortOrder: 4, placement: 'submenu' },
+  { key: 'exploitation_forestiere', label: 'Exploit. forest.', color: '#b45309', iconType: 'builtin', iconValue: 'wood', sortOrder: 5, placement: 'submenu' },
+  { key: 'empietement', label: 'Empiétement', color: '#f59e0b', iconType: 'builtin', iconValue: 'warning', sortOrder: 6, placement: 'submenu' },
+  { key: 'feux_brousse', label: 'Feux de brousse', color: '#ea580c', iconType: 'builtin', iconValue: 'fire', sortOrder: 7, placement: 'submenu' },
+  { key: 'carriere', label: 'Carrière', color: '#38bdf8', iconType: 'initials', iconValue: 'CA', sortOrder: 8, placement: 'submenu' },
+  { key: 'concession_miniere', label: 'Concession', color: '#9333ea', iconType: 'builtin', iconValue: 'industry', sortOrder: 9, placement: 'submenu' },
+  { key: 'autre', label: 'Autre', color: '#6b7280', iconType: 'builtin', iconValue: 'marker', sortOrder: 10, placement: 'submenu' },
+];
+
+export function sanitizeHexColor(input: unknown, fallback = '#065f46'): string {
+  const raw = String(input ?? '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(raw) || /^#[0-9a-fA-F]{3}$/.test(raw)) {
+    return raw;
+  }
+  return fallback;
+}
+
+export function sanitizeIconType(input: unknown): MapIconType {
+  const v = String(input ?? '').trim().toLowerCase();
+  if (v === 'custom' || v === 'initials') return v;
+  return 'builtin';
+}
+
+export function sanitizeIconValue(iconType: MapIconType, input: unknown, fallback = 'marker'): string {
+  const raw = String(input ?? '').trim();
+  if (!raw) return fallback;
+  if (iconType === 'initials') {
+    return raw.toUpperCase().slice(0, 3);
+  }
+  if (iconType === 'custom') {
+    // Uniquement le nom de fichier sécurisé (aucun chemin relatif)
+    const base = raw.split(/[\\/]/).pop() || '';
+    return /^[a-zA-Z0-9._-]{1,120}$/.test(base) ? base : fallback;
+  }
+  return /^[a-z0-9_-]{1,40}$/i.test(raw) ? raw.toLowerCase() : fallback;
+}
+
+export function sanitizePlacement(input: unknown): ProtectedZonePlacement {
+  return String(input ?? '').trim().toLowerCase() === 'main' ? 'main' : 'submenu';
+}
+
+export function mergeMapSystemMenuItems(raw: unknown): MapMenuSystemItem[] {
+  const incoming = Array.isArray(raw) ? raw : [];
+  const byKey = new Map<string, any>();
+  for (const item of incoming) {
+    if (item && typeof item === 'object' && typeof (item as any).key === 'string') {
+      byKey.set(String((item as any).key).trim().toLowerCase(), item);
+    }
+  }
+
+  return DEFAULT_MAP_SYSTEM_MENU_ITEMS.map((def) => {
+    const ov = byKey.get(def.key);
+    if (!ov) return { ...def };
+    const iconType = sanitizeIconType(ov.iconType ?? def.iconType);
+    const label = String(ov.label ?? '').trim().slice(0, 48) || def.label;
+    const sortOrder = Number.isFinite(Number(ov.sortOrder)) ? Number(ov.sortOrder) : def.sortOrder;
+    return {
+      key: def.key,
+      label,
+      visible: typeof ov.visible === 'boolean' ? ov.visible : def.visible,
+      iconType,
+      iconValue: sanitizeIconValue(iconType, ov.iconValue, def.iconValue),
+      color: sanitizeHexColor(ov.color, def.color),
+      sortOrder,
+    };
+  }).sort((a, b) => a.sortOrder - b.sortOrder);
+}
