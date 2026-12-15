@@ -1304,17 +1304,20 @@ export default function SuperAdminAgentsPage() {
                           {(() => {
                             const isAdmin = String(r?.userRole || "").toLowerCase() === "admin";
                             const isSup = Boolean(r?.roleMetierIsSupervisor);
+                            const hasKpiScope = Boolean(r?.roleMetierTerritorialScope);
                             const pilotage: string[] = Array.isArray(r?.roleMetierPilotageDomains) ? r.roleMetierPilotageDomains : [];
-                            const pilotageLabel = pilotage.includes("ALL")
-                              ? "KPI : Tous domaines"
-                              : pilotage.length > 0
-                                ? `KPI : ${pilotage.join(", ")}`
-                                : null;
+                            const pilotageLabel = hasKpiScope
+                              ? pilotage.includes("ALL")
+                                ? "KPI : Tous domaines"
+                                : pilotage.length > 0
+                                  ? `KPI : ${pilotage.join(", ")}`
+                                  : null
+                              : null;
 
                             if (isAdmin) {
                               return (
                                 <div className="flex flex-col gap-1 items-start">
-                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-sky-50 text-sky-700 border border-sky-200">
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap bg-sky-50 text-sky-700 border border-sky-200">
                                     Admin Domaine
                                   </span>
                                   {r.adminDomainName && (
@@ -1327,8 +1330,8 @@ export default function SuperAdminAgentsPage() {
                             if (isSup) {
                               return (
                                 <div className="flex flex-col gap-1 items-start">
-                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-violet-50 text-violet-700 border border-violet-200">
-                                    Superviseur KPI
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap bg-violet-50 text-violet-700 border border-violet-200">
+                                    Superviseur
                                   </span>
                                   {pilotageLabel && (
                                     <span className="text-[10px] text-violet-600 font-medium">{pilotageLabel}</span>
@@ -1337,14 +1340,24 @@ export default function SuperAdminAgentsPage() {
                               );
                             }
 
+                            if (hasKpiScope) {
+                              return (
+                                <div className="flex flex-col gap-1 items-start">
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap bg-amber-50 text-amber-800 border border-amber-200">
+                                    Observateur KPI
+                                  </span>
+                                  {pilotageLabel && (
+                                    <span className="text-[10px] text-amber-700 font-medium">{pilotageLabel}</span>
+                                  )}
+                                </div>
+                              );
+                            }
+
                             return (
                               <div className="flex flex-col gap-1 items-start">
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                  Terrain
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  Standard
                                 </span>
-                                {pilotageLabel && (
-                                  <span className="text-[10px] text-slate-500" title="Accès consultation KPI">{pilotageLabel}</span>
-                                )}
                               </div>
                             );
                           })()}
@@ -1431,6 +1444,7 @@ export default function SuperAdminAgentsPage() {
             {infoRow && (() => {
               const isAdmin = String(infoRow?.userRole || "").toLowerCase() === "admin";
               const isSup = Boolean(infoRow?.roleMetierIsSupervisor);
+              const hasKpiScope = Boolean(infoRow?.roleMetierTerritorialScope);
               const pilotage: string[] = Array.isArray(infoRow?.roleMetierPilotageDomains) ? infoRow.roleMetierPilotageDomains : [];
               const affs = infoRow.idAgent ? (affectationsByAgentId.get(Number(infoRow.idAgent)) || []) : [];
               const scopeLabel = infoRow.roleMetierTerritorialScope || (infoRow.region === "national" ? "national" : infoRow.departement ? "départemental" : infoRow.region ? "régional" : "-");
@@ -1442,14 +1456,22 @@ export default function SuperAdminAgentsPage() {
                       <span className="font-semibold text-slate-900">
                         {[infoRow.prenom, infoRow.nom].filter(Boolean).join(" ") || infoRow.matriculeSol}
                       </span>
-                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap border ${
                         isAdmin
                           ? "bg-sky-50 text-sky-700 border-sky-200"
                           : isSup
                             ? "bg-violet-50 text-violet-700 border-violet-200"
-                            : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : hasKpiScope
+                              ? "bg-amber-50 text-amber-800 border-amber-200"
+                              : "bg-emerald-50 text-emerald-700 border-emerald-200"
                       }`}>
-                        {isAdmin ? "Administrateur de Domaine" : isSup ? "Superviseur (KPI)" : "Agent de Terrain"}
+                        {isAdmin
+                          ? "Administrateur de Domaine"
+                          : isSup
+                            ? "Superviseur"
+                            : hasKpiScope
+                              ? "Observateur KPI"
+                              : "Standard"}
                       </span>
                     </div>
                     <div className="text-xs text-slate-600">

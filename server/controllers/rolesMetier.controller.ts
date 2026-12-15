@@ -276,12 +276,16 @@ export async function setRoleMetierPilotage(req: Request, res: Response) {
     if (!existing) return res.status(404).json({ message: 'Non trouvé' });
 
     const parsed = setPilotageSchema.parse(req.body);
-    const scope = parsed.territorialScope;
     const existingDomains = normalizeDomainsList(
       Array.isArray((existing as any).pilotageDomains) ? (existing as any).pilotageDomains : []
     );
     const parsedDomains = parsed.pilotageDomains !== undefined ? normalizeDomainsList(parsed.pilotageDomains) : undefined;
-    const nextDomains = !scope
+    // Si tous les domaines KPI sont explicitement décochés ([]), désactiver aussi la portée KPI pour éviter tout état fantôme
+    const effectiveScope =
+      !parsed.territorialScope || (parsedDomains !== undefined && parsedDomains.length === 0)
+        ? null
+        : parsed.territorialScope;
+    const nextDomains = !effectiveScope
       ? []
       : parsedDomains !== undefined
         ? parsedDomains
@@ -289,7 +293,7 @@ export async function setRoleMetierPilotage(req: Request, res: Response) {
 
     const [updated] = await db.update(rolesMetier)
       .set({
-        territorialScope: scope,
+        territorialScope: effectiveScope,
         pilotageDomains: nextDomains,
       } as any)
       .where(eq(rolesMetier.id, id))

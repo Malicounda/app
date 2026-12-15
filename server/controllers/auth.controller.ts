@@ -357,6 +357,20 @@ export const login = async (req: Request, res: Response) => {
             }
         }
 
+        // Pour un Observateur KPI (portée territoriale active, affectations opérationnelles désactivées),
+        // l'accès au domaine ALERTE exige que son rôle métier autorise ALERTE (ou ALL) dans pilotageDomains.
+        if (isAlerteLogin && !isSuperAdmin && territorialScope) {
+            const normalizedKpiDomains = (Array.isArray(pilotageDomains) ? pilotageDomains : [])
+                .map((d) => String(d || '').trim().toUpperCase())
+                .filter(Boolean);
+            const hasAlerteKpiAccess =
+                normalizedKpiDomains.includes('ALL') || normalizedKpiDomains.includes('ALERTE');
+            if (!hasAlerteKpiAccess) {
+                console.warn(`[LOGIN] Cadre KPI sans domaine ALERTE (${normalizedKpiDomains.join(',') || 'aucun'}) refusé pour ${user.username}`);
+                return res.status(401).json({ message: "Connexion impossible" });
+            }
+        }
+
         if (needDomainLookup && !isSuperAdmin) {
             if (domainsLookupError) {
                 return res.status(500).json({ message: "Erreur serveur lors de la vérification du domaine" });

@@ -214,7 +214,11 @@ export default function RolesMetierPage() {
       });
     },
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ["/api/roles-metier"] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["/api/roles-metier"] }),
+        qc.invalidateQueries({ queryKey: ["/api/agents"] }),
+        qc.invalidateQueries({ queryKey: ["/api/affectations"] }),
+      ]);
       toast({ title: "Rôle métier modifié" });
       setEditingRole(null);
     },
@@ -227,7 +231,11 @@ export default function RolesMetierPage() {
     mutationFn: async (id: number) =>
       apiRequest<RoleMetier>({ url: `/api/roles-metier/${id}/hard`, method: "DELETE" }),
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ["/api/roles-metier"] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["/api/roles-metier"] }),
+        qc.invalidateQueries({ queryKey: ["/api/agents"] }),
+        qc.invalidateQueries({ queryKey: ["/api/affectations"] }),
+      ]);
       toast({ title: "Rôle métier supprimé" });
     },
     onError: (e: any) => {
@@ -243,7 +251,11 @@ export default function RolesMetierPage() {
         data: { isActive: payload.isActive },
       }),
     onSuccess: async (_data, vars) => {
-      await qc.invalidateQueries({ queryKey: ["/api/roles-metier"] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["/api/roles-metier"] }),
+        qc.invalidateQueries({ queryKey: ["/api/agents"] }),
+        qc.invalidateQueries({ queryKey: ["/api/affectations"] }),
+      ]);
       toast({ title: vars.isActive ? "Rôle réactivé" : "Rôle désactivé" });
     },
     onError: (e: any) => {
@@ -267,7 +279,11 @@ export default function RolesMetierPage() {
       } else if (next === "supervisor") {
         await apiRequest({ url: `/api/roles-metier/${role.id}/supervisor`, method: "PATCH", data: { isSupervisor: true } });
       }
-      await qc.invalidateQueries({ queryKey: ["/api/roles-metier"] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["/api/roles-metier"] }),
+        qc.invalidateQueries({ queryKey: ["/api/agents"] }),
+        qc.invalidateQueries({ queryKey: ["/api/affectations"] }),
+      ]);
     } catch (e: any) {
       toast({
         title: "Changement impossible",
@@ -295,7 +311,11 @@ export default function RolesMetierPage() {
           pilotageDomains: nextScope ? (nextDomains ?? (role.pilotageDomains?.length ? role.pilotageDomains : ["ALL"])) : [],
         },
       });
-      await qc.invalidateQueries({ queryKey: ["/api/roles-metier"] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["/api/roles-metier"] }),
+        qc.invalidateQueries({ queryKey: ["/api/agents"] }),
+        qc.invalidateQueries({ queryKey: ["/api/affectations"] }),
+      ]);
     } catch (e: any) {
       toast({
         title: "Mise à jour impossible",
@@ -317,6 +337,11 @@ export default function RolesMetierPage() {
     } else {
       const base = current.includes("ALL") ? allSpecificKeys : current.filter((d) => d !== "ALL");
       const toggled = base.includes(domainKey) ? base.filter((d) => d !== domainKey) : [...base, domainKey];
+      if (toggled.length === 0) {
+        // Décocher le dernier domaine KPI désactive proprement la portée KPI (évite un état fantôme 0 domaine)
+        void handleUpdatePilotage(role, null, []);
+        return;
+      }
       if (allSpecificKeys.length > 0 && toggled.length >= allSpecificKeys.length) {
         next = ["ALL"];
       } else {
