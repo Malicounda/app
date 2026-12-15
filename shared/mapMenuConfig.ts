@@ -27,13 +27,14 @@ export interface DefaultProtectedZoneTypeSpec {
 }
 
 export const DEFAULT_MAP_SYSTEM_MENU_ITEMS: MapMenuSystemItem[] = [
-  { key: 'regions', label: 'Régions', visible: true, iconType: 'builtin', iconValue: 'map', color: '#111827', sortOrder: 1 },
-  { key: 'statuses', label: 'Statuts', visible: true, iconType: 'builtin', iconValue: 'palette', color: '#059669', sortOrder: 2 },
-  { key: 'alerts', label: 'Alertes', visible: true, iconType: 'builtin', iconValue: 'warning', color: '#dc2626', sortOrder: 3 },
-  { key: 'departements', label: 'Départements', visible: true, iconType: 'builtin', iconValue: 'layers', color: '#1e293b', sortOrder: 4 },
-  { key: 'protected_zones', label: 'Zones protégées', visible: true, iconType: 'builtin', iconValue: 'polygon', color: '#000000', sortOrder: 5 },
-  { key: 'abattage', label: 'Abattage', visible: true, iconType: 'builtin', iconValue: 'rifle', color: '#be123c', sortOrder: 6 },
-  { key: 'satellite', label: 'Satellite', visible: true, iconType: 'builtin', iconValue: 'satellite', color: '#334155', sortOrder: 7 },
+  { key: 'alerts', label: 'Alertes', visible: true, iconType: 'builtin', iconValue: 'warning', color: '#dc2626', sortOrder: 1 },
+  { key: 'infractions', label: 'Infractions', visible: true, iconType: 'builtin', iconValue: 'warning', color: '#d97706', sortOrder: 2 },
+  { key: 'regions', label: 'Régions', visible: true, iconType: 'builtin', iconValue: 'map', color: '#111827', sortOrder: 3 },
+  { key: 'statuses', label: 'Statuts', visible: true, iconType: 'builtin', iconValue: 'palette', color: '#059669', sortOrder: 4 },
+  { key: 'departements', label: 'Départements', visible: true, iconType: 'builtin', iconValue: 'layers', color: '#1e293b', sortOrder: 5 },
+  { key: 'protected_zones', label: 'Zones protégées', visible: true, iconType: 'builtin', iconValue: 'polygon', color: '#000000', sortOrder: 6 },
+  { key: 'abattage', label: 'Abattage', visible: true, iconType: 'builtin', iconValue: 'rifle', color: '#be123c', sortOrder: 20 },
+  { key: 'satellite', label: 'Satellite', visible: true, iconType: 'builtin', iconValue: 'satellite', color: '#334155', sortOrder: 21 },
 ];
 
 export const DEFAULT_PROTECTED_ZONE_TYPES: DefaultProtectedZoneTypeSpec[] = [
@@ -90,12 +91,13 @@ export function mergeMapSystemMenuItems(raw: unknown): MapMenuSystemItem[] {
     }
   }
 
-  return DEFAULT_MAP_SYSTEM_MENU_ITEMS.map((def) => {
+  const defaultKeys = new Set(DEFAULT_MAP_SYSTEM_MENU_ITEMS.map((d) => d.key));
+  const merged: MapMenuSystemItem[] = DEFAULT_MAP_SYSTEM_MENU_ITEMS.map((def) => {
     const ov = byKey.get(def.key);
     if (!ov) return { ...def };
     const iconType = sanitizeIconType(ov.iconType ?? def.iconType);
     const label = String(ov.label ?? '').trim().slice(0, 48) || def.label;
-    const sortOrder = Number.isFinite(Number(ov.sortOrder)) ? Number(ov.sortOrder) : def.sortOrder;
+    const sortOrder = Number.isFinite(Number(ov.sortOrder)) ? Math.round(Number(ov.sortOrder)) : def.sortOrder;
     return {
       key: def.key,
       label,
@@ -105,5 +107,24 @@ export function mergeMapSystemMenuItems(raw: unknown): MapMenuSystemItem[] {
       color: sanitizeHexColor(ov.color, def.color),
       sortOrder,
     };
-  }).sort((a, b) => a.sortOrder - b.sortOrder);
+  });
+
+  // Conserver aussi les positions personnalisées des boutons de zones (zone:<key> / protected:<key>)
+  for (const [k, ov] of byKey.entries()) {
+    if (defaultKeys.has(k)) continue;
+    if (!/^(zone|protected):[a-z0-9_-]{1,64}$/i.test(k)) continue;
+    const iconType = sanitizeIconType(ov.iconType);
+    const sortOrder = Number.isFinite(Number(ov.sortOrder)) ? Math.round(Number(ov.sortOrder)) : 15;
+    merged.push({
+      key: k,
+      label: String(ov.label ?? k).trim().slice(0, 48) || k,
+      visible: typeof ov.visible === 'boolean' ? ov.visible : true,
+      iconType,
+      iconValue: sanitizeIconValue(iconType, ov.iconValue, 'crosshairs'),
+      color: sanitizeHexColor(ov.color, '#0ea5e9'),
+      sortOrder,
+    });
+  }
+
+  return merged.sort((a, b) => a.sortOrder - b.sortOrder);
 }

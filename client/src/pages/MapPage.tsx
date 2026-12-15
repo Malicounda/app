@@ -351,6 +351,43 @@ const FullMapPage: React.FC = () => {
       sortOrder: 99,
     };
 
+  const getMenuOrder = (key: string, fallback: number): number => {
+    const found = sysMenuByKey.get(key.toLowerCase());
+    if (found && Number.isFinite(found.sortOrder)) return Math.round(found.sortOrder);
+    return Math.round(fallback);
+  };
+
+  const isMenuEntryVisible = (key: string): boolean => {
+    const found = sysMenuByKey.get(key.toLowerCase());
+    return found ? found.visible !== false : true;
+  };
+
+  // Accordéon strict : un seul sous-volet déplié à la fois (évite tout chevauchement)
+  const toggleFlyout = (panel: 'regions' | 'departements' | 'protected') => {
+    if (panel === 'regions') {
+      const next = !regionsExpanded;
+      setRegionsExpanded(next);
+      if (next) {
+        setDepartementsExpanded(false);
+        setProtectedZonesExpanded(false);
+      }
+    } else if (panel === 'departements') {
+      const next = !departementsExpanded;
+      setDepartementsExpanded(next);
+      if (next) {
+        setRegionsExpanded(false);
+        setProtectedZonesExpanded(false);
+      }
+    } else {
+      const next = !protectedZonesExpanded;
+      setProtectedZonesExpanded(next);
+      if (next) {
+        setRegionsExpanded(false);
+        setDepartementsExpanded(false);
+      }
+    }
+  };
+
   const activeProtectedTypes = useMemo(
     () => protectedZoneTypesConfig.filter((t) => t.isActive && t.showInMapMenu !== false),
     [protectedZoneTypesConfig]
@@ -1853,7 +1890,15 @@ const FullMapPage: React.FC = () => {
           {/* Bouton réduire/agrandir */}
           <button
             className="map-controls-toggle"
-            onClick={() => setControlsCollapsed(!controlsCollapsed)}
+            onClick={() => {
+              const nextCollapsed = !controlsCollapsed;
+              setControlsCollapsed(nextCollapsed);
+              if (nextCollapsed) {
+                setRegionsExpanded(false);
+                setDepartementsExpanded(false);
+                setProtectedZonesExpanded(false);
+              }
+            }}
             aria-expanded={!controlsCollapsed}
             title={controlsCollapsed ? 'Agrandir le panneau' : 'Réduire le panneau - glisser pour déplacer'}
             style={{ cursor: 'grab' }}
@@ -1880,7 +1925,7 @@ const FullMapPage: React.FC = () => {
                 }
               >
                 {/* Icône sirène (ou personnalisée) avec badge rouge pour les alertes quotidiennes */}
-                <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: controlsCollapsed ? 0 : 6 }}>
+                <span className="map-icon-slot" style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: controlsCollapsed ? 0 : 6 }}>
                   {getSysItem('alerts').iconType === 'builtin' && getSysItem('alerts').iconValue === 'warning' ? (
                     <svg className="siren-icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
                       <defs>
@@ -1913,6 +1958,7 @@ const FullMapPage: React.FC = () => {
                   )}
                   {criticalAlertsCount > 0 && (
                     <span
+                      className="map-count-pill"
                       style={{
                         position: 'absolute',
                         top: -6,
@@ -2050,7 +2096,8 @@ const FullMapPage: React.FC = () => {
             </div>
           )}
           {/* Infractions: badge total + bascule d'étiquettes par région */}
-          <span ref={infractionsButtonRef as any}>
+          {getSysItem('infractions').visible && (
+          <span ref={infractionsButtonRef as any} style={{ display: 'block', width: '100%', order: getMenuOrder('infractions', 2) }}>
           <button
             className={`map-control-button ${showInfractions ? 'active' : ''}`}
             onClick={async () => {
@@ -2061,10 +2108,16 @@ const FullMapPage: React.FC = () => {
               setShowInfractions(next);
               if (!next) setInfractionsPanel(null);
             }}
-            title="Afficher/Masquer les infractions par région"
+            title={`Afficher/Masquer ${getSysItem('infractions').label}`}
           >
-            <FaExclamationTriangle style={{ fontSize: 18, color: '#d97706', marginRight: controlsCollapsed ? 0 : 6 }} />
-            <span>Infractions</span>
+            <MapMenuIcon
+              iconType={getSysItem('infractions').iconType}
+              iconValue={getSysItem('infractions').iconValue}
+              color={getSysItem('infractions').color || '#d97706'}
+              size={17}
+              fallbackIcon="warning"
+            />
+            <span>{getSysItem('infractions').label}</span>
             {(() => {
               const total = Object.values(infractionsCountsByRegion).reduce((a, b) => a + (b || 0), 0);
               if (!total) return null;
@@ -2101,10 +2154,11 @@ const FullMapPage: React.FC = () => {
             })()}
           </button>
           </span>
+          )}
           {/* Puis les autres boutons */}
           {/* Bouton Régions: masqué pour chasseur/guide et domaine ALERTE */}
           {!isAlerteMapMode && getSysItem('regions').visible && !(user?.role === 'hunter' || user?.role === 'hunting-guide') && (
-            <div style={{ width: '100%', position: 'relative', order: getSysItem('regions').sortOrder }}>
+            <div style={{ width: '100%', position: 'relative', order: getMenuOrder('regions', 3) }}>
               <button
                 className={`map-control-button ${showRegions ? 'active' : ''}`}
                 onClick={() => setShowRegions(!showRegions)}
@@ -2112,7 +2166,7 @@ const FullMapPage: React.FC = () => {
                 style={{ display: 'flex', alignItems: 'center', justifyContent: controlsCollapsed ? 'center' : 'space-between', gap: controlsCollapsed ? 0 : '8px' }}
                 aria-expanded={regionsExpanded}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <span className="map-icon-slot" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                   {getSysItem('regions').iconType === 'builtin' && getSysItem('regions').iconValue === 'map' ? (
                     <img src="/icone_Senegal.ico" alt="Sénégal" style={{ width: 26, height: 26, flexShrink: 0, mixBlendMode: 'multiply', margin: '-4px -2px' }} />
                   ) : (
@@ -2132,13 +2186,13 @@ const FullMapPage: React.FC = () => {
                   style={{ marginLeft: 'auto', paddingLeft: 8, fontSize: 14, cursor: 'pointer', userSelect: 'none' }}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setRegionsExpanded((prev) => !prev);
+                    toggleFlyout('regions');
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       e.stopPropagation();
-                      setRegionsExpanded((prev) => !prev);
+                      toggleFlyout('regions');
                     }
                   }}
                   aria-label="Afficher les sous-couches"
@@ -2190,7 +2244,7 @@ const FullMapPage: React.FC = () => {
               onClick={() => setColorizeRegionsByStatus(!colorizeRegionsByStatus)}
               title="Afficher/Masquer la coloration par statuts"
               disabled={!showRegions && !showDepartements && !showCommunes && !showArrondissements}
-              style={{ order: getSysItem('statuses').sortOrder }}
+              style={{ order: getMenuOrder('statuses', 4) }}
             >
               <MapMenuIcon
                 iconType={getSysItem('statuses').iconType}
@@ -2208,9 +2262,9 @@ const FullMapPage: React.FC = () => {
               className={`map-control-button ${showLocalites ? 'active' : ''}`}
               onClick={() => setShowLocalites(!showLocalites)}
               title="Afficher/Masquer les localités de votre circonscription"
-              style={{ display: 'flex', alignItems: 'center', justifyContent: controlsCollapsed ? 'center' : 'space-between', gap: controlsCollapsed ? 0 : '8px', order: getSysItem('departements').sortOrder }}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: controlsCollapsed ? 'center' : 'space-between', gap: controlsCollapsed ? 0 : '8px', order: getMenuOrder('departements', 5) }}
             >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <span className="map-icon-slot" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                 <FaMapMarkerAlt />
                 <span>Localités</span>
               </span>
@@ -2224,7 +2278,7 @@ const FullMapPage: React.FC = () => {
           )}
           {/* Bouton Départements: masqué pour chasseur/guide et domaine ALERTE */}
           {!isAlerteMapMode && getSysItem('departements').visible && !(user?.role === 'hunter' || user?.role === 'hunting-guide') && (
-            <div style={{ width: '100%', position: 'relative', order: getSysItem('departements').sortOrder }}>
+            <div style={{ width: '100%', position: 'relative', order: getMenuOrder('departements', 5) }}>
               <button
                 className={`map-control-button ${showDepartements ? 'active' : ''}`}
                 onClick={() => setShowDepartements(!showDepartements)}
@@ -2232,7 +2286,7 @@ const FullMapPage: React.FC = () => {
                 style={{ display: 'flex', alignItems: 'center', justifyContent: controlsCollapsed ? 'center' : 'space-between', gap: controlsCollapsed ? 0 : '8px' }}
                 aria-expanded={departementsExpanded}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <span className="map-icon-slot" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                   <MapMenuIcon
                     iconType={getSysItem('departements').iconType}
                     iconValue={getSysItem('departements').iconValue}
@@ -2248,13 +2302,13 @@ const FullMapPage: React.FC = () => {
                   style={{ marginLeft: 'auto', paddingLeft: 8, fontSize: 14, cursor: 'pointer', userSelect: 'none' }}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setDepartementsExpanded((prev) => !prev);
+                    toggleFlyout('departements');
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       e.stopPropagation();
-                      setDepartementsExpanded((prev) => !prev);
+                      toggleFlyout('departements');
                     }
                   }}
                   aria-label="Afficher les sous-couches"
@@ -2330,10 +2384,10 @@ const FullMapPage: React.FC = () => {
 
           {/* Panneau Zones protégées dynamique (source unique : protected_zone_types) */}
           {getSysItem('protected_zones').visible && submenuProtectedTypes.length > 0 && !(user?.role === 'hunter' || user?.role === 'hunting-guide') && (
-            <div style={{ width: '100%', position: 'relative', order: getSysItem('protected_zones').sortOrder }}>
+            <div style={{ width: '100%', position: 'relative', order: getMenuOrder('protected_zones', 6) }}>
               <button
                 className={`map-control-button ${protectedZonesExpanded ? 'active' : ''}`}
-                onClick={() => setProtectedZonesExpanded(!protectedZonesExpanded)}
+                onClick={() => toggleFlyout('protected')}
                 title={`Afficher/Masquer ${getSysItem('protected_zones').label}`}
                 style={{
                   display: 'flex',
@@ -2343,7 +2397,7 @@ const FullMapPage: React.FC = () => {
                   gap: controlsCollapsed ? 0 : '8px'
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: controlsCollapsed ? 0 : '8px' }}>
                   <MapMenuIcon
                     iconType={getSysItem('protected_zones').iconType}
                     iconValue={getSysItem('protected_zones').iconValue}
@@ -2367,30 +2421,34 @@ const FullMapPage: React.FC = () => {
                 </span>
               </button>
 
-              {/* Sous-panneaux générés dynamiquement depuis protected_zone_types */}
+              {/* Sous-panneaux générés dynamiquement depuis protected_zone_types (calé strictement au viewport) */}
               {protectedZonesExpanded && (
-                <div style={{
-                  position: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'relative' : 'absolute',
-                  right: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'auto' : '100%',
-                  top: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'auto' : 0,
-                  marginRight: (typeof window !== 'undefined' && window.innerWidth < 768) ? 0 : '8px',
-                  marginTop: (typeof window !== 'undefined' && window.innerWidth < 768) ? '4px' : 0,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  flexWrap: 'nowrap',
-                  gap: '4px',
-                  backgroundColor: (typeof window !== 'undefined' && window.innerWidth < 768) ? '#f9fafb' : 'white',
-                  padding: '8px',
-                  borderRadius: '8px',
-                  boxShadow: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'none' : '0 2px 8px rgba(0,0,0,0.15)',
-                  border: (typeof window !== 'undefined' && window.innerWidth < 768) ? '1px solid #e5e7eb' : 'none',
-                  zIndex: 1000,
-                  width: (typeof window !== 'undefined' && window.innerWidth < 768) ? '100%' : 'auto',
-                  minWidth: (typeof window !== 'undefined' && window.innerWidth < 768) ? '100%' : '150px',
-                  maxWidth: (typeof window !== 'undefined' && window.innerWidth < 768) ? '100%' : '230px',
-                  maxHeight: (typeof window !== 'undefined' && window.innerWidth < 768) ? '220px' : 'calc(100vh - 120px)',
-                  overflowY: 'auto'
-                }}>
+                <div
+                  className="protected-zones-subpanel"
+                  style={{
+                    position: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'relative' : 'absolute',
+                    right: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'auto' : '100%',
+                    bottom: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'auto' : 0,
+                    top: 'auto',
+                    marginRight: (typeof window !== 'undefined' && window.innerWidth < 768) ? 0 : '8px',
+                    marginTop: (typeof window !== 'undefined' && window.innerWidth < 768) ? '4px' : 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    flexWrap: 'nowrap',
+                    gap: '4px',
+                    backgroundColor: (typeof window !== 'undefined' && window.innerWidth < 768) ? '#f9fafb' : 'white',
+                    padding: '8px',
+                    borderRadius: '8px',
+                    boxShadow: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'none' : '0 2px 12px rgba(0,0,0,0.18)',
+                    border: (typeof window !== 'undefined' && window.innerWidth < 768) ? '1px solid #e5e7eb' : '1px solid rgba(203,213,225,0.8)',
+                    zIndex: 1005,
+                    width: (typeof window !== 'undefined' && window.innerWidth < 768) ? '100%' : 'auto',
+                    minWidth: (typeof window !== 'undefined' && window.innerWidth < 768) ? '100%' : '160px',
+                    maxWidth: (typeof window !== 'undefined' && window.innerWidth < 768) ? '100%' : '230px',
+                    maxHeight: (typeof window !== 'undefined' && window.innerWidth < 768) ? '220px' : 'min(420px, calc(100vh - 140px))',
+                    overflowY: 'auto'
+                  }}
+                >
                   {submenuProtectedTypes.map((pt) => {
                     const k = normZoneKey(pt.key);
                     const isOn = !!activeDynamicProtected[k];
@@ -2422,39 +2480,42 @@ const FullMapPage: React.FC = () => {
 
           {/* Types de zones protégées promus en bouton principal */}
           {!(user?.role === 'hunter' || user?.role === 'hunting-guide') &&
-            mainProtectedTypes.map((pt, idx) => {
-              const k = normZoneKey(pt.key);
-              const isOn = !!activeDynamicProtected[k];
-              const fc = protectedGeoByType[k] || null;
-              const count = fc?.features?.length || 0;
-              return (
-                <button
-                  key={`main_prot_${pt.key}`}
-                  className={`map-control-button ${isOn ? 'active' : ''}`}
-                  onClick={() => setActiveDynamicProtected((prev) => ({ ...prev, [k]: !prev[k] }))}
-                  title={`Afficher/Masquer ${pt.label}`}
-                  style={{ order: getSysItem('protected_zones').sortOrder + 0.1 + idx * 0.01 }}
-                >
-                  <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: 6 }}>
-                    <MapMenuIcon
-                      iconType={pt.iconType}
-                      iconValue={pt.iconValue}
-                      color={pt.color}
-                      size={16}
-                      fallbackIcon="polygon"
-                    />
-                    {count > 0 && (
-                      <span style={{ position: 'absolute', top: -6, right: -10, width: 20, height: 20, background: pt.color || '#065f46', color: 'white', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, lineHeight: '20px' }}>{count}</span>
-                    )}
-                  </span>
-                  <span>{pt.label}</span>
-                </button>
-              );
-            })}
+            mainProtectedTypes
+              .filter((pt) => isMenuEntryVisible(`protected:${normZoneKey(pt.key)}`))
+              .map((pt, idx) => {
+                const k = normZoneKey(pt.key);
+                const isOn = !!activeDynamicProtected[k];
+                const fc = protectedGeoByType[k] || null;
+                const count = fc?.features?.length || 0;
+                return (
+                  <button
+                    key={`main_prot_${pt.key}`}
+                    className={`map-control-button ${isOn ? 'active' : ''}`}
+                    onClick={() => setActiveDynamicProtected((prev) => ({ ...prev, [k]: !prev[k] }))}
+                    title={`Afficher/Masquer ${pt.label}`}
+                    style={{ order: getMenuOrder(`protected:${k}`, 7 + idx) }}
+                  >
+                    <span className="map-icon-slot" style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: controlsCollapsed ? 0 : 6 }}>
+                      <MapMenuIcon
+                        iconType={pt.iconType}
+                        iconValue={pt.iconValue}
+                        color={pt.color}
+                        size={16}
+                        fallbackIcon="polygon"
+                      />
+                      {count > 0 && (
+                        <span className="map-count-pill" style={{ position: 'absolute', top: -6, right: -10, width: 20, height: 20, background: pt.color || '#065f46', color: 'white', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, lineHeight: '20px' }}>{count}</span>
+                      )}
+                    </span>
+                    <span>{pt.label}</span>
+                  </button>
+                );
+              })}
 
           {/* Types de zones de chasse dynamiques (source unique : zone_types) */}
           {activeHuntingTypes
             .filter((ht) => !(isAlerteMapMode && normZoneKey(ht.key) === 'regulation'))
+            .filter((ht) => isMenuEntryVisible(`zone:${normZoneKey(ht.key)}`))
             .map((ht, idx) => {
               const k = normZoneKey(ht.key);
               const isLockedHunterLayer =
@@ -2471,9 +2532,9 @@ const FullMapPage: React.FC = () => {
                     if (!isLockedHunterLayer) toggleHuntingKey(k);
                   }}
                   title={isLockedHunterLayer ? 'Toujours actif pour ce rôle' : `Afficher/Masquer ${ht.label}`}
-                  style={{ order: getSysItem('protected_zones').sortOrder + 0.5 + idx * 0.01 }}
+                  style={{ order: getMenuOrder(`zone:${k}`, 10 + idx) }}
                 >
-                  <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: 6 }}>
+                  <span className="map-icon-slot" style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: controlsCollapsed ? 0 : 6 }}>
                     <MapMenuIcon
                       iconType={ht.iconType}
                       iconValue={ht.iconValue}
@@ -2482,7 +2543,7 @@ const FullMapPage: React.FC = () => {
                       fallbackIcon="crosshairs"
                     />
                     {count > 0 && (
-                      <span style={{ position: 'absolute', top: -6, right: -10, width: 20, height: 20, background: '#065f46', color: 'white', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, lineHeight: '20px' }}>{count}</span>
+                      <span className="map-count-pill" style={{ position: 'absolute', top: -6, right: -10, width: 20, height: 20, background: '#065f46', color: 'white', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, lineHeight: '20px' }}>{count}</span>
                     )}
                   </span>
                   <span>{ht.label}</span>
@@ -2493,7 +2554,7 @@ const FullMapPage: React.FC = () => {
           {canViewAbattage && getSysItem('abattage').visible && (
             <button
               className={`map-control-button ${showHuntingReports ? 'active' : ''}`}
-              style={{ order: getSysItem('abattage').sortOrder }}
+              style={{ order: getMenuOrder('abattage', 20) }}
               onClick={async () => {
                 const next = !showHuntingReports;
                 setShowHuntingReports(next);
@@ -2597,7 +2658,7 @@ const FullMapPage: React.FC = () => {
               {getSysItem('abattage').iconType === 'builtin' && getSysItem('abattage').iconValue === 'rifle' ? (
                 <AbattageIcon size={18} style={{ color: getSysItem('abattage').color || '#be123c', marginRight: controlsCollapsed ? 0 : 6 }} />
               ) : (
-                <span style={{ marginRight: controlsCollapsed ? 0 : 6, display: 'inline-flex' }}>
+                <span className="map-icon-slot" style={{ marginRight: controlsCollapsed ? 0 : 6, display: 'inline-flex' }}>
                   <MapMenuIcon
                     iconType={getSysItem('abattage').iconType}
                     iconValue={getSysItem('abattage').iconValue}
@@ -2631,7 +2692,7 @@ const FullMapPage: React.FC = () => {
               className={`map-control-button ${useSatellite ? 'active' : ''}`}
               onClick={() => setUseSatellite(!useSatellite)}
               title="Activer/Désactiver le fond satellite"
-              style={{ order: getSysItem('satellite').sortOrder }}
+              style={{ order: getMenuOrder('satellite', 21) }}
             >
               <MapMenuIcon
                 iconType={getSysItem('satellite').iconType}

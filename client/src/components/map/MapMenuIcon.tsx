@@ -107,19 +107,21 @@ export const MapMenuIcon: React.FC<MapMenuIconProps> = ({
       ? val
       : resolveApiUrl(`/api/settings/map-icons/${encodeURIComponent(val)}`);
     return (
-      <img
-        src={src}
-        alt=""
-        style={{ width: size + 2, height: size + 2 }}
-        className="object-contain rounded-sm shrink-0"
-      />
+      <span className="map-menu-icon-wrap inline-flex items-center justify-center shrink-0">
+        <img
+          src={src}
+          alt=""
+          style={{ width: size + 2, height: size + 2 }}
+          className="object-contain rounded-sm shrink-0"
+        />
+      </span>
     );
   }
 
   if (t === "initials" && val) {
     return (
       <span
-        className="inline-flex items-center justify-center rounded px-1 font-bold leading-none shrink-0 border"
+        className="map-menu-icon-wrap protected-initials inline-flex items-center justify-center rounded px-1 font-bold leading-none shrink-0 border"
         style={{
           minWidth: size + 6,
           height: size + 4,
@@ -135,7 +137,7 @@ export const MapMenuIcon: React.FC<MapMenuIconProps> = ({
   }
 
   const def = ICON_MAP.get(val.toLowerCase()) || ICON_MAP.get(fallbackIcon) || MAP_BUILTIN_ICONS[0];
-  return <span className="inline-flex items-center justify-center shrink-0">{def.render({ size, color: safeColor })}</span>;
+  return <span className="map-menu-icon-wrap inline-flex items-center justify-center shrink-0">{def.render({ size, color: safeColor })}</span>;
 };
 
 interface MapIconPickerProps {

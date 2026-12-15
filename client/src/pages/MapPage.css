@@ -671,8 +671,26 @@ html, body, #root {
   display: none; /* masque les libellés */
 }
 
+/* Toujours conserver les icônes modulaires et leurs pastilles de compteur en mode réduit */
+.map-controls-container.collapsed .map-control-button .map-menu-icon-wrap,
+.map-controls-container.collapsed .map-control-button .map-icon-slot {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  margin-right: 0 !important;
+  gap: 0 !important;
+}
+
+.map-controls-container.collapsed .map-control-button .map-icon-slot > span:not(.map-menu-icon-wrap):not(.map-count-pill) {
+  display: none !important;
+}
+
+.map-controls-container.collapsed .map-control-button .map-count-pill {
+  display: flex !important;
+}
+
 .map-controls-container.collapsed .map-control-button .protected-initials {
-  display: inline-flex;
+  display: inline-flex !important;
   width: 24px;
   height: 24px;
   font-size: 11px;
