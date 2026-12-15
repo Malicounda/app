@@ -136,7 +136,18 @@ export async function createAffectation(req: Request, res: Response) {
         throw Object.assign(new Error('Agent introuvable'), { statusCode: 404 });
       }
 
-      // Séparation stricte : un Observateur KPI (territorial_scope non nul) ne peut pas recevoir d'affectation opérationnelle
+      // Séparation stricte : un Observateur KPI (territorial_scope non nul) ne peut pas recevoir
+      // d'affectation opérationnelle (CHASSE, REBOISEMENT...), EXCEPTÉ l'habilitation explicite au domaine ALERTE
+      // qui seule ouvre l'accès à l'APK / portail Alerte.
+      const [targetDomaine] = await tx
+        .select({ nomDomaine: domaines.nomDomaine, codeSlug: domaines.codeSlug })
+        .from(domaines)
+        .where(eq(domaines.id, parsed.domaineId))
+        .limit(1);
+      const isAlerteDomaine =
+        String(targetDomaine?.nomDomaine || '').trim().toUpperCase() === 'ALERTE' ||
+        String(targetDomaine?.codeSlug || '').trim().toUpperCase() === 'ALERTE';
+
       let isKpiObserver = Boolean(agentWithUser.territorialScope);
       if (!isKpiObserver && parsed.roleMetierId) {
         const [rm] = await tx
@@ -146,10 +157,10 @@ export async function createAffectation(req: Request, res: Response) {
           .limit(1);
         isKpiObserver = Boolean(rm?.territorialScope);
       }
-      if (isKpiObserver) {
+      if (isKpiObserver && !isAlerteDomaine) {
         throw Object.assign(
           new Error(
-            "Cet agent dispose d'un rôle d'Observateur KPI (Pilotage territorial). Ses domaines d'observation se configurent dans « Rôles Métier → Portée KPI » et non via une affectation opérationnelle."
+            "Cet agent dispose d'un rôle d'Observateur KPI (Pilotage territorial). Seule l'habilitation au domaine ALERTE est autorisée ici ; les autres domaines d'observation se configurent dans « Rôles Métier -> Portée KPI »."
           ),
           { statusCode: 400 }
         );

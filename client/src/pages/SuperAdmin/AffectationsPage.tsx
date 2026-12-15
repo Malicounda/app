@@ -405,6 +405,13 @@ export default function AffectationsPage() {
     [domainesList, selectedDomaineId]
   );
 
+  const isAlerteDomaineItem = (d?: Domaine | null) =>
+    Boolean(
+      d &&
+        (String(d.nomDomaine || "").trim().toUpperCase() === "ALERTE" ||
+          String(d.codeSlug || "").trim().toUpperCase() === "ALERTE")
+    );
+
   // Lorsqu'on change d'agent, pré-remplir niveau et zone par défaut selon sa fiche
   const handleSelectAgent = (agentIdStr: string) => {
     setSelectedAgentId(agentIdStr);
@@ -414,9 +421,19 @@ export default function AffectationsPage() {
       setSelectedZone("");
       return;
     }
-    const existing = selectedDomaineId
+    // Pour un Observateur KPI, seule l'habilitation au domaine ALERTE est autorisée ici : présélectionner ALERTE
+    let effectiveDomId = selectedDomaineId;
+    if (ag.roleMetierTerritorialScope) {
+      const currentDom = domainesList.find((d) => String(d.id) === selectedDomaineId) || null;
+      if (!isAlerteDomaineItem(currentDom)) {
+        const alerteDom = domainesList.find((d) => isAlerteDomaineItem(d)) || null;
+        effectiveDomId = alerteDom ? String(alerteDom.id) : "";
+        setSelectedDomaineId(effectiveDomId);
+      }
+    }
+    const existing = effectiveDomId
       ? affectations.find(
-          (a) => a.agentId === ag.idAgent && String(a.domaineId) === selectedDomaineId
+          (a) => a.agentId === ag.idAgent && String(a.domaineId) === effectiveDomId
         )
       : null;
     if (existing) {
@@ -705,9 +722,14 @@ export default function AffectationsPage() {
   };
 
   const isSelectedAgentKpiObserver = Boolean(selectedAgent?.roleMetierTerritorialScope);
+  const isSelectedDomaineAlerte = isAlerteDomaineItem(selectedDomaine);
+  const selectableDomainesList = useMemo(
+    () => (isSelectedAgentKpiObserver ? domainesList.filter((d) => isAlerteDomaineItem(d)) : domainesList),
+    [domainesList, isSelectedAgentKpiObserver]
+  );
   const isFormValid = Boolean(
     selectedAgent &&
-      !isSelectedAgentKpiObserver &&
+      (!isSelectedAgentKpiObserver || isSelectedDomaineAlerte) &&
       selectedDomaineId &&
       selectedNiveau &&
       selectedZone.trim()
@@ -867,7 +889,7 @@ export default function AffectationsPage() {
                   <SelectValue placeholder={isLoadingDomaines ? "Chargement..." : "Choisir un domaine"} />
                 </SelectTrigger>
                 <SelectContent>
-                  {domainesList.map((dom) => {
+                  {selectableDomainesList.map((dom) => {
                     const already =
                       selectedAgent &&
                       affectations.some(
@@ -952,9 +974,9 @@ export default function AffectationsPage() {
 
               {isSelectedAgentKpiObserver && (
                 <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-                  <strong>Affectation opérationnelle désactivée :</strong> cet agent possède un rôle d&apos;Observateur KPI
-                  (portée <strong>{selectedAgent.roleMetierTerritorialScope}</strong>). Ses domaines d&apos;observation se configurent
-                  uniquement dans <strong>Rôles Métier → Portée KPI</strong> afin de ne pas lui ouvrir de compte agent opérationnel.
+                  <strong>Observateur KPI (portée {selectedAgent.roleMetierTerritorialScope}) :</strong> les domaines opérationnels (Chasse, Reboisement...) restent réservés au pilotage Web dans{" "}
+                  <strong>Rôles Métier - Portée KPI</strong>. Seule l&apos;habilitation explicite au domaine{" "}
+                  <strong>ALERTE</strong> est autorisée ici pour lui ouvrir l&apos;accès à l&apos;APK Alerte.
                 </div>
               )}
 

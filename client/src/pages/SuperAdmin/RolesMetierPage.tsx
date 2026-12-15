@@ -604,9 +604,8 @@ export default function RolesMetierPage() {
 
               {/* Légende claire */}
               <p className="text-xs text-muted-foreground">
-                <strong className="text-teal-700">Portée KPI (Pilotage)</strong> définit le niveau territorial visible par ce rôle
-                (<strong>National</strong>, <strong>Régional</strong>, <strong>Départemental</strong>, <strong>Arrondissement</strong>) sur les domaines choisis.{" "}
-                <strong className="text-foreground">Mode Alerte</strong> définit l&apos;interface dans le domaine Alerte (<em>Standard</em> ou <em>Superviseur</em>) ; l&apos;accès au domaine se gère dans <strong>Affectations</strong>.
+                <strong className="text-teal-700">Portée KPI (Pilotage Web)</strong> définit uniquement les statistiques et alertes consultables sur le tableau de bord Web (<code>/pilotage</code>) selon le niveau territorial - cocher <strong>ALERTE</strong> ici ne donne jamais accès à l&apos;APK Alerte.{" "}
+                <strong className="text-foreground">Mode Alerte</strong> définit l&apos;écran (<em>Standard</em> ou <em>Superviseur</em>) uniquement pour les agents explicitement habilités à <strong>ALERTE</strong> dans <strong>Affectations</strong>.
               </p>
 
               {/* Table */}

@@ -271,9 +271,11 @@ export const login = async (req: Request, res: Response) => {
         }
 
         // Paralléliser les vérifications indépendantes (super-admin, domaines actifs visibles en cache, domaines utilisateur).
-        // Le domaine ALERTE dépend désormais strictement de l'affectation dans user_domains (comme CHASSE et REBOISEMENT).
+        // Règle absolue : l'accès au domaine/APK ALERTE exige TOUJOURS une habilitation explicite dans
+        // Affectations (user_domains), y compris pour les cadres disposant d'une Portée KPI.
+        // Cocher ALERTE dans la Portée KPI donne uniquement la consultation Web (/pilotage), jamais l'APK Alerte.
         const needDomainLookup = Boolean(
-            currentDomain && !skipPassword && !territorialScope
+            currentDomain && !skipPassword && (isAlerteLogin || !territorialScope)
         );
         let domainsLookupError: any = null;
         const [isSuperAdmin, visibleActiveCount, userDomainsList, channelPolicy] = await Promise.all([
@@ -354,20 +356,6 @@ export const login = async (req: Request, res: Response) => {
                     code: 'CHANNEL_ACCESS_DISABLED',
                     channel: clientChannelInfo.channel,
                 });
-            }
-        }
-
-        // Pour un Observateur KPI (portée territoriale active, affectations opérationnelles désactivées),
-        // l'accès au domaine ALERTE exige que son rôle métier autorise ALERTE (ou ALL) dans pilotageDomains.
-        if (isAlerteLogin && !isSuperAdmin && territorialScope) {
-            const normalizedKpiDomains = (Array.isArray(pilotageDomains) ? pilotageDomains : [])
-                .map((d) => String(d || '').trim().toUpperCase())
-                .filter(Boolean);
-            const hasAlerteKpiAccess =
-                normalizedKpiDomains.includes('ALL') || normalizedKpiDomains.includes('ALERTE');
-            if (!hasAlerteKpiAccess) {
-                console.warn(`[LOGIN] Cadre KPI sans domaine ALERTE (${normalizedKpiDomains.join(',') || 'aucun'}) refusé pour ${user.username}`);
-                return res.status(401).json({ message: "Connexion impossible" });
             }
         }
 
