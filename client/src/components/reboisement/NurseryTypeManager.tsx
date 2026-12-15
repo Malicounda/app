@@ -160,7 +160,7 @@ export function NurseryTypeManager({ open, onOpenChange, departements = [], fixe
                 </Select>
               </div>
             )}
-            <Button onClick={handleAdd} disabled={addMutation.isPending || !newLabel} className="bg-emerald-600 hover:bg-emerald-700">
+            <Button onClick={handleAdd} disabled={addMutation.isPending || !newLabel} className="bg-neutral-900 hover:bg-neutral-800 text-white">
               {addMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Plus className="w-4 h-4 mr-2" /> Ajouter</>}
             </Button>
           </div>

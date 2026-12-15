@@ -3113,7 +3113,7 @@ export default function Settings() {
                     setNewItem({ codeLabel: '', nature: '', article_code: '', is_default: false });
                     await loadCodeItems();
                   }}
-                  className="bg-blue-600 hover:bg-blue-700"
+                  className="bg-neutral-900 hover:bg-neutral-800 text-white"
                 >
                   Créer
                 </Button>
@@ -4554,7 +4554,7 @@ export default function Settings() {
                           </div>
                           <Dialog open={newZoneTypeOpen} onOpenChange={setNewZoneTypeOpen}>
                             <DialogTrigger asChild>
-                              <Button size="sm" className="flex items-center gap-1.5 shrink-0 bg-emerald-800 hover:bg-emerald-900 text-white">
+                              <Button size="sm" className="flex items-center gap-1.5 shrink-0 bg-neutral-900 hover:bg-neutral-800 text-white">
                                 <Plus className="h-4 w-4" />
                                 Nouveau Type
                               </Button>
@@ -6017,7 +6017,7 @@ export default function Settings() {
                       setNewCode({ code: '', nature: '', article_code: '' });
                       setNewCodeOpen(true);
                     }}
-                    className="w-full sm:w-auto bg-blue-600 hover:bg-blue-700 text-white"
+                    className="w-full sm:w-auto bg-neutral-900 hover:bg-neutral-800 text-white"
                   >
                     <Plus className="h-4 w-4 mr-2" />
                     Nouveau Code
@@ -6406,7 +6406,7 @@ export default function Settings() {
                     </div>
                   )}
                   <div className="md:col-span-5">
-                    <Button onClick={createSaisieItem} className="bg-blue-600 hover:bg-blue-700 text-white"><Plus className="h-4 w-4 mr-2" /> Ajouter</Button>
+                    <Button onClick={createSaisieItem} className="bg-neutral-900 hover:bg-neutral-800 text-white"><Plus className="h-4 w-4 mr-2" /> Ajouter</Button>
                   </div>
                 </div>
                 <div className="border rounded-lg">
@@ -6851,7 +6851,7 @@ export default function Settings() {
                     await loadCodeItems();
                     console.log('[SETTINGS] Rechargement terminé');
                   }}
-                  className="bg-blue-600 hover:bg-blue-700"
+                  className="bg-neutral-900 hover:bg-neutral-800 text-white"
                 >
                   Créer
                 </Button>
@@ -6950,7 +6950,7 @@ export default function Settings() {
                 }}>
                   <Upload className="h-4 w-4 shrink-0" /> Importation de masse
                 </Button>
-                <Button className="w-full sm:w-auto flex items-center justify-center gap-2 bg-green-700 hover:bg-green-800" onClick={() => {
+                <Button className="w-full sm:w-auto flex items-center justify-center gap-2 bg-neutral-900 hover:bg-neutral-800 text-white" onClick={() => {
                   setLocaliteFormMode('create');
                   setCurrentLocalite({ nom: '', latitude: '', longitude: '' });
                   setLocaliteFormOpen(true);

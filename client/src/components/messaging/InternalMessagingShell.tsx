@@ -124,7 +124,7 @@ export default function InternalMessagingShell({
               <Button
                 type="button"
                 onClick={() => setComposeOpen(true)}
-                className="bg-green-700 hover:bg-green-800 text-white rounded-lg shadow-sm gap-2 px-4 h-9 sm:h-10 text-xs sm:text-sm font-medium shrink-0"
+                className="bg-neutral-900 hover:bg-neutral-800 text-white rounded-lg shadow-sm gap-2 px-4 h-9 sm:h-10 text-xs sm:text-sm font-medium shrink-0"
               >
                 <PenSquare className="h-4 w-4" />
                 <span>Nouveau message</span>

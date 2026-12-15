@@ -82,9 +82,93 @@ type RoleMetier = {
   code: string;
   labelFr: string;
   description?: string | null;
+  territorialScope?: string | null;
   isActive: boolean;
   createdAt: string;
 };
+
+type GeoScopePolicy = {
+  scope: "national" | "regional" | "departemental" | "arrondissement" | "communal" | null;
+  label: string | null;
+  forceNational: boolean;
+  allowNationalOption: boolean;
+  allowRegion: boolean;
+  allowDepartement: boolean;
+  allowArrondissement: boolean;
+  allowCommune: boolean;
+};
+
+function getGeoScopePolicy(rawScope?: string | null): GeoScopePolicy {
+  const scope = String(rawScope || "").trim().toLowerCase();
+  switch (scope) {
+    case "national":
+      return {
+        scope: "national",
+        label: "National",
+        forceNational: true,
+        allowNationalOption: true,
+        allowRegion: false,
+        allowDepartement: false,
+        allowArrondissement: false,
+        allowCommune: false,
+      };
+    case "regional":
+      return {
+        scope: "regional",
+        label: "Régional",
+        forceNational: false,
+        allowNationalOption: false,
+        allowRegion: true,
+        allowDepartement: false,
+        allowArrondissement: false,
+        allowCommune: false,
+      };
+    case "departemental":
+      return {
+        scope: "departemental",
+        label: "Départemental",
+        forceNational: false,
+        allowNationalOption: false,
+        allowRegion: true,
+        allowDepartement: true,
+        allowArrondissement: false,
+        allowCommune: false,
+      };
+    case "arrondissement":
+      return {
+        scope: "arrondissement",
+        label: "Arrondissement",
+        forceNational: false,
+        allowNationalOption: false,
+        allowRegion: true,
+        allowDepartement: true,
+        allowArrondissement: true,
+        allowCommune: false,
+      };
+    case "communal":
+      return {
+        scope: "communal",
+        label: "Communal",
+        forceNational: false,
+        allowNationalOption: false,
+        allowRegion: true,
+        allowDepartement: true,
+        allowArrondissement: true,
+        allowCommune: true,
+      };
+    default:
+      return {
+        scope: null,
+        label: null,
+        forceNational: false,
+        allowNationalOption: true,
+        allowRegion: true,
+        allowDepartement: true,
+        allowArrondissement: true,
+        allowCommune: true,
+      };
+  }
+}
 
 type AgentGradeOption = {
   id: number;
@@ -395,13 +479,69 @@ export default function SuperAdminAgentsPage() {
   const [newRoleMetierId, setNewRoleMetierId] = useState("");
   const [newSystemRole, setNewSystemRole] = useState("agent");
   const [newAdminDomainId, setNewAdminDomainId] = useState("");
-  const [newRoleMetierUnlocked, setNewRoleMetierUnlocked] = useState(false);
   const [newContactTelephone, setNewContactTelephone] = useState("");
   const [newContactEmail, setNewContactEmail] = useState("");
   const [newRegion, setNewRegion] = useState("");
   const [newDepartement, setNewDepartement] = useState("");
   const [newCommune, setNewCommune] = useState("");
   const [newArrondissement, setNewArrondissement] = useState("");
+
+  const editRolePolicy = useMemo(() => {
+    const found = roleMetierId
+      ? rolesMetier.find((r) => String(r.id) === String(roleMetierId))
+      : undefined;
+    const rawScope =
+      found?.territorialScope ??
+      (editing && String(editing.roleMetierId || "") === String(roleMetierId || "")
+        ? editing.roleMetierTerritorialScope
+        : null);
+    return getGeoScopePolicy(rawScope);
+  }, [rolesMetier, roleMetierId, editing]);
+
+  const newRolePolicy = useMemo(() => {
+    const found = newRoleMetierId
+      ? rolesMetier.find((r) => String(r.id) === String(newRoleMetierId))
+      : undefined;
+    return getGeoScopePolicy(found?.territorialScope);
+  }, [rolesMetier, newRoleMetierId]);
+
+  const handleEditRoleMetierChange = (nextRoleId: string) => {
+    setRoleMetierId(nextRoleId);
+    const found = nextRoleId ? rolesMetier.find((r) => String(r.id) === String(nextRoleId)) : undefined;
+    const policy = getGeoScopePolicy(found?.territorialScope);
+    if (policy.forceNational) {
+      setEditRegion("national");
+      setEditDepartement("");
+      setEditArrondissement("");
+      setEditCommune("");
+    } else {
+      if (!policy.allowNationalOption && editRegion === "national") {
+        setEditRegion("");
+      }
+      if (!policy.allowDepartement) setEditDepartement("");
+      if (!policy.allowArrondissement) setEditArrondissement("");
+      if (!policy.allowCommune) setEditCommune("");
+    }
+  };
+
+  const handleNewRoleMetierChange = (nextRoleId: string) => {
+    setNewRoleMetierId(nextRoleId);
+    const found = nextRoleId ? rolesMetier.find((r) => String(r.id) === String(nextRoleId)) : undefined;
+    const policy = getGeoScopePolicy(found?.territorialScope);
+    if (policy.forceNational) {
+      setNewRegion("national");
+      setNewDepartement("");
+      setNewArrondissement("");
+      setNewCommune("");
+    } else {
+      if (!policy.allowNationalOption && newRegion === "national") {
+        setNewRegion("");
+      }
+      if (!policy.allowDepartement) setNewDepartement("");
+      if (!policy.allowArrondissement) setNewArrondissement("");
+      if (!policy.allowCommune) setNewCommune("");
+    }
+  };
 
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [importProgress, setImportProgress] = useState({ current: 0, total: 0 });
@@ -531,7 +671,6 @@ export default function SuperAdminAgentsPage() {
   const handleAddOpenChange = (open: boolean) => {
     setAddOpen(open);
     if (!open) {
-      setNewRoleMetierUnlocked(false);
       setNewSystemRole("agent");
       setNewAdminDomainId("");
     }
@@ -597,10 +736,10 @@ export default function SuperAdminAgentsPage() {
           grade: nGrade,
           genre: newGenre && newGenre !== "none" ? newGenre : null,
           roleMetierId: newRoleMetierId && newRoleMetierId !== "none" ? Number(newRoleMetierId) : null,
-          region: newRegion || null,
-          departement: newDepartement || null,
-          commune: newCommune || null,
-          arrondissement: newArrondissement || null,
+          region: newRolePolicy.forceNational ? "national" : newRegion || null,
+          departement: newRolePolicy.allowDepartement ? newDepartement || null : null,
+          commune: newRolePolicy.allowCommune ? newCommune || null : null,
+          arrondissement: newRolePolicy.allowArrondissement ? newArrondissement || null : null,
           userRole: user?.isSuperAdmin ? newSystemRole : undefined,
           adminDomainId: user?.isSuperAdmin && newSystemRole === 'admin' ? Number(newAdminDomainId) : undefined,
           contact: {
@@ -623,7 +762,6 @@ export default function SuperAdminAgentsPage() {
       setNewGrade("");
       setNewGenre("");
       setNewRoleMetierId("");
-      setNewRoleMetierUnlocked(false);
       setNewSystemRole("agent");
       setNewAdminDomainId("");
       setNewContactTelephone("");
@@ -723,10 +861,18 @@ export default function SuperAdminAgentsPage() {
       row.region,
       row.departement
     );
-    setEditRegion(resolvedRegion);
-    setEditDepartement(resolvedDepartement);
-    setEditCommune(row.commune ? String(row.commune).trim() : "");
-    setEditArrondissement(row.arrondissement ? String(row.arrondissement).trim() : "");
+    const matchedRoleObj = matchedRoleId
+      ? rolesMetier.find((rm) => String(rm.id) === matchedRoleId)
+      : undefined;
+    const openPolicy = getGeoScopePolicy(
+      matchedRoleObj?.territorialScope ?? row.roleMetierTerritorialScope
+    );
+    setEditRegion(openPolicy.forceNational ? "national" : resolvedRegion);
+    setEditDepartement(openPolicy.allowDepartement ? resolvedDepartement : "");
+    setEditCommune(openPolicy.allowCommune && row.commune ? String(row.commune).trim() : "");
+    setEditArrondissement(
+      openPolicy.allowArrondissement && row.arrondissement ? String(row.arrondissement).trim() : ""
+    );
     setRegionUnlocked(false);
   };
 
@@ -826,10 +972,10 @@ export default function SuperAdminAgentsPage() {
       genre: genre && genre !== "none" ? genre : null,
       roleMetierId: roleMetierId && roleMetierId !== "none" ? Number(roleMetierId) : null,
       contact: Object.keys(contact).length ? contact : null,
-      region: editRegion || null,
-      departement: editDepartement || null,
-      commune: editCommune || null,
-      arrondissement: editArrondissement || null,
+      region: editRolePolicy.forceNational ? "national" : editRegion || null,
+      departement: editRolePolicy.allowDepartement ? editDepartement || null : null,
+      commune: editRolePolicy.allowCommune ? editCommune || null : null,
+      arrondissement: editRolePolicy.allowArrondissement ? editArrondissement || null : null,
     };
 
     if (user?.isSuperAdmin) {
@@ -1679,7 +1825,7 @@ export default function SuperAdminAgentsPage() {
                 <Label>Rôle métier</Label>
                 <Select
                   value={roleMetierId ? roleMetierId : "none"}
-                  onValueChange={(v) => setRoleMetierId(v === "none" ? "" : v)}
+                  onValueChange={(v) => handleEditRoleMetierChange(v === "none" ? "" : v)}
                   disabled={!roleMetierUnlocked}
                 >
                   <div className="relative">
@@ -1708,6 +1854,11 @@ export default function SuperAdminAgentsPage() {
                     ))}
                   </SelectContent>
                 </Select>
+                {editRolePolicy.label && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Niveau territorial du rôle : <span className="font-medium text-foreground">{editRolePolicy.label}</span>
+                  </p>
+                )}
               </div>
               {user?.isSuperAdmin && (
                 <>
@@ -1790,28 +1941,44 @@ export default function SuperAdminAgentsPage() {
                 <Label>Région / Niveau</Label>
                 <div className="relative">
                   <Select
-                    value={editRegion || "none"}
-                    onValueChange={(v) => { setEditRegion(v === "none" ? "" : v); setEditDepartement(""); setRegionUnlocked(true); }}
-                    disabled={!editUnlocked && !regionUnlocked}
+                    value={editRolePolicy.forceNational ? "national" : editRegion || "none"}
+                    onValueChange={(v) => {
+                      setEditRegion(v === "none" ? "" : v);
+                      setEditDepartement("");
+                      setEditArrondissement("");
+                      setEditCommune("");
+                      setRegionUnlocked(true);
+                    }}
+                    disabled={editRolePolicy.forceNational || (!editUnlocked && !regionUnlocked)}
                   >
                     <div className="relative">
-                      <SelectTrigger className={!editUnlocked && !regionUnlocked ? "bg-muted text-muted-foreground pr-10" : "pr-10"}>
+                      <SelectTrigger
+                        className={
+                          editRolePolicy.forceNational || (!editUnlocked && !regionUnlocked)
+                            ? "bg-muted text-muted-foreground pr-10"
+                            : "pr-10"
+                        }
+                      >
                         <SelectValue placeholder="Sélectionner une région" />
                       </SelectTrigger>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="absolute right-1 top-1/2 -translate-y-1/2"
-                        onClick={() => setRegionUnlocked(true)}
-                        disabled={editUnlocked || regionUnlocked}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
+                      {!editRolePolicy.forceNational && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="absolute right-1 top-1/2 -translate-y-1/2"
+                          onClick={() => setRegionUnlocked(true)}
+                          disabled={editUnlocked || regionUnlocked}
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                      )}
                     </div>
                     <SelectContent>
                       <SelectItem value="none">Aucune</SelectItem>
-                      <SelectItem value="national">NATIONAL</SelectItem>
+                      {editRolePolicy.allowNationalOption && (
+                        <SelectItem value="national">NATIONAL</SelectItem>
+                      )}
                       {regionEnum.map((r) => (
                         <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
                       ))}
@@ -1824,19 +1991,35 @@ export default function SuperAdminAgentsPage() {
                   </Select>
                 </div>
               </div>
-              {((editRegion && (departmentsByRegion as any)[editRegion]) || editDepartement) && (
+              {(((editRegion && (departmentsByRegion as any)[editRegion]) || editDepartement || !editRolePolicy.allowDepartement)) && (
                 <div className="space-y-2">
-                  <Label>Département / Secteur</Label>
+                  <Label className={!editRolePolicy.allowDepartement ? "text-muted-foreground" : ""}>
+                    Département / Secteur
+                  </Label>
                   <Select
-                    value={editDepartement || "none"}
+                    value={editRolePolicy.allowDepartement ? editDepartement || "none" : "none"}
                     onValueChange={(v) => { setEditDepartement(v === "none" ? "" : v); setEditArrondissement(""); setEditCommune(""); }}
-                    disabled={!editUnlocked && !regionUnlocked}
+                    disabled={!editRolePolicy.allowDepartement || (!editUnlocked && !regionUnlocked)}
                   >
-                    <SelectTrigger className={!editUnlocked && !regionUnlocked ? "bg-muted text-muted-foreground" : ""}>
-                      <SelectValue placeholder="Sélectionner un département" />
+                    <SelectTrigger
+                      className={
+                        !editRolePolicy.allowDepartement || (!editUnlocked && !regionUnlocked)
+                          ? "bg-muted text-muted-foreground"
+                          : ""
+                      }
+                    >
+                      <SelectValue
+                        placeholder={
+                          !editRolePolicy.allowDepartement
+                            ? `Non applicable (${editRolePolicy.label})`
+                            : "Sélectionner un département"
+                        }
+                      />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="none">Aucun</SelectItem>
+                      <SelectItem value="none">
+                        {!editRolePolicy.allowDepartement ? `Non applicable (${editRolePolicy.label})` : "Aucun"}
+                      </SelectItem>
                       {((departmentsByRegion as any)[editRegion] || []).map((d: any) => (
                         <SelectItem key={d.value} value={d.value}>{d.label}</SelectItem>
                       ))}
@@ -1848,27 +2031,41 @@ export default function SuperAdminAgentsPage() {
                   </Select>
                 </div>
               )}
-              {editDepartement && (
+              {editDepartement && editRolePolicy.allowDepartement && (
                 <>
                   <div className="space-y-2">
-                    <Label>Arrondissement</Label>
+                    <Label className={!editRolePolicy.allowArrondissement ? "text-muted-foreground" : ""}>
+                      Arrondissement
+                    </Label>
                     <Select
                       value={
-                        (editArrondissement &&
-                          arrondissementsEditList.find(
-                            (a: any) => normalizeStr(a.properties?.nom) === normalizeStr(editArrondissement)
-                          )?.properties?.nom) ||
-                        editArrondissement ||
-                        "none"
+                        editRolePolicy.allowArrondissement
+                          ? (editArrondissement &&
+                              arrondissementsEditList.find(
+                                (a: any) => normalizeStr(a.properties?.nom) === normalizeStr(editArrondissement)
+                              )?.properties?.nom) ||
+                            editArrondissement ||
+                            "none"
+                          : "none"
                       }
                       onValueChange={(v) => setEditArrondissement(v === "none" ? "" : v)}
-                      disabled={!editUnlocked && !regionUnlocked}
+                      disabled={!editRolePolicy.allowArrondissement || (!editUnlocked && !regionUnlocked)}
                     >
-                      <SelectTrigger className={!editUnlocked && !regionUnlocked ? "bg-muted text-muted-foreground" : ""}>
+                      <SelectTrigger
+                        className={
+                          !editRolePolicy.allowArrondissement || (!editUnlocked && !regionUnlocked)
+                            ? "bg-muted text-muted-foreground"
+                            : ""
+                        }
+                      >
                         <SelectValue placeholder="Sélectionner un arrondissement" />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="none">Aucun</SelectItem>
+                        <SelectItem value="none">
+                          {!editRolePolicy.allowArrondissement
+                            ? `Non applicable (${editRolePolicy.label})`
+                            : "Aucun"}
+                        </SelectItem>
                         {arrondissementsEditList.map((a: any) => (
                           <SelectItem key={a.properties.id} value={a.properties.nom}>{a.properties.nom}</SelectItem>
                         ))}
@@ -1880,24 +2077,38 @@ export default function SuperAdminAgentsPage() {
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label>Commune</Label>
+                    <Label className={!editRolePolicy.allowCommune ? "text-muted-foreground" : ""}>
+                      Commune
+                    </Label>
                     <Select
                       value={
-                        (editCommune &&
-                          communesEditList.find(
-                            (c: any) => normalizeStr(c.properties?.nom) === normalizeStr(editCommune)
-                          )?.properties?.nom) ||
-                        editCommune ||
-                        "none"
+                        editRolePolicy.allowCommune
+                          ? (editCommune &&
+                              communesEditList.find(
+                                (c: any) => normalizeStr(c.properties?.nom) === normalizeStr(editCommune)
+                              )?.properties?.nom) ||
+                            editCommune ||
+                            "none"
+                          : "none"
                       }
                       onValueChange={(v) => setEditCommune(v === "none" ? "" : v)}
-                      disabled={!editUnlocked && !regionUnlocked}
+                      disabled={!editRolePolicy.allowCommune || (!editUnlocked && !regionUnlocked)}
                     >
-                      <SelectTrigger className={!editUnlocked && !regionUnlocked ? "bg-muted text-muted-foreground" : ""}>
+                      <SelectTrigger
+                        className={
+                          !editRolePolicy.allowCommune || (!editUnlocked && !regionUnlocked)
+                            ? "bg-muted text-muted-foreground"
+                            : ""
+                        }
+                      >
                         <SelectValue placeholder="Sélectionner une commune" />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="none">Aucune</SelectItem>
+                        <SelectItem value="none">
+                          {!editRolePolicy.allowCommune
+                            ? `Non applicable (${editRolePolicy.label})`
+                            : "Aucune"}
+                        </SelectItem>
                         {communesEditList.map((c: any) => (
                           <SelectItem key={c.properties.id} value={c.properties.nom}>{c.properties.nom}</SelectItem>
                         ))}
@@ -2047,24 +2258,11 @@ export default function SuperAdminAgentsPage() {
                 <Label>Rôle métier</Label>
                 <Select
                   value={newRoleMetierId ? newRoleMetierId : "none"}
-                  onValueChange={(v) => setNewRoleMetierId(v === "none" ? "" : v)}
-                  disabled={!newRoleMetierUnlocked}
+                  onValueChange={(v) => handleNewRoleMetierChange(v === "none" ? "" : v)}
                 >
-                  <div className="relative">
-                    <SelectTrigger className={!newRoleMetierUnlocked ? "bg-muted text-muted-foreground pr-10" : "pr-10"}>
-                      <SelectValue placeholder="Aucun" />
-                    </SelectTrigger>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="absolute right-1 top-1/2 -translate-y-1/2"
-                      onClick={() => setNewRoleMetierUnlocked(true)}
-                      disabled={newRoleMetierUnlocked}
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </Button>
-                  </div>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Aucun" />
+                  </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">Aucun</SelectItem>
                     {rolesMetier.map((r) => (
@@ -2074,6 +2272,11 @@ export default function SuperAdminAgentsPage() {
                     ))}
                   </SelectContent>
                 </Select>
+                {newRolePolicy.label && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Niveau territorial du rôle : <span className="font-medium text-foreground">{newRolePolicy.label}</span>
+                  </p>
+                )}
               </div>
               {user?.isSuperAdmin && (
                 <>
@@ -2123,46 +2326,81 @@ export default function SuperAdminAgentsPage() {
                 {!newContactEmail.trim() && <p className="text-xs text-destructive">Ce champ est requis</p>}
               </div>
               <div className="space-y-2">
-                <Label>Niveau</Label>
-                <Select value={newRegion || "none"} onValueChange={(v) => { setNewRegion(v === "none" ? "" : v); setNewDepartement(""); setNewArrondissement(""); setNewCommune(""); }}>
-                  <SelectTrigger>
+                <Label>Niveau / Région</Label>
+                <Select
+                  value={newRolePolicy.forceNational ? "national" : newRegion || "none"}
+                  onValueChange={(v) => {
+                    setNewRegion(v === "none" ? "" : v);
+                    setNewDepartement("");
+                    setNewArrondissement("");
+                    setNewCommune("");
+                  }}
+                  disabled={newRolePolicy.forceNational}
+                >
+                  <SelectTrigger className={newRolePolicy.forceNational ? "bg-muted text-muted-foreground" : ""}>
                     <SelectValue placeholder="Sélectionner un niveau" />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">Aucune</SelectItem>
-                    <SelectItem value="national">NATIONAL</SelectItem>
+                    {newRolePolicy.allowNationalOption && (
+                      <SelectItem value="national">NATIONAL</SelectItem>
+                    )}
                     {regionEnum.map((r) => (
                       <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
-              {newRegion && (departmentsByRegion as any)[newRegion] && (
+              {((newRegion && (departmentsByRegion as any)[newRegion]) || !newRolePolicy.allowDepartement) && (
                 <div className="space-y-2">
-                  <Label>Département</Label>
-                  <Select value={newDepartement || "none"} onValueChange={(v) => { setNewDepartement(v === "none" ? "" : v); setNewArrondissement(""); setNewCommune(""); }}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Sélectionner un département" />
+                  <Label className={!newRolePolicy.allowDepartement ? "text-muted-foreground" : ""}>
+                    Département / Secteur
+                  </Label>
+                  <Select
+                    value={newRolePolicy.allowDepartement ? newDepartement || "none" : "none"}
+                    onValueChange={(v) => { setNewDepartement(v === "none" ? "" : v); setNewArrondissement(""); setNewCommune(""); }}
+                    disabled={!newRolePolicy.allowDepartement}
+                  >
+                    <SelectTrigger className={!newRolePolicy.allowDepartement ? "bg-muted text-muted-foreground" : ""}>
+                      <SelectValue
+                        placeholder={
+                          !newRolePolicy.allowDepartement
+                            ? `Non applicable (${newRolePolicy.label})`
+                            : "Sélectionner un département"
+                        }
+                      />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="none">Aucun</SelectItem>
-                      {(departmentsByRegion as any)[newRegion].map((d: any) => (
+                      <SelectItem value="none">
+                        {!newRolePolicy.allowDepartement ? `Non applicable (${newRolePolicy.label})` : "Aucun"}
+                      </SelectItem>
+                      {((departmentsByRegion as any)[newRegion] || []).map((d: any) => (
                         <SelectItem key={d.value} value={d.value}>{d.label}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                 </div>
               )}
-              {newDepartement && (
+              {newDepartement && newRolePolicy.allowDepartement && (
                 <>
                   <div className="space-y-2">
-                    <Label>Arrondissement</Label>
-                    <Select value={newArrondissement || "none"} onValueChange={(v) => setNewArrondissement(v === "none" ? "" : v)}>
-                      <SelectTrigger>
+                    <Label className={!newRolePolicy.allowArrondissement ? "text-muted-foreground" : ""}>
+                      Arrondissement
+                    </Label>
+                    <Select
+                      value={newRolePolicy.allowArrondissement ? newArrondissement || "none" : "none"}
+                      onValueChange={(v) => setNewArrondissement(v === "none" ? "" : v)}
+                      disabled={!newRolePolicy.allowArrondissement}
+                    >
+                      <SelectTrigger className={!newRolePolicy.allowArrondissement ? "bg-muted text-muted-foreground" : ""}>
                         <SelectValue placeholder="Sélectionner un arrondissement" />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="none">Aucun</SelectItem>
+                        <SelectItem value="none">
+                          {!newRolePolicy.allowArrondissement
+                            ? `Non applicable (${newRolePolicy.label})`
+                            : "Aucun"}
+                        </SelectItem>
                         {arrondissementsAddList.map((a: any) => (
                           <SelectItem key={a.properties.id} value={a.properties.nom}>{a.properties.nom}</SelectItem>
                         ))}
@@ -2170,13 +2408,23 @@ export default function SuperAdminAgentsPage() {
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label>Commune</Label>
-                    <Select value={newCommune || "none"} onValueChange={(v) => setNewCommune(v === "none" ? "" : v)}>
-                      <SelectTrigger>
+                    <Label className={!newRolePolicy.allowCommune ? "text-muted-foreground" : ""}>
+                      Commune
+                    </Label>
+                    <Select
+                      value={newRolePolicy.allowCommune ? newCommune || "none" : "none"}
+                      onValueChange={(v) => setNewCommune(v === "none" ? "" : v)}
+                      disabled={!newRolePolicy.allowCommune}
+                    >
+                      <SelectTrigger className={!newRolePolicy.allowCommune ? "bg-muted text-muted-foreground" : ""}>
                         <SelectValue placeholder="Sélectionner une commune" />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="none">Aucune</SelectItem>
+                        <SelectItem value="none">
+                          {!newRolePolicy.allowCommune
+                            ? `Non applicable (${newRolePolicy.label})`
+                            : "Aucune"}
+                        </SelectItem>
                         {communesAddList.map((c: any) => (
                           <SelectItem key={c.properties.id} value={c.properties.nom}>{c.properties.nom}</SelectItem>
                         ))}

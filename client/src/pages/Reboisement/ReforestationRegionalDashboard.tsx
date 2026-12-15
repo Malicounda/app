@@ -264,7 +264,7 @@ export default function ReforestationRegionalDashboard() {
           <Button
             ref={addButtonRef}
             onClick={() => setIsAddSubAccountDialogOpen(true)}
-            className="bg-emerald-700 hover:bg-emerald-800 w-full sm:w-auto shrink-0"
+            className="bg-neutral-900 hover:bg-neutral-800 text-white w-full sm:w-auto shrink-0"
           >
             <UserPlus className="mr-2 h-4 w-4" /> Ajouter un Agent
           </Button>

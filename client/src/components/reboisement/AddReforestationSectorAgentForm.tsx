@@ -543,7 +543,7 @@ export default function AddReforestationSectorAgentForm({ open, onClose, trigger
               <Button
                 type="submit"
                 disabled={isSaving || !form.formState.isValid}
-                className="w-full sm:w-auto order-1 sm:order-2 bg-emerald-700 hover:bg-emerald-800"
+                className="w-full sm:w-auto order-1 sm:order-2 bg-neutral-900 hover:bg-neutral-800 text-white"
               >
                 {isSaving ? "Création..." : "Créer l'Agent de Secteur"}
               </Button>

@@ -671,7 +671,7 @@ export default function AddAgentForm({ open, onClose }: AddAgentFormProps) {
               </Button>
               <Button
                 type="submit"
-                className="bg-green-600 hover:bg-green-700 w-full sm:w-auto order-1 sm:order-2"
+                className="bg-neutral-900 hover:bg-neutral-800 text-white w-full sm:w-auto order-1 sm:order-2"
                 disabled={isSaving || !form.formState.isValid}
               >
                 {isSaving ? "Création en cours..." : "Créer l'agent"}

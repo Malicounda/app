@@ -1343,7 +1343,7 @@ export default function PartnerApiControlTab() {
                   Clients Web, Android, iOS et systèmes partenaires autorisés à consommer SCODI.
                 </CardDescription>
               </div>
-              <Button size="sm" onClick={() => setCreateAppOpen(true)} className="bg-emerald-600 hover:bg-emerald-700 text-white">
+              <Button size="sm" onClick={() => setCreateAppOpen(true)} className="bg-neutral-900 hover:bg-neutral-800 text-white">
                 <Plus className="h-4 w-4 mr-1.5" /> Ajouter une application
               </Button>
             </div>

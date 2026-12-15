@@ -195,8 +195,19 @@ const ALL_SECTOR_OPTIONS = (() => {
   return items.sort((a, b) => a.code.localeCompare(b.code, "fr"));
 })();
 
+function inferNiveauFromRoleScope(rawScope?: string | null): NiveauHierarchique | null {
+  const s = String(rawScope || "").trim().toLowerCase();
+  if (!s) return null;
+  if (s === "national") return "NATIONAL";
+  if (s === "regional") return "REGIONAL";
+  if (s === "departemental" || s === "arrondissement" || s === "communal") return "SECTEUR";
+  return null;
+}
+
 function inferDefaultNiveau(agent: AgentInfo | null): NiveauHierarchique {
   if (!agent) return "REGIONAL";
+  const fromScope = inferNiveauFromRoleScope(agent.roleMetierTerritorialScope);
+  if (fromScope) return fromScope;
   const r = String(agent.userRole || "").toLowerCase();
   if (r === "admin" || normalizeCompact(agent.region) === "national") return "NATIONAL";
   if (r === "sub-agent" || Boolean(agent.departement)) return "SECTEUR";
@@ -431,23 +442,17 @@ export default function AffectationsPage() {
         sourceLabel: refAff.domaineNom || "affectation existante",
       };
     }
-    const kpiScope = String(ag.roleMetierTerritorialScope || "").toLowerCase();
-    if (kpiScope) {
-      const kpiNiveau: NiveauHierarchique =
-        kpiScope === "national"
-          ? "NATIONAL"
-          : kpiScope === "regional"
-            ? "REGIONAL"
-            : "SECTEUR";
+    const kpiNiveau = inferNiveauFromRoleScope(ag.roleMetierTerritorialScope);
+    if (kpiNiveau) {
       const kpiZone = inferZoneForNiveau(ag, kpiNiveau);
-      if (kpiZone) {
-        return {
-          niveau: kpiNiveau,
-          zone: kpiZone,
-          fromAffectation: false,
-          sourceLabel: `portée KPI (${kpiScope})`,
-        };
-      }
+      return {
+        niveau: kpiNiveau,
+        zone: kpiZone,
+        fromAffectation: false,
+        sourceLabel: ag.roleMetierLabel
+          ? `rôle métier (${ag.roleMetierLabel})`
+          : `rôle métier (${String(ag.roleMetierTerritorialScope || "").toLowerCase()})`,
+      };
     }
     return null;
   };
@@ -575,10 +580,15 @@ export default function AffectationsPage() {
           : undefined,
       });
       setSelectedDomaineId("");
-      setSelectedNiveau(selectedAgent ? inferDefaultNiveau(selectedAgent) : "");
-      setSelectedZone(
-        selectedAgent ? inferZoneForNiveau(selectedAgent, inferDefaultNiveau(selectedAgent)) : ""
-      );
+      const nextInherited = getInheritedCirconscription(selectedAgent);
+      if (nextInherited) {
+        setSelectedNiveau(nextInherited.niveau);
+        setSelectedZone(nextInherited.zone || inferZoneForNiveau(selectedAgent, nextInherited.niveau));
+      } else {
+        const nextDef = selectedAgent ? inferDefaultNiveau(selectedAgent) : "";
+        setSelectedNiveau(nextDef);
+        setSelectedZone(selectedAgent && nextDef ? inferZoneForNiveau(selectedAgent, nextDef) : "");
+      }
     },
     onError: (e: any) => {
       toast({
@@ -782,6 +792,13 @@ export default function AffectationsPage() {
     const activeOnly = domainesList.filter((d) => d.isActive !== false);
     return isSelectedAgentKpiObserver ? activeOnly.filter((d) => isAlerteDomaineItem(d)) : activeOnly;
   }, [domainesList, isSelectedAgentKpiObserver]);
+  const showZoneField = Boolean(
+    selectedAgent &&
+      selectedNiveau &&
+      selectedNiveau !== "NATIONAL" &&
+      !inheritedCirconscription?.zone &&
+      !inferZoneForNiveau(selectedAgent, selectedNiveau)
+  );
   const isFormValid = Boolean(
     selectedAgent &&
       !existingForPair &&
@@ -856,7 +873,7 @@ export default function AffectationsPage() {
           <div className="min-w-0">
             <h2 className="text-lg font-semibold text-foreground">Contrôle des Affectations</h2>
             <p className="text-muted-foreground text-xs sm:text-sm mt-0.5">
-              Attribuez à chaque agent un domaine d&apos;intervention, un niveau hiérarchique et sa zone territoriale exacte.
+              Attribuez à chaque agent un domaine d&apos;intervention aligné sur son rôle métier et sa circonscription.
             </p>
           </div>
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
@@ -896,8 +913,8 @@ export default function AffectationsPage() {
         </div>
 
         <div className="p-4 sm:p-6 space-y-5">
-          {/* Ligne principale : 4 colonnes claires (Agent -> Domaine -> Niveau -> Zone) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          {/* Ligne principale : 3 colonnes (Agent -> Domaine -> Niveau), Zone masquée sauf si absente du profil */}
+          <div className={`grid grid-cols-1 sm:grid-cols-2 ${showZoneField ? "xl:grid-cols-4" : "md:grid-cols-3"} gap-4`}>
             {/* Étape 1 : Agent */}
             <div className="flex flex-col gap-1.5 min-w-0">
               <Label className="text-sm font-semibold text-foreground flex items-center gap-1.5">
@@ -985,7 +1002,7 @@ export default function AffectationsPage() {
                 onValueChange={handleSelectNiveau}
                 disabled={Boolean(inheritedCirconscription)}
               >
-                <SelectTrigger className="h-10">
+                <SelectTrigger className={`h-10 ${inheritedCirconscription ? "bg-muted text-muted-foreground" : ""}`}>
                   <SelectValue placeholder="Choisir le niveau" />
                 </SelectTrigger>
                 <SelectContent>
@@ -996,26 +1013,36 @@ export default function AffectationsPage() {
               </Select>
             </div>
 
-            {/* Étape 4 : Zone d'affectation */}
-            <div className="flex flex-col gap-1.5 min-w-0">
-              <Label className="text-sm font-semibold text-foreground flex items-center gap-1.5">
-                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-100 text-teal-800 text-[11px] font-bold">
-                  4
-                </span>
-                Zone d&apos;affectation <span className="text-red-500">*</span>
-              </Label>
-              <ZoneSelector
-                niveau={selectedNiveau}
-                zone={selectedZone}
-                onChange={setSelectedZone}
-                disabled={Boolean(inheritedCirconscription)}
-              />
-            </div>
+            {/* Étape 4 : Zone d'affectation (affichée uniquement en secours si aucune zone sur le profil de l'agent) */}
+            {showZoneField && (
+              <div className="flex flex-col gap-1.5 min-w-0">
+                <Label className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                  <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-100 text-teal-800 text-[11px] font-bold">
+                    4
+                  </span>
+                  Zone d&apos;affectation <span className="text-red-500">*</span>
+                </Label>
+                <ZoneSelector
+                  niveau={selectedNiveau}
+                  zone={selectedZone}
+                  onChange={setSelectedZone}
+                  disabled={Boolean(inheritedCirconscription?.zone)}
+                />
+              </div>
+            )}
           </div>
 
-          {inheritedCirconscription && selectedAgent && (
+          {selectedAgent && selectedNiveau && selectedZone && (
             <p className="text-xs text-teal-800 bg-teal-50/80 border border-teal-200 rounded-lg px-3 py-2">
-              Circonscription alignée automatiquement sur <strong>{inheritedCirconscription.sourceLabel}</strong> ({NIVEAU_META[inheritedCirconscription.niveau]?.label || inheritedCirconscription.niveau} - <strong>{inheritedCirconscription.zone}</strong>). Pour changer de circonscription, utilisez le bouton <strong>Modifier</strong> dans le tableau ci-dessous.
+              {inheritedCirconscription ? (
+                <>
+                  Circonscription alignée automatiquement sur <strong>{inheritedCirconscription.sourceLabel}</strong> ({NIVEAU_META[selectedNiveau]?.label || selectedNiveau} - <strong>{selectedZone}</strong>).
+                </>
+              ) : (
+                <>
+                  Zone résolue automatiquement depuis le profil de l&apos;agent ({NIVEAU_META[selectedNiveau]?.label || selectedNiveau} - <strong>{selectedZone}</strong>).
+                </>
+              )}
             </p>
           )}
 

@@ -764,7 +764,7 @@ export default function PilotageSmsPanel({
                   setMobileShowRight(true);
                 }}
                 title="Nouvelle discussion"
-                className="h-8 px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold flex items-center gap-1 shadow-2xs transition-colors"
+                className="h-8 px-2.5 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-semibold flex items-center gap-1 shadow-2xs transition-colors whitespace-nowrap shrink-0"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Nouveau</span>
@@ -1115,7 +1115,7 @@ export default function PilotageSmsPanel({
                   setNewTab("individual");
                   setMobileShowRight(true);
                 }}
-                className="bg-emerald-700 hover:bg-emerald-800 text-white gap-2"
+                className="bg-neutral-900 hover:bg-neutral-800 text-white gap-2"
               >
                 <Plus className="h-4 w-4" />
                 <span>Nouvelle discussion</span>

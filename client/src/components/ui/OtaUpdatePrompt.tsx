@@ -83,36 +83,36 @@ export function OtaUpdatePrompt() {
   };
 
   return (
-    <div className="fixed bottom-4 left-4 right-4 md:left-auto md:right-4 md:w-96 max-w-[calc(100vw-2rem)] z-[9998] bg-white dark:bg-gray-800 rounded-xl shadow-2xl border border-emerald-600/40 p-4 animate-in slide-in-from-bottom-5">
-      <div className="flex items-start justify-between gap-3">
+    <div className="fixed bottom-3 right-3 w-[min(288px,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] z-[9998] bg-white dark:bg-gray-800 rounded-xl shadow-xl border border-emerald-600/35 p-3 animate-in slide-in-from-bottom-5">
+      <div className="flex items-start justify-between gap-2">
         <div className="flex-1 min-w-0">
-          <h3 className="font-semibold text-gray-900 dark:text-white flex items-center gap-2 text-sm">
-            <DownloadCloud className="h-4 w-4 text-emerald-600 shrink-0" />
+          <h3 className="font-semibold text-gray-900 dark:text-white flex items-center gap-1.5 text-xs">
+            <DownloadCloud className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
             <span className="truncate">Mise à jour prête (v{manifest.version})</span>
           </h3>
-          <p className="text-xs text-gray-600 dark:text-gray-300 mt-1 leading-relaxed break-words">
-            {manifest.notes || "Une nouvelle version de l'application est téléchargée et prête à être activée."}
+          <p className="text-[11px] text-gray-600 dark:text-gray-300 mt-0.5 leading-snug line-clamp-2 break-words">
+            {manifest.notes || "Nouvelle version téléchargée."}
           </p>
         </div>
         {!manifest.mandatory && (
           <button
             type="button"
             onClick={() => setDismissed(true)}
-            className="text-gray-400 hover:text-gray-600 transition-colors shrink-0"
+            className="text-gray-400 hover:text-gray-600 transition-colors shrink-0 p-0.5"
             aria-label="Fermer"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         )}
       </div>
-      <div className="mt-3 flex flex-wrap justify-end gap-2">
+      <div className="mt-2.5 flex flex-wrap justify-end gap-1.5">
         {!manifest.mandatory && (
           <Button
             variant="outline"
             size="sm"
             onClick={() => setDismissed(true)}
             disabled={applying}
-            className="whitespace-nowrap shrink-0"
+            className="h-7 px-2.5 text-xs whitespace-nowrap shrink-0"
           >
             Plus tard
           </Button>
@@ -121,9 +121,9 @@ export function OtaUpdatePrompt() {
           size="sm"
           onClick={handleApply}
           disabled={applying}
-          className="bg-emerald-700 hover:bg-emerald-800 text-white gap-1.5 whitespace-nowrap shrink-0"
+          className="h-7 px-2.5 text-xs bg-emerald-700 hover:bg-emerald-800 text-white gap-1 whitespace-nowrap shrink-0"
         >
-          <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${applying ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`h-3 w-3 shrink-0 ${applying ? 'animate-spin' : ''}`} />
           {applying ? 'Application…' : 'Appliquer'}
         </Button>
       </div>

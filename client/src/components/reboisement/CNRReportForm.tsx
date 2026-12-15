@@ -2391,7 +2391,7 @@ export function CNRReportForm({ onClose, existingReport, existingReports }: Prop
             setNewF2Commune("");
             setNewF2Arrondissement("");
           }}>Annuler</AlertDialogCancel>
-          <AlertDialogAction onClick={handleAddF2Localite} className="bg-green-700 hover:bg-green-800">
+          <AlertDialogAction onClick={handleAddF2Localite} className="bg-neutral-900 hover:bg-neutral-800 text-white">
             Ajouter
           </AlertDialogAction>
         </AlertDialogFooter>
@@ -2439,7 +2439,7 @@ export function CNRReportForm({ onClose, existingReport, existingReports }: Prop
             setNewF4Commune("");
             setNewF4Arrondissement("");
           }}>Annuler</AlertDialogCancel>
-          <AlertDialogAction onClick={handleAddF4Localite} className="bg-green-700 hover:bg-green-800">
+          <AlertDialogAction onClick={handleAddF4Localite} className="bg-neutral-900 hover:bg-neutral-800 text-white">
             Ajouter
           </AlertDialogAction>
         </AlertDialogFooter>

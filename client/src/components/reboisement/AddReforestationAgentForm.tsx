@@ -635,7 +635,7 @@ export default function AddReforestationAgentForm({ open, onClose }: AddReforest
               </Button>
               <Button
                 type="submit"
-                className="bg-emerald-700 hover:bg-emerald-800 w-full sm:w-auto order-1 sm:order-2"
+                className="bg-neutral-900 hover:bg-neutral-800 text-white w-full sm:w-auto order-1 sm:order-2"
                 disabled={isSaving || !form.formState.isValid}
               >
                 {isSaving ? "Création en cours..." : "Créer l'agent Reboisement"}

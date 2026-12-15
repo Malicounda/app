@@ -454,7 +454,7 @@ export function SpeciesCatalogManager() {
                   </Select>
                 </div>
                 <Button type="submit" disabled={!newName.trim() || addMutation.isPending}
-                  className="w-full bg-green-700 hover:bg-green-800 text-white h-9">
+                  className="w-full bg-neutral-900 hover:bg-neutral-800 text-white h-9">
                   {addMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : <Plus className="w-4 h-4 mr-1" />}
                   Ajouter
                 </Button>

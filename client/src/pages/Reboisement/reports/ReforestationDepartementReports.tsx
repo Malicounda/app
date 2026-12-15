@@ -154,7 +154,7 @@ export default function ReforestationDepartementReports() {
           <h1 className="text-3xl font-bold text-green-900">Mes Rapports de Quinzaine</h1>
           <p className="text-green-700">Gestion et suivi de vos déclarations CNR.</p>
         </div>
-        <Button onClick={() => setShowForm(true)} className="bg-green-600 hover:bg-green-700 shadow-md">
+        <Button onClick={() => setShowForm(true)} className="bg-neutral-900 hover:bg-neutral-800 text-white shadow-md">
           <Plus className="mr-2 h-4 w-4" /> Nouveau Rapport
         </Button>
       </div>

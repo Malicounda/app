@@ -303,7 +303,7 @@ export default function SubAccounts() {
                 <Button
                   ref={addButtonRef}
                   size="sm"
-                  className="bg-green-700 hover:bg-green-800 text-white w-full sm:w-auto justify-center"
+                  className="bg-neutral-900 hover:bg-neutral-800 text-white w-full sm:w-auto justify-center"
                   onClick={() => setIsAddSubAccountDialogOpen(true)}
                 >
                   <UserPlus className="mr-2 h-4 w-4 shrink-0" /> Ajouter un Agent Secteur

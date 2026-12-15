@@ -1425,7 +1425,7 @@ export default function HunterDashboard() {
                 type="button"
                 size="sm"
                 onClick={() => setIsUploadDialogOpen(true)}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl gap-1.5 shadow-sm"
+                className="bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl gap-1.5 shadow-sm"
               >
                 <Plus className="w-4 h-4" />
                 Ajouter un document

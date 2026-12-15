@@ -4184,7 +4184,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                             setFormCode({ code: '', nature: '', article_code: '' });
                             setOpenManageCode(true);
                           }}
-                          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-xl transition-colors"
+                          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0"
                         >
                           <Plus className="w-4 h-4" />
                           Nouveau code
@@ -4220,7 +4220,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                               setFormCode({ code: '', nature: '', article_code: '' });
                               setOpenManageCode(true);
                             }}
-                            className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-xl transition-colors"
+                            className="inline-flex items-center gap-2 px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0"
                           >
                             <Plus className="w-4 h-4" />
                             Ajouter un premier code
@@ -4361,7 +4361,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                   <button
                     type="button"
                     onClick={() => setOpenCreateAgent(true)}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-xl transition-colors"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0"
                   >
                     <Plus className="w-4 h-4" />
                     Nouvel Agent
@@ -4506,7 +4506,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                   <button
                     type="button"
                     onClick={handleOpenCheckContrevenant}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold rounded-xl transition-colors"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0"
                   >
                     <Plus className="w-4 h-4" />
                     Nouveau Contrevenant
@@ -5289,7 +5289,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                                                                       setFormPV({ ...formPV, infraction_id: String(infraction.id) });
                                                                       setOpenCreatePV(true);
                                                                     }}
-                                                                    className="flex-1 md:flex-none inline-flex items-center justify-center gap-2 px-3 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm"
+                                                                    className="flex-1 md:flex-none inline-flex items-center justify-center gap-2 px-3 py-2 bg-neutral-900 text-white rounded-lg hover:bg-neutral-800 text-sm whitespace-nowrap shrink-0"
                                                                   >
                                                                     <Plus className="w-4 h-4" />
                                                                     Ajouter PV

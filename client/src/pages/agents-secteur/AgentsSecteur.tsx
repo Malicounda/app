@@ -404,7 +404,7 @@ export default function AgentsSecteur() {
                 Actualiser
               </Button>
               <Button
-                className="flex items-center justify-center bg-green-600 hover:bg-green-700 text-white w-full sm:w-auto"
+                className="flex items-center justify-center bg-neutral-900 hover:bg-neutral-800 text-white w-full sm:w-auto"
                 onClick={() => setDialogOpen(true)}
               >
                 <Plus className="h-4 w-4 mr-2 shrink-0" />
@@ -605,7 +605,7 @@ export default function AgentsSecteur() {
                         </Button>
                         <Button
                           type="submit"
-                          className="bg-green-600 hover:bg-green-700"
+                          className="bg-neutral-900 hover:bg-neutral-800 text-white"
                           disabled={createAgentMutation.isPending}
                         >
                           Créer l'Agent Secteur
