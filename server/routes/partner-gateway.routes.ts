@@ -242,6 +242,7 @@ async function authenticatePartnerKey(
       k.current_plan_code,
       k.last_paid_at,
       k.allowed_phones,
+      k.allowed_contacts,
       k.require_device_approval,
       a.id AS app_id,
       a.name AS app_name,
@@ -1271,11 +1272,17 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
       appName: ctx.appName,
       keyId: ctx.keyId,
       keyPrefix: ctx.keyPrefix,
+      partnerPhone: ctx.partnerPhone,
       userId: user?.id ? Number(user.id) : null,
       userRole: user?.role ? String(user.role) : null,
       domain: mod.domain,
       moduleKey: mod.key,
-      operation: 'read',
+      operation:
+        String(req.query?.download || '') === '1' ||
+        String(req.query?.export || '') === '1' ||
+        Boolean(req.query?.format)
+          ? 'download'
+          : 'read',
       method: req.method,
       path: req.originalUrl,
       statusCode: 200,
@@ -1391,6 +1398,7 @@ router.get('/media/:moduleKey/:recordRef', async (req: Request, res: Response) =
       appName: ctx.appName,
       keyId: ctx.keyId,
       keyPrefix: ctx.keyPrefix,
+      partnerPhone: ctx.partnerPhone,
       userId: user?.id ? Number(user.id) : null,
       userRole: user?.role ? String(user.role) : null,
       domain: mod.domain,
@@ -1535,10 +1543,58 @@ router.get('/media/:moduleKey/:recordRef', async (req: Request, res: Response) =
     res.setHeader('Content-Disposition', `inline; filename="${safeFileName}"`);
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    logPartnerAccess({
+      appId: ctx.appId,
+      appName: ctx.appName,
+      keyId: ctx.keyId,
+      keyPrefix: ctx.keyPrefix,
+      partnerPhone: ctx.partnerPhone,
+      userId: user?.id ? Number(user.id) : null,
+      userRole: user?.role ? String(user.role) : null,
+      domain: mod.domain,
+      moduleKey: mod.key,
+      operation: 'download',
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 200,
+      allowed: true,
+      ipAddress: ctx.ip,
+      durationMs: startedAtSafe(ctx.startedAt),
+    }).catch(() => {});
     res.send(buffer);
   } catch (error) {
     console.error(`[Partner API Gateway] media error (${mod.key}/${recordRef}):`, error);
     res.status(500).json({ code: 'PARTNER_MEDIA_ERROR', message: 'Impossible de charger la pièce jointe' });
+  }
+});
+
+// Enregistrement explicite d'un téléchargement / export client-side effectué depuis le portail partenaire
+router.post('/events/download', async (req: Request, res: Response) => {
+  try {
+    const ctx = await authenticatePartnerKey(req, res);
+    if (!ctx) return;
+    const body = req.body || {};
+    const moduleKey = String(body.moduleKey || body.table || 'export').trim().slice(0, 64) || 'export';
+    const format = String(body.format || 'csv').trim().toLowerCase().slice(0, 16) || 'csv';
+    await logPartnerAccess({
+      appId: ctx.appId,
+      appName: ctx.appName,
+      keyId: ctx.keyId,
+      keyPrefix: ctx.keyPrefix,
+      partnerPhone: ctx.partnerPhone,
+      moduleKey,
+      operation: 'download',
+      method: req.method,
+      path: `${req.originalUrl}?format=${encodeURIComponent(format)}`,
+      statusCode: 200,
+      allowed: true,
+      ipAddress: ctx.ip,
+      durationMs: Date.now() - ctx.startedAt,
+    });
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('[Partner API Gateway] track download error:', error);
+    res.status(500).json({ message: 'Impossible de journaliser le téléchargement' });
   }
 });
 

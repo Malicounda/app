@@ -30,12 +30,21 @@ import {
 } from '../lib/partnerBilling.js';
 import {
   ensurePartnerAccessControlTables,
+  findPartnerContactByIdentifier,
   listKeyDevicesAndSessions,
   normalizeAllowedPhonesList,
   normalizePartnerPhone,
+  parseKeyAllowedContacts,
   parseKeyAllowedPhones,
+  syncAllowedContactsAndPhones,
   updatePartnerDeviceStatus,
 } from '../lib/partnerAccessControl.js';
+import {
+  findPartnerCountryByCode,
+  formatPartnerModuleLabelFr,
+  inferPartnerCountryFromPhone,
+  type PartnerContactRecord,
+} from '../../shared/partnerContacts.js';
 import {
   getPartnerTelegramPublicStatus,
   registerPartnerTelegramWebhook,
@@ -452,6 +461,7 @@ router.get('/keys', async (req: Request, res: Response) => {
         pendingPaymentsCount: Number(r.pending_payments_count || 0),
         hasPendingPayment: Number(r.pending_payments_count || 0) > 0,
         allowedPhones: parseKeyAllowedPhones(r.allowed_phones),
+        allowedContacts: parseKeyAllowedContacts(r.allowed_contacts, r.allowed_phones),
         requireDeviceApproval: Boolean(r.require_device_approval),
         activeSessionsCount: Number(r.active_sessions_count || 0),
         pendingDevicesCount: Number(r.pending_devices_count || 0),
@@ -486,6 +496,7 @@ router.post('/keys', async (req: Request, res: Response) => {
       subscriptionStatus,
       currentPlanCode,
       allowedPhones,
+      allowedContacts,
       requireDeviceApproval,
     } = req.body || {};
 
@@ -509,7 +520,9 @@ router.post('/keys', async (req: Request, res: Response) => {
             ? (String(subscriptionStatus) as PartnerSubscriptionStatus)
             : 'pending_payment');
     const cleanPlanCode = currentPlanCode ? String(currentPlanCode).trim() || null : null;
-    const cleanAllowedPhones = normalizeAllowedPhonesList(allowedPhones);
+    const syncedAccess = syncAllowedContactsAndPhones({ allowedContacts, allowedPhones });
+    const cleanAllowedPhones = syncedAccess.allowedPhones;
+    const cleanAllowedContacts = syncedAccess.allowedContacts;
     const cleanRequireDeviceApproval = Boolean(requireDeviceApproval);
 
     const policy = await getPartnerSecurityPolicy();
@@ -526,7 +539,7 @@ router.post('/keys', async (req: Request, res: Response) => {
       INSERT INTO api_partner_keys (
         app_id, label, key_prefix, key_hash, key_encrypted, status,
         billing_mode, subscription_status, current_plan_code,
-        allowed_phones, require_device_approval,
+        allowed_phones, allowed_contacts, require_device_approval,
         expires_at, created_by, created_at
       ) VALUES (
         ${parsedAppId},
@@ -539,6 +552,7 @@ router.post('/keys', async (req: Request, res: Response) => {
         ${cleanSubscriptionStatus},
         ${cleanPlanCode},
         ${JSON.stringify(cleanAllowedPhones)}::jsonb,
+        ${JSON.stringify(cleanAllowedContacts)}::jsonb,
         ${cleanRequireDeviceApproval},
         ${expiresAt ? expiresAt.toISOString() : null},
         ${userId},
@@ -560,6 +574,7 @@ router.post('/keys', async (req: Request, res: Response) => {
         subscriptionStatus: String(r.subscription_status || 'active'),
         currentPlanCode: r.current_plan_code ? String(r.current_plan_code) : null,
         allowedPhones: cleanAllowedPhones,
+        allowedContacts: cleanAllowedContacts,
         requireDeviceApproval: cleanRequireDeviceApproval,
         expiresAt: r.expires_at,
         canReveal: true,
@@ -583,7 +598,7 @@ router.patch('/keys/:id/access-control', async (req: Request, res: Response) => 
     }
 
     const existingRows = extractRows(await db.execute(sql`
-      SELECT id, status, allowed_phones, require_device_approval
+      SELECT id, status, allowed_phones, allowed_contacts, require_device_approval
       FROM api_partner_keys WHERE id = ${id} LIMIT 1
     `));
     if (existingRows.length === 0) {
@@ -594,10 +609,23 @@ router.patch('/keys/:id/access-control', async (req: Request, res: Response) => 
     }
 
     const body = req.body || {};
-    const nextAllowedPhones =
-      body.allowedPhones !== undefined
-        ? normalizeAllowedPhonesList(body.allowedPhones)
-        : parseKeyAllowedPhones(existingRows[0].allowed_phones);
+    let nextAllowedContacts: PartnerContactRecord[];
+    let nextAllowedPhones: string[];
+    if (body.allowedContacts !== undefined) {
+      const synced = syncAllowedContactsAndPhones({
+        allowedContacts: body.allowedContacts,
+        allowedPhones: body.allowedPhones,
+      });
+      nextAllowedContacts = synced.allowedContacts;
+      nextAllowedPhones = synced.allowedPhones;
+    } else if (body.allowedPhones !== undefined) {
+      const synced = syncAllowedContactsAndPhones({ allowedPhones: body.allowedPhones });
+      nextAllowedContacts = synced.allowedContacts;
+      nextAllowedPhones = synced.allowedPhones;
+    } else {
+      nextAllowedPhones = parseKeyAllowedPhones(existingRows[0].allowed_phones);
+      nextAllowedContacts = parseKeyAllowedContacts(existingRows[0].allowed_contacts, existingRows[0].allowed_phones);
+    }
     const nextRequireDeviceApproval =
       body.requireDeviceApproval !== undefined
         ? Boolean(body.requireDeviceApproval)
@@ -607,6 +635,7 @@ router.patch('/keys/:id/access-control', async (req: Request, res: Response) => 
       UPDATE api_partner_keys
       SET
         allowed_phones = ${JSON.stringify(nextAllowedPhones)}::jsonb,
+        allowed_contacts = ${JSON.stringify(nextAllowedContacts)}::jsonb,
         require_device_approval = ${nextRequireDeviceApproval}
       WHERE id = ${id}
     `);
@@ -630,6 +659,7 @@ router.patch('/keys/:id/access-control', async (req: Request, res: Response) => 
       ok: true,
       keyId: id,
       allowedPhones: nextAllowedPhones,
+      allowedContacts: nextAllowedContacts,
       requireDeviceApproval: nextRequireDeviceApproval,
     });
   } catch (error) {
@@ -1715,6 +1745,441 @@ router.post('/billing/telegram/test', async (_req: Request, res: Response) => {
   } catch (error: any) {
     console.error('[Partner Telegram] test error:', error);
     res.status(400).json({ message: error?.message || "Impossible d'envoyer le message de test Telegram" });
+  }
+});
+
+// Annuaire temps réel d'activité des partenaires API (pour l'onglet Partenaires API dans Gestion des Comptes)
+router.get('/activity-directory', async (_req: Request, res: Response) => {
+  try {
+    await Promise.all([ensurePartnerBillingTables(), ensurePartnerAccessControlTables()]);
+
+    const [keysRes, sessionsRes, devicesRes, logsRes] = await Promise.all([
+      db.execute(sql`
+        SELECT
+          k.id,
+          k.app_id,
+          k.label,
+          k.key_prefix,
+          k.status,
+          k.billing_mode,
+          k.subscription_status,
+          k.current_plan_code,
+          k.expires_at,
+          k.last_used_at,
+          k.last_used_ip,
+          k.allowed_phones,
+          k.allowed_contacts,
+          k.created_at,
+          a.name AS app_name,
+          a.organization AS app_organization,
+          a.status AS app_status
+        FROM api_partner_keys k
+        INNER JOIN api_partner_apps a ON a.id = k.app_id
+        ORDER BY k.created_at DESC, k.id DESC
+      `),
+      db.execute(sql`
+        SELECT key_id, phone_normalized, device_id, device_label, ip_address, created_at, last_seen_at
+        FROM api_partner_sessions
+        ORDER BY last_seen_at DESC
+      `),
+      db.execute(sql`
+        SELECT key_id, phone_normalized, device_id, device_label, ip_address, status, last_seen_at
+        FROM api_partner_devices
+        ORDER BY last_seen_at DESC
+      `),
+      db.execute(sql`
+        SELECT
+          id, key_id, partner_phone, module_key, operation, method, path,
+          status_code, allowed, ip_address, created_at
+        FROM api_partner_access_logs
+        WHERE key_id IS NOT NULL
+        ORDER BY created_at DESC
+        LIMIT 3000
+      `),
+    ]);
+
+    const keys = extractRows(keysRes);
+    const sessions = extractRows(sessionsRes);
+    const devices = extractRows(devicesRes);
+    const logs = extractRows(logsRes);
+
+    const sessionsByKey = new Map<number, Record<string, any>[]>();
+    for (const s of sessions) {
+      const kId = Number(s.key_id);
+      if (!sessionsByKey.has(kId)) sessionsByKey.set(kId, []);
+      sessionsByKey.get(kId)!.push(s);
+    }
+
+    const devicesByKey = new Map<number, Record<string, any>[]>();
+    for (const d of devices) {
+      const kId = Number(d.key_id);
+      if (!devicesByKey.has(kId)) devicesByKey.set(kId, []);
+      devicesByKey.get(kId)!.push(d);
+    }
+
+    const logsByKey = new Map<number, Record<string, any>[]>();
+    for (const l of logs) {
+      const kId = Number(l.key_id);
+      if (!logsByKey.has(kId)) logsByKey.set(kId, []);
+      logsByKey.get(kId)!.push(l);
+    }
+
+    const ONLINE_THRESHOLD_MS = 15 * 60 * 1000;
+    const nowMs = Date.now();
+
+    interface PartnerDirectoryItem {
+      id: string;
+      appId: number;
+      appName: string;
+      organization: string | null;
+      keyId: number;
+      keyLabel: string;
+      keyPrefix: string;
+      keyStatus: string;
+      billingMode: string;
+      subscriptionStatus: string;
+      currentPlanCode: string | null;
+      expiresAt: string | null;
+      isExpired: boolean;
+      contact: {
+        id: string;
+        firstName: string;
+        lastName: string;
+        roleTitle: string | null;
+        countryCode: string;
+        countryName: string;
+        countryFlag: string;
+        dialCode: string;
+        phone: string | null;
+        email: string | null;
+      };
+      primaryIdentifier: string;
+      isOnline: boolean;
+      hasActiveSession: boolean;
+      activeSessionIdentifier: string | null;
+      lastConnectedAt: string | null;
+      lastActivityAt: string | null;
+      deviceLabel: string | null;
+      ipAddress: string | null;
+      connectCount: number;
+      readCount: number;
+      downloadCount: number;
+      tablesConsulted: Array<{ moduleKey: string; labelFr: string; count: number; lastAt: string }>;
+      tablesDownloaded: Array<{ moduleKey: string; labelFr: string; count: number; lastAt: string }>;
+      recentLogs: Array<{
+        id: number;
+        operation: string;
+        moduleKey: string;
+        moduleLabel: string;
+        statusCode: number;
+        allowed: boolean;
+        ipAddress: string | null;
+        createdAt: string;
+      }>;
+    }
+
+    const items: PartnerDirectoryItem[] = [];
+
+    for (const k of keys) {
+      const keyId = Number(k.id);
+      const contacts = parseKeyAllowedContacts(k.allowed_contacts, k.allowed_phones);
+      const keySessions = sessionsByKey.get(keyId) || [];
+      const keyDevices = devicesByKey.get(keyId) || [];
+      const keyLogs = logsByKey.get(keyId) || [];
+
+      const isExpired = Boolean(k.expires_at && new Date(k.expires_at).getTime() <= nowMs);
+
+      // Regrouper par personne (contact structuré) ou par identifiant observé
+      type Bucket = {
+        bucketId: string;
+        contact: PartnerContactRecord | null;
+        identifiers: Set<string>;
+      };
+
+      const buckets: Bucket[] = [];
+      const identifierToBucket = new Map<string, Bucket>();
+
+      for (const c of contacts) {
+        const b: Bucket = {
+          bucketId: `k${keyId}_c_${c.id}`,
+          contact: c,
+          identifiers: new Set<string>(),
+        };
+        if (c.phone) {
+          const np = normalizePartnerPhone(c.phone);
+          if (np) {
+            b.identifiers.add(np);
+            identifierToBucket.set(np, b);
+          }
+        }
+        if (c.email) {
+          const ne = normalizePartnerPhone(c.email);
+          if (ne) {
+            b.identifiers.add(ne);
+            identifierToBucket.set(ne, b);
+          }
+        }
+        buckets.push(b);
+      }
+
+      const ensureBucketForIdentifier = (rawId: unknown): Bucket => {
+        const norm = normalizePartnerPhone(rawId);
+        if (norm && identifierToBucket.has(norm)) {
+          return identifierToBucket.get(norm)!;
+        }
+        if (norm) {
+          const matchedContact = findPartnerContactByIdentifier(contacts, norm);
+          if (matchedContact) {
+            const existing = buckets.find((b) => b.contact?.id === matchedContact.id);
+            if (existing) {
+              existing.identifiers.add(norm);
+              identifierToBucket.set(norm, existing);
+              return existing;
+            }
+          }
+          const b: Bucket = {
+            bucketId: `k${keyId}_id_${norm}`,
+            contact: null,
+            identifiers: new Set([norm]),
+          };
+          buckets.push(b);
+          identifierToBucket.set(norm, b);
+          return b;
+        }
+        // Clé utilisée sans identifiant nominatif (clé libre / API directe)
+        const anonKey = '__direct__';
+        if (identifierToBucket.has(anonKey)) {
+          return identifierToBucket.get(anonKey)!;
+        }
+        const b: Bucket = {
+          bucketId: `k${keyId}_direct`,
+          contact: null,
+          identifiers: new Set([anonKey]),
+        };
+        buckets.push(b);
+        identifierToBucket.set(anonKey, b);
+        return b;
+      };
+
+      for (const s of keySessions) {
+        ensureBucketForIdentifier(s.phone_normalized);
+      }
+      for (const d of keyDevices) {
+        ensureBucketForIdentifier(d.phone_normalized);
+      }
+      for (const l of keyLogs) {
+        if (l.partner_phone) {
+          ensureBucketForIdentifier(l.partner_phone);
+        } else if (buckets.length === 0) {
+          ensureBucketForIdentifier('');
+        }
+      }
+
+      // Si aucune session/log et aucun contact défini, afficher tout de même la clé si elle a déjà été utilisée
+      if (buckets.length === 0 && k.last_used_at) {
+        ensureBucketForIdentifier('');
+      }
+
+      for (const b of buckets) {
+        const isDirect = b.identifiers.has('__direct__');
+        const matchesId = (rawVal: unknown) => {
+          const norm = normalizePartnerPhone(rawVal);
+          if (isDirect) return !norm;
+          return Boolean(norm && b.identifiers.has(norm));
+        };
+
+        const bSessions = keySessions.filter((s) => matchesId(s.phone_normalized));
+        const bDevices = keyDevices.filter((d) => matchesId(d.phone_normalized));
+        const bLogs = keyLogs.filter((l) => matchesId(l.partner_phone));
+
+        // Si un seul contact configuré et des logs historiques sans partner_phone, les rattacher
+        const fallbackLogs =
+          buckets.length === 1 && !isDirect
+            ? keyLogs.filter((l) => !l.partner_phone)
+            : [];
+        const allLogs = fallbackLogs.length > 0 ? [...bLogs, ...fallbackLogs] : bLogs;
+
+        const latestSession = bSessions[0] || null;
+        const latestDevice = bDevices[0] || null;
+
+        let connectCount = 0;
+        let readCount = 0;
+        let downloadCount = 0;
+        let lastConnectedAt: string | null = null;
+        let lastActivityAt: string | null = null;
+        let lastIp: string | null = null;
+
+        const consultedMap = new Map<string, { count: number; lastAt: string }>();
+        const downloadedMap = new Map<string, { count: number; lastAt: string }>();
+
+        for (const l of allLogs) {
+          const createdAtIso = l.created_at ? new Date(l.created_at).toISOString() : '';
+          if (createdAtIso && (!lastActivityAt || createdAtIso > lastActivityAt)) {
+            lastActivityAt = createdAtIso;
+          }
+          if (!lastIp && l.ip_address) {
+            lastIp = String(l.ip_address);
+          }
+
+          if (!l.allowed) continue;
+          const op = String(l.operation || 'read').toLowerCase();
+          const modKey = String(l.module_key || '').trim();
+
+          if (op === 'connect') {
+            connectCount += 1;
+            if (createdAtIso && (!lastConnectedAt || createdAtIso > lastConnectedAt)) {
+              lastConnectedAt = createdAtIso;
+            }
+          } else if (op === 'download' || op === 'export') {
+            downloadCount += 1;
+            if (modKey && modKey !== 'session') {
+              const prev = downloadedMap.get(modKey);
+              if (!prev) {
+                downloadedMap.set(modKey, { count: 1, lastAt: createdAtIso });
+              } else {
+                prev.count += 1;
+                if (createdAtIso > prev.lastAt) prev.lastAt = createdAtIso;
+              }
+            }
+          } else if (op === 'read') {
+            readCount += 1;
+            if (modKey && modKey !== 'session') {
+              const prev = consultedMap.get(modKey);
+              if (!prev) {
+                consultedMap.set(modKey, { count: 1, lastAt: createdAtIso });
+              } else {
+                prev.count += 1;
+                if (createdAtIso > prev.lastAt) prev.lastAt = createdAtIso;
+              }
+            }
+          }
+        }
+
+        if (latestSession) {
+          const sessSeen = latestSession.last_seen_at
+            ? new Date(latestSession.last_seen_at).toISOString()
+            : null;
+          const sessCreated = latestSession.created_at
+            ? new Date(latestSession.created_at).toISOString()
+            : null;
+          if (sessCreated && (!lastConnectedAt || sessCreated > lastConnectedAt)) {
+            lastConnectedAt = sessCreated;
+          }
+          if (sessSeen && (!lastActivityAt || sessSeen > lastActivityAt)) {
+            lastActivityAt = sessSeen;
+          }
+          if (latestSession.ip_address) lastIp = String(latestSession.ip_address);
+        }
+
+        if (!lastActivityAt && isDirect && k.last_used_at) {
+          lastActivityAt = new Date(k.last_used_at).toISOString();
+        }
+        if (!lastIp && isDirect && k.last_used_ip) {
+          lastIp = String(k.last_used_ip);
+        }
+
+        const primaryId =
+          b.contact?.phone ||
+          b.contact?.email ||
+          (latestSession?.phone_normalized ? String(latestSession.phone_normalized) : '') ||
+          Array.from(b.identifiers).find((x) => x !== '__direct__') ||
+          String(k.key_prefix || 'API directe');
+
+        const inferredCountry =
+          findPartnerCountryByCode(b.contact?.countryCode) ||
+          inferPartnerCountryFromPhone(b.contact?.phone || primaryId) ||
+          null;
+
+        const lastSeenMs = latestSession?.last_seen_at
+          ? new Date(latestSession.last_seen_at).getTime()
+          : lastActivityAt
+            ? new Date(lastActivityAt).getTime()
+            : 0;
+        const hasActiveSession = Boolean(latestSession);
+        const isOnline = hasActiveSession && lastSeenMs > 0 && nowMs - lastSeenMs <= ONLINE_THRESHOLD_MS;
+
+        items.push({
+          id: b.bucketId,
+          appId: Number(k.app_id),
+          appName: String(k.app_name || ''),
+          organization: k.app_organization ? String(k.app_organization) : null,
+          keyId,
+          keyLabel: String(k.label || ''),
+          keyPrefix: String(k.key_prefix || ''),
+          keyStatus: String(k.status || 'active'),
+          billingMode: String(k.billing_mode || 'exempt'),
+          subscriptionStatus: String(k.subscription_status || 'active'),
+          currentPlanCode: k.current_plan_code ? String(k.current_plan_code) : null,
+          expiresAt: k.expires_at ? new Date(k.expires_at).toISOString() : null,
+          isExpired,
+          contact: {
+            id: b.contact?.id || b.bucketId,
+            firstName: b.contact?.firstName || '',
+            lastName: b.contact?.lastName || '',
+            roleTitle: b.contact?.roleTitle || null,
+            countryCode: inferredCountry?.code || b.contact?.countryCode || 'INTL',
+            countryName: b.contact?.countryName || inferredCountry?.name || 'International',
+            countryFlag: inferredCountry?.flag || '🌍',
+            dialCode: b.contact?.dialCode || inferredCountry?.dialCode || '',
+            phone: b.contact?.phone || (!primaryId.includes('@') && primaryId.startsWith('+') ? primaryId : null),
+            email: b.contact?.email || (primaryId.includes('@') ? primaryId : null),
+          },
+          primaryIdentifier: primaryId,
+          isOnline,
+          hasActiveSession,
+          activeSessionIdentifier: latestSession?.phone_normalized ? String(latestSession.phone_normalized) : null,
+          lastConnectedAt,
+          lastActivityAt,
+          deviceLabel:
+            (latestSession?.device_label && String(latestSession.device_label)) ||
+            (latestDevice?.device_label && String(latestDevice.device_label)) ||
+            null,
+          ipAddress: lastIp,
+          connectCount,
+          readCount,
+          downloadCount,
+          tablesConsulted: Array.from(consultedMap.entries())
+            .map(([moduleKey, info]) => ({
+              moduleKey,
+              labelFr: formatPartnerModuleLabelFr(moduleKey),
+              count: info.count,
+              lastAt: info.lastAt,
+            }))
+            .sort((a, b2) => b2.count - a.count),
+          tablesDownloaded: Array.from(downloadedMap.entries())
+            .map(([moduleKey, info]) => ({
+              moduleKey,
+              labelFr: formatPartnerModuleLabelFr(moduleKey),
+              count: info.count,
+              lastAt: info.lastAt,
+            }))
+            .sort((a, b2) => b2.count - a.count),
+          recentLogs: allLogs.slice(0, 15).map((l) => ({
+            id: Number(l.id),
+            operation: String(l.operation || 'read'),
+            moduleKey: String(l.module_key || 'system'),
+            moduleLabel: formatPartnerModuleLabelFr(l.module_key),
+            statusCode: Number(l.status_code || 200),
+            allowed: Boolean(l.allowed),
+            ipAddress: l.ip_address ? String(l.ip_address) : null,
+            createdAt: l.created_at ? new Date(l.created_at).toISOString() : '',
+          })),
+        });
+      }
+    }
+
+    // Trier : En ligne d'abord, puis dernière activité décroissante
+    items.sort((a, b) => {
+      if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
+      const ta = a.lastActivityAt ? new Date(a.lastActivityAt).getTime() : 0;
+      const tb = b.lastActivityAt ? new Date(b.lastActivityAt).getTime() : 0;
+      return tb - ta;
+    });
+
+    res.json({ items, total: items.length });
+  } catch (error) {
+    console.error('[Partner API Center] activity-directory error:', error);
+    res.status(500).json({ message: "Erreur lors du chargement de l'annuaire des partenaires API" });
   }
 });
 

@@ -1,5 +1,7 @@
 import AddAgentForm from "@/components/agents/AddAgentForm";
 import NavMenuVisibilityTab from "@/components/superadmin/NavMenuVisibilityTab";
+import PartnerApiAccountsTab, { type PartnerDirectoryItem } from "@/components/superadmin/PartnerApiAccountsTab";
+import { MsnBuddyIcon } from "@/components/superadmin/PartnerAllowedContactsManager";
 import { exportMultiSheetExcel } from "@/lib/excelWorkbook";
 import AgentForm from "@/components/agents/AgentForm";
 // ResponsivePage removed: MainLayout supplies the page-frame wrapper
@@ -264,6 +266,27 @@ export default function Accounts() {
     (Array.isArray(usersActivity) ? usersActivity : []).map((item) => [item.userId, item])
   );
   const onlineUsersCount = (Array.isArray(usersActivity) ? usersActivity : []).filter((a) => a.isOnline).length;
+
+  const {
+    data: partnerDirectoryData,
+    isLoading: isLoadingPartnerDirectory,
+    refetch: refetchPartnerDirectory,
+  } = useQuery<{ items: PartnerDirectoryItem[]; total: number }>({
+    queryKey: ["/api/superadmin/api-center/partners/activity-directory"],
+    queryFn: () =>
+      apiRequest<{ items: PartnerDirectoryItem[]; total: number }>({
+        url: "/api/superadmin/api-center/partners/activity-directory",
+        method: "GET",
+        silent: true,
+      }),
+    enabled: isViewerSuperAdmin,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    staleTime: 15_000,
+  });
+  const partnerDirectoryItems = Array.isArray(partnerDirectoryData?.items)
+    ? partnerDirectoryData.items
+    : [];
 
   // Requête pour récupérer tous les utilisateurs
   const { data: users = [], isLoading, refetch: refetchUsers } = useQuery<User[]>({
@@ -1130,6 +1153,12 @@ export default function Accounts() {
                 <TabsTrigger value="hunters">Chasseurs ({hunters.length})</TabsTrigger>
                 <TabsTrigger value="amodiataires">Amodiataires ({amodiataires.length})</TabsTrigger>
                 <TabsTrigger value="kpiObservers">Observateurs KPI ({kpiObservers.length})</TabsTrigger>
+                {isViewerSuperAdmin && (
+                  <TabsTrigger value="partnerApi" className="gap-1.5">
+                    <MsnBuddyIcon className="h-4 w-4 shrink-0" />
+                    <span>Partenaires API ({partnerDirectoryItems.length})</span>
+                  </TabsTrigger>
+                )}
               </TabsList>
               {/* Paramètre déplacé vers Options administratives */}
             </div>
@@ -1230,6 +1259,16 @@ export default function Accounts() {
               </div>
               {renderUsersTable(kpiObservers, 'kpiObservers')}
             </TabsContent>
+
+            {isViewerSuperAdmin && (
+              <TabsContent value="partnerApi" className="p-4">
+                <PartnerApiAccountsTab
+                  items={partnerDirectoryItems}
+                  isLoading={isLoadingPartnerDirectory}
+                  onRefresh={() => refetchPartnerDirectory()}
+                />
+              </TabsContent>
+            )}
 
       {/* Formulaire d'ajout d'agent */}
       <AddAgentForm

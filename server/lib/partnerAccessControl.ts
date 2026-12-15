@@ -2,6 +2,13 @@ import crypto from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { db } from '../db.js';
 import { ensurePartnerApiTables, parseJsonValue } from './partnerApiControl.js';
+import {
+  extractAllowedIdentifiersFromContacts,
+  normalizePartnerContactsList,
+  type PartnerContactRecord,
+} from '../../shared/partnerContacts.js';
+
+export type { PartnerContactRecord };
 
 export type PartnerDeviceStatus = 'pending' | 'approved' | 'blocked';
 
@@ -118,6 +125,10 @@ export async function ensurePartnerAccessControlTables(): Promise<void> {
       `);
       await db.execute(sql`
         ALTER TABLE api_partner_keys
+        ADD COLUMN IF NOT EXISTS allowed_contacts JSONB NOT NULL DEFAULT '[]'::jsonb
+      `);
+      await db.execute(sql`
+        ALTER TABLE api_partner_keys
         ADD COLUMN IF NOT EXISTS require_device_approval BOOLEAN NOT NULL DEFAULT FALSE
       `);
       await db.execute(sql`
@@ -168,6 +179,41 @@ export async function ensurePartnerAccessControlTables(): Promise<void> {
 export function parseKeyAllowedPhones(raw: unknown): string[] {
   const parsed = parseJsonValue<unknown>(raw, []);
   return normalizeAllowedPhonesList(parsed);
+}
+
+export function parseKeyAllowedContacts(rawContacts: unknown, rawPhones?: unknown): PartnerContactRecord[] {
+  const parsedContacts = parseJsonValue<unknown>(rawContacts, []);
+  const fallbackPhones = rawPhones !== undefined ? parseKeyAllowedPhones(rawPhones) : [];
+  return normalizePartnerContactsList(parsedContacts, fallbackPhones);
+}
+
+export function syncAllowedContactsAndPhones(params: {
+  allowedContacts?: unknown;
+  allowedPhones?: unknown;
+}): { allowedContacts: PartnerContactRecord[]; allowedPhones: string[] } {
+  const hasStructuredContacts = Array.isArray(params.allowedContacts);
+  const fallbackPhones =
+    params.allowedPhones !== undefined ? normalizeAllowedPhonesList(params.allowedPhones) : [];
+  const allowedContacts = hasStructuredContacts
+    ? normalizePartnerContactsList(params.allowedContacts)
+    : normalizePartnerContactsList([], fallbackPhones);
+  const allowedPhones = hasStructuredContacts
+    ? extractAllowedIdentifiersFromContacts(allowedContacts)
+    : fallbackPhones;
+  return { allowedContacts, allowedPhones };
+}
+
+export function findPartnerContactByIdentifier(
+  contacts: PartnerContactRecord[],
+  rawIdentifier: string | null | undefined
+): PartnerContactRecord | null {
+  const norm = normalizePartnerPhone(rawIdentifier);
+  if (!norm || !Array.isArray(contacts) || contacts.length === 0) return null;
+  for (const c of contacts) {
+    if (c.phone && normalizePartnerPhone(c.phone) === norm) return c;
+    if (c.email && normalizePartnerPhone(c.email) === norm) return c;
+  }
+  return null;
 }
 
 export function generatePartnerSessionToken(): string {

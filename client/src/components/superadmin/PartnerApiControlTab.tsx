@@ -43,6 +43,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import PartnerApiBillingSection from "./PartnerApiBillingSection";
+import PartnerAllowedContactsManager, { MsnBuddyIcon } from "./PartnerAllowedContactsManager";
+import {
+  extractAllowedIdentifiersFromContacts,
+  findPartnerCountryByCode,
+  inferPartnerCountryFromPhone,
+  normalizePartnerContactsList,
+  type PartnerContactRecord,
+} from "@shared/partnerContacts";
 
 type SubSection =
   | "overview"
@@ -114,6 +122,7 @@ interface PartnerKeyItem {
   pendingPaymentsCount?: number;
   hasPendingPayment?: boolean;
   allowedPhones?: string[];
+  allowedContacts?: PartnerContactRecord[];
   requireDeviceApproval?: boolean;
   activeSessionsCount?: number;
   pendingDevicesCount?: number;
@@ -396,11 +405,11 @@ export default function PartnerApiControlTab() {
   const [newKeyTtlDays, setNewKeyTtlDays] = useState("90");
   const [newKeyBillingMode, setNewKeyBillingMode] = useState<"exempt" | "paid">("exempt");
   const [newKeySubStatus, setNewKeySubStatus] = useState<"active" | "pending_payment">("pending_payment");
-  const [newKeyAllowedPhones, setNewKeyAllowedPhones] = useState("");
+  const [newKeyAllowedContacts, setNewKeyAllowedContacts] = useState<PartnerContactRecord[]>([]);
   const [newKeyRequireDeviceApproval, setNewKeyRequireDeviceApproval] = useState(false);
   const [manageBillingMode, setManageBillingMode] = useState<"exempt" | "paid">("exempt");
   const [manageSubStatus, setManageSubStatus] = useState<"active" | "pending_payment" | "expired" | "suspended">("active");
-  const [manageAllowedPhones, setManageAllowedPhones] = useState("");
+  const [manageAllowedContacts, setManageAllowedContacts] = useState<PartnerContactRecord[]>([]);
   const [manageRequireDeviceApproval, setManageRequireDeviceApproval] = useState(false);
   const [revealedKey, setRevealedKey] = useState<{ keyId: number; label: string; appName: string; keyPrefix: string; plaintextKey: string } | null>(null);
   const [copiedSecret, setCopiedSecret] = useState(false);
@@ -623,13 +632,14 @@ export default function PartnerApiControlTab() {
           expiresInDays: newKeyTtlDays === "never" ? null : Number(newKeyTtlDays || 90),
           billingMode: newKeyBillingMode,
           subscriptionStatus: newKeyBillingMode === "paid" ? newKeySubStatus : "active",
-          allowedPhones: newKeyAllowedPhones,
+          allowedContacts: newKeyAllowedContacts,
+          allowedPhones: extractAllowedIdentifiersFromContacts(newKeyAllowedContacts),
           requireDeviceApproval: newKeyRequireDeviceApproval,
         },
       }),
     onSuccess: async (res) => {
       setCreateKeyOpen(false);
-      setNewKeyAllowedPhones("");
+      setNewKeyAllowedContacts([]);
       setNewKeyRequireDeviceApproval(false);
       setNewKeyLabel("");
       setNewKeyBillingMode("exempt");
@@ -748,28 +758,41 @@ export default function PartnerApiControlTab() {
   });
 
   const updateKeyAccessControlMutation = useMutation({
-    mutationFn: (payload: { keyId: number; allowedPhones: string; requireDeviceApproval: boolean }) =>
-      apiRequest<{ ok: boolean; allowedPhones: string[]; requireDeviceApproval: boolean }>({
+    mutationFn: (payload: {
+      keyId: number;
+      allowedContacts: PartnerContactRecord[];
+      requireDeviceApproval: boolean;
+    }) =>
+      apiRequest<{
+        ok: boolean;
+        allowedPhones: string[];
+        allowedContacts: PartnerContactRecord[];
+        requireDeviceApproval: boolean;
+      }>({
         url: `/api/superadmin/api-center/partners/keys/${payload.keyId}/access-control`,
         method: "PATCH",
         data: {
-          allowedPhones: payload.allowedPhones,
+          allowedContacts: payload.allowedContacts,
+          allowedPhones: extractAllowedIdentifiersFromContacts(payload.allowedContacts),
           requireDeviceApproval: payload.requireDeviceApproval,
         },
       }),
     onSuccess: async (res) => {
-      setManageAllowedPhones((res.allowedPhones || []).join(", "));
+      setManageAllowedContacts(
+        normalizePartnerContactsList(res.allowedContacts, res.allowedPhones)
+      );
       setManageRequireDeviceApproval(Boolean(res.requireDeviceApproval));
       toast({
         title: "Contrôle d'accès enregistré",
         description:
-          res.allowedPhones.length > 0
-            ? `${res.allowedPhones.length} identifiant(s) autorisé(s) (1 session active par identifiant).`
+          (res.allowedContacts?.length || res.allowedPhones?.length || 0) > 0
+            ? `${res.allowedContacts?.length || res.allowedPhones.length} contact(s) autorisé(s) (1 session active par identifiant).`
             : "Aucune restriction d'identifiant active sur cette clé.",
       });
       await Promise.all([
         invalidateAllPartner(),
         queryClient.invalidateQueries({ queryKey: ["/api/superadmin/api-center/partners/keys/devices"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/superadmin/api-center/partners/activity-directory"] }),
       ]);
     },
     onError: (err: any) => {
@@ -1732,16 +1755,28 @@ export default function PartnerApiControlTab() {
                   <TableRow key={k.id}>
                     <TableCell className="font-medium">
                       <div>{k.label}</div>
-                      {Array.isArray(k.allowedPhones) && k.allowedPhones.length > 0 && (
+                      {((Array.isArray(k.allowedContacts) && k.allowedContacts.length > 0) ||
+                        (Array.isArray(k.allowedPhones) && k.allowedPhones.length > 0)) && (
                         <div className="flex flex-wrap gap-1 mt-1">
-                          {k.allowedPhones.map((ph) => (
-                            <span
-                              key={ph}
-                              className="inline-flex items-center rounded bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[10px] font-mono text-slate-700"
-                            >
-                              {ph}
-                            </span>
-                          ))}
+                          {normalizePartnerContactsList(k.allowedContacts, k.allowedPhones).map((c) => {
+                            const country =
+                              findPartnerCountryByCode(c.countryCode) ||
+                              inferPartnerCountryFromPhone(c.phone);
+                            const fullName = [c.firstName, c.lastName].filter(Boolean).join(" ").trim();
+                            return (
+                              <span
+                                key={c.id}
+                                className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-800"
+                                title={[fullName, c.roleTitle, c.phone, c.email, c.countryName].filter(Boolean).join(" - ")}
+                              >
+                                <MsnBuddyIcon className="h-3.5 w-3.5 shrink-0" />
+                                {country?.flag && <span>{country.flag}</span>}
+                                <span className="font-medium truncate max-w-[120px]">
+                                  {fullName || c.phone || c.email}
+                                </span>
+                              </span>
+                            );
+                          })}
                           {k.requireDeviceApproval && (
                             <span className="inline-flex items-center rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
                               Poste vérifié
@@ -1816,7 +1851,9 @@ export default function PartnerApiControlTab() {
                                 setKeyToEditExpiry(k);
                                 setManageBillingMode(k.billingMode === "paid" ? "paid" : "exempt");
                                 setManageSubStatus((k.subscriptionStatus as any) || "active");
-                                setManageAllowedPhones((k.allowedPhones || []).join(", "));
+                                setManageAllowedContacts(
+                                  normalizePartnerContactsList(k.allowedContacts, k.allowedPhones)
+                                );
                                 setManageRequireDeviceApproval(Boolean(k.requireDeviceApproval));
                                 setManageSecretState({
                                   loading: false,
@@ -2271,19 +2308,10 @@ curl -s -X POST -H "X-API-Key: scodi_live_VOTRE_CLE" \\
               )}
             </div>
             <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 space-y-2.5">
-              <div className="space-y-1">
-                <Label className="text-xs font-medium text-indigo-950">Identifiants autorisés - Téléphones ou E-mails (optionnel)</Label>
-                <Textarea
-                  rows={2}
-                  className="bg-white text-xs font-mono"
-                  value={newKeyAllowedPhones}
-                  onChange={(e) => setNewKeyAllowedPhones(e.target.value)}
-                  placeholder="Ex: 77 164 48 90, contact@partenaire.org (1 session active par identifiant)"
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  Si renseigné, seuls ces numéros ou adresses e-mail peuvent utiliser la clé (normalisation auto +221 / minuscules) avec 1 seule session active par identifiant.
-                </p>
-              </div>
+              <PartnerAllowedContactsManager
+                contacts={newKeyAllowedContacts}
+                onChange={setNewKeyAllowedContacts}
+              />
               <div className="flex items-center justify-between gap-2 pt-0.5">
                 <div className="space-y-0.5">
                   <Label className="text-xs font-medium text-indigo-950">Approbation de chaque nouvel appareil</Label>
@@ -2301,7 +2329,7 @@ curl -s -X POST -H "X-API-Key: scodi_live_VOTRE_CLE" \\
           <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
             <Button variant="outline" onClick={() => setCreateKeyOpen(false)}>Annuler</Button>
             <Button
-              className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              className="bg-neutral-900 hover:bg-neutral-800 text-white whitespace-nowrap shrink-0"
               disabled={!newKeyAppId || createKeyMutation.isPending}
               onClick={() => createKeyMutation.mutate()}
             >
@@ -2510,25 +2538,13 @@ curl -s -X POST -H "X-API-Key: scodi_live_VOTRE_CLE" \\
               </Button>
             </div>
 
-            {/* Section 1c : Identifiants autorisés (téléphones / e-mails), session unique & appareils */}
+            {/* Section 1c : Identifiants autorisés (contacts partenaires), session unique & appareils */}
             <div className="rounded-xl border border-indigo-200 bg-indigo-50/35 p-3.5 space-y-3">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-950">
-                <Smartphone className="h-3.5 w-3.5 text-indigo-700" />
-                <span>Identifiants autorisés (téléphones / e-mails), session unique &amp; appareils</span>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-[11px]">Identifiants autorisés (numéros ou e-mails séparés par virgule ou retour à la ligne)</Label>
-                <Textarea
-                  rows={2}
-                  className="bg-white text-xs font-mono"
-                  value={manageAllowedPhones}
-                  onChange={(e) => setManageAllowedPhones(e.target.value)}
-                  placeholder="Ex: 77 164 48 90, contact@partenaire.org (laisser vide = sans restriction)"
-                />
-                <p className="text-[10.5px] text-muted-foreground">
-                  1 seule session active simultanée par identifiant : une connexion sur un autre ordinateur déconnecte automatiquement l'ancien et impose de réimporter la clé + PIN pour y retourner.
-                </p>
-              </div>
+              <PartnerAllowedContactsManager
+                contacts={manageAllowedContacts}
+                onChange={setManageAllowedContacts}
+                disabled={updateKeyAccessControlMutation.isPending}
+              />
               <div className="flex items-center justify-between gap-2 bg-white rounded-lg border p-2.5">
                 <div className="space-y-0.5">
                   <Label className="text-xs font-medium">Approbation d'appareil (Telegram / SuperAdmin)</Label>
@@ -2550,12 +2566,12 @@ curl -s -X POST -H "X-API-Key: scodi_live_VOTRE_CLE" \\
                   keyToEditExpiry &&
                   updateKeyAccessControlMutation.mutate({
                     keyId: keyToEditExpiry.id,
-                    allowedPhones: manageAllowedPhones,
+                    allowedContacts: manageAllowedContacts,
                     requireDeviceApproval: manageRequireDeviceApproval,
                   })
                 }
               >
-                Enregistrer les numéros &amp; règles d'accès
+                Enregistrer les contacts &amp; règles d&apos;accès
               </Button>
 
               {(keyDevicesQuery.data?.sessions?.length ?? 0) > 0 && (
