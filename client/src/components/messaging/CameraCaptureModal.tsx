@@ -198,14 +198,14 @@ export default function CameraCaptureModal({
 
   const modalContent = (
     <div className="fixed inset-0 z-[20000] bg-black/90 flex flex-col items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150">
-      <div className="relative w-full h-full sm:h-auto sm:max-w-lg sm:rounded-2xl overflow-hidden bg-slate-950 flex flex-col shadow-2xl border border-white/10">
-        {/* Barre supérieure */}
-        <div className="flex items-center justify-between px-4 py-3 bg-black/60 text-white shrink-0">
-          <div className="flex items-center gap-2">
-            <Camera className="h-5 w-5 text-emerald-400" />
-            <span className="text-sm font-bold">Prendre une photo</span>
+      <div className="relative w-full h-[100dvh] sm:h-auto sm:max-w-lg sm:rounded-2xl overflow-hidden bg-slate-950 flex flex-col shadow-2xl border border-white/10">
+        {/* Barre supérieure (calée strictement sous la barre d'état mobile) */}
+        <div className="flex items-center justify-between gap-2 px-4 pb-3 pt-[max(calc(env(safe-area-inset-top,0px)_+_0.75rem),2.75rem)] sm:pt-3 bg-black/75 text-white shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Camera className="h-5 w-5 text-emerald-400 shrink-0" />
+            <span className="text-sm font-bold truncate">Prendre une photo</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {hasMultipleCameras && !capturedUrl && !error && (
               <button
                 type="button"
@@ -307,7 +307,7 @@ export default function CameraCaptureModal({
 
         {/* Contrôles inférieurs */}
         {!error && (
-          <div className="px-6 py-5 bg-black/80 flex items-center justify-center gap-6 shrink-0">
+          <div className="px-6 pt-4 pb-[max(calc(env(safe-area-inset-bottom,0px)_+_1.25rem),1.5rem)] sm:py-5 bg-black/80 flex items-center justify-center gap-6 shrink-0">
             {capturedUrl ? (
               <>
                 <button

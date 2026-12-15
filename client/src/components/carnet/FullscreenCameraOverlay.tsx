@@ -379,7 +379,7 @@ export function FullscreenCameraOverlay({
       {/* Barre supérieure toujours ancrée en haut (Fermer | Espèce | Torche) */}
       <div
         className="relative z-20 flex items-center justify-between gap-2 px-4 pb-2 shrink-0"
-        style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))' }}
+        style={{ paddingTop: 'max(calc(env(safe-area-inset-top, 0px) + 0.75rem), 2.75rem)' }}
       >
         <button
           type="button"
@@ -461,7 +461,7 @@ export function FullscreenCameraOverlay({
       {isReady && (
         <div
           className="relative z-20 flex flex-col items-center gap-3.5 px-4 pt-3 bg-gradient-to-t from-black/80 via-black/40 to-transparent"
-          style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))' }}
+          style={{ paddingBottom: 'max(calc(env(safe-area-inset-bottom, 0px) + 1rem), 1.5rem)' }}
         >
           {/* Pilules rapides + boutons - / + */}
           <div className="flex items-center justify-center gap-1.5 max-w-full">

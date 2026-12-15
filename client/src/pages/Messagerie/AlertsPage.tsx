@@ -21,7 +21,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { format, formatDistanceToNow } from "date-fns";
 import { fr } from "date-fns/locale";
-import { ArrowLeft, ArrowUpDown, Bell, Camera, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, Filter, Info, MapPin, MessageSquare, Mic, Paperclip, Phone, Plus, RefreshCw, Search, Trash2, User, X } from "lucide-react";
+import { ArrowLeft, ArrowUpDown, Bell, Camera, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, Filter, Info, Loader2, MapPin, MessageSquare, Mic, Paperclip, Phone, Plus, RefreshCw, Search, Square, Trash2, User, X } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 import { useLocation as useWouterLocation } from "wouter";
 
@@ -678,9 +678,13 @@ function AlertsPage() {
   const [spotrepAudio, setSpotrepAudio] = useState<File | null>(null);
   const [spotrepAudioPreview, setSpotrepAudioPreview] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
+  const [isRequestingMic, setIsRequestingMic] = useState(false);
+  const [spotrepAudioError, setSpotrepAudioError] = useState<string | null>(null);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
+  const audioStreamRef = React.useRef<MediaStream | null>(null);
   const audioChunksRef = React.useRef<Blob[]>([]);
+  const discardAudioOnStopRef = React.useRef(false);
   const recordingTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
 
   const [showMediaMenu, setShowMediaMenu] = useState(false);
@@ -694,42 +698,168 @@ function AlertsPage() {
     if (spotrepAudioPreview) URL.revokeObjectURL(spotrepAudioPreview);
     setSpotrepAudio(null);
     setSpotrepAudioPreview(null);
+    setSpotrepAudioError(null);
+  };
+  const cleanupAudioResources = () => {
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (audioStreamRef.current) {
+      audioStreamRef.current.getTracks().forEach((t) => {
+        try { t.stop(); } catch { /* ignore */ }
+      });
+      audioStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+  };
+  const cancelAudioRecording = () => {
+    discardAudioOnStopRef.current = true;
+    const mr = mediaRecorderRef.current;
+    if (mr && mr.state !== 'inactive') {
+      try { mr.stop(); } catch { /* ignore */ }
+    }
+    cleanupAudioResources();
+    setIsRecording(false);
+    setIsRequestingMic(false);
+    setRecordingSeconds(0);
   };
   const formatDuration = (s: number) => {
     const m = Math.floor(s / 60);
     const sec = s % 60;
     return `${m}:${sec.toString().padStart(2, '0')}`;
   };
+  const pickSupportedAudioMime = (): { mimeType?: string; ext: string } => {
+    if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+      return { ext: 'webm' };
+    }
+    const candidates: Array<{ mime: string; ext: string }> = [
+      { mime: 'audio/webm;codecs=opus', ext: 'webm' },
+      { mime: 'audio/webm', ext: 'webm' },
+      { mime: 'audio/mp4', ext: 'm4a' },
+      { mime: 'audio/ogg;codecs=opus', ext: 'ogg' },
+    ];
+    for (const c of candidates) {
+      if (MediaRecorder.isTypeSupported(c.mime)) {
+        return { mimeType: c.mime, ext: c.ext };
+      }
+    }
+    return { ext: 'webm' };
+  };
   const startAudioRecording = async () => {
+    if (isRecording || isRequestingMic) return;
+    setSpotrepAudioError(null);
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== 'function' ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      const msg = "Enregistrement direct indisponible sur cet appareil. Utilisez le bouton audio ci-dessous.";
+      setSpotrepAudioError(msg);
+      toast({ variant: 'destructive', title: 'Micro non disponible', description: msg });
+      return;
+    }
+
+    setIsRequestingMic(true);
+    discardAudioOnStopRef.current = false;
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream);
+      audioStreamRef.current = stream;
+
+      const { mimeType, ext } = pickSupportedAudioMime();
+      const mr = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       audioChunksRef.current = [];
-      mr.ondataavailable = (e) => { if (e.data.size > 0) audioChunksRef.current.push(e.data); };
-      mr.onstop = () => {
-        stream.getTracks().forEach(t => t.stop());
-        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        const file = new File([blob], `audio_${Date.now()}.webm`, { type: 'audio/webm' });
-        setSpotrepAudio(file);
-        setSpotrepAudioPreview(URL.createObjectURL(blob));
+
+      mr.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          audioChunksRef.current.push(e.data);
+        }
+      };
+
+      mr.onerror = () => {
+        cleanupAudioResources();
         setIsRecording(false);
         setRecordingSeconds(0);
-        if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+        const msg = "Erreur lors de l'enregistrement audio. Réessayez ou importez un fichier audio.";
+        setSpotrepAudioError(msg);
+        toast({ variant: 'destructive', title: 'Erreur audio', description: msg });
       };
-      mr.start();
+
+      mr.onstop = () => {
+        const shouldDiscard = discardAudioOnStopRef.current;
+        const resolvedMime = (mr.mimeType || mimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+        const resolvedExt = resolvedMime.includes('mp4') || resolvedMime.includes('m4a')
+          ? 'm4a'
+          : resolvedMime.includes('ogg')
+            ? 'ogg'
+            : ext;
+        const chunks = audioChunksRef.current.slice();
+        audioChunksRef.current = [];
+        cleanupAudioResources();
+        setIsRecording(false);
+        setRecordingSeconds(0);
+
+        if (shouldDiscard) {
+          discardAudioOnStopRef.current = false;
+          return;
+        }
+        const blob = new Blob(chunks, { type: resolvedMime });
+        if (blob.size === 0) {
+          const msg = "Aucun son capté. Maintenez l'enregistrement au moins 1 seconde.";
+          setSpotrepAudioError(msg);
+          toast({ variant: 'destructive', title: 'Audio vide', description: msg });
+          return;
+        }
+        const file = new File([blob], `audio_${Date.now()}.${resolvedExt}`, { type: resolvedMime });
+        if (spotrepAudioPreview) URL.revokeObjectURL(spotrepAudioPreview);
+        setSpotrepAudio(file);
+        setSpotrepAudioPreview(URL.createObjectURL(blob));
+        setSpotrepAudioError(null);
+      };
+
+      mr.start(250);
       mediaRecorderRef.current = mr;
       setIsRecording(true);
       setRecordingSeconds(0);
-      recordingTimerRef.current = setInterval(() => setRecordingSeconds(s => s + 1), 1000);
-    } catch {
-      toast({ variant: 'destructive', title: 'Micro non disponible', description: "Impossible d'accéder au microphone." });
+      if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
+    } catch (err: any) {
+      cleanupAudioResources();
+      setIsRecording(false);
+      const name = String(err?.name || '');
+      const msg =
+        name === 'NotAllowedError' || name === 'PermissionDeniedError'
+          ? "Autorisation microphone refusée sur l'application. Vous pouvez utiliser l'enregistreur du téléphone ci-dessous."
+          : name === 'NotFoundError' || name === 'DevicesNotFoundError'
+            ? "Aucun microphone détecté sur cet appareil."
+            : "Impossible de démarrer le microphone. Utilisez l'enregistreur audio ci-dessous.";
+      setSpotrepAudioError(msg);
+      toast({ variant: 'destructive', title: 'Micro non disponible', description: msg });
+    } finally {
+      setIsRequestingMic(false);
     }
   };
   const stopAudioRecording = () => {
+    discardAudioOnStopRef.current = false;
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {
+        cleanupAudioResources();
+        setIsRecording(false);
+        setRecordingSeconds(0);
+      }
     }
   };
+
+  useEffect(() => {
+    return () => {
+      cancelAudioRecording();
+    };
+  }, []);
 
   // === UI Scroll States ===
   const scrollContainerRef = React.useRef<HTMLDivElement>(null);
@@ -1700,7 +1830,7 @@ function AlertsPage() {
           attachments.push({ fieldName: 'image', file: spotrepPhoto });
         }
         if (spotrepAudio) {
-          formData.append('audio', spotrepAudio, 'audio.webm');
+          formData.append('audio', spotrepAudio, spotrepAudio.name || 'audio.webm');
           attachments.push({ fieldName: 'audio', file: spotrepAudio });
         }
         finalData = formData;
@@ -3115,7 +3245,15 @@ function AlertsPage() {
       </Dialog>
 
       {/* === Modal SPOTREP === */}
-      <Dialog open={showSpotrepModal && !showSpotrepCamera} onOpenChange={(open) => { if (!open && !showSpotrepCamera) setShowSpotrepModal(false); }}>
+      <Dialog
+        open={showSpotrepModal && !showSpotrepCamera}
+        onOpenChange={(open) => {
+          if (!open && !showSpotrepCamera) {
+            cancelAudioRecording();
+            setShowSpotrepModal(false);
+          }
+        }}
+      >
         <DialogContent hideClose className="w-[92vw] max-w-md mx-auto rounded-2xl p-5 gap-0">
           <DialogHeader className="flex flex-row items-center gap-2 pb-3 border-b border-gray-100">
             <span className="flex-shrink-0 w-3 h-3 bg-cyan-500 rounded-full animate-pulse"></span>
@@ -3137,7 +3275,7 @@ function AlertsPage() {
               <label className="block text-xs font-bold text-gray-700">Contenu du Rapport <span className="text-red-500">*</span></label>
               
               {/* Previews */}
-              {(spotrepPhotoPreview || isRecording || spotrepAudioPreview) && (
+              {(spotrepPhotoPreview || isRecording || spotrepAudioPreview || spotrepAudioError) && (
                 <div className="flex flex-wrap gap-2">
                   {spotrepPhotoPreview && (
                     <div className="relative inline-block animate-in fade-in zoom-in duration-200">
@@ -3146,16 +3284,41 @@ function AlertsPage() {
                     </div>
                   )}
                   {isRecording && (
-                    <div className="flex items-center gap-3 bg-red-50 border border-red-200 rounded-xl px-3 py-2 animate-pulse w-full sm:w-auto">
-                      <span className="w-2.5 h-2.5 bg-red-600 rounded-full"></span>
-                      <span className="text-xs font-bold text-red-700 flex-1 whitespace-nowrap">Enregistrement... {formatDuration(recordingSeconds)}</span>
-                      <Button type="button" variant="destructive" size="sm" onClick={stopAudioRecording} className="h-6 px-3 text-xs font-bold rounded-lg ml-2">Arrêter</Button>
+                    <div className="flex items-center justify-between gap-2 bg-red-50 border border-red-200 rounded-xl px-3 py-2 w-full">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-2.5 h-2.5 bg-red-600 rounded-full animate-ping shrink-0"></span>
+                        <span className="text-xs font-bold text-red-700 whitespace-nowrap">
+                          Enregistrement {formatDuration(recordingSeconds)}
+                        </span>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        onClick={stopAudioRecording}
+                        className="h-7 px-3 text-xs font-bold rounded-lg whitespace-nowrap shrink-0"
+                      >
+                        Arrêter
+                      </Button>
                     </div>
                   )}
                   {spotrepAudioPreview && !isRecording && (
-                    <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-2 w-full sm:w-auto animate-in fade-in zoom-in duration-200">
-                      <audio src={spotrepAudioPreview} controls className="h-8 max-w-[200px]" />
+                    <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-2 w-full animate-in fade-in zoom-in duration-200">
+                      <audio src={spotrepAudioPreview} controls className="h-8 flex-1 min-w-0" />
                       <Button type="button" variant="ghost" size="icon" onClick={clearSpotrepAudio} className="h-8 w-8 text-red-500 hover:bg-red-50 rounded-lg shrink-0" title="Supprimer"><Trash2 className="h-4 w-4" /></Button>
+                    </div>
+                  )}
+                  {spotrepAudioError && !isRecording && !spotrepAudioPreview && (
+                    <div className="w-full rounded-xl bg-amber-50 border border-amber-200 p-2.5 space-y-2 text-xs text-amber-900">
+                      <p className="leading-snug">{spotrepAudioError}</p>
+                      <button
+                        type="button"
+                        onClick={() => document.getElementById('spotrep-audio-file-input')?.click()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                      >
+                        <Mic className="h-3.5 w-3.5 shrink-0" />
+                        <span>Enregistrer / Importer un audio</span>
+                      </button>
                     </div>
                   )}
                 </div>
@@ -3190,17 +3353,47 @@ function AlertsPage() {
                   }}
                 />
 
+                <input
+                  id="spotrep-audio-file-input"
+                  type="file"
+                  accept="audio/*"
+                  capture="user"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (f) {
+                      if (spotrepAudioPreview) URL.revokeObjectURL(spotrepAudioPreview);
+                      setSpotrepAudio(f);
+                      setSpotrepAudioPreview(URL.createObjectURL(f));
+                      setSpotrepAudioError(null);
+                    }
+                  }}
+                />
+
                 {/* Barre d'outils média façon WhatsApp */}
                 <div className="flex items-center justify-between gap-2 px-3 py-2 bg-slate-50/80 border-t border-slate-100">
-                  <span className="text-[11px] text-slate-400 font-medium select-none">
-                    Texte, photo ou audio requis
-                  </span>
-                  <div className="flex items-center gap-1.5">
+                  {isRecording ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-red-600 select-none min-w-0 truncate">
+                      <span className="h-2 w-2 rounded-full bg-red-600 animate-pulse shrink-0" />
+                      <span>Audio en cours - {formatDuration(recordingSeconds)}</span>
+                    </span>
+                  ) : isRequestingMic ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 select-none">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                      <span>Activation du micro...</span>
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-slate-400 font-medium select-none truncate">
+                      Texte, photo ou audio requis
+                    </span>
+                  )}
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => document.getElementById('spotrep-photo-file-input')?.click()}
-                      disabled={!!spotrepPhotoPreview}
-                      className="h-9 w-9 rounded-full bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 hover:text-emerald-700 flex items-center justify-center transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shadow-xs"
+                      disabled={!!spotrepPhotoPreview || isRecording}
+                      className="h-9 w-9 rounded-full bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 hover:text-emerald-700 flex items-center justify-center transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shadow-xs shrink-0"
                       title="Importer une image"
                     >
                       <Paperclip className="h-4 w-4" />
@@ -3208,24 +3401,30 @@ function AlertsPage() {
                     <button
                       type="button"
                       onClick={() => setShowSpotrepCamera(true)}
-                      disabled={!!spotrepPhotoPreview}
-                      className="h-9 w-9 rounded-full bg-white hover:bg-emerald-50 border border-slate-200 text-slate-600 hover:text-emerald-700 flex items-center justify-center transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shadow-xs"
+                      disabled={!!spotrepPhotoPreview || isRecording}
+                      className="h-9 w-9 rounded-full bg-white hover:bg-emerald-50 border border-slate-200 text-slate-600 hover:text-emerald-700 flex items-center justify-center transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shadow-xs shrink-0"
                       title="Prendre une photo (caméra)"
                     >
                       <Camera className="h-4 w-4" />
                     </button>
                     <button
                       type="button"
-                      onClick={() => (isRecording ? stopAudioRecording() : startAudioRecording())}
-                      disabled={!isRecording && !!spotrepAudioPreview}
-                      className={`h-9 w-9 rounded-full flex items-center justify-center transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm ${
+                      onClick={() => (isRecording ? stopAudioRecording() : void startAudioRecording())}
+                      disabled={isRequestingMic || (!isRecording && !!spotrepAudioPreview)}
+                      className={`h-9 w-9 rounded-full flex items-center justify-center transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm shrink-0 ${
                         isRecording
-                          ? "bg-red-600 hover:bg-red-700 text-white animate-pulse"
+                          ? "bg-red-600 hover:bg-red-700 text-white ring-4 ring-red-200"
                           : "bg-emerald-600 hover:bg-emerald-700 text-white"
                       }`}
                       title={isRecording ? "Arrêter l'enregistrement vocal" : "Enregistrer un message vocal"}
                     >
-                      <Mic className="h-4 w-4" />
+                      {isRequestingMic ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : isRecording ? (
+                        <Square className="h-3.5 w-3.5 fill-current" />
+                      ) : (
+                        <Mic className="h-4 w-4" />
+                      )}
                     </button>
                   </div>
                 </div>
@@ -3233,7 +3432,21 @@ function AlertsPage() {
             </div>
           </div>
           <div className="mt-5 pt-3 border-t border-gray-100 flex items-center justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => { setShowSpotrepModal(false); setSelectedAlertType(null); clearSpotrepPhoto(); clearSpotrepAudio(); setMessageText(''); }} className="px-4 py-2 border-gray-200 text-gray-600 hover:bg-slate-50 rounded-xl">Annuler</Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                cancelAudioRecording();
+                setShowSpotrepModal(false);
+                setSelectedAlertType(null);
+                clearSpotrepPhoto();
+                clearSpotrepAudio();
+                setMessageText('');
+              }}
+              className="px-4 py-2 border-gray-200 text-gray-600 hover:bg-slate-50 rounded-xl whitespace-nowrap shrink-0"
+            >
+              Annuler
+            </Button>
             {(() => {
               const hasSpotrepContent = Boolean(messageText.trim() || spotrepPhoto || spotrepAudio);
               const isSpotrepDisabled = isSendingAlert || isRecording || !hasSpotrepContent;
