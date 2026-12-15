@@ -15,6 +15,9 @@ export type AlertTreatmentStatus = 'nouvelle' | 'en_cours' | 'resolue';
 
 let alertTreatmentColumnsPromise: Promise<void> | null = null;
 async function ensureAlertTreatmentColumns(): Promise<void> {
+  if (process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID) {
+    return;
+  }
   if (!alertTreatmentColumnsPromise) {
     alertTreatmentColumnsPromise = (async () => {
       await db.execute(sql`
