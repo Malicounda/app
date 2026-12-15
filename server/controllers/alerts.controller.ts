@@ -11,6 +11,39 @@ import { parsePaginationParams, setPaginationHeaders } from '../lib/pagination.j
 import { emitSocketEventToUser } from '../lib/socketEvents.js';
 const DEBUG_LOGS = process.env.DEBUG_GEO === '1';
 
+export type AlertTreatmentStatus = 'nouvelle' | 'en_cours' | 'resolue';
+
+let alertTreatmentColumnsPromise: Promise<void> | null = null;
+async function ensureAlertTreatmentColumns(): Promise<void> {
+  if (!alertTreatmentColumnsPromise) {
+    alertTreatmentColumnsPromise = (async () => {
+      await db.execute(sql`
+        ALTER TABLE alerts
+        ADD COLUMN IF NOT EXISTS treatment_status TEXT NOT NULL DEFAULT 'nouvelle',
+        ADD COLUMN IF NOT EXISTS treated_by_user_id INTEGER,
+        ADD COLUMN IF NOT EXISTS treated_at TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS resolution_note TEXT
+      `);
+    })().catch((err) => {
+      alertTreatmentColumnsPromise = null;
+      throw err;
+    });
+  }
+  return alertTreatmentColumnsPromise;
+}
+
+function normalizeTreatmentStatus(value: unknown): AlertTreatmentStatus {
+  const s = String(value || '').trim().toLowerCase();
+  if (s === 'en_cours') return 'en_cours';
+  if (s === 'resolue') return 'resolue';
+  return 'nouvelle';
+}
+
+function formatTreatedByName(firstName?: string | null, lastName?: string | null): string | null {
+  const full = [firstName, lastName].filter((p) => typeof p === 'string' && p.trim().length > 0).join(' ').trim();
+  return full || null;
+}
+
 // Enum pour les rôles utilisateur (équivalent Prisma)
 enum user_role {
   admin = 'admin',
@@ -221,6 +254,7 @@ export const getUnreadAlertsCount = async (req: Request, res: Response, next: Ne
 // Récupérer les alertes avec coordonnées pour affichage sur la carte
 export const getMapAlerts = async (req: Request, res: Response, next: NextFunction) => {
     try {
+        await ensureAlertTreatmentColumns();
         const authenticatedUser = req.user as AuthenticatedUser;
         if (!authenticatedUser) {
             return res.status(403).json({ message: "Accès non autorisé" });
@@ -336,10 +370,17 @@ export const getMapAlerts = async (req: Request, res: Response, next: NextFuncti
               a.is_read,
               a.audio_path,
               a.image_path,
+              a.treatment_status,
+              a.treated_by_user_id,
+              a.treated_at,
+              a.resolution_note,
+              tu.first_name AS treated_by_first_name,
+              tu.last_name AS treated_by_last_name,
               u.username, u.first_name, u.last_name, u.phone, u.role, u.region AS user_region, u.departement AS user_departement,
               ag.grade, rm.label_fr AS role_metier_label
             FROM alerts a
             LEFT JOIN users u ON u.id = a.sender_id
+            LEFT JOIN users tu ON tu.id = a.treated_by_user_id
             LEFT JOIN agents ag ON ag.user_id = u.id
             LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
             WHERE ${whereClause}
@@ -396,7 +437,13 @@ export const getMapAlerts = async (req: Request, res: Response, next: NextFuncti
                     isRead: Boolean(a.is_read),
                     audioPath: a.audio_path ?? null,
                     imagePath: a.image_path ?? null,
+                    treatmentStatus: normalizeTreatmentStatus(a.treatment_status),
+                    treatedByUserId: a.treated_by_user_id ? Number(a.treated_by_user_id) : null,
+                    treatedByName: formatTreatedByName(a.treated_by_first_name, a.treated_by_last_name),
+                    treatedAt: a.treated_at ?? null,
+                    resolutionNote: a.resolution_note ?? null,
                     sender: {
+                        id: a.sender_id ?? null,
                         username: a.username ?? null,
                         first_name: a.first_name ?? null,
                         last_name: a.last_name ?? null,
@@ -501,6 +548,11 @@ export interface AlertResponse {
     localite?: string | null;
     imagePath?: string | null;
     audioPath?: string | null;
+    treatmentStatus?: AlertTreatmentStatus;
+    treatedByUserId?: number | null;
+    treatedByName?: string | null;
+    treatedAt?: Date | string | null;
+    resolutionNote?: string | null;
     is_read: boolean | null; // Pertinent surtout pour les notifications d'alertes reçues
     created_at: Date | null;
     updated_at: Date | null;
@@ -1494,6 +1546,7 @@ export const getRecipients = async (req: Request, res: Response, next: NextFunct
 
 export const getReceivedAlerts = async (req: Request, res: Response, next: NextFunction) => {
     try {
+        await ensureAlertTreatmentColumns();
         const authenticatedUser = req.user as AuthenticatedUser;
         if (!authenticatedUser || !authenticatedUser.id) {
             return res.status(403).json({ message: "Utilisateur non authentifié." });
@@ -1532,10 +1585,13 @@ export const getReceivedAlerts = async (req: Request, res: Response, next: NextF
                     COALESCE(n.created_at, a.created_at) AS created_at,
                     a.id as alert_id_full, a.title, a.message as alert_message, a.nature, a.region, a.zone,
                     a.lat, a.lon, a.departement, a.commune, a.arrondissement, a.localite, a.sender_id, a.created_at as alert_created_at, a.updated_at as alert_updated_at, a.audio_path, a.image_path,
+                    a.treatment_status, a.treated_by_user_id, a.treated_at, a.resolution_note,
+                    tu.first_name as treated_by_first_name, tu.last_name as treated_by_last_name,
                     u.id as sender_id_full, u.username, u.first_name, u.last_name, u.phone as sender_phone, u.role, u.region as sender_region, u.departement as sender_departement,
                     ag.grade as sender_grade, rm.label_fr as sender_role_metier
                 FROM alerts a
                 LEFT JOIN users u ON a.sender_id = u.id
+                LEFT JOIN users tu ON tu.id = a.treated_by_user_id
                 LEFT JOIN notifications n ON n.alert_id = a.id AND n.user_id = ${authenticatedUser.id}
                 LEFT JOIN agents ag ON ag.user_id = u.id
                 LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
@@ -1555,11 +1611,14 @@ export const getReceivedAlerts = async (req: Request, res: Response, next: NextF
                     n.id, n.user_id, n.alert_id, n.message, n.type, n.status, n.is_read, n.created_at,
                     a.id as alert_id_full, a.title, a.message as alert_message, a.nature, a.region, a.zone,
                     a.lat, a.lon, a.departement, a.commune, a.arrondissement, a.localite, a.sender_id, a.created_at as alert_created_at, a.updated_at as alert_updated_at, a.audio_path, a.image_path,
+                    a.treatment_status, a.treated_by_user_id, a.treated_at, a.resolution_note,
+                    tu.first_name as treated_by_first_name, tu.last_name as treated_by_last_name,
                     u.id as sender_id_full, u.username, u.first_name, u.last_name, u.phone as sender_phone, u.role, u.region as sender_region, u.departement as sender_departement,
                     ag.grade as sender_grade, rm.label_fr as sender_role_metier
                 FROM notifications n
                 LEFT JOIN alerts a ON n.alert_id = a.id
                 LEFT JOIN users u ON a.sender_id = u.id
+                LEFT JOIN users tu ON tu.id = a.treated_by_user_id
                 LEFT JOIN agents ag ON ag.user_id = u.id
                 LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
                 WHERE n.user_id = ${authenticatedUser.id}
@@ -1601,6 +1660,11 @@ export const getReceivedAlerts = async (req: Request, res: Response, next: NextF
                 localite: n.localite ?? null,
                 audioPath: n.audio_path ?? null,
                 imagePath: n.image_path ?? null,
+                treatmentStatus: normalizeTreatmentStatus(n.treatment_status),
+                treatedByUserId: n.treated_by_user_id ? Number(n.treated_by_user_id) : null,
+                treatedByName: formatTreatedByName(n.treated_by_first_name, n.treated_by_last_name),
+                treatedAt: n.treated_at ?? null,
+                resolutionNote: n.resolution_note ?? null,
                 sender_id: n.sender_id,
                 created_at: n.alert_created_at,
                 updated_at: n.alert_updated_at,
@@ -1700,6 +1764,11 @@ export const getReceivedAlerts = async (req: Request, res: Response, next: NextF
                     localite: computedLocalite,
                     imagePath: (notif.alert as any).imagePath,
                     audioPath: (notif.alert as any).audioPath,
+                    treatmentStatus: (notif.alert as any).treatmentStatus ?? 'nouvelle',
+                    treatedByUserId: (notif.alert as any).treatedByUserId ?? null,
+                    treatedByName: (notif.alert as any).treatedByName ?? null,
+                    treatedAt: (notif.alert as any).treatedAt ?? null,
+                    resolutionNote: (notif.alert as any).resolutionNote ?? null,
                     is_read: !!notif.is_read,
                     created_at: (notif.alert as any).created_at,
                     updated_at: (notif.alert as any).updated_at,
@@ -1742,6 +1811,7 @@ export const getReceivedAlerts = async (req: Request, res: Response, next: NextF
 
 export const getSentAlerts = async (req: Request, res: Response, next: NextFunction) => {
     try {
+        await ensureAlertTreatmentColumns();
         const authenticatedUser = req.user as unknown as AuthenticatedUser;
         if (!authenticatedUser || !authenticatedUser.id) {
             return res.status(403).json({ message: "Utilisateur non authentifié." });
@@ -1764,11 +1834,14 @@ export const getSentAlerts = async (req: Request, res: Response, next: NextFunct
                        a.lat, a.lon, a.departement, a.commune, a.arrondissement, a.localite,
                        a.sender_id, a.is_read,
                        a.created_at, a.updated_at, a.audio_path, a.image_path,
+                       a.treatment_status, a.treated_by_user_id, a.treated_at, a.resolution_note,
+                       tu.first_name as treated_by_first_name, tu.last_name as treated_by_last_name,
                        u.username, u.first_name, u.last_name, u.role,
                        u.region as user_region, u.departement as user_departement,
                        ag.grade, rm.label_fr as role_metier_label
                 FROM alerts a
                 LEFT JOIN users u ON a.sender_id = u.id
+                LEFT JOIN users tu ON tu.id = a.treated_by_user_id
                 LEFT JOIN agents ag ON ag.user_id = u.id
                 LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
                 WHERE u.role = 'agent'
@@ -1782,11 +1855,14 @@ export const getSentAlerts = async (req: Request, res: Response, next: NextFunct
                        a.lat, a.lon, a.departement, a.commune, a.arrondissement, a.localite,
                        a.sender_id, a.is_read,
                        a.created_at, a.updated_at, a.audio_path, a.image_path,
+                       a.treatment_status, a.treated_by_user_id, a.treated_at, a.resolution_note,
+                       tu.first_name as treated_by_first_name, tu.last_name as treated_by_last_name,
                        u.username, u.first_name, u.last_name, u.role,
                        u.region as user_region, u.departement as user_departement,
                        ag.grade, rm.label_fr as role_metier_label
                 FROM alerts a
                 LEFT JOIN users u ON a.sender_id = u.id
+                LEFT JOIN users tu ON tu.id = a.treated_by_user_id
                 LEFT JOIN agents ag ON ag.user_id = u.id
                 LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
                 WHERE a.sender_id = ${authenticatedUser.id}
@@ -1817,6 +1893,11 @@ export const getSentAlerts = async (req: Request, res: Response, next: NextFunct
             localite: a.localite ?? null,
             imagePath: a.image_path,
             audioPath: a.audio_path,
+            treatmentStatus: normalizeTreatmentStatus(a.treatment_status),
+            treatedByUserId: a.treated_by_user_id ? Number(a.treated_by_user_id) : null,
+            treatedByName: formatTreatedByName(a.treated_by_first_name, a.treated_by_last_name),
+            treatedAt: a.treated_at ?? null,
+            resolutionNote: a.resolution_note ?? null,
             sender_id: a.sender_id,
             created_at: a.created_at,
             updated_at: a.updated_at,
@@ -1954,6 +2035,11 @@ export const getSentAlerts = async (req: Request, res: Response, next: NextFunct
                 localite: computedLocalite,
                 imagePath: alertData.imagePath,
                 audioPath: alertData.audioPath,
+                treatmentStatus: alertData.treatmentStatus ?? 'nouvelle',
+                treatedByUserId: alertData.treatedByUserId ?? null,
+                treatedByName: alertData.treatedByName ?? null,
+                treatedAt: alertData.treatedAt ?? null,
+                resolutionNote: alertData.resolutionNote ?? null,
                 is_read: true,
                 created_at: alertData.created_at,
                 updated_at: alertData.updated_at,
@@ -2109,6 +2195,180 @@ export const markAllAsRead = async (req: Request, res: Response, next: NextFunct
         res.status(200).json({ message: "Toutes les notifications ont été marquées comme lues." });
     } catch (error) {
         console.error("[Alerts Controller] Erreur dans markAllAsRead:", error);
+        next(error);
+    }
+};
+
+export const updateAlertStatus = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+        await ensureAlertTreatmentColumns();
+        const authenticatedUser = req.user as unknown as AuthenticatedUser;
+        if (!authenticatedUser || !authenticatedUser.id) {
+            return res.status(403).json({ message: "Utilisateur non authentifié." });
+        }
+
+        const numericAlertId = parseInt(String(req.params.alertId || ''), 10);
+        if (!Number.isFinite(numericAlertId) || numericAlertId <= 0) {
+            return res.status(400).json({ message: "ID d'alerte invalide." });
+        }
+
+        const rawStatus = String((req.body as any)?.status || '').trim().toLowerCase();
+        if (rawStatus !== 'nouvelle' && rawStatus !== 'en_cours' && rawStatus !== 'resolue') {
+            return res.status(400).json({ message: "Statut invalide. Valeurs attendues : nouvelle, en_cours, resolue." });
+        }
+        const nextStatus: AlertTreatmentStatus = rawStatus;
+
+        const rawNote = typeof (req.body as any)?.note === 'string' ? (req.body as any).note.trim() : '';
+        const cleanNote = rawNote ? rawNote.slice(0, 500) : null;
+
+        // Vérifier que l'utilisateur est SuperAdmin ou Superviseur
+        const isSuperAdmin = await storage.isSuperAdmin(authenticatedUser.id).catch(() => false);
+        let isSupervisorUser = false;
+        let supervisorProfile: {
+            region: string | null;
+            departement: string | null;
+            commune: string | null;
+            arrondissement: string | null;
+            firstName: string | null;
+            lastName: string | null;
+        } | null = null;
+
+        const profileRows: any[] = await db
+            .select({
+                region: users.region as any,
+                departement: users.departement as any,
+                commune: users.commune as any,
+                arrondissement: users.arrondissement as any,
+                firstName: users.firstName as any,
+                lastName: users.lastName as any,
+                isSupervisor: rolesMetier.isSupervisor as any,
+            })
+            .from(users as any)
+            .leftJoin(agents as any, eq(agents.userId as any, users.id as any))
+            .leftJoin(rolesMetier as any, eq(rolesMetier.id as any, agents.roleMetierId as any))
+            .where(eq(users.id as any, authenticatedUser.id))
+            .limit(1);
+
+        const prof = profileRows?.[0];
+        if (prof) {
+            isSupervisorUser = Boolean(prof.isSupervisor);
+            supervisorProfile = {
+                region: prof.region ?? null,
+                departement: prof.departement ?? null,
+                commune: prof.commune ?? null,
+                arrondissement: prof.arrondissement ?? null,
+                firstName: prof.firstName ?? null,
+                lastName: prof.lastName ?? null,
+            };
+        }
+
+        if (!isSuperAdmin && !isSupervisorUser) {
+            return res.status(403).json({ message: "Action réservée aux superviseurs habilités." });
+        }
+
+        // Charger l'alerte cible
+        const alertRows: any[] = await db.execute(sql`
+            SELECT id, title, nature, sender_id, region, departement, commune, arrondissement, treatment_status, resolution_note
+            FROM alerts
+            WHERE id = ${numericAlertId}
+            LIMIT 1
+        ` as any);
+        const existingAlert = Array.isArray(alertRows) ? alertRows[0] : (alertRows as any)?.rows?.[0];
+        if (!existingAlert) {
+            return res.status(404).json({ message: "Alerte introuvable." });
+        }
+
+        // Vérifier que l'alerte relève bien de la circonscription du Superviseur
+        if (!isSuperAdmin && supervisorProfile) {
+            const inZone = alertMatchesSupervisorZone(
+                {
+                    region: existingAlert.region ?? null,
+                    departement: existingAlert.departement ?? null,
+                    commune: existingAlert.commune ?? null,
+                    arrondissement: existingAlert.arrondissement ?? null,
+                },
+                supervisorProfile
+            );
+            if (!inZone) {
+                return res.status(403).json({ message: "Cette alerte ne relève pas de votre circonscription." });
+            }
+        }
+
+        const now = new Date();
+        const effectiveNote =
+            nextStatus === 'nouvelle'
+                ? null
+                : cleanNote !== null
+                    ? cleanNote
+                    : existingAlert.resolution_note ?? null;
+
+        await db.execute(sql`
+            UPDATE alerts
+            SET treatment_status = ${nextStatus},
+                treated_by_user_id = ${nextStatus === 'nouvelle' ? null : authenticatedUser.id},
+                treated_at = ${nextStatus === 'nouvelle' ? null : now},
+                resolution_note = ${effectiveNote},
+                is_read = true,
+                updated_at = ${now}
+            WHERE id = ${numericAlertId}
+        `);
+
+        // Marquer la notification de ce superviseur comme lue pour cette alerte
+        await db.update(notifications as any)
+            .set({ isRead: true, status: 'READ', updatedAt: now })
+            .where(and(
+                eq(notifications.alertId as any, numericAlertId),
+                eq(notifications.userId as any, authenticatedUser.id)
+            ))
+            .catch(() => {});
+
+        const statusLabelFr =
+            nextStatus === 'en_cours'
+                ? 'En cours'
+                : nextStatus === 'resolue'
+                    ? 'Résolue'
+                    : 'Nouvelle';
+
+        void storage.createHistory({
+            userId: authenticatedUser.id,
+            operation: 'alert_status',
+            entityType: 'alert',
+            entityId: numericAlertId,
+            details: `Statut alerte #${numericAlertId} -> ${statusLabelFr}${effectiveNote ? ` (${effectiveNote})` : ''}`,
+        }).catch(() => {});
+
+        const treatedByName = formatTreatedByName(supervisorProfile?.firstName, supervisorProfile?.lastName);
+        const payload = {
+            alertId: numericAlertId,
+            treatmentStatus: nextStatus,
+            treatedByUserId: nextStatus === 'nouvelle' ? null : authenticatedUser.id,
+            treatedByName: nextStatus === 'nouvelle' ? null : treatedByName,
+            treatedAt: nextStatus === 'nouvelle' ? null : now.toISOString(),
+            resolutionNote: effectiveNote,
+        };
+
+        // Diffuser la mise à jour en temps réel à l'émetteur + aux destinataires concernés
+        try {
+            const notifUsers: any[] = await db.execute(sql`
+                SELECT DISTINCT user_id FROM notifications WHERE alert_id = ${numericAlertId}
+            ` as any);
+            const targetIds = new Set<number>([authenticatedUser.id]);
+            if (existingAlert.sender_id) targetIds.add(Number(existingAlert.sender_id));
+            for (const row of Array.isArray(notifUsers) ? notifUsers : []) {
+                if (row?.user_id) targetIds.add(Number(row.user_id));
+            }
+            for (const uid of targetIds) {
+                emitSocketEventToUser((req as any).app, uid, 'alert:status_updated', payload);
+            }
+            emitSocketEventToUser((req as any).app, authenticatedUser.id, 'unread:updated', { scope: 'alerts' });
+        } catch {}
+
+        return res.status(200).json({
+            message: `Statut mis à jour : ${statusLabelFr}.`,
+            ...payload,
+        });
+    } catch (error) {
+        console.error("[Alerts Controller] Erreur dans updateAlertStatus:", error);
         next(error);
     }
 };

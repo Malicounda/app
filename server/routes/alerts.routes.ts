@@ -12,6 +12,7 @@ import {
     getSentAlerts,
     markAsRead,
     markAllAsRead,
+    updateAlertStatus,
     deleteAlert,
     getMapAlerts,
     getUnreadAlertsCount,
@@ -64,6 +65,7 @@ router.get('/:alertId/recipients', isAuthenticated, getAlertRecipients);
 router.get('/received/:userId', isAuthenticated, getReceivedAlerts);
 router.get('/sent/:userId', isAuthenticated, getSentAlerts);
 router.patch('/:alertId/read', isAuthenticated, markAsRead);
+router.patch('/:alertId/status', isAuthenticated, updateAlertStatus);
 router.patch('/read-all', isAuthenticated, markAllAsRead); // Simplifié: s'applique à l'utilisateur authentifié
 router.patch('/user/:userId/read-all', isAuthenticated, markAllAsRead); // Route spécifique pour un utilisateur
 router.delete('/:alertId', isAuthenticated, deleteAlert);

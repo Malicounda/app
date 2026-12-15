@@ -714,6 +714,10 @@ export const alerts = pgTable("alerts", {
   imageName: text("image_name"),
   imageMime: text("image_mime"),
   imageSize: integer("image_size"),
+  treatmentStatus: text("treatment_status").notNull().default("nouvelle"), // 'nouvelle' | 'en_cours' | 'resolue'
+  treatedByUserId: integer("treated_by_user_id"),
+  treatedAt: timestamp("treated_at"),
+  resolutionNote: text("resolution_note"),
   version: integer("version").notNull().default(1),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow(),

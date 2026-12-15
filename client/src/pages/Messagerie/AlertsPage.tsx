@@ -30,6 +30,7 @@ import { createOfflineAlert, queueOfflineDeleteAlert, queueOfflineMarkAlertRead,
 import { DatabaseManager } from "@/lib/pwaUtils";
 import { captureFastGps, getSharedLastGpsFix, startGpsWarmup, FAST_GPS_MAX_AGE_MS } from "@/lib/fastGps";
 import { compressImageFileToWebp } from "@/lib/imageCompression";
+import { getAlertStatusMeta, normalizeAlertTreatmentStatus, type AlertTreatmentStatus } from "@/utils/alertStatus";
 
 // Type pour l'état de la permission
 type PermissionState = 'granted' | 'denied' | 'prompt';
@@ -73,6 +74,8 @@ interface Alert {
   concernedHunters?: { id: number; name: string }[];
   imagePath?: string | null;
   audioPath?: string | null;
+  treatmentStatus?: AlertTreatmentStatus;
+  resolutionNote?: string | null;
   sender: {
     username: string;
     firstName: string;
@@ -211,6 +214,20 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
                   })()}
                 </h3>
                 {getUrgencyTag(actualAlertData.type, actualAlertData.nature, isPending)}
+                {!isPending && (() => {
+                  const st = normalizeAlertTreatmentStatus(actualAlertData.treatmentStatus);
+                  if (isSent && st === "nouvelle") return null;
+                  const meta = getAlertStatusMeta(st);
+                  return (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap shrink-0 ${meta.badgeClass}`}
+                      title={actualAlertData.resolutionNote || meta.label}
+                    >
+                      <span className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`} />
+                      {meta.label}
+                    </span>
+                  );
+                })()}
               </div>
               <div className="flex items-center gap-2 text-xs sm:text-sm text-gray-600">
                 <User className="h-3 w-3 sm:h-4 sm:w-4" />
@@ -978,6 +995,8 @@ function AlertsPage() {
               localite: a.localite || undefined,
               imagePath: a.imagePath || a.image_path || null,
               audioPath: a.audioPath || a.audio_path || null,
+              treatmentStatus: normalizeAlertTreatmentStatus(a.treatmentStatus ?? a.treatment_status),
+              resolutionNote: a.resolutionNote ?? a.resolution_note ?? null,
               sender: {
                 username: s.username || 'inconnu',
                 firstName: s.first_name || '',
@@ -1049,6 +1068,8 @@ function AlertsPage() {
             readByDetails: Array.isArray(a.read_by_details) ? a.read_by_details : undefined,
             imagePath: a.imagePath || a.image_path || null,
             audioPath: a.audioPath || a.audio_path || null,
+            treatmentStatus: normalizeAlertTreatmentStatus(a.treatmentStatus ?? a.treatment_status),
+            resolutionNote: a.resolutionNote ?? a.resolution_note ?? null,
             sender: {
               username: s.username || user.username || 'moi',
               firstName: s.first_name || user.firstName || '',
@@ -2329,7 +2350,22 @@ function AlertsPage() {
                                 <NatureIcon nature={natureKey} size={22} />
                               </div>
                               <div className="min-w-0">
-                                <p className="text-sm font-bold text-slate-900 truncate">{label}</p>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <p className="text-sm font-bold text-slate-900 truncate">{label}</p>
+                                  {(() => {
+                                    const st = normalizeAlertTreatmentStatus(alert.treatmentStatus);
+                                    if (st === "nouvelle") return null;
+                                    const meta = getAlertStatusMeta(st);
+                                    return (
+                                      <span
+                                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap shrink-0 ${meta.badgeClass}`}
+                                      >
+                                        <span className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`} />
+                                        {meta.label}
+                                      </span>
+                                    );
+                                  })()}
+                                </div>
                                 <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
                                   <Clock className="h-3.5 w-3.5 shrink-0" />
                                   <span>{dateStr}</span>
@@ -2604,6 +2640,18 @@ function AlertsPage() {
                                       })()}
                                     </div>
                                     {getUrgencyTag(alert.type, alert.nature, alert.isPending)}
+                                    {(() => {
+                                      const st = normalizeAlertTreatmentStatus(alert.treatmentStatus);
+                                      const meta = getAlertStatusMeta(st);
+                                      return (
+                                        <span
+                                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap shrink-0 ${meta.badgeClass}`}
+                                        >
+                                          <span className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`} />
+                                          {meta.label}
+                                        </span>
+                                      );
+                                    })()}
                                     {!alert.isRead && (
                                       <Badge variant="secondary" className="bg-blue-100 text-blue-800">Non lu</Badge>
                                     )}
