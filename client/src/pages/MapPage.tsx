@@ -41,7 +41,10 @@ import { GiWoodPile } from 'react-icons/gi';
 import './MapPage.css';
 
 const FullMapPage: React.FC = () => {
-      const [showRegions, setShowRegions] = useState(true);
+  const isAlerteMapMode =
+    typeof window !== 'undefined' &&
+    (localStorage.getItem('domain') || '').trim().toUpperCase() === 'ALERTE';
+  const [showRegions, setShowRegions] = useState(!isAlerteMapMode);
   const [showDepartements, setShowDepartements] = useState(false);
   const [showCommunes, setShowCommunes] = useState(false);
   const [showLocalites, setShowLocalites] = useState(false);
@@ -158,7 +161,7 @@ const FullMapPage: React.FC = () => {
   const [showCarriere, setShowCarriere] = useState(false);
   const [showConcessionMiniere, setShowConcessionMiniere] = useState(false);
   const [showAutre, setShowAutre] = useState(false);
-  const [showAlerts, setShowAlerts] = useState(false);
+  const [showAlerts, setShowAlerts] = useState(isAlerteMapMode);
   const [selectedMarkerType, setSelectedMarkerType] = useState<string | null>(null);
   const [agentsForMap, setAgentsForMap] = useState<Array<{ id: number; username?: string | null; firstName?: string | null; lastName?: string | null; phone?: string | null; role?: string | null; region?: string | null; departement?: string | null; agentLat?: number | null; agentLon?: number | null }>>([]);
   const [agentsCounts, setAgentsCounts] = useState<{ regional: number; sector: number; total: number }>({ regional: 0, sector: 0, total: 0 });
@@ -473,30 +476,40 @@ const FullMapPage: React.FC = () => {
     if (cached.protectedCounts) setProtectedZonesCounts(cached.protectedCounts);
     if (cached.agents) setAgentsForMap(cached.agents);
     try {
-      const saved = localStorage.getItem('mapPage.toggles');
+      const storageKey = isAlerteMapMode ? 'mapPage.toggles.alerte' : 'mapPage.toggles';
+      const saved = localStorage.getItem(storageKey);
       if (saved) {
         const t = JSON.parse(saved);
-        if (typeof t.showRegions === 'boolean') setShowRegions(t.showRegions);
-        if (typeof t.showDepartements === 'boolean') setShowDepartements(t.showDepartements);
-        if (typeof t.showCommunes === 'boolean') setShowCommunes(t.showCommunes);
+        if (!isAlerteMapMode && typeof t.showRegions === 'boolean') setShowRegions(t.showRegions);
+        if (!isAlerteMapMode && typeof t.showDepartements === 'boolean') setShowDepartements(t.showDepartements);
+        if (!isAlerteMapMode && typeof t.showCommunes === 'boolean') setShowCommunes(t.showCommunes);
         if (typeof t.showLocalites === 'boolean') setShowLocalites(t.showLocalites);
-        if (typeof t.showArrondissements === 'boolean') setShowArrondissements(t.showArrondissements);
+        if (!isAlerteMapMode && typeof t.showArrondissements === 'boolean') setShowArrondissements(t.showArrondissements);
         if (typeof t.showZics === 'boolean') setShowZics(t.showZics);
         if (typeof t.showAmodiees === 'boolean') setShowAmodiees(t.showAmodiees);
         if (typeof t.showParcVisite === 'boolean') setShowParcVisite(t.showParcVisite);
-        if (typeof t.showRegulation === 'boolean') setShowRegulation(t.showRegulation);
+        if (!isAlerteMapMode && typeof t.showRegulation === 'boolean') setShowRegulation(t.showRegulation);
         if (typeof t.useSatellite === 'boolean') setUseSatellite(t.useSatellite);
-        if (typeof t.showEcoZones === 'boolean') setShowEcoZones(t.showEcoZones);
+        if (!isAlerteMapMode && typeof t.showEcoZones === 'boolean') setShowEcoZones(t.showEcoZones);
         if (typeof t.showProtectedZones === 'boolean') setShowProtectedZones(t.showProtectedZones);
-        if (typeof t.showAgents === 'boolean') setShowAgents(t.showAgents);
-        if (typeof t.colorizeRegionsByStatus === 'boolean') setColorizeRegionsByStatus(t.colorizeRegionsByStatus);
+        if (!isAlerteMapMode && typeof t.showAgents === 'boolean') setShowAgents(t.showAgents);
+        if (!isAlerteMapMode && typeof t.colorizeRegionsByStatus === 'boolean') setColorizeRegionsByStatus(t.colorizeRegionsByStatus);
         if (typeof t.showInfractions === 'boolean') setShowInfractions(t.showInfractions);
         if (typeof t.showExploitationForestiere === 'boolean') setShowExploitationForestiere(t.showExploitationForestiere);
+      }
+      if (isAlerteMapMode) {
+        setShowRegions(false);
+        setShowDepartements(false);
+        setShowCommunes(false);
+        setShowArrondissements(false);
+        setShowRegulation(false);
+        setColorizeRegionsByStatus(false);
       }
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
   }, []);
 
   useEffect(() => {
+    const storageKey = isAlerteMapMode ? 'mapPage.toggles.alerte' : 'mapPage.toggles';
     const t = {
       showRegions,
       showDepartements,
@@ -515,8 +528,8 @@ const FullMapPage: React.FC = () => {
       showExploitationForestiere,
       useSatellite,
     };
-    try { localStorage.setItem('mapPage.toggles', JSON.stringify(t)); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-  }, [showRegions, showDepartements, showCommunes, showLocalites, showArrondissements, showZics, showAmodiees, showParcVisite, showRegulation, showEcoZones, showProtectedZones, showAgents, colorizeRegionsByStatus, showInfractions, showExploitationForestiere, useSatellite]);
+    try { localStorage.setItem(storageKey, JSON.stringify(t)); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
+  }, [isAlerteMapMode, showRegions, showDepartements, showCommunes, showLocalites, showArrondissements, showZics, showAmodiees, showParcVisite, showRegulation, showEcoZones, showProtectedZones, showAgents, colorizeRegionsByStatus, showInfractions, showExploitationForestiere, useSatellite]);
 
   useEffect(() => {
     if (controlsCollapsed) {
@@ -1039,7 +1052,7 @@ const FullMapPage: React.FC = () => {
 
   useEffect(() => {
     const fetchRegionStatuses = async () => {
-      if (!colorizeRegionsByStatus || regionStatusDataLoaded) return;
+      if (isAlerteMapMode || !colorizeRegionsByStatus || regionStatusDataLoaded) return;
 
       try {
         const data = await apiRequest<RegionStatusData>({ url: '/api/statuses/regions', method: 'GET' });
@@ -1209,14 +1222,13 @@ const FullMapPage: React.FC = () => {
   useEffect(() => {
     const loadCount = async () => {
       try {
-        const hasTerritorialPilotage = Boolean((user as any)?.territorialScope);
         const activeDomain =
           typeof window !== 'undefined' ? (localStorage.getItem('domain') || '').trim().toUpperCase() : '';
         if (
           !user ||
           user?.role === 'hunter' ||
           user?.role === 'hunting-guide' ||
-          (!hasTerritorialPilotage && activeDomain === 'ALERTE')
+          activeDomain === 'ALERTE'
         ) {
           setHuntingReportsCount(0);
           return;
@@ -1389,6 +1401,7 @@ const FullMapPage: React.FC = () => {
     const currentDomain = String((user as any)?.currentDomain || '').toUpperCase();
     const activeDomain =
       typeof window !== 'undefined' ? (localStorage.getItem('domain') || '').trim().toUpperCase() : '';
+    if (activeDomain === 'ALERTE') return false;
     const isChasseDomain = currentDomain === 'CHASSE' || activeDomain === 'CHASSE';
     const isPureAlerteRole =
       !hasTerritorialPilotage &&
@@ -1781,8 +1794,8 @@ const FullMapPage: React.FC = () => {
           </button>
           </span>
           {/* Puis les autres boutons */}
-          {/* Bouton Régions: masqué pour chasseur/guide */}
-          {!(user?.role === 'hunter' || user?.role === 'hunting-guide') && (
+          {/* Bouton Régions: masqué pour chasseur/guide et domaine ALERTE */}
+          {!isAlerteMapMode && !(user?.role === 'hunter' || user?.role === 'hunting-guide') && (
             <div style={{ width: '100%', position: 'relative' }}>
               <button
                 className={`map-control-button ${showRegions ? 'active' : ''}`}
@@ -1853,17 +1866,39 @@ const FullMapPage: React.FC = () => {
               )}
             </div>
           )}
-          <button
-            className={`map-control-button ${colorizeRegionsByStatus ? 'active' : ''}`}
-            onClick={() => setColorizeRegionsByStatus(!colorizeRegionsByStatus)}
-            title="Afficher/Masquer la coloration par statuts"
-            disabled={!showRegions && !showDepartements && !showCommunes && !showArrondissements}
-          >
-            <FaPalette />
-            <span>Statuts</span>
-          </button>
-          {/* Bouton Départements: masqué pour chasseur/guide */}
-          {!(user?.role === 'hunter' || user?.role === 'hunting-guide') && (
+          {!isAlerteMapMode && (
+            <button
+              className={`map-control-button ${colorizeRegionsByStatus ? 'active' : ''}`}
+              onClick={() => setColorizeRegionsByStatus(!colorizeRegionsByStatus)}
+              title="Afficher/Masquer la coloration par statuts"
+              disabled={!showRegions && !showDepartements && !showCommunes && !showArrondissements}
+            >
+              <FaPalette />
+              <span>Statuts</span>
+            </button>
+          )}
+          {/* Domaine ALERTE : bouton direct Localités à la place de Départements */}
+          {isAlerteMapMode && !(user?.role === 'hunter' || user?.role === 'hunting-guide') && (
+            <button
+              className={`map-control-button ${showLocalites ? 'active' : ''}`}
+              onClick={() => setShowLocalites(!showLocalites)}
+              title="Afficher/Masquer les localités de votre circonscription"
+              style={{ display: 'flex', alignItems: 'center', justifyContent: controlsCollapsed ? 'center' : 'space-between', gap: controlsCollapsed ? 0 : '8px' }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <FaMapMarkerAlt />
+                <span>Localités</span>
+              </span>
+              {!controlsCollapsed && (() => {
+                if (loadingLocalites) return <span className="protected-badge">...</span>;
+                const count = Array.isArray(currentLocalitesGeoJson?.features) ? currentLocalitesGeoJson!.features.length : 0;
+                if (!count) return null;
+                return <span className="protected-badge">{count}</span>;
+              })()}
+            </button>
+          )}
+          {/* Bouton Départements: masqué pour chasseur/guide et domaine ALERTE */}
+          {!isAlerteMapMode && !(user?.role === 'hunter' || user?.role === 'hunting-guide') && (
             <div style={{ width: '100%', position: 'relative' }}>
               <button
                 className={`map-control-button ${showDepartements ? 'active' : ''}`}
@@ -2275,23 +2310,25 @@ const FullMapPage: React.FC = () => {
                 </span>
                 <span>Parcs</span>
               </button>
-              <button
-                className={`map-control-button ${showRegulation ? 'active' : ''}`}
-                onClick={() => setShowRegulation(!showRegulation)}
-                title="Afficher/Masquer les zones de Régulation"
-              >
-                <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: 6 }}>
-                  <FaBullseye />
-                  {(() => {
-                    const count = Array.isArray(currentRegulationGeoJson?.features) ? currentRegulationGeoJson!.features.length : 0;
-                    if (!count || count <= 0) return null;
-                    return (
-                      <span style={{ position: 'absolute', top: -6, right: -10, width: 20, height: 20, background: '#065f46', color: 'white', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, lineHeight: '20px' }}>{count}</span>
-                    );
-                  })()}
-                </span>
-                <span>Régulation</span>
-              </button>
+              {!isAlerteMapMode && (
+                <button
+                  className={`map-control-button ${showRegulation ? 'active' : ''}`}
+                  onClick={() => setShowRegulation(!showRegulation)}
+                  title="Afficher/Masquer les zones de Régulation"
+                >
+                  <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: 6 }}>
+                    <FaBullseye />
+                    {(() => {
+                      const count = Array.isArray(currentRegulationGeoJson?.features) ? currentRegulationGeoJson!.features.length : 0;
+                      if (!count || count <= 0) return null;
+                      return (
+                        <span style={{ position: 'absolute', top: -6, right: -10, width: 20, height: 20, background: '#065f46', color: 'white', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, lineHeight: '20px' }}>{count}</span>
+                      );
+                    })()}
+                  </span>
+                  <span>Régulation</span>
+                </button>
+              )}
             </>
           )}
           {/* Bouton Abattage: admin, agents secteur (circonscription), agents régionaux (région) et cadres pilotage territorial */}
