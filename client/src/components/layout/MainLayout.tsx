@@ -532,30 +532,29 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
               onClick={() => setLocation((user as any)?.isSupervisorRole ? "/supervisor" : "/default-home")}
               className="flex flex-col items-center justify-center gap-0.5 px-3 py-1 active:scale-95 transition-transform"
             >
-              <Home className={`h-5 w-5 ${location === '/supervisor' || location === '/default-home' ? 'text-green-700' : 'text-gray-500'}`} />
-              <span className={`text-[10px] font-medium ${location === '/supervisor' || location === '/default-home' ? 'text-green-700 font-bold' : 'text-gray-500'}`}>Accueil</span>
+              <Bell className={`h-5 w-5 ${location === '/supervisor' || location === '/default-home' ? 'text-green-700' : 'text-gray-500'}`} />
+              <span className={`text-[10px] font-medium ${location === '/supervisor' || location === '/default-home' ? 'text-green-700 font-bold' : 'text-gray-500'}`}>Alertes</span>
             </button>
-            
-            {!(user as any)?.isSupervisorRole && (
-              <button onClick={() => setLocation("/sms")} className="flex flex-col items-center justify-center gap-0.5 px-3 py-1 active:scale-95 transition-transform">
-                <div className="relative">
-                  <MessageSquare className={`h-5 w-5 ${location === '/sms' ? 'text-green-700' : 'text-gray-500'}`} />
-                  {unreadMsg > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
-                      {unreadMsg > 99 ? '99+' : unreadMsg}
-                    </span>
-                  )}
-                </div>
-                <span className={`text-[10px] font-medium ${location === '/sms' ? 'text-green-700 font-bold' : 'text-gray-500'}`}>Messages</span>
-              </button>
-            )}
 
-            {(user as any)?.isSupervisorRole && (
-              <button onClick={() => setLocation("/map")} className="flex flex-col items-center justify-center gap-0.5 px-3 py-1 active:scale-95 transition-transform">
-                <Map className={`h-5 w-5 ${location === '/map' ? 'text-green-700' : 'text-gray-500'}`} />
-                <span className={`text-[10px] font-medium ${location === '/map' ? 'text-green-700 font-bold' : 'text-gray-500'}`}>Carte</span>
-              </button>
-            )}
+            <button
+              onClick={() => {
+                try {
+                  localStorage.setItem("domain", "ALERTE");
+                } catch {}
+                setLocation("/sms");
+              }}
+              className="flex flex-col items-center justify-center gap-0.5 px-3 py-1 active:scale-95 transition-transform"
+            >
+              <div className="relative">
+                <MessageSquare className={`h-5 w-5 ${location === '/sms' ? 'text-green-700' : 'text-gray-500'}`} />
+                {unreadMsg > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
+                    {unreadMsg > 99 ? '99+' : unreadMsg}
+                  </span>
+                )}
+              </div>
+              <span className={`text-[10px] font-medium ${location === '/sms' ? 'text-green-700 font-bold' : 'text-gray-500'}`}>SMS</span>
+            </button>
 
             <button onClick={() => setLocation("/profile")} className="flex flex-col items-center justify-center gap-0.5 px-3 py-1 active:scale-95 transition-transform">
               <User className={`h-5 w-5 ${location === '/profile' ? 'text-green-700' : 'text-gray-500'}`} />

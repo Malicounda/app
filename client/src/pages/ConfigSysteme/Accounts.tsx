@@ -667,13 +667,13 @@ export default function Accounts() {
         { name: "Guides de Chasse", headers: header, rows: toRows(guides, "hunting-guide") },
         { name: "Chasseurs", headers: header, rows: toRows(hunters) },
         { name: "Amodiataires", headers: header, rows: toRows(amodiataires, "amodiataire") },
-        { name: "Observateurs KPI", headers: header, rows: toRows(kpiObservers) },
+        { name: "Superviseurs KPI", headers: header, rows: toRows(kpiObservers) },
       ],
       `utilisateurs_scodi_${new Date().toISOString().split("T")[0]}.xls`
     );
     toast({
       title: "Export réussi",
-      description: "Classeur généré avec 8 onglets (incluant Amodiataires et Observateurs KPI).",
+      description: "Classeur généré avec 8 onglets (incluant Amodiataires et Superviseurs KPI).",
     });
   };
 
@@ -1152,7 +1152,7 @@ export default function Accounts() {
                 <TabsTrigger value="guides">Guides de Chasse ({guides.length})</TabsTrigger>
                 <TabsTrigger value="hunters">Chasseurs ({hunters.length})</TabsTrigger>
                 <TabsTrigger value="amodiataires">Amodiataires ({amodiataires.length})</TabsTrigger>
-                <TabsTrigger value="kpiObservers">Observateurs KPI ({kpiObservers.length})</TabsTrigger>
+                <TabsTrigger value="kpiObservers">Superviseurs KPI ({kpiObservers.length})</TabsTrigger>
                 {isViewerSuperAdmin && (
                   <TabsTrigger value="partnerApi" className="gap-1.5">
                     <MsnBuddyIcon className="h-4 w-4 shrink-0" />
@@ -1254,7 +1254,7 @@ export default function Accounts() {
             <TabsContent value="kpiObservers" className="p-4">
               <div className="pb-3">
                 <p className="text-sm text-muted-foreground">
-                  Comptes disposant d&apos;un périmètre de pilotage / observation des KPI territoriaux
+                  Comptes superviseurs et pilotes disposant d&apos;un périmètre KPI territorial
                 </p>
               </div>
               {renderUsersTable(kpiObservers, 'kpiObservers')}

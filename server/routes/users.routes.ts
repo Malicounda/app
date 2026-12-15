@@ -1258,10 +1258,12 @@ router.get('/', isAuthenticated, isAdmin, async (req: Request<{}, {}, {}, UserLi
         const metaRes: any = await db.execute(sql`
           SELECT
             ag.user_id AS "userId",
-            COALESCE(MAX(rm_aff.nom), MAX(rm_direct.nom)) AS "roleMetierLabel",
+            COALESCE(MAX(rm_aff.label_fr), MAX(rm_direct.label_fr)) AS "roleMetierLabel",
             BOOL_OR(
-              rm_direct.territorial_scope IS NOT NULL
+              COALESCE(rm_direct.is_supervisor, false)
+              OR rm_direct.territorial_scope IS NOT NULL
               OR jsonb_array_length(COALESCE(rm_direct.pilotage_domains, '[]'::jsonb)) > 0
+              OR COALESCE(rm_aff.is_supervisor, false)
               OR rm_aff.territorial_scope IS NOT NULL
               OR jsonb_array_length(COALESCE(rm_aff.pilotage_domains, '[]'::jsonb)) > 0
             ) AS "isKpiObserver"

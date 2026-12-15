@@ -38,8 +38,6 @@ import {
 import { useLocation } from "wouter";
 import AgentTopHeader from "@/components/layout/AgentTopHeader";
 import LicenseDialog from "@/components/layout/LicenseDialog";
-import { authenticatedFetch } from "@/lib/authenticatedFetch";
-import { getMessagingDomaineQueryParam } from "@/utils/messagingDomain";
 import { filterAlertsForSupervisor } from "@/utils/alertZoneScope";
 import { departmentsByRegion } from "@/lib/constants";
 import { useToast } from "@/hooks/use-toast";
@@ -525,24 +523,6 @@ export default function SupervisorPage() {
     refetchInterval: 10_000,
     refetchOnWindowFocus: true,
   });
-
-  // Compteur SMS non lus
-  const { data: unreadMsgCount } = useQuery({
-    queryKey: ["messages-unread-count-supervisor-home"],
-    queryFn: async () => {
-      try {
-        const res = await authenticatedFetch(`/api/messages/unread-count?${getMessagingDomaineQueryParam()}`);
-        if (!res.ok) return { total: 0 };
-        return await res.json();
-      } catch {
-        return { total: 0 };
-      }
-    },
-    enabled: !!user,
-    refetchInterval: 8_000,
-    refetchOnWindowFocus: true,
-  });
-  const unreadMessages = unreadMsgCount?.total ?? 0;
 
   // Mutation de changement de statut (Nouvelle -> En cours -> Résolue)
   const updateStatusMutation = useMutation({
@@ -1030,26 +1010,6 @@ export default function SupervisorPage() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                try {
-                  localStorage.setItem("domain", "ALERTE");
-                } catch {}
-                setLocation("/sms");
-              }}
-              className="relative inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap shrink-0 transition-colors"
-              title="Messagerie SMS"
-            >
-              <MessageSquare className="h-3.5 w-3.5 shrink-0" />
-              <span>SMS</span>
-              {unreadMessages > 0 && (
-                <span className="rounded-full bg-red-600 px-1.5 py-0 text-[10px] font-bold text-white leading-4">
-                  {unreadMessages > 99 ? "99+" : unreadMessages}
-                </span>
-              )}
-            </button>
-
             <button
               type="button"
               onClick={() => setShowStatsModal(true)}
