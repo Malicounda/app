@@ -140,13 +140,28 @@ export async function createAffectation(req: Request, res: Response) {
       // d'affectation opérationnelle (CHASSE, REBOISEMENT...), EXCEPTÉ l'habilitation explicite au domaine ALERTE
       // qui seule ouvre l'accès à l'APK / portail Alerte.
       const [targetDomaine] = await tx
-        .select({ nomDomaine: domaines.nomDomaine, codeSlug: domaines.codeSlug })
+        .select({
+          nomDomaine: domaines.nomDomaine,
+          codeSlug: domaines.codeSlug,
+          isActive: domaines.isActive,
+        })
         .from(domaines)
         .where(eq(domaines.id, parsed.domaineId))
         .limit(1);
+
+      if (!targetDomaine) {
+        throw Object.assign(new Error('Domaine introuvable'), { statusCode: 404 });
+      }
+      if (!targetDomaine.isActive) {
+        throw Object.assign(
+          new Error("Ce domaine est inactif et ne peut pas recevoir de nouvelle affectation."),
+          { statusCode: 400 }
+        );
+      }
+
       const isAlerteDomaine =
-        String(targetDomaine?.nomDomaine || '').trim().toUpperCase() === 'ALERTE' ||
-        String(targetDomaine?.codeSlug || '').trim().toUpperCase() === 'ALERTE';
+        String(targetDomaine.nomDomaine || '').trim().toUpperCase() === 'ALERTE' ||
+        String(targetDomaine.codeSlug || '').trim().toUpperCase() === 'ALERTE';
 
       let isKpiObserver = Boolean(agentWithUser.territorialScope);
       if (!isKpiObserver && parsed.roleMetierId) {
@@ -166,18 +181,35 @@ export async function createAffectation(req: Request, res: Response) {
         );
       }
 
-      let rawZone = (parsed.codeZone || '').trim();
+      // Cohérence administrative unique : si l'agent possède déjà une affectation sur un autre domaine,
+      // toute nouvelle affectation hérite automatiquement de sa circonscription (niveau + zone).
+      const existingAgentAffs = await tx
+        .select({
+          niveauHierarchique: affectations.niveauHierarchique,
+          codeZone: affectations.codeZone,
+          active: affectations.active,
+        })
+        .from(affectations)
+        .where(eq(affectations.agentId, parsed.agentId));
+
+      const referenceAff = existingAgentAffs.find((a) => a.active) || existingAgentAffs[0] || null;
+      const effectiveNiveau = (referenceAff?.niveauHierarchique || parsed.niveauHierarchique) as
+        | 'NATIONAL'
+        | 'REGIONAL'
+        | 'SECTEUR';
+
+      let rawZone = referenceAff?.codeZone ? String(referenceAff.codeZone).trim() : (parsed.codeZone || '').trim();
       if (!rawZone) {
         const inferred = inferLevelAndZoneFromAgent({
           region: agentWithUser.region,
           departement: agentWithUser.departement,
           userRole: agentWithUser.userRole,
         });
-        rawZone = inferred?.codeZone || (parsed.niveauHierarchique === 'NATIONAL' ? 'NATIONAL' : 'NON DÉFINI');
+        rawZone = inferred?.codeZone || (effectiveNiveau === 'NATIONAL' ? 'NATIONAL' : 'NON DÉFINI');
       }
 
       const normalizedLoc = inferUserLocationFromAffectation({
-        niveauHierarchique: parsed.niveauHierarchique,
+        niveauHierarchique: effectiveNiveau,
         codeZone: rawZone,
       });
 
@@ -186,7 +218,7 @@ export async function createAffectation(req: Request, res: Response) {
         .values({
           agentId: parsed.agentId,
           domaineId: parsed.domaineId,
-          niveauHierarchique: parsed.niveauHierarchique as any,
+          niveauHierarchique: effectiveNiveau as any,
           roleMetierId: parsed.roleMetierId ?? agentWithUser.roleMetierId ?? null,
           codeZone: normalizedLoc.codeZone,
           active: parsed.active ?? true,
@@ -197,7 +229,7 @@ export async function createAffectation(req: Request, res: Response) {
       await syncAffectationToAgentUser(tx, {
         userId: Number(agentWithUser.userId),
         domaineId: parsed.domaineId,
-        niveauHierarchique: parsed.niveauHierarchique,
+        niveauHierarchique: effectiveNiveau,
         codeZone: normalizedLoc.codeZone,
         active: parsed.active ?? true,
       });
@@ -260,6 +292,32 @@ export async function updateAffectation(req: Request, res: Response) {
       const [row] = await tx.update(affectations).set(updateData).where(eq(affectations.id, id)).returning();
       if (!row) return null;
 
+      // Si le niveau ou la zone change, propager la nouvelle circonscription à toutes les autres affectations
+      // de cet agent afin de maintenir une circonscription administrative unique sur tous ses domaines.
+      const circonscriptionChanged =
+        parsed.niveauHierarchique !== undefined || parsed.codeZone !== undefined;
+      let siblingRows: Array<{ id: number; domaineId: number; active: boolean }> = [];
+      if (circonscriptionChanged) {
+        const allAgentAffs = await tx
+          .select({
+            id: affectations.id,
+            domaineId: affectations.domaineId,
+            active: affectations.active,
+          })
+          .from(affectations)
+          .where(eq(affectations.agentId, row.agentId));
+        siblingRows = allAgentAffs.filter((a) => a.id !== row.id);
+        if (siblingRows.length > 0) {
+          await tx
+            .update(affectations)
+            .set({
+              niveauHierarchique: row.niveauHierarchique as any,
+              codeZone: row.codeZone,
+            } as any)
+            .where(eq(affectations.agentId, row.agentId));
+        }
+      }
+
       const [agentRow] = await tx
         .select({ userId: agents.userId })
         .from(agents)
@@ -274,6 +332,15 @@ export async function updateAffectation(req: Request, res: Response) {
           codeZone: row.codeZone,
           active: !!row.active,
         });
+        for (const sib of siblingRows) {
+          await syncAffectationToAgentUser(tx, {
+            userId: Number(agentRow.userId),
+            domaineId: Number(sib.domaineId),
+            niveauHierarchique: row.niveauHierarchique as any,
+            codeZone: row.codeZone,
+            active: !!sib.active,
+          });
+        }
       }
 
       return row;

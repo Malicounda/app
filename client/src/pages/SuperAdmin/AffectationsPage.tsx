@@ -217,10 +217,11 @@ interface ZoneFieldProps {
   niveau: NiveauHierarchique | "";
   zone: string;
   onChange: (value: string) => void;
+  disabled?: boolean;
 }
 
 /** Sélecteur de zone territorial aligné sur le niveau hiérarchique choisi. */
-function ZoneSelector({ niveau, zone, onChange }: ZoneFieldProps) {
+function ZoneSelector({ niveau, zone, onChange, disabled }: ZoneFieldProps) {
   if (!niveau) {
     return (
       <Input
@@ -234,9 +235,9 @@ function ZoneSelector({ niveau, zone, onChange }: ZoneFieldProps) {
 
   if (niveau === "NATIONAL") {
     return (
-      <div className="h-10 px-3 rounded-md border bg-purple-50/60 dark:bg-purple-950/30 border-purple-200 dark:border-purple-800 flex items-center gap-2 text-sm font-medium text-purple-800 dark:text-purple-200">
+      <div className={`h-10 px-3 rounded-md border bg-purple-50/60 dark:bg-purple-950/30 border-purple-200 dark:border-purple-800 flex items-center gap-2 text-sm font-medium text-purple-800 dark:text-purple-200 ${disabled ? "opacity-80" : ""}`}>
         <Globe2 className="w-4 h-4 shrink-0" />
-        <span>NATIONAL (Tout le territoire)</span>
+        <span className="truncate">NATIONAL (Tout le territoire)</span>
       </div>
     );
   }
@@ -244,7 +245,7 @@ function ZoneSelector({ niveau, zone, onChange }: ZoneFieldProps) {
   if (niveau === "REGIONAL") {
     const hasExactRegion = regionEnum.some((r) => r.label === zone);
     return (
-      <Select value={zone} onValueChange={onChange}>
+      <Select value={zone} onValueChange={onChange} disabled={disabled}>
         <SelectTrigger className="h-10">
           <SelectValue placeholder="Sélectionner une région" />
         </SelectTrigger>
@@ -264,7 +265,7 @@ function ZoneSelector({ niveau, zone, onChange }: ZoneFieldProps) {
 
   const hasExactSector = ALL_SECTOR_OPTIONS.some((s) => s.code === zone);
   return (
-    <Select value={zone} onValueChange={onChange}>
+    <Select value={zone} onValueChange={onChange} disabled={disabled}>
       <SelectTrigger className="h-10">
         <SelectValue placeholder="Sélectionner un secteur / département" />
       </SelectTrigger>
@@ -412,7 +413,51 @@ export default function AffectationsPage() {
           String(d.codeSlug || "").trim().toUpperCase() === "ALERTE")
     );
 
-  // Lorsqu'on change d'agent, pré-remplir niveau et zone par défaut selon sa fiche
+  // Circonscription administrative héritée si l'agent possède déjà une affectation (ou une portée KPI)
+  const getInheritedCirconscription = (ag: AgentInfo | null): {
+    niveau: NiveauHierarchique;
+    zone: string;
+    fromAffectation: boolean;
+    sourceLabel: string;
+  } | null => {
+    if (!ag) return null;
+    const existingList = affectations.filter((a) => a.agentId === ag.idAgent);
+    const refAff = existingList.find((a) => a.active) || existingList[0] || null;
+    if (refAff) {
+      return {
+        niveau: refAff.niveauHierarchique,
+        zone: refAff.codeZone,
+        fromAffectation: true,
+        sourceLabel: refAff.domaineNom || "affectation existante",
+      };
+    }
+    const kpiScope = String(ag.roleMetierTerritorialScope || "").toLowerCase();
+    if (kpiScope) {
+      const kpiNiveau: NiveauHierarchique =
+        kpiScope === "national"
+          ? "NATIONAL"
+          : kpiScope === "regional"
+            ? "REGIONAL"
+            : "SECTEUR";
+      const kpiZone = inferZoneForNiveau(ag, kpiNiveau);
+      if (kpiZone) {
+        return {
+          niveau: kpiNiveau,
+          zone: kpiZone,
+          fromAffectation: false,
+          sourceLabel: `portée KPI (${kpiScope})`,
+        };
+      }
+    }
+    return null;
+  };
+
+  const inheritedCirconscription = useMemo(
+    () => getInheritedCirconscription(selectedAgent),
+    [selectedAgent, affectations]
+  );
+
+  // Lorsqu'on change d'agent, aligner automatiquement sa circonscription et filtrer les domaines déjà affectés
   const handleSelectAgent = (agentIdStr: string) => {
     setSelectedAgentId(agentIdStr);
     const ag = agentsById.get(Number(agentIdStr)) || null;
@@ -421,24 +466,34 @@ export default function AffectationsPage() {
       setSelectedZone("");
       return;
     }
-    // Pour un Observateur KPI, seule l'habilitation au domaine ALERTE est autorisée ici : présélectionner ALERTE
-    let effectiveDomId = selectedDomaineId;
-    if (ag.roleMetierTerritorialScope) {
-      const currentDom = domainesList.find((d) => String(d.id) === selectedDomaineId) || null;
-      if (!isAlerteDomaineItem(currentDom)) {
-        const alerteDom = domainesList.find((d) => isAlerteDomaineItem(d)) || null;
-        effectiveDomId = alerteDom ? String(alerteDom.id) : "";
-        setSelectedDomaineId(effectiveDomId);
+
+    const agentAssignedDomIds = new Set(
+      affectations.filter((a) => a.agentId === ag.idAgent).map((a) => String(a.domaineId))
+    );
+    const activeDoms = domainesList.filter((d) => d.isActive !== false);
+
+    // Vérifier que le domaine actuellement choisi est actif, autorisé et pas déjà affecté à cet agent
+    let nextDomId = selectedDomaineId;
+    const currentDom = activeDoms.find((d) => String(d.id) === nextDomId) || null;
+    if (
+      !currentDom ||
+      agentAssignedDomIds.has(nextDomId) ||
+      (ag.roleMetierTerritorialScope && !isAlerteDomaineItem(currentDom))
+    ) {
+      nextDomId = "";
+      if (ag.roleMetierTerritorialScope) {
+        const alerteDom = activeDoms.find((d) => isAlerteDomaineItem(d)) || null;
+        if (alerteDom && !agentAssignedDomIds.has(String(alerteDom.id))) {
+          nextDomId = String(alerteDom.id);
+        }
       }
+      setSelectedDomaineId(nextDomId);
     }
-    const existing = effectiveDomId
-      ? affectations.find(
-          (a) => a.agentId === ag.idAgent && String(a.domaineId) === effectiveDomId
-        )
-      : null;
-    if (existing) {
-      setSelectedNiveau(existing.niveauHierarchique);
-      setSelectedZone(existing.codeZone);
+
+    const inherited = getInheritedCirconscription(ag);
+    if (inherited) {
+      setSelectedNiveau(inherited.niveau);
+      setSelectedZone(inherited.zone);
     } else {
       const defNiveau = inferDefaultNiveau(ag);
       setSelectedNiveau(defNiveau);
@@ -446,16 +501,14 @@ export default function AffectationsPage() {
     }
   };
 
-  // Lorsqu'on change de domaine, synchroniser si une affectation existe déjà pour la paire (agent, domaine)
+  // Lorsqu'on change de domaine, conserver la circonscription héritée (ou pré-remplir par défaut)
   const handleSelectDomaine = (domIdStr: string) => {
     setSelectedDomaineId(domIdStr);
     if (!selectedAgent) return;
-    const existing = affectations.find(
-      (a) => a.agentId === selectedAgent.idAgent && String(a.domaineId) === domIdStr
-    );
-    if (existing) {
-      setSelectedNiveau(existing.niveauHierarchique);
-      setSelectedZone(existing.codeZone);
+    const inherited = getInheritedCirconscription(selectedAgent);
+    if (inherited) {
+      setSelectedNiveau(inherited.niveau);
+      setSelectedZone(inherited.zone);
     } else {
       const defNiveau = inferDefaultNiveau(selectedAgent);
       setSelectedNiveau(defNiveau);
@@ -465,6 +518,7 @@ export default function AffectationsPage() {
 
   // Lorsqu'on change de niveau hiérarchique, ajuster automatiquement la zone cohérente
   const handleSelectNiveau = (next: string) => {
+    if (inheritedCirconscription) return;
     const niveau = next as NiveauHierarchique;
     setSelectedNiveau(niveau);
     setSelectedZone(inferZoneForNiveau(selectedAgent, niveau));
@@ -723,12 +777,14 @@ export default function AffectationsPage() {
 
   const isSelectedAgentKpiObserver = Boolean(selectedAgent?.roleMetierTerritorialScope);
   const isSelectedDomaineAlerte = isAlerteDomaineItem(selectedDomaine);
-  const selectableDomainesList = useMemo(
-    () => (isSelectedAgentKpiObserver ? domainesList.filter((d) => isAlerteDomaineItem(d)) : domainesList),
-    [domainesList, isSelectedAgentKpiObserver]
-  );
+  // Ne proposer dans la liste déroulante QUE les domaines actifs (et uniquement ALERTE pour un Observateur KPI)
+  const selectableDomainesList = useMemo(() => {
+    const activeOnly = domainesList.filter((d) => d.isActive !== false);
+    return isSelectedAgentKpiObserver ? activeOnly.filter((d) => isAlerteDomaineItem(d)) : activeOnly;
+  }, [domainesList, isSelectedAgentKpiObserver]);
   const isFormValid = Boolean(
     selectedAgent &&
+      !existingForPair &&
       (!isSelectedAgentKpiObserver || isSelectedDomaineAlerte) &&
       selectedDomaineId &&
       selectedNiveau &&
@@ -889,20 +945,29 @@ export default function AffectationsPage() {
                   <SelectValue placeholder={isLoadingDomaines ? "Chargement..." : "Choisir un domaine"} />
                 </SelectTrigger>
                 <SelectContent>
-                  {selectableDomainesList.map((dom) => {
-                    const already =
-                      selectedAgent &&
-                      affectations.some(
-                        (a) => a.agentId === selectedAgent.idAgent && a.domaineId === dom.id
+                  {selectableDomainesList.length === 0 ? (
+                    <div className="px-3 py-2 text-xs text-muted-foreground">Aucun domaine actif disponible</div>
+                  ) : (
+                    selectableDomainesList.map((dom) => {
+                      const already = Boolean(
+                        selectedAgent &&
+                          affectations.some(
+                            (a) => a.agentId === selectedAgent.idAgent && a.domaineId === dom.id
+                          )
                       );
-                    return (
-                      <SelectItem key={dom.id} value={String(dom.id)}>
-                        {dom.nomDomaine}
-                        {!dom.isActive ? " (Inactif)" : ""}
-                        {already ? " - Déjà affecté" : ""}
-                      </SelectItem>
-                    );
-                  })}
+                      return (
+                        <SelectItem
+                          key={dom.id}
+                          value={String(dom.id)}
+                          disabled={already}
+                          className={already ? "opacity-50 text-muted-foreground" : ""}
+                        >
+                          {dom.nomDomaine}
+                          {already ? " (Déjà affecté)" : ""}
+                        </SelectItem>
+                      );
+                    })
+                  )}
                 </SelectContent>
               </Select>
             </div>
@@ -915,7 +980,11 @@ export default function AffectationsPage() {
                 </span>
                 Niveau hiérarchique <span className="text-red-500">*</span>
               </Label>
-              <Select value={selectedNiveau} onValueChange={handleSelectNiveau}>
+              <Select
+                value={selectedNiveau}
+                onValueChange={handleSelectNiveau}
+                disabled={Boolean(inheritedCirconscription)}
+              >
                 <SelectTrigger className="h-10">
                   <SelectValue placeholder="Choisir le niveau" />
                 </SelectTrigger>
@@ -939,9 +1008,16 @@ export default function AffectationsPage() {
                 niveau={selectedNiveau}
                 zone={selectedZone}
                 onChange={setSelectedZone}
+                disabled={Boolean(inheritedCirconscription)}
               />
             </div>
           </div>
+
+          {inheritedCirconscription && selectedAgent && (
+            <p className="text-xs text-teal-800 bg-teal-50/80 border border-teal-200 rounded-lg px-3 py-2">
+              Circonscription alignée automatiquement sur <strong>{inheritedCirconscription.sourceLabel}</strong> ({NIVEAU_META[inheritedCirconscription.niveau]?.label || inheritedCirconscription.niveau} - <strong>{inheritedCirconscription.zone}</strong>). Pour changer de circonscription, utilisez le bouton <strong>Modifier</strong> dans le tableau ci-dessous.
+            </p>
+          )}
 
           {/* Fiche contextuelle de l'agent sélectionné + ses affectations actuelles */}
           {selectedAgent && (
