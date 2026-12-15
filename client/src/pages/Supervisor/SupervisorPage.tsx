@@ -151,8 +151,59 @@ function SupervisorLiveMap({
   const osmLayerRef = useRef<L.TileLayer | null>(null);
   const satelliteLayerRef = useRef<L.TileLayer | null>(null);
   const hasFittedInitialRef = useRef(false);
+  const pendingFocusRef = useRef<{ lat: number; lon: number; ts: number } | null>(null);
+  const pendingBoundsRef = useRef<[number, number][] | null>(null);
   const onSelectMarkerRef = useRef(onSelectMarker);
   onSelectMarkerRef.current = onSelectMarker;
+
+  const hasValidMapSize = useCallback((map: L.Map | null): boolean => {
+    if (!map) return false;
+    const container = map.getContainer?.();
+    if (!container || !container.isConnected) return false;
+    const rect = container.getBoundingClientRect();
+    if (!Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width <= 0 || rect.height <= 0) {
+      return false;
+    }
+    const size = map.getSize();
+    return Number.isFinite(size.x) && Number.isFinite(size.y) && size.x > 0 && size.y > 0;
+  }, []);
+
+  const focusMapSafely = useCallback(
+    (map: L.Map, lat: number, lon: number, animate = true) => {
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+      if (!hasValidMapSize(map)) return;
+      try {
+        if (animate) {
+          map.flyTo([lat, lon], 14, { duration: 0.45 });
+        } else {
+          map.setView([lat, lon], 14, { animate: false });
+        }
+      } catch {
+        try {
+          map.setView([lat, lon], 14, { animate: false });
+        } catch {}
+      }
+    },
+    [hasValidMapSize]
+  );
+
+  const fitBoundsSafely = useCallback(
+    (map: L.Map, pts: [number, number][]) => {
+      if (pts.length === 0 || !hasValidMapSize(map)) return;
+      try {
+        if (pts.length === 1) {
+          map.setView(pts[0], 13, { animate: false });
+        } else {
+          map.fitBounds(L.latLngBounds(pts), { padding: [36, 36], maxZoom: 13, animate: false });
+        }
+      } catch {
+        try {
+          map.setView(pts[0], 12, { animate: false });
+        } catch {}
+      }
+    },
+    [hasValidMapSize]
+  );
 
   const [useSatellite, setUseSatellite] = useState(true);
 
@@ -244,14 +295,29 @@ function SupervisorLiveMap({
     }
   }, [useSatellite]);
 
-  // Recalculer la taille dès que l'onglet Carte devient visible
+  // Recalculer la taille dès que l'onglet Carte devient visible et appliquer un cadrage différé
   useEffect(() => {
     if (!visible || !mapRef.current) return;
     const t = setTimeout(() => {
-      mapRef.current?.invalidateSize();
+      const map = mapRef.current;
+      if (!map) return;
+      try {
+        map.invalidateSize(false);
+      } catch {}
+      if (!hasValidMapSize(map)) return;
+      if (pendingFocusRef.current) {
+        const target = pendingFocusRef.current;
+        pendingFocusRef.current = null;
+        focusMapSafely(map, target.lat, target.lon, false);
+      } else if (pendingBoundsRef.current && pendingBoundsRef.current.length > 0) {
+        const pts = pendingBoundsRef.current;
+        pendingBoundsRef.current = null;
+        hasFittedInitialRef.current = true;
+        fitBoundsSafely(map, pts);
+      }
     }, 100);
     return () => clearTimeout(t);
-  }, [visible]);
+  }, [visible, hasValidMapSize, focusMapSafely, fitBoundsSafely]);
 
   // Synchroniser les marqueurs selon le statut et les filtres
   useEffect(() => {
@@ -292,39 +358,47 @@ function SupervisorLiveMap({
     }
 
     if (!hasFittedInitialRef.current && bounds.length > 0) {
-      hasFittedInitialRef.current = true;
-      if (bounds.length === 1) {
-        map.setView(bounds[0], 13);
+      if (visible && hasValidMapSize(map)) {
+        hasFittedInitialRef.current = true;
+        pendingBoundsRef.current = null;
+        fitBoundsSafely(map, bounds);
       } else {
-        try {
-          map.fitBounds(L.latLngBounds(bounds), { padding: [36, 36], maxZoom: 13 });
-        } catch {}
+        pendingBoundsRef.current = bounds;
       }
     }
-  }, [alerts, selectedAlertId]);
+  }, [alerts, selectedAlertId, visible, hasValidMapSize, fitBoundsSafely]);
 
-  // Centrer sur une alerte ciblée
+  // Centrer sur une alerte ciblée uniquement si la carte est visible et dimensionnée (évite Leaflet NaN)
   useEffect(() => {
     if (!focusTarget || !mapRef.current) return;
-    mapRef.current.flyTo([focusTarget.lat, focusTarget.lon], 14, { duration: 0.55 });
-  }, [focusTarget]);
+    if (!Number.isFinite(focusTarget.lat) || !Number.isFinite(focusTarget.lon)) return;
+    const map = mapRef.current;
+    if (!visible || !hasValidMapSize(map)) {
+      pendingFocusRef.current = focusTarget;
+      return;
+    }
+    pendingFocusRef.current = null;
+    focusMapSafely(map, focusTarget.lat, focusTarget.lon, true);
+  }, [focusTarget, visible, hasValidMapSize, focusMapSafely]);
 
   const handleRecenter = useCallback(() => {
     const map = mapRef.current;
     if (!map) return;
+    try {
+      map.invalidateSize(false);
+    } catch {}
+    if (!hasValidMapSize(map)) return;
     const pts: [number, number][] = alerts
       .map((a) => [Number(a?.lat), Number(a?.lon)] as [number, number])
       .filter(([la, lo]) => Number.isFinite(la) && Number.isFinite(lo));
     if (pts.length === 0) {
-      map.setView([14.4974, -14.4524], 7);
-    } else if (pts.length === 1) {
-      map.setView(pts[0], 13);
-    } else {
       try {
-        map.fitBounds(L.latLngBounds(pts), { padding: [36, 36], maxZoom: 13 });
+        map.setView([14.4974, -14.4524], 7, { animate: false });
       } catch {}
+    } else {
+      fitBoundsSafely(map, pts);
     }
-  }, [alerts]);
+  }, [alerts, hasValidMapSize, fitBoundsSafely]);
 
   return (
     <div className="relative h-full w-full min-h-[260px] overflow-hidden bg-slate-200">
@@ -1463,9 +1537,14 @@ export default function SupervisorPage() {
                       className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap shrink-0"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                      Confirmer
+                      {updateStatusMutation.isPending ? "Enregistrement..." : "Confirmer"}
                     </button>
                   </div>
+                  {updateStatusMutation.isError && (
+                    <p className="text-[11px] font-medium text-red-600">
+                      {(updateStatusMutation.error as any)?.message || "Impossible de mettre à jour le statut."}
+                    </p>
+                  )}
                 </div>
               )}
             </div>

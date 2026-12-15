@@ -2310,10 +2310,10 @@ export const updateAlertStatus = async (req: Request, res: Response, next: NextF
             UPDATE alerts
             SET treatment_status = ${nextStatus},
                 treated_by_user_id = ${nextStatus === 'nouvelle' ? null : authenticatedUser.id},
-                treated_at = ${nextStatus === 'nouvelle' ? null : now},
+                treated_at = ${nextStatus === 'nouvelle' ? sql`NULL` : sql`NOW()`},
                 resolution_note = ${effectiveNote},
                 is_read = true,
-                updated_at = ${now}
+                updated_at = NOW()
             WHERE id = ${numericAlertId}
         `);
 
