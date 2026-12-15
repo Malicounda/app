@@ -101,7 +101,20 @@ export function ProtectedRoute({
       activeDomain === "ALERTE" &&
       !["hunter", "hunting-guide", "amodiataire"].includes(roleLower);
 
-    // Isolation stricte des Observateurs KPI (Pilotage territorial) :
+    if (requireSupervisor) {
+      return isSupervisorRole;
+    }
+
+    if (requireAlerteDomain || requireDefaultRole) {
+      return isAlerteAgent;
+    }
+
+    // Si l'utilisateur est connecté sur le domaine ALERTE et accède à une route Alerte (/alerts, /sms, /map)
+    if (allowAlerteRoles && isAlerteAgent) {
+      return true;
+    }
+
+    // Isolation stricte des Observateurs KPI (Pilotage territorial) hors domaine ALERTE :
     // Ils restent exclusivement dans l'espace Pilotage KPI (/pilotage) sans bascule vers
     // un compte opérationnel agent/admin de domaine (/admin, /regional, /sector, /hunters, etc.).
     if (isKpiObserver) {
@@ -112,20 +125,12 @@ export function ProtectedRoute({
       );
     }
 
-    if (requireSupervisor) {
-      return isSupervisorRole;
-    }
-
-    if (requireAlerteDomain || requireDefaultRole) {
-      return isAlerteAgent;
-    }
-
     if (requireTerritorialPilotage) {
       return false;
     }
 
     // Si la route autorise explicitement les utilisateurs du domaine Alerte (agents affectés / superviseurs)
-    if (allowAlerteRoles && (isAlerteAgent || isSupervisorRole)) {
+    if (allowAlerteRoles && isSupervisorRole) {
       return true;
     }
 

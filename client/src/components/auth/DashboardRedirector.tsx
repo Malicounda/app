@@ -42,11 +42,11 @@ export default function DashboardRedirector() {
     if (isSuperAdmin) {
       localStorage.removeItem('domain');
       target = '/superadmin/agents';
-    } else if ((user as any)?.territorialScope) {
-      target = '/pilotage';
 
       // ──────────────────────────────────────────────
       // 2. DOMAINE ALERTE (affectation explicite)
+      //    Prioritaire sur Pilotage KPI afin que les Superviseurs
+      //    arrivent sur /supervisor et les agents Standard sur /default-home
       // ──────────────────────────────────────────────
     } else if (domain === 'ALERTE') {
       if ((user as any)?.isSupervisorRole) {
@@ -56,7 +56,13 @@ export default function DashboardRedirector() {
       }
 
       // ──────────────────────────────────────────────
-      // 3. DOMAINE REBOISEMENT
+      // 3. PILOTAGE TERRITORIAL KPI (autres domaines)
+      // ──────────────────────────────────────────────
+    } else if ((user as any)?.territorialScope) {
+      target = '/pilotage';
+
+      // ──────────────────────────────────────────────
+      // 4. DOMAINE REBOISEMENT
       // ──────────────────────────────────────────────
     } else if (domain === 'REBOISEMENT') {
       switch (user.role) {

@@ -153,9 +153,7 @@ export default function AgentTopHeader() {
   const roleUpper = (s?: string | null) => (s || "").toUpperCase();
 
   const _domain = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase();
-  const isAlerteDomain = _domain === 'ALERTE' ||
-    ((_domain !== 'CHASSE' && _domain !== 'REBOISEMENT') &&
-      ((user as any)?.isDefaultRole || (user as any)?.isSupervisorRole));
+  const isAlerteDomain = _domain === 'ALERTE';
   const isSupervisorRole = !!(user as any)?.isSupervisorRole;
 
   const isChromelessHome =

@@ -69,9 +69,10 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
   const isChasseApkRuntime = typeof navigator !== 'undefined' && navigator.userAgent.includes('ChasseAPK');
   const isHunterOrGuide = user?.role === 'hunter' || user?.role === 'hunting-guide';
   const isPilotagePage = location === '/pilotage' || location.endsWith('/pilotage');
-  const isAlerteAgent = (typeof window !== 'undefined' && (localStorage.getItem('domain') || '').toUpperCase() === 'ALERTE') ||
-    ((() => { const d = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase(); return d !== 'CHASSE' && d !== 'REBOISEMENT'; })() &&
-      ((user as any)?.isDefaultRole || (user as any)?.isSupervisorRole));
+  const isAlerteAgent =
+    typeof window !== 'undefined' &&
+    (localStorage.getItem('domain') || '').trim().toUpperCase() === 'ALERTE' &&
+    !isHunterOrGuide;
   const chromeless = (isAlerteAgent || isHunterOrGuide) && !isSuperAdmin && !isPilotagePage;
   const hidePilotageChrome = isPilotagePage && !isSuperAdmin;
   const hideAmodiataireChrome = user?.role === 'amodiataire' && !isSuperAdmin;
@@ -114,13 +115,6 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
 
     // L'APK Chasse est strictement réservé aux chasseurs et guides de chasse (pas aux amodiataires)
     if (isChasseApkRuntime && user?.role === 'amodiataire') {
-      logout();
-      return;
-    }
-
-    // Déconnexion automatique si accès restreint (rôle invalide pour Alerte)
-    if (chromeless && !(user as any)?.isDefaultRole && !(user as any)?.isSupervisorRole && !isHunterOrGuide && location !== '/profile') {
-      console.log('[MainLayout] Rôle non autorisé détecté sur le domaine Alerte, déconnexion...');
       logout();
       return;
     }

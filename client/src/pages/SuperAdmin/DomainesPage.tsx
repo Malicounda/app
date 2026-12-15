@@ -244,21 +244,57 @@ export default function DomainesPage() {
     },
   });
 
+  const [pendingChannelKey, setPendingChannelKey] = useState<string | null>(null);
+
   const updateChannelsMutation = useMutation({
-    mutationFn: async (vars: { id: number; allowWeb?: boolean; allowDesktop?: boolean; allowApk?: boolean }) => {
-      const { id, ...body } = vars;
+    mutationFn: async (vars: {
+      id: number;
+      nomDomaine?: string;
+      allowWeb?: boolean;
+      allowDesktop?: boolean;
+      allowApk?: boolean;
+    }) => {
+      const { id, nomDomaine: _ignoredName, ...body } = vars;
       return apiRequest<Domaine>({
         url: `/api/domaines/${id}/channels`,
         method: "PATCH",
         data: body,
       });
     },
-    onSuccess: async () => {
+    onMutate: (vars) => {
+      const channel =
+        vars.allowWeb !== undefined
+          ? "web"
+          : vars.allowDesktop !== undefined
+            ? "desktop"
+            : "apk";
+      setPendingChannelKey(`${vars.id}:${channel}`);
+    },
+    onSuccess: async (updated, vars) => {
+      if (updated && typeof updated.id === "number") {
+        qc.setQueryData<Domaine[]>(["/api/domaines"], (prev) =>
+          Array.isArray(prev) ? prev.map((item) => (item.id === updated.id ? updated : item)) : prev
+        );
+      }
       await qc.invalidateQueries({ queryKey: ["/api/domaines"] });
       await qc.invalidateQueries({ queryKey: ["/api/domaines/public/active"] });
+      const domaineLabel = updated?.nomDomaine || vars.nomDomaine || "ce domaine";
+      const channelDesc =
+        vars.allowWeb !== undefined
+          ? `Accès Web ${vars.allowWeb ? "activé" : "désactivé"}`
+          : vars.allowDesktop !== undefined
+            ? `Accès Desktop ${vars.allowDesktop ? "activé" : "désactivé"}`
+            : `Accès APK ${vars.allowApk ? "activé" : "désactivé"}`;
+      toast({
+        title: `Canal mis à jour - ${domaineLabel}`,
+        description: `${channelDesc} uniquement pour ${domaineLabel}.`,
+      });
     },
     onError: (e: any) => {
       toast({ title: "Erreur", description: e?.message || "Mise à jour des canaux impossible", variant: "destructive" });
+    },
+    onSettled: () => {
+      setPendingChannelKey(null);
     },
   });
 
@@ -279,7 +315,7 @@ export default function DomainesPage() {
           : vars.allowDesktop !== undefined
             ? `Accès Desktop ${vars.allowDesktop ? "activé" : "désactivé"}`
             : `Accès APK ${vars.allowApk ? "activé" : "désactivé"}`;
-      toast({ title: "Canaux mis à jour", description: `${label} pour tous les domaines actifs.` });
+      toast({ title: "Canaux mis à jour (global)", description: `${label} pour tous les domaines actifs.` });
     },
     onError: (e: any) => {
       toast({ title: "Erreur", description: e?.message || "Mise à jour globale impossible", variant: "destructive" });
@@ -287,18 +323,15 @@ export default function DomainesPage() {
   });
 
   const activeDomainesList = useMemo(() => domaines.filter((d) => d.isActive), [domaines]);
-  const allActiveAllowWeb = useMemo(
-    () => activeDomainesList.length > 0 && activeDomainesList.every((d) => d.allowWeb !== false),
-    [activeDomainesList]
-  );
-  const allActiveAllowDesktop = useMemo(
-    () => activeDomainesList.length > 0 && activeDomainesList.every((d) => d.allowDesktop !== false),
-    [activeDomainesList]
-  );
-  const allActiveAllowApk = useMemo(
-    () => activeDomainesList.length > 0 && activeDomainesList.every((d) => d.allowApk !== false),
-    [activeDomainesList]
-  );
+  const channelCounts = useMemo(() => {
+    const total = activeDomainesList.length;
+    return {
+      total,
+      web: activeDomainesList.filter((d) => d.allowWeb !== false).length,
+      desktop: activeDomainesList.filter((d) => d.allowDesktop !== false).length,
+      apk: activeDomainesList.filter((d) => d.allowApk !== false).length,
+    };
+  }, [activeDomainesList]);
 
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => {
@@ -511,46 +544,76 @@ export default function DomainesPage() {
                 </div>
               </CardHeader>
               <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 min-w-0 space-y-4">
-                {/* Barre de contrôle global des canaux sur tous les domaines actifs */}
+                {/* Barre d'actions groupées sur tous les domaines actifs (les boutons du tableau ci-dessous restent indépendants par domaine) */}
                 {activeDomainesList.length > 0 && (
-                  <div className="rounded-lg border bg-slate-50/80 p-3 flex flex-col gap-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
+                  <div className="rounded-lg border bg-slate-50/80 p-3 flex flex-col gap-2.5 min-w-0 max-w-full">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="min-w-0">
                         <p className="text-xs font-semibold uppercase tracking-wide text-slate-700">
-                          Contrôle global des canaux (tous les domaines actifs)
+                          Actions groupées des canaux ({channelCounts.total} domaines actifs)
                         </p>
                         <p className="text-[11px] text-slate-500">
-                          Le Super-Administrateur conserve toujours l&apos;accès Web (raccourci <kbd className="rounded border bg-white px-1 py-0.5 font-mono text-[10px]">Ctrl+Shift+G</kbd> sur la page de maintenance).
+                          Chaque ligne du tableau se règle indépendamment. Le Super-Admin garde toujours le Web (<kbd className="rounded border bg-white px-1 py-0.5 font-mono text-[10px]">Ctrl+Shift+G</kbd>).
                         </p>
                       </div>
-                      <div className="flex flex-wrap items-center gap-3">
-                        <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
-                          <Globe className="h-3.5 w-3.5 text-emerald-700" />
-                          <span>Web</span>
-                          <Switch
-                            checked={allActiveAllowWeb}
-                            disabled={updateAllChannelsMutation.isPending}
-                            onCheckedChange={(checked) => updateAllChannelsMutation.mutate({ allowWeb: checked })}
-                          />
-                        </label>
-                        <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
-                          <Monitor className="h-3.5 w-3.5 text-blue-700" />
-                          <span>Desktop</span>
-                          <Switch
-                            checked={allActiveAllowDesktop}
-                            disabled={updateAllChannelsMutation.isPending}
-                            onCheckedChange={(checked) => updateAllChannelsMutation.mutate({ allowDesktop: checked })}
-                          />
-                        </label>
-                        <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
-                          <Smartphone className="h-3.5 w-3.5 text-violet-700" />
-                          <span>APK</span>
-                          <Switch
-                            checked={allActiveAllowApk}
-                            disabled={updateAllChannelsMutation.isPending}
-                            onCheckedChange={(checked) => updateAllChannelsMutation.mutate({ allowApk: checked })}
-                          />
-                        </label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {([
+                          {
+                            key: "web" as const,
+                            label: "Web",
+                            count: channelCounts.web,
+                            icon: <Globe className="h-3.5 w-3.5 text-emerald-700 shrink-0" />,
+                            onEnable: () => updateAllChannelsMutation.mutate({ allowWeb: true }),
+                            onDisable: () => updateAllChannelsMutation.mutate({ allowWeb: false }),
+                          },
+                          {
+                            key: "desktop" as const,
+                            label: "Desktop",
+                            count: channelCounts.desktop,
+                            icon: <Monitor className="h-3.5 w-3.5 text-blue-700 shrink-0" />,
+                            onEnable: () => updateAllChannelsMutation.mutate({ allowDesktop: true }),
+                            onDisable: () => updateAllChannelsMutation.mutate({ allowDesktop: false }),
+                          },
+                          {
+                            key: "apk" as const,
+                            label: "APK",
+                            count: channelCounts.apk,
+                            icon: <Smartphone className="h-3.5 w-3.5 text-violet-700 shrink-0" />,
+                            onEnable: () => updateAllChannelsMutation.mutate({ allowApk: true }),
+                            onDisable: () => updateAllChannelsMutation.mutate({ allowApk: false }),
+                          },
+                        ]).map((ch) => (
+                          <div
+                            key={ch.key}
+                            className="inline-flex items-center gap-1.5 rounded-md border bg-white px-2 py-1 text-xs shadow-xs"
+                          >
+                            {ch.icon}
+                            <span className="font-medium text-slate-700 whitespace-nowrap">{ch.label}</span>
+                            <Badge variant="secondary" className="px-1.5 py-0 text-[10px] font-semibold shrink-0">
+                              {ch.count}/{channelCounts.total}
+                            </Badge>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={updateAllChannelsMutation.isPending || ch.count === channelCounts.total}
+                              onClick={ch.onEnable}
+                              className="h-6 px-1.5 text-[10px] whitespace-nowrap shrink-0 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                            >
+                              Tout ON
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={updateAllChannelsMutation.isPending || ch.count === 0}
+                              onClick={ch.onDisable}
+                              className="h-6 px-1.5 text-[10px] whitespace-nowrap shrink-0 border-red-200 text-red-700 hover:bg-red-50"
+                            >
+                              Tout OFF
+                            </Button>
+                          </div>
+                        ))}
                       </div>
                     </div>
                   </div>
@@ -682,62 +745,74 @@ export default function DomainesPage() {
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <button
                                   type="button"
-                                  disabled={!d.isActive || updateChannelsMutation.isPending}
+                                  disabled={!d.isActive || pendingChannelKey === `${d.id}:web` || updateAllChannelsMutation.isPending}
                                   onClick={() =>
-                                    updateChannelsMutation.mutate({ id: d.id, allowWeb: !allowsWeb })
+                                    updateChannelsMutation.mutate({
+                                      id: d.id,
+                                      nomDomaine: d.nomDomaine,
+                                      allowWeb: !allowsWeb,
+                                    })
                                   }
                                   title={
                                     allowsWeb
-                                      ? "Web autorisé — cliquer pour passer le Web en mode maintenance pour ce domaine"
-                                      : "Web bloqué (mode maintenance) — cliquer pour réautoriser l'accès Web"
+                                      ? `Web autorisé pour ${d.nomDomaine} - cliquer pour bloquer uniquement ce domaine`
+                                      : `Web bloqué pour ${d.nomDomaine} - cliquer pour réautoriser uniquement ce domaine`
                                   }
-                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
                                     allowsWeb
                                       ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
                                       : "bg-red-50 text-red-700 border-red-200 line-through hover:bg-red-100"
                                   }`}
                                 >
-                                  <Globe className="h-3 w-3" />
+                                  <Globe className="h-3 w-3 shrink-0" />
                                   Web
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={!d.isActive || updateChannelsMutation.isPending}
+                                  disabled={!d.isActive || pendingChannelKey === `${d.id}:desktop` || updateAllChannelsMutation.isPending}
                                   onClick={() =>
-                                    updateChannelsMutation.mutate({ id: d.id, allowDesktop: !allowsDesktop })
+                                    updateChannelsMutation.mutate({
+                                      id: d.id,
+                                      nomDomaine: d.nomDomaine,
+                                      allowDesktop: !allowsDesktop,
+                                    })
                                   }
                                   title={
                                     allowsDesktop
-                                      ? "Logiciel Desktop (Electron) autorisé — cliquer pour bloquer"
-                                      : "Logiciel Desktop bloqué — cliquer pour réautoriser"
+                                      ? `Desktop autorisé pour ${d.nomDomaine} - cliquer pour bloquer uniquement ce domaine`
+                                      : `Desktop bloqué pour ${d.nomDomaine} - cliquer pour réautoriser uniquement ce domaine`
                                   }
-                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
                                     allowsDesktop
                                       ? "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100"
                                       : "bg-red-50 text-red-700 border-red-200 line-through hover:bg-red-100"
                                   }`}
                                 >
-                                  <Monitor className="h-3 w-3" />
+                                  <Monitor className="h-3 w-3 shrink-0" />
                                   Desktop
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={!d.isActive || updateChannelsMutation.isPending}
+                                  disabled={!d.isActive || pendingChannelKey === `${d.id}:apk` || updateAllChannelsMutation.isPending}
                                   onClick={() =>
-                                    updateChannelsMutation.mutate({ id: d.id, allowApk: !allowsApk })
+                                    updateChannelsMutation.mutate({
+                                      id: d.id,
+                                      nomDomaine: d.nomDomaine,
+                                      allowApk: !allowsApk,
+                                    })
                                   }
                                   title={
                                     allowsApk
-                                      ? "Application mobile APK autorisée — cliquer pour bloquer"
-                                      : "Application mobile APK bloquée — cliquer pour réautoriser"
+                                      ? `APK autorisé pour ${d.nomDomaine} - cliquer pour bloquer uniquement ce domaine`
+                                      : `APK bloqué pour ${d.nomDomaine} - cliquer pour réautoriser uniquement ce domaine`
                                   }
-                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
                                     allowsApk
                                       ? "bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100"
                                       : "bg-red-50 text-red-700 border-red-200 line-through hover:bg-red-100"
                                   }`}
                                 >
-                                  <Smartphone className="h-3 w-3" />
+                                  <Smartphone className="h-3 w-3 shrink-0" />
                                   APK
                                 </button>
                               </div>

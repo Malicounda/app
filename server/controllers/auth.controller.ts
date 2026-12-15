@@ -421,6 +421,11 @@ export const login = async (req: Request, res: Response) => {
             });
         }
 
+        // Rétrocompatibilité APK Alerte non encore mis à jour par OTA :
+        // après validation stricte de l'affectation ALERTE dans user_domains,
+        // exposer isDefaultRole=true uniquement pour les agents Standard sur ALERTE.
+        const effectiveIsDefaultRole = Boolean(isAlerteLogin && !isSupervisorRole && !isSuperAdmin);
+
         // Assurer que req.session.user est typé correctement et peuplé avec les champs de SessionUser
         // Note: SessionUser est défini globalement via module augmentation dans server/index.ts
         (req.session as any).routeMap = sessionRouteMap;
@@ -443,7 +448,7 @@ export const login = async (req: Request, res: Response) => {
             guideId: resolvedGuideId,
             sid: sessionToken,
             isSuperAdmin,
-            isDefaultRole: false,
+            isDefaultRole: effectiveIsDefaultRole,
             isSupervisorRole,
             createdAt: user.createdAt,
             lastLogin: loginTime,
@@ -559,7 +564,7 @@ export const login = async (req: Request, res: Response) => {
                         ...safeUser,
                         guideId: resolvedGuideId ?? safeUser.guideId ?? null,
                         isSuperAdmin,
-                        isDefaultRole: false,
+                        isDefaultRole: effectiveIsDefaultRole,
                         isSupervisorRole,
                         grade: agentGrade,
                         genre: agentGenre,
@@ -580,7 +585,7 @@ export const login = async (req: Request, res: Response) => {
                     user: {
                         ...safeUser,
                         isSuperAdmin,
-                        isDefaultRole: false,
+                        isDefaultRole: effectiveIsDefaultRole,
                         isSupervisorRole,
                         disabledNavKeys,
                     },
@@ -1072,7 +1077,12 @@ export const getMe = async (req: Request, res: Response) => {
             genre: u.genre ?? null,
             roleMetierCode: u.roleMetierCode ?? null,
             roleMetierLabel: u.roleMetierLabel ?? null,
-            isDefaultRole: false,
+            isDefaultRole: Boolean(
+                sessionUser?.isDefaultRole ||
+                (String((req.headers as any)['x-domain'] || '').trim().toUpperCase() === 'ALERTE' &&
+                    !u.roleMetierIsSupervisor &&
+                    !isSuperAdminFlag)
+            ),
             isSupervisorRole: !!u.roleMetierIsSupervisor,
             territorialScope: u.territorialScope ?? null,
             pilotageDomains: Array.isArray(u.pilotageDomains) ? u.pilotageDomains : [],

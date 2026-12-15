@@ -41,13 +41,8 @@ export const getHomePage = (role?: string, type?: string, isSuperAdmin?: boolean
     domain = (localStorage.getItem('domain') || '').toUpperCase();
   } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
 
-  // Cadre avec portée de pilotage KPI (National / Régional / Départemental / Arrondissement) :
-  // quel que soit le portail de connexion (Chasse, Reboisement, Alerte...), redirection directe vers /pilotage
-  if (user?.territorialScope) {
-    return '/pilotage';
-  }
-
-  // Redirection Alerte : dépend strictement du domaine actif ALERTE (validé par affectation au login)
+  // Redirection Alerte : priorité absolue lorsque l'agent est connecté sur le domaine ALERTE
+  // (Superviseur -> /supervisor, agent Standard affecté à ALERTE -> /default-home)
   const isAlerteDomain = domain === 'ALERTE';
   if (isAlerteDomain) {
     if (isSupervisorRole) {
@@ -55,6 +50,12 @@ export const getHomePage = (role?: string, type?: string, isSuperAdmin?: boolean
     } else {
       return '/default-home';
     }
+  }
+
+  // Cadre avec portée de pilotage KPI (National / Régional / Départemental / Arrondissement) :
+  // sur les autres portails (Chasse, Reboisement, etc.), redirection directe vers /pilotage
+  if (user?.territorialScope) {
+    return '/pilotage';
   }
 
   if (domain === 'REBOISEMENT') {

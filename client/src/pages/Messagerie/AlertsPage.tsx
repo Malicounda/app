@@ -621,18 +621,19 @@ function AlertsPage() {
     normalizedRole.includes('sector-agent');
 
   const _currentDomain = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase();
-  const isAlerteDomain = _currentDomain === 'ALERTE' || (_currentDomain !== 'CHASSE' && _currentDomain !== 'REBOISEMENT');
+  const isAlerteDomain = _currentDomain === 'ALERTE';
 
   const isAdmin = user.role === 'admin';
   const isDefaultRole = !!(user as any)?.isDefaultRole;
   const isSupervisorRole = !!(user as any)?.isSupervisorRole;
-  // Lecture seule: admin, rôle métier superviseur ou amodiataire (consultation des alertes de sa zone)
+  // Lecture seule: admin (hors agent Standard connecté sur ALERTE), rôle métier superviseur ou amodiataire
   const isHunter = user.role === 'hunter';
   const isGuide = normalizedRole === 'hunting-guide' || normalizedRole.includes('guide');
   const isAmodiataire = normalizedRole === 'amodiataire';
-  const isReadOnlyUser = isAdmin || isSupervisorRole || isAmodiataire;
-  /** Superviseur / default domaine Alerte : nav basse fixe, pied de page collé */
-  const isAlertMobileChromeless = (isDefaultRole || isSupervisorRole) && isAlerteDomain;
+  const isAlerteStandardAgent = isAlerteDomain && !isSupervisorRole && !isHunter && !isGuide && !isAmodiataire;
+  const isReadOnlyUser = (isAdmin && !isAlerteStandardAgent) || isSupervisorRole || isAmodiataire;
+  /** Superviseur / agent Standard domaine Alerte : nav basse fixe, pied de page collé */
+  const isAlertMobileChromeless = isAlerteDomain && !isHunter && !isGuide && !isAmodiataire;
   const isFieldChasseReporter = isHunter || isGuide;
   const isChromelessChasseAlerts = isHunter || isGuide;
 
@@ -1564,8 +1565,10 @@ function AlertsPage() {
     }
   };
 
-  // Déterminer si l'utilisateur peut envoyer des alertes (Chasseurs, Guides et Amodiataires toujours autorisés)
-  const canSendAlerts = !isAdmin && (isFieldChasseReporter || ((isSectorAgent || isRegionalAgent || isDefaultRole || isSupervisorRole) && isAlerteDomain));
+  // Déterminer si l'utilisateur peut envoyer des alertes (Chasseurs, Guides et agents Standard/Superviseur sur ALERTE)
+  const canSendAlerts =
+    isAlerteStandardAgent ||
+    (!isAdmin && (isFieldChasseReporter || ((isSectorAgent || isRegionalAgent || isDefaultRole || isSupervisorRole) && isAlerteDomain)));
 
   // Effet pour gérer la configuration initiale en fonction du type d'utilisateur
   useEffect(() => {
@@ -1922,10 +1925,7 @@ function AlertsPage() {
                 className="text-gray-600 hover:text-gray-900 flex items-center gap-2 transition-all hover:bg-gray-100"
                 onClick={() => {
                   const _alertDomain = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase();
-                  const isAlerte = _alertDomain === 'ALERTE' ||
-                    ((_alertDomain !== 'CHASSE' && _alertDomain !== 'REBOISEMENT') &&
-                      ((user as any)?.isSupervisorRole || (user as any)?.isDefaultRole));
-                  if (isAlerte) {
+                  if (_alertDomain === 'ALERTE') {
                     navigate((user as any)?.isSupervisorRole ? '/supervisor' : '/default-home');
                   } else {
                     window.history.back();
@@ -1937,7 +1937,7 @@ function AlertsPage() {
               </Button>
             )}
             <div className="flex flex-wrap gap-2">
-              {(isDefaultRole || isSupervisorRole) && (
+              {(isAlerteStandardAgent || isDefaultRole || isSupervisorRole) && (
                 <Button
                   onClick={() => {
                     if (isAlerteDomain) {
@@ -1964,7 +1964,7 @@ function AlertsPage() {
                   )}
                 </Button>
               )}
-              {unreadCount > 0 && activeTab === "inbox" && !isDefaultRole && (
+              {unreadCount > 0 && activeTab === "inbox" && !isAlerteStandardAgent && !isDefaultRole && (
                 <Button
                   variant="outline"
                   className="border-blue-300 text-blue-600 hover:bg-blue-50 transition-colors rounded-lg text-xs sm:text-sm h-9"
@@ -2424,7 +2424,7 @@ function AlertsPage() {
                   </div>
                 )}
                 {/* === Barre de filtrage / résumé compact (icônes + compteurs) === */}
-                {(isAgentSummaryHome || activeTab === 'inbox') && (isAlertMobileChromeless || isDefaultRole || isSupervisorRole) && (() => {
+                {(isAgentSummaryHome || activeTab === 'inbox') && (isAlertMobileChromeless || isAlerteStandardAgent || isDefaultRole || isSupervisorRole) && (() => {
                   const base = Array.isArray(alerts) ? alerts : [];
                   const counts = {
                     feux_de_brousse: base.filter(a => { const n = (a.nature || '').toLowerCase(); return n.includes('feu') || n.includes('brousse'); }).length,
