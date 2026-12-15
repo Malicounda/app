@@ -924,36 +924,42 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-[90%] md:max-w-[700px] max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="text-xl font-bold flex items-center">
+      <DialogContent
+        className={
+          successCredentials
+            ? "w-[calc(100vw-2rem)] max-w-[380px] p-5 gap-3 max-h-[90vh] overflow-y-auto"
+            : "sm:max-w-[90%] md:max-w-[700px] max-h-[90vh] overflow-y-auto"
+        }
+      >
+        <DialogHeader className={successCredentials ? "space-y-1 text-left" : undefined}>
+          <DialogTitle className={successCredentials ? "text-base font-bold flex items-center" : "text-xl font-bold flex items-center"}>
             {successCredentials ? "Compte créé avec succès" : (isEditing ? "Modifier un Chasseur" : "Ajouter un Chasseur")}
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className={successCredentials ? "text-xs" : undefined}>
             {successCredentials ? "Les identifiants de connexion ont été générés." : (isEditing ? "Modifiez les informations du chasseur ci-dessous." : "Remplissez les informations ci-dessous pour ajouter un nouveau chasseur.")}
           </DialogDescription>
         </DialogHeader>
 
         {successCredentials ? (
-          <div className="space-y-6 py-6">
-            <div className="bg-green-50 text-green-800 p-6 rounded-lg border border-green-200">
-              <h3 className="font-bold text-lg mb-4">Identifiants du chasseur</h3>
-              <div className="space-y-3">
+          <div className="space-y-3 pt-1">
+            <div className="bg-green-50 text-green-800 p-3.5 rounded-lg border border-green-200 space-y-2.5">
+              <h3 className="font-bold text-sm">Identifiants du chasseur</h3>
+              <div className="space-y-2">
                 <div>
-                  <p className="text-sm text-green-700 mb-1">Nom d'utilisateur (Identifiant) :</p>
-                  <p className="font-mono bg-white px-3 py-2 rounded text-lg font-bold border">{successCredentials.username}</p>
+                  <p className="text-xs text-green-700 mb-0.5">Nom d'utilisateur (Identifiant) :</p>
+                  <p className="font-mono bg-white px-2.5 py-1.5 rounded text-sm font-bold border break-all">{successCredentials.username}</p>
                 </div>
                 <div>
-                  <p className="text-sm text-green-700 mb-1">Mot de passe :</p>
-                  <p className="font-mono bg-white px-3 py-2 rounded text-lg font-bold border">{successCredentials.password}</p>
+                  <p className="text-xs text-green-700 mb-0.5">Mot de passe :</p>
+                  <p className="font-mono bg-white px-2.5 py-1.5 rounded text-sm font-bold border break-all">{successCredentials.password}</p>
                 </div>
               </div>
-              <p className="text-sm mt-4 text-green-700 bg-white/50 p-2 rounded">
+              <p className="text-xs text-green-700 bg-white/70 px-2.5 py-1.5 rounded leading-snug">
                 ⚠️ Veuillez prendre une capture d'écran ou communiquer ces identifiants au chasseur immédiatement.
               </p>
             </div>
             <div className="flex justify-end">
-              <Button onClick={onClose} size="lg" className="w-full sm:w-auto">
+              <Button onClick={onClose} size="sm" className="h-9 px-5 w-full sm:w-auto whitespace-nowrap shrink-0">
                 Fermer
               </Button>
             </div>
