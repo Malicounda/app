@@ -236,10 +236,11 @@ export const getUnreadAlertsCount = async (req: Request, res: Response, next: Ne
             return res.status(200).json({ count });
         }
 
-        // Utiliser Drizzle (db) pour compter, afin d'éviter des erreurs Prisma en dev si DATABASE_URL n'est pas alignée
+        // Compter uniquement les notifications rattachées à une alerte existante (exclut tout reliquat orphelin ou non-alerte)
         const [result] = await db
-            .select({ count: sql<number>`count(*)::int` })
+            .select({ count: sql<number>`count(distinct ${notifications.alertId})::int` })
             .from(notifications)
+            .innerJoin(alerts, eq(notifications.alertId, alerts.id))
             .where(
                 and(
                     eq(notifications.userId, authenticatedUser.id),

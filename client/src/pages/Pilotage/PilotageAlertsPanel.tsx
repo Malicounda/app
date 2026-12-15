@@ -30,7 +30,7 @@ import {
   Search,
   User,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 export interface PilotageAlertsScope {
   level: "national" | "regional" | "departemental" | "arrondissement";
@@ -73,6 +73,7 @@ interface PilotageAlertItem {
 interface PilotageAlertsPanelProps {
   scope: PilotageAlertsScope;
   onReplyBySms?: (recipientIdentifier: string, recipientLabel: string) => void;
+  onUnreadCountChange?: (count: number) => void;
 }
 
 const normStr = (v?: string | null) =>
@@ -117,7 +118,7 @@ const formatNatureLabel = (nature?: string | null) => {
   return map[n] || n.toUpperCase();
 };
 
-export default function PilotageAlertsPanel({ scope, onReplyBySms }: PilotageAlertsPanelProps) {
+export default function PilotageAlertsPanel({ scope, onReplyBySms, onUnreadCountChange }: PilotageAlertsPanelProps) {
   const { user } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -296,6 +297,12 @@ export default function PilotageAlertsPanel({ scope, onReplyBySms }: PilotageAle
   }, [filteredAlerts, selectedId]);
 
   const unreadCount = useMemo(() => mergedAlerts.filter((a) => !a.isRead).length, [mergedAlerts]);
+
+  useEffect(() => {
+    if (!loadingMap && !loadingNotifs) {
+      onUnreadCountChange?.(unreadCount);
+    }
+  }, [loadingMap, loadingNotifs, unreadCount, onUnreadCountChange]);
 
   const markReadMutation = useMutation({
     mutationFn: async (alertId: number) => {

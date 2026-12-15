@@ -1112,10 +1112,13 @@ router.get('/overview', async (req: Request, res: Response) => {
       try {
         const alertsRes = await db.execute(sql`
           SELECT
-            id, title, nature, region, departement, arrondissement, commune,
-            is_read AS "isRead", created_at AS "createdAt"
-          FROM alerts
-          ORDER BY created_at DESC
+            a.id, a.title, a.nature, a.region, a.departement, a.arrondissement, a.commune,
+            (COALESCE(n.is_read, false) OR COALESCE(a.is_read, false)) AS "isRead",
+            a.created_at AS "createdAt"
+          FROM alerts a
+          LEFT JOIN notifications n ON n.alert_id = a.id AND n.user_id = ${posture.userId}
+          WHERE ((a.lat IS NOT NULL AND a.lon IS NOT NULL) OR (a.zone IS NOT NULL) OR (n.id IS NOT NULL))
+          ORDER BY a.created_at DESC
         `);
         const allAlerts = asRows(alertsRes);
         const scopedAlerts = allAlerts.filter(inTerritorialScope);

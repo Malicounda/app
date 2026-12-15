@@ -125,6 +125,7 @@ export default function TerritorialDashboardPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [smsReplyTarget, setSmsReplyTarget] = useState<{ identifier: string; label: string } | null>(null);
   const [liveUnreadSmsCount, setLiveUnreadSmsCount] = useState<number | null>(null);
+  const [liveUnreadAlertsCount, setLiveUnreadAlertsCount] = useState<number | null>(null);
   const { showExportCsv: showPilotageExport, canExportCsv: canPilotageExport, guardExportCsv: guardPilotageExport } = useActionPolicy("pilotage");
 
   const isSuperAdmin = (user as any)?.isSuperAdmin === true;
@@ -250,6 +251,11 @@ export default function TerritorialDashboardPage() {
     if (liveUnreadSmsCount !== null) return liveUnreadSmsCount;
     return (Array.isArray(smsInboxPreview) ? smsInboxPreview : []).filter((m: any) => m?.isRead === false).length;
   }, [liveUnreadSmsCount, smsInboxPreview]);
+
+  const unreadAlertsCount = useMemo(() => {
+    if (liveUnreadAlertsCount !== null) return liveUnreadAlertsCount;
+    return alerte?.unreadAlerts ?? 0;
+  }, [liveUnreadAlertsCount, alerte?.unreadAlerts]);
 
   // Sélectionner automatiquement le premier onglet de domaine disponible
   // sans écraser les onglets dédiés (Alertes, SMS, Carte dynamique)
@@ -709,9 +715,9 @@ export default function TerritorialDashboardPage() {
             >
               <Bell className={`h-3.5 w-3.5 shrink-0 ${activeTab === "alerte" ? "text-amber-600" : "text-emerald-700"}`} />
               <span>Alertes</span>
-              {(alerte?.unreadAlerts ?? 0) > 0 && (
+              {unreadAlertsCount > 0 && (
                 <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-semibold leading-none">
-                  {alerte!.unreadAlerts}
+                  {unreadAlertsCount}
                 </span>
               )}
             </button>
@@ -824,7 +830,7 @@ export default function TerritorialDashboardPage() {
               {(
                 [
                   { key: "synthese" as AlerteSubTab, label: "Synthèse KPI" },
-                  { key: "inbox" as AlerteSubTab, label: "Boîte d'alertes", badge: alerte.unreadAlerts },
+                  { key: "inbox" as AlerteSubTab, label: "Boîte d'alertes", badge: unreadAlertsCount },
                 ] as Array<{ key: AlerteSubTab; label: string; badge?: number }>
               ).map((sub) => {
                 const isSubActive = alerteSubTab === sub.key;
@@ -1093,6 +1099,7 @@ export default function TerritorialDashboardPage() {
                 setSmsReplyTarget({ identifier, label });
                 setActiveTab("sms");
               }}
+              onUnreadCountChange={setLiveUnreadAlertsCount}
             />
           </div>
         )
