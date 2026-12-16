@@ -4,16 +4,164 @@ import express, { Request, Response } from 'express';
 import fs from 'fs';
 import multer from 'multer';
 import path from 'path';
+import proj4 from 'proj4';
 import { db } from '../db.js';
 import { ensureAmodiatairesSchema } from '../lib/amodiatairesBootstrap.js';
 import { normalizeOriginalFilename } from '../lib/filenameEncoding.js';
 import { validateEmailDomainDeliverable } from '../lib/emailDomainValidation.js';
 import { notifyNewAccountWelcomeActivation } from '../lib/passwordReset.js';
+import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { getUploadsDir } from '../lib/uploadsPath.js';
 import amodiataireChatRoutes from './amodiataire-chat.routes.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
+proj4.defs('EPSG:32628', '+proj=utm +zone=28 +datum=WGS84 +units=m +no_defs');
+proj4.defs('EPSG:4326', '+proj=longlat +datum=WGS84 +no_defs');
+
 const router = express.Router();
+
+type ParsedGeoCoords = {
+  hasCoords: boolean;
+  valid: boolean;
+  error?: string;
+  coordFormat: 'dd' | 'utm' | null;
+  latitude: number | null;
+  longitude: number | null;
+  utmX: number | null;
+  utmY: number | null;
+};
+
+function parseNullableNumber(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  const s = String(raw).trim().replace(',', '.');
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+function parseAmodiataireGeoCoords(input: {
+  coordFormat?: unknown;
+  latitude?: unknown;
+  longitude?: unknown;
+  utmX?: unknown;
+  utmY?: unknown;
+}): ParsedGeoCoords {
+  const fmtRaw = String(input.coordFormat || '').trim().toLowerCase();
+  const lat = parseNullableNumber(input.latitude);
+  const lon = parseNullableNumber(input.longitude);
+  const utmX = parseNullableNumber(input.utmX);
+  const utmY = parseNullableNumber(input.utmY);
+
+  const hasDdInput = lat !== null || lon !== null;
+  const hasUtmInput = utmX !== null || utmY !== null;
+
+  if (!hasDdInput && !hasUtmInput) {
+    return {
+      hasCoords: false,
+      valid: true,
+      coordFormat: null,
+      latitude: null,
+      longitude: null,
+      utmX: null,
+      utmY: null,
+    };
+  }
+
+  const useUtm = fmtRaw === 'utm' || (!hasDdInput && hasUtmInput);
+
+  if (useUtm) {
+    if (utmX === null || utmY === null || Number.isNaN(utmX) || Number.isNaN(utmY)) {
+      return {
+        hasCoords: true,
+        valid: false,
+        error: 'Coordonnées UTM incomplètes ou invalides (X et Y requis).',
+        coordFormat: 'utm',
+        latitude: null,
+        longitude: null,
+        utmX: null,
+        utmY: null,
+      };
+    }
+    if (utmX < 100000 || utmX > 900000 || utmY < 1000000 || utmY > 2200000) {
+      return {
+        hasCoords: true,
+        valid: false,
+        error: 'Coordonnées UTM Zone 28N hors limites attendues pour le Sénégal (X: 100000-900000, Y: 1000000-2200000).',
+        coordFormat: 'utm',
+        latitude: null,
+        longitude: null,
+        utmX: null,
+        utmY: null,
+      };
+    }
+    const [convertedLon, convertedLat] = proj4('EPSG:32628', 'EPSG:4326', [utmX, utmY]);
+    if (!Number.isFinite(convertedLat) || !Number.isFinite(convertedLon)) {
+      return {
+        hasCoords: true,
+        valid: false,
+        error: 'Conversion UTM vers degrés décimaux impossible.',
+        coordFormat: 'utm',
+        latitude: null,
+        longitude: null,
+        utmX: null,
+        utmY: null,
+      };
+    }
+    return {
+      hasCoords: true,
+      valid: true,
+      coordFormat: 'utm',
+      latitude: Number(convertedLat.toFixed(6)),
+      longitude: Number(convertedLon.toFixed(6)),
+      utmX: Number(utmX.toFixed(2)),
+      utmY: Number(utmY.toFixed(2)),
+    };
+  }
+
+  if (lat === null || lon === null || Number.isNaN(lat) || Number.isNaN(lon)) {
+    return {
+      hasCoords: true,
+      valid: false,
+      error: 'Coordonnées DD incomplètes ou invalides (Latitude et Longitude requises).',
+      coordFormat: 'dd',
+      latitude: null,
+      longitude: null,
+      utmX: null,
+      utmY: null,
+    };
+  }
+  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+    return {
+      hasCoords: true,
+      valid: false,
+      error: 'Latitude (-90 à 90) ou Longitude (-180 à 180) hors limites.',
+      coordFormat: 'dd',
+      latitude: null,
+      longitude: null,
+      utmX: null,
+      utmY: null,
+    };
+  }
+  let computedX: number | null = null;
+  let computedY: number | null = null;
+  try {
+    const [x, y] = proj4('EPSG:4326', 'EPSG:32628', [lon, lat]);
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      computedX = Number(x.toFixed(2));
+      computedY = Number(y.toFixed(2));
+    }
+  } catch {}
+
+  return {
+    hasCoords: true,
+    valid: true,
+    coordFormat: 'dd',
+    latitude: Number(lat.toFixed(6)),
+    longitude: Number(lon.toFixed(6)),
+    utmX: computedX,
+    utmY: computedY,
+  };
+}
 
 const amodiatairesUploadsDir = path.join(getUploadsDir(), 'amodiataires');
 if (!fs.existsSync(amodiatairesUploadsDir)) {
@@ -1565,6 +1713,15 @@ router.get('/:id/dashboard', async (req: Request, res: Response) => {
       amountFcfa: Number(h.amount_fcfa) || 0,
       activityDate: h.activity_date,
       observations: h.observations,
+      coordFormat: h.coord_format || null,
+      latitude: h.latitude != null ? Number(h.latitude) : null,
+      longitude: h.longitude != null ? Number(h.longitude) : null,
+      utmX: h.utm_x != null ? Number(h.utm_x) : null,
+      utmY: h.utm_y != null ? Number(h.utm_y) : null,
+      commune: h.commune || null,
+      resourcePersonName: h.resource_person_name || null,
+      resourcePersonPhone: h.resource_person_phone || null,
+      resourcePersonRole: h.resource_person_role || null,
       attachments: parseJsonArray(h.attachments),
       status: h.status,
       validatedBy: h.validated_by,
@@ -1587,6 +1744,14 @@ router.get('/:id/dashboard', async (req: Request, res: Response) => {
       amountFcfa: Number(s.amount_fcfa) || 0,
       investmentDate: s.investment_date,
       observations: s.observations,
+      coordFormat: s.coord_format || null,
+      latitude: s.latitude != null ? Number(s.latitude) : null,
+      longitude: s.longitude != null ? Number(s.longitude) : null,
+      utmX: s.utm_x != null ? Number(s.utm_x) : null,
+      utmY: s.utm_y != null ? Number(s.utm_y) : null,
+      resourcePersonName: s.resource_person_name || null,
+      resourcePersonPhone: s.resource_person_phone || null,
+      resourcePersonRole: s.resource_person_role || null,
       attachments: parseJsonArray(s.attachments),
       status: s.status,
       validatedBy: s.validated_by,
@@ -2057,6 +2222,40 @@ router.delete('/pisteurs/:pisteurId', async (req: Request, res: Response) => {
   }
 });
 
+// GET /api/amodiataires/resolve-location - déduire la commune & localité depuis DD ou UTM 28N
+router.get('/resolve-location', async (req: Request, res: Response) => {
+  try {
+    const parsed = parseAmodiataireGeoCoords({
+      coordFormat: req.query.format ?? req.query.coordFormat,
+      latitude: req.query.lat ?? req.query.latitude,
+      longitude: req.query.lon ?? req.query.longitude,
+      utmX: req.query.utmX ?? req.query.x,
+      utmY: req.query.utmY ?? req.query.y,
+    });
+    if (!parsed.hasCoords || !parsed.valid || parsed.latitude == null || parsed.longitude == null) {
+      return res.status(400).json({
+        message: parsed.error || 'Coordonnées invalides.',
+      });
+    }
+    const areas = await resolveAdministrativeAreas(parsed.latitude, parsed.longitude);
+    return res.json({
+      coordFormat: parsed.coordFormat,
+      latitude: parsed.latitude,
+      longitude: parsed.longitude,
+      utmX: parsed.utmX,
+      utmY: parsed.utmY,
+      commune: areas.commune || null,
+      arrondissement: areas.arrondissement || null,
+      departement: areas.departement || null,
+      region: areas.region || null,
+      localite: areas.localite || null,
+    });
+  } catch (err) {
+    console.error('[GET amodiataires/resolve-location]', err);
+    return res.status(500).json({ message: 'Impossible de résoudre la commune depuis ces coordonnées.' });
+  }
+});
+
 // POST /api/amodiataires/:id/habitat - soumettre activité habitat faune + preuves
 router.post('/:id/habitat', upload.array('files', 10), async (req: Request, res: Response) => {
   try {
@@ -2065,10 +2264,43 @@ router.post('/:id/habitat', upload.array('files', 10), async (req: Request, res:
     if (!(await canAccessAmodiataire(user, amoId))) {
       return res.status(403).json({ message: 'Accès refusé.' });
     }
-    const { zoneId, category, activityType, description, amountFcfa, activityDate, observations } = req.body;
+    const {
+      zoneId,
+      category,
+      activityType,
+      description,
+      amountFcfa,
+      activityDate,
+      observations,
+      coordFormat,
+      latitude,
+      longitude,
+      utmX,
+      utmY,
+      resourcePersonName,
+      resourcePersonPhone,
+      resourcePersonRole,
+    } = req.body;
     if (!zoneId || !category || !activityType) {
       return res.status(400).json({ message: 'Zone, catégorie et type de réalisation requis.' });
     }
+
+    const parsedCoords = parseAmodiataireGeoCoords({ coordFormat, latitude, longitude, utmX, utmY });
+    if (!parsedCoords.valid) {
+      return res.status(400).json({ message: parsedCoords.error || 'Coordonnées géographiques invalides.' });
+    }
+
+    let resolvedCommune: string | null = null;
+    if (parsedCoords.hasCoords && parsedCoords.latitude != null && parsedCoords.longitude != null) {
+      try {
+        const areas = await resolveAdministrativeAreas(parsedCoords.latitude, parsedCoords.longitude);
+        resolvedCommune = areas.commune || null;
+      } catch {}
+    }
+
+    const cleanResName = String(resourcePersonName || '').trim() || null;
+    const cleanResPhone = String(resourcePersonPhone || '').trim() || null;
+    const cleanResRole = String(resourcePersonRole || '').trim() || null;
 
     const attachments = mapUploadedFiles(req.files as Express.Multer.File[]);
     const agentOrAdmin = isAgentOrAdmin(user);
@@ -2081,12 +2313,19 @@ router.post('/:id/habitat', upload.array('files', 10), async (req: Request, res:
       await db.execute(sql`
         INSERT INTO amodiataire_habitat_activities (
           zone_id, amodiataire_id, category, activity_type, description,
-          amount_fcfa, activity_date, observations, attachments, status,
+          amount_fcfa, activity_date, observations,
+          coord_format, latitude, longitude, utm_x, utm_y, commune,
+          resource_person_name, resource_person_phone, resource_person_role,
+          attachments, status,
           submitted_by, validated_by, validated_by_name, validated_at
         ) VALUES (
           ${Number(zoneId)}, ${amoId}, ${String(category)}, ${String(activityType)},
           ${description || null}, ${Number(amountFcfa) || 0}, ${activityDate || null},
-          ${observations || null}, ${JSON.stringify(attachments)}::jsonb, ${status},
+          ${observations || null},
+          ${parsedCoords.coordFormat}, ${parsedCoords.latitude}, ${parsedCoords.longitude},
+          ${parsedCoords.utmX}, ${parsedCoords.utmY}, ${resolvedCommune},
+          ${cleanResName}, ${cleanResPhone}, ${cleanResRole},
+          ${JSON.stringify(attachments)}::jsonb, ${status},
           ${user?.id ? Number(user.id) : null},
           ${agentOrAdmin && user?.id ? Number(user.id) : null},
           ${validatorName},
@@ -2139,10 +2378,51 @@ router.post('/:id/socio', upload.array('files', 10), async (req: Request, res: R
     if (!(await canAccessAmodiataire(user, amoId))) {
       return res.status(403).json({ message: 'Accès refusé.' });
     }
-    const { zoneId, commune, village, domain, realisation, amountFcfa, investmentDate, observations } = req.body;
+    const {
+      zoneId,
+      commune,
+      village,
+      domain,
+      realisation,
+      amountFcfa,
+      investmentDate,
+      observations,
+      coordFormat,
+      latitude,
+      longitude,
+      utmX,
+      utmY,
+      resourcePersonName,
+      resourcePersonPhone,
+      resourcePersonRole,
+    } = req.body;
     if (!zoneId || !domain || !realisation) {
       return res.status(400).json({ message: 'Zone, domaine et réalisation requis.' });
     }
+
+    const parsedCoords = parseAmodiataireGeoCoords({ coordFormat, latitude, longitude, utmX, utmY });
+    if (!parsedCoords.hasCoords || !parsedCoords.valid || parsedCoords.latitude == null || parsedCoords.longitude == null) {
+      return res.status(400).json({
+        message: parsedCoords.error || 'Les coordonnées géographiques (DD ou UTM) sont obligatoires.',
+      });
+    }
+
+    // Déduction automatique de la commune depuis la base PostGIS
+    let resolvedCommune: string | null = null;
+    let resolvedLocalite: string | null = null;
+    try {
+      const areas = await resolveAdministrativeAreas(parsedCoords.latitude, parsedCoords.longitude);
+      resolvedCommune = areas.commune || null;
+      resolvedLocalite = areas.localite || null;
+    } catch (geoErr) {
+      console.warn('[POST socio] resolveAdministrativeAreas failed:', geoErr);
+    }
+
+    const finalCommune = resolvedCommune || String(commune || '').trim() || null;
+    const finalVillage = String(village || '').trim() || resolvedLocalite || null;
+    const cleanResName = String(resourcePersonName || '').trim() || null;
+    const cleanResPhone = String(resourcePersonPhone || '').trim() || null;
+    const cleanResRole = String(resourcePersonRole || '').trim() || null;
 
     const attachments = mapUploadedFiles(req.files as Express.Multer.File[]);
     const agentOrAdmin = isAgentOrAdmin(user);
@@ -2155,12 +2435,18 @@ router.post('/:id/socio', upload.array('files', 10), async (req: Request, res: R
       await db.execute(sql`
         INSERT INTO amodiataire_socio_investments (
           zone_id, amodiataire_id, commune, village, domain, realisation,
-          amount_fcfa, investment_date, observations, attachments, status,
+          amount_fcfa, investment_date, observations,
+          coord_format, latitude, longitude, utm_x, utm_y,
+          resource_person_name, resource_person_phone, resource_person_role,
+          attachments, status,
           submitted_by, validated_by, validated_by_name, validated_at
         ) VALUES (
-          ${Number(zoneId)}, ${amoId}, ${commune || null}, ${village || null},
+          ${Number(zoneId)}, ${amoId}, ${finalCommune}, ${finalVillage},
           ${String(domain)}, ${String(realisation)}, ${Number(amountFcfa) || 0},
           ${investmentDate || null}, ${observations || null},
+          ${parsedCoords.coordFormat}, ${parsedCoords.latitude}, ${parsedCoords.longitude},
+          ${parsedCoords.utmX}, ${parsedCoords.utmY},
+          ${cleanResName}, ${cleanResPhone}, ${cleanResRole},
           ${JSON.stringify(attachments)}::jsonb, ${status},
           ${user?.id ? Number(user.id) : null},
           ${agentOrAdmin && user?.id ? Number(user.id) : null},

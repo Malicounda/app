@@ -24,6 +24,7 @@ import { exportMultiSheetXlsx, type ExcelSheetData } from "@/utils/export";
 import { getMessagingDomaineIdForHook } from "@/utils/messagingDomain";
 import { formatSenegalPhone, isValidSenegalPhone } from "@/utils/phone";
 import { compressImageFileToWebp, compressImageFilesToWebp } from "@/lib/imageCompression";
+import AmodiataireGeoResourceFields from "@/components/amodiataires/AmodiataireGeoResourceFields";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3,
@@ -491,6 +492,14 @@ export default function AmodiatairesPage() {
     amountFcfa: "",
     activityDate: new Date().toISOString().slice(0, 10),
     observations: "",
+    coordFormat: "dd" as "dd" | "utm",
+    latitude: "",
+    longitude: "",
+    utmX: "",
+    utmY: "",
+    resourcePersonName: "",
+    resourcePersonPhone: "",
+    resourcePersonRole: "",
   });
   const [habitatFiles, setHabitatFiles] = useState<File[] | null>(null);
 
@@ -503,6 +512,14 @@ export default function AmodiatairesPage() {
     amountFcfa: "",
     investmentDate: new Date().toISOString().slice(0, 10),
     observations: "",
+    coordFormat: "dd" as "dd" | "utm",
+    latitude: "",
+    longitude: "",
+    utmX: "",
+    utmY: "",
+    resourcePersonName: "",
+    resourcePersonPhone: "",
+    resourcePersonRole: "",
   });
   const [socioFiles, setSocioFiles] = useState<File[] | null>(null);
 
@@ -1023,6 +1040,19 @@ export default function AmodiatairesPage() {
       });
       setShowHabitatModal(false);
       setHabitatFiles(null);
+      setHabitatForm((prev) => ({
+        ...prev,
+        description: "",
+        amountFcfa: "",
+        observations: "",
+        latitude: "",
+        longitude: "",
+        utmX: "",
+        utmY: "",
+        resourcePersonName: "",
+        resourcePersonPhone: "",
+        resourcePersonRole: "",
+      }));
       invalidateAll();
     },
     onError: (err: Error) => {
@@ -1033,6 +1063,15 @@ export default function AmodiatairesPage() {
   const addSocioMutation = useMutation({
     mutationFn: async () => {
       if (!effectiveSelectedId) throw new Error("Aucun amodiataire sélectionné");
+      const hasValidCoords =
+        socioForm.coordFormat === "utm"
+          ? Boolean(socioForm.utmX.trim() && socioForm.utmY.trim())
+          : Boolean(socioForm.latitude.trim() && socioForm.longitude.trim());
+      if (!hasValidCoords) {
+        throw new Error(
+          "Veuillez renseigner les coordonnées géographiques (DD ou UTM) pour déduire automatiquement la commune."
+        );
+      }
       const fd = new FormData();
       Object.entries(socioForm).forEach(([k, v]) => fd.append(k, String(v)));
       if (socioFiles) {
@@ -1058,6 +1097,21 @@ export default function AmodiatairesPage() {
       });
       setShowSocioModal(false);
       setSocioFiles(null);
+      setSocioForm((prev) => ({
+        ...prev,
+        commune: "",
+        village: "",
+        realisation: "",
+        amountFcfa: "",
+        observations: "",
+        latitude: "",
+        longitude: "",
+        utmX: "",
+        utmY: "",
+        resourcePersonName: "",
+        resourcePersonPhone: "",
+        resourcePersonRole: "",
+      }));
       invalidateAll();
     },
     onError: (err: Error) => {
@@ -1879,7 +1933,7 @@ export default function AmodiatairesPage() {
                     )}
                     <Button
                       size="sm"
-                      className="bg-emerald-700 hover:bg-emerald-800 gap-1.5"
+                      className="bg-neutral-900 hover:bg-neutral-800 text-white gap-1.5 whitespace-nowrap shrink-0"
                       onClick={() => {
                         setHabitatForm((prev) => ({
                           ...prev,
@@ -1920,7 +1974,24 @@ export default function AmodiatairesPage() {
                               <span className="font-medium">{act.activityType}</span>
                               {act.description && <div className="text-xs text-slate-500 mt-0.5">{act.description}</div>}
                             </TableCell>
-                            <TableCell className="text-xs">{act.zoneName || "-"}</TableCell>
+                            <TableCell className="text-xs space-y-0.5">
+                              <div>{act.zoneName || "-"}</div>
+                              {act.commune && (
+                                <div className="text-[11px] text-slate-500">Commune : {act.commune}</div>
+                              )}
+                              {act.latitude != null && act.longitude != null && (
+                                <div className="text-[10.5px] font-mono text-emerald-700">
+                                  {act.coordFormat === "utm" && act.utmX != null && act.utmY != null
+                                    ? `UTM ${Math.round(act.utmX)} / ${Math.round(act.utmY)}`
+                                    : `${Number(act.latitude).toFixed(5)}, ${Number(act.longitude).toFixed(5)}`}
+                                </div>
+                              )}
+                              {(act.resourcePersonName || act.resourcePersonPhone) && (
+                                <div className="text-[10.5px] text-indigo-700">
+                                  Témoin : {[act.resourcePersonName, act.resourcePersonRole, act.resourcePersonPhone].filter(Boolean).join(" - ")}
+                                </div>
+                              )}
+                            </TableCell>
                             <TableCell className="font-mono text-xs">{fmtFcfa(act.amountFcfa)}</TableCell>
                             <TableCell>
                               <AttachmentLinks items={act.attachments} />
@@ -1993,12 +2064,12 @@ export default function AmodiatairesPage() {
                     )}
                     <Button
                       size="sm"
-                      className="bg-emerald-700 hover:bg-emerald-800 gap-1.5"
+                      className="bg-neutral-900 hover:bg-neutral-800 text-white gap-1.5 whitespace-nowrap shrink-0"
                       onClick={() => {
                         setSocioForm((prev) => ({
                           ...prev,
                           zoneId: String(dashboard.zones?.[0]?.id || ""),
-                          commune: dashboard.zones?.[0]?.commune || "",
+                          commune: "",
                         }));
                         setShowSocioModal(true);
                       }}
@@ -2034,9 +2105,23 @@ export default function AmodiatairesPage() {
                               <Badge variant="outline" className="mr-1.5">{inv.domain}</Badge>
                               <span className="font-medium">{inv.realisation}</span>
                             </TableCell>
-                            <TableCell className="text-xs">
-                              {inv.commune || "-"}
-                              {inv.village ? ` / ${inv.village}` : ""}
+                            <TableCell className="text-xs space-y-0.5">
+                              <div>
+                                {inv.commune || "-"}
+                                {inv.village ? ` / ${inv.village}` : ""}
+                              </div>
+                              {inv.latitude != null && inv.longitude != null && (
+                                <div className="text-[10.5px] font-mono text-emerald-700">
+                                  {inv.coordFormat === "utm" && inv.utmX != null && inv.utmY != null
+                                    ? `UTM ${Math.round(inv.utmX)} / ${Math.round(inv.utmY)}`
+                                    : `${Number(inv.latitude).toFixed(5)}, ${Number(inv.longitude).toFixed(5)}`}
+                                </div>
+                              )}
+                              {(inv.resourcePersonName || inv.resourcePersonPhone) && (
+                                <div className="text-[10.5px] text-indigo-700">
+                                  Témoin : {[inv.resourcePersonName, inv.resourcePersonRole, inv.resourcePersonPhone].filter(Boolean).join(" - ")}
+                                </div>
+                              )}
                             </TableCell>
                             <TableCell className="font-mono text-xs">{fmtFcfa(inv.amountFcfa)}</TableCell>
                             <TableCell>
@@ -3146,6 +3231,12 @@ export default function AmodiatairesPage() {
                 <div><Label className="text-xs">Date</Label><Input type="date" value={habitatForm.activityDate} onChange={(e) => setHabitatForm({ ...habitatForm, activityDate: e.target.value })} className="mt-1 h-9 text-sm bg-white" /></div>
               </div>
               <div><Label className="text-xs">Description / Observations</Label><Textarea value={habitatForm.description} onChange={(e) => setHabitatForm({ ...habitatForm, description: e.target.value })} className="mt-1 text-sm bg-white" /></div>
+              <AmodiataireGeoResourceFields
+                value={habitatForm}
+                onChange={(patch) => setHabitatForm((prev) => ({ ...prev, ...patch }))}
+                requiredCoords={false}
+                showResolvedCommune={false}
+              />
               <div>
                 <Label className="text-xs">Preuves (Photos, factures, PV...)</Label>
                 <Input
@@ -3203,9 +3294,27 @@ export default function AmodiatairesPage() {
                 </div>
               </div>
               <div><Label className="text-xs">Réalisation *</Label><Input value={socioForm.realisation} onChange={(e) => setSocioForm({ ...socioForm, realisation: e.target.value })} placeholder="Ex: Réhabilitation poste de santé / Forage..." className="mt-1 h-9 text-sm bg-white" /></div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div><Label className="text-xs">Commune</Label><Input value={socioForm.commune} onChange={(e) => setSocioForm({ ...socioForm, commune: e.target.value })} className="mt-1 h-9 text-sm bg-white" /></div>
-                <div><Label className="text-xs">Village</Label><Input value={socioForm.village} onChange={(e) => setSocioForm({ ...socioForm, village: e.target.value })} className="mt-1 h-9 text-sm bg-white" /></div>
+              <AmodiataireGeoResourceFields
+                value={socioForm}
+                onChange={(patch) => setSocioForm((prev) => ({ ...prev, ...patch }))}
+                requiredCoords={true}
+                showResolvedCommune={true}
+                onResolvedLocation={(loc) => {
+                  setSocioForm((prev) => ({
+                    ...prev,
+                    commune: loc?.commune || "",
+                    village: prev.village || loc?.localite || "",
+                  }));
+                }}
+              />
+              <div>
+                <Label className="text-xs">Village / Localité</Label>
+                <Input
+                  value={socioForm.village}
+                  onChange={(e) => setSocioForm({ ...socioForm, village: e.target.value })}
+                  placeholder="Déduit automatiquement si disponible, ou saisir le village"
+                  className="mt-1 h-9 text-sm bg-white"
+                />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div><Label className="text-xs">Valeur en FCFA</Label><Input type="number" value={socioForm.amountFcfa} onChange={(e) => setSocioForm({ ...socioForm, amountFcfa: e.target.value })} className="mt-1 h-9 text-sm bg-white" /></div>

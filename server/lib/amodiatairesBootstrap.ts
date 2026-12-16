@@ -187,6 +187,31 @@ export async function ensureAmodiatairesSchema(): Promise<void> {
         CREATE INDEX IF NOT EXISTS idx_amo_socio_amo_id ON amodiataire_socio_investments (amodiataire_id);
       `);
 
+      // Colonnes géolocalisation (DD / UTM 28N) + personne ressource (témoin) pour Habitat & Socio-économique
+      await db.execute(sql`
+        ALTER TABLE amodiataire_habitat_activities
+          ADD COLUMN IF NOT EXISTS coord_format VARCHAR(10),
+          ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION,
+          ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION,
+          ADD COLUMN IF NOT EXISTS utm_x DOUBLE PRECISION,
+          ADD COLUMN IF NOT EXISTS utm_y DOUBLE PRECISION,
+          ADD COLUMN IF NOT EXISTS commune TEXT,
+          ADD COLUMN IF NOT EXISTS resource_person_name TEXT,
+          ADD COLUMN IF NOT EXISTS resource_person_phone TEXT,
+          ADD COLUMN IF NOT EXISTS resource_person_role TEXT;
+      `);
+      await db.execute(sql`
+        ALTER TABLE amodiataire_socio_investments
+          ADD COLUMN IF NOT EXISTS coord_format VARCHAR(10),
+          ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION,
+          ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION,
+          ADD COLUMN IF NOT EXISTS utm_x DOUBLE PRECISION,
+          ADD COLUMN IF NOT EXISTS utm_y DOUBLE PRECISION,
+          ADD COLUMN IF NOT EXISTS resource_person_name TEXT,
+          ADD COLUMN IF NOT EXISTS resource_person_phone TEXT,
+          ADD COLUMN IF NOT EXISTS resource_person_role TEXT;
+      `);
+
       // Messagerie de groupe style WhatsApp (Zone amodiée + Guides, et Amodiataires de la Région)
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS amodiataire_group_messages (
