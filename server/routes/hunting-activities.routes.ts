@@ -677,10 +677,12 @@ router.get('/:id/photo', async (req, res) => {
     let fallbackSpeciesId: unknown = null;
     let fallbackSpeciesName: string | null = null;
     let fallbackScientificName: string | null = null;
+    let foundValidatedActivity = false;
+    let guideSourceId: number | null = null;
 
     if (searchInValidated) {
       const activityResult = await db.execute(sql`
-        SELECT photo_data, photo_mime, photo_name, species_id, species_name, scientific_name
+        SELECT photo_data, photo_mime, photo_name, species_id, species_name, scientific_name, source_type, source_id
         FROM hunting_activities 
         WHERE id = ${activityId}
            OR (source_type = 'guide_declaration' AND source_id = ${activityId})
@@ -689,6 +691,13 @@ router.get('/:id/photo', async (req, res) => {
       const activityPhoto = Array.isArray(activityResult) ? activityResult[0] : activityResult;
 
       if (activityPhoto) {
+        foundValidatedActivity = true;
+        if (activityPhoto.source_type === 'guide_declaration' && activityPhoto.source_id != null) {
+          const parsedSourceId = Number(activityPhoto.source_id);
+          if (Number.isFinite(parsedSourceId) && parsedSourceId > 0) {
+            guideSourceId = parsedSourceId;
+          }
+        }
         fallbackSpeciesId = activityPhoto.species_id ?? fallbackSpeciesId;
         if (typeof activityPhoto.species_name === 'string') fallbackSpeciesName = activityPhoto.species_name;
         if (typeof activityPhoto.scientific_name === 'string') fallbackScientificName = activityPhoto.scientific_name;
@@ -707,18 +716,24 @@ router.get('/:id/photo', async (req, res) => {
       }
     }
 
-    if (searchInPending) {
+    const declarationLookupId = !foundValidatedActivity ? activityId : guideSourceId;
+    if (searchInPending && declarationLookupId !== null) {
       const declarationResult = await db.execute(sql`
-        SELECT photo_data, photo_mime, photo_name, species_id, espece_id, nom_espece, nom_scientifique
+        SELECT photo_data, photo_mime, photo_name, espece_id, nom_espece, nom_scientifique
         FROM declaration_especes 
-        WHERE id = ${activityId}
+        WHERE id = ${declarationLookupId}
+        LIMIT 1
       `);
       const declarationPhoto = Array.isArray(declarationResult) ? declarationResult[0] : declarationResult;
 
       if (declarationPhoto) {
-        fallbackSpeciesId = declarationPhoto.espece_id ?? declarationPhoto.species_id ?? fallbackSpeciesId;
-        if (typeof declarationPhoto.nom_espece === 'string') fallbackSpeciesName = declarationPhoto.nom_espece;
-        if (typeof declarationPhoto.nom_scientifique === 'string') fallbackScientificName = declarationPhoto.nom_scientifique;
+        fallbackSpeciesId = fallbackSpeciesId ?? declarationPhoto.espece_id;
+        if (!fallbackSpeciesName && typeof declarationPhoto.nom_espece === 'string') {
+          fallbackSpeciesName = declarationPhoto.nom_espece;
+        }
+        if (!fallbackScientificName && typeof declarationPhoto.nom_scientifique === 'string') {
+          fallbackScientificName = declarationPhoto.nom_scientifique;
+        }
       }
 
       if (declarationPhoto?.photo_data) {
@@ -728,7 +743,7 @@ router.get('/:id/photo', async (req, res) => {
             mime: String(declarationPhoto.photo_mime || 'image/jpeg'),
             filename: declarationPhoto.photo_name ? String(declarationPhoto.photo_name) : null,
             disposition: 'inline',
-            etagPrefix: `de-${activityId}`,
+            etagPrefix: `de-${declarationLookupId}`,
           });
         }
       }

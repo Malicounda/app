@@ -30,7 +30,7 @@ export async function resolveSpeciesDefaultPhoto(params: {
     const res = await db.execute(sql`
       SELECT id, photo_data, photo_mime, photo_name
       FROM especes
-      WHERE id = ${numericId} AND photo_data IS NOT NULL
+      WHERE id = ${numericId} AND photo_data IS NOT NULL AND photo_data <> ''
       LIMIT 1
     `);
     row = Array.isArray(res) ? res[0] : (res as any)?.rows?.[0];
@@ -40,7 +40,7 @@ export async function resolveSpeciesDefaultPhoto(params: {
     const res = await db.execute(sql`
       SELECT id, photo_data, photo_mime, photo_name
       FROM especes
-      WHERE photo_data IS NOT NULL
+      WHERE photo_data IS NOT NULL AND photo_data <> ''
         AND (
           (${cleanName} <> '' AND LOWER(TRIM(nom)) = LOWER(TRIM(${cleanName})))
           OR (${cleanSci} <> '' AND LOWER(TRIM(COALESCE(nom_scientifique, ''))) = LOWER(TRIM(${cleanSci})))

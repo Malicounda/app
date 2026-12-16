@@ -675,7 +675,7 @@ export const getHuntingReportPhoto = async (req: Request, res: Response) => {
     if (!id) return res.status(400).json({ error: 'id manquant' });
 
     const rows: any[] = await db.execute(sql`
-      SELECT photo_data, photo_mime, photo_name, species_id, espece_id, nom_espece, nom_scientifique
+      SELECT photo_data, photo_mime, photo_name, espece_id, nom_espece, nom_scientifique
       FROM declaration_especes
       WHERE id = ${id}
       LIMIT 1
@@ -696,7 +696,7 @@ export const getHuntingReportPhoto = async (req: Request, res: Response) => {
 
     // Fallback sur la photo d'illustration par défaut de l'espèce (`especes`) pour la Carte
     const speciesFallback = await resolveSpeciesDefaultPhoto({
-      speciesId: row?.espece_id ?? row?.species_id,
+      speciesId: row?.espece_id,
       speciesName: row?.nom_espece ?? null,
       scientificName: row?.nom_scientifique ?? null,
     });
