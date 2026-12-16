@@ -1507,20 +1507,10 @@ export default function HunterDashboard() {
           </div>
 
           {selectedDocument && (
-            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain subtle-scrollbar p-4 sm:p-5 space-y-3.5 bg-slate-50/70">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600">
-                <div className="min-w-0">
-                  <span className="block text-[10px] font-medium uppercase tracking-wide text-slate-400">Fichier</span>
-                  <span className="font-semibold text-slate-800 break-all line-clamp-2">{selectedDocument.fileName}</span>
-                </div>
-                <div>
-                  <span className="block text-[10px] font-medium uppercase tracking-wide text-slate-400">Taille</span>
-                  <span className="font-semibold text-slate-800">{formatFileSize(selectedDocument.fileSize)}</span>
-                </div>
-                <div>
-                  <span className="block text-[10px] font-medium uppercase tracking-wide text-slate-400">Téléversé le</span>
-                  <span className="font-semibold text-slate-800">{formatDate(selectedDocument.uploadedAt)}</span>
-                </div>
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain subtle-scrollbar p-4 sm:p-5 space-y-3 bg-slate-50/70">
+              <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600 flex items-center justify-between gap-2">
+                <span className="text-[10px] font-medium uppercase tracking-wide text-slate-400">Téléversé le</span>
+                <span className="font-semibold text-slate-800">{formatDate(selectedDocument.uploadedAt)}</span>
               </div>
 
               {selectedDocument.mimeType.startsWith('image/') ? (

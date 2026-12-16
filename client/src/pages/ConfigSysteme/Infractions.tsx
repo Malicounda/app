@@ -435,64 +435,59 @@ export default function Infractions() {
     return serialized ? `${path}#${serialized}` : `${path}#toolbar=0&navpanes=0&scrollbar=1&zoom=95`;
   };
 
-  // Charger le document sélectionné en Blob (fiable pour images/PDF)
+  // Charger le document sélectionné en Blob authentifié (fiable Web, Desktop & Mobile pour PDF/images)
   useEffect(() => {
+    let cancelled = false;
     let revoked: string | null = null;
     const load = async () => {
       try {
         if (!selectedCodeDocument) { setSelectedCodeDocUrl(''); return; }
         const url = getCodeDocUrl(selectedCodeDocument);
-        console.log('URL générée pour le document:', url);
-        console.log('Document sélectionné:', selectedCodeDocument);
         if (!url) { setSelectedCodeDocUrl(''); return; }
 
-        const isPdf = String(selectedCodeDocument?.mime || '') === 'application/pdf' || /\.pdf$/i.test(selectedCodeDocument?.filename || '');
-        if (isPdf) {
-          setSelectedCodeDocUrl(url);
-          return;
-        }
+        let token: string | null = null;
+        try {
+          token = localStorage.getItem('token') || sessionStorage.getItem('token');
+        } catch {}
 
-        // Forcer le rechargement sans cache pour éviter les anciennes réponses
+        const headers: Record<string, string> = {
+          'Cache-Control': 'no-cache',
+          'Pragma': 'no-cache',
+        };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+
         const resp = await fetch(url, {
           credentials: 'include',
           cache: 'no-store',
-          headers: {
-            'Cache-Control': 'no-cache',
-            'Pragma': 'no-cache'
-          }
+          headers,
         });
-        console.log('Réponse API:', resp.status, resp.statusText);
+        if (cancelled) return;
         if (!resp.ok) {
-          console.error('Erreur API:', resp.status);
-          const text = await resp.text();
-          console.error('Contenu de la réponse:', text);
           setSelectedCodeDocUrl(url);
           return;
         }
         const blob = await resp.blob();
-        console.log('Blob reçu:', blob.size, 'bytes, type:', blob.type);
-
-        // Vérifier que c'est bien un PDF et pas du JSON
-        if (blob.type === 'application/json' || blob.size < 1000) {
-          console.warn("Réponse suspecte, utilisation de l'URL directe");
+        if (cancelled) return;
+        if (blob.type === 'application/json' || blob.size === 0) {
           setSelectedCodeDocUrl(url);
           return;
         }
-
         const obj = URL.createObjectURL(blob);
         revoked = obj;
         setSelectedCodeDocUrl(obj);
-      } catch (err) {
-        console.error('Erreur lors du chargement:', err);
-        // Fallback URL direct
-        try {
-          const url = getCodeDocUrl(selectedCodeDocument);
-          setSelectedCodeDocUrl(url);
-        } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  setSelectedCodeDocUrl('');  }
+      } catch {
+        if (cancelled) return;
+        const url = getCodeDocUrl(selectedCodeDocument);
+        setSelectedCodeDocUrl(url || '');
       }
     };
     load();
-    return () => { if (revoked) { try { URL.revokeObjectURL(revoked); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  } } };
+    return () => {
+      cancelled = true;
+      if (revoked) {
+        try { URL.revokeObjectURL(revoked); } catch {}
+      }
+    };
   }, [selectedCodeDocument]);
 
   // Build a safe preview URL for code documents using the API endpoint
@@ -5716,21 +5711,21 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
           <DialogContent className="max-w-5xl w-[95vw] md:w-[80vw] h-[90vh] max-h-[90vh] p-6 flex flex-col overflow-hidden">
             <DialogHeader>
               <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                <DialogTitle>Documents é {selectedCodeForDocs?.code || ''}</DialogTitle>
+                <DialogTitle>Documents - {selectedCodeForDocs?.code || ''}</DialogTitle>
                 {selectedCodeDocument && (
                   <div className="flex items-center gap-2 md:mr-10">
                     <a
-                      href={getCodeDocUrl(selectedCodeDocument)}
+                      href={selectedCodeDocUrl || getCodeDocUrl(selectedCodeDocument)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-3 py-1 border rounded text-sm hover:bg-gray-50"
+                      className="px-3 py-1 border rounded text-sm hover:bg-gray-50 whitespace-nowrap shrink-0"
                     >
                       Ouvrir dans un nouvel onglet
                     </a>
                     <a
-                      href={getCodeDocUrl(selectedCodeDocument)}
-                      download
-                      className="px-3 py-1 border rounded text-sm hover:bg-gray-50"
+                      href={selectedCodeDocUrl || getCodeDocUrl(selectedCodeDocument)}
+                      download={selectedCodeDocument.filename || 'document'}
+                      className="px-3 py-1 border rounded text-sm hover:bg-gray-50 whitespace-nowrap shrink-0"
                     >
                       Télécharger
                     </a>
@@ -5751,7 +5746,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                   <div className="space-y-2 overflow-y-auto pr-1">
                     {filteredCodeDocuments.length === 0 ? (
                       <div className="text-sm text-gray-500 text-center py-6 px-3">
-                        Aucun document ne correspond é votre recherche
+                        Aucun document ne correspond à votre recherche
                       </div>
                     ) : (
                       filteredCodeDocuments.map((doc: any) => (
@@ -5779,7 +5774,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                         {(() => {
                           const rawUrl = selectedCodeDocUrl || getCodeDocUrl(selectedCodeDocument);
                           if (!rawUrl) {
-                            return <div className="text-gray-500 text-sm">Aperéu indisponible</div>;
+                            return <div className="text-gray-500 text-sm">Aperçu indisponible</div>;
                           }
 
                           const isImage = String(selectedCodeDocument?.mime || '').startsWith('image/');
@@ -5800,7 +5795,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                     </div>
                   ) : (
                     <div className="h-full flex items-center justify-center text-gray-500">
-                      Sélectionnez un document pour l'aperéu
+                      Sélectionnez un document pour l&apos;aperçu
                     </div>
                   )}
                 </div>

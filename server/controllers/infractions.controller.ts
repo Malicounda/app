@@ -7,6 +7,13 @@ import { pg as pgdb } from '../db.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
 import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
+import {
+  deleteObject,
+  extractS3Key,
+  isS3Pointer,
+  resolveStoredBinary,
+  storeBinaryMedia,
+} from '../lib/objectStorage.js';
 
 const storage = multer.memoryStorage();
 export const upload = multer({ storage });
@@ -517,8 +524,29 @@ export const importCodesAndItems = async (req: Request, res: Response) => {
 // 📎 DOCUMENTS DES CODES D'INFRACTIONS
 // =====================================================
 
+let codeDocumentsTableEnsured = false;
+const ensureCodeDocumentsTable = async () => {
+  if (codeDocumentsTableEnsured) return;
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS code_infraction_documents (
+      id SERIAL PRIMARY KEY,
+      code_infraction_id INTEGER NOT NULL REFERENCES code_infractions(id) ON DELETE CASCADE,
+      filename TEXT NOT NULL,
+      mime TEXT,
+      size INTEGER,
+      storage_path TEXT,
+      file_data TEXT,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  await db.query(`ALTER TABLE code_infraction_documents ADD COLUMN IF NOT EXISTS file_data TEXT`);
+  await db.query(`ALTER TABLE code_infraction_documents ALTER COLUMN storage_path DROP NOT NULL`).catch(() => {});
+  codeDocumentsTableEnsured = true;
+};
+
 export const getCodeDocuments = async (req: Request, res: Response) => {
   try {
+    await ensureCodeDocumentsTable();
     const { codeId } = req.params;
     const rows = await db.query(
       `SELECT id, code_infraction_id, filename, mime, size, storage_path, created_at
@@ -536,6 +564,7 @@ export const getCodeDocuments = async (req: Request, res: Response) => {
 
 export const uploadCodeDocuments = async (req: Request, res: Response) => {
   try {
+    await ensureCodeDocumentsTable();
     const { codeId } = req.params;
     // Vérifier que le code existe
     const chk = await db.query('SELECT id FROM code_infractions WHERE id = $1', [codeId]);
@@ -544,23 +573,19 @@ export const uploadCodeDocuments = async (req: Request, res: Response) => {
     const files = (req.files as Express.Multer.File[]) || [];
     if (!Array.isArray(files) || files.length === 0) return res.status(400).json({ error: 'Aucun fichier fourni' });
 
-    const dir = path.resolve(uploadsRootDir, 'code-docs', String(codeId));
-    fs.mkdirSync(dir, { recursive: true });
-
     const inserted: any[] = [];
     for (const f of files) {
-      // Préserver l'extension du fichier original
       const originalName = f.originalname || 'document';
-      const ext = path.extname(originalName);
-      const baseName = path.basename(originalName, ext).replace(/[^a-zA-Z0-9._-]/g, '_');
-      const safeName = `${Date.now()}-${baseName}${ext}`;
-      const fullPath = path.join(dir, safeName);
-      fs.writeFileSync(fullPath, f.buffer);
-      const relPath = path.relative(projectRootDir, fullPath).replace(/\\/g, '/');
+      const stored = await storeBinaryMedia(f.buffer, {
+        namespace: `code-docs/${codeId}`,
+        mime: f.mimetype || 'application/octet-stream',
+        originalName,
+      });
+      const storagePathValue = stored.key ? `s3://${stored.key}` : `pg-inline/${codeId}/${Date.now()}-${originalName}`;
       const ins = await db.query(
-        `INSERT INTO code_infraction_documents (code_infraction_id, filename, mime, size, storage_path)
-         VALUES ($1, $2, $3, $4, $5) RETURNING id, code_infraction_id, filename, mime, size, storage_path, created_at`,
-        [codeId, originalName, f.mimetype || null, f.size || null, relPath]
+        `INSERT INTO code_infraction_documents (code_infraction_id, filename, mime, size, storage_path, file_data)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, code_infraction_id, filename, mime, size, storage_path, created_at`,
+        [codeId, originalName, f.mimetype || null, f.size || f.buffer.length || null, storagePathValue, stored.storedValue]
       );
       inserted.push(ins.rows[0]);
     }
@@ -573,15 +598,22 @@ export const uploadCodeDocuments = async (req: Request, res: Response) => {
 
 export const deleteCodeDocument = async (req: Request, res: Response) => {
   try {
+    await ensureCodeDocumentsTable();
     const { docId } = req.params;
-    const row = await db.query('SELECT storage_path FROM code_infraction_documents WHERE id = $1', [docId]);
+    const row = await db.query('SELECT storage_path, file_data FROM code_infraction_documents WHERE id = $1', [docId]);
     if (row.rows.length === 0) return res.status(404).json({ error: 'Document introuvable' });
-    const storage_path = row.rows[0].storage_path as string;
-    const fullPath = resolveStoredPath(storage_path);
-    try {
-      if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
-    } catch (e) {
-      console.warn('Suppression fichier échouée (continuation):', e);
+    const storage_path = row.rows[0].storage_path as string | null;
+    const file_data = row.rows[0].file_data as string | null;
+    if (file_data && isS3Pointer(file_data)) {
+      await deleteObject(extractS3Key(file_data)).catch(() => {});
+    }
+    if (storage_path && !storage_path.startsWith('s3://') && !storage_path.startsWith('pg-inline/')) {
+      const fullPath = resolveStoredPath(storage_path);
+      try {
+        if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+      } catch (e) {
+        console.warn('Suppression fichier échouée (continuation):', e);
+      }
     }
     await db.query('DELETE FROM code_infraction_documents WHERE id = $1', [docId]);
     res.json({ message: 'Document supprimé' });
@@ -593,34 +625,47 @@ export const deleteCodeDocument = async (req: Request, res: Response) => {
 
 export const serveCodeDocument = async (req: Request, res: Response) => {
   try {
+    await ensureCodeDocumentsTable();
     const { docId } = req.params;
     const row = await db.query(
-      'SELECT storage_path, filename, mime FROM code_infraction_documents WHERE id = $1',
+      'SELECT storage_path, file_data, filename, mime FROM code_infraction_documents WHERE id = $1',
       [docId]
     );
     if (row.rows.length === 0) {
       return res.status(404).json({ error: 'Document introuvable' });
     }
     const doc = row.rows[0];
-    const fullPath = resolveStoredPath(doc.storage_path);
+    const safeFilename = String(doc.filename || 'document').replace(/[\r\n"]/g, '_');
 
-    if (!fs.existsSync(fullPath)) {
-      return res.status(404).json({ error: 'Fichier physique introuvable' });
+    const applyHeaders = () => {
+      if (doc.mime) {
+        res.type(doc.mime);
+      }
+      if (doc.mime && (doc.mime.startsWith('image/') || doc.mime === 'application/pdf')) {
+        res.setHeader('Content-Disposition', `inline; filename="${safeFilename}"`);
+      } else {
+        res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
+      }
+    };
+
+    if (doc.file_data) {
+      const buffer = await resolveStoredBinary(doc.file_data);
+      if (buffer && buffer.length > 0) {
+        applyHeaders();
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        return res.send(buffer);
+      }
     }
 
-    // Définir le type MIME si disponible
-    if (doc.mime) {
-      res.type(doc.mime);
+    if (doc.storage_path && !String(doc.storage_path).startsWith('s3://') && !String(doc.storage_path).startsWith('pg-inline/')) {
+      const fullPath = resolveStoredPath(doc.storage_path);
+      if (fs.existsSync(fullPath)) {
+        applyHeaders();
+        return res.sendFile(fullPath);
+      }
     }
 
-    // Forcer l'affichage inline pour les PDFs et images
-    if (doc.mime && (doc.mime.startsWith('image/') || doc.mime === 'application/pdf')) {
-      res.setHeader('Content-Disposition', `inline; filename="${doc.filename}"`);
-    } else {
-      res.setHeader('Content-Disposition', `attachment; filename="${doc.filename}"`);
-    }
-
-    res.sendFile(fullPath);
+    return res.status(404).json({ error: 'Fichier physique introuvable' });
   } catch (error) {
     console.error('Erreur servir doc code:', error);
     res.status(500).json({ error: 'Erreur serveur' });

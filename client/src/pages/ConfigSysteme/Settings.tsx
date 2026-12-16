@@ -259,6 +259,7 @@ export default function Settings() {
     article_code: ''
   });
   const [newCodeFiles, setNewCodeFiles] = useState<File[]>([]);
+  const [isCreatingCode, setIsCreatingCode] = useState<boolean>(false);
   const [searchCodeTerm, setSearchCodeTerm] = useState<string>('');
   // Import CSV
   const [importOpen, setImportOpen] = useState<boolean>(false);
@@ -6811,49 +6812,64 @@ export default function Settings() {
                 </div>
               </div>
               <DialogFooter>
-                <Button variant="outline" onClick={() => setNewCodeOpen(false)}>Annuler</Button>
+                <Button variant="outline" disabled={isCreatingCode} onClick={() => setNewCodeOpen(false)}>Annuler</Button>
                 <Button
+                  disabled={isCreatingCode}
                   onClick={async () => {
+                    if (isCreatingCode) return;
                     if (!newCode.code?.trim()) {
                       toast({ title: 'Champs requis', description: 'Le champ Code est obligatoire', variant: 'destructive' });
                       return;
                     }
-                    const payload = { code: newCode.code.trim() } as any;
-                    const resp = await apiRequest<any>('POST', '/api/infractions/codes', payload);
-                    if (!resp.ok) {
-                      toast({ title: 'Erreur', description: resp.error || 'Création impossible', variant: 'destructive' });
-                      return;
-                    }
-                    const created = resp.data;
-                    console.log('[SETTINGS] Code créé:', created);
-                    // Tentative d'upload des pièces jointes si présentes (optionnel si backend non prêt)
-                    if (created?.id && newCodeFiles.length > 0) {
-                      try {
+                    setIsCreatingCode(true);
+                    try {
+                      const payload = { code: newCode.code.trim() } as any;
+                      const resp = await apiRequest<any>('POST', '/api/infractions/codes', payload);
+                      if (!resp.ok) {
+                        toast({ title: 'Erreur', description: resp.error || 'Création impossible', variant: 'destructive' });
+                        return;
+                      }
+                      const created = resp.data;
+                      if (created?.id && newCodeFiles.length > 0) {
                         const fd = new FormData();
                         newCodeFiles.forEach((f) => fd.append('files', f));
                         const up = await apiRequest<any>('POST', `/api/infractions/codes/${created.id}/documents`, fd);
                         if (!up.ok) {
-                          toast({ title: 'Info', description: 'Code créé. Upload documents à activer (backend).', variant: 'default' });
+                          toast({
+                            title: 'Code créé (pièce jointe en échec)',
+                            description: up.error || "Impossible d'enregistrer le document.",
+                            variant: 'destructive',
+                          });
                         } else {
-                          toast({ title: 'Succès', description: 'Code et documents ajoutés' });
+                          toast({ title: 'Succès', description: 'Code et document(s) ajoutés avec succès.' });
                         }
-                      } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-                        toast({ title: 'Info', description: 'Code créé. Upload documents non disponible pour le moment.', variant: 'default'  });
+                      } else {
+                        toast({ title: 'Succès', description: 'Code créé' });
                       }
-                    } else {
-                      toast({ title: 'Succès', description: 'Code créé' });
+                      setNewCodeOpen(false);
+                      setNewCode({ code: '', nature: '', article_code: '' });
+                      setNewCodeFiles([]);
+                      await Promise.all([loadCodesInfractions(), loadCodeItems()]);
+                    } catch (e: any) {
+                      toast({
+                        title: 'Erreur',
+                        description: e?.message || 'Erreur lors de la création du code.',
+                        variant: 'destructive',
+                      });
+                    } finally {
+                      setIsCreatingCode(false);
                     }
-                    setNewCodeOpen(false);
-                    setNewCode({ code: '', nature: '', article_code: '' });
-                    setNewCodeFiles([]);
-                    console.log('[SETTINGS] Rechargement des codes après création...');
-                    await loadCodesInfractions();
-                    await loadCodeItems();
-                    console.log('[SETTINGS] Rechargement terminé');
                   }}
-                  className="bg-neutral-900 hover:bg-neutral-800 text-white"
+                  className="bg-neutral-900 hover:bg-neutral-800 text-white whitespace-nowrap shrink-0"
                 >
-                  Créer
+                  {isCreatingCode ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Création...
+                    </>
+                  ) : (
+                    'Créer'
+                  )}
                 </Button>
               </DialogFooter>
             </DialogContent>
