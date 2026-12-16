@@ -83,17 +83,12 @@ export function OtaUpdatePrompt() {
   };
 
   return (
-    <div className="fixed bottom-3 right-3 w-[min(288px,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] z-[9998] bg-white dark:bg-gray-800 rounded-xl shadow-xl border border-emerald-600/35 p-3 animate-in slide-in-from-bottom-5">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex-1 min-w-0">
-          <h3 className="font-semibold text-gray-900 dark:text-white flex items-center gap-1.5 text-xs">
-            <DownloadCloud className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-            <span className="truncate">Mise à jour prête (v{manifest.version})</span>
-          </h3>
-          <p className="text-[11px] text-gray-600 dark:text-gray-300 mt-0.5 leading-snug line-clamp-2 break-words">
-            {manifest.notes || "Nouvelle version téléchargée."}
-          </p>
-        </div>
+    <div className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-3 w-[min(264px,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] z-[9998] bg-white dark:bg-gray-800 rounded-xl shadow-xl border border-emerald-600/35 px-3 py-2.5 animate-in slide-in-from-bottom-5">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="flex-1 min-w-0 font-semibold text-gray-900 dark:text-white flex items-center justify-center gap-1.5 text-xs">
+          <DownloadCloud className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+          <span className="truncate">Mise à jour prête (v{manifest.version})</span>
+        </h3>
         {!manifest.mandatory && (
           <button
             type="button"
@@ -105,14 +100,14 @@ export function OtaUpdatePrompt() {
           </button>
         )}
       </div>
-      <div className="mt-2.5 flex flex-wrap justify-end gap-1.5">
+      <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
         {!manifest.mandatory && (
           <Button
             variant="outline"
             size="sm"
             onClick={() => setDismissed(true)}
             disabled={applying}
-            className="h-7 px-2.5 text-xs whitespace-nowrap shrink-0"
+            className="h-7 px-3 text-xs whitespace-nowrap shrink-0"
           >
             Plus tard
           </Button>
@@ -121,7 +116,7 @@ export function OtaUpdatePrompt() {
           size="sm"
           onClick={handleApply}
           disabled={applying}
-          className="h-7 px-2.5 text-xs bg-emerald-700 hover:bg-emerald-800 text-white gap-1 whitespace-nowrap shrink-0"
+          className="h-7 px-3 text-xs bg-emerald-700 hover:bg-emerald-800 text-white gap-1 whitespace-nowrap shrink-0"
         >
           <RefreshCw className={`h-3 w-3 shrink-0 ${applying ? 'animate-spin' : ''}`} />
           {applying ? 'Application…' : 'Appliquer'}
