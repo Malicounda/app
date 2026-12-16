@@ -6055,6 +6055,44 @@ export default function Settings() {
                           </div>
                         </AccordionTrigger>
                         <div className="flex items-center gap-2 mr-2">
+                          <label
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer whitespace-nowrap shrink-0"
+                            title="Joindre un PDF ou une image à ce code"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <Upload className="h-3.5 w-3.5 text-slate-500" />
+                            <span>+ PDF</span>
+                            <input
+                              type="file"
+                              multiple
+                              accept="application/pdf,image/*"
+                              className="hidden"
+                              onChange={async (e) => {
+                                const files = Array.from(e.target.files || []);
+                                e.target.value = '';
+                                if (!files.length) return;
+                                const target = codesInfractions.find(c => normalize(c.code) === normalize(codeLabel));
+                                if (!target?.id) {
+                                  toast({ title: 'Erreur', description: 'Code introuvable', variant: 'destructive' });
+                                  return;
+                                }
+                                try {
+                                  const compressed = await compressImageFilesToWebp(files, { maxDimension: 1600, quality: 0.82 });
+                                  const sanitized = compressed.map((f) => sanitizeFileForUpload(f));
+                                  const fd = new FormData();
+                                  sanitized.forEach((f) => fd.append('files', f));
+                                  const up = await apiRequest<any>('POST', `/api/infractions/codes/${target.id}/documents`, fd);
+                                  if (!up.ok) {
+                                    toast({ title: 'Erreur', description: up.error || "Impossible d'envoyer le document", variant: 'destructive' });
+                                    return;
+                                  }
+                                  toast({ title: 'Document ajouté', description: `${sanitized.length} fichier(s) enregistré(s) pour "${codeLabel}".` });
+                                } catch (err: any) {
+                                  toast({ title: 'Erreur', description: err?.message || "Échec de l'envoi du document", variant: 'destructive' });
+                                }
+                              }}
+                            />
+                          </label>
                           <Button size="sm" variant="ghost" className="text-red-600 hover:bg-red-100"
                             onClick={(e) => {
                               e.preventDefault();

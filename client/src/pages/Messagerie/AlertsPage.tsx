@@ -680,50 +680,6 @@ function AlertsPage() {
   const [isRecording, setIsRecording] = useState(false);
   const [isRequestingMic, setIsRequestingMic] = useState(false);
   const [spotrepAudioError, setSpotrepAudioError] = useState<string | null>(null);
-  const micPermissionPromptedRef = React.useRef(false);
-
-  // Demande proactive de l'autorisation microphone dès l'ouverture du rapport SPOTREP
-  const requestMicrophonePermission = async (silentIfGranted = true): Promise<boolean> => {
-    if (
-      typeof navigator === 'undefined' ||
-      !navigator.mediaDevices ||
-      typeof navigator.mediaDevices.getUserMedia !== 'function'
-    ) {
-      return false;
-    }
-    try {
-      if (silentIfGranted && navigator.permissions && typeof navigator.permissions.query === 'function') {
-        try {
-          const permStatus = await navigator.permissions.query({ name: 'microphone' as PermissionName });
-          if (permStatus.state === 'granted') {
-            setSpotrepAudioError(null);
-            return true;
-          }
-        } catch {
-          // Certains WebView Android/Safari ne supportent pas permissions.query('microphone')
-        }
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream.getTracks().forEach((t) => t.stop());
-      setSpotrepAudioError(null);
-      return true;
-    } catch (err: any) {
-      const name = String(err?.name || '');
-      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-        setSpotrepAudioError(
-          "Autorisation microphone requise pour les messages vocaux SPOTREP. Cliquez sur « Autoriser le micro » ou activez le micro dans les paramètres de l'application."
-        );
-      }
-      return false;
-    }
-  };
-
-  React.useEffect(() => {
-    if (!showSpotrepModal) return;
-    if (micPermissionPromptedRef.current) return;
-    micPermissionPromptedRef.current = true;
-    void requestMicrophonePermission(true);
-  }, [showSpotrepModal]);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
   const audioStreamRef = React.useRef<MediaStream | null>(null);
@@ -876,10 +832,10 @@ function AlertsPage() {
       const name = String(err?.name || '');
       const msg =
         name === 'NotAllowedError' || name === 'PermissionDeniedError'
-          ? "Autorisation microphone refusée sur l'application. Vous pouvez utiliser l'enregistreur du téléphone ci-dessous."
+          ? "Autorisation microphone refusée. Activez le micro dans les paramètres de l'application."
           : name === 'NotFoundError' || name === 'DevicesNotFoundError'
             ? "Aucun microphone détecté sur cet appareil."
-            : "Impossible de démarrer le microphone. Utilisez l'enregistreur audio ci-dessous.";
+            : "Impossible de démarrer l'enregistrement vocal.";
       setSpotrepAudioError(msg);
       toast({ variant: 'destructive', title: 'Micro non disponible', description: msg });
     } finally {
@@ -3319,7 +3275,7 @@ function AlertsPage() {
               <label className="block text-xs font-bold text-gray-700">Contenu du Rapport <span className="text-red-500">*</span></label>
               
               {/* Previews */}
-              {(spotrepPhotoPreview || isRecording || spotrepAudioPreview || spotrepAudioError) && (
+              {(spotrepPhotoPreview || isRecording || spotrepAudioPreview) && (
                 <div className="flex flex-wrap gap-2">
                   {spotrepPhotoPreview && (
                     <div className="relative inline-block animate-in fade-in zoom-in duration-200">
@@ -3352,37 +3308,6 @@ function AlertsPage() {
                       <Button type="button" variant="ghost" size="icon" onClick={clearSpotrepAudio} className="h-8 w-8 text-red-500 hover:bg-red-50 rounded-lg shrink-0" title="Supprimer"><Trash2 className="h-4 w-4" /></Button>
                     </div>
                   )}
-                  {spotrepAudioError && !isRecording && !spotrepAudioPreview && (
-                    <div className="w-full rounded-xl bg-amber-50 border border-amber-200 p-2.5 space-y-2 text-xs text-amber-900">
-                      <p className="leading-snug">{spotrepAudioError}</p>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const ok = await requestMicrophonePermission(false);
-                            if (ok) {
-                              toast({
-                                title: 'Microphone autorisé',
-                                description: 'Vous pouvez maintenant enregistrer votre rapport vocal SPOTREP.',
-                              });
-                            }
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-semibold whitespace-nowrap shrink-0"
-                        >
-                          <Mic className="h-3.5 w-3.5 shrink-0" />
-                          <span>Autoriser le micro</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => document.getElementById('spotrep-audio-file-input')?.click()}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap shrink-0"
-                        >
-                          <Mic className="h-3.5 w-3.5 shrink-0" />
-                          <span>Importer un audio</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
 
@@ -3411,24 +3336,6 @@ function AlertsPage() {
                       });
                       setSpotrepPhoto(compressed);
                       setSpotrepPhotoPreview(URL.createObjectURL(compressed));
-                    }
-                  }}
-                />
-
-                <input
-                  id="spotrep-audio-file-input"
-                  type="file"
-                  accept="audio/*"
-                  capture="user"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    e.target.value = "";
-                    if (f) {
-                      if (spotrepAudioPreview) URL.revokeObjectURL(spotrepAudioPreview);
-                      setSpotrepAudio(f);
-                      setSpotrepAudioPreview(URL.createObjectURL(f));
-                      setSpotrepAudioError(null);
                     }
                   }}
                 />

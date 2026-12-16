@@ -40,10 +40,34 @@ const resolveStoredPath = (storagePath: string): string => {
 // 📋 CODES D'INFRACTIONS
 // =====================================================
 
+let codeDocumentsTableEnsured = false;
+const ensureCodeDocumentsTable = async () => {
+  if (codeDocumentsTableEnsured) return;
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS code_infraction_documents (
+      id SERIAL PRIMARY KEY,
+      code_infraction_id INTEGER NOT NULL REFERENCES code_infractions(id) ON DELETE CASCADE,
+      filename TEXT NOT NULL,
+      mime TEXT,
+      size INTEGER,
+      storage_path TEXT,
+      file_data TEXT,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  await db.query(`ALTER TABLE code_infraction_documents ADD COLUMN IF NOT EXISTS file_data TEXT`);
+  await db.query(`ALTER TABLE code_infraction_documents ALTER COLUMN storage_path DROP NOT NULL`).catch(() => {});
+  codeDocumentsTableEnsured = true;
+};
+
 export const getCodesInfractions = async (req: Request, res: Response) => {
   try {
+    await ensureCodeDocumentsTable();
     const result = await pgdb.query(
-      'SELECT * FROM code_infractions ORDER BY code ASC'
+      `SELECT c.*,
+              COALESCE((SELECT COUNT(*)::int FROM code_infraction_documents d WHERE d.code_infraction_id = c.id), 0) AS docs_count
+       FROM code_infractions c
+       ORDER BY c.code ASC`
     );
     res.json(result.rows);
   } catch (error) {
@@ -523,26 +547,6 @@ export const importCodesAndItems = async (req: Request, res: Response) => {
 // =====================================================
 // 📎 DOCUMENTS DES CODES D'INFRACTIONS
 // =====================================================
-
-let codeDocumentsTableEnsured = false;
-const ensureCodeDocumentsTable = async () => {
-  if (codeDocumentsTableEnsured) return;
-  await db.query(`
-    CREATE TABLE IF NOT EXISTS code_infraction_documents (
-      id SERIAL PRIMARY KEY,
-      code_infraction_id INTEGER NOT NULL REFERENCES code_infractions(id) ON DELETE CASCADE,
-      filename TEXT NOT NULL,
-      mime TEXT,
-      size INTEGER,
-      storage_path TEXT,
-      file_data TEXT,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-  await db.query(`ALTER TABLE code_infraction_documents ADD COLUMN IF NOT EXISTS file_data TEXT`);
-  await db.query(`ALTER TABLE code_infraction_documents ALTER COLUMN storage_path DROP NOT NULL`).catch(() => {});
-  codeDocumentsTableEnsured = true;
-};
 
 export const getCodeDocuments = async (req: Request, res: Response) => {
   try {

@@ -232,6 +232,9 @@ export default function Infractions() {
   const [codeDocuments, setCodeDocuments] = useState<any[]>([]);
   const [selectedCodeDocument, setSelectedCodeDocument] = useState<any>(null);
   const [selectedCodeDocUrl, setSelectedCodeDocUrl] = useState<string>('');
+  const [loadingCodeDoc, setLoadingCodeDoc] = useState(false);
+  const [codeDocLoadError, setCodeDocLoadError] = useState<string | null>(null);
+  const [uploadingCodeDoc, setUploadingCodeDoc] = useState(false);
   const [openAgentsModal, setOpenAgentsModal] = useState(false);
   const [selectedContrevenantIds, setSelectedContrevenantIds] = useState<string[]>([]);
   const [contrevenantPage, setContrevenantPage] = useState(1);
@@ -441,9 +444,21 @@ export default function Infractions() {
     let revoked: string | null = null;
     const load = async () => {
       try {
-        if (!selectedCodeDocument) { setSelectedCodeDocUrl(''); return; }
+        if (!selectedCodeDocument) {
+          setSelectedCodeDocUrl('');
+          setCodeDocLoadError(null);
+          setLoadingCodeDoc(false);
+          return;
+        }
         const url = getCodeDocUrl(selectedCodeDocument);
-        if (!url) { setSelectedCodeDocUrl(''); return; }
+        if (!url) {
+          setSelectedCodeDocUrl('');
+          setCodeDocLoadError("URL du document indisponible.");
+          return;
+        }
+
+        setLoadingCodeDoc(true);
+        setCodeDocLoadError(null);
 
         let token: string | null = null;
         try {
@@ -463,22 +478,38 @@ export default function Infractions() {
         });
         if (cancelled) return;
         if (!resp.ok) {
-          setSelectedCodeDocUrl(url);
+          setSelectedCodeDocUrl('');
+          setCodeDocLoadError(
+            resp.status === 404
+              ? "Fichier introuvable sur le serveur (ancien stockage). Veuillez le re-téléverser."
+              : `Impossible d'afficher ce document (erreur ${resp.status}).`
+          );
           return;
         }
-        const blob = await resp.blob();
+        const rawBlob = await resp.blob();
         if (cancelled) return;
-        if (blob.type === 'application/json' || blob.size === 0) {
-          setSelectedCodeDocUrl(url);
+        if (rawBlob.type === 'application/json' || rawBlob.size === 0) {
+          setSelectedCodeDocUrl('');
+          setCodeDocLoadError("Contenu du document vide ou invalide. Veuillez le re-téléverser.");
           return;
         }
-        const obj = URL.createObjectURL(blob);
+        const expectedMime =
+          selectedCodeDocument?.mime ||
+          (/\.pdf$/i.test(selectedCodeDocument?.filename || '') ? 'application/pdf' : rawBlob.type);
+        const typedBlob =
+          expectedMime && rawBlob.type !== expectedMime
+            ? new Blob([rawBlob], { type: expectedMime })
+            : rawBlob;
+        const obj = URL.createObjectURL(typedBlob);
         revoked = obj;
         setSelectedCodeDocUrl(obj);
+        setCodeDocLoadError(null);
       } catch {
         if (cancelled) return;
-        const url = getCodeDocUrl(selectedCodeDocument);
-        setSelectedCodeDocUrl(url || '');
+        setSelectedCodeDocUrl('');
+        setCodeDocLoadError("Erreur réseau lors du chargement du document.");
+      } finally {
+        if (!cancelled) setLoadingCodeDoc(false);
       }
     };
     load();
@@ -489,6 +520,56 @@ export default function Infractions() {
       }
     };
   }, [selectedCodeDocument]);
+
+  const handleUploadDocumentsForCode = async (codeId: number, filesList: FileList | null) => {
+    if (!filesList || filesList.length === 0 || uploadingCodeDoc) return;
+    setUploadingCodeDoc(true);
+    try {
+      const fd = new FormData();
+      Array.from(filesList).forEach((f) => fd.append('files', f));
+      const up = await apiRequest<any>('POST', `/api/infractions/codes/${codeId}/documents`, fd);
+      if (!up.ok) {
+        toast({
+          title: 'Échec du téléversement',
+          description: up.error || "Impossible d'enregistrer le document.",
+          variant: 'destructive',
+        });
+        return;
+      }
+      const reload = await apiRequest<any>('GET', `/api/infractions/codes/${codeId}/documents`);
+      const docs = Array.isArray(reload?.data) ? reload.data : [];
+      setCodeDocuments(docs);
+      if (docs.length > 0) setSelectedCodeDocument(docs[0]);
+      queryClient.invalidateQueries({ queryKey: ['/api/infractions/codes'] });
+      toast({ title: 'Document ajouté', description: 'Le document est maintenant disponible pour ce code.' });
+    } catch (e: any) {
+      toast({
+        title: 'Erreur',
+        description: e?.message || "Erreur lors de l'envoi du document.",
+        variant: 'destructive',
+      });
+    } finally {
+      setUploadingCodeDoc(false);
+    }
+  };
+
+  const handleDeleteDocumentForCode = async (docId: number, codeId: number) => {
+    try {
+      const resp = await apiRequest<any>('DELETE', `/api/infractions/codes/documents/${docId}`);
+      if (!resp.ok) {
+        toast({ title: 'Erreur', description: resp.error || 'Suppression impossible.', variant: 'destructive' });
+        return;
+      }
+      const reload = await apiRequest<any>('GET', `/api/infractions/codes/${codeId}/documents`);
+      const docs = Array.isArray(reload?.data) ? reload.data : [];
+      setCodeDocuments(docs);
+      setSelectedCodeDocument(docs[0] || null);
+      queryClient.invalidateQueries({ queryKey: ['/api/infractions/codes'] });
+      toast({ title: 'Document supprimé' });
+    } catch {
+      toast({ title: 'Erreur', description: 'Suppression impossible.', variant: 'destructive' });
+    }
+  };
 
   // Build a safe preview URL for code documents using the API endpoint
   const getCodeDocUrl = (doc: any): string => {
@@ -3732,11 +3813,11 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
         <div className="border-b border-slate-200 bg-slate-50/70">
           <nav className="flex overflow-x-auto px-2 sm:px-3 pt-2 gap-1 subtle-scrollbar" aria-label="Navigation Infractions">
             {[
-              { id: 'infractions' as const, label: 'Infractions', icon: AlertTriangle, count: filteredInfractions.length },
-              { id: 'pv' as const, label: 'Procès-Verbaux', icon: FileText, count: filteredStats?.total_pv || 0, pending: pendingPvCount },
-              { id: 'contrevenants' as const, label: 'Contrevenants', icon: Users, count: augmentedContrevenants.length },
-              { id: 'agents' as const, label: 'Agents', icon: Shield, count: filteredAgentsByRole.length },
               { id: 'codes' as const, label: 'Codes', icon: FileText, count: Array.isArray(codes) ? codes.length : 0 },
+              { id: 'agents' as const, label: 'Agents', icon: Shield, count: filteredAgentsByRole.length },
+              { id: 'contrevenants' as const, label: 'Contrevenants', icon: Users, count: augmentedContrevenants.length },
+              { id: 'pv' as const, label: 'Procès-Verbaux', icon: FileText, count: filteredStats?.total_pv || 0, pending: pendingPvCount },
+              { id: 'infractions' as const, label: 'Infractions', icon: AlertTriangle, count: filteredInfractions.length },
               { id: 'stats' as const, label: 'Statistiques', icon: BarChart3 },
             ].map((tab) => {
               const isActive = activeTab === tab.id;
@@ -4171,25 +4252,11 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {isAdmin && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingCodeId(null);
-                            setFormCode({ code: '', nature: '', article_code: '' });
-                            setOpenManageCode(true);
-                          }}
-                          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <Plus className="w-4 h-4" />
-                          Nouveau code
-                        </button>
-                      )}
                       {isSuperAdmin && (
                         <button
                           type="button"
                           onClick={() => setLocation('/settings?tab=codes')}
-                          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-3.5 py-2 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-xl transition-colors"
+                          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-3.5 py-2 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0"
                           title="Ouvrir la configuration avancée des codes et documents dans Paramètres"
                         >
                           <FileText className="w-4 h-4 text-slate-500" />
@@ -4204,24 +4271,8 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                       <FileText className="w-10 h-10 mx-auto text-slate-300" />
                       <p className="text-sm font-semibold text-slate-800">Aucun code d&apos;infraction configuré</p>
                       <p className="text-xs text-slate-500 max-w-md mx-auto">
-                        Les codes d&apos;infraction définissent les textes réglementaires et articles utilisés lors de la saisie d&apos;une infraction et la génération des PV.
+                        Les codes d&apos;infraction sont configurés depuis Paramètres &gt; Infractions &amp; Codes.
                       </p>
-                      {isAdmin && (
-                        <div className="pt-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingCodeId(null);
-                              setFormCode({ code: '', nature: '', article_code: '' });
-                              setOpenManageCode(true);
-                            }}
-                            className="inline-flex items-center gap-2 px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0"
-                          >
-                            <Plus className="w-4 h-4" />
-                            Ajouter un premier code
-                          </button>
-                        </div>
-                      )}
                     </div>
                   ) : filteredCodes.length === 0 ? (
                     <div className="rounded-xl border border-slate-200 bg-slate-50/60 py-10 px-4 text-center text-sm text-slate-500">
@@ -4314,11 +4365,11 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                                   toast({ title: 'Erreur', description: 'Impossible de charger les documents du code' });
                                 }
                               }}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
                               title="Voir les documents du code"
                             >
                               <Eye className="w-3.5 h-3.5" />
-                              Documents
+                              Documents{typeof code.docs_count === 'number' ? ` (${code.docs_count})` : ''}
                             </button>
                           </div>
                         </div>
@@ -5712,32 +5763,76 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
             <DialogHeader>
               <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                 <DialogTitle>Documents - {selectedCodeForDocs?.code || ''}</DialogTitle>
-                {selectedCodeDocument && (
-                  <div className="flex items-center gap-2 md:mr-10">
-                    <a
-                      href={selectedCodeDocUrl || getCodeDocUrl(selectedCodeDocument)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3 py-1 border rounded text-sm hover:bg-gray-50 whitespace-nowrap shrink-0"
-                    >
-                      Ouvrir dans un nouvel onglet
-                    </a>
-                    <a
-                      href={selectedCodeDocUrl || getCodeDocUrl(selectedCodeDocument)}
-                      download={selectedCodeDocument.filename || 'document'}
-                      className="px-3 py-1 border rounded text-sm hover:bg-gray-50 whitespace-nowrap shrink-0"
-                    >
-                      Télécharger
-                    </a>
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center gap-2 md:mr-10">
+                  {isAdmin && selectedCodeForDocs?.id && (
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0">
+                      {uploadingCodeDoc ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Plus className="w-3.5 h-3.5" />
+                      )}
+                      <span>{uploadingCodeDoc ? 'Envoi...' : 'Ajouter PDF / Image'}</span>
+                      <input
+                        type="file"
+                        multiple
+                        accept="application/pdf,image/*"
+                        disabled={uploadingCodeDoc}
+                        className="hidden"
+                        onChange={(e) => {
+                          void handleUploadDocumentsForCode(selectedCodeForDocs.id, e.target.files);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  )}
+                  {selectedCodeDocument && selectedCodeDocUrl && (
+                    <>
+                      <a
+                        href={selectedCodeDocUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1 border rounded text-sm hover:bg-gray-50 whitespace-nowrap shrink-0"
+                      >
+                        Ouvrir dans un nouvel onglet
+                      </a>
+                      <a
+                        href={selectedCodeDocUrl}
+                        download={selectedCodeDocument.filename || 'document'}
+                        className="px-3 py-1 border rounded text-sm hover:bg-gray-50 whitespace-nowrap shrink-0"
+                      >
+                        Télécharger
+                      </a>
+                    </>
+                  )}
+                </div>
               </div>
             </DialogHeader>
             {codeDocuments.length === 0 ? (
               <div className="flex-1 flex items-center justify-center text-gray-500">
-                <div className="text-center">
-                  <FileText className="w-12 h-12 mx-auto mb-3 text-gray-300" />
-                  Aucun document disponible pour ce code
+                <div className="text-center space-y-3">
+                  <FileText className="w-12 h-12 mx-auto text-gray-300" />
+                  <p className="text-sm font-medium text-slate-700">Aucun document disponible pour ce code</p>
+                  {isAdmin && selectedCodeForDocs?.id && (
+                    <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap">
+                      {uploadingCodeDoc ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Plus className="w-4 h-4" />
+                      )}
+                      <span>{uploadingCodeDoc ? 'Téléversement...' : 'Joindre un document (PDF / Image)'}</span>
+                      <input
+                        type="file"
+                        multiple
+                        accept="application/pdf,image/*"
+                        disabled={uploadingCodeDoc}
+                        className="hidden"
+                        onChange={(e) => {
+                          void handleUploadDocumentsForCode(selectedCodeForDocs.id, e.target.files);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  )}
                 </div>
               </div>
             ) : (
@@ -5750,19 +5845,32 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                       </div>
                     ) : (
                       filteredCodeDocuments.map((doc: any) => (
-                        <button
+                        <div
                           key={doc.id}
-                          onClick={() => setSelectedCodeDocument(doc)}
-                          className={`w-full text-left px-3 py-2 rounded border ${selectedCodeDocument?.id === doc.id ? 'bg-blue-50 border-blue-300' : 'bg-white hover:bg-gray-50'}`}
+                          className={`w-full flex items-center justify-between gap-1 px-2.5 py-2 rounded border ${selectedCodeDocument?.id === doc.id ? 'bg-blue-50 border-blue-300' : 'bg-white hover:bg-gray-50'}`}
                         >
-                          <div className="flex items-center gap-2">
-                            <FileText className="w-4 h-4 text-blue-600" />
-                            <div>
-                              <p className="text-sm font-medium line-clamp-1">{doc.filename}</p>
-                              <p className="text-xs text-gray-500">{doc.mime || 'document'}</p>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCodeDocument(doc)}
+                            className="flex-1 min-w-0 text-left flex items-center gap-2"
+                          >
+                            <FileText className="w-4 h-4 text-blue-600 shrink-0" />
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium truncate">{doc.filename}</p>
+                              <p className="text-xs text-gray-500 truncate">{doc.mime || 'document'}</p>
                             </div>
-                          </div>
-                        </button>
+                          </button>
+                          {isAdmin && selectedCodeForDocs?.id && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteDocumentForCode(doc.id, selectedCodeForDocs.id)}
+                              className="p-1 text-red-500 hover:bg-red-50 rounded shrink-0"
+                              title="Supprimer ce document"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       ))
                     )}
                   </div>
@@ -5772,24 +5880,39 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                     <div className="h-full flex flex-col">
                       <div className="bg-white border rounded p-2 flex-1 flex items-center justify-center overflow-hidden">
                         {(() => {
-                          const rawUrl = selectedCodeDocUrl || getCodeDocUrl(selectedCodeDocument);
+                          if (loadingCodeDoc) {
+                            return (
+                              <div className="flex items-center gap-2 text-slate-500 text-sm">
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                                <span>Chargement du document...</span>
+                              </div>
+                            );
+                          }
+                          if (codeDocLoadError) {
+                            return (
+                              <div className="text-center space-y-2 p-4 max-w-md">
+                                <FileText className="w-10 h-10 mx-auto text-amber-400" />
+                                <p className="text-sm font-medium text-slate-700">{codeDocLoadError}</p>
+                              </div>
+                            );
+                          }
+                          const rawUrl = selectedCodeDocUrl;
                           if (!rawUrl) {
                             return <div className="text-gray-500 text-sm">Aperçu indisponible</div>;
                           }
 
                           const isImage = String(selectedCodeDocument?.mime || '').startsWith('image/');
                           const isPdf = String(selectedCodeDocument?.mime || '') === 'application/pdf' || /\.pdf$/i.test(selectedCodeDocument?.filename || '');
-                          const viewerUrl = isPdf ? buildPdfViewerUrl(rawUrl.startsWith('blob:') ? rawUrl : getCodeDocUrl(selectedCodeDocument)) : rawUrl;
 
                           if (isImage) {
                             return <img src={rawUrl} alt={selectedCodeDocument?.filename} className="max-h-full max-w-full object-contain" />;
                           }
 
                           if (isPdf) {
-                            return <embed src={viewerUrl} type="application/pdf" className="w-full h-full border" />;
+                            return <iframe src={rawUrl} title={selectedCodeDocument?.filename || 'Document PDF'} className="w-full h-full border-0" />;
                           }
 
-                          return <iframe src={rawUrl} className="w-full h-full" title={selectedCodeDocument?.filename} />;
+                          return <iframe src={rawUrl} className="w-full h-full border-0" title={selectedCodeDocument?.filename} />;
                         })()}
                       </div>
                     </div>
