@@ -83,7 +83,7 @@ export function OtaUpdatePrompt() {
   };
 
   return (
-    <div className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-3 w-[min(264px,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] z-[9998] bg-white dark:bg-gray-800 rounded-xl shadow-xl border border-emerald-600/35 px-3 py-2.5 animate-in slide-in-from-bottom-5">
+    <div className="fixed bottom-[calc(0.75rem+var(--app-safe-bottom,env(safe-area-inset-bottom,0px)))] left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-3 w-[min(264px,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] z-[9998] bg-white dark:bg-gray-800 rounded-xl shadow-xl border border-emerald-600/35 px-3 py-2.5 animate-in slide-in-from-bottom-5">
       <div className="flex items-center justify-between gap-2">
         <h3 className="flex-1 min-w-0 font-semibold text-gray-900 dark:text-white flex items-center justify-center gap-1.5 text-xs">
           <DownloadCloud className="h-3.5 w-3.5 text-emerald-600 shrink-0" />

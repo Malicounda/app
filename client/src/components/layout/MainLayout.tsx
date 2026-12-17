@@ -482,18 +482,25 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
               <div 
                 className={`w-full ${
                   isChromelessViewportLocked
-                    ? `h-full overflow-hidden flex flex-col ${isCarnetViewportLocked && !smsChatOpen ? 'pb-16' : ''}`
-                    : `min-h-full ${location !== '/sms' && location !== '/alerts' ? 'pb-20' : ''}`
+                    ? 'h-full overflow-hidden flex flex-col'
+                    : 'min-h-full'
                 }`}
-                style={
-                  chromeless &&
+                style={{
+                  ...(chromeless &&
                   location !== '/sms' &&
                   location !== '/alerts' &&
                   location !== '/profile' &&
                   !isCarnetViewportLocked
                     ? { paddingTop: '1.5rem' }
-                    : undefined
-                }
+                    : {}),
+                  ...(isChromelessViewportLocked
+                    ? isCarnetViewportLocked && !smsChatOpen
+                      ? { paddingBottom: 'calc(4rem + var(--app-safe-bottom, 0px))' }
+                      : {}
+                    : location !== '/sms' && location !== '/alerts'
+                      ? { paddingBottom: 'calc(5rem + var(--app-safe-bottom, 0px))' }
+                      : {}),
+                }}
               >
                 <Suspense fallback={<PageLoader />}>
                   {showRestrictedAccess ? restrictedContent : children}
@@ -526,8 +533,11 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
 
       {/* Navigation basse unifiée pour agents Alerte (téléphone, tablette et ordinateur) */}
       {chromeless && !isHunterOrGuide && !smsChatOpen && (
-        <div className="fixed bottom-0 left-0 right-0 h-16 bg-white border-t-2 border-gray-300 shadow-[0_-2px_8px_rgba(0,0,0,0.08)] flex items-center justify-center px-2 pb-safe z-[250]">
-          <div className="w-full max-w-xl h-full flex items-center justify-around">
+        <div
+          className="fixed bottom-0 left-0 right-0 bg-white border-t-2 border-gray-300 shadow-[0_-2px_8px_rgba(0,0,0,0.08)] flex items-center justify-center px-2 z-[250]"
+          style={{ paddingBottom: 'var(--app-safe-bottom, env(safe-area-inset-bottom, 0px))' }}
+        >
+          <div className="w-full max-w-xl h-16 flex items-center justify-around">
             <button
               onClick={() => setLocation((user as any)?.isSupervisorRole ? "/supervisor" : "/default-home")}
               className="flex flex-col items-center justify-center gap-0.5 px-3 py-1 active:scale-95 transition-transform"
@@ -566,8 +576,11 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
 
       {/* Navigation basse unifiée pour Chasseurs et Guides (téléphone, tablette et ordinateur) */}
       {chromeless && isHunterOrGuide && !smsChatOpen && (
-        <div className="fixed bottom-0 left-0 right-0 h-16 bg-white border-t-2 border-gray-300 shadow-[0_-2px_8px_rgba(0,0,0,0.08)] flex items-center justify-center px-2 pb-safe z-[250]">
-          <div className="w-full max-w-xl h-full flex items-center justify-around">
+        <div
+          className="fixed bottom-0 left-0 right-0 bg-white border-t-2 border-gray-300 shadow-[0_-2px_8px_rgba(0,0,0,0.08)] flex items-center justify-center px-2 z-[250]"
+          style={{ paddingBottom: 'var(--app-safe-bottom, env(safe-area-inset-bottom, 0px))' }}
+        >
+          <div className="w-full max-w-xl h-16 flex items-center justify-around">
           {user?.role === 'hunter' ? (
             <>
               {/* Chasseur: Accueil | Demande Permis | Messagerie | Profil */}

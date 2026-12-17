@@ -1975,7 +1975,8 @@ export default function HunterDashboard() {
       {activeTab === 'home' && (
         <motion.button 
           transition={{ type: 'spring', stiffness: 300, damping: 20 }}
-          className="fixed bottom-20 right-4 w-14 h-14 rounded-full shadow-lg flex items-center justify-center text-white active:scale-95 transition-colors z-[80] bg-green-600 shadow-green-600/30"
+          className="fixed right-4 w-14 h-14 rounded-full shadow-lg flex items-center justify-center text-white active:scale-95 transition-colors z-[80] bg-green-600 shadow-green-600/30"
+          style={{ bottom: 'calc(5rem + var(--app-safe-bottom, 0px))' }}
           onClick={() => {
             setLocation('/hunting-reports?new=true');
           }}

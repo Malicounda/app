@@ -1510,7 +1510,7 @@ export default function SupervisorPage() {
             </div>
 
             {/* Pied d'actions simplifié et adapté au pouce */}
-            <div className="shrink-0 border-t border-slate-100 bg-white p-3 space-y-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <div className="shrink-0 border-t border-slate-100 bg-white p-3 space-y-2 pb-[max(0.75rem,var(--app-safe-bottom,env(safe-area-inset-bottom,0px)))]">
               {!showResolveBox && (
                 <div className="flex flex-wrap items-center gap-2">
                   {detailStatus !== "resolue" ? (
@@ -1598,7 +1598,7 @@ export default function SupervisorPage() {
 
       {/* Modale Carnet de Suivi des Alertes (conservée) */}
       {showStatsModal && (
-        <div className="fixed inset-x-0 bottom-0 top-[calc(52px+env(safe-area-inset-top,0px))] sm:inset-0 z-[9995] flex items-start justify-center overflow-y-auto bg-slate-900/60 p-4 pt-4 pb-16 backdrop-blur-sm">
+        <div className="fixed inset-x-0 bottom-0 top-[calc(52px+var(--app-safe-top,env(safe-area-inset-top,0px)))] sm:inset-0 z-[9995] flex items-start justify-center overflow-y-auto bg-slate-900/60 p-4 pt-4 pb-[calc(4rem+var(--app-safe-bottom,0px))] backdrop-blur-sm">
           <div className="relative w-full max-w-lg rounded-2xl border border-slate-100 bg-white p-5 shadow-2xl">
             <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
               <div>

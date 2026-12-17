@@ -811,7 +811,16 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
 
   if (isAlerteUser) {
     return (
-      <div className={`fixed inset-0 flex flex-col overflow-hidden bg-slate-50 ${phoneView !== 'chat' ? 'pb-16' : ''}`} style={{ paddingTop: 'calc(52px + env(safe-area-inset-top, 0px))' }}>
+      <div
+        className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50"
+        style={{
+          paddingTop: 'calc(52px + var(--app-safe-top, env(safe-area-inset-top, 0px)))',
+          paddingBottom:
+            phoneView !== 'chat'
+              ? 'calc(4rem + var(--app-safe-bottom, env(safe-area-inset-bottom, 0px)))'
+              : 'var(--app-safe-bottom, env(safe-area-inset-bottom, 0px))',
+        }}
+      >
         {/* supervisor phone Messaging UI */}
         {usePhoneMessagingUi && (
           <div className="bg-white flex-1 flex flex-col min-h-0 w-full h-full relative">

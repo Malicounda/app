@@ -193,7 +193,7 @@ export default function AmodiataireNavBar({ smsChatOpen = false }: AmodiataireNa
         <nav
           aria-label="Navigation mobile Amodiataire"
           className="sm:hidden fixed bottom-0 left-0 right-0 z-[110] bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.08)]"
-          style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
+          style={{ paddingBottom: "var(--app-safe-bottom, env(safe-area-inset-bottom, 0px))" }}
         >
           <div className="grid grid-cols-5 h-14">
             {navItems.map((item) => {
