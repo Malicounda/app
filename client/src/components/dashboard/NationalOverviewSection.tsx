@@ -603,7 +603,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
     { id: "permits", label: "Permis délivrés" },
     { id: "prelevements", label: "Prélèvements" },
     ...(granularity === "yearly" ? [{ id: "faleme" as TrendAxis, label: "Plan de tir Falémé" }] : []),
-    { id: "pression", label: "Pression cynégétique" },
+    { id: "pression", label: "Suivi cynégétique" },
   ];
 
   useEffect(() => {
@@ -617,7 +617,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
 
   return (
     <div className="space-y-4 text-slate-950">
-      {/* Courbes analytiques pluriannuelles & Pression cynégétique (Archives DEFCCS + Campagne live) */}
+      {/* Courbes analytiques pluriannuelles & Suivi cynégétique (Archives DEFCCS + Campagne live) */}
       <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
         <CardHeader className="pb-3 pt-4 px-4 sm:px-5 border-b border-slate-200 space-y-3">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -1648,7 +1648,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
                   {axis === "faleme" || (axis === "prelevements" && prelevCategory === "grande_chasse")
                     ? "Taux moyen d'exécution"
                     : axis === "prelevements" && pressurePerPermit
-                    ? "Pression moy. / permis"
+                    ? "Suivi moy. / permis"
                     : "Écart-type / Coeff. var."}
                 </div>
                 <div className="font-bold text-slate-950 tabular-nums mt-0.5">
@@ -1673,7 +1673,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
               Campagne en live ({data?.currentYear || new Date().getFullYear()})
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-700">
-              Synthèse en temps réel des ratios tactiques, recettes consolidées et pression cynégétique active.
+              Synthèse en temps réel des ratios tactiques, recettes consolidées et suivi cynégétique actif.
             </DialogDescription>
           </DialogHeader>
 
@@ -1739,12 +1739,12 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
               </div>
             </div>
 
-            {/* Carte 3 : Recette totale consolidée & N° 1 Pression */}
+            {/* Carte 3 : Recette totale consolidée & N° 1 Suivi */}
             <div className="rounded-xl border border-slate-300 bg-white p-4 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold uppercase tracking-wide text-slate-900 flex items-center gap-1.5">
                   <MapPin className="h-4 w-4 text-amber-800 shrink-0" />
-                  Recette Totale & Pression
+                  Recette Totale & Suivi
                 </span>
               </div>
               <div className="space-y-0.5">
@@ -1754,7 +1754,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
                 </div>
               </div>
               <div className="border-t border-slate-200 pt-2 space-y-0.5 text-xs">
-                <div className="text-[11px] font-medium text-slate-700">N° 1 Pression cynégétique</div>
+                <div className="text-[11px] font-medium text-slate-700">N° 1 Suivi cynégétique</div>
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="font-bold text-slate-950 truncate">
                     {tactical?.topPressureRegion?.name || "-"}

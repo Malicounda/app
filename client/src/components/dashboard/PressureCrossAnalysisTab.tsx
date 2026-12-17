@@ -322,10 +322,10 @@ export function PressureCrossAnalysisTab({
           {!embedded && (
             <div>
               <CardTitle className="text-sm sm:text-base font-bold text-slate-950">
-                Croisement dynamique de la pression cynégétique (Régions × Espèces)
+                Croisement dynamique du suivi cynégétique (Régions × Espèces)
               </CardTitle>
               <p className="text-xs font-medium text-slate-700 mt-0.5">
-                Classement des régions sous pression et identification des {topDepth} espèces les plus touchées par région
+                Classement des régions suivies et identification des {topDepth} espèces les plus touchées par région
               </p>
             </div>
           )}
@@ -335,7 +335,7 @@ export function PressureCrossAnalysisTab({
         <CardContent className="p-0">
           {isLoading ? (
             <div className="py-12 text-center text-sm font-medium text-slate-700">
-              Calcul de la pression cynégétique...
+              Calcul du suivi cynégétique...
             </div>
           ) : regionSummaries.length === 0 ? (
             <div className="py-12 text-center text-sm font-medium text-slate-700">
@@ -514,7 +514,7 @@ export function PressureCrossAnalysisTab({
           </button>
           <HorizontalRankingChart
             title={`Détail des espèces prélevées - ${selectedRegionSummary.regionLabel}`}
-            subtitle={`${selectedRegionSummary.total.toLocaleString("fr-FR")} pièces abattues (${selectedRegionSummary.shareNationalPct}% de la pression nationale)`}
+            subtitle={`${selectedRegionSummary.total.toLocaleString("fr-FR")} pièces abattues (${selectedRegionSummary.shareNationalPct}% du suivi national)`}
             items={selectedRegionChartItems}
             limit={regionChartLimit}
             onLimitChange={setRegionChartLimit}

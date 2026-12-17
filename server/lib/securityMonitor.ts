@@ -891,7 +891,7 @@ async function probeRuntimeHealth(): Promise<void> {
         severity: rssMb >= 1200 ? 'critical' : 'warning',
         riskScore: rssMb >= 1200 ? 82 : 58,
         ruleId: 'OPS-MEM-01',
-        summary: `Pression mémoire élevée sur le serveur API (RSS ${rssMb} Mo, Heap ${heapUsedMb}/${heapTotalMb} Mo)`,
+        summary: `Suivi mémoire élevé sur le serveur API (RSS ${rssMb} Mo, Heap ${heapUsedMb}/${heapTotalMb} Mo)`,
         evidence: { rssMb, heapUsedMb, heapTotalMb, heapPct },
         dedupeKey: 'OPS_MEM',
       });

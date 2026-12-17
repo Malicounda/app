@@ -206,14 +206,14 @@ export default function RegionalStatsPage({ embedded = false }: RegionalStatsPag
         </CardContent>
       </Card>
 
-      {/* 3. Pression cynégétique : par département + par espèce */}
+      {/* 3. Suivi cynégétique : par département + par espèce */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
           <HorizontalRankingChart
             title={
               selectedDept
-                ? `Pression cynégétique - Secteur ${selectedDept}`
-                : `Répartition départementale de la pression cynégétique - ${regionTitle}`
+                ? `Suivi cynégétique - Secteur ${selectedDept}`
+                : `Répartition départementale du suivi cynégétique - ${regionTitle}`
             }
             subtitle="Nombre total de pièces abattues"
             boxedSubtitle

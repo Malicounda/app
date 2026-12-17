@@ -3977,7 +3977,7 @@ export default function NationalStatistics({
                 value="pression"
                 className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none rounded-lg px-3 py-1.5"
               >
-                Pression cynégétique
+                Suivi cynégétique
               </TabsTrigger>
               <TabsTrigger
                 value="infractions"
@@ -5637,11 +5637,11 @@ export default function NationalStatistics({
                     const useDeptBreakdown =
                       !isSubZoneMode && (statsRegionFilter !== "toutes" || statsDeptFilter !== "toutes");
 
-                    let chartTitle = "Répartition régionale de la pression cynégétique";
+                    let chartTitle = "Répartition régionale du suivi cynégétique";
                     let chartItems: HorizontalRankingItem[] = [];
 
                     if (isSubZoneMode) {
-                      chartTitle = `Répartition par ${geoUnitLower} de la pression cynégétique`;
+                      chartTitle = `Répartition par ${geoUnitLower} du suivi cynégétique`;
                       chartItems = subZoneStatsRows.map((z) => ({
                         label: prettyDepartment(z.zone || "Non spécifié"),
                         value: Number(z.piecesAbattues ?? 0),
@@ -5668,8 +5668,8 @@ export default function NationalStatistics({
                       chartItems = Array.from(deptMap.values());
                       chartTitle =
                         statsDeptFilter !== "toutes"
-                          ? `Pression cynégétique - Département ${statsDeptFilter}`
-                          : `Répartition départementale de la pression cynégétique - ${prettyRegion(statsRegionFilter)}`;
+                          ? `Suivi cynégétique - Département ${statsDeptFilter}`
+                          : `Répartition départementale du suivi cynégétique - ${prettyRegion(statsRegionFilter)}`;
                     } else {
                       chartItems = (filteredByRegion || []).map((r) => ({
                         label: prettyRegion(r.region || "Non spécifié"),

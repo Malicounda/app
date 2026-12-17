@@ -1,4 +1,5 @@
 import { HuntingGuideForm } from "@/components/guides/HuntingGuideForm";
+import { HuntersIcon } from "@/components/icons/CustomIcons";
 import {
     AlertDialog,
     AlertDialogAction,
@@ -12,9 +13,10 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { IdBadge } from "@/components/ui/id-badge";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/contexts/AuthContext";
@@ -23,41 +25,145 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { HuntingGuide } from "@shared/schema";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
+    Calendar,
     CheckCircle,
     Edit,
+    FileBadge,
+    History,
     Loader2,
+    Phone,
     Plus,
     Search,
     Trash2,
+    Unlink,
     UserX
 } from "lucide-react";
 import { useEffect, useState } from "react";
+
+type GuideWithAssociationCounts = HuntingGuide & {
+  username?: string;
+  zone?: string | null;
+  activeHuntersCount?: number;
+  totalAssociationsCount?: number;
+};
+
+interface GuideHunterAssociationItem {
+  id: number;
+  guideId: number;
+  hunterId: number;
+  associatedAt: string;
+  dissociatedAt?: string | null;
+  createdAt?: string;
+  isActive: boolean;
+  hunter: {
+    id: number;
+    firstName: string;
+    lastName: string;
+    phone?: string | null;
+    region?: string | null;
+    departement?: string | null;
+    nationality?: string | null;
+    permitNumber?: string | null;
+    permitType?: string | null;
+    permitStatus?: string | null;
+    idNumber?: string | null;
+  };
+}
+
+function formatDateTimeFr(value?: string | null): string {
+  if (!value) return "-";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "-";
+  return d.toLocaleString("fr-FR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 export default function GuidesPage() {
   const { user } = useAuth();
   const { toast } = useToast();
   const [showAddForm, setShowAddForm] = useState(false);
   const [showEditDialog, setShowEditDialog] = useState(false);
-  const [editGuide, setEditGuide] = useState<
-    | (HuntingGuide & { username?: string })
-    | null
-  >(null);
+  const [editGuide, setEditGuide] = useState<GuideWithAssociationCounts | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [selectedGuideForHunters, setSelectedGuideForHunters] = useState<GuideWithAssociationCounts | null>(null);
+  const [huntersModalTab, setHuntersModalTab] = useState<"active" | "history">("active");
+  const [selectedHunterFilterId, setSelectedHunterFilterId] = useState<string>("all");
+  const [confirmDissociateHunter, setConfirmDissociateHunter] = useState<{
+    guideId: number;
+    guideName: string;
+    hunterId: number;
+    hunterName: string;
+    permitNumber?: string | null;
+  } | null>(null);
 
-  // Log pour déboguer l'état de showAddForm
-  console.log('showAddForm:', showAddForm);
   const [searchTerm, setSearchTerm] = useState("");
   const [processing, setProcessing] = useState<{[key: number]: boolean}>({});
-  const [guideToDelete, setGuideToDelete] = useState<HuntingGuide | null>(null);
+  const [guideToDelete, setGuideToDelete] = useState<GuideWithAssociationCounts | null>(null);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [activeTab, setActiveTab] = useState("all");
   const itemsPerPage = 10;
 
   // Récupération des guides de chasse
-  const { data: guides = [], isLoading } = useQuery<HuntingGuide[]>({
+  const { data: guides = [], isLoading } = useQuery<GuideWithAssociationCounts[]>({
     queryKey: ["/api/guides"],
     enabled: !!user && ["admin", "agent", "sub-agent"].includes(user.role),
+  });
+
+  // Récupération des associations actives + historique pour le guide sélectionné
+  const {
+    data: guideHunterAssociations = [],
+    isLoading: isLoadingAssociations,
+  } = useQuery<GuideHunterAssociationItem[]>({
+    queryKey: ["/api/guides", selectedGuideForHunters?.id, "hunters", "history"],
+    queryFn: async () => {
+      if (!selectedGuideForHunters) return [];
+      const res = await apiRequest({
+        url: `/api/guides/${selectedGuideForHunters.id}/hunters?includeHistory=true`,
+        method: "GET",
+      });
+      return Array.isArray(res) ? res : [];
+    },
+    enabled: Boolean(selectedGuideForHunters?.id),
+  });
+
+  const activeAssociations = guideHunterAssociations.filter((a) => a.isActive);
+  const visibleActiveAssociations =
+    selectedHunterFilterId === "all"
+      ? activeAssociations
+      : activeAssociations.filter((a) => String(a.hunterId) === selectedHunterFilterId);
+
+  const dissociateHunterMutation = useMutation({
+    mutationFn: ({ guideId, hunterId }: { guideId: number; hunterId: number }) =>
+      apiRequest({
+        url: `/api/guides/${guideId}/hunters/${hunterId}`,
+        method: "DELETE",
+      }),
+    onSuccess: (_data, variables) => {
+      toast({
+        title: "Chasseur dissocié",
+        description: "L'association a été clôturée et conservée dans l'historique.",
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/guides"] });
+      queryClient.invalidateQueries({
+        queryKey: ["/api/guides", variables.guideId, "hunters", "history"],
+      });
+      setSelectedHunterFilterId("all");
+      setConfirmDissociateHunter(null);
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Erreur",
+        description: err?.message || "Impossible de dissocier ce chasseur.",
+        variant: "destructive",
+      });
+      setConfirmDissociateHunter(null);
+    },
   });
 
   // Filtrer les guides en fonction du terme de recherche
@@ -146,7 +252,7 @@ export default function GuidesPage() {
   };
 
   // Rendu du tableau de guides
-  const renderGuidesTable = (guides: HuntingGuide[]) => {
+  const renderGuidesTable = (guides: GuideWithAssociationCounts[]) => {
     // Pagination spécifique pour les guides filtrés passés en paramètre
     const startIdx = (currentPage - 1) * itemsPerPage;
     const endIdx = startIdx + itemsPerPage;
@@ -154,7 +260,7 @@ export default function GuidesPage() {
     const totalPgs = Math.ceil(guides.length / itemsPerPage);
 
     return (
-      <div className="border rounded-md">
+      <div className="border rounded-md overflow-x-auto">
         <Table>
           <TableHeader>
             <TableRow>
@@ -169,7 +275,11 @@ export default function GuidesPage() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {paginatedData.map((guide) => (
+            {paginatedData.map((guide) => {
+              const activeCount = Number(guide.activeHuntersCount ?? 0);
+              const totalCount = Number(guide.totalAssociationsCount ?? 0);
+              const deptDisplay = guide.departement || guide.zone || "";
+              return (
               <TableRow key={guide.id}>
                 <TableCell>
                   <IdBadge id={guide.id} type="guide" />
@@ -178,7 +288,7 @@ export default function GuidesPage() {
                   <span className="font-medium">{guide.lastName}</span> {guide.firstName}
                 </TableCell>
                 <TableCell>{guide.phone}</TableCell>
-                <TableCell>{guide.departement}</TableCell>
+                <TableCell>{deptDisplay}</TableCell>
                 <TableCell>{guide.region}</TableCell>
                 <TableCell>{guide.idNumber}</TableCell>
                 <TableCell>
@@ -190,10 +300,11 @@ export default function GuidesPage() {
                   </Badge>
                 </TableCell>
                 <TableCell>
-                  <div className="flex items-center space-x-2">
+                  <div className="flex items-center gap-1.5 flex-nowrap">
                     <Button
                       variant="outline"
                       size="sm"
+                      title="Modifier ce guide"
                       onClick={() => {
                         setEditGuide(guide);
                         setShowEditDialog(true);
@@ -221,6 +332,7 @@ export default function GuidesPage() {
                     <Button
                       variant="destructive"
                       size="sm"
+                      title="Supprimer ce guide"
                       onClick={() => {
                         setGuideToDelete(guide);
                         setShowDeleteDialog(true);
@@ -228,10 +340,43 @@ export default function GuidesPage() {
                     >
                       <Trash2 className="h-4 w-4" />
                     </Button>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className={`gap-1.5 px-2.5 whitespace-nowrap shrink-0 ${
+                        activeCount > 0
+                          ? "bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300"
+                          : totalCount > 0
+                          ? "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300"
+                          : "bg-white hover:bg-slate-50 text-slate-400 border-slate-200"
+                      }`}
+                      title={
+                        activeCount > 0
+                          ? `${activeCount} chasseur(s) associé(s) - Cliquer pour voir les détails et l'historique`
+                          : totalCount > 0
+                          ? `Aucun chasseur actif (${totalCount} dans l'historique) - Cliquer pour consulter`
+                          : "Aucun chasseur associé"
+                      }
+                      onClick={() => {
+                        setSelectedGuideForHunters(guide);
+                        setHuntersModalTab(activeCount > 0 ? "active" : totalCount > 0 ? "history" : "active");
+                        setSelectedHunterFilterId("all");
+                      }}
+                    >
+                      <HuntersIcon
+                        className={`h-4 w-4 shrink-0 ${
+                          activeCount > 0 ? "text-amber-500" : "text-slate-400"
+                        }`}
+                      />
+                      <span className="text-xs font-semibold tabular-nums">{activeCount}</span>
+                    </Button>
                   </div>
                 </TableCell>
               </TableRow>
-            ))}
+              );
+            })}
             {guides.length === 0 && (
               <TableRow>
                 <TableCell colSpan={8} className="h-24 text-center">
@@ -384,6 +529,288 @@ export default function GuidesPage() {
           </Tabs>
         </Card>
       )}
+
+      {/* Dialogue des chasseurs associés et de l'historique d'association */}
+      <Dialog
+        open={Boolean(selectedGuideForHunters)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSelectedGuideForHunters(null);
+            setSelectedHunterFilterId("all");
+          }
+        }}
+      >
+        <DialogContent className="w-[calc(100%-2rem)] max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl p-5">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <span className="h-8 w-8 rounded-lg bg-amber-100 flex items-center justify-center shrink-0">
+                <HuntersIcon className="h-4 w-4 text-amber-600" />
+              </span>
+              <span className="truncate">
+                Chasseurs associés - {selectedGuideForHunters?.lastName} {selectedGuideForHunters?.firstName}
+              </span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Consultez les chasseurs actuellement associés à ce guide, leur numéro de permis, l&apos;historique des associations ou dissociez un chasseur.
+            </DialogDescription>
+          </DialogHeader>
+
+          {isLoadingAssociations ? (
+            <div className="flex items-center justify-center py-10">
+              <Loader2 className="h-6 w-6 animate-spin text-amber-600" />
+            </div>
+          ) : (
+            <Tabs
+              value={huntersModalTab}
+              onValueChange={(v) => setHuntersModalTab(v as "active" | "history")}
+              className="space-y-4"
+            >
+              <TabsList className="grid w-full grid-cols-2">
+                <TabsTrigger value="active" className="gap-1.5 whitespace-nowrap">
+                  <HuntersIcon className="h-4 w-4 text-amber-500 shrink-0" />
+                  <span>Associés ({activeAssociations.length})</span>
+                </TabsTrigger>
+                <TabsTrigger value="history" className="gap-1.5 whitespace-nowrap">
+                  <History className="h-4 w-4 shrink-0" />
+                  <span>Historique ({guideHunterAssociations.length})</span>
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="active" className="space-y-3 mt-0">
+                {activeAssociations.length > 1 && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-slate-600">
+                      Sélectionner un chasseur associé
+                    </label>
+                    <Select value={selectedHunterFilterId} onValueChange={setSelectedHunterFilterId}>
+                      <SelectTrigger className="w-full bg-white">
+                        <SelectValue placeholder="Tous les chasseurs associés" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">
+                          Tous les chasseurs associés ({activeAssociations.length})
+                        </SelectItem>
+                        {activeAssociations.map((assoc) => (
+                          <SelectItem key={assoc.id} value={String(assoc.hunterId)}>
+                            <div className="flex items-center gap-2">
+                              <HuntersIcon className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                              <span>
+                                {assoc.hunter.lastName} {assoc.hunter.firstName}
+                                {assoc.hunter.permitNumber ? ` - Permis ${assoc.hunter.permitNumber}` : ""}
+                              </span>
+                            </div>
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
+                {visibleActiveAssociations.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-6 text-center text-sm text-slate-500">
+                    Aucun chasseur actuellement associé à ce guide.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {visibleActiveAssociations.map((assoc) => {
+                      const hunterFullName = `${assoc.hunter.lastName || ""} ${assoc.hunter.firstName || ""}`.trim();
+                      return (
+                        <div
+                          key={assoc.id}
+                          className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="flex items-start gap-3 min-w-0 flex-1">
+                            <div className="h-10 w-10 rounded-xl bg-amber-50 border border-amber-200/80 flex items-center justify-center shrink-0">
+                              <HuntersIcon className="h-5 w-5 text-amber-500" />
+                            </div>
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-slate-900 truncate">
+                                  {hunterFullName}
+                                </span>
+                                <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[11px]">
+                                  Actif
+                                </Badge>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+                                <span className="inline-flex items-center gap-1 font-medium text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200/70">
+                                  <FileBadge className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                                  Permis : {assoc.hunter.permitNumber || "Non renseigné"}
+                                </span>
+                                {assoc.hunter.phone && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <Phone className="h-3 w-3 text-slate-400 shrink-0" />
+                                    {assoc.hunter.phone}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500 inline-flex items-center gap-1">
+                                <Calendar className="h-3 w-3 text-slate-400 shrink-0" />
+                                Associé le {formatDateTimeFr(assoc.associatedAt)}
+                              </div>
+                            </div>
+                          </div>
+
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 gap-1.5 whitespace-nowrap shrink-0 self-end sm:self-center"
+                            onClick={() => {
+                              if (!selectedGuideForHunters) return;
+                              setConfirmDissociateHunter({
+                                guideId: selectedGuideForHunters.id,
+                                guideName: `${selectedGuideForHunters.lastName} ${selectedGuideForHunters.firstName}`.trim(),
+                                hunterId: assoc.hunterId,
+                                hunterName: hunterFullName,
+                                permitNumber: assoc.hunter.permitNumber,
+                              });
+                            }}
+                          >
+                            <Unlink className="h-3.5 w-3.5 shrink-0" />
+                            <span>Dissocier</span>
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </TabsContent>
+
+              <TabsContent value="history" className="space-y-2.5 mt-0">
+                {guideHunterAssociations.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-6 text-center text-sm text-slate-500">
+                    Aucun historique d&apos;association enregistré pour ce guide.
+                  </div>
+                ) : (
+                  guideHunterAssociations.map((assoc) => {
+                    const hunterFullName = `${assoc.hunter.lastName || ""} ${assoc.hunter.firstName || ""}`.trim();
+                    return (
+                      <div
+                        key={assoc.id}
+                        className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          assoc.isActive
+                            ? "border-emerald-200 bg-emerald-50/30"
+                            : "border-slate-200 bg-slate-50/60"
+                        }`}
+                      >
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                          <div
+                            className={`h-9 w-9 rounded-xl flex items-center justify-center shrink-0 ${
+                              assoc.isActive
+                                ? "bg-amber-50 border border-amber-200"
+                                : "bg-slate-100 border border-slate-200"
+                            }`}
+                          >
+                            <HuntersIcon
+                              className={`h-4 w-4 ${
+                                assoc.isActive ? "text-amber-500" : "text-slate-400"
+                              }`}
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-slate-900 truncate">
+                                {hunterFullName}
+                              </span>
+                              <Badge
+                                variant="outline"
+                                className={
+                                  assoc.isActive
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200 text-[11px]"
+                                    : "bg-slate-100 text-slate-600 border-slate-200 text-[11px]"
+                                }
+                              >
+                                {assoc.isActive ? "En cours" : "Dissocié"}
+                              </Badge>
+                            </div>
+                            <div className="text-xs text-slate-600">
+                              Permis : <span className="font-medium text-slate-800">{assoc.hunter.permitNumber || "Non renseigné"}</span>
+                            </div>
+                            <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
+                              <span>Associé le {formatDateTimeFr(assoc.associatedAt)}</span>
+                              {!assoc.isActive && assoc.dissociatedAt && (
+                                <span>Dissocié le {formatDateTimeFr(assoc.dissociatedAt)}</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {assoc.isActive && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 gap-1.5 whitespace-nowrap shrink-0 self-end sm:self-center"
+                            onClick={() => {
+                              if (!selectedGuideForHunters) return;
+                              setConfirmDissociateHunter({
+                                guideId: selectedGuideForHunters.id,
+                                guideName: `${selectedGuideForHunters.lastName} ${selectedGuideForHunters.firstName}`.trim(),
+                                hunterId: assoc.hunterId,
+                                hunterName: hunterFullName,
+                                permitNumber: assoc.hunter.permitNumber,
+                              });
+                            }}
+                          >
+                            <Unlink className="h-3.5 w-3.5 shrink-0" />
+                            <span>Dissocier</span>
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </TabsContent>
+            </Tabs>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirmation SCODI de dissociation chasseur-guide */}
+      <AlertDialog
+        open={Boolean(confirmDissociateHunter)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDissociateHunter(null);
+        }}
+      >
+        <AlertDialogContent className="w-[calc(100%-2rem)] max-w-md rounded-2xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Confirmer la dissociation</AlertDialogTitle>
+            <AlertDialogDescription>
+              Voulez-vous dissocier le chasseur{" "}
+              <span className="font-semibold text-slate-900">
+                {confirmDissociateHunter?.hunterName}
+              </span>
+              {confirmDissociateHunter?.permitNumber
+                ? ` (Permis ${confirmDissociateHunter.permitNumber})`
+                : ""}{" "}
+              du guide{" "}
+              <span className="font-semibold text-slate-900">
+                {confirmDissociateHunter?.guideName}
+              </span>{" "}
+              ? L&apos;association restera consultable dans l&apos;historique.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="whitespace-nowrap">Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (confirmDissociateHunter) {
+                  dissociateHunterMutation.mutate({
+                    guideId: confirmDissociateHunter.guideId,
+                    hunterId: confirmDissociateHunter.hunterId,
+                  });
+                }
+              }}
+              className="bg-red-600 hover:bg-red-700 text-white whitespace-nowrap"
+              disabled={dissociateHunterMutation.isPending}
+            >
+              {dissociateHunterMutation.isPending ? "Dissociation..." : "Dissocier"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Dialogue d'édition d'un guide (réutilise le formulaire de création) */}
       {editGuide && (

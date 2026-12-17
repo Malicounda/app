@@ -2327,79 +2327,99 @@ export default function RegionsZones() {
   return (
     <div className="w-full">
       <div className="container mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6">
-        {/* Cartes de statistiques (affichables à la demande depuis le bouton Indicateurs) */}
-        {showStatsCards && (
-        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6">
-          <div className="grid flex-1 gap-4 w-full grid-cols-2 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
-            <div className="bg-white/80 backdrop-blur-sm rounded-2xl p-4 border border-slate-200/60 shadow-sm">
-              <div className="flex items-center gap-3">
-                <div className="p-2 bg-blue-100 rounded-xl">
-                  <MapPin className="h-5 w-5 text-blue-600" />
-                </div>
-                <div>
-                  <p className="text-2xl font-bold text-slate-800">{stats.totalZones}</p>
-                  <p className="text-sm text-slate-600">Zones totales</p>
-                </div>
-              </div>
-            </div>
+        {/* Modale centrée des indicateurs de synthèse (style Synthèse des Infractions) */}
+        <Dialog open={showStatsCards} onOpenChange={setShowStatsCards}>
+          <DialogContent className="w-[calc(100%-2rem)] max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-base">
+                <BarChart3 className="h-4 w-4 text-emerald-700 shrink-0" />
+                Synthèse des Zones
+              </DialogTitle>
+              <DialogDescription className="text-xs">
+                Vue d&apos;ensemble des zones affichées, des zones actives, du personnel mobilisé et de la superficie cumulée.
+              </DialogDescription>
+            </DialogHeader>
 
-            <div className="bg-white/80 backdrop-blur-sm rounded-2xl p-4 border border-slate-200/60 shadow-sm">
-              <div className="flex items-center gap-3">
-                <div className="p-2 bg-green-100 rounded-xl">
-                  <BarChart3 className="h-5 w-5 text-green-600" />
-                </div>
-                <div>
-                  <p className="text-2xl font-bold text-slate-800">{stats.activeZones}</p>
-                  <p className="text-sm text-slate-600">Zones actives</p>
-                </div>
-              </div>
-            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-1">
+              <Card className="shadow-none border-blue-200/80 bg-blue-50/25">
+                <CardContent className="p-4 flex items-center gap-3.5">
+                  <div className="h-11 w-11 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+                    <MapPin className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium text-blue-900/80">Zones totales</div>
+                    <div className="text-2xl sm:text-3xl font-bold text-slate-950 tabular-nums leading-tight mt-0.5">
+                      {stats.totalZones}
+                    </div>
+                    <p className="text-xs text-slate-600 mt-0.5">Zones répertoriées</p>
+                  </div>
+                </CardContent>
+              </Card>
 
-            <div className="bg-white/80 backdrop-blur-sm rounded-2xl p-4 border border-slate-200/60 shadow-sm">
-              <div className="flex items-center gap-3">
-                <div className="p-2 bg-amber-100 rounded-xl">
-                  <Users className="h-5 w-5 text-amber-600" />
-                </div>
-                <div>
-                  <p className="text-2xl font-bold text-slate-800">{stats.totalPersonnel}</p>
-                  <p className="text-sm text-slate-600">Personnel</p>
-                </div>
-              </div>
-            </div>
+              <Card className="shadow-none border-emerald-200/80 bg-emerald-50/25">
+                <CardContent className="p-4 flex items-center gap-3.5">
+                  <div className="h-11 w-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                    <BarChart3 className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium text-emerald-900/80">Zones actives</div>
+                    <div className="text-2xl sm:text-3xl font-bold text-slate-950 tabular-nums leading-tight mt-0.5">
+                      {stats.activeZones}
+                    </div>
+                    <p className="text-xs text-slate-600 mt-0.5">En activité</p>
+                  </div>
+                </CardContent>
+              </Card>
 
-            <div className="bg-white/80 backdrop-blur-sm rounded-2xl p-4 border border-slate-200/60 shadow-sm">
-              <div className="flex items-center gap-3">
-                <div className="p-2 bg-purple-100 rounded-xl">
-                  <svg
-                    className="h-5 w-5 text-purple-600"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <polyline points="6 3 18 5 21 16 12 21 3 14 4 6 6 3" />
-                    <circle cx="6" cy="3" r="1.2" fill="currentColor" stroke="none" />
-                    <circle cx="18" cy="5" r="1.2" fill="currentColor" stroke="none" />
-                    <circle cx="21" cy="16" r="1.2" fill="currentColor" stroke="none" />
-                    <circle cx="12" cy="21" r="1.2" fill="currentColor" stroke="none" />
-                    <circle cx="3" cy="14" r="1.2" fill="currentColor" stroke="none" />
-                    <circle cx="4" cy="6" r="1.2" fill="currentColor" stroke="none" />
-                  </svg>
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xl sm:text-2xl font-bold text-slate-800 tabular-nums truncate">
-                    {stats.totalAreaHa.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                  </p>
-                  <p className="text-sm text-slate-600">ha</p>
-                </div>
-              </div>
+              <Card className="shadow-none border-amber-200/80 bg-amber-50/25">
+                <CardContent className="p-4 flex items-center gap-3.5">
+                  <div className="h-11 w-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                    <Users className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium text-amber-900/80">Personnel</div>
+                    <div className="text-2xl sm:text-3xl font-bold text-slate-950 tabular-nums leading-tight mt-0.5">
+                      {stats.totalPersonnel}
+                    </div>
+                    <p className="text-xs text-slate-600 mt-0.5">Guides &amp; pisteurs déclarés</p>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card className="shadow-none border-purple-200/80 bg-purple-50/25">
+                <CardContent className="p-4 flex items-center gap-3.5">
+                  <div className="h-11 w-11 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center shrink-0">
+                    <svg
+                      className="h-5 w-5 text-purple-700"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <polyline points="6 3 18 5 21 16 12 21 3 14 4 6 6 3" />
+                      <circle cx="6" cy="3" r="1.2" fill="currentColor" stroke="none" />
+                      <circle cx="18" cy="5" r="1.2" fill="currentColor" stroke="none" />
+                      <circle cx="21" cy="16" r="1.2" fill="currentColor" stroke="none" />
+                      <circle cx="12" cy="21" r="1.2" fill="currentColor" stroke="none" />
+                      <circle cx="3" cy="14" r="1.2" fill="currentColor" stroke="none" />
+                      <circle cx="4" cy="6" r="1.2" fill="currentColor" stroke="none" />
+                    </svg>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium text-purple-900/80">Superficie totale</div>
+                    <div className="text-xl sm:text-2xl font-bold text-slate-950 tabular-nums leading-tight mt-0.5 truncate">
+                      {stats.totalAreaHa.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ha
+                    </div>
+                    <p className="text-xs text-slate-600 mt-0.5">Cumul des zones filtrées</p>
+                  </div>
+                </CardContent>
+              </Card>
             </div>
-          </div>
-        </div>
-        )}
+          </DialogContent>
+        </Dialog>
 
         {/* Carte d'information principale supprimée pour optimiser l'espace dans l'entête */}
 
@@ -2503,14 +2523,12 @@ export default function RegionsZones() {
             </Button>
             <Button
               type="button"
-              variant={showStatsCards ? "default" : "outline"}
-              onClick={() => setShowStatsCards((prev) => !prev)}
-              className={`h-10 px-3.5 rounded-xl flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
-                showStatsCards ? "bg-emerald-700 hover:bg-emerald-800 text-white" : "bg-white/90 border-slate-300 text-slate-700 hover:bg-slate-50"
-              }`}
-              title={showStatsCards ? "Masquer les indicateurs" : "Afficher les indicateurs de synthèse"}
+              variant="outline"
+              onClick={() => setShowStatsCards(true)}
+              className="h-10 px-3.5 rounded-xl flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 bg-white hover:bg-slate-50 border-slate-300 text-slate-800 font-semibold shadow-xs"
+              title="Ouvrir la synthèse des indicateurs des zones"
             >
-              <BarChart3 className="h-4 w-4 shrink-0" />
+              <BarChart3 className="h-4 w-4 text-emerald-700 shrink-0" />
               <span>Indicateurs</span>
             </Button>
             {showExportCsv && (

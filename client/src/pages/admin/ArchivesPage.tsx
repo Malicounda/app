@@ -399,12 +399,12 @@ export default function ArchivesPage() {
       return (resp as any).data;
     },
     onSuccess: (res: any) => {
-      toast.success(`Pression régionale importée (${res?.saved ?? 0} entrées enregistrées).`);
+      toast.success(`Suivi régional importé (${res?.saved ?? 0} entrées enregistrées).`);
       setPressurePreviewOpen(false);
       setPressurePreviewRows([]);
       invalidateArchives();
     },
-    onError: (err: any) => toast.error(err?.message || "Échec de l'import pression régionale"),
+    onError: (err: any) => toast.error(err?.message || "Échec de l'import suivi régional"),
   });
 
   const deletePressureYearMutation = useMutation({
@@ -414,7 +414,7 @@ export default function ArchivesPage() {
       return resp;
     },
     onSuccess: () => {
-      toast.success("Archive de pression régionale supprimée pour cette campagne.");
+      toast.success("Archive de suivi régional supprimée pour cette campagne.");
       setDeletePressureYear(null);
       setPressureSelectedYear("all");
       invalidateArchives();
@@ -471,10 +471,10 @@ export default function ArchivesPage() {
             [2026, "2025-2026", "SAINT-LOUIS", "Sarcelle d'été", "Gibier d'eau", 1790],
             [2026, "2025-2026", "KÉDOUGOU", "Guib harnaché", "Grande chasse", 1],
           ];
-    exportMultiSheetXlsx("archives_pression_regionale_scodi", [
-      { name: "Pression_Regionale", headers, rows: body },
+    exportMultiSheetXlsx("archives_suivi_regional_scodi", [
+      { name: "Suivi_Regional", headers, rows: body },
     ]);
-    toast.success("Fichier Excel Pression régionale généré");
+    toast.success("Fichier Excel Suivi régional généré");
   };
 
   const saveRowMutation = useMutation({
@@ -992,7 +992,7 @@ export default function ArchivesPage() {
               value="pression-regionale"
               className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
             >
-              Pression régionale (Tab. 3)
+              Suivi régional (Tab. 3)
             </TabsTrigger>
           </TabsList>
 
@@ -1489,7 +1489,7 @@ export default function ArchivesPage() {
                   Archives Régions × Espèces (Tableau 3 DEFCCS)
                 </CardTitle>
                 <p className="text-xs text-slate-700 mt-0.5">
-                  Alimente le croisement dynamique Pression cynégétique dans Statistiques Nationales -&gt; Vue d'ensemble
+                  Alimente le croisement dynamique Suivi cynégétique dans Statistiques Nationales -&gt; Vue d'ensemble
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1633,7 +1633,7 @@ export default function ArchivesPage() {
         <DialogContent className="w-[calc(100%-2rem)] max-w-3xl max-h-[85vh] flex flex-col bg-white text-slate-950">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-slate-950">
-              Aperçu import Pression régionale - {pressurePreviewName}
+              Aperçu import Suivi régional - {pressurePreviewName}
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-700">
               {pressurePreviewRows.length} ligne(s) Région × Espèce détectée(s).
@@ -1690,7 +1690,7 @@ export default function ArchivesPage() {
         <DialogContent className="w-[calc(100%-2rem)] max-w-sm bg-white text-slate-950">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-slate-950">
-              Supprimer la pression archivée {deletePressureYear} ?
+              Supprimer le suivi archivé {deletePressureYear} ?
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-700">
               Toutes les lignes Régions × Espèces archivées pour l'année {deletePressureYear} seront supprimées.

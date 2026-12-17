@@ -1277,7 +1277,7 @@ router.get('/chasse/pressure', isAuthenticated, async (req: Request, res: Respon
     });
   } catch (error) {
     console.error('Erreur GET /api/archives/chasse/pressure:', error);
-    return res.status(500).json({ message: 'Erreur lors du chargement de la pression cynégétique archivée' });
+    return res.status(500).json({ message: 'Erreur lors du chargement du suivi cynégétique archivé' });
   }
 });
 
@@ -1355,7 +1355,7 @@ router.post('/chasse/pressure/import', isAuthenticated, isAdmin, async (req: Req
     return res.json({ success: true, saved });
   } catch (error) {
     console.error('Erreur POST /api/archives/chasse/pressure/import:', error);
-    return res.status(500).json({ message: 'Erreur lors de l\'import de la pression régionale' });
+    return res.status(500).json({ message: 'Erreur lors de l\'import du suivi régional' });
   }
 });
 

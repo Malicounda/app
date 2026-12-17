@@ -51,6 +51,7 @@ router.get('/', isAuthenticated, async (req, res) => {
           hg.first_name AS "firstName",
           hg.last_name AS "lastName",
           hg.phone,
+          hg.departement AS "departement",
           hg.departement AS "zone",
           hg.region,
           hg.id_number AS "idNumber",
@@ -60,7 +61,17 @@ router.get('/', isAuthenticated, async (req, res) => {
           hg.user_id AS "userId",
           hg.zone_id AS "zoneId",
           hg.domain_id AS "domainId",
-          u.username AS "username"
+          u.username AS "username",
+          COALESCE((
+            SELECT COUNT(*)::int
+            FROM guide_hunter_associations gha
+            WHERE gha.guide_id = hg.id AND gha.is_active = TRUE
+          ), 0) AS "activeHuntersCount",
+          COALESCE((
+            SELECT COUNT(*)::int
+            FROM guide_hunter_associations gha
+            WHERE gha.guide_id = hg.id
+          ), 0) AS "totalAssociationsCount"
         FROM hunting_guides hg
         LEFT JOIN users u ON hg.user_id = u.id
         WHERE hg.region = ${requester.region}
@@ -73,6 +84,7 @@ router.get('/', isAuthenticated, async (req, res) => {
           hg.first_name AS "firstName",
           hg.last_name AS "lastName",
           hg.phone,
+          hg.departement AS "departement",
           hg.departement AS "zone",
           hg.region,
           hg.id_number AS "idNumber",
@@ -82,7 +94,17 @@ router.get('/', isAuthenticated, async (req, res) => {
           hg.user_id AS "userId",
           hg.zone_id AS "zoneId",
           hg.domain_id AS "domainId",
-          u.username AS "username"
+          u.username AS "username",
+          COALESCE((
+            SELECT COUNT(*)::int
+            FROM guide_hunter_associations gha
+            WHERE gha.guide_id = hg.id AND gha.is_active = TRUE
+          ), 0) AS "activeHuntersCount",
+          COALESCE((
+            SELECT COUNT(*)::int
+            FROM guide_hunter_associations gha
+            WHERE gha.guide_id = hg.id
+          ), 0) AS "totalAssociationsCount"
         FROM hunting_guides hg
         LEFT JOIN users u ON hg.user_id = u.id
         WHERE LOWER(hg.departement) = LOWER(${sectorDepartement})
@@ -96,6 +118,7 @@ router.get('/', isAuthenticated, async (req, res) => {
           hg.first_name AS "firstName",
           hg.last_name AS "lastName",
           hg.phone,
+          hg.departement AS "departement",
           hg.departement AS "zone",
           hg.region,
           hg.id_number AS "idNumber",
@@ -105,7 +128,17 @@ router.get('/', isAuthenticated, async (req, res) => {
           hg.user_id AS "userId",
           hg.zone_id AS "zoneId",
           hg.domain_id AS "domainId",
-          u.username AS "username"
+          u.username AS "username",
+          COALESCE((
+            SELECT COUNT(*)::int
+            FROM guide_hunter_associations gha
+            WHERE gha.guide_id = hg.id AND gha.is_active = TRUE
+          ), 0) AS "activeHuntersCount",
+          COALESCE((
+            SELECT COUNT(*)::int
+            FROM guide_hunter_associations gha
+            WHERE gha.guide_id = hg.id
+          ), 0) AS "totalAssociationsCount"
         FROM hunting_guides hg
         LEFT JOIN users u ON hg.user_id = u.id
         ORDER BY hg.last_name, hg.first_name
@@ -604,14 +637,17 @@ router.get('/:id/hunters', isAuthenticated, async (req, res) => {
 
     const requesterRole = String(((req as any).user || (req as any).session?.user)?.role || '').toLowerCase();
     const isGuideCaller = requesterRole === 'hunting-guide' || requesterRole === 'guide';
+    const includeHistory = String(req.query.includeHistory ?? 'false').toLowerCase() === 'true';
 
-    // Récupérer les associations actives avec les informations des chasseurs et leur numéro de permis
+    // Récupérer les associations (actives seules par défaut, ou tout l'historique si includeHistory=true)
     const rows: any[] = await db.execute(sql`
       SELECT
         gha.id,
         gha.guide_id AS "guideId",
         gha.hunter_id AS "hunterId",
         gha.associated_at AS "associatedAt",
+        gha.dissociated_at AS "dissociatedAt",
+        gha.created_at AS "createdAt",
         gha.is_active AS "isActive",
         h.first_name AS "hunter.firstName",
         h.last_name AS "hunter.lastName",
@@ -626,11 +662,26 @@ router.get('/:id/hunters', isAuthenticated, async (req, res) => {
           WHERE p.hunter_id = h.id
           ORDER BY (CASE WHEN p.status = 'active' THEN 0 ELSE 1 END), p.expiry_date DESC NULLS LAST, p.id DESC
           LIMIT 1
-        ) AS "hunter.permitNumber"
+        ) AS "hunter.permitNumber",
+        (
+          SELECT p.type
+          FROM permits p
+          WHERE p.hunter_id = h.id
+          ORDER BY (CASE WHEN p.status = 'active' THEN 0 ELSE 1 END), p.expiry_date DESC NULLS LAST, p.id DESC
+          LIMIT 1
+        ) AS "hunter.permitType",
+        (
+          SELECT p.status
+          FROM permits p
+          WHERE p.hunter_id = h.id
+          ORDER BY (CASE WHEN p.status = 'active' THEN 0 ELSE 1 END), p.expiry_date DESC NULLS LAST, p.id DESC
+          LIMIT 1
+        ) AS "hunter.permitStatus"
       FROM guide_hunter_associations gha
       INNER JOIN hunters h ON gha.hunter_id = h.id
-      WHERE gha.guide_id = ${guideId} AND gha.is_active = TRUE
-      ORDER BY gha.associated_at DESC
+      WHERE gha.guide_id = ${guideId}
+        ${includeHistory ? sql`` : sql`AND gha.is_active = TRUE`}
+      ORDER BY gha.is_active DESC, gha.associated_at DESC
     ` as any) as any[];
 
     // Restructurer les données pour avoir un objet hunter imbriqué (sans exposer le CNI au guide)
@@ -639,6 +690,8 @@ router.get('/:id/hunters', isAuthenticated, async (req, res) => {
       guideId: row.guideId,
       hunterId: row.hunterId,
       associatedAt: row.associatedAt,
+      dissociatedAt: row.dissociatedAt ?? null,
+      createdAt: row.createdAt ?? row.associatedAt,
       isActive: row.isActive,
       hunter: {
         id: row.hunterId,
@@ -649,6 +702,8 @@ router.get('/:id/hunters', isAuthenticated, async (req, res) => {
         departement: row['hunter.departement'] ?? null,
         nationality: row['hunter.nationality'] ?? null,
         permitNumber: row['hunter.permitNumber'] ?? null,
+        permitType: row['hunter.permitType'] ?? null,
+        permitStatus: row['hunter.permitStatus'] ?? null,
         ...(isGuideCaller ? {} : { idNumber: row['hunter.idNumber'] }),
       }
     }));
@@ -678,11 +733,11 @@ router.delete('/:id/hunters/:hunterId', isAuthenticated, async (req, res) => {
     ) as any[];
     const guideId = gRows[0]?.id ? Number(gRows[0].id) : rawGuideId;
 
-    // Marquer l'association comme inactive au lieu de la supprimer
+    // Marquer l'association active comme inactive au lieu de la supprimer
     const updated = await db.execute(sql`
       UPDATE guide_hunter_associations
       SET is_active = FALSE, dissociated_at = NOW()
-      WHERE guide_id = ${guideId} AND hunter_id = ${hunterId}
+      WHERE guide_id = ${guideId} AND hunter_id = ${hunterId} AND is_active = TRUE
       RETURNING *
     ` as any) as any[];
 
