@@ -109,7 +109,7 @@ export default function GuideDashboard() {
       }
     },
     enabled: !!user?.id && isHuntingGuide,
-    refetchOnMount: false,
+    refetchOnMount: true,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     placeholderData: keepPreviousData,
@@ -141,12 +141,12 @@ export default function GuideDashboard() {
       }
     },
     enabled: !!guideInfo?.id,
-    refetchOnMount: false,
+    refetchOnMount: true,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     placeholderData: keepPreviousData,
     refetchIntervalInBackground: false,
-    staleTime: 5 * 60_000,
+    staleTime: 60_000,
   });
 
   // Déclarations (taxes) de tous les chasseurs associés au guide
@@ -182,7 +182,7 @@ export default function GuideDashboard() {
         throw err;
       }
     },
-    refetchOnMount: false,
+    refetchOnMount: true,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     placeholderData: keepPreviousData,
@@ -229,7 +229,7 @@ export default function GuideDashboard() {
       writeOfflineSnapshot(user?.id, "guide_permits", map);
       return map;
     },
-    refetchOnMount: false,
+    refetchOnMount: true,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     placeholderData: keepPreviousData,

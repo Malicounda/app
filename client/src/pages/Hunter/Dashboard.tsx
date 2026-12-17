@@ -427,7 +427,7 @@ export default function HunterDashboard() {
       }
     },
     staleTime: 10 * 60_000,
-    refetchOnMount: false,
+    refetchOnMount: true,
     refetchOnWindowFocus: false,
     placeholderData: keepPreviousData,
   });
@@ -568,7 +568,7 @@ export default function HunterDashboard() {
       }
     },
     staleTime: 5 * 60_000,
-    refetchOnMount: false,
+    refetchOnMount: true,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
   });
@@ -598,7 +598,8 @@ export default function HunterDashboard() {
 
   // Récupération des permis
   const { data: permits = [], isLoading: permitsLoading, error: permitsError } = useQuery({
-    queryKey: ['hunter-permits'],
+    queryKey: ['hunter-permits', user?.id],
+    enabled: Boolean(user?.id),
     initialData: () => readOfflineSnapshot<HunterPermit[]>(user?.id, 'hunter_permits')?.data,
     initialDataUpdatedAt: 0,
     queryFn: async () => {
@@ -624,7 +625,7 @@ export default function HunterDashboard() {
         throw err;
       }
     },
-    refetchOnMount: false,
+    refetchOnMount: true,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     placeholderData: keepPreviousData,
@@ -634,7 +635,8 @@ export default function HunterDashboard() {
 
   // Récupération des documents
   const { data: documents = [], isLoading: documentsLoading, error: documentsError } = useQuery({
-    queryKey: ['hunter-documents'],
+    queryKey: ['hunter-documents', user?.id],
+    enabled: Boolean(user?.id),
     initialData: () => readOfflineSnapshot<HunterDocument[]>(user?.id, 'hunter_documents')?.data,
     initialDataUpdatedAt: 0,
     queryFn: async () => {
@@ -660,7 +662,7 @@ export default function HunterDashboard() {
         throw err;
       }
     },
-    refetchOnMount: false,
+    refetchOnMount: true,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     placeholderData: keepPreviousData,
@@ -670,7 +672,8 @@ export default function HunterDashboard() {
 
   // Vérification de l'association avec un guide
   const { data: guideStatus } = useQuery({
-    queryKey: ['hunter-active-guide'],
+    queryKey: ['hunter-active-guide', user?.id],
+    enabled: Boolean(user?.id),
     initialData: () => readOfflineSnapshot<{ hasActiveGuide: boolean }>(user?.id, 'hunter_active_guide')?.data,
     initialDataUpdatedAt: 0,
     queryFn: async () => {
@@ -694,15 +697,16 @@ export default function HunterDashboard() {
       }
       return existing ?? { hasActiveGuide: false };
     },
-    refetchOnMount: false,
+    refetchOnMount: true,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
-    staleTime: 5 * 60_000,
+    staleTime: 60_000,
   });
 
   // Statut de vérification / validation du dossier par l'administration (tenant compte de la campagne)
   const { data: dossierStatus } = useQuery({
-    queryKey: ['hunter-dossier-status'],
+    queryKey: ['hunter-dossier-status', user?.id],
+    enabled: Boolean(user?.id),
     initialData: () =>
       readOfflineSnapshot<{
         status: 'pending' | 'validated' | 'rejected';
@@ -753,7 +757,7 @@ export default function HunterDashboard() {
         }
       );
     },
-    refetchOnMount: false,
+    refetchOnMount: true,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     staleTime: 5 * 60_000,
@@ -781,7 +785,7 @@ export default function HunterDashboard() {
         return existing ?? [];
       }
     },
-    refetchOnMount: false,
+    refetchOnMount: true,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     staleTime: 5 * 60_000,
