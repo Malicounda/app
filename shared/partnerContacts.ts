@@ -269,7 +269,9 @@ export function formatPartnerModuleLabelFr(moduleKey?: string | null): string {
   const map: Record<string, string> = {
     hunters: 'Chasseurs',
     permits: 'Permis de chasse',
+    declarations: "Déclarations d'abattage",
     hunting_reports: "Déclarations d'abattage",
+    taxes: "Taxes d'abattage",
     hunting_guides: 'Guides de chasse',
     guides: 'Guides de chasse',
     amodiataires: 'Amodiataires',

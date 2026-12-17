@@ -1824,7 +1824,7 @@ router.get('/activity-directory', async (_req: Request, res: Response) => {
       logsByKey.get(kId)!.push(l);
     }
 
-    const ONLINE_THRESHOLD_MS = 15 * 60 * 1000;
+    const ONLINE_THRESHOLD_MS = 3 * 60 * 1000;
     const nowMs = Date.now();
 
     interface PartnerDirectoryItem {
@@ -1965,9 +1965,12 @@ router.get('/activity-directory', async (_req: Request, res: Response) => {
         ensureBucketForIdentifier(s.phone_normalized);
       }
       for (const d of keyDevices) {
-        ensureBucketForIdentifier(d.phone_normalized);
+        if (String(d.status || '').toLowerCase() === 'approved') {
+          ensureBucketForIdentifier(d.phone_normalized);
+        }
       }
       for (const l of keyLogs) {
+        if (!l.allowed) continue;
         if (l.partner_phone) {
           ensureBucketForIdentifier(l.partner_phone);
         } else if (buckets.length === 0) {
@@ -2024,6 +2027,16 @@ router.get('/activity-directory', async (_req: Request, res: Response) => {
           if (!l.allowed) continue;
           const op = String(l.operation || 'read').toLowerCase();
           const modKey = String(l.module_key || '').trim();
+          const pathStr = String(l.path || '');
+          const isLegacyMediaPreview =
+            op === 'download' &&
+            pathStr.includes('/media/') &&
+            !pathStr.includes('download=1');
+
+          if (op === 'media_view' || isLegacyMediaPreview) {
+            // Aperçu / miniature photo automatique lors de l'observation d'une table : ne pas compter en téléchargement
+            continue;
+          }
 
           if (op === 'connect') {
             connectCount += 1;
@@ -2043,7 +2056,7 @@ router.get('/activity-directory', async (_req: Request, res: Response) => {
             }
           } else if (op === 'read') {
             readCount += 1;
-            if (modKey && modKey !== 'session') {
+            if (modKey && modKey !== 'session' && modKey !== 'catalog') {
               const prev = consultedMap.get(modKey);
               if (!prev) {
                 consultedMap.set(modKey, { count: 1, lastAt: createdAtIso });
@@ -2154,7 +2167,16 @@ router.get('/activity-directory', async (_req: Request, res: Response) => {
               lastAt: info.lastAt,
             }))
             .sort((a, b2) => b2.count - a.count),
-          recentLogs: allLogs.slice(0, 15).map((l) => ({
+          recentLogs: allLogs
+            .filter((l) => {
+              const op = String(l.operation || 'read').toLowerCase();
+              const pathStr = String(l.path || '');
+              if (op === 'media_view') return false;
+              if (op === 'download' && pathStr.includes('/media/') && !pathStr.includes('download=1')) return false;
+              return true;
+            })
+            .slice(0, 15)
+            .map((l) => ({
             id: Number(l.id),
             operation: String(l.operation || 'read'),
             moduleKey: String(l.module_key || 'system'),

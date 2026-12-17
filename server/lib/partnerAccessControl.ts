@@ -168,6 +168,29 @@ export async function ensurePartnerAccessControlTables(): Promise<void> {
         CREATE INDEX IF NOT EXISTS idx_api_partner_devices_key_id
         ON api_partner_devices(key_id, status)
       `);
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS api_partner_messages (
+          id SERIAL PRIMARY KEY,
+          app_id INTEGER NOT NULL,
+          key_id INTEGER NOT NULL REFERENCES api_partner_keys(id) ON DELETE CASCADE,
+          partner_identifier TEXT NOT NULL,
+          partner_name TEXT,
+          sender_type VARCHAR(20) NOT NULL,
+          message_text TEXT NOT NULL,
+          telegram_message_id BIGINT,
+          read_by_partner BOOLEAN NOT NULL DEFAULT FALSE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await db.execute(sql`
+        CREATE INDEX IF NOT EXISTS idx_api_partner_messages_thread
+        ON api_partner_messages(key_id, partner_identifier, created_at DESC)
+      `);
+      await db.execute(sql`
+        CREATE INDEX IF NOT EXISTS idx_api_partner_messages_tg
+        ON api_partner_messages(telegram_message_id)
+        WHERE telegram_message_id IS NOT NULL
+      `);
     })().catch((err) => {
       accessInitPromise = null;
       throw err;
@@ -448,4 +471,58 @@ function mapDeviceRow(r: Record<string, any>): PartnerDeviceRecord {
     lastSeenAt: r.last_seen_at || null,
     createdAt: r.created_at,
   };
+}
+
+export async function markPartnerSessionOffline(params: {
+  keyId: number;
+  phoneNormalized: string;
+  sessionToken?: string | null;
+}): Promise<boolean> {
+  await ensurePartnerAccessControlTables();
+  const norm = normalizePartnerPhone(params.phoneNormalized);
+  if (!norm) return false;
+  const tok = String(params.sessionToken || '').trim();
+  const res = tok
+    ? await db.execute(sql`
+        UPDATE api_partner_sessions
+        SET last_seen_at = NOW() - INTERVAL '15 minutes'
+        WHERE key_id = ${params.keyId}
+          AND phone_normalized = ${norm}
+          AND session_token = ${tok}
+        RETURNING key_id
+      `)
+    : await db.execute(sql`
+        UPDATE api_partner_sessions
+        SET last_seen_at = NOW() - INTERVAL '15 minutes'
+        WHERE key_id = ${params.keyId}
+          AND phone_normalized = ${norm}
+        RETURNING key_id
+      `);
+  return extractRows(res).length > 0;
+}
+
+export async function deletePartnerSessionByToken(params: {
+  keyId: number;
+  phoneNormalized: string;
+  sessionToken?: string | null;
+}): Promise<boolean> {
+  await ensurePartnerAccessControlTables();
+  const norm = normalizePartnerPhone(params.phoneNormalized);
+  if (!norm) return false;
+  const tok = String(params.sessionToken || '').trim();
+  const res = tok
+    ? await db.execute(sql`
+        DELETE FROM api_partner_sessions
+        WHERE key_id = ${params.keyId}
+          AND phone_normalized = ${norm}
+          AND session_token = ${tok}
+        RETURNING key_id
+      `)
+    : await db.execute(sql`
+        DELETE FROM api_partner_sessions
+        WHERE key_id = ${params.keyId}
+          AND phone_normalized = ${norm}
+        RETURNING key_id
+      `);
+  return extractRows(res).length > 0;
 }

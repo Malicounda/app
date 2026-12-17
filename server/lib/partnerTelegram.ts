@@ -436,3 +436,61 @@ export function verifyTelegramSecretHeader(expectedSecret: string, receivedHeade
   const b = Buffer.from(rec, 'utf8');
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
+
+export async function notifyAdminTelegramPartnerMessage(params: {
+  appName: string;
+  keyLabel: string;
+  partnerName: string;
+  partnerIdentifier: string;
+  messageText: string;
+}): Promise<number | null> {
+  try {
+    const cfg = await getPartnerTelegramConfig();
+    if (!cfg.enabled) return null;
+
+    const who = params.partnerName
+      ? `<b>${escapeTelegramHtml(params.partnerName)}</b> (<code>${escapeTelegramHtml(params.partnerIdentifier)}</code>)`
+      : `<code>${escapeTelegramHtml(params.partnerIdentifier)}</code>`;
+
+    const text = [
+      `💬 <b>Message Partenaire SYSCoDi</b>`,
+      `Partenaire : <b>${escapeTelegramHtml(params.appName)}</b> - ${escapeTelegramHtml(params.keyLabel)}`,
+      `Contact : ${who}`,
+      ``,
+      escapeTelegramHtml(params.messageText),
+      ``,
+      `<i>↩️ Répondez directement à ce message Telegram pour écrire au partenaire dans son portail.</i>`,
+    ].join('\n');
+
+    const sent = await telegramApiJson(cfg.botToken, 'sendMessage', {
+      chat_id: cfg.adminChatId,
+      parse_mode: 'HTML',
+      text: text.slice(0, 4000),
+    });
+    const msgId = Number(sent?.message_id || 0);
+    return Number.isFinite(msgId) && msgId > 0 ? msgId : null;
+  } catch (err) {
+    console.warn('[Partner Telegram] notify chat message skipped:', err);
+    return null;
+  }
+}
+
+export async function sendTelegramPlainNotification(params: {
+  botToken: string;
+  chatId: string | number;
+  text: string;
+  replyToMessageId?: number;
+}): Promise<number | null> {
+  try {
+    const sent = await telegramApiJson(params.botToken, 'sendMessage', {
+      chat_id: params.chatId,
+      parse_mode: 'HTML',
+      text: params.text.slice(0, 4000),
+      ...(params.replyToMessageId ? { reply_to_message_id: params.replyToMessageId } : {}),
+    });
+    const msgId = Number(sent?.message_id || 0);
+    return Number.isFinite(msgId) && msgId > 0 ? msgId : null;
+  } catch {
+    return null;
+  }
+}

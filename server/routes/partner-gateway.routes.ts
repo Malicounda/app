@@ -30,11 +30,15 @@ import {
   type PaymentProviderCode,
 } from '../lib/partnerBilling.js';
 import {
+  deletePartnerSessionByToken,
   ensurePartnerAccessControlTables,
+  findPartnerContactByIdentifier,
   getActivePartnerSessionDevice,
   isPartnerEmail,
   isPhoneInAllowedList,
+  markPartnerSessionOffline,
   normalizePartnerPhone,
+  parseKeyAllowedContacts,
   parseKeyAllowedPhones,
   updatePartnerDeviceStatus,
   upsertPartnerDeviceCheck,
@@ -46,7 +50,9 @@ import {
   escapeTelegramHtml,
   getPartnerTelegramConfig,
   notifyAdminTelegramDevicePending,
+  notifyAdminTelegramPartnerMessage,
   notifyAdminTelegramPaymentPending,
+  sendTelegramPlainNotification,
   updateTelegramCallbackMessage,
   verifyTelegramSecretHeader,
 } from '../lib/partnerTelegram.js';
@@ -318,6 +324,7 @@ async function authenticatePartnerKey(
   }
 
   const allowedPhones = parseKeyAllowedPhones(row.allowed_phones);
+  const allowedContacts = parseKeyAllowedContacts(row.allowed_contacts, row.allowed_phones);
   const requireDeviceApproval = Boolean(row.require_device_approval);
   const phoneRestricted = allowedPhones.length > 0;
 
@@ -558,8 +565,10 @@ async function authenticatePartnerKey(
     billingAccess,
     pendingPaymentSummary,
     allowedPhones,
+    allowedContacts,
     requireDeviceApproval,
     partnerPhone: reqPartnerPhone || null,
+    partnerSessionToken: reqPartnerSession || null,
     requireUserContext: Boolean(row.require_user_context) || policy.enforceUserIntersection,
     allowedDomains: parseJsonValue<string[]>(row.allowed_domains, []).map((d) => String(d).toUpperCase()),
     permissions: parseJsonValue<Record<string, { read: boolean; fields: string[] }>>(row.permissions, {}),
@@ -723,6 +732,10 @@ router.post('/session/connect', async (req: Request, res: Response) => {
       durationMs: Date.now() - ctx.startedAt,
     });
 
+    const matchedContact = phoneNormalized
+      ? findPartnerContactByIdentifier(ctx.allowedContacts, phoneNormalized)
+      : (ctx.allowedContacts.length === 1 ? ctx.allowedContacts[0] : null);
+
     res.json({
       ok: true,
       sessionToken,
@@ -730,6 +743,15 @@ router.post('/session/connect', async (req: Request, res: Response) => {
       phoneRequired: phoneRestricted || ctx.requireDeviceApproval,
       deviceApprovalRequired: ctx.requireDeviceApproval,
       application: { id: ctx.appId, name: ctx.appName, clientType: ctx.clientType },
+      contact: matchedContact
+        ? {
+            firstName: matchedContact.firstName || '',
+            lastName: matchedContact.lastName || '',
+            roleTitle: matchedContact.roleTitle || null,
+            phone: matchedContact.phone || null,
+            email: matchedContact.email || null,
+          }
+        : null,
       billingAccess: {
         allowed: ctx.canAccessData,
         code: ctx.billingAccess.code || null,
@@ -741,6 +763,54 @@ router.post('/session/connect', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('[Partner API Gateway] session/connect error:', error);
     res.status(500).json({ code: 'SESSION_CONNECT_ERROR', message: "Impossible d'ouvrir la session partenaire" });
+  }
+});
+
+// Déconnexion explicite du portail : supprime la session active pour passer immédiatement Hors ligne
+router.post('/session/disconnect', async (req: Request, res: Response) => {
+  try {
+    const ctx = await authenticatePartnerKey(req, res, {
+      allowExpiredForBilling: true,
+      skipSessionCheck: true,
+    });
+    if (!ctx) return;
+    const rawPhone = req.body?.identifier || req.body?.phone || ctx.partnerPhone || '';
+    const phoneNormalized = normalizePartnerPhone(rawPhone);
+    if (phoneNormalized) {
+      await deletePartnerSessionByToken({
+        keyId: ctx.keyId,
+        phoneNormalized,
+        sessionToken: req.body?.sessionToken || ctx.partnerSessionToken,
+      });
+    }
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('[Partner API Gateway] session/disconnect error:', error);
+    res.status(500).json({ ok: false });
+  }
+});
+
+// Fermeture de fenêtre du portail : passe immédiatement Hors ligne sans révoquer le jeton de reprise automatique
+router.post('/session/offline', async (req: Request, res: Response) => {
+  try {
+    const ctx = await authenticatePartnerKey(req, res, {
+      allowExpiredForBilling: true,
+      skipSessionCheck: true,
+    });
+    if (!ctx) return;
+    const rawPhone = req.body?.identifier || req.body?.phone || ctx.partnerPhone || '';
+    const phoneNormalized = normalizePartnerPhone(rawPhone);
+    if (phoneNormalized) {
+      await markPartnerSessionOffline({
+        keyId: ctx.keyId,
+        phoneNormalized,
+        sessionToken: req.body?.sessionToken || ctx.partnerSessionToken,
+      });
+    }
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('[Partner API Gateway] session/offline error:', error);
+    res.status(500).json({ ok: false });
   }
 });
 
@@ -800,6 +870,7 @@ router.get('/catalog', async (req: Request, res: Response) => {
     appName: ctx.appName,
     keyId: ctx.keyId,
     keyPrefix: ctx.keyPrefix,
+    partnerPhone: ctx.partnerPhone,
     userId: user?.id ? Number(user.id) : null,
     userRole: user?.role ? String(user.role) : null,
     moduleKey: 'catalog',
@@ -812,8 +883,21 @@ router.get('/catalog', async (req: Request, res: Response) => {
     durationMs: Date.now() - ctx.startedAt,
   });
 
+  const matchedContact = ctx.partnerPhone
+    ? findPartnerContactByIdentifier(ctx.allowedContacts, ctx.partnerPhone)
+    : (ctx.allowedContacts.length === 1 ? ctx.allowedContacts[0] : null);
+
   res.json({
     application: { id: ctx.appId, name: ctx.appName, clientType: ctx.clientType },
+    contact: matchedContact
+      ? {
+          firstName: matchedContact.firstName || '',
+          lastName: matchedContact.lastName || '',
+          roleTitle: matchedContact.roleTitle || null,
+          phone: matchedContact.phone || null,
+          email: matchedContact.email || null,
+        }
+      : null,
     intersectionModel: 'App ∩ User ∩ SuperAdminRestrictions',
     userContextActive: Boolean(user),
     modules: exposedModules,
@@ -1614,6 +1698,7 @@ router.get('/media/:moduleKey/:recordRef', async (req: Request, res: Response) =
     res.setHeader('Content-Disposition', `inline; filename="${safeFileName}"`);
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    const isExplicitDownload = String(req.query.download || '') === '1';
     logPartnerAccess({
       appId: ctx.appId,
       appName: ctx.appName,
@@ -1624,7 +1709,7 @@ router.get('/media/:moduleKey/:recordRef', async (req: Request, res: Response) =
       userRole: user?.role ? String(user.role) : null,
       domain: mod.domain,
       moduleKey: mod.key,
-      operation: 'download',
+      operation: isExplicitDownload ? 'download' : 'media_view',
       method: req.method,
       path: req.originalUrl,
       statusCode: 200,
@@ -1666,6 +1751,132 @@ router.post('/events/download', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('[Partner API Gateway] track download error:', error);
     res.status(500).json({ message: 'Impossible de journaliser le téléchargement' });
+  }
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// MESSAGERIE PARTENAIRE <-> ADMINISTRATION SYSCoDi (RELAYÉE EN TEMPS RÉEL SUR TELEGRAM)
+// ════════════════════════════════════════════════════════════════════════════
+router.get('/messages', async (req: Request, res: Response) => {
+  try {
+    const ctx = await authenticatePartnerKey(req, res, { allowExpiredForBilling: true });
+    if (!ctx) return;
+
+    const partnerIdentifier = ctx.partnerPhone || `key:${ctx.keyId}`;
+    const rows = extractRows(await db.execute(sql`
+      SELECT id, sender_type, message_text, read_by_partner, created_at
+      FROM api_partner_messages
+      WHERE key_id = ${ctx.keyId}
+        AND partner_identifier = ${partnerIdentifier}
+      ORDER BY created_at ASC, id ASC
+      LIMIT 150
+    `));
+
+    const messages = rows.map((r) => ({
+      id: Number(r.id),
+      senderType: String(r.sender_type || 'partner') as 'partner' | 'admin',
+      text: String(r.message_text || ''),
+      readByPartner: Boolean(r.read_by_partner),
+      createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+    }));
+    const unreadCount = messages.filter((m) => m.senderType === 'admin' && !m.readByPartner).length;
+
+    res.json({ ok: true, messages, unreadCount });
+  } catch (error) {
+    console.error('[Partner Messages] list error:', error);
+    res.status(500).json({ code: 'PARTNER_MESSAGES_ERROR', message: 'Impossible de charger les messages' });
+  }
+});
+
+router.post('/messages', async (req: Request, res: Response) => {
+  try {
+    const ctx = await authenticatePartnerKey(req, res, { allowExpiredForBilling: true });
+    if (!ctx) return;
+
+    const text = String(req.body?.text || req.body?.message || '').trim();
+    if (!text) {
+      return res.status(400).json({ code: 'EMPTY_MESSAGE', message: 'Veuillez saisir un message.' });
+    }
+    if (text.length > 2000) {
+      return res.status(400).json({ code: 'MESSAGE_TOO_LONG', message: 'Message trop long (2000 caractères max).' });
+    }
+
+    const partnerIdentifier = ctx.partnerPhone || `key:${ctx.keyId}`;
+    const matchedContact = ctx.partnerPhone
+      ? findPartnerContactByIdentifier(ctx.allowedContacts, ctx.partnerPhone)
+      : (ctx.allowedContacts.length === 1 ? ctx.allowedContacts[0] : null);
+    const partnerName = matchedContact
+      ? [matchedContact.firstName, matchedContact.lastName].filter(Boolean).join(' ').trim()
+      : '';
+
+    const inserted = extractRows(await db.execute(sql`
+      INSERT INTO api_partner_messages (
+        app_id, key_id, partner_identifier, partner_name,
+        sender_type, message_text, read_by_partner
+      ) VALUES (
+        ${ctx.appId},
+        ${ctx.keyId},
+        ${partnerIdentifier},
+        ${partnerName || null},
+        'partner',
+        ${text},
+        TRUE
+      )
+      RETURNING id, sender_type, message_text, read_by_partner, created_at
+    `));
+    const row = inserted[0];
+
+    const tgMessageId = await notifyAdminTelegramPartnerMessage({
+      appName: ctx.appName,
+      keyLabel: ctx.keyLabel,
+      partnerName,
+      partnerIdentifier,
+      messageText: text,
+    });
+
+    if (tgMessageId && row?.id) {
+      await db.execute(sql`
+        UPDATE api_partner_messages
+        SET telegram_message_id = ${tgMessageId}
+        WHERE id = ${Number(row.id)}
+      `).catch(() => {});
+    }
+
+    res.status(201).json({
+      ok: true,
+      telegramDelivered: Boolean(tgMessageId),
+      message: {
+        id: Number(row?.id || 0),
+        senderType: 'partner',
+        text: String(row?.message_text || text),
+        readByPartner: true,
+        createdAt: row?.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
+      },
+    });
+  } catch (error) {
+    console.error('[Partner Messages] send error:', error);
+    res.status(500).json({ code: 'PARTNER_MESSAGE_SEND_ERROR', message: "Impossible d'envoyer le message" });
+  }
+});
+
+router.post('/messages/read', async (req: Request, res: Response) => {
+  try {
+    const ctx = await authenticatePartnerKey(req, res, { allowExpiredForBilling: true });
+    if (!ctx) return;
+
+    const partnerIdentifier = ctx.partnerPhone || `key:${ctx.keyId}`;
+    await db.execute(sql`
+      UPDATE api_partner_messages
+      SET read_by_partner = TRUE
+      WHERE key_id = ${ctx.keyId}
+        AND partner_identifier = ${partnerIdentifier}
+        AND sender_type = 'admin'
+        AND read_by_partner = FALSE
+    `);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('[Partner Messages] mark read error:', error);
+    res.status(500).json({ ok: false });
   }
 });
 
@@ -2023,6 +2234,59 @@ router.post('/webhooks/telegram', async (req: Request, res: Response) => {
     }
 
     const update = req.body || {};
+
+    // Réponse texte de l'administrateur depuis Telegram vers un message partenaire (via "Répondre" / Reply)
+    if (update.message && typeof update.message === 'object') {
+      const incoming = update.message;
+      const msgChatId = String(incoming.chat?.id ?? incoming.from?.id ?? '').trim();
+      const replyText = String(incoming.text || incoming.caption || '').trim();
+      if (msgChatId && msgChatId === String(cfg.adminChatId).trim() && replyText && !replyText.startsWith('/')) {
+        const replyToId = Number(incoming.reply_to_message?.message_id || 0);
+        if (replyToId > 0) {
+          const refRows = extractRows(await db.execute(sql`
+            SELECT m.app_id, m.key_id, m.partner_identifier, m.partner_name, a.name AS app_name
+            FROM api_partner_messages m
+            LEFT JOIN api_partner_apps a ON a.id = m.app_id
+            WHERE m.telegram_message_id = ${replyToId}
+            LIMIT 1
+          `));
+          if (refRows.length > 0) {
+            const target = refRows[0];
+            const incomingMsgId = Number(incoming.message_id || 0) || null;
+            const ackId = await sendTelegramPlainNotification({
+              botToken: cfg.botToken,
+              chatId: msgChatId,
+              replyToMessageId: incomingMsgId || undefined,
+              text: `✅ Réponse transmise à <b>${escapeTelegramHtml(target.partner_name || target.partner_identifier)}</b> (${escapeTelegramHtml(target.app_name || 'Partenaire')}).`,
+            });
+            await db.execute(sql`
+              INSERT INTO api_partner_messages (
+                app_id, key_id, partner_identifier, partner_name,
+                sender_type, message_text, telegram_message_id, read_by_partner
+              ) VALUES (
+                ${Number(target.app_id)},
+                ${Number(target.key_id)},
+                ${String(target.partner_identifier)},
+                ${target.partner_name ? String(target.partner_name) : null},
+                'admin',
+                ${replyText.slice(0, 2000)},
+                ${ackId ?? incomingMsgId},
+                FALSE
+              )
+            `);
+          }
+        } else {
+          await sendTelegramPlainNotification({
+            botToken: cfg.botToken,
+            chatId: msgChatId,
+            replyToMessageId: Number(incoming.message_id || 0) || undefined,
+            text: `ℹ️ Pour répondre à un partenaire dans son portail, faites <b>Répondre</b> (Reply) directement sur son message.`,
+          });
+        }
+      }
+      return res.status(200).json({ ok: true });
+    }
+
     const callback = update.callback_query;
     if (!callback) {
       return res.status(200).json({ ok: true });

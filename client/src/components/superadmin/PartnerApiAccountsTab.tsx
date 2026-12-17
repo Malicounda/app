@@ -142,6 +142,7 @@ function getOperationLabelFr(op: string): string {
   const low = String(op || "").toLowerCase();
   if (low === "connect") return "Connexion";
   if (low === "download" || low === "export") return "Téléchargement";
+  if (low === "media_view") return "Observation photo";
   if (low === "read") return "Consultation";
   return op;
 }
@@ -375,20 +376,23 @@ export default function PartnerApiAccountsTab({
                                 </span>
                               )}
                             </div>
-                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-600 pt-0.5">
-                              {item.contact.phone && (
-                                <span className="inline-flex items-center gap-1 font-mono">
-                                  <Phone className="h-3 w-3 text-emerald-700 shrink-0" />
-                                  {item.contact.phone}
-                                </span>
-                              )}
-                              {item.contact.email && (
-                                <span className="inline-flex items-center gap-1 font-mono break-all">
-                                  <Mail className="h-3 w-3 text-blue-700 shrink-0" />
-                                  {item.contact.email}
-                                </span>
-                              )}
-                            </div>
+                            {((item.contact.phone && item.contact.phone !== displayName) ||
+                              (item.contact.email && item.contact.email !== displayName)) && (
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-600 pt-0.5">
+                                {item.contact.phone && item.contact.phone !== displayName && (
+                                  <span className="inline-flex items-center gap-1 font-mono">
+                                    <Phone className="h-3 w-3 text-emerald-700 shrink-0" />
+                                    {item.contact.phone}
+                                  </span>
+                                )}
+                                {item.contact.email && item.contact.email !== displayName && (
+                                  <span className="inline-flex items-center gap-1 font-mono break-all">
+                                    <Mail className="h-3 w-3 text-blue-700 shrink-0" />
+                                    {item.contact.email}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </TableCell>
