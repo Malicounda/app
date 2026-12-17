@@ -7,6 +7,8 @@ import { resolveStoredBinary } from '../lib/objectStorage.js';
 import { resolveSpeciesDefaultPhoto } from '../lib/speciesPhotoFallback.js';
 import { sendCachedBinary } from '../lib/httpMediaCache.js';
 import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
+import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
+import { emitCarnetUpdated } from '../lib/socketEvents.js';
 import { applyCursorPagination } from '../../shared/carnetOfflineHelpers.js';
 
 const router = Router();
@@ -205,6 +207,549 @@ router.get('/', async (req, res) => {
   } catch (error: any) {
     console.error('[GET /hunting-activities] Erreur:', error);
     res.status(500).json({ message: 'Erreur serveur' });
+  }
+});
+
+// === TABLEAU CONSOLIDÉ & CORRECTION DES PRÉLÈVEMENTS (ADMIN / AGENTS) ===
+const canManagePrelevements = (user: any): boolean => {
+  if (!user) return false;
+  if (user.isSuperAdmin) return true;
+  const r = String(user.role || '').toLowerCase();
+  return (
+    r.includes('admin') ||
+    r === 'agent' ||
+    r === 'sub-agent' ||
+    r === 'regional_agent' ||
+    r === 'sector_agent' ||
+    r === 'sector-agent'
+  );
+};
+
+// GET /api/hunting-activities/admin/prelevements - Tous les prélèvements (validés + en attente) avec détection zone amodiée
+router.get('/admin/prelevements', async (req, res) => {
+  try {
+    const currentUser = req.user as any;
+    if (!canManagePrelevements(currentUser)) {
+      return res.status(403).json({ message: 'Accès réservé aux administrateurs et agents.' });
+    }
+
+    const role = String(currentUser?.role || '').toLowerCase();
+    const isAdmin = role.includes('admin') || Boolean(currentUser?.isSuperAdmin);
+    const pilotage =
+      (req as any).territorialPilotage ||
+      (await resolveUserTerritorialPilotage(Number(currentUser?.id)));
+    const pilotageLevel = pilotage?.level || null;
+
+    const normalizeGeo = (val: unknown): string =>
+      String(val || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/['’-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    let scopeRegion = '';
+    let scopeDept = '';
+    if (!isAdmin && pilotageLevel !== 'national') {
+      if (pilotageLevel === 'regional' && pilotage?.region) {
+        scopeRegion = normalizeGeo(pilotage.region);
+      } else if ((pilotageLevel === 'departemental' || pilotageLevel === 'arrondissement') && (pilotage?.departement || pilotage?.region)) {
+        scopeDept = normalizeGeo(pilotage.departement || '');
+        scopeRegion = normalizeGeo(pilotage.region || '');
+      } else {
+        const uRows: any[] = (await db.execute(sql`
+          SELECT region, departement FROM users WHERE id = ${currentUser.id} LIMIT 1
+        `)) as any[];
+        const uRegion = uRows?.[0]?.region || currentUser?.region || '';
+        const uDept = uRows?.[0]?.departement || currentUser?.departement || currentUser?.zone || '';
+        const isSectorRole = role === 'sub-agent' || role.includes('sector') || role.includes('secteur');
+        if (isSectorRole && uDept) {
+          scopeDept = normalizeGeo(String(uDept).replace(/^Secteur\s+/i, ''));
+        } else if (uRegion) {
+          scopeRegion = normalizeGeo(uRegion);
+        }
+      }
+    }
+
+    const [activitiesRaw, declarationsRaw, speciesRaw] = await Promise.all([
+      db.execute(sql`
+        SELECT
+          ha.id,
+          'activity'::text AS record_source,
+          ha.activity_number,
+          ha.hunter_id,
+          ha.permit_id,
+          COALESCE(NULLIF(TRIM(ha.permit_number), ''), p.permit_number) AS permit_number,
+          ha.species_id,
+          COALESCE(NULLIF(TRIM(ha.species_name), ''), e.nom, 'Espèce déclarée') AS species_name,
+          COALESCE(NULLIF(TRIM(ha.scientific_name), ''), e.nom_scientifique) AS scientific_name,
+          e.categorie AS species_category,
+          ha.sex,
+          COALESCE(ha.quantity, 1) AS quantity,
+          ha.location,
+          ha.lat,
+          ha.lon,
+          COALESCE(ha.hunting_date, ha.created_at) AS hunting_date,
+          ha.created_at,
+          (ha.photo_data IS NOT NULL) AS has_photo,
+          COALESCE(ha.source_type, 'direct_declaration') AS source_type,
+          ha.source_id,
+          COALESCE(NULLIF(TRIM(ha.region), ''), h.region) AS region,
+          COALESCE(NULLIF(TRIM(ha.departement), ''), h.departement) AS departement,
+          ha.commune,
+          ha.arrondissement,
+          'approved'::text AS status,
+          TRIM(CONCAT(COALESCE(h.first_name, ''), ' ', COALESCE(h.last_name, ''))) AS hunter_name,
+          h.phone AS hunter_phone,
+          de_src.guide_id AS guide_id,
+          TRIM(CONCAT(COALESCE(hg.first_name, ''), ' ', COALESCE(hg.last_name, ''))) AS guide_name,
+          za.id AS amodiee_zone_id,
+          za.name AS amodiee_zone_name
+        FROM hunting_activities ha
+        LEFT JOIN hunters h ON h.id = ha.hunter_id
+        LEFT JOIN permits p ON p.id = ha.permit_id
+        LEFT JOIN especes e ON e.id::text = ha.species_id::text
+        LEFT JOIN declaration_especes de_src
+          ON ha.source_type = 'guide_declaration' AND ha.source_id = de_src.id
+        LEFT JOIN hunting_guides hg
+          ON hg.id = de_src.guide_id OR hg.user_id = de_src.guide_id
+        LEFT JOIN LATERAL (
+          SELECT z.id, z.name
+          FROM zones z
+          WHERE z.geometry IS NOT NULL
+            AND LOWER(COALESCE(z.type, '')) IN ('amodiee', 'amodiée', 'zone_amodiee')
+            AND ha.lat IS NOT NULL AND ha.lon IS NOT NULL
+            AND ha.lat::double precision BETWEEN -90 AND 90
+            AND ha.lon::double precision BETWEEN -180 AND 180
+            AND ST_Intersects(
+              ST_MakeValid(ST_Force2D(z.geometry)),
+              ST_Transform(
+                ST_SetSRID(ST_Point(ha.lon::double precision, ha.lat::double precision), 4326),
+                CASE WHEN ST_SRID(z.geometry) > 0 THEN ST_SRID(z.geometry) ELSE 4326 END
+              )
+            )
+          LIMIT 1
+        ) za ON TRUE
+        ORDER BY COALESCE(ha.hunting_date, ha.created_at) DESC, ha.id DESC
+        LIMIT 3000
+      `),
+      db.execute(sql`
+        SELECT
+          de.id,
+          'declaration'::text AS record_source,
+          NULL::text AS activity_number,
+          de.hunter_id,
+          de.permit_id,
+          COALESCE(NULLIF(TRIM(de.permit_number), ''), p.permit_number) AS permit_number,
+          de.espece_id AS species_id,
+          COALESCE(NULLIF(TRIM(de.nom_espece), ''), e.nom, 'Espèce déclarée') AS species_name,
+          COALESCE(NULLIF(TRIM(de.nom_scientifique), ''), e.nom_scientifique) AS scientific_name,
+          COALESCE(NULLIF(TRIM(de.category), ''), e.categorie) AS species_category,
+          de.sexe AS sex,
+          COALESCE(de.quantity, 1) AS quantity,
+          de.location,
+          de.lat,
+          de.lon,
+          de.created_at AS hunting_date,
+          de.created_at,
+          (de.photo_data IS NOT NULL) AS has_photo,
+          CASE WHEN de.guide_id IS NOT NULL THEN 'guide_declaration' ELSE 'direct_declaration' END AS source_type,
+          de.id AS source_id,
+          COALESCE(NULLIF(TRIM(de.region), ''), h.region) AS region,
+          COALESCE(NULLIF(TRIM(de.departement), ''), h.departement) AS departement,
+          de.commune,
+          de.arrondissement,
+          COALESCE(de.status, 'pending') AS status,
+          TRIM(CONCAT(COALESCE(h.first_name, ''), ' ', COALESCE(h.last_name, ''))) AS hunter_name,
+          h.phone AS hunter_phone,
+          de.guide_id AS guide_id,
+          TRIM(CONCAT(COALESCE(hg.first_name, ''), ' ', COALESCE(hg.last_name, ''))) AS guide_name,
+          za.id AS amodiee_zone_id,
+          za.name AS amodiee_zone_name
+        FROM declaration_especes de
+        LEFT JOIN hunters h ON h.id = de.hunter_id
+        LEFT JOIN permits p ON p.id = de.permit_id
+        LEFT JOIN especes e ON e.id::text = de.espece_id::text
+        LEFT JOIN hunting_guides hg
+          ON hg.id = de.guide_id OR hg.user_id = de.guide_id
+        LEFT JOIN LATERAL (
+          SELECT z.id, z.name
+          FROM zones z
+          WHERE z.geometry IS NOT NULL
+            AND LOWER(COALESCE(z.type, '')) IN ('amodiee', 'amodiée', 'zone_amodiee')
+            AND de.lat IS NOT NULL AND de.lon IS NOT NULL
+            AND de.lat::double precision BETWEEN -90 AND 90
+            AND de.lon::double precision BETWEEN -180 AND 180
+            AND ST_Intersects(
+              ST_MakeValid(ST_Force2D(z.geometry)),
+              ST_Transform(
+                ST_SetSRID(ST_Point(de.lon::double precision, de.lat::double precision), 4326),
+                CASE WHEN ST_SRID(z.geometry) > 0 THEN ST_SRID(z.geometry) ELSE 4326 END
+              )
+            )
+          LIMIT 1
+        ) za ON TRUE
+        WHERE COALESCE(de.status, 'pending') NOT IN ('approved', 'rejected')
+          AND NOT EXISTS (
+            SELECT 1 FROM hunting_activities ha2
+            WHERE ha2.source_type = 'guide_declaration' AND ha2.source_id = de.id
+          )
+        ORDER BY de.created_at DESC, de.id DESC
+        LIMIT 3000
+      `),
+      db.execute(sql`
+        SELECT id, nom, nom_scientifique AS "nomScientifique", categorie
+        FROM especes
+        ORDER BY nom ASC
+      `).catch(() => [] as any[]),
+    ]);
+
+    const toArr = (v: any): any[] => (Array.isArray(v) ? v : Array.isArray(v?.rows) ? v.rows : []);
+    const merged = [...toArr(activitiesRaw), ...toArr(declarationsRaw)]
+      .filter((row: any) => {
+        if (scopeDept) {
+          const rDept = normalizeGeo(row.departement);
+          return rDept === scopeDept || rDept.includes(scopeDept);
+        }
+        if (scopeRegion) {
+          const rReg = normalizeGeo(row.region);
+          return rReg === scopeRegion || rReg.includes(scopeRegion);
+        }
+        return true;
+      })
+      .map((row: any) => {
+        const isGuide =
+          String(row.source_type || '').toLowerCase() === 'guide_declaration' || Boolean(row.guide_id);
+        const guideName = String(row.guide_name || '').trim();
+        const hunterName = String(row.hunter_name || '').trim() || `Chasseur #${row.hunter_id}`;
+        const hasPhoto = Boolean(row.has_photo);
+        const recordSource = row.record_source === 'declaration' ? 'declaration' : 'activity';
+        return {
+          id: Number(row.id),
+          recordSource,
+          activityNumber: row.activity_number || null,
+          hunterId: row.hunter_id != null ? Number(row.hunter_id) : null,
+          hunterName,
+          hunterPhone: row.hunter_phone || null,
+          permitId: row.permit_id != null ? Number(row.permit_id) : null,
+          permitNumber: row.permit_number || 'Sans numéro de permis',
+          speciesId: row.species_id ?? null,
+          speciesName: row.species_name || 'Espèce déclarée',
+          scientificName: row.scientific_name || null,
+          speciesCategory: row.species_category || null,
+          sex: row.sex || null,
+          quantity: Number(row.quantity) || 1,
+          location: row.location || null,
+          lat: row.lat != null && !Number.isNaN(Number(row.lat)) ? Number(row.lat) : null,
+          lon: row.lon != null && !Number.isNaN(Number(row.lon)) ? Number(row.lon) : null,
+          huntingDate: row.hunting_date || row.created_at,
+          region: row.region || null,
+          departement: row.departement || null,
+          commune: row.commune || null,
+          arrondissement: row.arrondissement || null,
+          status: row.status || 'approved',
+          declaredByRole: isGuide ? 'guide' : 'hunter',
+          declaredByName: isGuide ? (guideName || 'Guide de chasse') : hunterName,
+          hasPhoto,
+          photoUrl: hasPhoto
+            ? (recordSource === 'declaration'
+                ? `/api/hunting-reports/${row.id}/photo`
+                : `/api/hunting-activities/${row.id}/photo`)
+            : null,
+          isInAmodieeZone: Boolean(row.amodiee_zone_id),
+          amodieeZoneId: row.amodiee_zone_id != null ? Number(row.amodiee_zone_id) : null,
+          amodieeZoneName: row.amodiee_zone_name || null,
+        };
+      })
+      .sort((a, b) => new Date(b.huntingDate || 0).getTime() - new Date(a.huntingDate || 0).getTime());
+
+    return res.json({
+      items: merged,
+      speciesOptions: toArr(speciesRaw),
+    });
+  } catch (error: any) {
+    console.error('❌ [GET /hunting-activities/admin/prelevements]', error);
+    return res.status(500).json({ message: 'Échec du chargement des prélèvements.' });
+  }
+});
+
+// PATCH /api/hunting-activities/admin/prelevements/:recordSource/:id - Correction d'un prélèvement par un agent/admin
+router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
+  try {
+    const currentUser = req.user as any;
+    if (!canManagePrelevements(currentUser)) {
+      return res.status(403).json({ message: 'Accès réservé aux administrateurs et agents.' });
+    }
+
+    const recordSource = String(req.params.recordSource || '').toLowerCase();
+    const recordId = Number(req.params.id);
+    if (!['activity', 'declaration'].includes(recordSource) || !Number.isInteger(recordId) || recordId <= 0) {
+      return res.status(400).json({ message: 'Paramètres de prélèvement invalides.' });
+    }
+
+    const {
+      speciesId,
+      speciesName,
+      scientificName,
+      quantity,
+      sex,
+      lat,
+      lon,
+      location,
+      huntingDate,
+    } = req.body || {};
+
+    const cleanSpeciesName = speciesName !== undefined ? String(speciesName || '').trim() : undefined;
+    if (cleanSpeciesName !== undefined && !cleanSpeciesName) {
+      return res.status(400).json({ message: "Le nom de l'espèce ne peut pas être vide." });
+    }
+
+    const parsedQty = quantity !== undefined ? Math.round(Number(quantity)) : undefined;
+    if (parsedQty !== undefined && (!Number.isFinite(parsedQty) || parsedQty < 1 || parsedQty > 10000)) {
+      return res.status(400).json({ message: 'La quantité doit être un entier positif valide.' });
+    }
+
+    const parsedLat = lat === '' || lat === null ? null : lat !== undefined ? Number(lat) : undefined;
+    const parsedLon = lon === '' || lon === null ? null : lon !== undefined ? Number(lon) : undefined;
+    if (parsedLat !== undefined && parsedLat !== null && (!Number.isFinite(parsedLat) || parsedLat < -90 || parsedLat > 90)) {
+      return res.status(400).json({ message: 'Latitude invalide (attendu entre -90 et 90).' });
+    }
+    if (parsedLon !== undefined && parsedLon !== null && (!Number.isFinite(parsedLon) || parsedLon < -180 || parsedLon > 180)) {
+      return res.status(400).json({ message: 'Longitude invalide (attendu entre -180 et 180).' });
+    }
+
+    let resolvedAdmin: {
+      region?: string | null;
+      departement?: string | null;
+      commune?: string | null;
+      arrondissement?: string | null;
+    } | null = null;
+    if (parsedLat != null && parsedLon != null) {
+      try {
+        resolvedAdmin = await resolveAdministrativeAreas(parsedLat, parsedLon);
+      } catch {}
+    }
+
+    const cleanSex = sex !== undefined ? (String(sex || '').trim() || null) : undefined;
+    const cleanLocation = location !== undefined ? (String(location || '').trim() || null) : undefined;
+    const cleanScientific = scientificName !== undefined ? (String(scientificName || '').trim() || null) : undefined;
+    const parsedDate =
+      huntingDate !== undefined && huntingDate
+        ? new Date(huntingDate)
+        : undefined;
+    const validDateIso = parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : undefined;
+
+    let affectedHunterId: number | null = null;
+    let affectedGuideId: number | null = null;
+
+    if (recordSource === 'activity') {
+      const existingRows: any[] = (await db.execute(sql`
+        SELECT id, hunter_id, source_type, source_id, species_id, species_name, scientific_name,
+               sex, quantity, lat, lon, location, hunting_date, region, departement, commune, arrondissement
+        FROM hunting_activities
+        WHERE id = ${recordId}
+        LIMIT 1
+      `)) as any[];
+      const existing = existingRows?.[0];
+      if (!existing) {
+        return res.status(404).json({ message: 'Prélèvement introuvable.' });
+      }
+      affectedHunterId = existing.hunter_id != null ? Number(existing.hunter_id) : null;
+
+      const nextSpeciesId = speciesId !== undefined ? (speciesId ? Number(speciesId) || existing.species_id : existing.species_id) : existing.species_id;
+      const nextSpeciesName = cleanSpeciesName ?? existing.species_name;
+      const nextScientific = cleanScientific !== undefined ? cleanScientific : existing.scientific_name;
+      const nextSex = cleanSex !== undefined ? cleanSex : existing.sex;
+      const nextQty = parsedQty ?? existing.quantity ?? 1;
+      const nextLat = parsedLat !== undefined ? parsedLat : existing.lat;
+      const nextLon = parsedLon !== undefined ? parsedLon : existing.lon;
+      const nextLocation = cleanLocation !== undefined ? cleanLocation : existing.location;
+      const nextDate = validDateIso ?? existing.hunting_date;
+      const nextRegion = resolvedAdmin?.region ?? existing.region;
+      const nextDept = resolvedAdmin?.departement ?? existing.departement;
+      const nextCommune = resolvedAdmin?.commune ?? existing.commune;
+      const nextArr = resolvedAdmin?.arrondissement ?? existing.arrondissement;
+
+      await db.execute(sql`
+        UPDATE hunting_activities
+        SET
+          species_id = ${nextSpeciesId},
+          species_name = ${nextSpeciesName},
+          scientific_name = ${nextScientific},
+          sex = ${nextSex},
+          quantity = ${nextQty},
+          lat = ${nextLat},
+          lon = ${nextLon},
+          location = ${nextLocation},
+          hunting_date = ${nextDate},
+          region = ${nextRegion},
+          departement = ${nextDept},
+          commune = ${nextCommune},
+          arrondissement = ${nextArr}
+        WHERE id = ${recordId}
+      `);
+
+      if (existing.source_type === 'guide_declaration' && existing.source_id) {
+        const declRows: any[] = (await db.execute(sql`
+          UPDATE declaration_especes
+          SET
+            espece_id = ${nextSpeciesId},
+            nom_espece = ${nextSpeciesName},
+            nom_scientifique = ${nextScientific},
+            sexe = ${nextSex},
+            quantity = ${nextQty},
+            lat = ${nextLat},
+            lon = ${nextLon},
+            location = ${nextLocation},
+            region = ${nextRegion},
+            departement = ${nextDept},
+            commune = ${nextCommune},
+            arrondissement = ${nextArr}
+          WHERE id = ${existing.source_id}
+          RETURNING guide_id
+        `)) as any[];
+        if (declRows?.[0]?.guide_id != null) {
+          affectedGuideId = Number(declRows[0].guide_id);
+        }
+      }
+    } else {
+      const existingRows: any[] = (await db.execute(sql`
+        SELECT id, hunter_id, guide_id, espece_id, nom_espece, nom_scientifique,
+               sexe, quantity, lat, lon, location, created_at, region, departement, commune, arrondissement
+        FROM declaration_especes
+        WHERE id = ${recordId}
+        LIMIT 1
+      `)) as any[];
+      const existing = existingRows?.[0];
+      if (!existing) {
+        return res.status(404).json({ message: 'Déclaration de prélèvement introuvable.' });
+      }
+      affectedHunterId = existing.hunter_id != null ? Number(existing.hunter_id) : null;
+      affectedGuideId = existing.guide_id != null ? Number(existing.guide_id) : null;
+
+      const nextSpeciesId = speciesId !== undefined ? (speciesId ? Number(speciesId) || existing.espece_id : existing.espece_id) : existing.espece_id;
+      const nextSpeciesName = cleanSpeciesName ?? existing.nom_espece;
+      const nextScientific = cleanScientific !== undefined ? cleanScientific : existing.nom_scientifique;
+      const nextSex = cleanSex !== undefined ? cleanSex : existing.sexe;
+      const nextQty = parsedQty ?? existing.quantity ?? 1;
+      const nextLat = parsedLat !== undefined ? parsedLat : existing.lat;
+      const nextLon = parsedLon !== undefined ? parsedLon : existing.lon;
+      const nextLocation = cleanLocation !== undefined ? cleanLocation : existing.location;
+      const nextDate = validDateIso ?? existing.created_at;
+      const nextRegion = resolvedAdmin?.region ?? existing.region;
+      const nextDept = resolvedAdmin?.departement ?? existing.departement;
+      const nextCommune = resolvedAdmin?.commune ?? existing.commune;
+      const nextArr = resolvedAdmin?.arrondissement ?? existing.arrondissement;
+
+      await db.execute(sql`
+        UPDATE declaration_especes
+        SET
+          espece_id = ${nextSpeciesId},
+          nom_espece = ${nextSpeciesName},
+          nom_scientifique = ${nextScientific},
+          sexe = ${nextSex},
+          quantity = ${nextQty},
+          lat = ${nextLat},
+          lon = ${nextLon},
+          location = ${nextLocation},
+          created_at = ${nextDate},
+          region = ${nextRegion},
+          departement = ${nextDept},
+          commune = ${nextCommune},
+          arrondissement = ${nextArr}
+        WHERE id = ${recordId}
+      `);
+    }
+
+    void emitCarnetUpdated((req as any).app, {
+      hunterId: affectedHunterId,
+      guideId: affectedGuideId,
+      action: 'updated',
+      activityId: recordId,
+    });
+
+    return res.json({ success: true, message: 'Prélèvement mis à jour avec succès.' });
+  } catch (error: any) {
+    console.error('❌ [PATCH /hunting-activities/admin/prelevements]', error);
+    return res.status(500).json({ message: 'Erreur lors de la modification du prélèvement.' });
+  }
+});
+
+// DELETE /api/hunting-activities/admin/prelevements/:recordSource/:id - Suppression définitive (déduit du carnet mobile du chasseur)
+router.delete('/admin/prelevements/:recordSource/:id', async (req, res) => {
+  try {
+    const currentUser = req.user as any;
+    if (!canManagePrelevements(currentUser)) {
+      return res.status(403).json({ message: 'Accès réservé aux administrateurs et agents.' });
+    }
+
+    const recordSource = String(req.params.recordSource || '').toLowerCase();
+    const recordId = Number(req.params.id);
+    if (!['activity', 'declaration'].includes(recordSource) || !Number.isInteger(recordId) || recordId <= 0) {
+      return res.status(400).json({ message: 'Paramètres de prélèvement invalides.' });
+    }
+
+    let affectedHunterId: number | null = null;
+    let affectedGuideId: number | null = null;
+
+    if (recordSource === 'activity') {
+      const existingRows: any[] = (await db.execute(sql`
+        SELECT id, hunter_id, source_type, source_id
+        FROM hunting_activities
+        WHERE id = ${recordId}
+        LIMIT 1
+      `)) as any[];
+      const existing = existingRows?.[0];
+      if (!existing) {
+        return res.status(404).json({ message: 'Prélèvement introuvable.' });
+      }
+      affectedHunterId = existing.hunter_id != null ? Number(existing.hunter_id) : null;
+
+      await db.execute(sql`DELETE FROM hunting_activities WHERE id = ${recordId}`);
+      if (existing.source_type === 'guide_declaration' && existing.source_id) {
+        const deletedDecl: any[] = (await db.execute(sql`
+          DELETE FROM declaration_especes WHERE id = ${existing.source_id} RETURNING guide_id
+        `)) as any[];
+        if (deletedDecl?.[0]?.guide_id != null) {
+          affectedGuideId = Number(deletedDecl[0].guide_id);
+        }
+      }
+    } else {
+      const existingRows: any[] = (await db.execute(sql`
+        SELECT id, hunter_id, guide_id
+        FROM declaration_especes
+        WHERE id = ${recordId}
+        LIMIT 1
+      `)) as any[];
+      const existing = existingRows?.[0];
+      if (!existing) {
+        return res.status(404).json({ message: 'Déclaration de prélèvement introuvable.' });
+      }
+      affectedHunterId = existing.hunter_id != null ? Number(existing.hunter_id) : null;
+      affectedGuideId = existing.guide_id != null ? Number(existing.guide_id) : null;
+
+      await db.execute(sql`DELETE FROM declaration_especes WHERE id = ${recordId}`);
+      await db.execute(sql`
+        DELETE FROM hunting_activities
+        WHERE source_type = 'guide_declaration' AND source_id = ${recordId}
+      `);
+    }
+
+    void emitCarnetUpdated((req as any).app, {
+      hunterId: affectedHunterId,
+      guideId: affectedGuideId,
+      action: 'deleted',
+      activityId: recordId,
+    });
+
+    return res.json({
+      success: true,
+      message: 'Prélèvement supprimé et déduit du carnet du chasseur.',
+    });
+  } catch (error: any) {
+    console.error('❌ [DELETE /hunting-activities/admin/prelevements]', error);
+    return res.status(500).json({ message: 'Erreur lors de la suppression du prélèvement.' });
   }
 });
 

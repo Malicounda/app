@@ -1,6 +1,7 @@
 import HunterCarnetModal from "@/components/hunters/HunterCarnetModal";
 import HunterDetails from "@/components/hunters/HunterDetails";
 import HunterForm from "@/components/hunters/HunterForm";
+import HuntersPrelevementsModal from "@/components/hunters/HuntersPrelevementsModal";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,6 +22,7 @@ import {
   DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/contexts/AuthContext";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
@@ -33,13 +35,16 @@ import {
   BookOpen,
   MoreHorizontal,
   Printer,
+  RotateCcw,
   Search,
+  SlidersHorizontal,
+  Table2,
   Trash2,
   User,
   UserPlus,
   X
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 export default function Hunters() {
   const { toast } = useToast();
@@ -55,6 +60,12 @@ export default function Hunters() {
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [carnetHunterId, setCarnetHunterId] = useState<number | null>(null);
   const [carnetHunterName, setCarnetHunterName] = useState<string>("");
+  const [showFiltersPanel, setShowFiltersPanel] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [regionFilter, setRegionFilter] = useState<string>("all");
+  const [departementFilter, setDepartementFilter] = useState<string>("all");
+  const [showPrelevementsModal, setShowPrelevementsModal] = useState(false);
   const [activeTab, setActiveTab] = useState(() => {
     const role = typeof window !== 'undefined' ? localStorage.getItem('userRole') : null;
     return role === 'agent' ? 'region' : role === 'sub-agent' ? 'zone' : 'all';
@@ -253,6 +264,57 @@ export default function Hunters() {
   }, [searchTerm]);
 
   const baseList = hunters || [];
+  const availableCategories = useMemo(() => {
+    const set = new Set<string>();
+    baseList.forEach((h: any) => {
+      if (h?.category && String(h.category).trim()) set.add(String(h.category).trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "fr"));
+  }, [baseList]);
+
+  const availableRegions = useMemo(() => {
+    const set = new Set<string>();
+    baseList.forEach((h: any) => {
+      if (h?.region && String(h.region).trim()) set.add(String(h.region).trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "fr"));
+  }, [baseList]);
+
+  const availableDepartements = useMemo(() => {
+    const set = new Set<string>();
+    baseList.forEach((h: any) => {
+      if (regionFilter !== "all" && String(h?.region || "").trim().toLowerCase() !== regionFilter.toLowerCase()) {
+        return;
+      }
+      const d = String(h?.departement || h?.zone || "").trim();
+      if (d) set.add(d);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "fr"));
+  }, [baseList, regionFilter]);
+
+  const activeFiltersCount =
+    (categoryFilter !== "all" ? 1 : 0) +
+    (statusFilter !== "all" ? 1 : 0) +
+    (regionFilter !== "all" ? 1 : 0) +
+    (departementFilter !== "all" ? 1 : 0);
+
+  const applyAttributeFilters = (list: any[]) =>
+    list.filter((hunter: any) => {
+      if (categoryFilter !== "all") {
+        if (String(hunter.category || "").trim().toLowerCase() !== categoryFilter.toLowerCase()) return false;
+      }
+      if (statusFilter === "active" && !hunter.isActive) return false;
+      if (statusFilter === "inactive" && hunter.isActive) return false;
+      if (regionFilter !== "all") {
+        if (String(hunter.region || "").trim().toLowerCase() !== regionFilter.toLowerCase()) return false;
+      }
+      if (departementFilter !== "all") {
+        const d = String(hunter.departement || hunter.zone || "").trim().toLowerCase();
+        if (d !== departementFilter.toLowerCase()) return false;
+      }
+      return true;
+    });
+
   const clientFiltered = baseList.filter((hunter) => {
     const searchLower = (searchTerm || "").toLowerCase();
     const lastName = (hunter.lastName || "").toLowerCase();
@@ -267,7 +329,7 @@ export default function Hunters() {
     );
   });
 
-  const filteredHunters = serverResults !== null ? serverResults : clientFiltered;
+  const filteredHunters = applyAttributeFilters(serverResults !== null ? serverResults : clientFiltered);
 
   // Pagination
   const getPaginatedData = () => {
@@ -282,10 +344,10 @@ export default function Hunters() {
   const startIndex = (currentPage - 1) * itemsPerPage;
   const endIndex = Math.min(startIndex + itemsPerPage, filteredHunters.length);
 
-  // Réinitialiser la page quand on change de recherche ou d'onglet
+  // Réinitialiser la page quand on change de recherche, de filtres ou d'onglet
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, activeTab]);
+  }, [searchTerm, activeTab, categoryFilter, statusFilter, regionFilter, departementFilter]);
 
   // Éviter une page invalide après suppression (ex: suppression du dernier élément de la dernière page)
   useEffect(() => {
@@ -488,19 +550,39 @@ export default function Hunters() {
           </div>
           <div className="flex flex-wrap gap-2 justify-end">
             <Button
+              type="button"
               variant="outline"
               size="sm"
-              className="flex items-center gap-1 text-xs"
-              onClick={handleSearch}
+              className="flex items-center gap-1.5 text-xs border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold whitespace-nowrap shrink-0"
+              onClick={() => setShowPrelevementsModal(true)}
             >
-              <Search className="h-3.5 w-3.5" />
+              <Table2 className="h-3.5 w-3.5 shrink-0" />
+              Prélèvements
+            </Button>
+            <Button
+              type="button"
+              variant={showFiltersPanel || activeFiltersCount > 0 ? "default" : "outline"}
+              size="sm"
+              className={`flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 ${
+                showFiltersPanel || activeFiltersCount > 0
+                  ? "bg-slate-900 hover:bg-slate-800 text-white"
+                  : ""
+              }`}
+              onClick={() => setShowFiltersPanel((prev) => !prev)}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
               Filtres
+              {activeFiltersCount > 0 && (
+                <span className="ml-0.5 inline-flex items-center justify-center rounded-full bg-white text-slate-900 text-[10px] font-bold h-4 min-w-[16px] px-1">
+                  {activeFiltersCount}
+                </span>
+              )}
             </Button>
             {showExportCsv && (
               <Button
                 variant="outline"
                 size="sm"
-                className="flex items-center gap-1 text-xs"
+                className="flex items-center gap-1 text-xs whitespace-nowrap shrink-0"
                 disabled={!canExportCsv}
                 title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
                 onClick={handleExportCsv}
@@ -510,6 +592,101 @@ export default function Hunters() {
             )}
           </div>
         </div>
+
+        {/* Panneau de filtres dynamiques */}
+        {showFiltersPanel && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50/90 p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end print:hidden">
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-600 uppercase">Catégorie</label>
+              <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+                <SelectTrigger className="h-9 text-xs bg-white">
+                  <SelectValue placeholder="Toutes catégories" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Toutes catégories</SelectItem>
+                  {availableCategories.map((cat) => (
+                    <SelectItem key={cat} value={cat} className="capitalize">
+                      {cat}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-600 uppercase">Statut compte</label>
+              <Select value={statusFilter} onValueChange={setStatusFilter}>
+                <SelectTrigger className="h-9 text-xs bg-white">
+                  <SelectValue placeholder="Tous statuts" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Tous statuts</SelectItem>
+                  <SelectItem value="active">Actif</SelectItem>
+                  <SelectItem value="inactive">Inactif / Suspendu</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-600 uppercase">Région</label>
+              <Select
+                value={regionFilter}
+                onValueChange={(v) => {
+                  setRegionFilter(v);
+                  setDepartementFilter("all");
+                }}
+              >
+                <SelectTrigger className="h-9 text-xs bg-white">
+                  <SelectValue placeholder="Toutes régions" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Toutes régions</SelectItem>
+                  {availableRegions.map((reg) => (
+                    <SelectItem key={reg} value={reg}>
+                      {reg}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-600 uppercase">Département</label>
+              <Select value={departementFilter} onValueChange={setDepartementFilter}>
+                <SelectTrigger className="h-9 text-xs bg-white">
+                  <SelectValue placeholder="Tous départements" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Tous départements</SelectItem>
+                  {availableDepartements.map((dept) => (
+                    <SelectItem key={dept} value={dept}>
+                      {dept}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="flex items-center justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-9 w-full sm:w-auto text-xs gap-1.5 bg-white whitespace-nowrap"
+                disabled={activeFiltersCount === 0}
+                onClick={() => {
+                  setCategoryFilter("all");
+                  setStatusFilter("all");
+                  setRegionFilter("all");
+                  setDepartementFilter("all");
+                }}
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                Réinitialiser
+              </Button>
+            </div>
+          </div>
+        )}
 
         {/* Tabs based on user role (now below the search/tools line) */}
         {user?.role === "agent" ? (
@@ -710,6 +887,12 @@ export default function Hunters() {
             }}
           />
         )}
+
+        {/* Tableau consolidé des Prélèvements (accordéon par permis + correction/suppression) */}
+        <HuntersPrelevementsModal
+          open={showPrelevementsModal}
+          onOpenChange={setShowPrelevementsModal}
+        />
 
         {/* Delete Confirmation Dialog */}
         <AlertDialog open={isDeleteDialogOpen} onOpenChange={handleDeleteDialogChange}>

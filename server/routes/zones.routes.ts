@@ -6,6 +6,7 @@ import path from 'path';
 import { createZone, deleteZone, getZones, getZonesCounts, importZones, updateZone } from '../controllers/zones.controller.js';
 import { db } from '../db.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
+import { getUploadsDir } from '../lib/uploadsPath.js';
 import {
   detectShapefileProjection,
   extractFirstCoordFromGeometry,
@@ -17,14 +18,14 @@ import {
 const router = express.Router();
 
 // Multer: stockage temporaire sur disque pour gros CSV
-const tmpDir = path.resolve(process.cwd(), 'uploads', 'temp');
+const tmpDir = path.join(getUploadsDir(), 'temp');
 if (!fs.existsSync(tmpDir)) {
   try { fs.mkdirSync(tmpDir, { recursive: true }); } catch {}
 }
 const upload = multer({ dest: tmpDir, limits: { fileSize: 20 * 1024 * 1024 } });
 
-// Multer: stockage permanent pour photos et pièces jointes des zones (conserver l'extension)
-const docsDir = path.resolve(process.cwd(), 'uploads', 'documents');
+// Multer: stockage permanent dans le répertoire persistant UPLOADS/STORAGE_PATH
+const docsDir = path.join(getUploadsDir(), 'documents');
 if (!fs.existsSync(docsDir)) {
   try { fs.mkdirSync(docsDir, { recursive: true }); } catch {}
 }
@@ -42,6 +43,44 @@ const storageDocs = multer.diskStorage({
   }
 });
 const uploadDocs = multer({ storage: storageDocs, limits: { fileSize: 20 * 1024 * 1024 } });
+
+// Service sécurisé des photos et pièces jointes de zones (passe par /api/* sous Nginx)
+router.get('/files/:filename', (req, res) => {
+  try {
+    const rawName = decodeURIComponent(String(req.params.filename || '')).trim();
+    const safeName = path.basename(rawName);
+    if (!safeName || safeName !== rawName || safeName.includes('..') || safeName.includes('/') || safeName.includes('\\')) {
+      return res.status(400).json({ message: 'Nom de fichier invalide' });
+    }
+    const candidates = [
+      path.join(docsDir, safeName),
+      path.join(getUploadsDir(), 'amodiataires', safeName),
+      path.resolve(process.cwd(), 'uploads', 'documents', safeName),
+      path.resolve(process.cwd(), 'dist', 'uploads', 'documents', safeName),
+    ];
+    const foundPath = candidates.find((p) => fs.existsSync(p));
+    if (!foundPath) {
+      return res.status(404).json({ message: 'Fichier introuvable' });
+    }
+    const ext = path.extname(safeName).toLowerCase();
+    const mimeByExt: Record<string, string> = {
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.png': 'image/png',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+      '.svg': 'image/svg+xml',
+      '.pdf': 'application/pdf',
+    };
+    res.setHeader('Content-Type', mimeByExt[ext] || 'application/octet-stream');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.sendFile(foundPath);
+  } catch (err) {
+    console.error('[GET /api/zones/files/:filename]', err);
+    return res.status(500).json({ message: 'Erreur lecture du fichier' });
+  }
+});
 
 // Liste des zones (FeatureCollection). Filtrage optionnel par type: ?type=zic|amodiee
 router.get('/', getZones);

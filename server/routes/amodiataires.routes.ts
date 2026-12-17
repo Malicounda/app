@@ -9,7 +9,10 @@ import { db } from '../db.js';
 import { ensureAmodiatairesSchema } from '../lib/amodiatairesBootstrap.js';
 import { normalizeOriginalFilename } from '../lib/filenameEncoding.js';
 import { validateEmailDomainDeliverable } from '../lib/emailDomainValidation.js';
-import { notifyNewAccountWelcomeActivation } from '../lib/passwordReset.js';
+import {
+  maybeSendDeferredWelcomeOnEmailFix,
+  notifyNewAccountWelcomeActivation,
+} from '../lib/passwordReset.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { getUploadsDir } from '../lib/uploadsPath.js';
 import { buildSafeZoneAreaHaSql, ensureZonesGeometryAndAdminIntegrity, getDbLocationsCatalog } from '../lib/zoneGeometryIntegrity.js';
@@ -307,6 +310,12 @@ function toAmodiataireFileUrl(raw: unknown): string | null {
   if (s.startsWith('amodiataires/')) {
     return `/api/amodiataires/files/${encodeURIComponent(path.basename(s))}`;
   }
+  if (s.startsWith('/uploads/documents/')) {
+    return `/api/zones/files/${encodeURIComponent(path.basename(s))}`;
+  }
+  if (s.startsWith('documents/')) {
+    return `/api/zones/files/${encodeURIComponent(path.basename(s))}`;
+  }
   return s;
 }
 
@@ -495,8 +504,14 @@ router.get('/files/:filename', (req: Request, res: Response) => {
     if (!safeName || safeName !== rawName || safeName.includes('..') || safeName.includes('/') || safeName.includes('\\')) {
       return res.status(400).json({ message: 'Nom de fichier invalide' });
     }
-    const fullPath = path.join(amodiatairesUploadsDir, safeName);
-    if (!fs.existsSync(fullPath)) {
+    const candidates = [
+      path.join(amodiatairesUploadsDir, safeName),
+      path.join(getUploadsDir(), 'documents', safeName),
+      path.resolve(process.cwd(), 'uploads', 'amodiataires', safeName),
+      path.resolve(process.cwd(), 'uploads', 'documents', safeName),
+    ];
+    const fullPath = candidates.find((p) => fs.existsSync(p));
+    if (!fullPath) {
       return res.status(404).json({ message: 'Fichier introuvable' });
     }
     const ext = path.extname(safeName).toLowerCase();
@@ -1998,6 +2013,26 @@ router.put('/:id', upload.single('photo'), async (req: Request, res: Response) =
         updated_at = NOW()
       WHERE id = ${amoId}
     `);
+
+    // Si l'amodiataire avait déjà un compte et qu'une vraie adresse e-mail vient d'être ajoutée/corrigée,
+    // synchroniser users.email et déclencher l'envoi différé de l'e-mail de bienvenue si jamais encore envoyé.
+    if (existing.user_id && email !== undefined && String(email || '').trim()) {
+      const updatedEmail = String(email).trim();
+      try {
+        await db.execute(sql`
+          UPDATE users
+          SET email = ${updatedEmail}
+          WHERE id = ${Number(existing.user_id)}
+        `);
+        maybeSendDeferredWelcomeOnEmailFix({
+          userId: Number(existing.user_id),
+          newEmail: updatedEmail,
+          domain: 'CHASSE',
+        });
+      } catch (emailSyncErr) {
+        console.warn('[PUT /amodiataires/:id] Sync email utilisateur ignorée:', emailSyncErr);
+      }
+    }
 
     if (zoneIds !== undefined) {
       const parsedZoneIds = parseJsonArray(zoneIds).map(Number).filter((n) => Number.isFinite(n) && n > 0);

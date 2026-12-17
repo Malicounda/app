@@ -45,7 +45,7 @@ export async function emitCarnetUpdated(
     userId?: number | null;
     hunterId?: number | null;
     guideId?: number | null;
-    action: 'created' | 'approved' | 'rejected' | 'deleted';
+    action: 'created' | 'updated' | 'approved' | 'rejected' | 'deleted';
     activityId?: number | null;
   }
 ): Promise<void> {

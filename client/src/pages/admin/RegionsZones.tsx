@@ -14,10 +14,37 @@ import { apiRequest } from "@/lib/api";
 import { formatSenegalPhone } from "@/utils/phone";
 import { resolveApiUrl } from "@/utils/environment";
 import { compressImageFileToWebp, compressImageFilesToWebp } from "@/lib/imageCompression";
-import { BarChart3, Camera, Check, Edit, Eye, FileSpreadsheet, FileText, Lightbulb, Link2, MapPin, Plus, Search, Trash2, Unlink, Upload, Users, X } from "lucide-react";
+import { BarChart3, Camera, Check, CheckCircle2, Edit, Eye, FileSpreadsheet, FileText, Lightbulb, Link2, MapPin, Plus, Search, Trash2, Unlink, Upload, Users, X } from "lucide-react";
 import proj4 from 'proj4';
 import { useEffect, useMemo, useState } from "react";
 
+
+function normalizeZoneMediaUrl(url: string): string {
+  if (!url) return '';
+  const cleaned = String(url).trim();
+  if (!cleaned) return '';
+  if (cleaned.startsWith('data:') || cleaned.startsWith('blob:') || /^https?:\/\//i.test(cleaned)) {
+    return cleaned;
+  }
+  if (cleaned.startsWith('/uploads/documents/')) {
+    const fname = cleaned.slice('/uploads/documents/'.length);
+    return resolveApiUrl(`/api/zones/files/${encodeURIComponent(fname)}`);
+  }
+  if (cleaned.startsWith('uploads/documents/') || cleaned.startsWith('documents/')) {
+    const fname = cleaned.split('/').pop() || cleaned;
+    return resolveApiUrl(`/api/zones/files/${encodeURIComponent(fname)}`);
+  }
+  if (cleaned.startsWith('/uploads/amodiataires/')) {
+    const fname = cleaned.slice('/uploads/amodiataires/'.length);
+    return resolveApiUrl(`/api/amodiataires/files/${encodeURIComponent(fname)}`);
+  }
+  if (cleaned.startsWith('uploads/amodiataires/') || cleaned.startsWith('amodiataires/')) {
+    const fname = cleaned.split('/').pop() || cleaned;
+    return resolveApiUrl(`/api/amodiataires/files/${encodeURIComponent(fname)}`);
+  }
+  const withSlash = cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
+  return resolveApiUrl(withSlash);
+}
 
 export default function RegionsZones() {
   const { toast } = useToast();
@@ -1456,10 +1483,7 @@ export default function RegionsZones() {
       : null;
     const rawPhoto = chosenAmo?.photo || editingZone?.responsible_photo || null;
     if (rawPhoto && typeof rawPhoto === "string" && rawPhoto.trim()) {
-      const cleaned = rawPhoto.trim();
-      setEditPhotoPreviewUrl(
-        cleaned.startsWith("data:") || /^https?:\/\//i.test(cleaned) ? cleaned : resolveApiUrl(cleaned)
-      );
+      setEditPhotoPreviewUrl(normalizeZoneMediaUrl(rawPhoto.trim()));
     } else {
       setEditPhotoPreviewUrl(null);
     }
@@ -1724,13 +1748,7 @@ export default function RegionsZones() {
     return defaultStatus?.label || key;
   };
 
-  const buildAttachmentUrl = (url: string) => {
-    if (!url) return '';
-    if (url.startsWith('http')) return url;
-    const withSlash = url.startsWith('/') ? url : `/${url}`;
-    // Force direct backend URL to avoid proxy issues with images/iframes
-    return `http://127.0.0.1:3000${withSlash}`;
-  };
+  const buildAttachmentUrl = (url: string) => normalizeZoneMediaUrl(url);
 
   const openAttachmentPreview = (att: { url: string; name?: string; mime?: string }) => {
     if (!att?.url && !att?.name) {
@@ -2320,8 +2338,10 @@ export default function RegionsZones() {
       const km2 = zone.area_sq_km;
       return sum + (typeof km2 === 'number' ? km2 * 100.0 : 0);
     }, 0);
-    const totalPersonnel = filteredZones.reduce((sum, zone) => sum + (zone.guides_count || 0) + (zone.trackers_count || 0), 0);
-    return { totalZones, activeZones, totalAreaHa, totalPersonnel };
+    const totalGuides = filteredZones.reduce((sum, zone) => sum + (Number(zone.guides_count) || 0), 0);
+    const totalTrackers = filteredZones.reduce((sum, zone) => sum + (Number(zone.trackers_count) || 0), 0);
+    const totalPersonnel = totalGuides + totalTrackers;
+    return { totalZones, activeZones, totalAreaHa, totalPersonnel, totalGuides, totalTrackers };
   }, [filteredZones]);
 
   return (
@@ -2359,7 +2379,7 @@ export default function RegionsZones() {
               <Card className="shadow-none border-emerald-200/80 bg-emerald-50/25">
                 <CardContent className="p-4 flex items-center gap-3.5">
                   <div className="h-11 w-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                    <BarChart3 className="h-5 w-5" />
+                    <CheckCircle2 className="h-5 w-5" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-medium text-emerald-900/80">Zones actives</div>
@@ -2381,7 +2401,9 @@ export default function RegionsZones() {
                     <div className="text-2xl sm:text-3xl font-bold text-slate-950 tabular-nums leading-tight mt-0.5">
                       {stats.totalPersonnel}
                     </div>
-                    <p className="text-xs text-slate-600 mt-0.5">Guides &amp; pisteurs déclarés</p>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      {stats.totalGuides} guide(s) · {stats.totalTrackers} pisteur(s)
+                    </p>
                   </div>
                 </CardContent>
               </Card>
@@ -3739,7 +3761,10 @@ export default function RegionsZones() {
                             <img
                               src={buildAttachmentUrl(zone.responsible_photo)}
                               alt="Photo du responsable"
-                              className="w-16 h-16 object-cover rounded-lg border border-slate-300"
+                              className="w-16 h-16 object-cover rounded-lg border border-slate-300 bg-slate-100"
+                              onError={(e) => {
+                                (e.currentTarget as HTMLImageElement).style.display = "none";
+                              }}
                             />
                           </div>
                         </div>
@@ -3835,51 +3860,7 @@ export default function RegionsZones() {
                 </div>
               </div>
 
-              {/* Bloc 2 : Localisation */}
-              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">Localisation</Label>
-                  {!allowLocationEdit ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setAllowLocationEdit(true)}
-                      className="text-xs h-7 px-2.5 bg-white"
-                    >
-                      <Edit className="h-3 w-3 mr-1" />
-                      Modifier
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setAllowLocationEdit(false)}
-                      className="text-xs h-7 px-2.5 border-green-200 text-green-600 bg-green-50"
-                    >
-                      <Check className="h-3 w-3 mr-1" />
-                      Valider
-                    </Button>
-                  )}
-                </div>
-
-                <div className={`grid grid-cols-1 sm:grid-cols-2 gap-2.5 transition-all duration-200 ${!allowLocationEdit ? 'opacity-60 pointer-events-none' : ''}`}>
-                  <LocationSelector
-                    selectedRegion={editForm.region}
-                    selectedDepartement={editForm.departement}
-                    selectedCommune={editForm.commune}
-                    selectedArrondissement={editForm.arrondissement}
-                    onRegionChange={(value) => setEditForm(prev => ({ ...prev, region: value, departement: '', commune: '', arrondissement: '' }))}
-                    onDepartementChange={(value) => setEditForm(prev => ({ ...prev, departement: value, commune: '', arrondissement: '' }))}
-                    onCommuneChange={(value) => setEditForm(prev => ({ ...prev, commune: value, arrondissement: '' }))}
-                    onArrondissementChange={(value) => setEditForm(prev => ({ ...prev, arrondissement: value }))}
-                    showCommune={true}
-                    showArrondissement={true}
-                    disabled={!allowLocationEdit}
-                  />
-                </div>
-              </div>
+              {/* Bloc 2 : Localisation verrouillée (déduite automatiquement de la géométrie géoréférencée) */}
 
               {/* Bloc 3 : Liaison Amodiataire / Responsable de Zone (points de liaison avec Nouvel Amodiataire) */}
               <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 space-y-2.5">
@@ -4014,7 +3995,8 @@ export default function RegionsZones() {
                         <img
                           src={editPhotoPreviewUrl}
                           alt="Aperçu responsable"
-                          className="h-10 w-10 rounded-md object-cover border border-slate-200 shrink-0"
+                          className="h-10 w-10 rounded-md object-cover border border-slate-200 shrink-0 bg-slate-100"
+                          onError={() => setEditPhotoPreviewUrl(null)}
                         />
                       ) : (
                         <div className="h-10 w-10 rounded-md bg-slate-100 border border-dashed border-slate-300 flex items-center justify-center text-slate-400 shrink-0">

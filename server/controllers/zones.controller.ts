@@ -21,7 +21,84 @@ function normalizeZoneResponsiblePhotoUrl(raw: unknown): string | null {
   if (s.startsWith('amodiataires/')) {
     return `/api/amodiataires/files/${encodeURIComponent(path.basename(s))}`;
   }
+  if (s.startsWith('/uploads/documents/')) {
+    return `/api/zones/files/${encodeURIComponent(path.basename(s))}`;
+  }
+  if (s.startsWith('documents/')) {
+    return `/api/zones/files/${encodeURIComponent(path.basename(s))}`;
+  }
   return s;
+}
+
+function normalizeZoneAttachments(raw: unknown): any {
+  let parsed: any = null;
+  try {
+    parsed = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+  } catch {
+    parsed = null;
+  }
+  if (!Array.isArray(parsed)) return parsed;
+  return parsed.map((att: any) => {
+    if (!att || typeof att !== 'object') return att;
+    const url = typeof att.url === 'string' ? normalizeZoneResponsiblePhotoUrl(att.url) || att.url : att.url;
+    return { ...att, url };
+  });
+}
+
+async function getRegisteredZonePersonnelMaps(): Promise<{
+  guidesByZone: Map<number, number>;
+  trackersByZone: Map<number, number>;
+}> {
+  const guidesByZone = new Map<number, number>();
+  const trackersByZone = new Map<number, number>();
+  try {
+    const gRows: any[] = await db.execute(sql`
+      SELECT zone_id, COUNT(DISTINCT guide_id)::int AS cnt
+      FROM (
+        SELECT hg.zone_id, hg.id AS guide_id
+        FROM hunting_guides hg
+        WHERE hg.zone_id IS NOT NULL AND COALESCE(hg.is_active, TRUE) = TRUE
+        UNION
+        SELECT zg.zone_id, zg.guide_id
+        FROM zone_guides zg
+        INNER JOIN hunting_guides hg ON hg.id = zg.guide_id
+        WHERE zg.zone_id IS NOT NULL
+          AND zg.end_date IS NULL
+          AND COALESCE(hg.is_active, TRUE) = TRUE
+      ) combined
+      GROUP BY zone_id
+    ` as any) as any[];
+    for (const r of Array.isArray(gRows) ? gRows : []) {
+      const zid = Number(r.zone_id);
+      if (Number.isInteger(zid) && zid > 0) guidesByZone.set(zid, Number(r.cnt) || 0);
+    }
+  } catch {
+    try {
+      const gRowsFallback: any[] = await db.execute(sql`
+        SELECT zone_id, COUNT(*)::int AS cnt
+        FROM hunting_guides
+        WHERE zone_id IS NOT NULL AND COALESCE(is_active, TRUE) = TRUE
+        GROUP BY zone_id
+      ` as any) as any[];
+      for (const r of Array.isArray(gRowsFallback) ? gRowsFallback : []) {
+        const zid = Number(r.zone_id);
+        if (Number.isInteger(zid) && zid > 0) guidesByZone.set(zid, Number(r.cnt) || 0);
+      }
+    } catch {}
+  }
+  try {
+    const pRows: any[] = await db.execute(sql`
+      SELECT zone_id, COUNT(*)::int AS cnt
+      FROM zone_pisteurs
+      WHERE zone_id IS NOT NULL AND COALESCE(is_active, TRUE) = TRUE
+      GROUP BY zone_id
+    ` as any) as any[];
+    for (const r of Array.isArray(pRows) ? pRows : []) {
+      const zid = Number(r.zone_id);
+      if (Number.isInteger(zid) && zid > 0) trackersByZone.set(zid, Number(r.cnt) || 0);
+    }
+  } catch {}
+  return { guidesByZone, trackersByZone };
 }
 
 export const getZones = async (req: Request, res: Response) => {
@@ -89,16 +166,16 @@ export const getZones = async (req: Request, res: Response) => {
 
       // Désormais, ne retourner que les enregistrements de la table 'zones'
       const allLite = rowsLite || [];
+      const { guidesByZone, trackersByZone } = await getRegisteredZonePersonnelMaps();
 
       const features = (allLite || []).map((r) => {
-        let attachments: any = null;
-        try {
-          attachments = r.attachments ? (typeof r.attachments === 'string' ? JSON.parse(r.attachments) : r.attachments) : null;
-        } catch {
-          attachments = null;
-        }
+        const attachments = normalizeZoneAttachments(r.attachments);
         const outType = normalizeTypeLite(r.type);
         const color = typeColorMap[outType] || r.color || TYPE_COLORS[outType] || '#10b981';
+        const registeredGuides = guidesByZone.get(Number(r.id)) ?? 0;
+        const registeredTrackers = trackersByZone.get(Number(r.id)) ?? 0;
+        const effectiveGuides = Math.max(Number(r.guides_count ?? 0) || 0, registeredGuides);
+        const effectiveTrackers = Math.max(Number(r.trackers_count ?? 0) || 0, registeredTrackers);
         return {
           type: 'Feature',
           geometry: null,
@@ -115,8 +192,10 @@ export const getZones = async (req: Request, res: Response) => {
             responsible_photo: normalizeZoneResponsiblePhotoUrl(r.responsible_photo),
             attachments,
             notes: r.notes,
-            guides_count: r.guides_count,
-            trackers_count: r.trackers_count,
+            guides_count: effectiveGuides,
+            trackers_count: effectiveTrackers,
+            registered_guides_count: registeredGuides,
+            registered_trackers_count: registeredTrackers,
             region: r.region,
             departement: r.departement,
             commune: r.commune,
@@ -147,26 +226,29 @@ export const getZones = async (req: Request, res: Response) => {
     // 1. Récupérer les zones de la table "zones" (CSV, saisie manuelle)
     const baseZones = sql`
       SELECT
-        id, name, type, status, color, amodiataire_id,
-        responsible_name, responsible_phone, responsible_email, responsible_photo,
-        attachments, notes, guides_count, trackers_count,
-        region, departement, commune, arrondissement,
-        centroid_lat, centroid_lon, area_sq_km,
+        z.id, z.name, z.type, z.status, z.color, z.amodiataire_id,
+        z.responsible_name, z.responsible_phone, z.responsible_email,
+        COALESCE(NULLIF(TRIM(z.responsible_photo), ''), NULLIF(TRIM(a.photo), '')) AS responsible_photo,
+        z.attachments, z.notes, z.guides_count, z.trackers_count,
+        z.region, z.departement, z.commune, z.arrondissement,
+        z.centroid_lat, z.centroid_lon, z.area_sq_km,
         -- Calculs géographiques sûrs (UTM 28N au Sénégal, Geography CCW ailleurs -> zéro superficie aberrante)
-        (${buildSafeZoneAreaHaSql('geometry')}) AS surface_ha,
-        ST_Perimeter(Geography(ST_ForcePolygonCCW(ST_MakeValid(ST_Force2D(geometry))))) AS perimetre_m,
-        created_by, created_at, updated_at,
+        (${buildSafeZoneAreaHaSql('z.geometry')}) AS surface_ha,
+        ST_Perimeter(Geography(ST_ForcePolygonCCW(ST_MakeValid(ST_Force2D(z.geometry))))) AS perimetre_m,
+        z.created_by, z.created_at, z.updated_at,
         -- Simplification préservant la topologie pour accélérer le rendu (tolérance ~30m en degrés)
-        ST_AsGeoJSON(ST_SimplifyPreserveTopology(geometry, 0.0003)) AS geojson,
+        ST_AsGeoJSON(ST_SimplifyPreserveTopology(z.geometry, 0.0003)) AS geojson,
         'zones' as source_table
-      FROM zones
+      FROM zones z
+      LEFT JOIN amodiataires a ON a.id = z.amodiataire_id
     `;
 
     const qZones = type
-      ? sql`${baseZones} WHERE LOWER(type) = LOWER(${type}) ORDER BY id DESC`
-      : sql`${baseZones} ORDER BY id DESC`;
+      ? sql`${baseZones} WHERE LOWER(z.type) = LOWER(${type}) ORDER BY z.id DESC`
+      : sql`${baseZones} ORDER BY z.id DESC`;
 
     const rowsZones = await db.execute(qZones);
+    const { guidesByZone, trackersByZone } = await getRegisteredZonePersonnelMaps();
 
     // Désormais, ne renvoyer que les enregistrements de la table 'zones'
     const zoneTypeRows = await db.execute(sql`
@@ -200,16 +282,14 @@ export const getZones = async (req: Request, res: Response) => {
     const features = allRows.map((r) => {
       let geometry = null;
       try { geometry = r.geojson ? JSON.parse(r.geojson as string) : null; } catch (_) { geometry = null; }
-      // Parse attachments JSON if stored as JSONB
-      let attachments: any = null;
-      try {
-        attachments = r.attachments ? (typeof r.attachments === 'string' ? JSON.parse(r.attachments) : r.attachments) : null;
-      } catch {
-        attachments = null;
-      }
+      const attachments = normalizeZoneAttachments(r.attachments);
       const outType = normalizeType(r.type);
       // Priorité à la couleur configurée dans zone_types, puis en base, puis légende par défaut
       const color = typeColorMap[outType] || r.color || TYPE_COLORS[outType] || '#10b981';
+      const registeredGuides = guidesByZone.get(Number(r.id)) ?? 0;
+      const registeredTrackers = trackersByZone.get(Number(r.id)) ?? 0;
+      const effectiveGuides = Math.max(Number(r.guides_count ?? 0) || 0, registeredGuides);
+      const effectiveTrackers = Math.max(Number(r.trackers_count ?? 0) || 0, registeredTrackers);
       return geometry ? {
         type: 'Feature',
         geometry,
@@ -223,11 +303,13 @@ export const getZones = async (req: Request, res: Response) => {
           responsible_name: r.responsible_name,
           responsible_phone: r.responsible_phone,
           responsible_email: r.responsible_email,
-          responsible_photo: r.responsible_photo,
+          responsible_photo: normalizeZoneResponsiblePhotoUrl(r.responsible_photo),
           attachments,
           notes: r.notes,
-          guides_count: r.guides_count,
-          trackers_count: r.trackers_count,
+          guides_count: effectiveGuides,
+          trackers_count: effectiveTrackers,
+          registered_guides_count: registeredGuides,
+          registered_trackers_count: registeredTrackers,
           region: r.region,
           departement: r.departement,
           commune: r.commune,
@@ -720,10 +802,10 @@ export const updateZone = async (req: Request, res: Response) => {
         notes = ${notes || null},
         guides_count = ${guides_count || null},
         trackers_count = ${trackers_count || null},
-        region = ${region || null},
-        departement = ${departement || null},
-        commune = ${commune || null},
-        arrondissement = ${arrondissement || null},
+        region = COALESCE(NULLIF(${region || null}, ''), region),
+        departement = COALESCE(NULLIF(${departement || null}, ''), departement),
+        commune = COALESCE(NULLIF(${commune || null}, ''), commune),
+        arrondissement = COALESCE(NULLIF(${arrondissement || null}, ''), arrondissement),
         area_sq_km = ${buildSafeZoneAreaKm2Sql('geometry')},
         updated_at = NOW()
       WHERE id = ${id}
@@ -732,9 +814,7 @@ export const updateZone = async (req: Request, res: Response) => {
 
     const row = Array.isArray(result) ? result[0] : (result as any)?.rows?.[0] || result;
     if (!row || !row.id) return res.status(404).json({ message: 'Zone introuvable' });
-    if (!region || !departement) {
-      await syncZoneMetricsAndAdmin(Number(row.id));
-    }
+    await syncZoneMetricsAndAdmin(Number(row.id));
 
     return res.status(200).json({ success: true, id: row.id });
   } catch (error) {
