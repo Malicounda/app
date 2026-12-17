@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { Request, Response } from 'express';
 import fs from 'fs';
+import path from 'path';
 import proj4 from 'proj4';
 import { db } from '../db.js';
 import {
@@ -10,6 +11,18 @@ import {
   normalizeGeoName,
   syncZoneMetricsAndAdmin,
 } from '../lib/zoneGeometryIntegrity.js';
+
+function normalizeZoneResponsiblePhotoUrl(raw: unknown): string | null {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s) return null;
+  if (s.startsWith('/uploads/amodiataires/')) {
+    return `/api/amodiataires/files/${encodeURIComponent(path.basename(s))}`;
+  }
+  if (s.startsWith('amodiataires/')) {
+    return `/api/amodiataires/files/${encodeURIComponent(path.basename(s))}`;
+  }
+  return s;
+}
 
 export const getZones = async (req: Request, res: Response) => {
   try {
@@ -46,14 +59,17 @@ export const getZones = async (req: Request, res: Response) => {
 
       const baseLite = sql`
         SELECT
-          id, name, type, status, color, amodiataire_id,
-          responsible_name, responsible_phone, responsible_email, responsible_photo,
-          attachments, notes, guides_count, trackers_count,
-          region, departement, commune, arrondissement,
-          centroid_lat, centroid_lon, area_sq_km,
-          created_by, created_at, updated_at
-        FROM zones
-        ORDER BY id DESC
+          z.id, z.name, z.type, z.status, z.color, z.amodiataire_id,
+          z.responsible_name, z.responsible_phone, z.responsible_email,
+          COALESCE(NULLIF(TRIM(z.responsible_photo), ''), NULLIF(TRIM(a.photo), '')) AS responsible_photo,
+          z.attachments, z.notes, z.guides_count, z.trackers_count,
+          z.region, z.departement, z.commune, z.arrondissement,
+          z.centroid_lat, z.centroid_lon, z.area_sq_km,
+          (${buildSafeZoneAreaHaSql('z.geometry')}) AS computed_surface_ha,
+          z.created_by, z.created_at, z.updated_at
+        FROM zones z
+        LEFT JOIN amodiataires a ON a.id = z.amodiataire_id
+        ORDER BY z.id DESC
       `;
       let rowsLite = await db.execute(baseLite) as any[];
 
@@ -96,7 +112,7 @@ export const getZones = async (req: Request, res: Response) => {
             responsible_name: r.responsible_name,
             responsible_phone: r.responsible_phone,
             responsible_email: r.responsible_email,
-            responsible_photo: r.responsible_photo,
+            responsible_photo: normalizeZoneResponsiblePhotoUrl(r.responsible_photo),
             attachments,
             notes: r.notes,
             guides_count: r.guides_count,
@@ -107,8 +123,14 @@ export const getZones = async (req: Request, res: Response) => {
             arrondissement: r.arrondissement,
             centroid_lat: r.centroid_lat,
             centroid_lon: r.centroid_lon,
-            area_sq_km: r.area_sq_km,
-            surface_ha: (typeof r.area_sq_km === 'number' ? r.area_sq_km * 100.0 : null),
+            area_sq_km:
+              r.computed_surface_ha != null && Number(r.computed_surface_ha) > 0 && Number(r.computed_surface_ha) <= 20_000_000
+                ? Number(r.computed_surface_ha) / 100.0
+                : (typeof r.area_sq_km === 'number' && r.area_sq_km > 0 && r.area_sq_km <= 200_000 ? r.area_sq_km : null),
+            surface_ha:
+              r.computed_surface_ha != null && Number(r.computed_surface_ha) > 0 && Number(r.computed_surface_ha) <= 20_000_000
+                ? Number(r.computed_surface_ha)
+                : (typeof r.area_sq_km === 'number' && r.area_sq_km > 0 && r.area_sq_km <= 200_000 ? r.area_sq_km * 100.0 : null),
             perimetre_m: null,
             created_by: r.created_by,
             created_at: r.created_at,
@@ -392,10 +414,16 @@ export const updateZone = async (req: Request, res: Response) => {
     const { id } = req.params;
     if (!id) return res.status(400).json({ message: 'id requis' });
 
-    // Charger la zone existante pour appliquer les règles d'autorisation sur son créateur et sa localisation
-    let existingZone: { created_by?: string | null; region?: string | null; departement?: string | null } | null = null;
+    // Charger la zone existante pour appliquer les règles d'autorisation sur son créateur, sa localisation et son amodiataire
+    let existingZone: {
+      created_by?: string | null;
+      region?: string | null;
+      departement?: string | null;
+      amodiataire_id?: number | null;
+      responsible_name?: string | null;
+    } | null = null;
     try {
-      const rows: any[] = await db.execute(sql`SELECT created_by, region, departement FROM zones WHERE id = ${id} LIMIT 1`);
+      const rows: any[] = await db.execute(sql`SELECT created_by, region, departement, amodiataire_id, responsible_name FROM zones WHERE id = ${id} LIMIT 1`);
       existingZone = rows?.[0] || null;
     } catch (e) {
       console.error('updateZone fetch existing error', e);
@@ -623,13 +651,37 @@ export const updateZone = async (req: Request, res: Response) => {
     let linkedRespName = responsible_name;
     let linkedRespPhone = responsible_phone;
     let linkedRespEmail = responsible_email;
+    const existingAmoId = existingZone.amodiataire_id ? Number(existingZone.amodiataire_id) : null;
+    const isAdminOrRegionalUser =
+      Boolean((req as any)?.user?.isSuperAdmin) ||
+      ['admin', 'super_admin', 'superadmin'].includes(String(userRole || '').toLowerCase()) ||
+      (String(userRole || '').toLowerCase() === 'agent' && String(userType || '').toLowerCase() !== 'secteur');
+
     if (amodiataire_id !== undefined) {
       const rawAmo = String(amodiataire_id ?? '').trim();
       if (!rawAmo || rawAmo === 'none' || rawAmo === 'null') {
+        if (existingAmoId) {
+          if (!isAdminOrRegionalUser) {
+            return res.status(403).json({
+              message: "Seuls un administrateur ou un agent régional peuvent dissocier un amodiataire d'une zone.",
+            });
+          }
+          // Dissociation propre : libérer la zone pour éviter toute incohérence
+          linkedRespName = null;
+          linkedRespPhone = null;
+          linkedRespEmail = null;
+          responsiblePhotoUrl = null;
+        }
         resolvedAmodiataireId = null;
       } else {
         const parsedAmoId = Number(rawAmo);
         if (Number.isInteger(parsedAmoId) && parsedAmoId > 0) {
+          // Cohérence stricte : une zone déjà associée à un amodiataire ne peut pas être réaffectée à un autre sans dissociation préalable
+          if (existingAmoId && existingAmoId !== parsedAmoId) {
+            return res.status(409).json({
+              message: "Cette zone est déjà associée à un autre amodiataire. Veuillez d'abord la dissocier avant de la réaffecter.",
+            });
+          }
           resolvedAmodiataireId = parsedAmoId;
           try {
             const amoRes: any = await db.execute(sql`
@@ -641,7 +693,12 @@ export const updateZone = async (req: Request, res: Response) => {
               if (!linkedRespName) linkedRespName = amo.name;
               if (!linkedRespPhone) linkedRespPhone = amo.phone;
               if (!linkedRespEmail) linkedRespEmail = amo.email;
-              if (!responsiblePhotoUrl && amo.photo) responsiblePhotoUrl = amo.photo;
+              if (!responsiblePhotoUrl && amo.photo) {
+                responsiblePhotoUrl = amo.photo;
+              } else if (responsiblePhotoUrl && !amo.photo) {
+                // Synchroniser la nouvelle photo vers la fiche Amodiataire si elle n'en avait pas encore
+                await db.execute(sql`UPDATE amodiataires SET photo = ${responsiblePhotoUrl}, updated_at = NOW() WHERE id = ${parsedAmoId}`);
+              }
             }
           } catch {}
         }

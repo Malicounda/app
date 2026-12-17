@@ -53,6 +53,7 @@ import {
   MoreHorizontal,
   Paperclip,
   Phone,
+  Unlink,
   Plus,
   Search,
   Send,
@@ -374,6 +375,11 @@ export default function AmodiatairesPage() {
     !isSectorScopedAgent &&
     ["agent", "regional", "adjoint", "supervisor"].includes(roleLower) &&
     Boolean((user as any)?.region);
+
+  const canDissociateZones =
+    !isAmodiataireUser &&
+    !isSectorScopedAgent &&
+    (isSuperAdminUser || roleLower === "admin" || isRegionalScopedAgent);
 
   const lockedUserRegion = String((user as any)?.region || "").trim();
   const lockedUserDepartement = String((user as any)?.departement || (user as any)?.zone || "")
@@ -727,6 +733,16 @@ export default function AmodiatairesPage() {
   }, [search, regionFilter, departementFilter]);
 
   const openEditProfileForAmo = (amo: AmodiataireSummary) => {
+    const matchedReg = (locationsData?.regions || []).find(
+      (r) => normalizeGeoKey(r.nom) === normalizeGeoKey(amo.region || "")
+    );
+    const resolvedRegion = matchedReg ? matchedReg.nom : (amo.region || "");
+    const matchedDep = (locationsData?.departements || []).find(
+      (d) =>
+        normalizeGeoKey(d.nom) === normalizeGeoKey(amo.departement || "") &&
+        (!resolvedRegion || normalizeGeoKey(d.regionNom || "") === normalizeGeoKey(resolvedRegion))
+    );
+    const resolvedDep = matchedDep ? matchedDep.nom : (amo.departement || "");
     setEditProfileTarget(amo);
     setEditProfileForm({
       name: amo.name || "",
@@ -734,14 +750,49 @@ export default function AmodiatairesPage() {
       phone: amo.phone ? formatSenegalPhone(amo.phone) : "",
       email: amo.email || "",
       idNumber: amo.idNumber || "",
-      region: amo.region || "",
-      departement: amo.departement || "",
+      region: resolvedRegion,
+      departement: resolvedDep,
       commune: amo.commune || "",
       address: amo.address || "",
       notes: amo.notes || "",
     });
     setShowEditProfileModal(true);
   };
+
+  const dissociateZoneMutation = useMutation({
+    mutationFn: async ({ amoId, zoneId }: { amoId: number; zoneId: number }) => {
+      const res = await fetch(`/api/amodiataires/${amoId}/zones/${zoneId}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.message || "Erreur lors de la dissociation de la zone.");
+      return { ...body, amoId, zoneId };
+    },
+    onSuccess: (data) => {
+      try {
+        window.localStorage.removeItem("regionsZones.zonesLiteCache.v2");
+        window.localStorage.removeItem("regionsZones.zonesLiteCache");
+      } catch {}
+      setEditProfileTarget((prev) =>
+        prev && prev.id === data.amoId
+          ? { ...prev, zones: (prev.zones || []).filter((z) => Number(z.id) !== Number(data.zoneId)) }
+          : prev
+      );
+      toast({
+        title: "Zone dissociée",
+        description: data?.message || "La zone a été dissociée de l'amodiataire avec succès.",
+      });
+      invalidateAll();
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Erreur",
+        description: err?.message || "Impossible de dissocier la zone.",
+        variant: "destructive",
+      });
+    },
+  });
 
   const openSmsForAmo = (amo: AmodiataireSummary) => {
     setSmsTargetAmo(amo);
@@ -1453,15 +1504,15 @@ export default function AmodiatairesPage() {
                         <TableHead>Zone amodiée</TableHead>
                         <TableHead>Région</TableHead>
                         <TableHead>Département</TableHead>
-                        <TableHead>Commune</TableHead>
                         <TableHead className="text-right">Superficie (Ha)</TableHead>
                         <TableHead>Statut</TableHead>
+                        {canDissociateZones && <TableHead className="text-right">Action</TableHead>}
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {(dashboard.zones || []).length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={6} className="text-center text-slate-500 py-6">
+                          <TableCell colSpan={canDissociateZones ? 6 : 5} className="text-center text-slate-500 py-6">
                             Aucune zone amodiée rattachée pour le moment.
                           </TableCell>
                         </TableRow>
@@ -1471,13 +1522,33 @@ export default function AmodiatairesPage() {
                             <TableCell className="font-semibold">{z.name}</TableCell>
                             <TableCell>{z.region || "-"}</TableCell>
                             <TableCell>{z.departement || "-"}</TableCell>
-                            <TableCell>{z.commune || "-"}</TableCell>
                             <TableCell className="text-right font-mono">
                               {Math.round(Number(z.superficieHa) || 0).toLocaleString("fr-FR")} Ha
                             </TableCell>
                             <TableCell>
                               <Badge variant="outline">{z.status || "active"}</Badge>
                             </TableCell>
+                            {canDissociateZones && (
+                              <TableCell className="text-right">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={dissociateZoneMutation.isPending}
+                                  onClick={() => {
+                                    if (!effectiveSelectedId) return;
+                                    if (!window.confirm(`Dissocier la zone "${z.name}" de ${dashboard.amodiataire?.name || "cet amodiataire"} ?`)) {
+                                      return;
+                                    }
+                                    dissociateZoneMutation.mutate({ amoId: effectiveSelectedId, zoneId: Number(z.id) });
+                                  }}
+                                  className="h-7 px-2 text-xs border-red-200 text-red-700 hover:bg-red-50 whitespace-nowrap shrink-0"
+                                >
+                                  <Unlink className="h-3 w-3 mr-1 shrink-0" />
+                                  Dissocier
+                                </Button>
+                              </TableCell>
+                            )}
                           </TableRow>
                         ))
                       )}
@@ -3468,7 +3539,7 @@ export default function AmodiatairesPage() {
                         .filter(
                           (d) =>
                             !editProfileForm.region ||
-                            (d.regionNom || "").toLowerCase() === editProfileForm.region.toLowerCase()
+                            normalizeGeoKey(d.regionNom || "") === normalizeGeoKey(editProfileForm.region)
                         )
                         .map((d) => (
                           <SelectItem key={`${d.regionNom || ""}-${d.nom}`} value={d.nom}>
@@ -3478,15 +3549,7 @@ export default function AmodiatairesPage() {
                     </SelectContent>
                   </Select>
                 </div>
-                <div>
-                  <Label className="text-xs">Commune</Label>
-                  <Input
-                    value={editProfileForm.commune}
-                    onChange={(e) => setEditProfileForm({ ...editProfileForm, commune: e.target.value })}
-                    className="mt-1 h-9 text-sm bg-white"
-                  />
-                </div>
-                <div>
+                <div className="sm:col-span-2">
                   <Label className="text-xs">Adresse</Label>
                   <Input
                     value={editProfileForm.address}
@@ -3504,6 +3567,50 @@ export default function AmodiatairesPage() {
                   className="mt-1 text-sm bg-white"
                 />
               </div>
+            </div>
+
+            {/* Zones amodiées associées (avec dissociation réservée aux Admin & Agents régionaux) */}
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-900">
+                Zones amodiées associées ({(editProfileTarget?.zones || []).length})
+              </p>
+              {(editProfileTarget?.zones || []).length === 0 ? (
+                <p className="text-xs text-slate-500">Aucune zone amodiée associée à cet amodiataire.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {(editProfileTarget?.zones || []).map((z) => (
+                    <div
+                      key={z.id}
+                      className="flex items-center justify-between gap-2 rounded-md border border-emerald-200/80 bg-white px-2.5 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-800 truncate">{z.name}</p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {z.region || "-"}{z.departement ? ` • ${z.departement}` : ""} • {Math.round(Number(z.superficieHa) || 0).toLocaleString("fr-FR")} Ha
+                        </p>
+                      </div>
+                      {canDissociateZones && editProfileTarget?.id && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={dissociateZoneMutation.isPending}
+                          onClick={() => {
+                            if (!window.confirm(`Dissocier la zone "${z.name}" de ${editProfileTarget.name} ?`)) {
+                              return;
+                            }
+                            dissociateZoneMutation.mutate({ amoId: editProfileTarget.id, zoneId: Number(z.id) });
+                          }}
+                          className="h-7 px-2 text-xs border-red-200 text-red-700 hover:bg-red-50 whitespace-nowrap shrink-0"
+                        >
+                          <Unlink className="h-3 w-3 mr-1 shrink-0" />
+                          Dissocier
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
           <DialogFooter className="pt-2 gap-2">

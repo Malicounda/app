@@ -82,30 +82,44 @@ export function detectShapefileProjection(
 
 /**
  * Expression SQL PostGIS de superficie sûre (km²) pour une colonne géométrie 4326 :
+ * - Force SRID 4326 si SRID = 0 afin de ne jamais lever d'erreur sur ST_Transform
  * - Pour le Sénégal (emprise lon [-22..-8], lat [10..20]) : projection métrique officielle UTM 28N (EPSG:32628)
- * - Ailleurs : Geography sur polygone validé et orienté CCW (évite l'explosion sphérique en milliards d'ha)
+ * - Si coordonnées inversées (lat/lon échangées : X in [10..20], Y in [-22..-8]) : ST_FlipCoordinates puis UTM 28N
+ * - Ailleurs : LEAST(CCW, CW) sur Geography(ST_MakeValid(...)) -> impossible de calculer le complément terrestre en milliards d'ha
  */
 export function buildSafeZoneAreaKm2Sql(geomCol = 'geometry') {
+  const g4326 = `(CASE WHEN ST_SRID(${geomCol}) = 0 THEN ST_SetSRID(ST_Force2D(${geomCol}), 4326) ELSE ST_Force2D(${geomCol}) END)`;
   return sql.raw(`
     CASE
       WHEN ${geomCol} IS NULL OR ST_IsEmpty(${geomCol}) THEN NULL
       WHEN ST_XMin(${geomCol}) >= -22 AND ST_XMax(${geomCol}) <= -8 AND ST_YMin(${geomCol}) >= 10 AND ST_YMax(${geomCol}) <= 20
-        THEN ST_Area(ST_Transform(ST_MakeValid(ST_Force2D(${geomCol})), 32628)) / 1000000.0
+        THEN ST_Area(ST_Transform(ST_MakeValid(${g4326}), 32628)) / 1000000.0
+      WHEN ST_XMin(${geomCol}) >= 10 AND ST_XMax(${geomCol}) <= 20 AND ST_YMin(${geomCol}) >= -22 AND ST_YMax(${geomCol}) <= -8
+        THEN ST_Area(ST_Transform(ST_MakeValid(ST_FlipCoordinates(${g4326})), 32628)) / 1000000.0
       WHEN ST_XMin(${geomCol}) >= -180 AND ST_XMax(${geomCol}) <= 180 AND ST_YMin(${geomCol}) >= -90 AND ST_YMax(${geomCol}) <= 90
-        THEN ST_Area(Geography(ST_ForcePolygonCCW(ST_MakeValid(ST_Force2D(${geomCol}))))) / 1000000.0
+        THEN LEAST(
+          ST_Area(Geography(ST_ForcePolygonCCW(ST_MakeValid(${g4326})))),
+          ST_Area(Geography(ST_ForcePolygonCW(ST_MakeValid(${g4326}))))
+        ) / 1000000.0
       ELSE NULL
     END
   `);
 }
 
 export function buildSafeZoneAreaHaSql(geomCol = 'geometry') {
+  const g4326 = `(CASE WHEN ST_SRID(${geomCol}) = 0 THEN ST_SetSRID(ST_Force2D(${geomCol}), 4326) ELSE ST_Force2D(${geomCol}) END)`;
   return sql.raw(`
     CASE
       WHEN ${geomCol} IS NULL OR ST_IsEmpty(${geomCol}) THEN NULL
       WHEN ST_XMin(${geomCol}) >= -22 AND ST_XMax(${geomCol}) <= -8 AND ST_YMin(${geomCol}) >= 10 AND ST_YMax(${geomCol}) <= 20
-        THEN ST_Area(ST_Transform(ST_MakeValid(ST_Force2D(${geomCol})), 32628)) / 10000.0
+        THEN ST_Area(ST_Transform(ST_MakeValid(${g4326}), 32628)) / 10000.0
+      WHEN ST_XMin(${geomCol}) >= 10 AND ST_XMax(${geomCol}) <= 20 AND ST_YMin(${geomCol}) >= -22 AND ST_YMax(${geomCol}) <= -8
+        THEN ST_Area(ST_Transform(ST_MakeValid(ST_FlipCoordinates(${g4326})), 32628)) / 10000.0
       WHEN ST_XMin(${geomCol}) >= -180 AND ST_XMax(${geomCol}) <= 180 AND ST_YMin(${geomCol}) >= -90 AND ST_YMax(${geomCol}) <= 90
-        THEN ST_Area(Geography(ST_ForcePolygonCCW(ST_MakeValid(ST_Force2D(${geomCol}))))) / 10000.0
+        THEN LEAST(
+          ST_Area(Geography(ST_ForcePolygonCCW(ST_MakeValid(${g4326})))),
+          ST_Area(Geography(ST_ForcePolygonCW(ST_MakeValid(${g4326}))))
+        ) / 10000.0
       ELSE NULL
     END
   `);
@@ -329,43 +343,79 @@ export function ensureZonesGeometryAndAdminIntegrity(): Promise<void> {
   if (integrityPromise) return integrityPromise;
   integrityPromise = (async () => {
     try {
-      // Phase A: Reprojection des géométries projetées stockées par erreur en SRID 4326
-      await db.execute(sql`
-        UPDATE zones
-        SET geometry = ST_ForcePolygonCCW(ST_MakeValid(ST_Transform(ST_SetSRID(ST_Force2D(geometry), 32628), 4326)))
-        WHERE geometry IS NOT NULL
-          AND ST_XMin(geometry) > 100000 AND ST_XMax(geometry) < 950000
-          AND ST_YMin(geometry) > 1000000 AND ST_YMax(geometry) < 2300000
-      `);
+      // Phase A: Normaliser les SRID = 0, reprojeter les coordonnées UTM / WebMercator, corriger lat/lon inversées
+      try {
+        await db.execute(sql`
+          UPDATE zones
+          SET geometry = ST_SetSRID(ST_Force2D(geometry), 4326)
+          WHERE geometry IS NOT NULL AND ST_SRID(geometry) = 0
+            AND ST_XMin(geometry) >= -180 AND ST_XMax(geometry) <= 180
+            AND ST_YMin(geometry) >= -90 AND ST_YMax(geometry) <= 90
+        `);
+      } catch (e) {
+        console.warn('[zoneGeometryIntegrity] Phase A0 (SRID 0):', e);
+      }
 
-      await db.execute(sql`
-        UPDATE zones
-        SET geometry = ST_ForcePolygonCCW(ST_MakeValid(ST_Transform(ST_SetSRID(ST_Force2D(geometry), 3857), 4326)))
-        WHERE geometry IS NOT NULL
-          AND (ABS(ST_XMin(geometry)) > 950000 OR ABS(ST_XMax(geometry)) > 950000 OR ABS(ST_YMin(geometry)) > 2300000 OR ABS(ST_YMax(geometry)) > 2300000)
-      `);
+      try {
+        await db.execute(sql`
+          UPDATE zones
+          SET geometry = ST_ForcePolygonCCW(ST_MakeValid(ST_Transform(ST_SetSRID(ST_Force2D(geometry), 32628), 4326)))
+          WHERE geometry IS NOT NULL
+            AND ST_XMin(geometry) > 100000 AND ST_XMax(geometry) < 950000
+            AND ST_YMin(geometry) > 1000000 AND ST_YMax(geometry) < 2300000
+        `);
+      } catch (e) {
+        console.warn('[zoneGeometryIntegrity] Phase A1 (UTM 32628):', e);
+      }
+
+      try {
+        await db.execute(sql`
+          UPDATE zones
+          SET geometry = ST_ForcePolygonCCW(ST_MakeValid(ST_Transform(ST_SetSRID(ST_Force2D(geometry), 3857), 4326)))
+          WHERE geometry IS NOT NULL
+            AND (ABS(ST_XMin(geometry)) > 950000 OR ABS(ST_XMax(geometry)) > 950000 OR ABS(ST_YMin(geometry)) > 2300000 OR ABS(ST_YMax(geometry)) > 2300000)
+        `);
+      } catch (e) {
+        console.warn('[zoneGeometryIntegrity] Phase A2 (WebMercator 3857):', e);
+      }
+
+      try {
+        await db.execute(sql`
+          UPDATE zones
+          SET geometry = ST_ForcePolygonCCW(ST_MakeValid(ST_FlipCoordinates(ST_SetSRID(ST_Force2D(geometry), 4326))))
+          WHERE geometry IS NOT NULL
+            AND ST_XMin(geometry) >= 10 AND ST_XMax(geometry) <= 20
+            AND ST_YMin(geometry) >= -22 AND ST_YMax(geometry) <= -8
+        `);
+      } catch (e) {
+        console.warn('[zoneGeometryIntegrity] Phase A3 (Flip lat/lon):', e);
+      }
 
       // Phase B: Réparation des géométries invalides / inversées et recalcul exact des surfaces aberrantes
-      await db.execute(sql`
-        UPDATE zones
-        SET
-          geometry = ST_ForcePolygonCCW(ST_MakeValid(ST_Force2D(geometry))),
-          area_sq_km = ${buildSafeZoneAreaKm2Sql('ST_ForcePolygonCCW(ST_MakeValid(ST_Force2D(geometry)))')},
-          centroid_lat = ST_Y(ST_PointOnSurface(ST_MakeValid(ST_Force2D(geometry)))),
-          centroid_lon = ST_X(ST_PointOnSurface(ST_MakeValid(ST_Force2D(geometry))))
-        WHERE geometry IS NOT NULL
-          AND NOT ST_IsEmpty(geometry)
-          AND (
-            NOT ST_IsValid(geometry)
-            OR area_sq_km IS NULL
-            OR area_sq_km <= 0
-            OR area_sq_km > 200000
-            OR centroid_lat IS NULL
-            OR centroid_lon IS NULL
-            OR ABS(centroid_lat) > 90
-            OR ABS(centroid_lon) > 180
-          )
-      `);
+      try {
+        await db.execute(sql`
+          UPDATE zones
+          SET
+            geometry = ST_ForcePolygonCCW(ST_MakeValid(ST_SetSRID(ST_Force2D(geometry), 4326))),
+            area_sq_km = ${buildSafeZoneAreaKm2Sql('ST_ForcePolygonCCW(ST_MakeValid(ST_SetSRID(ST_Force2D(geometry), 4326)))')},
+            centroid_lat = ST_Y(ST_PointOnSurface(ST_MakeValid(ST_SetSRID(ST_Force2D(geometry), 4326)))),
+            centroid_lon = ST_X(ST_PointOnSurface(ST_MakeValid(ST_SetSRID(ST_Force2D(geometry), 4326))))
+          WHERE geometry IS NOT NULL
+            AND NOT ST_IsEmpty(geometry)
+            AND (
+              NOT ST_IsValid(geometry)
+              OR area_sq_km IS NULL
+              OR area_sq_km <= 0
+              OR area_sq_km > 200000
+              OR centroid_lat IS NULL
+              OR centroid_lon IS NULL
+              OR ABS(centroid_lat) > 90
+              OR ABS(centroid_lon) > 180
+            )
+        `);
+      } catch (e) {
+        console.warn('[zoneGeometryIntegrity] Phase B (recalc area):', e);
+      }
 
       // Phase C: Aligner region / departement sur les noms officiels de la base (spatial + canonisation)
       const catalog = await getDbLocationsCatalog();

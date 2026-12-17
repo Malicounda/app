@@ -2117,6 +2117,72 @@ router.post('/:id/licences', upload.array('files', 10), async (req: Request, res
   }
 });
 
+// DELETE /api/amodiataires/:id/zones/:zoneId - Dissocier une zone amodiée en cas d'erreur (Admin & Agent régional uniquement)
+router.delete('/:id/zones/:zoneId', async (req: Request, res: Response) => {
+  try {
+    const user = getRequester(req);
+    if (!isAgentOrAdmin(user)) {
+      return res.status(403).json({ message: 'Accès refusé.' });
+    }
+    const scope = await resolveAmodiataireGeoScope(user);
+    const canDissociate = scope.level === 'national' || scope.level === 'region';
+    if (!canDissociate) {
+      return res.status(403).json({
+        message: "Seuls un administrateur ou un agent régional sont autorisés à dissocier une zone amodiée.",
+      });
+    }
+
+    const amoId = Number(req.params.id);
+    const zoneId = Number(req.params.zoneId);
+    if (!Number.isInteger(amoId) || amoId <= 0 || !Number.isInteger(zoneId) || zoneId <= 0) {
+      return res.status(400).json({ message: 'Identifiants invalides.' });
+    }
+
+    const zoneRows = asRows(
+      await db.execute(sql`
+        SELECT id, name, region, departement, amodiataire_id AS "amodiataireId"
+        FROM zones
+        WHERE id = ${zoneId} AND amodiataire_id = ${amoId}
+        LIMIT 1
+      `)
+    );
+    const targetZone = zoneRows[0];
+    if (!targetZone) {
+      return res.status(404).json({ message: 'Zone associée introuvable pour cet amodiataire.' });
+    }
+
+    if (scope.level === 'region' && scope.region && targetZone.region) {
+      if (normalizeStr(targetZone.region) !== normalizeStr(scope.region)) {
+        return res.status(403).json({
+          message: `Vous ne pouvez dissocier que des zones situées dans votre région (${scope.region}).`,
+        });
+      }
+    }
+
+    await db.execute(sql`
+      UPDATE zones
+      SET
+        amodiataire_id = NULL,
+        responsible_name = NULL,
+        responsible_phone = NULL,
+        responsible_email = NULL,
+        responsible_photo = NULL,
+        updated_at = NOW()
+      WHERE id = ${zoneId} AND amodiataire_id = ${amoId}
+    `);
+
+    return res.json({
+      ok: true,
+      message: `La zone "${targetZone.name}" a été dissociée avec succès.`,
+      zoneId,
+      amodiataireId: amoId,
+    });
+  } catch (err) {
+    console.error('[DELETE /amodiataires/:id/zones/:zoneId]', err);
+    return res.status(500).json({ message: 'Erreur lors de la dissociation de la zone.' });
+  }
+});
+
 router.delete('/:id/licences/:licenceId', async (req: Request, res: Response) => {
   try {
     const user = getRequester(req);

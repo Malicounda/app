@@ -12,8 +12,9 @@ import { useToast } from "@/hooks/use-toast";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { apiRequest } from "@/lib/api";
 import { formatSenegalPhone } from "@/utils/phone";
+import { resolveApiUrl } from "@/utils/environment";
 import { compressImageFileToWebp, compressImageFilesToWebp } from "@/lib/imageCompression";
-import { BarChart3, Check, Edit, Eye, FileSpreadsheet, FileText, Lightbulb, Link2, MapPin, Plus, Search, Trash2, Upload, Users, X } from "lucide-react";
+import { BarChart3, Camera, Check, Edit, Eye, FileSpreadsheet, FileText, Lightbulb, Link2, MapPin, Plus, Search, Trash2, Unlink, Upload, Users, X } from "lucide-react";
 import proj4 from 'proj4';
 import { useEffect, useMemo, useState } from "react";
 
@@ -23,6 +24,7 @@ export default function RegionsZones() {
   const { user } = useAuth();
   const { showExportCsv, canExportCsv, guardExportCsv } = useActionPolicy("zones");
   const [activeTab, setActiveTab] = useState("hunting-zones");
+  const [showStatsCards, setShowStatsCards] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
@@ -839,8 +841,18 @@ export default function RegionsZones() {
     arrondissement: "",
   });
   const [amodiatairesOptions, setAmodiatairesOptions] = useState<
-    Array<{ id: number; name: string; companyName?: string | null; phone?: string | null; email?: string | null }>
+    Array<{
+      id: number;
+      name: string;
+      companyName?: string | null;
+      phone?: string | null;
+      email?: string | null;
+      photo?: string | null;
+      zoneIds?: number[];
+    }>
   >([]);
+  const [editPhotoPreviewUrl, setEditPhotoPreviewUrl] = useState<string | null>(null);
+  const [dissociatingZoneAmo, setDissociatingZoneAmo] = useState(false);
   const [importForm, setImportForm] = useState({
     name: "",
     type: "zic",
@@ -1202,7 +1214,7 @@ export default function RegionsZones() {
     }
   };
 
-  const ZONES_CACHE_KEY = 'regionsZones.zonesLiteCache';
+  const ZONES_CACHE_KEY = 'regionsZones.zonesLiteCache.v2';
   const ZONES_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
   const loadZones = async (force = false) => {
@@ -1385,21 +1397,67 @@ export default function RegionsZones() {
       .then((resp) => {
         if (cancelled || !resp?.ok) return;
         const list = Array.isArray(resp.data) ? resp.data : [];
-        setAmodiatairesOptions(
-          list.map((a: any) => ({
-            id: Number(a.id),
-            name: String(a.name || ''),
-            companyName: a.companyName || null,
-            phone: a.phone || null,
-            email: a.email || null,
-          }))
-        );
+        const mapped = list.map((a: any) => ({
+          id: Number(a.id),
+          name: String(a.name || ''),
+          companyName: a.companyName || null,
+          phone: a.phone || null,
+          email: a.email || null,
+          photo: a.photo || null,
+          zoneIds: Array.isArray(a.zones) ? a.zones.map((z: any) => Number(z.id)).filter(Boolean) : [],
+        }));
+        setAmodiatairesOptions(mapped);
+        // Si une zone en édition est déjà rattachée à un amodiataire dans la liste, pré-sélectionner son ID
+        if (openEdit && editingZone) {
+          const matched = mapped.find((a) =>
+            (editingZone.amodiataire_id && Number(editingZone.amodiataire_id) === a.id) ||
+            (a.zoneIds || []).includes(Number(editingZone.id))
+          );
+          if (matched) {
+            setEditForm((prev) => (
+              prev.amodiataire_id
+                ? prev
+                : {
+                    ...prev,
+                    amodiataire_id: String(matched.id),
+                    responsible_name: prev.responsible_name || matched.name || "",
+                    responsible_phone: prev.responsible_phone || (matched.phone ? formatSenegalPhone(matched.phone) : ""),
+                    responsible_email: prev.responsible_email || matched.email || "",
+                  }
+            ));
+          }
+        }
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [openEdit, openDetailZoneId]);
+  }, [openEdit, openDetailZoneId, editingZone]);
+
+  // Aperçu temps réel de la photo du responsable / amodiataire dans la modale Modifier la Zone
+  useEffect(() => {
+    if (!openEdit) {
+      setEditPhotoPreviewUrl(null);
+      return;
+    }
+    if (editForm.responsible_photo instanceof File) {
+      const objUrl = URL.createObjectURL(editForm.responsible_photo);
+      setEditPhotoPreviewUrl(objUrl);
+      return () => URL.revokeObjectURL(objUrl);
+    }
+    const chosenAmo = editForm.amodiataire_id
+      ? amodiatairesOptions.find((a) => String(a.id) === String(editForm.amodiataire_id))
+      : null;
+    const rawPhoto = chosenAmo?.photo || editingZone?.responsible_photo || null;
+    if (rawPhoto && typeof rawPhoto === "string" && rawPhoto.trim()) {
+      const cleaned = rawPhoto.trim();
+      setEditPhotoPreviewUrl(
+        cleaned.startsWith("data:") || /^https?:\/\//i.test(cleaned) ? cleaned : resolveApiUrl(cleaned)
+      );
+    } else {
+      setEditPhotoPreviewUrl(null);
+    }
+  }, [openEdit, editForm.responsible_photo, editForm.amodiataire_id, amodiatairesOptions, editingZone]);
 
   // Initialiser les coordonnées d'édition quand la modal s'ouvre
   useEffect(() => {
@@ -2277,7 +2335,8 @@ export default function RegionsZones() {
             )}
           </div>
 
-          {/* Cartes de statistiques */}
+          {/* Cartes de statistiques (affichables à la demande depuis le bouton Indicateurs) */}
+          {showStatsCards && (
           <div className="grid flex-1 gap-4 w-full grid-cols-2 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
             <div className="bg-white/80 backdrop-blur-sm rounded-2xl p-4 border border-slate-200/60 shadow-sm">
               <div className="flex items-center gap-3">
@@ -2346,6 +2405,7 @@ export default function RegionsZones() {
               </div>
             </div>
           </div>
+          )}
         </div>
 
         {/* Carte d'information principale supprimée pour optimiser l'espace dans l'entête */}
@@ -2430,7 +2490,7 @@ export default function RegionsZones() {
               </Select>
             </div>
 
-            <div className="relative flex-1 min-w-[200px] max-w-full sm:max-w-[420px]">
+            <div className="relative flex-1 min-w-[160px] max-w-full sm:max-w-[240px]">
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-slate-400 h-4 w-4" />
               <Input
                 type="search"
@@ -2438,27 +2498,39 @@ export default function RegionsZones() {
                 autoComplete="off"
                 data-lpignore="true"
                 data-form-type="other"
-                placeholder="Rechercher une région, une zone de chasse..."
-                className="pl-10 h-10 rounded-xl border-slate-300 bg-white/80 backdrop-blur-sm"
+                placeholder="Rechercher une zone..."
+                className="pl-9 h-10 rounded-xl border-slate-300 bg-white/80 backdrop-blur-sm text-sm"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
             </div>
-            <Button onClick={() => setOpenAdd(true)} className="h-10 px-4 sm:px-5 rounded-xl bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg shadow-blue-500/25 flex items-center justify-center gap-2 shrink-0 w-full sm:w-auto">
+            <Button onClick={() => setOpenAdd(true)} className="h-10 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 shadow-lg shadow-blue-500/25 flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 w-full sm:w-auto">
               <Plus className="h-4 w-4 shrink-0" />
-              Nouvelle Zone
+              <span>Nouvelle Zone</span>
+            </Button>
+            <Button
+              type="button"
+              variant={showStatsCards ? "default" : "outline"}
+              onClick={() => setShowStatsCards((prev) => !prev)}
+              className={`h-10 px-3.5 rounded-xl flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
+                showStatsCards ? "bg-emerald-700 hover:bg-emerald-800 text-white" : "bg-white/90 border-slate-300 text-slate-700 hover:bg-slate-50"
+              }`}
+              title={showStatsCards ? "Masquer les indicateurs" : "Afficher les indicateurs de synthèse"}
+            >
+              <BarChart3 className="h-4 w-4 shrink-0" />
+              <span>Indicateurs</span>
             </Button>
             {showExportCsv && (
-              <div className="flex items-center gap-2 ml-auto">
+              <div className="flex items-center gap-2 ml-auto shrink-0">
                 <Button
                   variant="outline"
                   size="sm"
                   disabled={!canExportCsv}
                   title={!canExportCsv ? "Export Excel désactivé par le Super Administrateur" : "Exporter en Excel (CSV)"}
                   onClick={() => guardExportCsv(exportZonesToCSV)}
-                  className="rounded-lg"
+                  className="h-10 px-3 rounded-xl whitespace-nowrap shrink-0"
                 >
-                  <FileSpreadsheet className="h-4 w-4 mr-1" /> Excel
+                  <FileSpreadsheet className="h-4 w-4 mr-1 shrink-0" /> Excel
                 </Button>
               </div>
             )}
@@ -3781,7 +3853,7 @@ export default function RegionsZones() {
                   )}
                 </div>
 
-                <div className={`transition-all duration-200 ${!allowLocationEdit ? 'opacity-60 pointer-events-none' : ''}`}>
+                <div className={`grid grid-cols-1 sm:grid-cols-2 gap-2.5 transition-all duration-200 ${!allowLocationEdit ? 'opacity-60 pointer-events-none' : ''}`}>
                   <LocationSelector
                     selectedRegion={editForm.region}
                     selectedDepartement={editForm.departement}
@@ -3810,35 +3882,103 @@ export default function RegionsZones() {
 
                 <div>
                   <Label className="text-xs text-slate-700">Lier à un amodiataire enregistré</Label>
-                  <Select
-                    value={editForm.amodiataire_id || "none"}
-                    onValueChange={(val) => {
-                      if (val === "none") {
-                        setEditForm((prev) => ({ ...prev, amodiataire_id: "" }));
-                        return;
-                      }
-                      const chosen = amodiatairesOptions.find((a) => String(a.id) === val);
-                      setEditForm((prev) => ({
-                        ...prev,
-                        amodiataire_id: val,
-                        responsible_name: chosen?.name || prev.responsible_name,
-                        responsible_phone: chosen?.phone ? formatSenegalPhone(chosen.phone) : prev.responsible_phone,
-                        responsible_email: chosen?.email || prev.responsible_email,
-                      }));
-                    }}
-                  >
-                    <SelectTrigger className="mt-1 h-9 text-sm rounded-md bg-white">
-                      <SelectValue placeholder="Choisir un amodiataire ou saisir manuellement..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">- Aucun (saisie manuelle) -</SelectItem>
-                      {amodiatairesOptions.map((a) => (
-                        <SelectItem key={a.id} value={String(a.id)}>
-                          {a.name}{a.companyName ? ` (${a.companyName})` : ""}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  {(() => {
+                    const lockedExistingAmoId = editingZone?.amodiataire_id ? Number(editingZone.amodiataire_id) : null;
+                    const linkedAmo = lockedExistingAmoId
+                      ? amodiatairesOptions.find((a) => a.id === lockedExistingAmoId)
+                      : null;
+                    const canDissociate = !isSectorAgent && (Boolean((user as any)?.isSuperAdmin) || user?.role === 'admin' || isRegionalAgent);
+                    return (
+                      <>
+                        {lockedExistingAmoId && editForm.amodiataire_id === String(lockedExistingAmoId) && (
+                          <div className="mt-1.5 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-300 bg-emerald-100/70 px-2.5 py-1.5 text-xs text-emerald-900">
+                            <span className="font-medium truncate">
+                              Zone associée à : <strong>{linkedAmo?.name || editingZone?.responsible_name || `Amodiataire #${lockedExistingAmoId}`}</strong>
+                            </span>
+                            {canDissociate && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={dissociatingZoneAmo}
+                                onClick={async () => {
+                                  if (!editingZone?.id || !lockedExistingAmoId) return;
+                                  if (!window.confirm(`Dissocier la zone "${editingZone.name}" de ${linkedAmo?.name || "cet amodiataire"} ?`)) return;
+                                  try {
+                                    setDissociatingZoneAmo(true);
+                                    const res = await apiRequest<any>('DELETE', `/api/amodiataires/${lockedExistingAmoId}/zones/${editingZone.id}`);
+                                    if (!res?.ok) {
+                                      toast({ title: 'Erreur', description: String((res as any)?.error || 'Impossible de dissocier la zone.'), variant: 'destructive' });
+                                      return;
+                                    }
+                                    try { window.localStorage.removeItem(ZONES_CACHE_KEY); } catch {}
+                                    setEditingZone((prev) => prev ? { ...prev, amodiataire_id: null, responsible_name: null, responsible_phone: null, responsible_email: null, responsible_photo: null } : prev);
+                                    setEditForm((prev) => ({
+                                      ...prev,
+                                      amodiataire_id: '',
+                                      responsible_name: '',
+                                      responsible_phone: '',
+                                      responsible_email: '',
+                                      responsible_photo: null,
+                                    }));
+                                    toast({ title: 'Zone dissociée', description: 'La zone est de nouveau disponible pour une nouvelle association.' });
+                                    loadZones(true);
+                                  } finally {
+                                    setDissociatingZoneAmo(false);
+                                  }
+                                }}
+                                className="h-7 px-2 text-xs border-red-300 text-red-700 hover:bg-red-50 whitespace-nowrap shrink-0"
+                              >
+                                <Unlink className="h-3 w-3 mr-1 shrink-0" />
+                                Dissocier
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                        <Select
+                          value={editForm.amodiataire_id || "none"}
+                          disabled={Boolean(lockedExistingAmoId && editForm.amodiataire_id === String(lockedExistingAmoId))}
+                          onValueChange={(val) => {
+                            if (val === "none") {
+                              setEditForm((prev) => ({ ...prev, amodiataire_id: "" }));
+                              return;
+                            }
+                            const chosen = amodiatairesOptions.find((a) => String(a.id) === val);
+                            setEditForm((prev) => ({
+                              ...prev,
+                              amodiataire_id: val,
+                              responsible_name: chosen?.name || prev.responsible_name,
+                              responsible_phone: chosen?.phone ? formatSenegalPhone(chosen.phone) : prev.responsible_phone,
+                              responsible_email: chosen?.email || prev.responsible_email,
+                              responsible_photo: null,
+                            }));
+                          }}
+                        >
+                          <SelectTrigger className="mt-1 h-9 text-sm rounded-md bg-white">
+                            <SelectValue placeholder="Choisir un amodiataire..." />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="none">- Aucun (non associé) -</SelectItem>
+                            {lockedExistingAmoId && !amodiatairesOptions.some((a) => a.id === lockedExistingAmoId) && (
+                              <SelectItem value={String(lockedExistingAmoId)}>
+                                {editingZone?.responsible_name || `Amodiataire #${lockedExistingAmoId}`}
+                              </SelectItem>
+                            )}
+                            {amodiatairesOptions.map((a) => (
+                              <SelectItem key={a.id} value={String(a.id)}>
+                                {a.name}{a.companyName ? ` (${a.companyName})` : ""}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        {lockedExistingAmoId && editForm.amodiataire_id === String(lockedExistingAmoId) && (
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            Une zone déjà associée ne peut pas être attribuée à un autre amodiataire sans dissociation préalable.
+                          </p>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -3875,18 +4015,43 @@ export default function RegionsZones() {
                   </div>
                   <div className="min-w-0">
                     <Label className="text-xs text-slate-700">Photo du responsable</Label>
-                    <Input
-                      type="file"
-                      accept="image/*"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (file) {
-                          const processed = await compressImageFileToWebp(file, { maxDimension: 1024, quality: 0.82 });
-                          setEditForm((prev) => ({ ...prev, responsible_photo: processed }));
-                        }
-                      }}
-                      className="mt-1 h-9 text-xs rounded-md bg-white w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
-                    />
+                    <div className="mt-1 flex items-center gap-2.5 rounded-md border border-slate-200 bg-white p-1.5 min-w-0">
+                      {editPhotoPreviewUrl ? (
+                        <img
+                          src={editPhotoPreviewUrl}
+                          alt="Aperçu responsable"
+                          className="h-10 w-10 rounded-md object-cover border border-slate-200 shrink-0"
+                        />
+                      ) : (
+                        <div className="h-10 w-10 rounded-md bg-slate-100 border border-dashed border-slate-300 flex items-center justify-center text-slate-400 shrink-0">
+                          <Camera className="h-4 w-4" />
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[11px] font-medium text-slate-700 truncate">
+                          {editForm.responsible_photo instanceof File
+                            ? editForm.responsible_photo.name
+                            : editPhotoPreviewUrl
+                              ? "Photo renseignée"
+                              : "Aucune photo"}
+                        </p>
+                        <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer">
+                          <span>{editPhotoPreviewUrl ? "Changer" : "Ajouter une photo"}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="sr-only"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              if (file) {
+                                const processed = await compressImageFileToWebp(file, { maxDimension: 1024, quality: 0.82 });
+                                setEditForm((prev) => ({ ...prev, responsible_photo: processed }));
+                              }
+                            }}
+                          />
+                        </label>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
