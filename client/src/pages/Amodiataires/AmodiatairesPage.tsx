@@ -419,6 +419,12 @@ export default function AmodiatairesPage() {
   const [showAmoPassword, setShowAmoPassword] = useState(false);
   const [showEditProfileModal, setShowEditProfileModal] = useState(false);
   const [editProfileTarget, setEditProfileTarget] = useState<AmodiataireSummary | null>(null);
+  const [confirmDissociateTarget, setConfirmDissociateTarget] = useState<{
+    amoId: number;
+    amoName: string;
+    zoneId: number;
+    zoneName: string;
+  } | null>(null);
   const [editProfileForm, setEditProfileForm] = useState({
     name: "",
     companyName: "",
@@ -733,17 +739,34 @@ export default function AmodiatairesPage() {
   }, [search, regionFilter, departementFilter]);
 
   const openEditProfileForAmo = (amo: AmodiataireSummary) => {
+    const liveZones: AmodiataireZone[] =
+      dashboard?.amodiataire?.id === amo.id && Array.isArray(dashboard?.zones) && dashboard.zones.length > 0
+        ? dashboard.zones
+        : Array.isArray(amo.zones) && amo.zones.length > 0
+          ? amo.zones
+          : (amodiataires.find((a) => a.id === amo.id)?.zones || []);
+
+    const fallbackRegion =
+      (amo.region && String(amo.region).trim()) ||
+      liveZones.find((z) => z.region && String(z.region).trim())?.region ||
+      "";
+    const fallbackDepartement =
+      (amo.departement && String(amo.departement).trim()) ||
+      liveZones.find((z) => z.departement && String(z.departement).trim())?.departement ||
+      "";
+
     const matchedReg = (locationsData?.regions || []).find(
-      (r) => normalizeGeoKey(r.nom) === normalizeGeoKey(amo.region || "")
+      (r) => normalizeGeoKey(r.nom) === normalizeGeoKey(fallbackRegion)
     );
-    const resolvedRegion = matchedReg ? matchedReg.nom : (amo.region || "");
+    const resolvedRegion = matchedReg ? matchedReg.nom : fallbackRegion;
     const matchedDep = (locationsData?.departements || []).find(
       (d) =>
-        normalizeGeoKey(d.nom) === normalizeGeoKey(amo.departement || "") &&
-        (!resolvedRegion || normalizeGeoKey(d.regionNom || "") === normalizeGeoKey(resolvedRegion))
+        normalizeGeoKey(d.nom) === normalizeGeoKey(fallbackDepartement) &&
+        (!resolvedRegion || !d.regionNom || normalizeGeoKey(d.regionNom) === normalizeGeoKey(resolvedRegion))
     );
-    const resolvedDep = matchedDep ? matchedDep.nom : (amo.departement || "");
-    setEditProfileTarget(amo);
+    const resolvedDep = matchedDep ? matchedDep.nom : fallbackDepartement;
+
+    setEditProfileTarget({ ...amo, zones: liveZones });
     setEditProfileForm({
       name: amo.name || "",
       companyName: amo.companyName || "",
@@ -758,6 +781,21 @@ export default function AmodiatairesPage() {
     });
     setShowEditProfileModal(true);
   };
+
+  const editProfileZones: AmodiataireZone[] = useMemo(() => {
+    if (!editProfileTarget) return [];
+    if (
+      dashboard?.amodiataire?.id === editProfileTarget.id &&
+      Array.isArray(dashboard?.zones)
+    ) {
+      return dashboard.zones;
+    }
+    const fromList = amodiataires.find((a) => a.id === editProfileTarget.id);
+    if (fromList && Array.isArray(fromList.zones)) {
+      return fromList.zones;
+    }
+    return editProfileTarget.zones || [];
+  }, [editProfileTarget, dashboard, amodiataires]);
 
   const dissociateZoneMutation = useMutation({
     mutationFn: async ({ amoId, zoneId }: { amoId: number; zoneId: number }) => {
@@ -779,6 +817,7 @@ export default function AmodiatairesPage() {
           ? { ...prev, zones: (prev.zones || []).filter((z) => Number(z.id) !== Number(data.zoneId)) }
           : prev
       );
+      setConfirmDissociateTarget(null);
       toast({
         title: "Zone dissociée",
         description: data?.message || "La zone a été dissociée de l'amodiataire avec succès.",
@@ -1537,10 +1576,12 @@ export default function AmodiatairesPage() {
                                   disabled={dissociateZoneMutation.isPending}
                                   onClick={() => {
                                     if (!effectiveSelectedId) return;
-                                    if (!window.confirm(`Dissocier la zone "${z.name}" de ${dashboard.amodiataire?.name || "cet amodiataire"} ?`)) {
-                                      return;
-                                    }
-                                    dissociateZoneMutation.mutate({ amoId: effectiveSelectedId, zoneId: Number(z.id) });
+                                    setConfirmDissociateTarget({
+                                      amoId: effectiveSelectedId,
+                                      amoName: dashboard.amodiataire?.name || "cet amodiataire",
+                                      zoneId: Number(z.id),
+                                      zoneName: z.name,
+                                    });
                                   }}
                                   className="h-7 px-2 text-xs border-red-200 text-red-700 hover:bg-red-50 whitespace-nowrap shrink-0"
                                 >
@@ -3572,13 +3613,13 @@ export default function AmodiatairesPage() {
             {/* Zones amodiées associées (avec dissociation réservée aux Admin & Agents régionaux) */}
             <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 space-y-2">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-900">
-                Zones amodiées associées ({(editProfileTarget?.zones || []).length})
+                Zones amodiées associées ({editProfileZones.length})
               </p>
-              {(editProfileTarget?.zones || []).length === 0 ? (
+              {editProfileZones.length === 0 ? (
                 <p className="text-xs text-slate-500">Aucune zone amodiée associée à cet amodiataire.</p>
               ) : (
                 <div className="space-y-1.5">
-                  {(editProfileTarget?.zones || []).map((z) => (
+                  {editProfileZones.map((z) => (
                     <div
                       key={z.id}
                       className="flex items-center justify-between gap-2 rounded-md border border-emerald-200/80 bg-white px-2.5 py-2"
@@ -3596,10 +3637,12 @@ export default function AmodiatairesPage() {
                           size="sm"
                           disabled={dissociateZoneMutation.isPending}
                           onClick={() => {
-                            if (!window.confirm(`Dissocier la zone "${z.name}" de ${editProfileTarget.name} ?`)) {
-                              return;
-                            }
-                            dissociateZoneMutation.mutate({ amoId: editProfileTarget.id, zoneId: Number(z.id) });
+                            setConfirmDissociateTarget({
+                              amoId: editProfileTarget.id,
+                              amoName: editProfileTarget.name,
+                              zoneId: Number(z.id),
+                              zoneName: z.name,
+                            });
                           }}
                           className="h-7 px-2 text-xs border-red-200 text-red-700 hover:bg-red-50 whitespace-nowrap shrink-0"
                         >
@@ -3624,6 +3667,57 @@ export default function AmodiatairesPage() {
             >
               {updateAmoProfileMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
               Enregistrer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODALE DE CONFIRMATION SCODI : DISSOCIATION DE ZONE AMODIÉE */}
+      <Dialog
+        open={Boolean(confirmDissociateTarget)}
+        onOpenChange={(open) => {
+          if (!open && !dissociateZoneMutation.isPending) setConfirmDissociateTarget(null);
+        }}
+      >
+        <DialogContent className="w-[92vw] max-w-md rounded-xl p-5">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-red-100 text-red-700 shrink-0">
+                <Unlink className="h-4 w-4" />
+              </span>
+              Confirmer la dissociation
+            </DialogTitle>
+            <DialogDescription className="text-sm text-slate-600 pt-1">
+              Voulez-vous vraiment dissocier la zone{" "}
+              <strong className="text-slate-900">{confirmDissociateTarget?.zoneName}</strong> de{" "}
+              <strong className="text-slate-900">{confirmDissociateTarget?.amoName}</strong> ?
+              La zone redeviendra immédiatement disponible pour une nouvelle attribution.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="pt-3 gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={dissociateZoneMutation.isPending}
+              onClick={() => setConfirmDissociateTarget(null)}
+              className="whitespace-nowrap shrink-0"
+            >
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              disabled={dissociateZoneMutation.isPending}
+              onClick={() => {
+                if (!confirmDissociateTarget) return;
+                dissociateZoneMutation.mutate({
+                  amoId: confirmDissociateTarget.amoId,
+                  zoneId: confirmDissociateTarget.zoneId,
+                });
+              }}
+              className="bg-red-600 hover:bg-red-700 text-white whitespace-nowrap shrink-0"
+            >
+              {dissociateZoneMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
+              Dissocier
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -162,6 +162,9 @@ export async function getDbLocationsCatalog(): Promise<DbLocationCatalog> {
   const depCodeCol = depCols.includes('code') ? 'code' : depCols.includes('code_dep') ? 'code_dep' : null;
   const depRegIdCol = depCols.includes('region_id') ? 'region_id' : null;
 
+  const regHasGeom = regCols.includes('geom');
+  const depHasGeom = depCols.includes('geom');
+
   const regions = regNomCol
     ? asRows(
         await db.execute(
@@ -172,15 +175,78 @@ export async function getDbLocationsCatalog(): Promise<DbLocationCatalog> {
       )
     : [];
 
-  const departements = depNomCol
-    ? asRows(
+  let departements: Array<{ id?: number; nom: string; code?: string; regionId?: number; regionNom?: string }> = [];
+  if (depNomCol) {
+    if (regHasGeom && depHasGeom && regNomCol) {
+      try {
+        // Relier chaque département à sa région via region_id OU par comparaison géométrique spatiale en base
+        const spatialQuery = `
+          WITH r_norm AS (
+            SELECT
+              ${regIdCol ? `"${regIdCol}" AS id,` : 'NULL::int AS id,'}
+              "${regNomCol}" AS nom,
+              ST_MakeValid(
+                CASE
+                  WHEN ST_SRID(geom) = 32628 THEN ST_Force2D(geom)
+                  WHEN ST_SRID(geom) = 0 THEN ST_SetSRID(ST_Force2D(geom), 32628)
+                  ELSE ST_Transform(ST_Force2D(geom), 32628)
+                END
+              ) AS g
+            FROM regions
+            WHERE geom IS NOT NULL AND "${regNomCol}" IS NOT NULL AND TRIM("${regNomCol}") <> ''
+          ),
+          d_norm AS (
+            SELECT
+              ${depIdCol ? `d."${depIdCol}" AS id,` : 'NULL::int AS id,'}
+              d."${depNomCol}" AS nom,
+              ${depCodeCol ? `d."${depCodeCol}" AS code,` : 'NULL::text AS code,'}
+              ${depRegIdCol ? `d."${depRegIdCol}" AS region_id,` : 'NULL::int AS region_id,'}
+              ${depRegIdCol && regIdCol ? `r_fk."${regNomCol}" AS fk_region_nom,` : 'NULL::text AS fk_region_nom,'}
+              CASE
+                WHEN d.geom IS NULL THEN NULL
+                WHEN ST_SRID(d.geom) = 32628 THEN ST_MakeValid(ST_Force2D(d.geom))
+                WHEN ST_SRID(d.geom) = 0 THEN ST_MakeValid(ST_SetSRID(ST_Force2D(d.geom), 32628))
+                ELSE ST_MakeValid(ST_Transform(ST_Force2D(d.geom), 32628))
+              END AS dg
+            FROM departements d
+            ${depRegIdCol && regIdCol ? `LEFT JOIN regions r_fk ON r_fk."${regIdCol}" = d."${depRegIdCol}"` : ''}
+            WHERE d."${depNomCol}" IS NOT NULL AND TRIM(d."${depNomCol}") <> ''
+          )
+          SELECT
+            dn.id,
+            dn.nom,
+            dn.code,
+            COALESCE(dn.region_id, rs.id) AS "regionId",
+            COALESCE(NULLIF(TRIM(dn.fk_region_nom), ''), rs.nom) AS "regionNom"
+          FROM d_norm dn
+          LEFT JOIN LATERAL (
+            SELECT rn.id, rn.nom
+            FROM r_norm rn
+            WHERE dn.dg IS NOT NULL
+              AND (ST_Intersects(rn.g, ST_PointOnSurface(dn.dg)) OR ST_Intersects(rn.g, dn.dg))
+            ORDER BY
+              CASE WHEN ST_Intersects(rn.g, ST_PointOnSurface(dn.dg)) THEN 0 ELSE 1 END ASC,
+              ST_Area(ST_Intersection(rn.g, dn.dg)) DESC
+            LIMIT 1
+          ) rs ON TRUE
+          ORDER BY dn.nom ASC
+        `;
+        departements = asRows(await db.execute(sql.raw(spatialQuery)));
+      } catch (err) {
+        console.warn('[getDbLocationsCatalog] Fallback non-spatial departements:', err);
+      }
+    }
+
+    if (departements.length === 0) {
+      departements = asRows(
         await db.execute(
           sql.raw(
             `SELECT ${depIdCol ? `d."${depIdCol}" AS id,` : ''} d."${depNomCol}" AS nom${depCodeCol ? `, d."${depCodeCol}" AS code` : ''}${depRegIdCol ? `, d."${depRegIdCol}" AS "regionId"` : ''}${depRegIdCol && regNomCol ? `, r."${regNomCol}" AS "regionNom"` : ''} FROM departements d ${depRegIdCol && regIdCol ? `LEFT JOIN regions r ON r."${regIdCol}" = d."${depRegIdCol}"` : ''} WHERE d."${depNomCol}" IS NOT NULL AND TRIM(d."${depNomCol}") <> '' ORDER BY d."${depNomCol}" ASC`
           )
         )
-      )
-    : [];
+      );
+    }
+  }
 
   return { regions, departements };
 }

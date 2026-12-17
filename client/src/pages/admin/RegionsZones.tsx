@@ -853,6 +853,12 @@ export default function RegionsZones() {
   >([]);
   const [editPhotoPreviewUrl, setEditPhotoPreviewUrl] = useState<string | null>(null);
   const [dissociatingZoneAmo, setDissociatingZoneAmo] = useState(false);
+  const [confirmDissociateZoneModal, setConfirmDissociateZoneModal] = useState<{
+    zoneId: number;
+    zoneName: string;
+    amoId: number;
+    amoName: string;
+  } | null>(null);
   const [importForm, setImportForm] = useState({
     name: "",
     type: "zic",
@@ -2321,22 +2327,9 @@ export default function RegionsZones() {
   return (
     <div className="w-full">
       <div className="container mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6">
-        {/* Header avec titre et statistiques */}
+        {/* Cartes de statistiques (affichables à la demande depuis le bouton Indicateurs) */}
+        {showStatsCards && (
         <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6">
-          <div className="space-y-2">
-            <p className="text-sm sm:text-base text-slate-600 max-w-2xl">
-              {headerSubtitle}
-            </p>
-            {!isRegionalAgent && !isSectorAgent && (
-              <div className="p-3 pl-3.5 bg-blue-50 border border-blue-200 rounded-lg inline-flex items-center gap-2 max-w-3xl">
-                <Lightbulb className="h-4 w-4 text-blue-500" />
-                <p className="text-sm text-blue-800">Les zones d'intérêt (ZIC) sont des zones délimitées.</p>
-              </div>
-            )}
-          </div>
-
-          {/* Cartes de statistiques (affichables à la demande depuis le bouton Indicateurs) */}
-          {showStatsCards && (
           <div className="grid flex-1 gap-4 w-full grid-cols-2 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
             <div className="bg-white/80 backdrop-blur-sm rounded-2xl p-4 border border-slate-200/60 shadow-sm">
               <div className="flex items-center gap-3">
@@ -2405,8 +2398,8 @@ export default function RegionsZones() {
               </div>
             </div>
           </div>
-          )}
         </div>
+        )}
 
         {/* Carte d'information principale supprimée pour optimiser l'espace dans l'entête */}
 
@@ -3901,31 +3894,14 @@ export default function RegionsZones() {
                                 variant="outline"
                                 size="sm"
                                 disabled={dissociatingZoneAmo}
-                                onClick={async () => {
+                                onClick={() => {
                                   if (!editingZone?.id || !lockedExistingAmoId) return;
-                                  if (!window.confirm(`Dissocier la zone "${editingZone.name}" de ${linkedAmo?.name || "cet amodiataire"} ?`)) return;
-                                  try {
-                                    setDissociatingZoneAmo(true);
-                                    const res = await apiRequest<any>('DELETE', `/api/amodiataires/${lockedExistingAmoId}/zones/${editingZone.id}`);
-                                    if (!res?.ok) {
-                                      toast({ title: 'Erreur', description: String((res as any)?.error || 'Impossible de dissocier la zone.'), variant: 'destructive' });
-                                      return;
-                                    }
-                                    try { window.localStorage.removeItem(ZONES_CACHE_KEY); } catch {}
-                                    setEditingZone((prev) => prev ? { ...prev, amodiataire_id: null, responsible_name: null, responsible_phone: null, responsible_email: null, responsible_photo: null } : prev);
-                                    setEditForm((prev) => ({
-                                      ...prev,
-                                      amodiataire_id: '',
-                                      responsible_name: '',
-                                      responsible_phone: '',
-                                      responsible_email: '',
-                                      responsible_photo: null,
-                                    }));
-                                    toast({ title: 'Zone dissociée', description: 'La zone est de nouveau disponible pour une nouvelle association.' });
-                                    loadZones(true);
-                                  } finally {
-                                    setDissociatingZoneAmo(false);
-                                  }
+                                  setConfirmDissociateZoneModal({
+                                    zoneId: editingZone.id,
+                                    zoneName: editingZone.name,
+                                    amoId: lockedExistingAmoId,
+                                    amoName: linkedAmo?.name || editingZone.responsible_name || `Amodiataire #${lockedExistingAmoId}`,
+                                  });
                                 }}
                                 className="h-7 px-2 text-xs border-red-300 text-red-700 hover:bg-red-50 whitespace-nowrap shrink-0"
                               >
@@ -4573,6 +4549,96 @@ export default function RegionsZones() {
                 </div>
               )}
             </div>
+          </DialogContent>
+        </Dialog>
+
+        {/* Modale de confirmation SCODI : dissociation d'un amodiataire */}
+        <Dialog
+          open={Boolean(confirmDissociateZoneModal)}
+          onOpenChange={(open) => {
+            if (!open && !dissociatingZoneAmo) setConfirmDissociateZoneModal(null);
+          }}
+        >
+          <DialogContent className="w-[92vw] max-w-md rounded-xl p-5">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-red-100 text-red-700 shrink-0">
+                  <Unlink className="h-4 w-4" />
+                </span>
+                Confirmer la dissociation
+              </DialogTitle>
+              <DialogDescription className="text-sm text-slate-600 pt-1">
+                Voulez-vous vraiment dissocier la zone{" "}
+                <strong className="text-slate-900">{confirmDissociateZoneModal?.zoneName}</strong> de{" "}
+                <strong className="text-slate-900">{confirmDissociateZoneModal?.amoName}</strong> ?
+                La zone redeviendra immédiatement disponible pour une nouvelle attribution.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="pt-3 gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={dissociatingZoneAmo}
+                onClick={() => setConfirmDissociateZoneModal(null)}
+                className="whitespace-nowrap shrink-0"
+              >
+                Annuler
+              </Button>
+              <Button
+                type="button"
+                disabled={dissociatingZoneAmo}
+                onClick={async () => {
+                  if (!confirmDissociateZoneModal) return;
+                  try {
+                    setDissociatingZoneAmo(true);
+                    const res = await apiRequest<any>(
+                      'DELETE',
+                      `/api/amodiataires/${confirmDissociateZoneModal.amoId}/zones/${confirmDissociateZoneModal.zoneId}`
+                    );
+                    if (!res?.ok) {
+                      toast({
+                        title: 'Erreur',
+                        description: String((res as any)?.error || 'Impossible de dissocier la zone.'),
+                        variant: 'destructive',
+                      });
+                      return;
+                    }
+                    try { window.localStorage.removeItem(ZONES_CACHE_KEY); } catch {}
+                    setEditingZone((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            amodiataire_id: null,
+                            responsible_name: null,
+                            responsible_phone: null,
+                            responsible_email: null,
+                            responsible_photo: null,
+                          }
+                        : prev
+                    );
+                    setEditForm((prev) => ({
+                      ...prev,
+                      amodiataire_id: '',
+                      responsible_name: '',
+                      responsible_phone: '',
+                      responsible_email: '',
+                      responsible_photo: null,
+                    }));
+                    setConfirmDissociateZoneModal(null);
+                    toast({
+                      title: 'Zone dissociée',
+                      description: 'La zone est de nouveau disponible pour une nouvelle association.',
+                    });
+                    loadZones(true);
+                  } finally {
+                    setDissociatingZoneAmo(false);
+                  }
+                }}
+                className="bg-red-600 hover:bg-red-700 text-white whitespace-nowrap shrink-0"
+              >
+                {dissociatingZoneAmo ? 'Dissociation...' : 'Dissocier'}
+              </Button>
+            </DialogFooter>
           </DialogContent>
         </Dialog>
 

@@ -12,7 +12,7 @@ import { validateEmailDomainDeliverable } from '../lib/emailDomainValidation.js'
 import { notifyNewAccountWelcomeActivation } from '../lib/passwordReset.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { getUploadsDir } from '../lib/uploadsPath.js';
-import { buildSafeZoneAreaHaSql, ensureZonesGeometryAndAdminIntegrity } from '../lib/zoneGeometryIntegrity.js';
+import { buildSafeZoneAreaHaSql, ensureZonesGeometryAndAdminIntegrity, getDbLocationsCatalog } from '../lib/zoneGeometryIntegrity.js';
 import amodiataireChatRoutes from './amodiataire-chat.routes.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
@@ -519,52 +519,11 @@ router.get('/files/:filename', (req: Request, res: Response) => {
   }
 });
 
-// GET /api/amodiataires/locations - régions et départements depuis la base
+// GET /api/amodiataires/locations - régions et départements depuis la base (avec liaison spatiale par géométrie)
 router.get('/locations', async (_req: Request, res: Response) => {
   try {
-    const [regColsRes, depColsRes] = await Promise.all([
-      db.execute(sql`
-        SELECT column_name FROM information_schema.columns
-        WHERE table_schema = 'public' AND table_name = 'regions'
-      `),
-      db.execute(sql`
-        SELECT column_name FROM information_schema.columns
-        WHERE table_schema = 'public' AND table_name = 'departements'
-      `),
-    ]);
-    const regCols = asRows(regColsRes).map((c) => c.column_name);
-    const depCols = asRows(depColsRes).map((c) => c.column_name);
-
-    const regIdCol = regCols.includes('id') ? 'id' : null;
-    const regNomCol = regCols.includes('nom') ? 'nom' : regCols.includes('name') ? 'name' : null;
-    const regCodeCol = regCols.includes('code') ? 'code' : regCols.includes('region_code') ? 'region_code' : null;
-
-    const depIdCol = depCols.includes('id') ? 'id' : null;
-    const depNomCol = depCols.includes('nom') ? 'nom' : depCols.includes('nom_dep') ? 'nom_dep' : depCols.includes('name') ? 'name' : null;
-    const depCodeCol = depCols.includes('code') ? 'code' : depCols.includes('code_dep') ? 'code_dep' : null;
-    const depRegIdCol = depCols.includes('region_id') ? 'region_id' : null;
-
-    const regions = regNomCol
-      ? asRows(
-          await db.execute(
-            sql.raw(
-              `SELECT ${regIdCol ? `"${regIdCol}" AS id,` : ''} "${regNomCol}" AS nom${regCodeCol ? `, "${regCodeCol}" AS code` : ''} FROM regions ORDER BY "${regNomCol}" ASC`
-            )
-          )
-        )
-      : [];
-
-    const departements = depNomCol
-      ? asRows(
-          await db.execute(
-            sql.raw(
-              `SELECT ${depIdCol ? `d."${depIdCol}" AS id,` : ''} d."${depNomCol}" AS nom${depCodeCol ? `, d."${depCodeCol}" AS code` : ''}${depRegIdCol ? `, d."${depRegIdCol}" AS "regionId"` : ''}${depRegIdCol && regNomCol ? `, r."${regNomCol}" AS "regionNom"` : ''} FROM departements d ${depRegIdCol && regIdCol ? `LEFT JOIN regions r ON r."${regIdCol}" = d."${depRegIdCol}"` : ''} ORDER BY d."${depNomCol}" ASC`
-            )
-          )
-        )
-      : [];
-
-    res.json({ regions, departements });
+    const catalog = await getDbLocationsCatalog();
+    res.json(catalog);
   } catch (err) {
     console.error('[GET /amodiataires/locations]', err);
     res.status(500).json({ message: 'Erreur chargement régions/départements' });
@@ -1343,8 +1302,13 @@ router.get('/', async (req: Request, res: Response) => {
       const totalAmodiation = myPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
       const totalSuperficieHa = myZones.reduce((s, z) => s + (Number(z.superficieHa) || 0), 0);
 
+      const firstZoneWithReg = myZones.find((z) => z.region && String(z.region).trim() !== '');
+      const firstZoneWithDep = myZones.find((z) => z.departement && String(z.departement).trim() !== '');
+
       return {
         ...amo,
+        region: amo.region && String(amo.region).trim() ? amo.region : (firstZoneWithReg?.region || null),
+        departement: amo.departement && String(amo.departement).trim() ? amo.departement : (firstZoneWithDep?.departement || null),
         photo: toAmodiataireFileUrl(amo.photo),
         zones: myZones,
         totalSuperficieHa: Math.round(totalSuperficieHa * 100) / 100,
