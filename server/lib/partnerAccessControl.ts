@@ -106,11 +106,51 @@ export function normalizeAllowedPhonesList(input: unknown): string[] {
   return out;
 }
 
+export function resolveMatchedAllowedIdentifier(
+  rawInput: unknown,
+  allowedPhones: string[]
+): string {
+  const norm = normalizePartnerPhone(rawInput);
+  if (!Array.isArray(allowedPhones) || allowedPhones.length === 0) {
+    return norm;
+  }
+
+  if (norm) {
+    const exact = allowedPhones.find((p) => normalizePartnerPhone(p) === norm);
+    if (exact) return normalizePartnerPhone(exact);
+  }
+
+  const rawStr = String(rawInput ?? '').trim();
+  if (!rawStr || rawStr.includes('@')) return norm;
+
+  const rawDigits = rawStr.replace(/\D+/g, '');
+  const localDigits = rawDigits.replace(/^0+/, '');
+  if (localDigits.length < 7) return norm;
+
+  const candidates = new Set<string>();
+  for (const allowed of allowedPhones) {
+    const aNorm = normalizePartnerPhone(allowed);
+    if (!aNorm || aNorm.includes('@')) continue;
+    const aDigits = aNorm.replace(/\D+/g, '');
+    if (
+      aDigits === rawDigits ||
+      (aDigits.endsWith(localDigits) && aDigits.length - localDigits.length <= 4)
+    ) {
+      candidates.add(aNorm);
+    }
+  }
+
+  if (candidates.size === 1) {
+    return Array.from(candidates)[0];
+  }
+  return norm;
+}
+
 export function isPhoneInAllowedList(phone: string, allowedPhones: string[]): boolean {
   if (!Array.isArray(allowedPhones) || allowedPhones.length === 0) return true;
-  const norm = normalizePartnerPhone(phone);
-  if (!norm) return false;
-  return allowedPhones.some((p) => normalizePartnerPhone(p) === norm);
+  const resolved = resolveMatchedAllowedIdentifier(phone, allowedPhones);
+  if (!resolved) return false;
+  return allowedPhones.some((p) => normalizePartnerPhone(p) === resolved);
 }
 
 let accessInitPromise: Promise<void> | null = null;
@@ -239,6 +279,23 @@ export function findPartnerContactByIdentifier(
   return null;
 }
 
+export function getPartnerContactAliasIdentifiers(
+  contacts: PartnerContactRecord[],
+  rawIdentifier: string | null | undefined
+): string[] {
+  const norm = normalizePartnerPhone(rawIdentifier);
+  const set = new Set<string>();
+  if (norm) set.add(norm);
+  const matched = findPartnerContactByIdentifier(contacts, norm);
+  if (matched) {
+    const np = matched.phone ? normalizePartnerPhone(matched.phone) : '';
+    const ne = matched.email ? normalizePartnerPhone(matched.email) : '';
+    if (np) set.add(np);
+    if (ne) set.add(ne);
+  }
+  return Array.from(set);
+}
+
 export function generatePartnerSessionToken(): string {
   return `psess_${crypto.randomBytes(24).toString('base64url')}`;
 }
@@ -246,12 +303,19 @@ export function generatePartnerSessionToken(): string {
 export async function getActivePartnerSessionDevice(params: {
   keyId: number;
   phoneNormalized: string;
+  aliasIdentifiers?: string[];
 }): Promise<{ deviceId: string | null; deviceLabel: string | null } | null> {
   await ensurePartnerAccessControlTables();
+  const ids = Array.from(
+    new Set([params.phoneNormalized, ...(params.aliasIdentifiers || [])].map((x) => normalizePartnerPhone(x)).filter(Boolean))
+  );
+  if (ids.length === 0) return null;
   const rows = extractRows(await db.execute(sql`
     SELECT device_id, device_label
     FROM api_partner_sessions
-    WHERE key_id = ${params.keyId} AND phone_normalized = ${params.phoneNormalized}
+    WHERE key_id = ${params.keyId}
+      AND phone_normalized IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
+    ORDER BY last_seen_at DESC
     LIMIT 1
   `));
   if (rows.length === 0) return null;
@@ -264,6 +328,7 @@ export async function getActivePartnerSessionDevice(params: {
 export async function upsertSinglePartnerSession(params: {
   keyId: number;
   phoneNormalized: string;
+  aliasIdentifiers?: string[];
   deviceId?: string | null;
   deviceLabel?: string | null;
   ipAddress?: string | null;
@@ -273,6 +338,18 @@ export async function upsertSinglePartnerSession(params: {
   const safeDeviceId = params.deviceId ? String(params.deviceId).trim().slice(0, 128) : null;
   const safeDeviceLabel = params.deviceLabel ? String(params.deviceLabel).trim().slice(0, 160) : null;
   const safeIp = params.ipAddress ? String(params.ipAddress).trim().slice(0, 64) : null;
+
+  // Garantir une seule session active par PERSONNE même si le contact bascule entre téléphone et e-mail
+  const siblingAliases = Array.from(
+    new Set((params.aliasIdentifiers || []).map((x) => normalizePartnerPhone(x)).filter((x) => x && x !== params.phoneNormalized))
+  );
+  if (siblingAliases.length > 0) {
+    await db.execute(sql`
+      DELETE FROM api_partner_sessions
+      WHERE key_id = ${params.keyId}
+        AND phone_normalized IN (${sql.join(siblingAliases.map((id) => sql`${id}`), sql`, `)})
+    `);
+  }
 
   await db.execute(sql`
     INSERT INTO api_partner_sessions (
@@ -340,6 +417,7 @@ export async function verifySinglePartnerSession(params: {
 export async function upsertPartnerDeviceCheck(params: {
   keyId: number;
   phoneNormalized: string;
+  aliasIdentifiers?: string[];
   deviceId: string;
   deviceLabel?: string | null;
   ipAddress?: string | null;
@@ -349,12 +427,20 @@ export async function upsertPartnerDeviceCheck(params: {
   const cleanDeviceId = String(params.deviceId || '').trim().slice(0, 128);
   const cleanLabel = String(params.deviceLabel || 'Appareil partenaire').trim().slice(0, 160);
   const cleanIp = params.ipAddress ? String(params.ipAddress).trim().slice(0, 64) : null;
+  const ids = Array.from(
+    new Set([params.phoneNormalized, ...(params.aliasIdentifiers || [])].map((x) => normalizePartnerPhone(x)).filter(Boolean))
+  );
 
+  // Vérifier tous les identifiants (téléphone + e-mail) de la MÊME personne sur ce poste :
+  // si l'appareil est déjà approuvé (ou bloqué) pour son e-mail, inutile de redemander pour son téléphone.
   const existing = extractRows(await db.execute(sql`
     SELECT * FROM api_partner_devices
     WHERE key_id = ${params.keyId}
-      AND phone_normalized = ${params.phoneNormalized}
+      AND phone_normalized IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
       AND device_id = ${cleanDeviceId}
+    ORDER BY
+      CASE status WHEN 'blocked' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END ASC,
+      last_seen_at DESC
     LIMIT 1
   `));
 

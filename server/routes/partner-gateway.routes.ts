@@ -34,12 +34,14 @@ import {
   ensurePartnerAccessControlTables,
   findPartnerContactByIdentifier,
   getActivePartnerSessionDevice,
+  getPartnerContactAliasIdentifiers,
   isPartnerEmail,
   isPhoneInAllowedList,
   markPartnerSessionOffline,
   normalizePartnerPhone,
   parseKeyAllowedContacts,
   parseKeyAllowedPhones,
+  resolveMatchedAllowedIdentifier,
   updatePartnerDeviceStatus,
   upsertPartnerDeviceCheck,
   upsertSinglePartnerSession,
@@ -327,10 +329,16 @@ async function authenticatePartnerKey(
   const allowedContacts = parseKeyAllowedContacts(row.allowed_contacts, row.allowed_phones);
   const requireDeviceApproval = Boolean(row.require_device_approval);
   const phoneRestricted = allowedPhones.length > 0;
+  const resolvedPartnerPhone = reqPartnerPhone
+    ? resolveMatchedAllowedIdentifier(reqPartnerPhone, allowedPhones)
+    : '';
+  const partnerAliases = resolvedPartnerPhone
+    ? getPartnerContactAliasIdentifiers(allowedContacts, resolvedPartnerPhone)
+    : [];
 
   // Contrôle d'accès par liste blanche de téléphones + 1 seule session active par numéro
   if (!options?.skipSessionCheck && (phoneRestricted || requireDeviceApproval)) {
-    if (!reqPartnerPhone) {
+    if (!resolvedPartnerPhone) {
       await logPartnerAccess({
         appId,
         appName: String(row.app_name),
@@ -351,18 +359,18 @@ async function authenticatePartnerKey(
       return null;
     }
 
-    if (phoneRestricted && !isPhoneInAllowedList(reqPartnerPhone, allowedPhones)) {
+    if (phoneRestricted && !isPhoneInAllowedList(resolvedPartnerPhone, allowedPhones)) {
       await logPartnerAccess({
         appId,
         appName: String(row.app_name),
         keyId,
         keyPrefix,
-        partnerPhone: reqPartnerPhone,
+        partnerPhone: resolvedPartnerPhone,
         method: req.method,
         path: req.originalUrl,
         statusCode: 403,
         allowed: false,
-        denialReason: `Identifiant ${reqPartnerPhone} non autorisé pour cette clé API`,
+        denialReason: `Identifiant ${resolvedPartnerPhone} non autorisé pour cette clé API`,
         ipAddress: ip,
         durationMs: Date.now() - startedAt,
       });
@@ -375,7 +383,7 @@ async function authenticatePartnerKey(
 
     const sessionCheck = await verifySinglePartnerSession({
       keyId,
-      phoneNormalized: reqPartnerPhone,
+      phoneNormalized: resolvedPartnerPhone,
       sessionToken: reqPartnerSession,
     });
     if (!sessionCheck.ok) {
@@ -385,7 +393,7 @@ async function authenticatePartnerKey(
         appName: String(row.app_name),
         keyId,
         keyPrefix,
-        partnerPhone: reqPartnerPhone,
+        partnerPhone: resolvedPartnerPhone,
         method: req.method,
         path: req.originalUrl,
         statusCode: 401,
@@ -414,11 +422,13 @@ async function authenticatePartnerKey(
         });
         return null;
       }
+      const lookupIds = partnerAliases.length > 0 ? partnerAliases : [resolvedPartnerPhone];
       const devRows = extractRows(await db.execute(sql`
         SELECT status FROM api_partner_devices
         WHERE key_id = ${keyId}
-          AND phone_normalized = ${reqPartnerPhone}
+          AND phone_normalized IN (${sql.join(lookupIds.map((id) => sql`${id}`), sql`, `)})
           AND device_id = ${effectiveDeviceId}
+        ORDER BY CASE status WHEN 'blocked' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END ASC, last_seen_at DESC
         LIMIT 1
       `));
       const devStatus = devRows[0]?.status ? String(devRows[0].status) : 'pending';
@@ -437,11 +447,11 @@ async function authenticatePartnerKey(
         return null;
       }
     }
-  } else if (!options?.skipSessionCheck && reqPartnerPhone && reqPartnerSession) {
+  } else if (!options?.skipSessionCheck && resolvedPartnerPhone && reqPartnerSession) {
     // Clé sans restriction stricte : si le portail a ouvert une session avec téléphone, on vérifie quand même l'unicité
     const sessionCheck = await verifySinglePartnerSession({
       keyId,
-      phoneNormalized: reqPartnerPhone,
+      phoneNormalized: resolvedPartnerPhone,
       sessionToken: reqPartnerSession,
     });
     if (!sessionCheck.ok && sessionCheck.reason === 'SESSION_REPLACED') {
@@ -567,7 +577,7 @@ async function authenticatePartnerKey(
     allowedPhones,
     allowedContacts,
     requireDeviceApproval,
-    partnerPhone: reqPartnerPhone || null,
+    partnerPhone: resolvedPartnerPhone || null,
     partnerSessionToken: reqPartnerSession || null,
     requireUserContext: Boolean(row.require_user_context) || policy.enforceUserIntersection,
     allowedDomains: parseJsonValue<string[]>(row.allowed_domains, []).map((d) => String(d).toUpperCase()),
@@ -590,7 +600,10 @@ router.post('/session/connect', async (req: Request, res: Response) => {
 
     const body = req.body || {};
     const rawPhone = body.identifier || body.phone || req.headers['x-partner-phone'] || '';
-    const phoneNormalized = normalizePartnerPhone(rawPhone);
+    const phoneNormalized = resolveMatchedAllowedIdentifier(rawPhone, ctx.allowedPhones);
+    const aliasIdentifiers = phoneNormalized
+      ? getPartnerContactAliasIdentifiers(ctx.allowedContacts, phoneNormalized)
+      : [];
     const deviceId = String(body.deviceId || req.headers['x-partner-device'] || '').trim().slice(0, 128);
     const deviceLabel = String(body.deviceLabel || 'Portail Partenaire').trim().slice(0, 160);
     const reusingStoredKey = Boolean(body.reusingStoredKey);
@@ -634,6 +647,7 @@ router.post('/session/connect', async (req: Request, res: Response) => {
       const existingSession = await getActivePartnerSessionDevice({
         keyId: ctx.keyId,
         phoneNormalized,
+        aliasIdentifiers,
       });
       if (existingSession && existingSession.deviceId && deviceId && existingSession.deviceId !== deviceId) {
         await logPartnerAccess({
@@ -669,6 +683,7 @@ router.post('/session/connect', async (req: Request, res: Response) => {
       const { device, isNewPending } = await upsertPartnerDeviceCheck({
         keyId: ctx.keyId,
         phoneNormalized,
+        aliasIdentifiers,
         deviceId,
         deviceLabel,
         ipAddress: ctx.ip,
@@ -710,6 +725,7 @@ router.post('/session/connect', async (req: Request, res: Response) => {
       sessionToken = await upsertSinglePartnerSession({
         keyId: ctx.keyId,
         phoneNormalized,
+        aliasIdentifiers,
         deviceId: deviceId || null,
         deviceLabel,
         ipAddress: ctx.ip,
