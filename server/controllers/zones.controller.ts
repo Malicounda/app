@@ -3,9 +3,17 @@ import { Request, Response } from 'express';
 import fs from 'fs';
 import proj4 from 'proj4';
 import { db } from '../db.js';
+import {
+  buildSafeZoneAreaHaSql,
+  buildSafeZoneAreaKm2Sql,
+  ensureZonesGeometryAndAdminIntegrity,
+  normalizeGeoName,
+  syncZoneMetricsAndAdmin,
+} from '../lib/zoneGeometryIntegrity.js';
 
 export const getZones = async (req: Request, res: Response) => {
   try {
+    await ensureZonesGeometryAndAdminIntegrity();
     const { type, lite, region, departement } = req.query as { type?: string; lite?: string; region?: string; departement?: string };
 
     const isLite = (lite === '1') || (typeof lite === 'string' && lite.toLowerCase() === 'true');
@@ -49,10 +57,10 @@ export const getZones = async (req: Request, res: Response) => {
       `;
       let rowsLite = await db.execute(baseLite) as any[];
 
-      // Filter by type, region, departement in JS (lite path)
+      // Filter by type, region, departement in JS (lite path, accent/hyphen-insensitive)
       if (type) rowsLite = rowsLite.filter((r: any) => String(r.type || '').toLowerCase() === String(type).toLowerCase());
-      if (region) rowsLite = rowsLite.filter((r: any) => String(r.region || '').toLowerCase() === String(region).toLowerCase());
-      if (departement) rowsLite = rowsLite.filter((r: any) => String(r.departement || '').toLowerCase() === String(departement).toLowerCase());
+      if (region) rowsLite = rowsLite.filter((r: any) => normalizeGeoName(r.region) === normalizeGeoName(region));
+      if (departement) rowsLite = rowsLite.filter((r: any) => normalizeGeoName(r.departement) === normalizeGeoName(departement));
 
       // Types actifs et couleurs (pour cohérence avec la légende)
       const zoneTypeRows = await db.execute(sql`
@@ -122,9 +130,9 @@ export const getZones = async (req: Request, res: Response) => {
         attachments, notes, guides_count, trackers_count,
         region, departement, commune, arrondissement,
         centroid_lat, centroid_lon, area_sq_km,
-        -- Calculs géographiques pour la table zones (geometry en 4326, on passe via geography)
-        (ST_Area(Geography(geometry)) / 10000.0) AS surface_ha,
-        ST_Perimeter(Geography(geometry)) AS perimetre_m,
+        -- Calculs géographiques sûrs (UTM 28N au Sénégal, Geography CCW ailleurs -> zéro superficie aberrante)
+        (${buildSafeZoneAreaHaSql('geometry')}) AS surface_ha,
+        ST_Perimeter(Geography(ST_ForcePolygonCCW(ST_MakeValid(ST_Force2D(geometry))))) AS perimetre_m,
         created_by, created_at, updated_at,
         -- Simplification préservant la topologie pour accélérer le rendu (tolérance ~30m en degrés)
         ST_AsGeoJSON(ST_SimplifyPreserveTopology(geometry, 0.0003)) AS geojson,
@@ -148,8 +156,8 @@ export const getZones = async (req: Request, res: Response) => {
 
     const allRows = (rowsZones as any[])
       .filter((r: any) => {
-        if (region && String(r.region || '').toLowerCase() !== String(region).toLowerCase()) return false;
-        if (departement && String(r.departement || '').toLowerCase() !== String(departement).toLowerCase()) return false;
+        if (region && normalizeGeoName(r.region) !== normalizeGeoName(region)) return false;
+        if (departement && normalizeGeoName(r.departement) !== normalizeGeoName(departement)) return false;
         return true;
       });
 
@@ -359,15 +367,18 @@ export const createZone = async (req: Request, res: Response) => {
         ${name}, ${type}, ${status}, ${color},
         ${responsible_name ?? null}, ${responsible_phone ?? null}, ${responsible_email ?? null}, ${responsible_photo ?? null},
         ${attachments ? JSON.stringify(attachments) : null}, ${notes ?? null}, ${guides_count ?? null}, ${trackers_count ?? null},
-        ST_SetSRID(ST_GeomFromGeoJSON(${geometryText}), 4326), ${region ?? null}, ${departement ?? null}, ${commune ?? null}, ${arrondissement ?? null},
+        ST_ForcePolygonCCW(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON(${geometryText}), 4326)))), ${region ?? null}, ${departement ?? null}, ${commune ?? null}, ${arrondissement ?? null},
         ${centroid_lat ?? null},
         ${centroid_lon ?? null},
-        ST_Area(Geography(ST_SetSRID(ST_GeomFromGeoJSON(${geometryText}), 4326)))/1000000.0,
+        NULL,
         ${created_by}
       )
       RETURNING id;
     `);
     const row = Array.isArray(result) ? result[0] : (result as any)?.rows?.[0] || result;
+    if (row?.id) {
+      await syncZoneMetricsAndAdmin(Number(row.id));
+    }
 
     return res.status(201).json({ id: row?.id });
   } catch (error) {
@@ -656,7 +667,7 @@ export const updateZone = async (req: Request, res: Response) => {
         departement = ${departement || null},
         commune = ${commune || null},
         arrondissement = ${arrondissement || null},
-        area_sq_km = ST_Area(Geography(geometry))/1000000.0,
+        area_sq_km = ${buildSafeZoneAreaKm2Sql('geometry')},
         updated_at = NOW()
       WHERE id = ${id}
       RETURNING id;
@@ -664,6 +675,9 @@ export const updateZone = async (req: Request, res: Response) => {
 
     const row = Array.isArray(result) ? result[0] : (result as any)?.rows?.[0] || result;
     if (!row || !row.id) return res.status(404).json({ message: 'Zone introuvable' });
+    if (!region || !departement) {
+      await syncZoneMetricsAndAdmin(Number(row.id));
+    }
 
     return res.status(200).json({ success: true, id: row.id });
   } catch (error) {
@@ -869,15 +883,18 @@ export const importZones = async (req: Request, res: Response) => {
       )
       VALUES (
         ${name}, ${type}, ${status}, ${color},
-        ST_SetSRID(ST_GeomFromGeoJSON(${JSON.stringify(geometryGeoJSON)}), 4326), ${region ?? null}, ${departement ?? null}, ${commune ?? null}, ${arrondissement ?? null},
-        ST_Y(ST_Centroid(ST_SetSRID(ST_GeomFromGeoJSON(${JSON.stringify(geometryGeoJSON)}), 4326))),
-        ST_X(ST_Centroid(ST_SetSRID(ST_GeomFromGeoJSON(${JSON.stringify(geometryGeoJSON)}), 4326))),
-        ST_Area(Geography(ST_SetSRID(ST_GeomFromGeoJSON(${JSON.stringify(geometryGeoJSON)}), 4326)))/1000000.0,
+        ST_ForcePolygonCCW(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON(${JSON.stringify(geometryGeoJSON)}), 4326)))), ${region ?? null}, ${departement ?? null}, ${commune ?? null}, ${arrondissement ?? null},
+        ST_Y(ST_PointOnSurface(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON(${JSON.stringify(geometryGeoJSON)}), 4326))))),
+        ST_X(ST_PointOnSurface(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON(${JSON.stringify(geometryGeoJSON)}), 4326))))),
+        NULL,
         ${(req as any)?.user?.username || 'system'}
       )
       RETURNING id;
     `);
     const row = Array.isArray(result) ? result[0] : (result as any)?.rows?.[0] || result;
+    if (row?.id) {
+      await syncZoneMetricsAndAdmin(Number(row.id));
+    }
 
     return res.status(201).json({ id: row?.id, points: coords.length });
   } catch (error) {

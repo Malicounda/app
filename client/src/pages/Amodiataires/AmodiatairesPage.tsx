@@ -577,19 +577,24 @@ export default function AmodiatairesPage() {
   });
 
   const dbRegions = locationsData?.regions || [];
+  const normalizeGeoKey = (s: string) =>
+    s
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[-_/'’]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
   const filteredDbDepartements = useMemo(() => {
     const deps = locationsData?.departements || [];
     if (!amoForm.region) return deps;
-    const norm = (s: string) =>
-      s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-    const targetReg = norm(amoForm.region);
-    const matched = deps.filter((d) => norm(d.regionNom || "") === targetReg);
+    const targetReg = normalizeGeoKey(amoForm.region);
+    const matched = deps.filter((d) => normalizeGeoKey(d.regionNom || "") === targetReg);
     return matched.length > 0 ? matched : deps;
   }, [locationsData, amoForm.region]);
 
   const filteredZoneOptions = useMemo(() => {
-    const norm = (s: string) =>
-      s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
     return zoneOptions.filter((z: any) => {
       // Exclure toute zone déjà attribuée à un responsable en base
       if (z.amodiataireId || (z.responsibleName && String(z.responsibleName).trim() !== "")) {
@@ -599,10 +604,10 @@ export default function AmodiatairesPage() {
       if (amoForm.zoneIds.includes(Number(z.id))) {
         return false;
       }
-      if (amoForm.region && z.region && norm(z.region) !== norm(amoForm.region)) {
+      if (amoForm.region && z.region && normalizeGeoKey(z.region) !== normalizeGeoKey(amoForm.region)) {
         return false;
       }
-      if (amoForm.departement && z.departement && norm(z.departement) !== norm(amoForm.departement)) {
+      if (amoForm.departement && z.departement && normalizeGeoKey(z.departement) !== normalizeGeoKey(amoForm.departement)) {
         return false;
       }
       return true;

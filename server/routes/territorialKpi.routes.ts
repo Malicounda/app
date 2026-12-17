@@ -4,6 +4,7 @@ import { agents, rolesMetier, users } from '../../shared/schema.js';
 import { db } from '../db.js';
 import { ensureRolesMetierPilotageColumns } from '../controllers/rolesMetier.controller.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
+import { buildSafeZoneAreaHaSql } from '../lib/zoneGeometryIntegrity.js';
 import { storage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
@@ -417,7 +418,7 @@ router.get('/overview', async (req: Request, res: Response) => {
             z.arrondissement,
             z.commune,
             COALESCE(
-              CASE WHEN z.geometry IS NOT NULL THEN ST_Area(Geography(z.geometry)) / 10000.0 ELSE NULL END,
+              ${buildSafeZoneAreaHaSql('z.geometry')},
               z.area_sq_km * 100.0,
               0
             ) AS "surfaceHa"

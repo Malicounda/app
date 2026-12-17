@@ -12,6 +12,7 @@ import { validateEmailDomainDeliverable } from '../lib/emailDomainValidation.js'
 import { notifyNewAccountWelcomeActivation } from '../lib/passwordReset.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { getUploadsDir } from '../lib/uploadsPath.js';
+import { buildSafeZoneAreaHaSql, ensureZonesGeometryAndAdminIntegrity } from '../lib/zoneGeometryIntegrity.js';
 import amodiataireChatRoutes from './amodiataire-chat.routes.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
@@ -581,6 +582,7 @@ router.get('/zones-options', async (req: Request, res: Response) => {
     if (scope.missingDepartement) {
       return res.json([]);
     }
+    await ensureZonesGeometryAndAdminIntegrity();
     const excludeOrOwnAmoId = Number(req.query.amodiataireId) || 0;
     const rows = asRows(
       await db.execute(sql`
@@ -596,7 +598,7 @@ router.get('/zones-options', async (req: Request, res: Response) => {
           z.amodiataire_id AS "amodiataireId",
           z.responsible_name AS "responsibleName",
           COALESCE(
-            CASE WHEN z.geometry IS NOT NULL THEN ST_Area(Geography(z.geometry)) / 10000.0 ELSE NULL END,
+            ${buildSafeZoneAreaHaSql('z.geometry')},
             z.area_sq_km * 100.0,
             0
           ) AS "superficieHa"
@@ -772,11 +774,11 @@ router.get('/me/map-data', async (req: Request, res: Response) => {
           z.region, z.departement, z.commune, z.arrondissement,
           z.centroid_lat AS "centroidLat", z.centroid_lon AS "centroidLon",
           COALESCE(
-            CASE WHEN z.geometry IS NOT NULL THEN ST_Area(Geography(z.geometry)) / 10000.0 ELSE NULL END,
+            ${buildSafeZoneAreaHaSql('z.geometry')},
             z.area_sq_km * 100.0,
             0
           ) AS "surface_ha",
-          CASE WHEN z.geometry IS NOT NULL THEN ST_Perimeter(Geography(z.geometry)) ELSE NULL END AS "perimetre_m",
+          CASE WHEN z.geometry IS NOT NULL THEN ST_Perimeter(Geography(ST_ForcePolygonCCW(ST_MakeValid(ST_Force2D(z.geometry))))) ELSE NULL END AS "perimetre_m",
           CASE WHEN z.geometry IS NOT NULL THEN ST_AsGeoJSON(ST_SimplifyPreserveTopology(ST_Transform(ST_Force2D(z.geometry), 4326), 0.0002)) ELSE NULL END AS geojson,
           CASE WHEN z.geometry IS NOT NULL THEN ST_Y(ST_Centroid(ST_Transform(ST_Force2D(z.geometry), 4326))) ELSE z.centroid_lat END AS "calcLat",
           CASE WHEN z.geometry IS NOT NULL THEN ST_X(ST_Centroid(ST_Transform(ST_Force2D(z.geometry), 4326))) ELSE z.centroid_lon END AS "calcLon"
@@ -1252,13 +1254,14 @@ router.get('/', async (req: Request, res: Response) => {
       return res.json([]);
     }
 
+    await ensureZonesGeometryAndAdminIntegrity();
     const [zonesRes, licencesRes, paymentsRes, guidesRes, pisteursRes, habitatRes, socioRes] = await Promise.all([
       db.execute(sql`
         SELECT
           z.id, z.name, z.region, z.departement, z.commune, z.amodiataire_id AS "amodiataireId",
           z.guides_count AS "guidesCount", z.trackers_count AS "trackersCount",
           COALESCE(
-            CASE WHEN z.geometry IS NOT NULL THEN ST_Area(Geography(z.geometry)) / 10000.0 ELSE NULL END,
+            ${buildSafeZoneAreaHaSql('z.geometry')},
             z.area_sq_km * 100.0,
             0
           ) AS "superficieHa"
@@ -1401,6 +1404,7 @@ router.get('/:id/dashboard', async (req: Request, res: Response) => {
       return res.status(404).json({ message: 'Amodiataire non trouvé' });
     }
 
+    await ensureZonesGeometryAndAdminIntegrity();
     const myZones = asRows(
       await db.execute(sql`
         SELECT
@@ -1410,7 +1414,7 @@ router.get('/:id/dashboard', async (req: Request, res: Response) => {
           z.responsible_email AS "responsibleEmail", z.responsible_photo AS "responsiblePhoto",
           z.centroid_lat AS "centroidLat", z.centroid_lon AS "centroidLon",
           COALESCE(
-            CASE WHEN z.geometry IS NOT NULL THEN ST_Area(Geography(z.geometry)) / 10000.0 ELSE NULL END,
+            ${buildSafeZoneAreaHaSql('z.geometry')},
             z.area_sq_km * 100.0,
             0
           ) AS "superficieHa"

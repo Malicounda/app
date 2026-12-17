@@ -1,13 +1,11 @@
 import { resolveApiUrl } from "@/utils/environment";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
-import { departmentsByRegion } from "@/lib/constants";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { compressImageFileToDataUrlWebp, readFileAsDataUrl } from "@/lib/imageCompression";
 import { getApiBaseUrl } from "@/utils/environment";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { regionDisplayNames } from "@shared/schema";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
@@ -75,7 +73,8 @@ export function HuntingGuideForm({ mode = "create", initialValues, onSuccess, on
   const { user } = useAuth();
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [departments, setDepartments] = useState<Array<{ value: string, label: string }>>([]);
+  const [dbRegions, setDbRegions] = useState<Array<{ id?: number; nom: string; code?: string }>>([]);
+  const [dbDepartements, setDbDepartements] = useState<Array<{ id?: number; nom: string; code?: string; regionId?: number; regionNom?: string }>>([]);
   const [huntingZones, setHuntingZones] = useState<Array<{ id: number; name: string; type: string }>>([]);
   const [selectedPhoto, setSelectedPhoto] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string>("");
@@ -103,16 +102,43 @@ export function HuntingGuideForm({ mode = "create", initialValues, onSuccess, on
     </Button>
   );
 
-  // Normalise une valeur de région (venant de la base, ex: "Dakar" ou "DAKAR") vers la clé attendue (ex: "dakar")
-  const normalizeRegion = (value?: string) => {
-    if (!value) return "";
-    const v = value.toLowerCase();
-    // 1) si c'est déjà une clé valide
-    if (regionDisplayNames[v as keyof typeof regionDisplayNames]) return v;
-    // 2) trouver par affichage (valeur) insensible à la casse
-    const entry = Object.entries(regionDisplayNames).find(([, label]) => label.toLowerCase() === v);
-    return entry ? entry[0] : v; // fallback: renvoyer v (pour ne pas planter), même si non reconnu
+  // Normalisation insensible aux accents, tirets et espaces pour faire correspondre avec la base
+  const normalizeGeoKey = (value?: string | null) =>
+    String(value || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/^secteur\s+/i, "")
+      .replace(/[-_/'’]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const resolveDbRegionName = (value?: string | null) => {
+    const raw = String(value || "").trim();
+    if (!raw) return "";
+    const match = dbRegions.find((r) => normalizeGeoKey(r.nom) === normalizeGeoKey(raw));
+    return match ? match.nom : raw;
   };
+
+  // Charger les régions et départements directement depuis la base de données
+  useEffect(() => {
+    let active = true;
+    fetch(resolveApiUrl("/api/zones/locations"), { credentials: "include" })
+      .then((res) => (res.ok ? res.json() : { regions: [], departements: [] }))
+      .then((data) => {
+        if (!active) return;
+        setDbRegions(Array.isArray(data?.regions) ? data.regions : []);
+        setDbDepartements(Array.isArray(data?.departements) ? data.departements : []);
+      })
+      .catch(() => {
+        if (!active) return;
+        setDbRegions([]);
+        setDbDepartements([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Déterminer les valeurs par défaut en fonction du mode
   const defaults: HuntingGuideFormValues = mode === "edit" && initialValues ? {
@@ -120,7 +146,7 @@ export function HuntingGuideForm({ mode = "create", initialValues, onSuccess, on
     lastName: initialValues.lastName || "",
     phone: initialValues.phone || "",
     zone: (initialValues.zone || initialValues.departement || "") as string,
-    region: normalizeRegion(initialValues.region),
+    region: initialValues.region || "",
     zoneId: initialValues.zoneId != null ? String(initialValues.zoneId) : "",
     idNumber: initialValues.idNumber || "",
     photo: initialValues.photo || "",
@@ -131,7 +157,7 @@ export function HuntingGuideForm({ mode = "create", initialValues, onSuccess, on
     lastName: "",
     phone: "",
     zone: "",
-    region: normalizeRegion(user?.region),
+    region: user?.region || "",
     zoneId: "",
     idNumber: "",
     photo: "",
@@ -146,34 +172,65 @@ export function HuntingGuideForm({ mode = "create", initialValues, onSuccess, on
     mode: "onChange",
   });
 
-  // Mettre à jour les départements quand la région change
+  // Options de régions et départements 100 % issues de la base de données
   const watchRegion = form.watch("region");
   const watchZone = form.watch("zone");
+
+  const regionOptions = useMemo(
+    () => dbRegions.map((r) => ({ value: r.nom, label: r.nom })),
+    [dbRegions]
+  );
+
+  const departments = useMemo(() => {
+    if (!watchRegion) return [];
+    const targetReg = normalizeGeoKey(watchRegion);
+    const matched = dbDepartements.filter(
+      (d) => normalizeGeoKey(d.regionNom) === targetReg
+    );
+    return matched.map((d) => ({ value: d.nom, label: d.nom }));
+  }, [dbDepartements, watchRegion]);
+
+  // Aligner la région initiale (agent régional ou mode édition) sur le nom canonique en base
   useEffect(() => {
-    if (watchRegion) {
-      const regionDepartments = departmentsByRegion[watchRegion as keyof typeof departmentsByRegion] || [];
-      setDepartments(regionDepartments.map(dept => ({
-        value: dept.value,
-        // Retirer "Secteur " du label pour un affichage plus propre
-        label: dept.label.replace("Secteur ", "")
-      })));
-      // Réinitialiser la zone quand la région change
+    if (dbRegions.length === 0) return;
+    const currentReg = form.getValues("region");
+    if (!currentReg) return;
+    const match = dbRegions.find((r) => normalizeGeoKey(r.nom) === normalizeGeoKey(currentReg));
+    if (match && match.nom !== currentReg) {
+      form.setValue("region", match.nom, { shouldDirty: false });
+    }
+  }, [dbRegions, form]);
+
+  // Réinitialiser le département uniquement quand l'utilisateur change réellement de région
+  const prevRegionRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (prevRegionRef.current === null) {
+      prevRegionRef.current = watchRegion || "";
+      return;
+    }
+    if (normalizeGeoKey(prevRegionRef.current) !== normalizeGeoKey(watchRegion)) {
+      prevRegionRef.current = watchRegion || "";
       form.setValue("zone", "");
+      form.setValue("zoneId", "", { shouldDirty: false });
     } else {
-      setDepartments([]);
+      prevRegionRef.current = watchRegion || "";
     }
   }, [watchRegion, form]);
 
-  // Charger les zones de chasse quand la région et le département sont sélectionnés
+  // Charger les zones de chasse depuis la base dès qu'une région (et optionnellement un département) est sélectionnée
   useEffect(() => {
-    if (!watchRegion || !watchZone) {
+    if (!watchRegion) {
       setHuntingZones([]);
       return;
     }
+    let active = true;
     const fetchZones = async () => {
       try {
-        const res = await fetch(resolveApiUrl(`/api/zones?lite=1&region=${encodeURIComponent(watchRegion)}&departement=${encodeURIComponent(watchZone)}`));
+        const params = new URLSearchParams({ lite: "1", region: watchRegion });
+        if (watchZone) params.set("departement", watchZone);
+        const res = await fetch(resolveApiUrl(`/api/zones?${params.toString()}`), { credentials: "include" });
         const data = await res.json();
+        if (!active) return;
         if (data.features && Array.isArray(data.features)) {
           setHuntingZones(data.features.map((f: any) => ({
             id: f.properties.id,
@@ -185,13 +242,16 @@ export function HuntingGuideForm({ mode = "create", initialValues, onSuccess, on
         }
       } catch (err) {
         console.error("Erreur chargement zones:", err);
-        setHuntingZones([]);
+        if (active) setHuntingZones([]);
       }
     };
     fetchZones();
+    return () => {
+      active = false;
+    };
   }, [watchRegion, watchZone]);
 
-  // Réinitialiser zoneId quand la région ou le département change (sauf au montage initial)
+  // Réinitialiser zoneId quand le département change (sauf au montage initial)
   const isInitialMount = useRef(true);
   useEffect(() => {
     if (isInitialMount.current) {
@@ -199,34 +259,17 @@ export function HuntingGuideForm({ mode = "create", initialValues, onSuccess, on
       return;
     }
     form.setValue("zoneId", "", { shouldDirty: false });
-  }, [watchRegion, watchZone, form]);
+  }, [watchZone, form]);
 
-  // En mode édition: si nous avons une zone venant de la base, essayer de la faire correspondre à une option valide
+  // En mode édition: aligner le département venant de la base sur une option canonique DB
   useEffect(() => {
-    if (mode !== "edit" || !initialValues) return;
-    const regionKey = normalizeRegion(initialValues.region);
-    if (!regionKey) return;
-    const regionDepartments = departmentsByRegion[regionKey as keyof typeof departmentsByRegion] || [];
-    if (regionDepartments.length === 0) return;
-
+    if (mode !== "edit" || !initialValues || departments.length === 0) return;
     const incoming = (initialValues.zone || initialValues.departement || "").toString();
     if (!incoming) return;
-
-    const normalizeDept = (s: string) => s.replace(/^Secteur\s+/i, "").trim().toLowerCase();
-    const inc = normalizeDept(incoming);
-
-    // Chercher par value exacte (insensible à la casse) ou par label normalisé
-    const match = regionDepartments.find(d => {
-      return d.value.toLowerCase() === inc || normalizeDept(d.label) === inc;
-    });
-
-    // Appliquer la région et la zone correspondantes au formulaire
-    form.setValue("region", regionKey as any, { shouldDirty: false });
-    if (match) {
-      form.setValue("zone", match.value as any, { shouldDirty: false });
-    } else {
-      // à défaut, garder la chaîne brute (au cas où elle correspondrait à une value custom)
-      form.setValue("zone", incoming as any, { shouldDirty: false });
+    const inc = normalizeGeoKey(incoming);
+    const match = departments.find((d) => normalizeGeoKey(d.value) === inc || normalizeGeoKey(d.label) === inc);
+    if (match && form.getValues("zone") !== match.value) {
+      form.setValue("zone", match.value, { shouldDirty: false });
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, initialValues, departments]);
@@ -334,7 +377,7 @@ export function HuntingGuideForm({ mode = "create", initialValues, onSuccess, on
           firstName: data.firstName,
           lastName: data.lastName,
           phone: data.phone,
-          region: normalizeRegion(user?.role === 'agent' ? user?.region : data.region),
+          region: resolveDbRegionName(user?.role === 'agent' ? user?.region : data.region),
           // le backend accepte departement ou zone
           departement: data.zone,
           idNumber: data.idNumber,
@@ -378,7 +421,7 @@ export function HuntingGuideForm({ mode = "create", initialValues, onSuccess, on
         // Création: envoyer aussi `departement` pour lever toute ambiguïté côté backend
         const payload = {
           ...data,
-          region: normalizeRegion(user?.role === 'agent' ? user?.region : data.region),
+          region: resolveDbRegionName(user?.role === 'agent' ? user?.region : data.region),
           departement: data.zone,
           zoneId: data.zoneId ? parseInt(data.zoneId) : null,
         } as any;
@@ -443,12 +486,6 @@ export function HuntingGuideForm({ mode = "create", initialValues, onSuccess, on
       setSubmitting(false);
     }
   };
-
-  // Convertir l'objet regionDisplayNames en tableau pour le Select
-  const regionOptions = Object.entries(regionDisplayNames).map(([key, value]) => ({
-    value: key,
-    label: value,
-  }));
 
   return (
     <>

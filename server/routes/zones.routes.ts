@@ -6,6 +6,12 @@ import path from 'path';
 import { createZone, deleteZone, getZones, getZonesCounts, importZones, updateZone } from '../controllers/zones.controller.js';
 import { db } from '../db.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
+import {
+  detectShapefileProjection,
+  extractFirstCoordFromGeometry,
+  getDbLocationsCatalog,
+  syncZoneMetricsAndAdmin,
+} from '../lib/zoneGeometryIntegrity.js';
 // import { isAuthenticated } from '../middleware/auth.middleware';
 
 const router = express.Router();
@@ -42,6 +48,17 @@ router.get('/', getZones);
 
 // Compteurs légers par type
 router.get('/counts', getZonesCounts);
+
+// Régions et départements canoniques directement depuis la base de données
+router.get('/locations', async (_req, res) => {
+  try {
+    const catalog = await getDbLocationsCatalog();
+    return res.json(catalog);
+  } catch (err) {
+    console.error('[GET /api/zones/locations]', err);
+    return res.status(500).json({ message: 'Erreur chargement régions et départements depuis la base.' });
+  }
+});
 
 // Création d'une zone (V1: GeoJSON obligatoire)
 // Le frontend envoie un FormData (multipart/form-data) sans fichiers.
@@ -94,47 +111,21 @@ router.post('/import-shapefile', uploadDocs.fields([
     // Importer proj4 pour la conversion de coordonnées
     const proj4 = (await import('proj4')).default;
 
-    // Définir les projections (comme dans shapefile.controller.ts)
+    // Définir les projections (UTM 28N/29N, WebMercator, WGS84)
     proj4.defs('EPSG:32628', '+proj=utm +zone=28 +datum=WGS84 +units=m +no_defs');
+    proj4.defs('EPSG:32629', '+proj=utm +zone=29 +datum=WGS84 +units=m +no_defs');
+    proj4.defs('EPSG:3857', '+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs');
     proj4.defs('EPSG:4326', '+proj=longlat +datum=WGS84 +no_defs');
 
-    // Lire le fichier .prj pour détecter le système de coordonnées
-    let sourceProjection = 'EPSG:4326'; // Par défaut WGS84
-
+    let prjContent: string | null = null;
     if (prjPath) {
       try {
-        const prjContent = fs.readFileSync(prjPath, 'utf-8');
-        console.log('[SHAPEFILE IMPORT] Contenu .prj:', prjContent.substring(0, 100));
-
-        // Détecter UTM Zone 28N (EPSG:32628) - Système SIRD Sénégal
-        if (/UTM/i.test(prjContent) && /zone\s*28/i.test(prjContent)) {
-          sourceProjection = 'EPSG:32628';
-          console.log('[SHAPEFILE IMPORT] ✅ Système détecté: UTM Zone 28N (EPSG:32628) - SIRD Sénégal');
-        } else if (/WGS[_\s]?84/i.test(prjContent)) {
-          sourceProjection = 'EPSG:4326';
-          console.log('[SHAPEFILE IMPORT] ✅ Système détecté: WGS 84 (EPSG:4326)');
-        }
+        prjContent = fs.readFileSync(prjPath, 'utf-8');
+        console.log('[SHAPEFILE IMPORT] Contenu .prj:', prjContent.substring(0, 120));
       } catch (error) {
         console.warn('[SHAPEFILE IMPORT] Impossible de lire le fichier .prj:', error);
       }
     }
-
-    // Heuristique: deviner la projection depuis les coordonnées si pas de .prj
-    const guessProjection = (coords: number[]): string => {
-      if (!coords || coords.length < 2) return sourceProjection;
-      const [x, y] = coords;
-      // Si valeurs typiques UTM 28N (mètres): x ~ [200000..800000], y ~ [1500000..2000000]
-      if (x > 100000 && y > 100000) {
-        console.log('[SHAPEFILE IMPORT] 🔍 Heuristique: coordonnées UTM détectées');
-        return 'EPSG:32628';
-      }
-      // Si valeurs typiques degrés: x in [-180..180], y in [-90..90]
-      if (Math.abs(x) <= 180 && Math.abs(y) <= 90) {
-        console.log('[SHAPEFILE IMPORT] 🔍 Heuristique: coordonnées WGS84 détectées');
-        return 'EPSG:4326';
-      }
-      return sourceProjection;
-    };
 
     // Importer dynamiquement la bibliothèque shapefile
     const shapefile = await import('shapefile');
@@ -145,34 +136,18 @@ router.post('/import-shapefile', uploadDocs.fields([
     const coordinates: { latitude: string; longitude: string }[] = [];
     let featureCount = 0;
 
-    // Deviner la projection depuis la première feature si pas de .prj
-    let detectedProjection = sourceProjection;
-    if (!prjPath && !result.done && result.value?.geometry) {
-      const firstGeom = result.value.geometry;
-      let firstCoord: number[] | null = null;
-
-      if (firstGeom.type === 'Polygon' && firstGeom.coordinates[0]?.[0]) {
-        firstCoord = firstGeom.coordinates[0][0];
-      } else if (firstGeom.type === 'MultiPolygon' && firstGeom.coordinates[0]?.[0]?.[0]) {
-        firstCoord = firstGeom.coordinates[0][0][0];
-      } else if (firstGeom.type === 'Point') {
-        firstCoord = firstGeom.coordinates;
-      }
-
-      if (firstCoord) {
-        detectedProjection = guessProjection(firstCoord);
-        console.log(`[SHAPEFILE IMPORT] Projection détectée par heuristique: ${detectedProjection}`);
-      }
-    }
-
+    // Détecter la projection en combinant .prj ET vérification systématique des coordonnées réelles
+    const firstCoord = !result.done && result.value?.geometry
+      ? extractFirstCoordFromGeometry(result.value.geometry)
+      : null;
+    const detectedProjection = detectShapefileProjection(prjContent, firstCoord);
     console.log('[SHAPEFILE IMPORT] Extraction et conversion des coordonnées...');
-    console.log('[SHAPEFILE IMPORT] Projection source finale:', detectedProjection);
+    console.log('[SHAPEFILE IMPORT] Projection source finale:', detectedProjection, '| échantillon:', firstCoord);
 
     // Fonction pour convertir les coordonnées (utilise detectedProjection)
     const convertCoords = (x: number, y: number): [number, number] => {
-      if (detectedProjection === 'EPSG:32628') {
-        // Convertir UTM 32628 → WGS84 pour OpenStreetMap
-        const [lon, lat] = proj4('EPSG:32628', 'EPSG:4326', [x, y]);
+      if (detectedProjection !== 'EPSG:4326') {
+        const [lon, lat] = proj4(detectedProjection, 'EPSG:4326', [x, y]);
         return [lon, lat];
       }
       // Déjà en WGS84
@@ -307,9 +282,9 @@ router.post('/import-shapefile', uploadDocs.fields([
       const allowedTypes = new Set(['zic', 'amodiee', 'parc_visite', 'regulation']);
       const finalType = allowedTypes.has(normalizedType) ? normalizedType : 'regulation';
 
-      // Insérer dans zones (geometry en 4326, 2D)
+      // Insérer dans zones (geometry en 4326, 2D, validée & orientée CCW)
       const createdBy = (req as any)?.user?.username || 'system';
-      await db.execute(sql`
+      const insRes = await db.execute(sql`
         INSERT INTO zones (
           name, "type", status, color,
           responsible_name, responsible_phone, responsible_email, responsible_photo,
@@ -323,19 +298,28 @@ router.post('/import-shapefile', uploadDocs.fields([
           NULL,
           NULL, NULL, NULL, NULL,
           NULL, NULL, NULL, NULL,
-          ST_Force2D(ST_SetSRID(ST_GeomFromText(${wkt}, 4326), 4326)),
+          ST_ForcePolygonCCW(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromText(${wkt}, 4326), 4326)))),
           ${region},
           ${departement},
           ${commune},
           ${arrondissement},
           ${centroidLat},
           ${centroidLon},
-          ST_Area(Geography(ST_Force2D(ST_SetSRID(ST_GeomFromText(${wkt}, 4326), 4326))))/1000000.0,
+          NULL,
           ${createdBy},
           NOW(),
           NOW()
         )
+        RETURNING id
       `);
+      const insRow = Array.isArray(insRes) ? insRes[0] : (insRes as any)?.rows?.[0];
+      if (insRow?.id) {
+        await syncZoneMetricsAndAdmin(Number(insRow.id));
+        const refreshedRes = await db.execute(sql`SELECT region, departement FROM zones WHERE id = ${Number(insRow.id)} LIMIT 1`);
+        const refreshed = Array.isArray(refreshedRes) ? refreshedRes[0] : (refreshedRes as any)?.rows?.[0];
+        if (refreshed?.region) region = refreshed.region;
+        if (refreshed?.departement) departement = refreshed.departement;
+      }
 
       console.log('[SHAPEFILE IMPORT] ✅ Zone enregistrée dans zones');
 

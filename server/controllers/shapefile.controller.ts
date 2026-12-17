@@ -3,9 +3,15 @@ import { Request, Response } from 'express';
 import proj4 from 'proj4';
 import shapefile from 'shapefile';
 import { db } from '../db.js';
+import {
+  detectShapefileProjection,
+  extractFirstCoordFromGeometry,
+  syncZoneMetricsAndAdmin,
+} from '../lib/zoneGeometryIntegrity.js';
 
 // Définir les projections
 proj4.defs('EPSG:32628', '+proj=utm +zone=28 +datum=WGS84 +units=m +no_defs');
+proj4.defs('EPSG:32629', '+proj=utm +zone=29 +datum=WGS84 +units=m +no_defs');
 proj4.defs('EPSG:4326', '+proj=longlat +datum=WGS84 +no_defs');
 proj4.defs('EPSG:3857', '+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs');
 
@@ -508,34 +514,19 @@ async function parseShapefileInput(files: ShapefileFiles, projectionHint?: strin
     result = await source.read();
   }
 
-  let sourceProj = 'EPSG:4326';
+  let prjText: string | null = null;
   try {
     const prjBuf = files.prj?.[0]?.buffer;
     if (prjBuf && prjBuf.length > 0) {
-      const prjText = prjBuf.toString('utf8');
-      if (/UTM/i.test(prjText) && /zone[\s_]*28/i.test(prjText)) {
-        sourceProj = 'EPSG:32628';
-      } else if (/WGS[\s_]*84.*Pseudo[\s_-]*Mercator|EPSG["']?,["']?3857|Popular Visualisation CRS/i.test(prjText)) {
-        sourceProj = 'EPSG:3857';
-      } else if (/WGS[\s_]*84/i.test(prjText)) {
-        sourceProj = 'EPSG:4326';
-      }
-    } else if (typeof projectionHint === 'string' && projectionHint.trim().length > 0) {
-      sourceProj = projectionHint.trim();
+      prjText = prjBuf.toString('utf8');
     }
   } catch {
-    console.warn('[shapefile] Impossible de lire le .prj, fallback 4326');
+    console.warn('[shapefile] Impossible de lire le .prj, fallback détection par coordonnées');
   }
 
-  try {
-    const firstGeomFeature = features.find((f) => f?.geometry);
-    if (sourceProj === 'EPSG:4326' && firstGeomFeature) {
-      const guess = guessSourceProjFromGeometry(firstGeomFeature.geometry);
-      if (guess && guess !== sourceProj) {
-        sourceProj = guess;
-      }
-    }
-  } catch {}
+  const firstGeomFeature = features.find((f) => f?.geometry);
+  const firstCoord = firstGeomFeature ? extractFirstCoordFromGeometry(firstGeomFeature.geometry) : null;
+  const sourceProj = detectShapefileProjection(prjText, firstCoord, projectionHint);
 
   return { features, sourceProj };
 }
@@ -896,7 +887,7 @@ export async function uploadShapefile(req: Request, res: Response) {
           if (!propRegion) propRegion = (await resolveSpatialParentRegion(centroid.lon, centroid.lat)).nom || '';
           if (!propDept) propDept = (await resolveSpatialParentDept(centroid.lon, centroid.lat)).nom || '';
 
-          await db.execute(sql`
+          const insZoneRes = await db.execute(sql`
             INSERT INTO zones (
               name, "type", status,
               geometry, region, departement, commune,
@@ -905,18 +896,23 @@ export async function uploadShapefile(req: Request, res: Response) {
               ${exploitationName},
               ${protectedZoneType},
               'active',
-              ST_Transform(${geom32628Sql}, 4326),
+              ST_ForcePolygonCCW(ST_MakeValid(ST_Transform(${geom32628Sql}, 4326))),
               ${propRegion || null},
               ${propDept || null},
               ${propCommune || null},
               ${centroid.lat},
               ${centroid.lon},
-              ST_Area(Geography(ST_Transform(${geom32628Sql}, 4326)))/1000000.0,
+              ST_Area(${geom32628Sql})/1000000.0,
               ${createdBy},
               NOW(),
               NOW()
             )
+            RETURNING id
           `);
+          const insertedZone = Array.isArray(insZoneRes) ? insZoneRes[0] : (insZoneRes as any)?.rows?.[0];
+          if (insertedZone?.id) {
+            await syncZoneMetricsAndAdmin(Number(insertedZone.id));
+          }
         } else if (destTable === 'communes') {
           const communeName = resolveMappedField(
             'nom',
