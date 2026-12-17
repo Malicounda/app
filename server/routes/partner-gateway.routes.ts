@@ -7,6 +7,7 @@ import { getJwtSecret } from '../lib/securitySecrets.js';
 import { readMessageAttachment } from '../lib/messageAttachmentStorage.js';
 import { checkDistributedRateLimit } from '../lib/redisClient.js';
 import { resolveStoredBinary } from '../lib/objectStorage.js';
+import { resolveSpeciesDefaultPhoto } from '../lib/speciesPhotoFallback.js';
 import {
   DATA_CATALOG,
   checkUserEffectiveDomainAccess,
@@ -1061,12 +1062,26 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
             ha.departement,
             COALESCE(ha.hunting_date, ha.created_at) AS "huntingDate",
             'approved'::text AS status,
-            (ha.photo_data IS NOT NULL) AS "_hasPhoto",
-            ha.photo_name AS "_photoName",
-            ha.photo_mime AS "_photoMime",
+            (ha.photo_data IS NOT NULL OR esp.id IS NOT NULL) AS "_hasPhoto",
+            COALESCE(NULLIF(TRIM(ha.photo_name), ''), esp.photo_name, 'espece-' || COALESCE(esp.id::text, ha.id::text) || '.jpg') AS "_photoName",
+            COALESCE(NULLIF(TRIM(ha.photo_mime), ''), esp.photo_mime, 'image/jpeg') AS "_photoMime",
             ('ha-' || ha.id::text) AS "_mediaRef",
             COALESCE(ha.hunting_date, ha.created_at) AS "_sortDate"
           FROM hunting_activities ha
+          LEFT JOIN LATERAL (
+            SELECT e.id, e.photo_name, e.photo_mime
+            FROM especes e
+            WHERE e.photo_data IS NOT NULL AND e.photo_data <> ''
+              AND (
+                (COALESCE(ha.species_id::text, '') ~ '^[0-9]+$' AND e.id = ha.species_id::int)
+                OR (NULLIF(TRIM(ha.species_name), '') IS NOT NULL AND LOWER(TRIM(e.nom)) = LOWER(TRIM(ha.species_name)))
+                OR (NULLIF(TRIM(ha.scientific_name), '') IS NOT NULL AND LOWER(TRIM(COALESCE(e.nom_scientifique, ''))) = LOWER(TRIM(ha.scientific_name)))
+              )
+            ORDER BY
+              CASE WHEN (COALESCE(ha.species_id::text, '') ~ '^[0-9]+$' AND e.id = ha.species_id::int) THEN 0 ELSE 1 END,
+              e.id ASC
+            LIMIT 1
+          ) esp ON TRUE
           ${hunterUserScope ? sql`WHERE ha.hunter_id = ${hunterUserScope}` : sql``}
           UNION ALL
           SELECT
@@ -1081,12 +1096,26 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
             de.departement,
             de.created_at AS "huntingDate",
             COALESCE(de.status, 'pending')::text AS status,
-            (de.photo_data IS NOT NULL) AS "_hasPhoto",
-            de.photo_name AS "_photoName",
-            de.photo_mime AS "_photoMime",
+            (de.photo_data IS NOT NULL OR esp.id IS NOT NULL) AS "_hasPhoto",
+            COALESCE(NULLIF(TRIM(de.photo_name), ''), esp.photo_name, 'espece-' || COALESCE(esp.id::text, de.id::text) || '.jpg') AS "_photoName",
+            COALESCE(NULLIF(TRIM(de.photo_mime), ''), esp.photo_mime, 'image/jpeg') AS "_photoMime",
             ('de-' || de.id::text) AS "_mediaRef",
             de.created_at AS "_sortDate"
           FROM declaration_especes de
+          LEFT JOIN LATERAL (
+            SELECT e.id, e.photo_name, e.photo_mime
+            FROM especes e
+            WHERE e.photo_data IS NOT NULL AND e.photo_data <> ''
+              AND (
+                (COALESCE(de.espece_id::text, '') ~ '^[0-9]+$' AND e.id = de.espece_id::int)
+                OR (NULLIF(TRIM(de.nom_espece), '') IS NOT NULL AND LOWER(TRIM(e.nom)) = LOWER(TRIM(de.nom_espece)))
+                OR (NULLIF(TRIM(de.nom_scientifique), '') IS NOT NULL AND LOWER(TRIM(COALESCE(e.nom_scientifique, ''))) = LOWER(TRIM(de.nom_scientifique)))
+              )
+            ORDER BY
+              CASE WHEN (COALESCE(de.espece_id::text, '') ~ '^[0-9]+$' AND e.id = de.espece_id::int) THEN 0 ELSE 1 END,
+              e.id ASC
+            LIMIT 1
+          ) esp ON TRUE
           WHERE NOT EXISTS (
             SELECT 1 FROM hunting_activities ha2 WHERE ha2.source_id = de.id
           )
@@ -1434,29 +1463,71 @@ router.get('/media/:moduleKey/:recordRef', async (req: Request, res: Response) =
 
     if (mod.key === 'declarations' && refPrefix === 'ha') {
       const rows = extractRows(await db.execute(sql`
-        SELECT photo_data, photo_mime, photo_name, hunter_id
+        SELECT photo_data, photo_mime, photo_name, hunter_id, species_id, species_name, scientific_name, source_type, source_id
         FROM hunting_activities
         WHERE id = ${numericId}
         ${hunterUserScope ? sql`AND hunter_id = ${hunterUserScope}` : sql``}
         LIMIT 1
       `));
-      if (rows[0]?.photo_data) {
-        buffer = await resolveStoredBinary(rows[0].photo_data);
-        mime = rows[0].photo_mime || null;
-        if (rows[0].photo_name) fileName = String(rows[0].photo_name);
+      const row = rows[0];
+      if (row?.photo_data) {
+        buffer = await resolveStoredBinary(row.photo_data);
+        mime = row.photo_mime || null;
+        if (row.photo_name) fileName = String(row.photo_name);
+      }
+      if ((!buffer || buffer.length === 0) && row?.source_type === 'guide_declaration' && row?.source_id != null) {
+        const srcId = Number(row.source_id);
+        if (Number.isFinite(srcId) && srcId > 0) {
+          const deRows = extractRows(await db.execute(sql`
+            SELECT photo_data, photo_mime, photo_name
+            FROM declaration_especes
+            WHERE id = ${srcId}
+            LIMIT 1
+          `));
+          if (deRows[0]?.photo_data) {
+            buffer = await resolveStoredBinary(deRows[0].photo_data);
+            mime = deRows[0].photo_mime || null;
+            if (deRows[0].photo_name) fileName = String(deRows[0].photo_name);
+          }
+        }
+      }
+      if ((!buffer || buffer.length === 0) && row) {
+        const fallback = await resolveSpeciesDefaultPhoto({
+          speciesId: row.species_id,
+          speciesName: typeof row.species_name === 'string' ? row.species_name : null,
+          scientificName: typeof row.scientific_name === 'string' ? row.scientific_name : null,
+        });
+        if (fallback) {
+          buffer = fallback.binary;
+          mime = fallback.mime;
+          if (fallback.filename) fileName = fallback.filename;
+        }
       }
     } else if (mod.key === 'declarations' && refPrefix === 'de') {
       const rows = extractRows(await db.execute(sql`
-        SELECT photo_data, photo_mime, photo_name, hunter_id
+        SELECT photo_data, photo_mime, photo_name, hunter_id, espece_id, nom_espece, nom_scientifique
         FROM declaration_especes
         WHERE id = ${numericId}
         ${hunterUserScope ? sql`AND hunter_id = ${hunterUserScope}` : sql``}
         LIMIT 1
       `));
-      if (rows[0]?.photo_data) {
-        buffer = await resolveStoredBinary(rows[0].photo_data);
-        mime = rows[0].photo_mime || null;
-        if (rows[0].photo_name) fileName = String(rows[0].photo_name);
+      const row = rows[0];
+      if (row?.photo_data) {
+        buffer = await resolveStoredBinary(row.photo_data);
+        mime = row.photo_mime || null;
+        if (row.photo_name) fileName = String(row.photo_name);
+      }
+      if ((!buffer || buffer.length === 0) && row) {
+        const fallback = await resolveSpeciesDefaultPhoto({
+          speciesId: row.espece_id,
+          speciesName: typeof row.nom_espece === 'string' ? row.nom_espece : null,
+          scientificName: typeof row.nom_scientifique === 'string' ? row.nom_scientifique : null,
+        });
+        if (fallback) {
+          buffer = fallback.binary;
+          mime = fallback.mime;
+          if (fallback.filename) fileName = fallback.filename;
+        }
       }
     } else if (mod.key === 'species' && refPrefix === 'sp') {
       const rows = extractRows(await db.execute(sql`
