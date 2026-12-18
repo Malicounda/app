@@ -100,23 +100,12 @@ export function OtaUpdatePrompt() {
           </button>
         )}
       </div>
-      <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
-        {!manifest.mandatory && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setDismissed(true)}
-            disabled={applying}
-            className="h-7 px-3 text-xs whitespace-nowrap shrink-0"
-          >
-            Plus tard
-          </Button>
-        )}
+      <div className="mt-2.5 flex items-center justify-center">
         <Button
           size="sm"
           onClick={handleApply}
           disabled={applying}
-          className="h-7 px-3 text-xs bg-emerald-700 hover:bg-emerald-800 text-white gap-1 whitespace-nowrap shrink-0"
+          className="h-7 px-4 text-xs bg-emerald-700 hover:bg-emerald-800 text-white gap-1 whitespace-nowrap shrink-0"
         >
           <RefreshCw className={`h-3 w-3 shrink-0 ${applying ? 'animate-spin' : ''}`} />
           {applying ? 'Application…' : 'Appliquer'}
