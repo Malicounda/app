@@ -5,6 +5,7 @@ import { Router } from 'express';
 import { db } from '../db.js';
 import { decodeStoredBinary } from '../lib/binaryData.js';
 import { sendCachedBinary } from '../lib/httpMediaCache.js';
+import { emitCarnetUpdated } from '../lib/socketEvents.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
 
@@ -600,6 +601,12 @@ router.post('/:id/associate-hunter', isAuthenticated, async (req, res) => {
         RETURNING *
       ` as any) as any[];
 
+      void emitCarnetUpdated((req as any).app, {
+        hunterId,
+        guideId,
+        action: 'updated',
+      });
+
       return res.status(200).json({
         message: 'Chasseur réassocié avec succès',
         association: reactivated
@@ -612,6 +619,12 @@ router.post('/:id/associate-hunter', isAuthenticated, async (req, res) => {
       VALUES (${guideId}, ${hunterId}, NOW(), TRUE)
       RETURNING *
     ` as any) as any[];
+
+    void emitCarnetUpdated((req as any).app, {
+      hunterId,
+      guideId,
+      action: 'created',
+    });
 
     res.status(201).json({
       message: 'Chasseur associé avec succès',
@@ -744,6 +757,12 @@ router.delete('/:id/hunters/:hunterId', isAuthenticated, async (req, res) => {
     if (!updated || updated.length === 0) {
       return res.status(404).json({ message: 'Association non trouvée' });
     }
+
+    void emitCarnetUpdated((req as any).app, {
+      hunterId,
+      guideId,
+      action: 'deleted',
+    });
 
     res.json({ message: 'Chasseur dissocié avec succès' });
   } catch (error) {

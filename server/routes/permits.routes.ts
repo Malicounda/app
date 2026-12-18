@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { hunters, huntingCampaigns, insertPermitSchema, permits, settings, taxes, users } from '../../shared/schema.js';
 import { db } from '../db.js';
 import { storage } from '../storage.js';
+import { emitCarnetUpdated } from '../lib/socketEvents.js';
 import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 import { parsePaginationParams, setPaginationHeaders } from '../lib/pagination.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
@@ -855,6 +856,14 @@ router.post('/', isAuthenticated, async (req, res) => {
       entityId: newPermit[0].id,
       details: `Nouveau permis créé: ${newPermit[0].permitNumber}`
     });
+
+    // Notifier en temps réel le chasseur et son guide associé afin que le permis apparaisse immédiatement dans le carnet
+    if (newPermit[0]?.hunterId) {
+      void emitCarnetUpdated((req as any).app, {
+        hunterId: Number(newPermit[0].hunterId),
+        action: 'created',
+      });
+    }
 
     res.status(201).json(newPermit);
   } catch (error) {

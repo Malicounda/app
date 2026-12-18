@@ -64,6 +64,21 @@ export async function emitCarnetUpdated(
         const rows = Array.isArray(hRows) ? hRows : hRows?.rows || [];
         if (rows[0]?.id) targetUserIds.add(Number(rows[0].id));
       } catch {}
+      // Notifier également les guides activement associés à ce chasseur (ex: émission de permis, prélèvement)
+      try {
+        const gAssocRows: any = await db.execute(sql`
+          SELECT hg.user_id
+          FROM guide_hunter_associations gha
+          INNER JOIN hunting_guides hg ON hg.id = gha.guide_id
+          WHERE gha.hunter_id = ${Number(params.hunterId)}
+            AND gha.is_active = TRUE
+            AND hg.user_id IS NOT NULL
+        ` as any);
+        const rows = Array.isArray(gAssocRows) ? gAssocRows : gAssocRows?.rows || [];
+        for (const r of rows) {
+          if (r?.user_id) targetUserIds.add(Number(r.user_id));
+        }
+      } catch {}
     }
 
     if (params.guideId && Number.isFinite(Number(params.guideId))) {

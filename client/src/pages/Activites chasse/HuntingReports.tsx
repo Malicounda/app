@@ -17,6 +17,7 @@ import { setSharedLastGpsFix } from '@/lib/fastGps';
 import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
 import { CarnetSyncBanner } from '@/components/carnet/CarnetSyncBanner';
 import { FullscreenCameraOverlay } from '@/components/carnet/FullscreenCameraOverlay';
+import { HuntersIcon } from '@/components/icons/CustomIcons';
 import { mergeActivitiesWithOutbox, resolveHarvestQuantity, stripTokenQueryParam } from '../../../../shared/carnetOfflineHelpers';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -103,6 +104,25 @@ const GPS_APPROX_AGE_MS = 30 * 1000;
 const EMPTY_ARRAY: any[] = [];
 const EMPTY_OBJ: Record<string, any> = {};
 
+function HunterMiniAvatar({ hunterId, name }: { hunterId?: number | null; name: string }) {
+  const defaultAvatar = (
+    <span className="h-8 w-8 rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+      <HuntersIcon className="h-4 w-4 text-amber-600" />
+    </span>
+  );
+  if (!hunterId) return defaultAvatar;
+  return (
+    <span className="h-8 w-8 rounded-full overflow-hidden border border-slate-200 bg-amber-50 flex items-center justify-center shrink-0">
+      <AuthenticatedImage
+        src={`/api/attachments/${hunterId}/hunter_photo?inline=1`}
+        alt={name}
+        className="h-full w-full object-cover"
+        fallback={<HuntersIcon className="h-4 w-4 text-amber-600" />}
+      />
+    </span>
+  );
+}
+
 export default function HuntingReports() {
   const { user } = useAuth();
   const { toast } = useToast();
@@ -112,12 +132,17 @@ export default function HuntingReports() {
   const [selectedHunterId, setSelectedHunterId] = useState<number | null>(null);
   const carnetOffline = useCarnetOffline();
 
-  // Actualiser immédiatement les quotas/activités quand un prélèvement se synchronise en arrière-plan
+  // Actualiser immédiatement permis, associations chasseurs et quotas/activités en temps réel
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onSynced = () => {
       void queryClient.invalidateQueries({ queryKey: ['/api/hunting-activities'] });
       void queryClient.invalidateQueries({ queryKey: ['/api/taxes/by-permit'] });
+      void queryClient.invalidateQueries({ queryKey: ['hunter-permits'] });
+      void queryClient.invalidateQueries({ queryKey: ['/guides'] });
+      void queryClient.invalidateQueries({ queryKey: ['/api/guides'] });
+      void queryClient.invalidateQueries({ queryKey: ['/permits/by-hunters'] });
+      void carnetOffline.refreshCarnet(true);
     };
     window.addEventListener('carnet-synced-item', onSynced);
     window.addEventListener('carnet-socket-updated', onSynced);
@@ -127,10 +152,15 @@ export default function HuntingReports() {
       window.removeEventListener('carnet-socket-updated', onSynced);
       window.removeEventListener('online', onSynced);
     };
-  }, [queryClient]);
+  }, [queryClient, carnetOffline.refreshCarnet]);
 
-  // Vérifier si le chasseur a des permis actifs (snapshot local immédiat + rafraîchissement en arrière-plan)
-  const { data: queryHunterPermits = EMPTY_ARRAY, isLoading: permitsQueryLoading } = useQuery<UserPermit[]>({
+  // Vérifier si le chasseur a des permis actifs (snapshot local immédiat hors-ligne + rafraîchissement direct en ligne)
+  const {
+    data: queryHunterPermits,
+    isLoading: permitsQueryLoading,
+    isFetched: hunterPermitsFetched,
+    isError: hunterPermitsError,
+  } = useQuery<UserPermit[]>({
     queryKey: ['hunter-permits'],
     queryFn: async () => {
       if (user?.role !== 'hunter') return [];
@@ -139,10 +169,13 @@ export default function HuntingReports() {
       return permits;
     },
     enabled: user?.role === 'hunter',
-    staleTime: 60_000,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
   });
+  const isBrowserOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
   const hunterPermits =
-    Array.isArray(queryHunterPermits) && queryHunterPermits.length > 0
+    Array.isArray(queryHunterPermits) && (queryHunterPermits.length > 0 || (hunterPermitsFetched && !hunterPermitsError && isBrowserOnline))
       ? queryHunterPermits
       : carnetOffline.snapshot?.role === 'hunter'
       ? (carnetOffline.snapshot?.permits as UserPermit[]) || EMPTY_ARRAY
@@ -377,27 +410,41 @@ export default function HuntingReports() {
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
   });
-  const { data: queryAssociatedHunters = EMPTY_ARRAY, isLoading: loadingAssociatedQuery } = useQuery<Assoc[]>({
+  const {
+    data: queryAssociatedHunters,
+    isLoading: loadingAssociatedQuery,
+    isFetched: associatedFetched,
+    isError: associatedError,
+  } = useQuery<Assoc[]>({
     queryKey: ['/guides', guideInfo?.id, 'hunters'],
     queryFn: async () => {
       const res: any = await apiRequest('GET', `/api/guides/${guideInfo?.id}/hunters`);
       return Array.isArray(res) ? res : (res?.data ?? []);
     },
     enabled: isGuide && !!guideInfo?.id,
-    staleTime: 60_000,
-    refetchOnWindowFocus: false,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
   });
   const associatedHunters =
-    Array.isArray(queryAssociatedHunters) && queryAssociatedHunters.length > 0
+    Array.isArray(queryAssociatedHunters) && (queryAssociatedHunters.length > 0 || (associatedFetched && !associatedError && isBrowserOnline))
       ? queryAssociatedHunters
       : ((carnetOffline.snapshot?.associatedHunters as Assoc[]) || EMPTY_ARRAY);
   const loadingAssociatedHunters = loadingAssociatedQuery && associatedHunters.length === 0;
 
-  const { data: queryPermitsByHunter = EMPTY_OBJ, isLoading: loadingGuidePermitsQuery } = useQuery<Record<number, UserPermit[]>>({
-    queryKey: ['/permits/by-hunters', associatedHunters.map(a => a.hunterId)],
+  const associatedHunterIdsKey = associatedHunters.map((a) => a.hunterId).sort((a, b) => a - b).join(',');
+
+  const {
+    data: queryPermitsByHunter,
+    isLoading: loadingGuidePermitsQuery,
+    isFetched: guidePermitsFetched,
+    isError: guidePermitsError,
+  } = useQuery<Record<number, UserPermit[]>>({
+    queryKey: ['/permits/by-hunters', associatedHunterIdsKey],
     enabled: isGuide && associatedHunters.length > 0,
-    staleTime: 60_000,
-    refetchOnWindowFocus: false,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
     queryFn: async () => {
       const entries = await Promise.all(
         associatedHunters.map(async (a) => {
@@ -416,7 +463,7 @@ export default function HuntingReports() {
     placeholderData: {},
   });
   const permitsByHunter =
-    queryPermitsByHunter && Object.keys(queryPermitsByHunter).length > 0
+    queryPermitsByHunter && (Object.keys(queryPermitsByHunter).length > 0 || (guidePermitsFetched && !guidePermitsError && isBrowserOnline))
       ? queryPermitsByHunter
       : ((carnetOffline.snapshot?.permitsByHunter as Record<number, UserPermit[]>) || EMPTY_OBJ);
   const loadingGuidePermits = loadingGuidePermitsQuery && Object.keys(permitsByHunter).length === 0;
@@ -490,20 +537,45 @@ export default function HuntingReports() {
     [carnetDesign.sections]
   );
 
+  // Rafraîchir les associations et permis dès l'ouverture du formulaire (si en ligne)
   useEffect(() => {
-    if (!isGuide) return;
-    const list = selectedHunterId ? getActiveForHunter(selectedHunterId) : [];
-    if (!list || list.length === 0) {
+    if (!showForm || !isBrowserOnline) return;
+    if (isGuide) {
+      void queryClient.invalidateQueries({ queryKey: ['/guides'] });
+      void queryClient.invalidateQueries({ queryKey: ['/permits/by-hunters'] });
+    } else {
+      void queryClient.invalidateQueries({ queryKey: ['hunter-permits'] });
+    }
+  }, [showForm, isGuide, isBrowserOnline, queryClient]);
+
+  useEffect(() => {
+    if (isGuide) {
+      const list = selectedHunterId ? getActiveForHunter(selectedHunterId) : [];
+      if (!list || list.length === 0) {
+        if (formData.permitNumber) {
+          setFormData(prev => ({ ...prev, permitNumber: '' }));
+        }
+        return;
+      }
+      const belongsToHunter = list.some(p => p.permitNumber === formData.permitNumber);
+      if (!belongsToHunter) {
+        setFormData(prev => ({ ...prev, permitNumber: list[0].permitNumber }));
+      }
+      return;
+    }
+
+    // Cas Chasseur : sélectionner automatiquement le permis actif dès son émission / disponibilité
+    if (activePermits.length === 0) {
       if (formData.permitNumber) {
         setFormData(prev => ({ ...prev, permitNumber: '' }));
       }
       return;
     }
-    const belongsToHunter = list.some(p => p.permitNumber === formData.permitNumber);
-    if (!belongsToHunter) {
-      setFormData(prev => ({ ...prev, permitNumber: list[0].permitNumber }));
+    const stillValid = activePermits.some(p => p.permitNumber === formData.permitNumber);
+    if (!stillValid) {
+      setFormData(prev => ({ ...prev, permitNumber: activePermits[0].permitNumber }));
     }
-  }, [isGuide, selectedHunterId, permitsByHunter]);
+  }, [isGuide, selectedHunterId, permitsByHunter, activePermits]);
 
   const getCategoriesForPermitCategory = useCallback((categoryKey: string): Array<'water' | 'small' | 'large'> => {
     const rawKey = String(categoryKey || '').trim();
@@ -1198,19 +1270,16 @@ export default function HuntingReports() {
           </div>
         ) : (
           <div className="bg-emerald-50/70 rounded-lg shadow-xl p-3 sm:p-4 md:p-8 relative flex-1 flex flex-col min-h-0">
-            <div className="flex flex-wrap items-center justify-between mb-4 sm:mb-6 gap-2 shrink-0">
-              <div className="flex items-center gap-2">
-                <Button variant="ghost" onClick={() => setShowForm(false)} className="bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs sm:text-sm">
-                  <ArrowLeft className="mr-1 sm:mr-2 h-3 w-3 sm:h-4 sm:w-4" />Retour au carnet
-                </Button>
-                <h1 className="text-xs sm:text-sm md:text-base font-bold text-amber-900 font-serif">📝 Nouvelle déclaration d'abattage</h1>
-              </div>
+            <div className="flex flex-wrap items-center justify-between mb-4 sm:mb-5 gap-2 shrink-0">
+              <Button variant="ghost" onClick={() => setShowForm(false)} className="bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs sm:text-sm rounded-xl whitespace-nowrap shrink-0">
+                <ArrowLeft className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4" />Retour au carnet
+              </Button>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 onClick={() => setLocation('/hunting-activities')}
-                className="bg-white border-amber-300 text-amber-900 hover:bg-amber-100 text-xs"
+                className="bg-white border-amber-300 text-amber-900 hover:bg-amber-100 text-xs whitespace-nowrap shrink-0"
               >
                 <FileText className="mr-1.5 h-3.5 w-3.5" />
                 Mes Prélèvements
@@ -1222,50 +1291,106 @@ export default function HuntingReports() {
               className="space-y-4 sm:space-y-6 md:space-y-8 flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y subtle-scrollbar pr-1 sm:pr-2 pb-8"
               style={{ WebkitOverflowScrolling: 'touch' }}
             >
-              <Card>
-                {!isGuide && (
-                  <CardHeader className="p-3 sm:p-4 md:p-6">
-                    <CardTitle className="text-base sm:text-lg md:text-xl">Permis de chasse</CardTitle>
-                    <CardDescription className="text-xs sm:text-sm">Sélectionnez votre numéro de permis actif</CardDescription>
-                  </CardHeader>
-                )}
-                <CardContent className="p-3 sm:p-4 md:p-6">
-                  <div className="max-w-md space-y-3 sm:space-y-4">
-                    {isGuide && (
-                      <div>
-                        <Label htmlFor="hunterSelect">Chasseur associé</Label>
+              <Card className="rounded-2xl border border-slate-200/80 shadow-xs bg-white">
+                <CardContent className="p-4 sm:p-5">
+                  <div className="max-w-md space-y-4">
+                    {isGuide ? (
+                      <div className="space-y-1.5">
+                        <Label htmlFor="hunterSelect" className="text-sm font-semibold text-slate-800">
+                          Chasseur associé
+                        </Label>
                         {loadingGuideInfo || loadingAssociatedHunters || loadingGuidePermits ? (
-                          <p>Chargement…</p>
+                          <div className="flex items-center gap-2 text-sm text-slate-500 py-2">
+                            <Loader className="h-4 w-4 animate-spin text-amber-600" />
+                            <span>Chargement...</span>
+                          </div>
                         ) : eligibleHuntersSorted.length === 0 ? (
-                          <p className="text-red-600">Aucun chasseur associé avec permis actif.</p>
+                          <p className="text-sm text-red-600">Aucun chasseur associé avec permis actif.</p>
+                        ) : eligibleHuntersSorted.length === 1 ? (
+                          (() => {
+                            const onlyHunter = eligibleHuntersSorted[0];
+                            const fullName = `${onlyHunter.hunter?.firstName || ''} ${onlyHunter.hunter?.lastName || ''}`.trim() || `Chasseur #${onlyHunter.hunterId}`;
+                            return (
+                              <div className="flex items-center gap-2.5 min-h-[44px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70">
+                                <HunterMiniAvatar hunterId={onlyHunter.hunterId} name={fullName} />
+                                <span className="text-sm font-medium text-slate-900 truncate">{fullName}</span>
+                              </div>
+                            );
+                          })()
                         ) : (
-                          <Select value={selectedHunterId ? String(selectedHunterId) : ""} onValueChange={(v) => setSelectedHunterId(v ? parseInt(v) : null)}>
-                            <SelectTrigger id="hunterSelect">
-                              <SelectValue placeholder="Sélectionner un chasseur" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {eligibleHuntersSorted.map((h) => (
-                                <SelectItem key={h.id} value={String(h.hunterId)}>
-                                  {(h.hunter?.firstName || '') + ' ' + (h.hunter?.lastName || '')} - {getActiveCount(h.hunterId)} permis actif{getActiveCount(h.hunterId) > 1 ? 's' : ''}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
+                          (() => {
+                            const currentHunter = eligibleHuntersSorted.find((h) => h.hunterId === selectedHunterId) || eligibleHuntersSorted[0];
+                            const currentFullName = currentHunter
+                              ? `${currentHunter.hunter?.firstName || ''} ${currentHunter.hunter?.lastName || ''}`.trim() || `Chasseur #${currentHunter.hunterId}`
+                              : '';
+                            return (
+                              <Select
+                                value={selectedHunterId ? String(selectedHunterId) : ''}
+                                onValueChange={(v) => setSelectedHunterId(v ? parseInt(v) : null)}
+                              >
+                                <SelectTrigger id="hunterSelect" className="min-h-[46px] h-auto py-1.5 px-3 rounded-xl border-slate-200 bg-white">
+                                  {currentHunter ? (
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      <HunterMiniAvatar hunterId={currentHunter.hunterId} name={currentFullName} />
+                                      <span className="text-sm font-medium text-slate-900 truncate">{currentFullName}</span>
+                                    </div>
+                                  ) : (
+                                    <SelectValue placeholder="Sélectionner un chasseur" />
+                                  )}
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {eligibleHuntersSorted.map((h) => {
+                                    const fullName = `${h.hunter?.firstName || ''} ${h.hunter?.lastName || ''}`.trim() || `Chasseur #${h.hunterId}`;
+                                    return (
+                                      <SelectItem key={h.id} value={String(h.hunterId)}>
+                                        <div className="flex items-center gap-2.5 py-0.5">
+                                          <HunterMiniAvatar hunterId={h.hunterId} name={fullName} />
+                                          <span className="text-sm font-medium text-slate-900">{fullName}</span>
+                                        </div>
+                                      </SelectItem>
+                                    );
+                                  })}
+                                </SelectContent>
+                              </Select>
+                            );
+                          })()
                         )}
                       </div>
+                    ) : (
+                      (() => {
+                        const selfName = `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || user?.username || 'Chasseur';
+                        return (
+                          <div className="space-y-1.5">
+                            <Label className="text-sm font-semibold text-slate-800">Chasseur</Label>
+                            <div className="flex items-center gap-2.5 min-h-[44px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70">
+                              <HunterMiniAvatar hunterId={user?.hunterId ?? null} name={selfName} />
+                              <span className="text-sm font-medium text-slate-900 truncate">{selfName}</span>
+                            </div>
+                          </div>
+                        );
+                      })()
                     )}
 
-                    <div>
-                      <Label htmlFor="permitNumber">Numéro de permis</Label>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="permitNumber" className="text-sm font-semibold text-slate-800">
+                        Numéro de permis
+                      </Label>
                       {permitsLoading || (isGuide && loadingGuidePermits) ? (
-                        <p>Chargement...</p>
+                        <div className="flex items-center gap-2 text-sm text-slate-500 py-2">
+                          <Loader className="h-4 w-4 animate-spin text-amber-600" />
+                          <span>Chargement...</span>
+                        </div>
                       ) : (isGuide && !selectedHunterId) ? (
-                        <p className="text-gray-600">Veuillez d'abord sélectionner un chasseur.</p>
+                        <p className="text-sm text-slate-500">Veuillez d&apos;abord sélectionner un chasseur.</p>
                       ) : activePermits.length === 0 ? (
-                        <p className="text-red-600">Aucun permis actif.</p>
+                        <p className="text-sm text-red-600">Aucun permis actif.</p>
+                      ) : activePermits.length === 1 ? (
+                        <div className="flex items-center min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 text-sm font-medium text-slate-900 truncate">
+                          {activePermits[0].permitNumber} - {activePermits[0].type}
+                        </div>
                       ) : (
                         <Select value={formData.permitNumber} onValueChange={(value) => setFormData({ ...formData, permitNumber: value })}>
-                          <SelectTrigger id="permitNumber">
+                          <SelectTrigger id="permitNumber" className="min-h-[44px] rounded-xl border-slate-200 bg-white">
                             <SelectValue placeholder="Sélectionner un permis" />
                           </SelectTrigger>
                           <SelectContent>

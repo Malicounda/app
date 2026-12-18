@@ -145,7 +145,11 @@ export default function AssociateHuntersPage() {
         queryClient.invalidateQueries({ queryKey: ["/permits/by-hunters"] }),
         queryClient.invalidateQueries({ queryKey: ["/api/permits", "by-associated-hunters"] }),
         queryClient.invalidateQueries({ queryKey: ["/api/taxes", "by-associated-hunters"] }),
+        queryClient.invalidateQueries({ queryKey: ["hunter-permits"] }),
       ]);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("carnet-socket-updated"));
+      }
     },
     onError: (error) => {
       toast({
@@ -229,8 +233,15 @@ export default function AssociateHuntersPage() {
               <AssociateHunters
                 guideId={String(guideInfo.id)}
                 onAssociationComplete={() => {
-                  queryClient.invalidateQueries({ queryKey: ["/api/guides"] });
-                  refetchAssociations();
+                  void queryClient.invalidateQueries({ queryKey: ["/api/guides"] });
+                  void queryClient.invalidateQueries({ queryKey: ["/guides"] });
+                  void queryClient.invalidateQueries({ queryKey: ["/permits/by-hunters"] });
+                  void queryClient.invalidateQueries({ queryKey: ["/api/permits", "by-associated-hunters"] });
+                  void queryClient.invalidateQueries({ queryKey: ["/api/taxes", "by-associated-hunters"] });
+                  void refetchAssociations();
+                  if (typeof window !== "undefined") {
+                    window.dispatchEvent(new CustomEvent("carnet-socket-updated"));
+                  }
                 }}
                 trigger={
                   <Button className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2 h-9 sm:h-10 rounded-xl shadow-xs whitespace-nowrap">
