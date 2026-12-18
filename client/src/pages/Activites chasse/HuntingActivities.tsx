@@ -352,7 +352,9 @@ export default function HuntingActivities() {
       coordinates: activity.lat && activity.lon ? `${activity.lat}, ${activity.lon}` : undefined,
       type: calculatedType,
       photoAvailable: Boolean(activity.photo_data || activity.has_photo || activity.photoAvailable),
-      reportId: activity.is_validated_activity ? (activity as any).id : activity.source_id,
+      reportId: activity.is_validated_activity
+        ? ((activity as any).id ?? activity.source_id)
+        : (activity.source_id ?? (activity as any).id),
       activityNumber: activity.activity_number,
       source_type: activity.source_type,
       review_notes: (activity as any).review_notes,

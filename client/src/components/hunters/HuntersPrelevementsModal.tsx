@@ -47,7 +47,10 @@ import {
   FileSpreadsheet,
   Loader2,
   MapPin,
+  Maximize2,
+  MessageCircle,
   MessageSquare,
+  Minimize2,
   Search,
   Send,
   Table2,
@@ -171,6 +174,8 @@ export default function HuntersPrelevementsModal({
   const [messageTarget, setMessageTarget] = useState<"hunter" | "guide" | "both">("hunter");
   const [messageSubject, setMessageSubject] = useState("");
   const [messageBody, setMessageBody] = useState("");
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [viewingMotifItem, setViewingMotifItem] = useState<PrelevementRecord | null>(null);
 
   const downloadPhotoFromUrl = async (url: string, baseName: string) => {
     try {
@@ -572,9 +577,15 @@ export default function HuntersPrelevementsModal({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="w-[calc(100%-1.5rem)] max-w-6xl max-h-[90vh] flex flex-col p-0 overflow-hidden rounded-2xl">
-          <DialogHeader className="px-5 pt-5 pb-3 border-b border-slate-200 shrink-0">
-            <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+        <DialogContent
+          className={
+            isFullscreen
+              ? "w-[calc(100vw-0.5rem)] max-w-[calc(100vw-0.5rem)] h-[96vh] max-h-[96vh] flex flex-col p-0 overflow-hidden rounded-xl"
+              : "w-[calc(100vw-1rem)] max-w-[96vw] max-h-[92vh] flex flex-col p-0 overflow-hidden rounded-2xl"
+          }
+        >
+          <DialogHeader className="px-4 sm:px-5 pt-4 pb-3 border-b border-slate-200 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
               <div className="min-w-0">
                 <DialogTitle className="flex items-center gap-2 text-base sm:text-lg">
                   <Table2 className="h-5 w-5 text-emerald-700 shrink-0" />
@@ -615,6 +626,26 @@ export default function HuntersPrelevementsModal({
                   <AlertTriangle className="h-3 w-3 shrink-0" />
                   <span>{totalRejectedCount} rejet(s)</span>
                 </button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIsFullscreen((prev) => !prev)}
+                  className="h-7 px-2.5 text-xs gap-1 whitespace-nowrap shrink-0 border-slate-300 text-slate-700 hover:bg-slate-100"
+                  title={isFullscreen ? "Réduire la fenêtre" : "Agrandir en plein écran"}
+                >
+                  {isFullscreen ? (
+                    <>
+                      <Minimize2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>Réduire</span>
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>Agrandir</span>
+                    </>
+                  )}
+                </Button>
               </div>
             </div>
 
@@ -785,16 +816,16 @@ export default function HuntersPrelevementsModal({
                         <table className="w-full text-xs border-collapse">
                           <thead>
                             <tr className="bg-slate-100/90 text-[11px] font-semibold uppercase tracking-wide text-slate-700 border-b border-slate-200">
-                              <th className="py-2 px-2.5 text-left border-r border-slate-200/80">Photo</th>
-                              <th className="py-2 px-2.5 text-left border-r border-slate-200/80">Déclaré par</th>
-                              <th className="py-2 px-2.5 text-left border-r border-slate-200/80">Espèce</th>
-                              <th className="py-2 px-2.5 text-center border-r border-slate-200/80">Qté</th>
-                              <th className="py-2 px-2.5 text-left border-r border-slate-200/80">Sexe</th>
-                              <th className="py-2 px-2.5 text-left border-r border-slate-200/80">Date</th>
-                              <th className="py-2 px-2.5 text-left border-r border-slate-200/80">Lieu &amp; Zone</th>
-                              <th className="py-2 px-2.5 text-left border-r border-slate-200/80">GPS</th>
-                              <th className="py-2 px-2.5 text-left border-r border-slate-200/80">Statut &amp; Motif rejet</th>
-                              <th className="py-2 px-2.5 text-right">Actions</th>
+                              <th className="py-2 px-2 text-left border-r border-slate-200/80">Photo</th>
+                              <th className="py-2 px-2 text-left border-r border-slate-200/80">Déclaré par</th>
+                              <th className="py-2 px-2 text-left border-r border-slate-200/80">Espèce</th>
+                              <th className="py-2 px-2 text-center border-r border-slate-200/80">Qté</th>
+                              <th className="py-2 px-2 text-left border-r border-slate-200/80">Sexe</th>
+                              <th className="py-2 px-2 text-left border-r border-slate-200/80">Date</th>
+                              <th className="py-2 px-2 text-left border-r border-slate-200/80">Lieu &amp; Zone</th>
+                              <th className="py-2 px-2 text-left border-r border-slate-200/80">GPS</th>
+                              <th className="py-2 px-2 text-left border-r border-slate-200/80 whitespace-nowrap">Statut</th>
+                              <th className="py-2 px-2 text-right whitespace-nowrap">Actions</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-200">
@@ -811,7 +842,7 @@ export default function HuntersPrelevementsModal({
                                   key={rowKey}
                                   className={isRejected ? "bg-red-50/45 hover:bg-red-50/75" : "hover:bg-emerald-50/25"}
                                 >
-                                  <td className="py-2 px-2.5 border-r border-slate-100 align-middle">
+                                  <td className="py-2 px-2 border-r border-slate-100 align-middle">
                                     {showThumb && resolvedPhoto ? (
                                       <button
                                         type="button"
@@ -841,7 +872,7 @@ export default function HuntersPrelevementsModal({
                                       </div>
                                     )}
                                   </td>
-                                  <td className="py-2 px-2.5 border-r border-slate-100 align-middle">
+                                  <td className="py-2 px-2 border-r border-slate-100 align-middle">
                                     <div className="flex flex-col gap-0.5">
                                       <Badge
                                         variant="outline"
@@ -858,23 +889,23 @@ export default function HuntersPrelevementsModal({
                                       </span>
                                     </div>
                                   </td>
-                                  <td className="py-2 px-2.5 border-r border-slate-100 align-middle">
+                                  <td className="py-2 px-2 border-r border-slate-100 align-middle">
                                     <div className="font-semibold text-slate-900">{row.speciesName}</div>
                                     {row.scientificName && (
                                       <div className="text-[10px] italic text-slate-500">{row.scientificName}</div>
                                     )}
                                   </td>
-                                  <td className="py-2 px-2.5 border-r border-slate-100 text-center align-middle">
+                                  <td className="py-2 px-2 border-r border-slate-100 text-center align-middle">
                                     <span className="font-bold text-slate-900 tabular-nums">{row.quantity}</span>
                                   </td>
-                                  <td className="py-2 px-2.5 border-r border-slate-100 align-middle whitespace-nowrap">
+                                  <td className="py-2 px-2 border-r border-slate-100 align-middle whitespace-nowrap">
                                     {row.sex || "-"}
                                   </td>
-                                  <td className="py-2 px-2.5 border-r border-slate-100 align-middle whitespace-nowrap text-slate-700 tabular-nums">
+                                  <td className="py-2 px-2 border-r border-slate-100 align-middle whitespace-nowrap text-slate-700 tabular-nums">
                                     {formatDateFr(row.huntingDate)}
                                   </td>
-                                  <td className="py-2 px-2.5 border-r border-slate-100 align-middle">
-                                    <div className="space-y-0.5 max-w-[200px]">
+                                  <td className="py-2 px-2 border-r border-slate-100 align-middle">
+                                    <div className="space-y-0.5 max-w-[175px]">
                                       <div className="text-slate-800 truncate" title={row.location || ""}>
                                         {row.location || [row.region, row.departement].filter(Boolean).join(" / ") || "-"}
                                       </div>
@@ -886,13 +917,13 @@ export default function HuntersPrelevementsModal({
                                       )}
                                     </div>
                                   </td>
-                                  <td className="py-2 px-2.5 border-r border-slate-100 align-middle font-mono text-[11px] text-slate-700 whitespace-nowrap">
+                                  <td className="py-2 px-2 border-r border-slate-100 align-middle font-mono text-[11px] text-slate-700 whitespace-nowrap">
                                     {row.lat != null && row.lon != null
                                       ? `${row.lat.toFixed(5)}, ${row.lon.toFixed(5)}`
                                       : "-"}
                                   </td>
-                                  <td className="py-2 px-2.5 border-r border-slate-100 align-middle">
-                                    <div className="space-y-1 max-w-[200px]">
+                                  <td className="py-2 px-2 border-r border-slate-100 align-middle whitespace-nowrap">
+                                    <div className="inline-flex items-center gap-1.5">
                                       <Badge
                                         variant="outline"
                                         className={`w-fit text-[10px] whitespace-nowrap ${
@@ -905,24 +936,27 @@ export default function HuntersPrelevementsModal({
                                       >
                                         {isRejected ? "Rejeté" : isPending ? "En attente" : "Validé"}
                                       </Badge>
-                                      {isRejected ? (
-                                        <p
-                                          className="text-[11px] text-red-800 leading-snug line-clamp-2 break-words"
-                                          title={row.reviewNotes || "Aucun motif précisé par le chasseur"}
+                                      {(isRejected || Boolean(row.reviewNotes)) && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setViewingMotifItem(row)}
+                                          className={`inline-flex h-6 w-6 items-center justify-center rounded-md border transition-colors shrink-0 ${
+                                            isRejected
+                                              ? "border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+                                              : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                                          }`}
+                                          title={
+                                            isRejected
+                                              ? "Voir le motif du rejet"
+                                              : "Voir le commentaire d'arbitrage"
+                                          }
                                         >
-                                          {row.reviewNotes || "Aucun motif précisé"}
-                                        </p>
-                                      ) : row.reviewNotes ? (
-                                        <p
-                                          className="text-[10px] text-slate-500 leading-snug line-clamp-2 break-words"
-                                          title={row.reviewNotes}
-                                        >
-                                          {row.reviewNotes}
-                                        </p>
-                                      ) : null}
+                                          <MessageCircle className="h-3.5 w-3.5" />
+                                        </button>
+                                      )}
                                     </div>
                                   </td>
-                                  <td className="py-2 px-2.5 align-middle">
+                                  <td className="py-2 px-2 align-middle">
                                     <div className="flex items-center justify-end gap-1 flex-nowrap">
                                       {canAgentValidate && (
                                         <Button
@@ -1417,6 +1451,144 @@ export default function HuntersPrelevementsModal({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Popup consultation Motif du rejet / Commentaire d'arbitrage */}
+      <Dialog
+        open={Boolean(viewingMotifItem)}
+        onOpenChange={(o) => !o && setViewingMotifItem(null)}
+      >
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-md rounded-2xl p-5 overflow-hidden">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <MessageCircle
+                className={`h-5 w-5 shrink-0 ${
+                  viewingMotifItem?.status === "rejected" ? "text-red-600" : "text-slate-600"
+                }`}
+              />
+              <span>
+                {viewingMotifItem?.status === "rejected"
+                  ? "Motif du rejet"
+                  : "Commentaire d'arbitrage"}
+              </span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {viewingMotifItem?.speciesName} - Permis {viewingMotifItem?.permitNumber}
+            </DialogDescription>
+          </DialogHeader>
+
+          {viewingMotifItem && (
+            <div className="space-y-3 py-1">
+              <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Chasseur
+                  </div>
+                  <div className="font-medium text-slate-900 truncate">
+                    {viewingMotifItem.hunterName}
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Déclaré par
+                  </div>
+                  <div className="font-medium text-slate-900 truncate">
+                    {viewingMotifItem.declaredByRole === "guide" ? "Guide : " : ""}
+                    {viewingMotifItem.declaredByName}
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Date
+                  </div>
+                  <div className="text-slate-700 tabular-nums">
+                    {formatDateFr(viewingMotifItem.huntingDate)}
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Statut
+                  </div>
+                  <Badge
+                    variant="outline"
+                    className={`mt-0.5 text-[10px] whitespace-nowrap ${
+                      viewingMotifItem.status === "rejected"
+                        ? "bg-red-100 text-red-800 border-red-300 font-semibold"
+                        : viewingMotifItem.status === "pending"
+                        ? "bg-amber-50 text-amber-800 border-amber-200"
+                        : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                    }`}
+                  >
+                    {viewingMotifItem.status === "rejected"
+                      ? "Rejeté"
+                      : viewingMotifItem.status === "pending"
+                      ? "En attente"
+                      : "Validé"}
+                  </Badge>
+                </div>
+              </div>
+
+              <div
+                className={`rounded-xl border p-3 text-sm leading-relaxed whitespace-pre-wrap break-words max-h-56 overflow-y-auto ${
+                  viewingMotifItem.status === "rejected"
+                    ? "border-red-200 bg-red-50/70 text-red-900"
+                    : "border-slate-200 bg-white text-slate-800"
+                }`}
+              >
+                {viewingMotifItem.reviewNotes?.trim() ||
+                  "Aucun motif précisé par le chasseur."}
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="flex flex-wrap items-center justify-end gap-2 pt-2">
+            {viewingMotifItem &&
+              Boolean(viewingMotifItem.hunterUserId || viewingMotifItem.guideUserId) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="text-xs gap-1.5 border-blue-200 text-blue-700 hover:bg-blue-50 whitespace-nowrap shrink-0"
+                  onClick={() => {
+                    const target = viewingMotifItem;
+                    setViewingMotifItem(null);
+                    openMessageDialog(target);
+                  }}
+                >
+                  <MessageSquare className="h-3.5 w-3.5 shrink-0" />
+                  <span>Message</span>
+                </Button>
+              )}
+            {viewingMotifItem &&
+              viewingMotifItem.recordSource === "declaration" &&
+              (viewingMotifItem.status === "rejected" ||
+                viewingMotifItem.status === "pending") && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="text-xs gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap shrink-0"
+                  onClick={() => {
+                    const target = viewingMotifItem;
+                    setViewingMotifItem(null);
+                    setValidatingItem(target);
+                    setValidationNote("");
+                  }}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>Valider</span>
+                </Button>
+              )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="text-xs whitespace-nowrap shrink-0"
+              onClick={() => setViewingMotifItem(null)}
+            >
+              Fermer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Confirmation SCODI de suppression définitive */}
       <AlertDialog open={Boolean(deletingItem)} onOpenChange={(o) => !o && setDeletingItem(null)}>

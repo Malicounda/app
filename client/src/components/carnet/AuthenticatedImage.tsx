@@ -1,5 +1,6 @@
 import { useEffect, useState, type MouseEventHandler } from 'react';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
+import { getApiBaseUrl } from '@/utils/environment';
 import {
   CARNET_OFFLINE_EVENT,
   deleteHarvestPhoto,
@@ -7,6 +8,26 @@ import {
   saveThumbCachePhoto,
 } from '@/lib/carnetOfflineDb';
 import { stripTokenQueryParam } from '../../../../shared/carnetOfflineHelpers';
+
+function resolveUploadsUrlForApp(rawPath: string): string {
+  const s = rawPath.trim();
+  if (/^https?:\/\//i.test(s) || s.startsWith('data:') || s.startsWith('blob:')) {
+    return s;
+  }
+  const normalized = s.startsWith('/') ? s : `/${s}`;
+  if (normalized.toLowerCase().startsWith('/uploads/')) {
+    try {
+      const apiBase = getApiBaseUrl();
+      if (/^https?:\/\//i.test(apiBase)) {
+        const u = new URL(apiBase);
+        return `${u.protocol}//${u.host}${normalized}`;
+      }
+    } catch {
+      // garder relatif sur Web même origine
+    }
+  }
+  return s;
+}
 
 // Cache mémoire léger (100 entrées max) pour partage immédiat carte <-> modale sans re-téléchargement
 const memoryObjectUrlCache = new Map<string, string>();
@@ -49,6 +70,7 @@ interface AuthenticatedImageProps {
   alt: string;
   className?: string;
   fallback?: React.ReactNode;
+  loadingFallback?: React.ReactNode;
   onClick?: MouseEventHandler<HTMLImageElement>;
   onErrorFallback?: () => void;
 }
@@ -76,6 +98,7 @@ export function AuthenticatedImage({
   alt,
   className,
   fallback = null,
+  loadingFallback,
   onClick,
   onErrorFallback,
 }: AuthenticatedImageProps) {
@@ -123,9 +146,9 @@ export function AuthenticatedImage({
       return;
     }
 
-    // URL publique statique hors /api/ (ex: /images/...)
+    // URL publique statique hors /api/ (ex: /images/..., /uploads/...)
     if (!cleanSrc.includes('/api/')) {
-      setResolvedUrl(cleanSrc);
+      setResolvedUrl(resolveUploadsUrlForApp(cleanSrc));
       return;
     }
 
@@ -197,7 +220,14 @@ export function AuthenticatedImage({
     };
   }, [cleanSrc, localPhotoId, retryTick]);
 
-  if (failed || !resolvedUrl) {
+  if (failed) {
+    return <>{fallback}</>;
+  }
+
+  if (!resolvedUrl) {
+    if (localPhotoId || cleanSrc) {
+      return <>{loadingFallback !== undefined ? loadingFallback : fallback}</>;
+    }
     return <>{fallback}</>;
   }
 

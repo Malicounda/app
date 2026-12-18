@@ -22,6 +22,7 @@ import { mergeActivitiesWithOutbox, resolveHarvestQuantity, stripTokenQueryParam
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  Bird,
   Camera,
   Check,
   Crosshair,
@@ -275,6 +276,31 @@ export default function HuntingReports() {
     return undefined;
   }, []);
 
+  const isWaterfowlCategory = useCallback((catOrGroup?: string | null): boolean => {
+    const norm = String(catOrGroup || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
+    return (norm.includes('gibier') && norm.includes('eau')) || norm === 'gibier-eau' || norm.includes('oiseau');
+  }, []);
+
+  const renderSpeciesPlaceholderIcon = useCallback((catOrGroup?: string | null, isLoadingPlaceholder = false) => {
+    if (isWaterfowlCategory(catOrGroup)) {
+      return (
+        <Bird
+          className={`w-7 h-7 sm:w-8 sm:h-8 text-amber-700/80 ${isLoadingPlaceholder ? 'animate-pulse' : ''}`}
+          strokeWidth={1.75}
+        />
+      );
+    }
+    return (
+      <span className={`text-2xl sm:text-3xl leading-none ${isLoadingPlaceholder ? 'animate-pulse opacity-80' : ''}`}>
+        🦌
+      </span>
+    );
+  }, [isWaterfowlCategory]);
+
   // Chargement unique & caché des espèces chassables en mode léger (fallback immédiat snapshot local)
   const { data: querySpecies = EMPTY_ARRAY, isLoading: loadingSpeciesQuery } = useQuery<Species[]>({
     queryKey: ['/api/settings/species/huntable', 'lite'],
@@ -283,17 +309,20 @@ export default function HuntingReports() {
       if (!resp.ok || !resp.data) return [];
       const serverResponse = resp.data as any;
       const speciesData: DBSpecies[] = Array.isArray(serverResponse) ? serverResponse : (serverResponse?.data || []);
-      return speciesData.map((sp: DBSpecies) => ({
-        id: sp.id,
-        name: sp.nom,
-        scientificName: sp.nom_scientifique,
-        category: mapGroupeToCategory(sp.groupe),
-        groupe: sp.groupe,
-        emoji: '🦌',
-        image: resolveSpeciesImage(sp),
-        taxable: sp.taxable,
-        chassable: sp.chassable,
-      }));
+      return speciesData.map((sp: DBSpecies) => {
+        const mappedCat = mapGroupeToCategory(sp.groupe);
+        return {
+          id: sp.id,
+          name: sp.nom,
+          scientificName: sp.nom_scientifique,
+          category: mappedCat,
+          groupe: sp.groupe,
+          emoji: isWaterfowlCategory(sp.groupe || mappedCat) ? '🦆' : '🦌',
+          image: resolveSpeciesImage(sp),
+          taxable: sp.taxable,
+          chassable: sp.chassable,
+        };
+      });
     },
     staleTime: 0,
     gcTime: 30 * 60_000,
@@ -305,18 +334,21 @@ export default function HuntingReports() {
   const availableSpecies = useMemo<Species[]>(() => {
     if (Array.isArray(querySpecies) && querySpecies.length > 0) return querySpecies;
     const rawCached = carnetOffline.snapshot?.species || [];
-    return rawCached.map((sp: DBSpecies) => ({
-      id: sp.id,
-      name: sp.nom,
-      scientificName: sp.nom_scientifique,
-      category: mapGroupeToCategory(sp.groupe),
-      groupe: sp.groupe,
-      emoji: '🦌',
-      image: resolveSpeciesImage(sp),
-      taxable: sp.taxable,
-      chassable: sp.chassable,
-    }));
-  }, [querySpecies, carnetOffline.snapshot?.species, resolveSpeciesImage]);
+    return rawCached.map((sp: DBSpecies) => {
+      const mappedCat = mapGroupeToCategory(sp.groupe);
+      return {
+        id: sp.id,
+        name: sp.nom,
+        scientificName: sp.nom_scientifique,
+        category: mappedCat,
+        groupe: sp.groupe,
+        emoji: isWaterfowlCategory(sp.groupe || mappedCat) ? '🦆' : '🦌',
+        image: resolveSpeciesImage(sp),
+        taxable: sp.taxable,
+        chassable: sp.chassable,
+      };
+    });
+  }, [querySpecies, carnetOffline.snapshot?.species, resolveSpeciesImage, isWaterfowlCategory]);
   const loadingSpecies = loadingSpeciesQuery && availableSpecies.length === 0;
 
   // Catégories de permis actives (cachées 10 min via React Query + snapshot local)
@@ -1489,16 +1521,21 @@ export default function HuntingReports() {
                                             src={s.image}
                                             alt={s.name}
                                             className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 object-cover rounded-md mb-1 sm:mb-2 border border-amber-200/80 bg-white"
+                                            loadingFallback={
+                                              <div className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 rounded-md mb-1 sm:mb-2 border border-amber-200/80 bg-amber-100/50 flex flex-col items-center justify-center text-amber-800">
+                                                {renderSpeciesPlaceholderIcon(s.groupe || s.category, true)}
+                                              </div>
+                                            }
                                             fallback={
                                               <div className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 rounded-md mb-1 sm:mb-2 border border-amber-200/80 bg-amber-100/70 flex flex-col items-center justify-center text-amber-800">
-                                                <span className="text-2xl sm:text-3xl leading-none">{s.emoji || '🦌'}</span>
+                                                {renderSpeciesPlaceholderIcon(s.groupe || s.category, false)}
                                                 <span className="text-[10px] text-amber-700 mt-1">Sans photo</span>
                                               </div>
                                             }
                                           />
                                         ) : (
                                           <div className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 rounded-md mb-1 sm:mb-2 border border-amber-200/80 bg-amber-100/70 flex flex-col items-center justify-center text-amber-800">
-                                            <span className="text-2xl sm:text-3xl leading-none">{s.emoji || '🦌'}</span>
+                                            {renderSpeciesPlaceholderIcon(s.groupe || s.category, false)}
                                             <span className="text-[10px] text-amber-700 mt-1">Sans photo</span>
                                           </div>
                                         )}

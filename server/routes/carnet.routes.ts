@@ -128,8 +128,8 @@ async function loadLiteSpecies(): Promise<{ species: any[]; version: string }> {
         e.chassable,
         e.taxable,
         e.photo_url,
-        (e.photo_data IS NOT NULL AND e.photo_data <> '') AS has_photo,
-        COALESCE(octet_length(e.photo_data), 0) AS photo_size,
+        ((e.photo_data IS NOT NULL AND e.photo_data <> '') OR (e.photo_url IS NOT NULL AND e.photo_url <> '')) AS has_photo,
+        COALESCE(octet_length(e.photo_data), octet_length(e.photo_url), 0) AS photo_size,
         e.photo_mime,
         e.photo_name,
         e.updated_at,
@@ -145,6 +145,7 @@ async function loadLiteSpecies(): Promise<{ species: any[]; version: string }> {
 
   const species = rows.map((row: any) => {
     const hasPhoto = Boolean(row.has_photo);
+    const rawUrl = typeof row.photo_url === 'string' ? row.photo_url.trim() : '';
     const ts = row.updated_at ? new Date(row.updated_at).getTime() : 0;
     const ver = `${Number.isFinite(ts) ? ts : 0}-${Number(row.photo_size || 0)}`;
     return {
@@ -155,7 +156,9 @@ async function loadLiteSpecies(): Promise<{ species: any[]; version: string }> {
       chassable: row.chassable,
       taxable: row.taxable,
       has_photo: hasPhoto,
-      photo_url: hasPhoto ? `/api/settings/species/${row.id}/photo?format=raw&v=${ver}` : row.photo_url || null,
+      photo_url: hasPhoto
+        ? (/^https?:\/\//i.test(rawUrl) ? rawUrl : `/api/settings/species/${row.id}/photo?format=raw&v=${ver}`)
+        : null,
       photo_data: null,
       photo_mime: row.photo_mime,
       photo_name: row.photo_name,
@@ -345,7 +348,12 @@ async function loadGuideActivitiesRaw(guideId: number, userId: number, since?: D
         de.lon,
         de.created_at AS hunting_date,
         de.created_at,
-        CASE WHEN COALESCE(de.photo_data, ha.photo_data) IS NOT NULL THEN true ELSE false END AS has_photo,
+        CASE
+          WHEN COALESCE(de.photo_data, ha.photo_data) IS NOT NULL
+            OR (e.photo_data IS NOT NULL AND e.photo_data <> '')
+            OR (e.photo_url IS NOT NULL AND e.photo_url <> '')
+          THEN true ELSE false
+        END AS has_photo,
         COALESCE(de.photo_mime, ha.photo_mime) AS photo_mime,
         COALESCE(de.photo_name, ha.photo_name) AS photo_name,
         ha.activity_number AS activity_number,
@@ -360,7 +368,15 @@ async function loadGuideActivitiesRaw(guideId: number, userId: number, since?: D
       FROM declaration_especes de
       LEFT JOIN hunters h ON h.id = de.hunter_id
       LEFT JOIN hunting_activities ha ON ha.source_type = 'guide_declaration' AND ha.source_id = de.id
-      LEFT JOIN especes e ON e.id::text = de.espece_id::text
+      LEFT JOIN LATERAL (
+        SELECT sp.nom, sp.nom_scientifique, sp.photo_data, sp.photo_url
+        FROM especes sp
+        WHERE sp.id::text = de.espece_id::text
+           OR (NULLIF(TRIM(COALESCE(de.nom_espece, ha.species_name, '')), '') IS NOT NULL
+               AND LOWER(TRIM(sp.nom)) = LOWER(TRIM(COALESCE(de.nom_espece, ha.species_name, ''))))
+        ORDER BY CASE WHEN sp.id::text = de.espece_id::text THEN 0 ELSE 1 END, sp.id ASC
+        LIMIT 1
+      ) e ON TRUE
       WHERE (
         de.guide_id = ${guideId}
         OR (de.guide_id IS NOT NULL AND de.user_id = ${userId})

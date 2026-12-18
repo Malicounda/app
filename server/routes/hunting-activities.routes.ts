@@ -1320,7 +1320,12 @@ router.get('/guide/:guideId', async (req, res) => {
         de.lat,
         de.lon,
         de.created_at AS hunting_date,
-        CASE WHEN COALESCE(de.photo_data, ha.photo_data) IS NOT NULL THEN true ELSE false END as has_photo,
+        CASE
+          WHEN COALESCE(de.photo_data, ha.photo_data) IS NOT NULL
+            OR (e.photo_data IS NOT NULL AND e.photo_data <> '')
+            OR (e.photo_url IS NOT NULL AND e.photo_url <> '')
+          THEN true ELSE false
+        END as has_photo,
         COALESCE(de.photo_mime, ha.photo_mime) AS photo_mime,
         COALESCE(de.photo_name, ha.photo_name) AS photo_name,
         ha.activity_number AS activity_number,
@@ -1375,7 +1380,15 @@ router.get('/guide/:guideId', async (req, res) => {
       FROM declaration_especes de
       LEFT JOIN hunters h ON h.id = de.hunter_id
       LEFT JOIN hunting_activities ha ON ha.source_type = 'guide_declaration' AND ha.source_id = de.id
-      LEFT JOIN especes e ON e.id::text = de.espece_id::text
+      LEFT JOIN LATERAL (
+        SELECT sp.nom, sp.nom_scientifique, sp.photo_data, sp.photo_url
+        FROM especes sp
+        WHERE sp.id::text = de.espece_id::text
+           OR (NULLIF(TRIM(COALESCE(de.nom_espece, ha.species_name, '')), '') IS NOT NULL
+               AND LOWER(TRIM(sp.nom)) = LOWER(TRIM(COALESCE(de.nom_espece, ha.species_name, ''))))
+        ORDER BY CASE WHEN sp.id::text = de.espece_id::text THEN 0 ELSE 1 END, sp.id ASC
+        LIMIT 1
+      ) e ON TRUE
       WHERE de.guide_id = ${resolvedGuideId}
          ${guideUserId !== null ? sql`OR de.guide_id = ${guideUserId} OR (de.guide_id IS NOT NULL AND de.user_id = ${guideUserId})` : sql``}
          OR (de.guide_id IS NOT NULL AND de.user_id = ${Number(currentUser.id)})
@@ -1488,13 +1501,23 @@ router.get('/:id/photo', async (req, res) => {
     let guideSourceId: number | null = null;
 
     if (searchInValidated) {
-      const activityResult = await db.execute(sql`
-        SELECT photo_data, photo_mime, photo_name, species_id, species_name, scientific_name, source_type, source_id
-        FROM hunting_activities 
-        WHERE id = ${activityId}
-           OR (source_type = 'guide_declaration' AND source_id = ${activityId})
-        LIMIT 1
-      `);
+      const activityResult = sourceType === 'guide_declaration'
+        ? await db.execute(sql`
+            SELECT photo_data, photo_mime, photo_name, species_id, species_name, scientific_name, source_type, source_id
+            FROM hunting_activities
+            WHERE (source_type = 'guide_declaration' AND source_id = ${activityId})
+               OR id = ${activityId}
+            ORDER BY CASE WHEN source_type = 'guide_declaration' AND source_id = ${activityId} THEN 0 ELSE 1 END
+            LIMIT 1
+          `)
+        : await db.execute(sql`
+            SELECT photo_data, photo_mime, photo_name, species_id, species_name, scientific_name, source_type, source_id
+            FROM hunting_activities
+            WHERE id = ${activityId}
+               OR (source_type = 'guide_declaration' AND source_id = ${activityId})
+            ORDER BY CASE WHEN id = ${activityId} THEN 0 ELSE 1 END
+            LIMIT 1
+          `);
       const activityPhoto = Array.isArray(activityResult) ? activityResult[0] : activityResult;
 
       if (activityPhoto) {
@@ -1523,7 +1546,10 @@ router.get('/:id/photo', async (req, res) => {
       }
     }
 
-    const declarationLookupId = !foundValidatedActivity ? activityId : guideSourceId;
+    const declarationLookupId =
+      sourceType === 'guide_declaration'
+        ? (guideSourceId ?? activityId)
+        : (!foundValidatedActivity ? activityId : guideSourceId);
     if (searchInPending && declarationLookupId !== null) {
       const declarationResult = await db.execute(sql`
         SELECT photo_data, photo_mime, photo_name, espece_id, nom_espece, nom_scientifique

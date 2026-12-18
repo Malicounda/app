@@ -10,6 +10,7 @@ import {
   readMessageAttachment,
 } from '../lib/messageAttachmentStorage.js';
 import { resolveStoredBinary } from '../lib/objectStorage.js';
+import { resolveSpeciesPhotoBinary } from '../lib/speciesPhotoFallback.js';
 import { storage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import {
@@ -173,13 +174,15 @@ router.get('/species/:id/photo', isAuthenticated, async (req, res) => {
     const wantsRaw = String(req.query.format || '').toLowerCase() === 'raw';
 
     if (wantsRaw) {
-      if (!row.photo_data) {
+      const resolved = await resolveSpeciesPhotoBinary(row);
+      if (!resolved) {
+        const extUrl = typeof row.photo_url === 'string' ? row.photo_url.trim() : '';
+        if (/^https?:\/\//i.test(extUrl)) {
+          return res.redirect(302, extUrl);
+        }
         return res.status(404).json({ ok: false, error: 'Photo introuvable' });
       }
-      const binary = await resolveStoredBinary(row.photo_data);
-      if (!binary || binary.length === 0) {
-        return res.status(404).json({ ok: false, error: 'Photo invalide' });
-      }
+      const { binary, mime, filename } = resolved;
 
       const etag = `"sp-${idNum}-${crypto.createHash('sha1').update(binary).digest('hex').slice(0, 16)}"`;
       res.setHeader('ETag', etag);
@@ -198,11 +201,10 @@ router.get('/species/:id/photo', isAuthenticated, async (req, res) => {
         return res.status(304).end();
       }
 
-      const mime = String(row.photo_mime || 'image/jpeg');
       res.setHeader('Content-Type', mime);
       res.setHeader('Content-Length', String(binary.length));
-      if (row.photo_name) {
-        res.setHeader('Content-Disposition', `inline; filename="${String(row.photo_name)}"`);
+      if (filename) {
+        res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
       }
       return res.end(binary);
     }
@@ -538,8 +540,8 @@ router.get('/species/huntable', isAuthenticated, async (req, res) => {
             e.taxable,
             e.photo_url,
             NULL::text as photo_data,
-            (e.photo_data IS NOT NULL AND e.photo_data <> '') as has_photo,
-            COALESCE(octet_length(e.photo_data), 0) as photo_size,
+            ((e.photo_data IS NOT NULL AND e.photo_data <> '') OR (e.photo_url IS NOT NULL AND e.photo_url <> '')) as has_photo,
+            COALESCE(octet_length(e.photo_data), octet_length(e.photo_url), 0) as photo_size,
             e.photo_mime,
             e.photo_name,
             e.updated_at,
@@ -555,6 +557,7 @@ router.get('/species/huntable', isAuthenticated, async (req, res) => {
       ? rawRows
       : rawRows.map((row: any) => {
           const hasPhoto = Boolean(row.has_photo);
+          const rawUrl = typeof row.photo_url === 'string' ? row.photo_url.trim() : '';
           const ts = row.updated_at ? new Date(row.updated_at).getTime() : 0;
           const ver = `${Number.isFinite(ts) ? ts : 0}-${Number(row.photo_size || 0)}`;
           return {
@@ -566,8 +569,8 @@ router.get('/species/huntable', isAuthenticated, async (req, res) => {
             taxable: row.taxable,
             has_photo: hasPhoto,
             photo_url: hasPhoto
-              ? `/api/settings/species/${row.id}/photo?format=raw&v=${ver}`
-              : (row.photo_url || null),
+              ? (/^https?:\/\//i.test(rawUrl) ? rawUrl : `/api/settings/species/${row.id}/photo?format=raw&v=${ver}`)
+              : null,
             photo_data: null,
             photo_mime: row.photo_mime,
             photo_name: row.photo_name,
