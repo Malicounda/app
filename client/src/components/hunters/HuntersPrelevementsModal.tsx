@@ -58,7 +58,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useState } from "react";
 
 export interface PrelevementRecord {
   id: number;
@@ -174,8 +174,102 @@ export default function HuntersPrelevementsModal({
   const [messageTarget, setMessageTarget] = useState<"hunter" | "guide" | "both">("hunter");
   const [messageSubject, setMessageSubject] = useState("");
   const [messageBody, setMessageBody] = useState("");
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(true);
   const [viewingMotifItem, setViewingMotifItem] = useState<PrelevementRecord | null>(null);
+  const [workspaceBounds, setWorkspaceBounds] = useState<{
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    vw: number;
+    vh: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setIsFullscreen(true);
+    }
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open || typeof window === "undefined") return;
+    const measure = () => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const mainEl = document.querySelector("main.main-content") as HTMLElement | null;
+      if (mainEl) {
+        const rect = mainEl.getBoundingClientRect();
+        const safeLeft = Math.max(0, Math.min(Math.round(rect.left), Math.max(0, vw - 280)));
+        const safeTop = Math.max(0, Math.min(Math.round(rect.top), Math.max(0, vh - 220)));
+        const safeRight = Math.max(0, Math.round(vw - Math.min(rect.right, vw)));
+        const safeBottom = Math.max(0, Math.round(vh - Math.min(rect.bottom, vh)));
+        setWorkspaceBounds({
+          left: safeLeft,
+          top: safeTop,
+          right: safeRight,
+          bottom: safeBottom,
+          vw,
+          vh,
+        });
+      } else {
+        setWorkspaceBounds({ left: 0, top: 0, right: 0, bottom: 0, vw, vh });
+      }
+    };
+
+    measure();
+    const rafId = requestAnimationFrame(measure);
+    window.addEventListener("resize", measure);
+    const mainEl = document.querySelector("main.main-content");
+    let ro: ResizeObserver | null = null;
+    if (mainEl && typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(measure);
+      ro.observe(mainEl);
+    }
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", measure);
+      ro?.disconnect();
+    };
+  }, [open]);
+
+  const modalBoundsStyle = useMemo<CSSProperties>(() => {
+    const vw = workspaceBounds?.vw ?? (typeof window !== "undefined" ? window.innerWidth : 1280);
+    const vh = workspaceBounds?.vh ?? (typeof window !== "undefined" ? window.innerHeight : 800);
+    const isMobile = vw < 768;
+    const baseLeft = workspaceBounds?.left ?? 0;
+    const baseTop = workspaceBounds?.top ?? 0;
+    const baseRight = workspaceBounds?.right ?? 0;
+    const baseBottom = workspaceBounds?.bottom ?? 0;
+
+    const padX = isMobile ? 8 : 16;
+    const padTop = isMobile ? 8 : 12;
+    const padBottom = isMobile ? 8 : 16;
+
+    const left = baseLeft + padX;
+    const right = baseRight + padX;
+    const top = baseTop + padTop;
+    const bottom = baseBottom + padBottom;
+    const availableHeight = Math.max(260, vh - top - bottom);
+
+    if (isFullscreen) {
+      return {
+        left: `${left}px`,
+        right: `${right}px`,
+        top: `${top}px`,
+        bottom: `${bottom}px`,
+        maxHeight: `${availableHeight}px`,
+      };
+    }
+
+    const reducedMaxHeight = Math.max(260, Math.min(Math.round(vh * 0.72), availableHeight - 16));
+    return {
+      left: `${left}px`,
+      right: `${right}px`,
+      top: `${top}px`,
+      bottom: "auto",
+      maxHeight: `${reducedMaxHeight}px`,
+    };
+  }, [workspaceBounds, isFullscreen]);
 
   const downloadPhotoFromUrl = async (url: string, baseName: string) => {
     try {
@@ -578,11 +672,8 @@ export default function HuntersPrelevementsModal({
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
-          className={
-            isFullscreen
-              ? "w-[calc(100vw-0.5rem)] max-w-[calc(100vw-0.5rem)] h-[96vh] max-h-[96vh] flex flex-col p-0 overflow-hidden rounded-xl"
-              : "w-[calc(100vw-1rem)] max-w-[96vw] max-h-[92vh] flex flex-col p-0 overflow-hidden rounded-2xl"
-          }
+          style={modalBoundsStyle}
+          className="fixed left-0 top-0 translate-x-0 translate-y-0 w-auto max-w-none flex flex-col p-0 gap-0 overflow-hidden rounded-2xl border-slate-200/90 shadow-xl data-[state=open]:slide-in-from-left-0 data-[state=open]:slide-in-from-top-0 data-[state=closed]:slide-out-to-left-0 data-[state=closed]:slide-out-to-top-0"
         >
           <DialogHeader className="px-4 sm:px-5 pt-4 pb-3 border-b border-slate-200 shrink-0">
             <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
