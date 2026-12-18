@@ -9,6 +9,7 @@ import { sendCachedBinary } from '../lib/httpMediaCache.js';
 import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { emitCarnetUpdated } from '../lib/socketEvents.js';
+import { generateUniqueActivityNumber } from '../lib/activityNumber.js';
 import { applyCursorPagination } from '../../shared/carnetOfflineHelpers.js';
 
 const router = Router();
@@ -313,14 +314,21 @@ router.get('/admin/prelevements', async (req, res) => {
           ha.commune,
           ha.arrondissement,
           'approved'::text AS status,
+          de_src.review_notes AS review_notes,
+          de_src.reviewed_at AS reviewed_at,
           TRIM(CONCAT(COALESCE(h.first_name, ''), ' ', COALESCE(h.last_name, ''))) AS hunter_name,
           h.phone AS hunter_phone,
+          h_u.id AS hunter_user_id,
           de_src.guide_id AS guide_id,
+          hg.user_id AS guide_user_id,
           TRIM(CONCAT(COALESCE(hg.first_name, ''), ' ', COALESCE(hg.last_name, ''))) AS guide_name,
           za.id AS amodiee_zone_id,
           za.name AS amodiee_zone_name
         FROM hunting_activities ha
         LEFT JOIN hunters h ON h.id = ha.hunter_id
+        LEFT JOIN LATERAL (
+          SELECT u.id FROM users u WHERE u.hunter_id = ha.hunter_id ORDER BY u.id ASC LIMIT 1
+        ) h_u ON TRUE
         LEFT JOIN permits p ON p.id = ha.permit_id
         LEFT JOIN especes e ON e.id::text = ha.species_id::text
         LEFT JOIN declaration_especes de_src
@@ -391,14 +399,21 @@ router.get('/admin/prelevements', async (req, res) => {
           de.commune,
           de.arrondissement,
           COALESCE(de.status, 'pending') AS status,
+          de.review_notes AS review_notes,
+          de.reviewed_at AS reviewed_at,
           TRIM(CONCAT(COALESCE(h.first_name, ''), ' ', COALESCE(h.last_name, ''))) AS hunter_name,
           h.phone AS hunter_phone,
+          h_u.id AS hunter_user_id,
           de.guide_id AS guide_id,
+          hg.user_id AS guide_user_id,
           TRIM(CONCAT(COALESCE(hg.first_name, ''), ' ', COALESCE(hg.last_name, ''))) AS guide_name,
           za.id AS amodiee_zone_id,
           za.name AS amodiee_zone_name
         FROM declaration_especes de
         LEFT JOIN hunters h ON h.id = de.hunter_id
+        LEFT JOIN LATERAL (
+          SELECT u.id FROM users u WHERE u.hunter_id = de.hunter_id ORDER BY u.id ASC LIMIT 1
+        ) h_u ON TRUE
         LEFT JOIN permits p ON p.id = de.permit_id
         LEFT JOIN especes e ON e.id::text = de.espece_id::text
         LEFT JOIN hunting_guides hg
@@ -424,7 +439,7 @@ router.get('/admin/prelevements', async (req, res) => {
             )
           LIMIT 1
         ) za ON TRUE
-        WHERE COALESCE(de.status, 'pending') NOT IN ('approved', 'rejected')
+        WHERE COALESCE(de.status, 'pending') <> 'approved'
           AND NOT EXISTS (
             SELECT 1 FROM hunting_activities ha2
             WHERE ha2.source_type = 'guide_declaration' AND ha2.source_id = de.id
@@ -466,8 +481,11 @@ router.get('/admin/prelevements', async (req, res) => {
           recordSource,
           activityNumber: row.activity_number || null,
           hunterId: row.hunter_id != null ? Number(row.hunter_id) : null,
+          hunterUserId: row.hunter_user_id != null ? Number(row.hunter_user_id) : null,
           hunterName,
           hunterPhone: row.hunter_phone || null,
+          guideId: row.guide_id != null ? Number(row.guide_id) : null,
+          guideUserId: row.guide_user_id != null ? Number(row.guide_user_id) : null,
           permitId: row.permit_id != null ? Number(row.permit_id) : null,
           permitNumber: row.permit_number || 'Sans numéro de permis',
           speciesId: row.species_id ?? null,
@@ -485,6 +503,8 @@ router.get('/admin/prelevements', async (req, res) => {
           commune: row.commune || null,
           arrondissement: row.arrondissement || null,
           status: row.status || 'approved',
+          reviewNotes: row.review_notes || null,
+          reviewedAt: row.reviewed_at || null,
           declaredByRole: isGuide ? 'guide' : 'hunter',
           declaredByName: isGuide ? (guideName || 'Guide de chasse') : hunterName,
           hasPhoto,
@@ -733,19 +753,181 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
           photo_name = COALESCE(${uploadedPhotoName ?? null}, photo_name)
         WHERE id = ${recordId}
       `);
+
+      // Option : valider officiellement la déclaration (rejetée ou en attente) directement après correction
+      if (Boolean(req.body?.validateAfterSave)) {
+        const alreadyRows: any[] = (await db.execute(sql`
+          SELECT id, activity_number FROM hunting_activities
+          WHERE source_type = 'guide_declaration' AND source_id = ${recordId}
+          LIMIT 1
+        `)) as any[];
+        if (!alreadyRows?.[0]) {
+          const validatorName =
+            `${currentUser?.firstName || ''} ${currentUser?.lastName || ''}`.trim() ||
+            currentUser?.username ||
+            'Agent';
+          const freshRows: any[] = (await db.execute(sql`
+            SELECT
+              id, hunter_id, guide_id, permit_id, permit_number,
+              espece_id, nom_espece, nom_scientifique, sexe, quantity,
+              location, lat, lon, region, departement, arrondissement, commune,
+              photo_data, photo_mime, photo_name, created_at, review_notes
+            FROM declaration_especes
+            WHERE id = ${recordId}
+            LIMIT 1
+          `)) as any[];
+          const decl = freshRows?.[0];
+          if (decl) {
+            const existingNote = String(decl.review_notes || '').trim();
+            const agentStamp = `[Validé par agent ${validatorName}]`;
+            const mergedNote = existingNote ? `${existingNote} | ${agentStamp}` : agentStamp;
+            await db.execute(sql`
+              UPDATE declaration_especes
+              SET status = 'approved', reviewed_at = NOW(), review_notes = ${mergedNote}
+              WHERE id = ${recordId}
+            `);
+            const activityNumber = await generateUniqueActivityNumber(Number(decl.hunter_id));
+            await db.execute(sql`
+              INSERT INTO hunting_activities (
+                activity_number, hunter_id, permit_id, permit_number, species_id, species_name,
+                scientific_name, sex, quantity, location, lat, lon,
+                region, departement, arrondissement, commune,
+                hunting_date, photo_data, photo_mime, photo_name,
+                source_type, source_id, created_at
+              ) VALUES (
+                ${activityNumber}, ${decl.hunter_id}, ${decl.permit_id}, ${decl.permit_number},
+                ${decl.espece_id}, ${decl.nom_espece}, ${decl.nom_scientifique},
+                ${decl.sexe}, ${decl.quantity || 1}, ${decl.location},
+                ${decl.lat}, ${decl.lon},
+                ${decl.region || null}, ${decl.departement || null}, ${decl.arrondissement || null}, ${decl.commune || null},
+                ${decl.created_at}, ${decl.photo_data}, ${decl.photo_mime}, ${decl.photo_name},
+                'guide_declaration', ${recordId}, NOW()
+              )
+            `);
+          }
+        }
+      }
     }
 
     void emitCarnetUpdated((req as any).app, {
       hunterId: affectedHunterId,
       guideId: affectedGuideId,
-      action: 'updated',
+      action: Boolean(req.body?.validateAfterSave) ? 'approved' : 'updated',
       activityId: recordId,
     });
 
-    return res.json({ success: true, message: 'Prélèvement mis à jour avec succès.' });
+    return res.json({
+      success: true,
+      validated: Boolean(req.body?.validateAfterSave),
+      message: Boolean(req.body?.validateAfterSave)
+        ? 'Prélèvement corrigé et validé officiellement.'
+        : 'Prélèvement mis à jour avec succès.',
+    });
   } catch (error: any) {
     console.error('❌ [PATCH /hunting-activities/admin/prelevements]', error);
     return res.status(500).json({ message: 'Erreur lors de la modification du prélèvement.' });
+  }
+});
+
+// POST /api/hunting-activities/admin/prelevements/declaration/:id/validate - Arbitrage Agent (valide un rejet ou une déclaration en attente dans les KPI et le carnet)
+router.post('/admin/prelevements/declaration/:id/validate', async (req, res) => {
+  try {
+    const currentUser = req.user as any;
+    if (!canManagePrelevements(currentUser)) {
+      return res.status(403).json({ message: 'Accès réservé aux administrateurs et agents.' });
+    }
+
+    const declarationId = Number(req.params.id);
+    if (!Number.isInteger(declarationId) || declarationId <= 0) {
+      return res.status(400).json({ message: 'ID de déclaration invalide.' });
+    }
+
+    const rows: any[] = (await db.execute(sql`
+      SELECT
+        id, hunter_id, guide_id, permit_id, permit_number,
+        espece_id, nom_espece, nom_scientifique, sexe, quantity,
+        location, lat, lon, region, departement, arrondissement, commune,
+        photo_data, photo_mime, photo_name, created_at, status, review_notes
+      FROM declaration_especes
+      WHERE id = ${declarationId}
+      LIMIT 1
+    `)) as any[];
+    const decl = rows?.[0];
+    if (!decl) {
+      return res.status(404).json({ message: 'Déclaration introuvable.' });
+    }
+
+    const existingAct: any[] = (await db.execute(sql`
+      SELECT id, activity_number FROM hunting_activities
+      WHERE source_type = 'guide_declaration' AND source_id = ${declarationId}
+      LIMIT 1
+    `)) as any[];
+    if (existingAct?.[0]) {
+      await db.execute(sql`
+        UPDATE declaration_especes SET status = 'approved', reviewed_at = NOW() WHERE id = ${declarationId}
+      `);
+      return res.json({
+        success: true,
+        alreadyValidated: true,
+        activityId: Number(existingAct[0].id),
+        activityNumber: existingAct[0].activity_number,
+        message: 'Ce prélèvement est déjà validé.',
+      });
+    }
+
+    const validatorName =
+      `${currentUser?.firstName || ''} ${currentUser?.lastName || ''}`.trim() ||
+      currentUser?.username ||
+      'Agent';
+    const customNote = typeof req.body?.notes === 'string' ? req.body.notes.trim() : '';
+    const existingNote = String(decl.review_notes || '').trim();
+    const agentStamp = customNote
+      ? `[Validé par agent ${validatorName} : ${customNote}]`
+      : `[Validé par agent ${validatorName}]`;
+    const mergedNote = existingNote ? `${existingNote} | ${agentStamp}` : agentStamp;
+
+    await db.execute(sql`
+      UPDATE declaration_especes
+      SET status = 'approved', reviewed_at = NOW(), review_notes = ${mergedNote}
+      WHERE id = ${declarationId}
+    `);
+
+    const activityNumber = await generateUniqueActivityNumber(Number(decl.hunter_id));
+    const inserted: any[] = (await db.execute(sql`
+      INSERT INTO hunting_activities (
+        activity_number, hunter_id, permit_id, permit_number, species_id, species_name,
+        scientific_name, sex, quantity, location, lat, lon,
+        region, departement, arrondissement, commune,
+        hunting_date, photo_data, photo_mime, photo_name,
+        source_type, source_id, created_at
+      ) VALUES (
+        ${activityNumber}, ${decl.hunter_id}, ${decl.permit_id}, ${decl.permit_number},
+        ${decl.espece_id}, ${decl.nom_espece}, ${decl.nom_scientifique},
+        ${decl.sexe}, ${decl.quantity || 1}, ${decl.location},
+        ${decl.lat}, ${decl.lon},
+        ${decl.region || null}, ${decl.departement || null}, ${decl.arrondissement || null}, ${decl.commune || null},
+        ${decl.created_at}, ${decl.photo_data}, ${decl.photo_mime}, ${decl.photo_name},
+        'guide_declaration', ${declarationId}, NOW()
+      )
+      RETURNING id
+    `)) as any[];
+
+    void emitCarnetUpdated((req as any).app, {
+      hunterId: decl.hunter_id != null ? Number(decl.hunter_id) : null,
+      guideId: decl.guide_id != null ? Number(decl.guide_id) : null,
+      action: 'approved',
+      activityId: inserted?.[0]?.id != null ? Number(inserted[0].id) : declarationId,
+    });
+
+    return res.json({
+      success: true,
+      activityId: inserted?.[0]?.id != null ? Number(inserted[0].id) : null,
+      activityNumber,
+      message: 'Prélèvement validé officiellement et comptabilisé dans les KPI.',
+    });
+  } catch (error: any) {
+    console.error('❌ [POST /hunting-activities/admin/prelevements/declaration/:id/validate]', error);
+    return res.status(500).json({ message: 'Erreur lors de la validation du prélèvement.' });
   }
 });
 
@@ -964,7 +1146,8 @@ router.get('/hunter/:hunterId', async (req, res) => {
       return mapped;
     });
 
-    // Récupérer également les déclarations en attente (pending ou NULL) depuis declaration_especes
+    // Récupérer également les déclarations en attente (et rejetées pour la vue Agent/Admin) depuis declaration_especes
+    const includeRejectedForCarnet = canManagePrelevements(currentUser);
     const pendingRows = await db.execute(sql`
       SELECT 
         de.id,
@@ -984,6 +1167,8 @@ router.get('/hunter/:hunterId', async (req, res) => {
         de.photo_mime,
         de.photo_name,
         COALESCE(de.status, 'pending') AS status,
+        de.review_notes,
+        de.reviewed_at,
         CASE WHEN de.guide_id IS NOT NULL THEN 'guide_declaration' ELSE 'direct_declaration' END AS source_type,
         de.id AS source_id,
         COALESCE(de.region, (
@@ -1016,12 +1201,14 @@ router.get('/hunter/:hunterId', async (req, res) => {
         ) AS guide_name
       FROM declaration_especes de
       WHERE de.hunter_id = ${hunterId}
-        AND (de.status IS NULL OR de.status = 'pending')
+        AND ${includeRejectedForCarnet
+          ? sql`COALESCE(de.status, 'pending') <> 'approved'`
+          : sql`(de.status IS NULL OR de.status = 'pending')`}
       ORDER BY de.created_at DESC
     `);
 
     const pendingArray = Array.isArray(pendingRows) ? pendingRows : [];
-    console.log(`📥 Déclarations en attente trouvées: ${pendingArray.length}`);
+    console.log(`📥 Déclarations en attente/rejetées trouvées: ${pendingArray.length}`);
 
     const pendingActivities = pendingArray.map((row: any) => ({
       id: row.id,
@@ -1049,6 +1236,8 @@ router.get('/hunter/:hunterId', async (req, res) => {
       created_at: row.hunting_date,
       activity_number: null,
       status: row.status || 'pending',
+      review_notes: row.review_notes || null,
+      reviewed_at: row.reviewed_at || null,
       // Indicateurs
       is_validated_activity: false,
       is_guide_declaration: String(row.source_type) === 'guide_declaration',

@@ -917,24 +917,43 @@ router.get('/usage', isAuthenticated, async (req, res) => {
       }
     }
 
-    // Quantité déjà utilisée (déclarations + activités) pour cette espèce
+    // Quantité déjà utilisée (déclarations en attente + activités validées) pour cette espèce
+    // Les déclarations rejetées sont exclues tant qu'un agent ne les a pas validées,
+    // et les déclarations approuvées sont déjà comptées dans hunting_activities (évite tout double comptage).
     let totalUsed = 0;
     if (speciesId) {
       const usedRows: any[] = await db.execute(sql`
-        SELECT COALESCE(quantity, 1) AS qty FROM declaration_especes WHERE permit_id = ${permitId} AND espece_id = ${speciesId}
+        SELECT COALESCE(quantity, 1) AS qty
+        FROM declaration_especes
+        WHERE permit_id = ${permitId}
+          AND espece_id = ${speciesId}
+          AND (status IS NULL OR status = 'pending')
         UNION ALL
-        SELECT COALESCE(quantity, 1) AS qty FROM hunting_activities WHERE permit_id = ${permitId} AND species_id = ${speciesId}
+        SELECT COALESCE(quantity, 1) AS qty
+        FROM hunting_activities
+        WHERE permit_id = ${permitId}
+          AND species_id = ${speciesId}
       ` as any);
       for (const u of usedRows) totalUsed += Number(u.qty || 0);
     } else if (targetName) {
-      // Fallback par nom uniquement sur declaration_especes si espece_id non fourni
+      // Fallback par nom sur déclarations en attente + activités validées si espece_id non fourni
       const usedByName: any[] = await db.execute(sql`
         SELECT COALESCE(quantity, 1) AS qty
         FROM declaration_especes
-        WHERE permit_id = ${permitId} AND LOWER(translate(nom_espece,
-          'àáâãäåèéêëìíîïòóôõöùúûüçÀÁÂÃÄÅÈÉÊËÌÍÎÏÒÓÔÕÖÙÚÛÜÇÿŸ',
-          'aaaaaaeeeeiiiiooooouuuucAAAAAAEEEEIIIIOOOOOUUUUCyY'
-        )) LIKE '%' || ${targetName} || '%'
+        WHERE permit_id = ${permitId}
+          AND (status IS NULL OR status = 'pending')
+          AND LOWER(translate(nom_espece,
+            'àáâãäåèéêëìíîïòóôõöùúûüçÀÁÂÃÄÅÈÉÊËÌÍÎÏÒÓÔÕÖÙÚÛÜÇÿŸ',
+            'aaaaaaeeeeiiiiooooouuuucAAAAAAEEEEIIIIOOOOOUUUUCyY'
+          )) LIKE '%' || ${targetName} || '%'
+        UNION ALL
+        SELECT COALESCE(quantity, 1) AS qty
+        FROM hunting_activities
+        WHERE permit_id = ${permitId}
+          AND LOWER(translate(species_name,
+            'àáâãäåèéêëìíîïòóôõöùúûüçÀÁÂÃÄÅÈÉÊËÌÍÎÏÒÓÔÕÖÙÚÛÜÇÿŸ',
+            'aaaaaaeeeeiiiiooooouuuucAAAAAAEEEEIIIIOOOOOUUUUCyY'
+          )) LIKE '%' || ${targetName} || '%'
       ` as any);
       for (const u of usedByName) totalUsed += Number(u.qty || 0);
     }

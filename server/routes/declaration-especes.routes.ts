@@ -248,12 +248,18 @@ router.delete('/:id', async (req, res) => {
 
     // Vérifier que la déclaration existe
     const [existingDeclaration] = await db.execute(sql`
-      SELECT hunter_id, guide_id, user_id FROM declaration_especes
+      SELECT hunter_id, guide_id, user_id, status FROM declaration_especes
       WHERE id = ${declarationId}
     `);
 
     if (!existingDeclaration) {
       return res.status(404).json({ message: 'Déclaration non trouvée' });
+    }
+
+    if (String((existingDeclaration as any).status || '').toLowerCase() === 'rejected') {
+      return res.status(403).json({
+        message: 'Un prélèvement rejeté ne peut pas être supprimé depuis le carnet de chasse. Veuillez le traiter dans Prélèvements des Chasseurs.',
+      });
     }
 
     // Vérifier les permissions (chasseur concerné, guide concerné ou admin)

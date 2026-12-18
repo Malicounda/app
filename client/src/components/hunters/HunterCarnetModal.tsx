@@ -130,15 +130,25 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
       setConfirmDeleteActivity(null);
       toast({
         title: "Erreur",
-        description: error?.response?.data?.message || "Impossible de supprimer l'activité.",
+        description: error?.message || error?.response?.data?.message || "Impossible de supprimer l'activité.",
         variant: "destructive",
       });
     },
   });
 
   const handleDeleteClick = (activity: any) => {
+    if (String(activity?.status || "").toLowerCase() === "rejected") {
+      return;
+    }
     setConfirmDeleteActivity(activity);
   };
+
+  const activeActivitiesCount = Array.isArray(activities)
+    ? activities.filter((a: any) => String(a?.status || "").toLowerCase() !== "rejected").length
+    : 0;
+  const rejectedActivitiesCount = Array.isArray(activities)
+    ? activities.filter((a: any) => String(a?.status || "").toLowerCase() === "rejected").length
+    : 0;
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
@@ -263,12 +273,17 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
             <div className="bg-white rounded-lg shadow-md p-4 sm:p-5">
               {/* En-tête avec titre et pagination */}
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-2.5 border-b border-emerald-100">
-                <h2 className="text-lg sm:text-xl font-bold text-amber-900 flex items-center gap-2">
-                  <FileText className="h-5 w-5 text-emerald-800" />
-                  Activités de Chasse
+                <h2 className="text-lg sm:text-xl font-bold text-amber-900 flex flex-wrap items-center gap-2">
+                  <FileText className="h-5 w-5 text-emerald-800 shrink-0" />
+                  <span>Activités de Chasse</span>
                   {Array.isArray(activities) && (
-                    <span className="ml-1 text-xs sm:text-sm font-medium px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                      {activities.length} au total
+                    <span className="text-xs sm:text-sm font-medium px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 whitespace-nowrap">
+                      {activeActivitiesCount} au total
+                    </span>
+                  )}
+                  {rejectedActivitiesCount > 0 && (
+                    <span className="text-xs sm:text-sm font-semibold px-2.5 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-200 whitespace-nowrap">
+                      {rejectedActivitiesCount} rejet(s)
                     </span>
                   )}
                 </h2>
@@ -315,12 +330,17 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
               ) : (
                 <div className="space-y-4">
                   {paginatedActivities.map((activity: any, index: number) => {
+                    const isRejected = String(activity.status || '').toLowerCase() === 'rejected';
                     const photoUrl = `/api/hunting-activities/${activity.id}/photo?source_type=${activity.source_type || ''}&status=${activity.status || ''}&is_validated=${activity.is_validated_activity ? 'true' : 'false'}`;
                     const hasPhotoCandidate = Boolean(activity.photo_data || activity.has_photo || activity.species_id || activity.species_name);
                     return (
                     <div
-                      key={activity.id || index}
-                      className="bg-white border border-emerald-100 border-l-4 border-l-emerald-700 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow"
+                      key={`${activity.source_type || 'act'}-${activity.id || index}`}
+                      className={`rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow border border-l-4 ${
+                        isRejected
+                          ? 'bg-red-50/25 border-red-200 border-l-red-500'
+                          : 'bg-white border-emerald-100 border-l-emerald-700'
+                      }`}
                     >
                       {/* En-tête : Espèce + Quantité & Sexe à gauche, Date + Statut à droite */}
                       <div className="flex flex-wrap items-start justify-between gap-2 pb-3 mb-3 border-b border-slate-100">
@@ -353,6 +373,8 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
                               className={`inline-block px-2 py-0.5 rounded-md text-xs font-medium whitespace-nowrap ${
                                 activity.status === 'approved'
                                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                                  : activity.status === 'rejected'
+                                  ? 'bg-red-100 text-red-800 border border-red-200 font-semibold'
                                   : activity.status === 'pending'
                                   ? 'bg-amber-50 text-amber-800 border border-amber-200/70'
                                   : 'bg-slate-100 text-slate-700'
@@ -360,6 +382,8 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
                             >
                               {activity.status === 'approved'
                                 ? 'Validé'
+                                : activity.status === 'rejected'
+                                ? 'Rejeté'
                                 : activity.status === 'pending'
                                 ? 'En attente'
                                 : activity.status}
@@ -415,6 +439,13 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
                           {activity.scientific_name && (
                             <p className="text-xs italic text-slate-500">{activity.scientific_name}</p>
                           )}
+
+                          {isRejected && (
+                            <div className="rounded-lg border border-red-200 bg-red-50/80 px-2.5 py-1.5 text-xs text-red-800">
+                              <span className="font-semibold">Motif du rejet : </span>
+                              <span>{activity.review_notes || 'Aucun motif précisé'}</span>
+                            </div>
+                          )}
                         </div>
 
                         {hasPhotoCandidate && (
@@ -457,12 +488,20 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
                         <Button
                           variant="outline"
                           size="icon"
-                          className="h-9 w-9 rounded-xl border-slate-200 hover:bg-red-50 hover:border-red-200 shrink-0"
+                          className={`h-9 w-9 rounded-xl shrink-0 ${
+                            isRejected
+                              ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed opacity-65'
+                              : 'border-slate-200 hover:bg-red-50 hover:border-red-200'
+                          }`}
                           onClick={() => handleDeleteClick(activity)}
-                          disabled={deleteActivityMutation.isPending}
-                          title="Supprimer ce prélèvement"
+                          disabled={isRejected || deleteActivityMutation.isPending}
+                          title={
+                            isRejected
+                              ? 'Prélèvement rejeté : suppression verrouillée ici (à traiter dans Prélèvements des Chasseurs)'
+                              : 'Supprimer ce prélèvement'
+                          }
                         >
-                          <Trash2 className="h-4 w-4 text-red-600" />
+                          <Trash2 className={`h-4 w-4 ${isRejected ? 'text-slate-400' : 'text-red-600'}`} />
                         </Button>
                       </div>
                     </div>

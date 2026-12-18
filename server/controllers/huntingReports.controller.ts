@@ -62,7 +62,7 @@ async function verifyTaxAvailability(
       db.execute(sql`
         SELECT COALESCE(quantity, 1) as qty FROM declaration_especes
         WHERE permit_id = ${permitId} AND espece_id = ${speciesId}
-          AND (status IN ('approved', 'pending') OR status IS NULL)
+          AND (status = 'pending' OR status IS NULL)
         UNION ALL
         SELECT COALESCE(quantity, 1) as qty FROM hunting_activities
         WHERE permit_id = ${permitId} AND species_id = ${speciesId}

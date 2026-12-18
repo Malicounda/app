@@ -20,6 +20,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Select,
   SelectContent,
@@ -35,7 +37,9 @@ import { resolveApiUrl } from "@/utils/environment";
 import { exportArrayToCsv } from "@/utils/export";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
   Camera,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Download,
@@ -43,7 +47,9 @@ import {
   FileSpreadsheet,
   Loader2,
   MapPin,
+  MessageSquare,
   Search,
+  Send,
   Table2,
   Trash2,
   Upload,
@@ -56,8 +62,11 @@ export interface PrelevementRecord {
   recordSource: "activity" | "declaration";
   activityNumber?: string | null;
   hunterId?: number | null;
+  hunterUserId?: number | null;
   hunterName: string;
   hunterPhone?: string | null;
+  guideId?: number | null;
+  guideUserId?: number | null;
   permitId?: number | null;
   permitNumber: string;
   speciesId?: number | string | null;
@@ -75,6 +84,8 @@ export interface PrelevementRecord {
   commune?: string | null;
   arrondissement?: string | null;
   status: string;
+  reviewNotes?: string | null;
+  reviewedAt?: string | null;
   declaredByRole: "guide" | "hunter";
   declaredByName: string;
   hasPhoto: boolean;
@@ -133,6 +144,7 @@ export default function HuntersPrelevementsModal({
   const [searchTerm, setSearchTerm] = useState("");
   const [declaredByFilter, setDeclaredByFilter] = useState<"all" | "hunter" | "guide">("all");
   const [zoneFilter, setZoneFilter] = useState<"all" | "amodiee" | "hors_amodiee">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "rejected">("all");
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [photoPreview, setPhotoPreview] = useState<{ url: string; title: string; filename: string } | null>(null);
   const [failedThumbKeys, setFailedThumbKeys] = useState<Record<string, boolean>>({});
@@ -149,9 +161,16 @@ export default function HuntersPrelevementsModal({
     photoDataUrl: "",
     photoMime: "",
     photoName: "",
+    validateAfterSave: false,
   });
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [deletingItem, setDeletingItem] = useState<PrelevementRecord | null>(null);
+  const [validatingItem, setValidatingItem] = useState<PrelevementRecord | null>(null);
+  const [validationNote, setValidationNote] = useState("");
+  const [messagingItem, setMessagingItem] = useState<PrelevementRecord | null>(null);
+  const [messageTarget, setMessageTarget] = useState<"hunter" | "guide" | "both">("hunter");
+  const [messageSubject, setMessageSubject] = useState("");
+  const [messageBody, setMessageBody] = useState("");
 
   const downloadPhotoFromUrl = async (url: string, baseName: string) => {
     try {
@@ -200,12 +219,19 @@ export default function HuntersPrelevementsModal({
 
   const items = data?.items || [];
 
+  const totalRejectedCount = useMemo(
+    () => items.filter((item) => item.status === "rejected").length,
+    [items]
+  );
+
   const filteredItems = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return items.filter((item) => {
       if (declaredByFilter !== "all" && item.declaredByRole !== declaredByFilter) return false;
       if (zoneFilter === "amodiee" && !item.isInAmodieeZone) return false;
       if (zoneFilter === "hors_amodiee" && item.isInAmodieeZone) return false;
+      if (statusFilter === "rejected" && item.status !== "rejected") return false;
+      if (statusFilter === "active" && item.status === "rejected") return false;
       if (!q) return true;
       return (
         item.hunterName.toLowerCase().includes(q) ||
@@ -215,10 +241,11 @@ export default function HuntersPrelevementsModal({
         (item.location || "").toLowerCase().includes(q) ||
         (item.amodieeZoneName || "").toLowerCase().includes(q) ||
         (item.region || "").toLowerCase().includes(q) ||
-        (item.departement || "").toLowerCase().includes(q)
+        (item.departement || "").toLowerCase().includes(q) ||
+        (item.reviewNotes || "").toLowerCase().includes(q)
       );
     });
-  }, [items, searchTerm, declaredByFilter, zoneFilter]);
+  }, [items, searchTerm, declaredByFilter, zoneFilter, statusFilter]);
 
   const permitGroups = useMemo(() => {
     const map = new Map<
@@ -230,6 +257,7 @@ export default function HuntersPrelevementsModal({
         hunterPhone?: string | null;
         rows: PrelevementRecord[];
         totalPieces: number;
+        rejectedCount: number;
         amodieeZones: string[];
       }
     >();
@@ -245,12 +273,17 @@ export default function HuntersPrelevementsModal({
           hunterPhone: row.hunterPhone,
           rows: [],
           totalPieces: 0,
+          rejectedCount: 0,
           amodieeZones: [],
         };
         map.set(key, grp);
       }
       grp.rows.push(row);
-      grp.totalPieces += Number(row.quantity) || 1;
+      if (row.status === "rejected") {
+        grp.rejectedCount += 1;
+      } else {
+        grp.totalPieces += Number(row.quantity) || 1;
+      }
       if (row.isInAmodieeZone && row.amodieeZoneName && !grp.amodieeZones.includes(row.amodieeZoneName)) {
         grp.amodieeZones.push(row.amodieeZoneName);
       }
@@ -295,7 +328,23 @@ export default function HuntersPrelevementsModal({
       photoDataUrl: "",
       photoMime: "",
       photoName: "",
+      validateAfterSave: false,
     });
+  };
+
+  const openMessageDialog = (item: PrelevementRecord) => {
+    setMessagingItem(item);
+    const hasHunter = Boolean(item.hunterUserId);
+    const hasGuide = Boolean(item.guideUserId);
+    setMessageTarget(hasHunter ? "hunter" : hasGuide ? "guide" : "hunter");
+    const prefix = item.status === "rejected" ? "[Rejet prélèvement]" : "[Prélèvement]";
+    setMessageSubject(`${prefix} ${item.speciesName} - Permis ${item.permitNumber}`);
+    const motifLine = item.reviewNotes ? `\nMotif indiqué : "${item.reviewNotes}".` : "";
+    setMessageBody(
+      item.status === "rejected"
+        ? `Bonjour ${item.hunterName},\nSuite au rejet de la déclaration (${item.quantity} × ${item.speciesName}, permis ${item.permitNumber}), merci de nous préciser la situation et de nous transmettre si nécessaire la photo ou les informations exactes afin de régulariser votre carnet.${motifLine}`
+        : `Bonjour ${item.hunterName},\nConcernant le prélèvement déclaré (${item.quantity} × ${item.speciesName}, permis ${item.permitNumber}), merci de nous confirmer les informations correspondantes.`
+    );
   };
 
   const handleEditPhotoSelect = async (file?: File | null) => {
@@ -348,18 +397,25 @@ export default function HuntersPrelevementsModal({
                 photoName: editForm.photoName || `prelevement-${editingItem.id}.webp`,
               }
             : {}),
+          ...(editingItem.recordSource === "declaration" && editForm.validateAfterSave
+            ? { validateAfterSave: true }
+            : {}),
         },
       });
     },
     onSuccess: () => {
+      const wasValidated = editingItem?.recordSource === "declaration" && editForm.validateAfterSave;
       toast({
-        title: "Prélèvement corrigé",
-        description: "Les modifications ont été enregistrées et synchronisées sur le carnet du chasseur.",
+        title: wasValidated ? "Prélèvement corrigé et validé" : "Prélèvement corrigé",
+        description: wasValidated
+          ? "Le prélèvement a été validé officiellement, ajouté au carnet et comptabilisé dans les KPI."
+          : "Les modifications ont été enregistrées et synchronisées sur le carnet du chasseur.",
       });
       const hId = editingItem?.hunterId;
       setEditingItem(null);
       setFailedThumbKeys({});
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       if (hId) {
         queryClient.invalidateQueries({ queryKey: [`/api/hunting-activities/hunter/${hId}`] });
       }
@@ -368,6 +424,79 @@ export default function HuntersPrelevementsModal({
       toast({
         title: "Erreur",
         description: err?.message || "Impossible de modifier ce prélèvement.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const validateMutation = useMutation({
+    mutationFn: async ({ item, notes }: { item: PrelevementRecord; notes: string }) =>
+      apiRequest({
+        url: `/api/hunting-activities/admin/prelevements/declaration/${item.id}/validate`,
+        method: "POST",
+        data: { notes: notes.trim() || undefined },
+      }),
+    onSuccess: (_data, variables) => {
+      toast({
+        title: "Prélèvement validé officiellement",
+        description: "La déclaration est désormais validée, ajoutée au carnet du chasseur et comptabilisée dans les KPI.",
+      });
+      const hId = variables.item.hunterId;
+      setValidatingItem(null);
+      setValidationNote("");
+      queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      if (hId) {
+        queryClient.invalidateQueries({ queryKey: [`/api/hunting-activities/hunter/${hId}`] });
+      }
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Erreur",
+        description: err?.message || "Impossible de valider ce prélèvement.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const sendMessageMutation = useMutation({
+    mutationFn: async () => {
+      if (!messagingItem) return;
+      const recipientIds: number[] = [];
+      if ((messageTarget === "hunter" || messageTarget === "both") && messagingItem.hunterUserId) {
+        recipientIds.push(messagingItem.hunterUserId);
+      }
+      if ((messageTarget === "guide" || messageTarget === "both") && messagingItem.guideUserId) {
+        recipientIds.push(messagingItem.guideUserId);
+      }
+      const uniqueIds = Array.from(new Set(recipientIds));
+      if (uniqueIds.length === 0) {
+        throw new Error("Aucun compte utilisateur trouvé pour ce destinataire.");
+      }
+      return apiRequest({
+        url: "/api/messages",
+        method: "POST",
+        data: {
+          recipientIds: uniqueIds,
+          subject: messageSubject.trim() || `Prélèvement ${messagingItem.speciesName}`,
+          content: messageBody.trim(),
+          domaine: "CHASSE",
+        },
+      });
+    },
+    onSuccess: () => {
+      toast({
+        title: "Message envoyé",
+        description: "Votre message a bien été transmis via la messagerie SCODI.",
+      });
+      setMessagingItem(null);
+      setMessageSubject("");
+      setMessageBody("");
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Envoi impossible",
+        description: err?.message || "Impossible d'envoyer le message.",
         variant: "destructive",
       });
     },
@@ -414,6 +543,7 @@ export default function HuntersPrelevementsModal({
       "Latitude",
       "Longitude",
       "Statut",
+      "Motif rejet / Notes",
     ];
     const rows = filteredItems.map((r) => [
       r.permitNumber,
@@ -430,12 +560,14 @@ export default function HuntersPrelevementsModal({
       r.isInAmodieeZone ? `Oui (${r.amodieeZoneName || "Zone amodiée"})` : "Non",
       r.lat != null ? String(r.lat) : "",
       r.lon != null ? String(r.lon) : "",
-      r.status === "approved" ? "Validé" : "En attente",
+      r.status === "approved" ? "Validé" : r.status === "rejected" ? "Rejeté" : "En attente",
+      r.reviewNotes || "",
     ]);
     exportArrayToCsv(`prelevements_chasseurs_${new Date().toISOString().slice(0, 10)}.csv`, header, rows);
   };
 
-  const totalPieces = filteredItems.reduce((sum, r) => sum + (Number(r.quantity) || 1), 0);
+  const countedFilteredItems = filteredItems.filter((r) => r.status !== "rejected");
+  const totalPieces = countedFilteredItems.reduce((sum, r) => sum + (Number(r.quantity) || 1), 0);
 
   return (
     <>
@@ -457,11 +589,32 @@ export default function HuntersPrelevementsModal({
                   {permitGroups.length} permis
                 </Badge>
                 <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-200 text-xs">
-                  {filteredItems.length} prélèvement(s)
+                  {countedFilteredItems.length} prélèvement(s)
                 </Badge>
                 <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-200 text-xs">
                   {totalPieces} pièce(s)
                 </Badge>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setStatusFilter((prev) => (prev === "rejected" ? "all" : "rejected"))
+                  }
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                    statusFilter === "rejected"
+                      ? "bg-red-600 text-white border-red-700 ring-2 ring-red-200"
+                      : totalRejectedCount > 0
+                      ? "bg-red-50 text-red-700 border-red-200 hover:bg-red-100"
+                      : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100"
+                  }`}
+                  title={
+                    statusFilter === "rejected"
+                      ? "Afficher tous les prélèvements"
+                      : "Filtrer les prélèvements rejetés à arbitrer"
+                  }
+                >
+                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                  <span>{totalRejectedCount} rejet(s)</span>
+                </button>
               </div>
             </div>
 
@@ -497,6 +650,20 @@ export default function HuntersPrelevementsModal({
                   <SelectItem value="all">Tous déclarants</SelectItem>
                   <SelectItem value="hunter">Par Chasseur</SelectItem>
                   <SelectItem value="guide">Par Guide</SelectItem>
+                </SelectContent>
+              </Select>
+
+              <Select
+                value={statusFilter}
+                onValueChange={(v) => setStatusFilter(v as "all" | "active" | "rejected")}
+              >
+                <SelectTrigger className="h-9 w-[155px] text-xs bg-white">
+                  <SelectValue placeholder="Statut" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Tous statuts</SelectItem>
+                  <SelectItem value="active">Validés / En attente</SelectItem>
+                  <SelectItem value="rejected">Rejetés ({totalRejectedCount})</SelectItem>
                 </SelectContent>
               </Select>
 
@@ -601,6 +768,14 @@ export default function HuntersPrelevementsModal({
                         <span className="font-bold text-emerald-800 tabular-nums">
                           {group.totalPieces} pièce(s)
                         </span>
+                        {group.rejectedCount > 0 && (
+                          <>
+                            <span className="text-slate-300">|</span>
+                            <span className="inline-flex items-center gap-1 rounded-full bg-red-50 border border-red-200 px-2 py-0.5 text-[11px] font-bold text-red-700 tabular-nums whitespace-nowrap">
+                              {group.rejectedCount} rejet(s)
+                            </span>
+                          </>
+                        )}
                       </div>
                     </button>
 
@@ -618,6 +793,7 @@ export default function HuntersPrelevementsModal({
                               <th className="py-2 px-2.5 text-left border-r border-slate-200/80">Date</th>
                               <th className="py-2 px-2.5 text-left border-r border-slate-200/80">Lieu &amp; Zone</th>
                               <th className="py-2 px-2.5 text-left border-r border-slate-200/80">GPS</th>
+                              <th className="py-2 px-2.5 text-left border-r border-slate-200/80">Statut &amp; Motif rejet</th>
                               <th className="py-2 px-2.5 text-right">Actions</th>
                             </tr>
                           </thead>
@@ -626,8 +802,15 @@ export default function HuntersPrelevementsModal({
                               const rowKey = `${row.recordSource}-${row.id}`;
                               const resolvedPhoto = row.photoUrl ? resolveApiUrl(row.photoUrl) : null;
                               const showThumb = Boolean(resolvedPhoto && !failedThumbKeys[rowKey]);
+                              const isRejected = row.status === "rejected";
+                              const isPending = row.status === "pending";
+                              const canAgentValidate = row.recordSource === "declaration" && (isRejected || isPending);
+                              const canMessage = Boolean(row.hunterUserId || row.guideUserId);
                               return (
-                                <tr key={rowKey} className="hover:bg-emerald-50/25">
+                                <tr
+                                  key={rowKey}
+                                  className={isRejected ? "bg-red-50/45 hover:bg-red-50/75" : "hover:bg-emerald-50/25"}
+                                >
                                   <td className="py-2 px-2.5 border-r border-slate-100 align-middle">
                                     {showThumb && resolvedPhoto ? (
                                       <button
@@ -708,8 +891,66 @@ export default function HuntersPrelevementsModal({
                                       ? `${row.lat.toFixed(5)}, ${row.lon.toFixed(5)}`
                                       : "-"}
                                   </td>
+                                  <td className="py-2 px-2.5 border-r border-slate-100 align-middle">
+                                    <div className="space-y-1 max-w-[200px]">
+                                      <Badge
+                                        variant="outline"
+                                        className={`w-fit text-[10px] whitespace-nowrap ${
+                                          isRejected
+                                            ? "bg-red-100 text-red-800 border-red-300 font-semibold"
+                                            : isPending
+                                            ? "bg-amber-50 text-amber-800 border-amber-200"
+                                            : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                        }`}
+                                      >
+                                        {isRejected ? "Rejeté" : isPending ? "En attente" : "Validé"}
+                                      </Badge>
+                                      {isRejected ? (
+                                        <p
+                                          className="text-[11px] text-red-800 leading-snug line-clamp-2 break-words"
+                                          title={row.reviewNotes || "Aucun motif précisé par le chasseur"}
+                                        >
+                                          {row.reviewNotes || "Aucun motif précisé"}
+                                        </p>
+                                      ) : row.reviewNotes ? (
+                                        <p
+                                          className="text-[10px] text-slate-500 leading-snug line-clamp-2 break-words"
+                                          title={row.reviewNotes}
+                                        >
+                                          {row.reviewNotes}
+                                        </p>
+                                      ) : null}
+                                    </div>
+                                  </td>
                                   <td className="py-2 px-2.5 align-middle">
-                                    <div className="flex items-center justify-end gap-1.5 flex-nowrap">
+                                    <div className="flex items-center justify-end gap-1 flex-nowrap">
+                                      {canAgentValidate && (
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          className="h-7 px-2 text-xs gap-1 bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap shrink-0"
+                                          title="Valider officiellement ce prélèvement et le comptabiliser dans les KPI"
+                                          onClick={() => {
+                                            setValidatingItem(row);
+                                            setValidationNote("");
+                                          }}
+                                        >
+                                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                                          <span>Valider</span>
+                                        </Button>
+                                      )}
+                                      {canMessage && (
+                                        <Button
+                                          type="button"
+                                          variant="outline"
+                                          size="sm"
+                                          className="h-7 px-2 text-xs border-blue-200 text-blue-700 hover:bg-blue-50 hover:text-blue-800 whitespace-nowrap shrink-0"
+                                          title="Envoyer un message au chasseur / guide"
+                                          onClick={() => openMessageDialog(row)}
+                                        >
+                                          <MessageSquare className="h-3.5 w-3.5" />
+                                        </Button>
+                                      )}
                                       <Button
                                         type="button"
                                         variant="outline"
@@ -726,7 +967,7 @@ export default function HuntersPrelevementsModal({
                                         variant="outline"
                                         size="sm"
                                         className="h-7 px-2 text-xs border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 whitespace-nowrap shrink-0"
-                                        title="Supprimer et déduire du carnet du chasseur"
+                                        title="Supprimer définitivement ce prélèvement"
                                         onClick={() => setDeletingItem(row)}
                                       >
                                         <Trash2 className="h-3.5 w-3.5" />
@@ -984,6 +1225,25 @@ export default function HuntersPrelevementsModal({
                 />
               </div>
             </div>
+
+            {editingItem?.recordSource === "declaration" && (editingItem.status === "rejected" || editingItem.status === "pending") && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 flex items-start gap-2.5">
+                <Checkbox
+                  id="validate-after-save"
+                  checked={editForm.validateAfterSave}
+                  onCheckedChange={(checked) =>
+                    setEditForm((prev) => ({ ...prev, validateAfterSave: Boolean(checked) }))
+                  }
+                  className="mt-0.5"
+                />
+                <label htmlFor="validate-after-save" className="text-xs text-emerald-950 cursor-pointer leading-snug">
+                  <span className="font-semibold block">Valider officiellement ce prélèvement après enregistrement</span>
+                  <span className="text-emerald-800/90">
+                    Le prélèvement sortira des rejets, apparaîtra dans le carnet du chasseur et sera comptabilisé dans les KPI.
+                  </span>
+                </label>
+              </div>
+            )}
           </div>
 
           <DialogFooter className="gap-2">
@@ -1006,6 +1266,157 @@ export default function HuntersPrelevementsModal({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Modale d'envoi de message direct au chasseur / guide */}
+      <Dialog open={Boolean(messagingItem)} onOpenChange={(o) => !o && !sendMessageMutation.isPending && setMessagingItem(null)}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-md max-h-[85vh] overflow-y-auto rounded-2xl p-5">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <MessageSquare className="h-4 w-4 text-blue-700 shrink-0" />
+              <span>Envoyer un message</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Échangez directement via la messagerie SCODI au sujet du prélèvement ({messagingItem?.speciesName} - {messagingItem?.permitNumber}).
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-1">
+            {messagingItem?.status === "rejected" && messagingItem.reviewNotes && (
+              <div className="rounded-lg border border-red-200 bg-red-50/70 px-3 py-2 text-xs text-red-800">
+                <span className="font-semibold">Motif du rejet : </span>
+                {messagingItem.reviewNotes}
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <Label className="text-xs">Destinataire</Label>
+              <Select
+                value={messageTarget}
+                onValueChange={(v) => setMessageTarget(v as "hunter" | "guide" | "both")}
+              >
+                <SelectTrigger className="h-9 text-xs bg-white">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {messagingItem?.hunterUserId && (
+                    <SelectItem value="hunter">Chasseur ({messagingItem.hunterName})</SelectItem>
+                  )}
+                  {messagingItem?.guideUserId && (
+                    <SelectItem value="guide">Guide ({messagingItem.declaredByName})</SelectItem>
+                  )}
+                  {messagingItem?.hunterUserId && messagingItem?.guideUserId && (
+                    <SelectItem value="both">Chasseur &amp; Guide</SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs">Objet</Label>
+              <Input
+                value={messageSubject}
+                onChange={(e) => setMessageSubject(e.target.value)}
+                className="h-9 text-xs"
+                placeholder="Objet du message"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs">Message *</Label>
+              <Textarea
+                value={messageBody}
+                onChange={(e) => setMessageBody(e.target.value)}
+                rows={4}
+                className="text-xs resize-none"
+                placeholder="Demandez une précision, une photo ou une confirmation..."
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={sendMessageMutation.isPending}
+              onClick={() => setMessagingItem(null)}
+              className="whitespace-nowrap"
+            >
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              disabled={sendMessageMutation.isPending || !messageBody.trim()}
+              onClick={() => sendMessageMutation.mutate()}
+              className="bg-blue-700 hover:bg-blue-800 text-white gap-1.5 whitespace-nowrap"
+            >
+              {sendMessageMutation.isPending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+              ) : (
+                <Send className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>{sendMessageMutation.isPending ? "Envoi..." : "Envoyer"}</span>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirmation SCODI d'arbitrage / validation Agent */}
+      <AlertDialog
+        open={Boolean(validatingItem)}
+        onOpenChange={(o) => !o && !validateMutation.isPending && setValidatingItem(null)}
+      >
+        <AlertDialogContent className="w-[calc(100%-2rem)] max-w-md rounded-2xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Valider officiellement ce prélèvement ?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2.5 text-sm text-slate-600">
+                <p>
+                  Vous prenez la responsabilité de valider{" "}
+                  <span className="font-semibold text-slate-900">
+                    {validatingItem?.quantity} × {validatingItem?.speciesName}
+                  </span>{" "}
+                  pour le permis{" "}
+                  <span className="font-semibold text-slate-900">{validatingItem?.permitNumber}</span> (
+                  {validatingItem?.hunterName}). Il sera ajouté au carnet officiel et{" "}
+                  <span className="font-semibold text-emerald-800">comptabilisé dans les KPI</span>.
+                </p>
+                {validatingItem?.status === "rejected" && validatingItem.reviewNotes && (
+                  <div className="rounded-lg border border-red-200 bg-red-50/70 px-3 py-2 text-xs text-red-800">
+                    <span className="font-semibold">Motif initial du rejet : </span>
+                    {validatingItem.reviewNotes}
+                  </div>
+                )}
+                <div className="space-y-1 pt-1">
+                  <Label className="text-xs text-slate-700">Note d&apos;enquête / d&apos;arbitrage (optionnelle)</Label>
+                  <Input
+                    value={validationNote}
+                    onChange={(e) => setValidationNote(e.target.value)}
+                    placeholder="Ex: Confirmé après vérification photo avec le chasseur"
+                    className="h-9 text-xs"
+                  />
+                </div>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={validateMutation.isPending} className="whitespace-nowrap">
+              Annuler
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                if (validatingItem) {
+                  validateMutation.mutate({ item: validatingItem, notes: validationNote });
+                }
+              }}
+              disabled={validateMutation.isPending}
+              className="bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap"
+            >
+              {validateMutation.isPending ? "Validation..." : "Confirmer la validation"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Confirmation SCODI de suppression définitive */}
       <AlertDialog open={Boolean(deletingItem)} onOpenChange={(o) => !o && setDeletingItem(null)}>
