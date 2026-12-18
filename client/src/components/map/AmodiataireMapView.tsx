@@ -26,6 +26,7 @@ interface AmodiataireMapPayload {
     region: string | null;
     departement: string | null;
     zonesCount: number;
+    showAmodieeZonesOnMap?: boolean;
     center: [number, number] | null;
     zoom: number;
   };
@@ -119,7 +120,8 @@ export default function AmodiataireMapView() {
     };
   }, []);
 
-  const amodieesCount = data?.amodieesGeoJSON?.features?.length ?? 0;
+  const allowAmodieesLayer = data?.meta?.showAmodieeZonesOnMap !== false;
+  const amodieesCount = allowAmodieesLayer ? (data?.amodieesGeoJSON?.features?.length ?? 0) : 0;
   const communesCount = data?.communesGeoJSON?.features?.length ?? 0;
   const abattagesCount = data?.abattages?.length ?? 0;
   const foretCount = data?.foretClasseeGeoJSON?.features?.length ?? 0;
@@ -193,18 +195,20 @@ export default function AmodiataireMapView() {
         {/* Corps des contrôles */}
         {!panelCollapsed && (
           <div className="p-2.5 space-y-1.5 max-h-[calc(100dvh-190px)] overflow-y-auto">
-            {/* Ma Zone amodiée (déjà filtrée sur son compte) */}
-            <button
-              type="button"
-              className={`${btnBase} ${showAmodiees ? btnActive : btnInactive}`}
-              onClick={() => setShowAmodiees((v) => !v)}
-            >
-              <FaDrawPolygon className={`h-3.5 w-3.5 shrink-0 ${showAmodiees ? "text-emerald-700" : "text-slate-500"}`} />
-              <span className="truncate">Zone amodiée</span>
-              <span className="ml-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                {amodieesCount}
-              </span>
-            </button>
+            {/* Ma Zone amodiée (masquée si l'option administrative est désactivée) */}
+            {allowAmodieesLayer && (
+              <button
+                type="button"
+                className={`${btnBase} ${showAmodiees ? btnActive : btnInactive}`}
+                onClick={() => setShowAmodiees((v) => !v)}
+              >
+                <FaDrawPolygon className={`h-3.5 w-3.5 shrink-0 ${showAmodiees ? "text-emerald-700" : "text-slate-500"}`} />
+                <span className="truncate">Zone amodiée</span>
+                <span className="ml-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                  {amodieesCount}
+                </span>
+              </button>
+            )}
 
             {/* Mon Département */}
             <button
@@ -329,7 +333,7 @@ export default function AmodiataireMapView() {
           communesGeoJSON={data?.communesGeoJSON ?? EMPTY_FC}
           arrondissementsGeoJSON={EMPTY_FC}
           zicsGeoJSON={EMPTY_FC}
-          amodieesGeoJSON={data?.amodieesGeoJSON ?? EMPTY_FC}
+          amodieesGeoJSON={allowAmodieesLayer ? (data?.amodieesGeoJSON ?? EMPTY_FC) : EMPTY_FC}
           parcVisiteGeoJSON={EMPTY_FC}
           regulationGeoJSON={EMPTY_FC}
           ecoZonesGeoJSON={EMPTY_FC}
@@ -352,7 +356,7 @@ export default function AmodiataireMapView() {
           showCommunes={showCommunes}
           showArrondissements={false}
           showZics={false}
-          showAmodiees={showAmodiees}
+          showAmodiees={allowAmodieesLayer && showAmodiees}
           showParcVisite={false}
           showRegulation={false}
           showEcoZones={false}

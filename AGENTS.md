@@ -16,3 +16,6 @@ description: Règles permanentes d'ergonomie UI/UX pour SCODI (textes des bouton
 5. **Rigueur absolue, zéro régression et avertissement avant toute modification critique** :
    - Avant toute modification touchant un mécanisme critique (stockage média S3/BYTEA/uploads, cache hors-ligne IndexedDB, authentification, rôles/permissions, carnet Chasseur/Guide, routes API partagées ou schéma DB), toujours auditer l'ensemble des écrans et rôles impactés (Web, Desktop, APK Chasse et APK Alerte) et **avertir explicitement l'utilisateur de l'impact et du plan avant d'appliquer**.
    - Ne jamais remplacer un comportement qui fonctionne déjà par un changement non vérifié ; vérifier systématiquement par `preflight --full` (TypeScript + Jest + build) et ne jamais introduire de régression sur les corrections déjà validées.
+6. **Zéro sur-ingénierie, zéro code fantôme et préservation de l'existant validé** :
+   - Chaque ajout ou réorganisation doit réutiliser les routes API, composants et mécanismes existants sans créer de code dupliqué, mort ou fantôme, ni sur-ingénierer des abstractions inutiles.
+   - Toutes les étapes précédemment validées doivent rester strictement intactes et opérationnelles après chaque nouvelle évolution.

@@ -1150,17 +1150,38 @@ router.get('/me/map-data', async (req: Request, res: Response) => {
       }
     }
 
+    // Vérifier l'option administrative de visibilité des zones amodiées sur la carte des amodiataires
+    let showAmodieeZonesOnMap = true;
+    try {
+      const settingRows = asRows(
+        await db.execute(sql`
+          SELECT setting_value FROM system_settings
+          WHERE setting_key = 'amodiataire_show_zones_on_map'
+          LIMIT 1
+        `)
+      );
+      if (settingRows.length > 0) {
+        const val = settingRows[0]?.setting_value;
+        showAmodieeZonesOnMap = !(val === 'false' || val === '0' || val === 0 || val === false);
+      }
+    } catch {
+      showAmodieeZonesOnMap = true;
+    }
+
+    const visibleAmodieesFeatures = showAmodieeZonesOnMap ? amodieesFeatures : [];
+
     res.json({
       meta: {
         amodiataireId: amoId,
         amodiataireName: amo.name,
         region: deptRow?.regionNom || amo.region || null,
         departement: deptRow?.nom || amo.departement || null,
-        zonesCount: amodieesFeatures.length,
+        zonesCount: visibleAmodieesFeatures.length,
+        showAmodieeZonesOnMap,
         center,
-        zoom: amodieesFeatures.length > 0 ? 11 : 9,
+        zoom: visibleAmodieesFeatures.length > 0 ? 11 : 9,
       },
-      amodieesGeoJSON: { type: 'FeatureCollection', features: amodieesFeatures },
+      amodieesGeoJSON: { type: 'FeatureCollection', features: visibleAmodieesFeatures },
       departementsGeoJSON: { type: 'FeatureCollection', features: departementsFeatures },
       communesGeoJSON: { type: 'FeatureCollection', features: communesFeatures },
       foretClasseeGeoJSON: { type: 'FeatureCollection', features: foretClasseeFeatures },

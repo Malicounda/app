@@ -672,24 +672,23 @@ export default function Settings() {
   const [newTypeLabel, setNewTypeLabel] = useState<string>('');
   const [newBrandLabel, setNewBrandLabel] = useState<string>('');
   const [newCaliberLabel, setNewCaliberLabel] = useState<string>('');
+  const [weaponSearch, setWeaponSearch] = useState<string>('');
 
   const loadWeaponTypes = useCallback(async () => {
     try {
       const resp = await apiRequest<any>('GET', '/weapons/types');
       if (resp.ok) {
         const rows = Array.isArray(resp.data) ? resp.data : (resp.data?.rows || []);
-        const isFirstLoad = weaponTypes.length === 0;
         setWeaponTypes(rows);
-        // par défaut fermé seulement au premier chargement
-        if (isFirstLoad) {
-          setOpenTypeIds([]);
-          setSelectedWeaponTypeId('');
-        }
+        setSelectedWeaponTypeId((prev) => {
+          if (prev && rows.some((r: WeaponType) => String(r.id) === String(prev))) return prev;
+          return rows.length > 0 ? String(rows[0].id) : '';
+        });
       }
     } catch (e) {
       console.error('[SETTINGS] loadWeaponTypes error:', e);
     }
-  }, [weaponTypes.length]);
+  }, []);
 
   const loadBrandsAndCalibers = useCallback(async (typeId: string) => {
     if (!typeId) { setWeaponBrands([]); setWeaponCalibers([]); return; }
@@ -742,8 +741,12 @@ export default function Settings() {
       const resp = await apiRequest<any>('POST', '/weapons/types', { label });
       if (!resp.ok) throw new Error(resp.error || 'Création impossible');
       setNewTypeLabel('');
+      const createdId = resp.data?.id ?? resp.data?.row?.id;
       toast({ title: 'Succès', description: 'Type créé' });
       await loadWeaponTypes();
+      if (createdId != null) {
+        setSelectedWeaponTypeId(String(createdId));
+      }
     } catch (e: any) {
       console.error('[SETTINGS] addWeaponType error:', e);
       toast({ title: 'Erreur', description: e?.message || 'Création impossible', variant: 'destructive' });
@@ -1852,52 +1855,65 @@ export default function Settings() {
     setColorChoice(mapped);
   }, [statusChoice, STATUS_COLOR]);
 
-  // Charge la liste des entités pour un niveau donné avec fallback pour régions
+  // Charge la liste des régions pour la cascade Modifier Statuts
   const loadRegionsList = useCallback(async () => {
     try {
       const r = await apiRequest<any>('GET', '/api/regions');
       if (r.ok) {
         const features = r.data?.features ?? [];
-        const list = features.map((f: any) => ({ id: f.properties?.id ?? f.properties?.code ?? f.properties?.nom, name: f.properties?.nom ?? f.properties?.name ?? f.properties?.code } as StatusEntity));
+        const list = features
+          .map((f: any) => ({
+            id: f.properties?.id ?? f.id ?? f.properties?.code ?? f.properties?.nom,
+            name: f.properties?.nom ?? f.properties?.name ?? f.properties?.code ?? String(f.id ?? ''),
+          } as StatusEntity))
+          .filter((item: StatusEntity) => Boolean(item.name))
+          .sort((a: StatusEntity, b: StatusEntity) => a.name.localeCompare(b.name, 'fr'));
         setRegionsList(list);
       }
-    } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-      // silencieux
-     }
+    } catch (e) {
+      if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
+    }
   }, []);
 
-  const loadStatusEntities = useCallback(async (level: StatusLevel) => {
+  const loadStatusEntities = useCallback(async (
+    level: StatusLevel,
+    regionIdOverride?: string,
+    departementIdOverride?: string | null
+  ) => {
     try {
-      console.log(`[DEBUG FRONTEND] loadStatusEntities called with level: ${level}`);
-      console.log(`[DEBUG FRONTEND] Current state - selectedRegionId: ${selectedRegionId}, selectedDepartementId: ${selectedDepartementId}`);
-
       setLoadingStatusEntities(true);
+      const effRegionId = regionIdOverride !== undefined ? regionIdOverride : selectedRegionId;
+      const effDeptId = departementIdOverride !== undefined ? departementIdOverride : selectedDepartementId;
+
       let items: StatusEntity[] = [];
       if (level === 'region') {
-        // 1) Charger les régions (id + nom)
-        console.log(`[DEBUG FRONTEND] Loading regions from /api/regions`);
         const r = await apiRequest<any>('GET', '/api/regions');
-        console.log(`[DEBUG FRONTEND] Regions API response:`, r);
-        let regionIdByName = new Map<string, string | number>();
+        const regionIdByName = new Map<string, string | number>();
         if (r.ok) {
           const features = r.data?.features ?? [];
-          console.log(`[DEBUG FRONTEND] Found ${features.length} region features`);
-          const list = features.map((f: any) => ({ id: f.properties?.id ?? f.properties?.code ?? f.properties?.nom, name: f.properties?.nom ?? f.properties?.name ?? f.properties?.code } as StatusEntity));
-          console.log(`[DEBUG FRONTEND] Mapped regions list:`, list.slice(0, 3));
+          const list = features
+            .map((f: any) => ({
+              id: f.properties?.id ?? f.id ?? f.properties?.code ?? f.properties?.nom,
+              name: f.properties?.nom ?? f.properties?.name ?? f.properties?.code ?? String(f.id ?? ''),
+            } as StatusEntity))
+            .filter((item: StatusEntity) => Boolean(item.name))
+            .sort((a: StatusEntity, b: StatusEntity) => a.name.localeCompare(b.name, 'fr'));
           setRegionsList(list);
           for (const it of list) {
             const key = (it.name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
             regionIdByName.set(key, it.id);
           }
         }
-        // 2) Charger statuts des régions
-        console.log(`[DEBUG FRONTEND] Loading region statuses from /api/statuses/regions`);
-        let resp = await apiRequest<any>('GET', '/api/statuses/regions');
-        console.log(`[DEBUG FRONTEND] Region statuses API response:`, resp);
+        const resp = await apiRequest<any>('GET', '/api/statuses/regions');
         if (resp.ok) {
           const data = resp.data;
           if (Array.isArray(data)) {
-            items = data.map((r: any) => ({ id: r.id ?? r.name ?? r.region_name, name: r.name ?? r.region_name ?? String(r.id), statut: r.status ?? r.statut ?? r.statut_chasse ?? 'unknown', color: r.color || '#808080' }));
+            items = data.map((rItem: any) => ({
+              id: rItem.id ?? rItem.name ?? rItem.region_name,
+              name: rItem.name ?? rItem.region_name ?? String(rItem.id),
+              statut: rItem.status ?? rItem.statut ?? rItem.statut_chasse ?? 'unknown',
+              color: rItem.color || '#808080',
+            }));
           } else if (data && typeof data === 'object') {
             items = Object.keys(data).map((k) => {
               const key = k.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -1906,136 +1922,97 @@ export default function Settings() {
             });
           }
         }
-        console.log(`[DEBUG FRONTEND] Final regions items:`, items.slice(0, 3));
       } else if (level === 'departement') {
-        if (!selectedRegionId) {
-          console.log(`[DEBUG FRONTEND] No selectedRegionId, clearing departements list`);
+        if (!effRegionId) {
+          setDepartementsList([]);
           setStatusEntities([]);
           return;
         }
-        console.log(`[DEBUG FRONTEND] Loading departements with regionId: ${selectedRegionId}`);
-        const resp = await apiRequest<any>('GET', `/api/statuses/departements?regionId=${encodeURIComponent(selectedRegionId)}`);
-        console.log(`[DEBUG FRONTEND] Departements API response:`, resp);
+        const matchedReg = regionsList.find((reg) => String(reg.id) === String(effRegionId));
+        const qs = new URLSearchParams({ regionId: String(effRegionId) });
+        if (matchedReg?.name) qs.set('regionName', matchedReg.name);
+        const resp = await apiRequest<any>('GET', `/api/statuses/departements?${qs.toString()}`);
         items = resp.ok && Array.isArray(resp.data) ? resp.data : [];
-        console.log(`[DEBUG FRONTEND] Final departements items:`, items.slice(0, 3));
         setDepartementsList(items);
       } else if (level === 'commune') {
-        if (!selectedDepartementId) {
-          console.log(`[DEBUG FRONTEND] No selectedDepartementId, clearing communes list`);
+        if (!effDeptId) {
+          setCommunesList([]);
           setStatusEntities([]);
           return;
         }
-        console.log(`[DEBUG FRONTEND] Loading communes with departementId: ${selectedDepartementId}`);
-        const resp = await apiRequest<any>('GET', `/api/statuses/communes?departementId=${encodeURIComponent(selectedDepartementId)}`);
-        console.log(`[DEBUG FRONTEND] Communes API response:`, resp);
+        const matchedDept = departementsList.find((d) => String(d.id) === String(effDeptId));
+        const qs = new URLSearchParams({ departementId: String(effDeptId) });
+        if (matchedDept?.name) qs.set('departementName', matchedDept.name);
+        const resp = await apiRequest<any>('GET', `/api/statuses/communes?${qs.toString()}`);
         items = resp.ok && Array.isArray(resp.data) ? resp.data : [];
-        console.log(`[DEBUG FRONTEND] Final communes items:`, items.slice(0, 3));
         setCommunesList(items);
       } else if (level === 'arrondissement') {
-        if (!selectedDepartementId) {
-          console.log(`[DEBUG FRONTEND] No selectedDepartementId, clearing arrondissements list`);
+        if (!effDeptId) {
+          setArrondissementsList([]);
           setStatusEntities([]);
           return;
         }
-        console.log(`[DEBUG FRONTEND] Loading arrondissements with departementId: ${selectedDepartementId}`);
-        const resp = await apiRequest<any>('GET', `/api/statuses/arrondissements?departementId=${encodeURIComponent(selectedDepartementId)}`);
-        console.log(`[DEBUG FRONTEND] Arrondissements API response:`, resp);
+        const matchedDept = departementsList.find((d) => String(d.id) === String(effDeptId));
+        const qs = new URLSearchParams({ departementId: String(effDeptId) });
+        if (matchedDept?.name) qs.set('departementName', matchedDept.name);
+        const resp = await apiRequest<any>('GET', `/api/statuses/arrondissements?${qs.toString()}`);
         items = resp.ok && Array.isArray(resp.data) ? resp.data : [];
-        console.log(`[DEBUG FRONTEND] Final arrondissements items:`, items.slice(0, 3));
         setArrondissementsList(items);
       }
-      console.log(`[DEBUG FRONTEND] Setting statusEntities with ${items.length} items`);
       setStatusEntities(items);
     } catch (e: any) {
-      console.error('[DEBUG FRONTEND] loadStatusEntities error:', e);
       toast({ title: 'Erreur', description: e?.message || 'Chargement des statuts impossible', variant: 'destructive' });
       setStatusEntities([]);
     } finally {
       setLoadingStatusEntities(false);
     }
-  }, [toast, selectedRegionId, selectedDepartementId]);
+  }, [toast, selectedRegionId, selectedDepartementId, regionsList, departementsList]);
 
-  // Charger automatiquement les régions quand on sélectionne commune ou arrondissement
+  // Charger automatiquement la liste des régions dès qu'on choisit un niveau dépendant d'une région
   useEffect(() => {
-    if (statusLevel === 'commune' || statusLevel === 'arrondissement') {
-      console.log(`[DEBUG FRONTEND] Loading regions for ${statusLevel} level`);
+    if (statusLevel && statusLevel !== 'region' && regionsList.length === 0) {
       void loadRegionsList();
     }
-  }, [statusLevel, loadRegionsList]);
+  }, [statusLevel, regionsList.length, loadRegionsList]);
 
-  // useEffect pour gérer la cascade quand on change de région ou département
+  // Cascade unique et déterministe selon le niveau, la région et le département sélectionnés
   useEffect(() => {
     if (!statusLevel) return;
 
-    // Si on change de région, recharger les départements pour tous les niveaux qui en ont besoin
-    if (selectedRegionId && (statusLevel === 'departement' || statusLevel === 'commune' || statusLevel === 'arrondissement')) {
-      console.log(`[DEBUG FRONTEND] Region changed to ${selectedRegionId} for level ${statusLevel}, loading departements`);
-      void loadStatusEntities('departement');
-    }
-
-    // Si on change de département, recharger les entités finales
-    if (selectedDepartementId && (statusLevel === 'commune' || statusLevel === 'arrondissement')) {
-      console.log(`[DEBUG FRONTEND] Departement changed to ${selectedDepartementId} for level ${statusLevel}, loading ${statusLevel}s`);
-      void loadStatusEntities(statusLevel);
-    }
-  }, [selectedRegionId, selectedDepartementId, statusLevel, loadStatusEntities]);
-
-  // useEffect pour gérer la cascade complète et la cohérence des sélections
-  useEffect(() => {
-    if (!statusLevel) return;
-
-    console.log(`[DEBUG FRONTEND] Status level changed to ${statusLevel}`);
-
-    // Nettoyer les sélections qui ne sont plus pertinentes pour le nouveau niveau
     if (statusLevel === 'region') {
-      // Pour les régions, rien à nettoyer
-      setSelectedDepartementId(null);
-    } else if (statusLevel === 'departement') {
-      // Pour les départements, on peut garder la région sélectionnée
-      // mais on nettoie les sélections de niveau inférieur
-    } else if (statusLevel === 'commune' || statusLevel === 'arrondissement') {
-      // Pour les communes/arrondissements, on nettoie tout ce qui est en dessous
-      // mais on garde la sélection de département si elle existe
-    }
-
-    // Logique de cascade selon le niveau sélectionné
-    if (statusLevel === 'region') {
-      // Pour les régions, pas de dépendance
       void loadStatusEntities('region');
-    } else if (statusLevel === 'departement') {
-      // Pour les départements, charger automatiquement si une région est sélectionnée
-      if (selectedRegionId) {
-        console.log(`[DEBUG FRONTEND] Region already selected (${selectedRegionId}), loading departements`);
-        void loadStatusEntities('departement');
-      } else {
-        console.log(`[DEBUG FRONTEND] No region selected, clearing departements`);
-        setStatusEntities([]);
-      }
-    } else if (statusLevel === 'commune') {
-      // Pour les communes, charger automatiquement si un département est sélectionné
-      if (selectedDepartementId) {
-        console.log(`[DEBUG FRONTEND] Departement already selected (${selectedDepartementId}), loading communes`);
-        void loadStatusEntities('commune');
-      } else {
-        console.log(`[DEBUG FRONTEND] No departement selected, clearing communes`);
-        setStatusEntities([]);
-      }
-    } else if (statusLevel === 'arrondissement') {
-      // Pour les arrondissements, charger automatiquement si un département est sélectionné
-      if (selectedDepartementId) {
-        console.log(`[DEBUG FRONTEND] Departement already selected (${selectedDepartementId}), loading arrondissements`);
-        void loadStatusEntities('arrondissement');
-      } else {
-        console.log(`[DEBUG FRONTEND] No departement selected, clearing arrondissements`);
-        setStatusEntities([]);
-      }
+      return;
     }
-  }, [statusLevel, selectedRegionId, selectedDepartementId, loadStatusEntities]);
+
+    if (statusLevel === 'departement') {
+      if (selectedRegionId) {
+        void loadStatusEntities('departement', selectedRegionId);
+      } else {
+        setDepartementsList([]);
+        setStatusEntities([]);
+      }
+      return;
+    }
+
+    // commune ou arrondissement
+    if (!selectedRegionId) {
+      setDepartementsList([]);
+      setStatusEntities([]);
+      return;
+    }
+
+    if (!selectedDepartementId) {
+      void loadStatusEntities('departement', selectedRegionId);
+      setStatusEntities([]);
+      return;
+    }
+
+    void loadStatusEntities(statusLevel, selectedRegionId, selectedDepartementId);
+  }, [statusLevel, selectedRegionId, selectedDepartementId]);
 
   // Initialiser le niveau par défaut à 'region' quand on ouvre l'onglet Régions et Zones
   useEffect(() => {
     if (activeTab === 'regions-zones' && !statusLevel) {
-      console.log(`[DEBUG FRONTEND] Initializing status level to 'region' for regions-zones tab`);
       setStatusLevel('region');
     }
   }, [activeTab, statusLevel]);
@@ -2906,22 +2883,23 @@ export default function Settings() {
     <div className="space-y-4 sm:space-y-6 py-3 sm:py-4 w-full min-w-0 max-w-7xl mx-auto">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div className="text-sm opacity-75">Administration centrale - Paramètres globaux</div>
-          <Button onClick={saveSettings} disabled={loading} className="w-full sm:w-auto">
-            {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-            {loading ? "Sauvegarde en cours..." : "Sauvegarder les Paramètres"}
-          </Button>
+          {(activeTab === 'permit-prices' || activeTab === 'specific-periods' || activeTab === 'hunting-taxes') && (
+            <Button onClick={saveSettings} disabled={loading} className="w-full sm:w-auto bg-neutral-900 hover:bg-neutral-800 text-white whitespace-nowrap shrink-0">
+              {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              {loading ? "Sauvegarde en cours..." : "Sauvegarder les Paramètres"}
+            </Button>
+          )}
         </div>
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full min-w-0">
           <TabsList className="w-full flex flex-wrap h-auto justify-start gap-1 text-xs sm:text-sm">
-            <TabsTrigger value="hunting-season" className="px-2 sm:px-3">Campagne Cynégétique</TabsTrigger>
+            <TabsTrigger value="hunting-season" className="px-2 sm:px-3">Armes</TabsTrigger>
             <TabsTrigger value="permit-prices" className="px-2 sm:px-3">Tarifs des Permis</TabsTrigger>
             <TabsTrigger value="specific-periods" className="px-2 sm:px-3">Périodes Spécifiques</TabsTrigger>
             <TabsTrigger value="hunting-taxes" className="px-2 sm:px-3">Taxes d'abattage</TabsTrigger>
             <TabsTrigger value="zones-config" className="px-2 sm:px-3">Types Zones</TabsTrigger>
             <TabsTrigger value="regions-zones" className="px-2 sm:px-3">Régions et Shp</TabsTrigger>
             <TabsTrigger value="codes-infractions" className="px-2 sm:px-3">Codes Infractions</TabsTrigger>
-            <TabsTrigger value="localites" className="px-2 sm:px-3">Localités</TabsTrigger>
             <TabsTrigger value="carnet-design" className="px-2 sm:px-3 whitespace-nowrap">Carnet de Chasse</TabsTrigger>
           </TabsList>
 
@@ -3121,339 +3099,329 @@ export default function Settings() {
               </DialogFooter>
             </DialogContent>
           </Dialog>
-          <Card className="min-w-0 overflow-hidden">
-            <CardHeader>
-              <CardTitle>Campagne Cynégétique de Chasse</CardTitle>
-              <CardDescription>
-                Définissez ici les dates d'ouverture et de fermeture de la campagne. Les périodes spécifiques doivent rester dans cet intervalle, sauf dérogation.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                {/* Start Date Picker */}
-                <div className="flex flex-col space-y-1.5">
-                  <Label htmlFor="startDate">Date d'ouverture de la Campagne</Label>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <Button
-                        variant={"outline"}
-                        className={cn(
-                          "w-full justify-start text-left font-normal",
-                          !huntingSeason.startDate && "text-muted-foreground",
-                          huntingSeason.isActive && "opacity-50 cursor-not-allowed"
-                        )}
-                        disabled={huntingSeason.isActive}
-                      >
-                        <CalendarIcon className="mr-2 h-4 w-4" />
-                        {huntingSeason.startDate ? (
-                          format(huntingSeason.startDate, "dd/MM/yyyy")
-                        ) : (
-                          <span>Choisissez une date</span>
-                        )}
-                      </Button>
-                    </PopoverTrigger>
-                    {!huntingSeason.isActive && (
-                      <PopoverContent className="w-auto p-0 z-[10020]">
-                        <Calendar
-                          mode="single"
-                          selected={huntingSeason.startDate}
-                          onSelect={(day) =>
-                            setHuntingSeason((prev) => ({ ...prev, startDate: day || new Date() }))
-                          }
-                          initialFocus
-                        />
-                      </PopoverContent>
-                    )}
-                  </Popover>
-                  <p className="text-sm text-muted-foreground">Date officielle d'ouverture de la campagne</p>
-                </div>
+          {/* Section Armes : Vue Maître / Détail en 2 colonnes (Types à gauche, Marques & Calibres à droite) */}
+          {(() => {
+            const q = weaponSearch.trim().toLowerCase();
+            const filteredWeaponTypes = q
+              ? weaponTypes.filter((t) => t.label.toLowerCase().includes(q))
+              : weaponTypes;
+            const selectedType = weaponTypes.find((t) => String(t.id) === String(selectedWeaponTypeId)) || null;
+            const activeTypeId = selectedType ? String(selectedType.id) : '';
+            const activeBrands = activeTypeId ? (brandsByType[activeTypeId] || weaponBrands) : [];
+            const activeCalibers = activeTypeId ? (calibersByType[activeTypeId] || weaponCalibers) : [];
+            const filteredBrands = q
+              ? activeBrands.filter((b) => b.label.toLowerCase().includes(q))
+              : activeBrands;
+            const filteredCalibers = q
+              ? activeCalibers.filter((c) => c.label.toLowerCase().includes(q))
+              : activeCalibers;
 
-                {/* End Date Picker */}
-                <div className="flex flex-col space-y-1.5">
-                  <Label htmlFor="endDate">Date de fermeture de la Campagne</Label>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <Button
-                        variant={"outline"}
-                        className={cn(
-                          "w-full justify-start text-left font-normal",
-                          !huntingSeason.endDate && "text-muted-foreground",
-                          huntingSeason.isActive && "opacity-50 cursor-not-allowed"
-                        )}
-                        disabled={huntingSeason.isActive}
-                      >
-                        <CalendarIcon className="mr-2 h-4 w-4" />
-                        {huntingSeason.endDate ? (
-                          format(huntingSeason.endDate, "dd/MM/yyyy")
-                        ) : (
-                          <span>Choisissez une date</span>
-                        )}
-                      </Button>
-                    </PopoverTrigger>
-                    {!huntingSeason.isActive && (
-                      <PopoverContent className="w-auto p-0 z-[10020]">
-                        <Calendar
-                          mode="single"
-                          selected={huntingSeason.endDate}
-                          onSelect={(day) =>
-                            setHuntingSeason((prev) => ({
-                              ...prev,
-                              endDate: day || prev.endDate,
-                            }))
-                          }
-                          initialFocus
-                        />
-                      </PopoverContent>
-                    )}
-                  </Popover>
-                  <p className="text-sm text-muted-foreground">Date officielle de fermeture de la campagne</p>
-                </div>
-              </div>
-
-              <div className="pt-4">
-                <div className="flex flex-col space-y-4">
-                  <div>
-                    <Label>Statut de la campagne</Label>
-                    <div className="flex flex-wrap items-center gap-3 mt-1.5">
-                      <div className="flex items-center gap-2">
-                        <Switch 
-                          id="campaign-active" 
-                          checked={huntingSeason.isActive} 
-                          onCheckedChange={(v) => {
-                            setHuntingSeason(prev => ({ 
-                              ...prev, 
-                              isActive: v,
-                              // Set default message when activating if empty
-                              notes: v && !prev.notes 
-                                ? "Campagne cynégétique de [ANNEE] ouverte. Il reste [COMPTEUR] jours avant la fermeture de la campagne." 
-                                : prev.notes,
-                              // Set default inactive message when deactivating if empty
-                              inactiveNotes: !v && !prev.inactiveNotes
-                                ? "Arrêt des activités de la campagne cynégétique pour [ANNEE]."
-                                : prev.inactiveNotes
-                            }));
-                          }} 
-                        />
-                        <Label htmlFor="campaign-active">{huntingSeason.isActive ? "Active" : "Inactive"}</Label>
-                      </div>
-                      {campaignLoaded && (
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <Badge variant="outline" className="bg-slate-50 text-slate-700 font-semibold">
-                            Saison {campaignYearLabel}
+            return (
+              <Card className="min-w-0 overflow-hidden">
+                <CardHeader className="border-b bg-slate-50/70 pb-4">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <CardTitle className="text-lg sm:text-xl">Référentiel des Armes</CardTitle>
+                      <CardDescription className="text-xs sm:text-sm mt-0.5">
+                        Gérez les types d&apos;armes ainsi que leurs marques et calibres associés pour la délivrance des permis.
+                      </CardDescription>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <Badge variant="outline" className="bg-white text-slate-700 border-slate-200 text-xs">
+                        {weaponTypes.length} type(s)
+                      </Badge>
+                      {selectedType && (
+                        <>
+                          <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-200 text-xs">
+                            {activeBrands.length} marque(s)
                           </Badge>
-                          <Badge
-                            variant="outline"
-                            className={
-                              huntingSeason.isActive && campaignDaysRemaining > 0
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200 font-semibold'
-                                : 'bg-red-50 text-red-700 border-red-200 font-semibold'
-                            }
-                          >
-                            {huntingSeason.isActive && campaignDaysRemaining > 0
-                              ? `${campaignDaysRemaining} jour${campaignDaysRemaining > 1 ? 's' : ''} restant${campaignDaysRemaining > 1 ? 's' : ''}`
-                              : 'Campagne clôturée'}
+                          <Badge variant="outline" className="bg-blue-50 text-blue-800 border-blue-200 text-xs">
+                            {activeCalibers.length} calibre(s)
                           </Badge>
-                        </div>
+                        </>
                       )}
                     </div>
                   </div>
-                  
-                  {huntingSeason.isActive ? (
-                    <div className="flex flex-col space-y-1.5 mt-2 bg-muted/30 p-4 rounded-md border">
-                      <div className="flex items-center justify-between mb-1">
-                        <Label htmlFor="campaign-notes">Note affichée aux agents (Campagne Active)</Label>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="h-8 w-8 p-0"
-                          onClick={() => setIsEditingNote(!isEditingNote)}
-                          title="Modifier le message"
-                        >
-                          <Edit className="h-4 w-4 text-slate-500 hover:text-slate-900" />
-                        </Button>
-                      </div>
-                      
-                      {isEditingNote ? (
-                        <>
-                          <Textarea 
-                            id="campaign-notes" 
-                            value={huntingSeason.notes} 
-                            onChange={(e) => setHuntingSeason(prev => ({ ...prev, notes: e.target.value }))}
-                            placeholder="Message diffusé aux agents... Utilisez [ANNEE] et [COMPTEUR] comme variables."
-                            className="resize-none font-medium"
-                            rows={3}
-                            autoFocus
-                          />
-                          <p className="text-xs text-muted-foreground mt-1">
-                            Les variables <strong>[ANNEE]</strong> et <strong>[COMPTEUR]</strong> seront remplacées dynamiquement par l&apos;année de la campagne ({campaignYearLabel}) et le nombre de jours restants ({campaignDaysRemaining}).
-                          </p>
-                        </>
-                      ) : (
-                        <div className="text-sm font-medium text-foreground bg-background p-3 border rounded-md min-h-[4rem] whitespace-pre-wrap">
-                          {huntingSeason.notes
-                            ? renderCampaignNotePreview(huntingSeason.notes)
-                            : <span className="text-muted-foreground italic">Aucune note définie</span>}
-                        </div>
-                      )}
+
+                  <div className="mt-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <div className="relative flex-1 min-w-[180px]">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                      <Input
+                        placeholder="Filtrer un type, une marque ou un calibre..."
+                        value={weaponSearch}
+                        onChange={(e) => setWeaponSearch(e.target.value)}
+                        className="pl-9 bg-white h-9 text-sm"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2 flex-1 sm:max-w-md">
+                      <Input
+                        placeholder="Nouveau type d'arme (ex: Fusil, Carabine)"
+                        value={newTypeLabel}
+                        onChange={(e) => setNewTypeLabel(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void addWeaponType();
+                          }
+                        }}
+                        className="bg-white h-9 text-sm"
+                      />
+                      <Button
+                        type="button"
+                        onClick={addWeaponType}
+                        className="h-9 bg-neutral-900 hover:bg-neutral-800 text-white whitespace-nowrap shrink-0"
+                      >
+                        <Plus className="mr-1.5 h-4 w-4 shrink-0" />
+                        Ajouter
+                      </Button>
+                    </div>
+                  </div>
+                </CardHeader>
+
+                <CardContent className="p-4 sm:p-5">
+                  {weaponTypes.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 p-10 text-center text-sm text-muted-foreground">
+                      Aucun type d&apos;arme enregistré. Ajoutez un type ci-dessus pour commencer.
                     </div>
                   ) : (
-                    <div className="flex flex-col space-y-1.5 mt-2 bg-red-50/70 p-4 rounded-md border border-red-200">
-                      <div className="flex items-center justify-between mb-1">
-                        <Label htmlFor="campaign-inactive-notes" className="text-red-800">Note affichée aux agents (Campagne Terminée)</Label>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="h-8 w-8 p-0 text-red-600 hover:bg-red-100 hover:text-red-900"
-                          onClick={() => setIsEditingInactiveNote(!isEditingInactiveNote)}
-                          title="Modifier le message"
-                        >
-                          <Edit className="h-4 w-4" />
-                        </Button>
-                      </div>
-                      
-                      {isEditingInactiveNote ? (
-                        <>
-                          <Textarea 
-                            id="campaign-inactive-notes" 
-                            value={huntingSeason.inactiveNotes} 
-                            onChange={(e) => setHuntingSeason(prev => ({ ...prev, inactiveNotes: e.target.value }))}
-                            placeholder="Message diffusé aux agents quand la campagne est fermée... Utilisez [ANNEE] comme variable."
-                            className="resize-none font-medium border-red-200 focus-visible:ring-red-500"
-                            rows={3}
-                            autoFocus
-                          />
-                          <p className="text-xs text-red-600/80 mt-1">
-                            La variable <strong>[ANNEE]</strong> sera remplacée dynamiquement par l&apos;année de la campagne ({campaignYearLabel}).
-                          </p>
-                        </>
-                      ) : (
-                        <div className="text-sm font-medium text-red-800 bg-background p-3 border border-red-200 rounded-md min-h-[4rem] whitespace-pre-wrap">
-                          {huntingSeason.inactiveNotes
-                            ? renderCampaignNotePreview(huntingSeason.inactiveNotes)
-                            : <span className="text-red-800/50 italic">Aucune note définie</span>}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-          {/* Section Armes: Types, Marques, Calibres */}
-          <Card className="min-w-0 overflow-hidden mt-6">
-            <CardHeader>
-              <CardTitle>Référentiel des Armes</CardTitle>
-              <CardDescription>Gérer les types d'armes et leurs marques et calibres associés.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex flex-col sm:flex-row gap-2">
-                <Input placeholder="Nouveau type (libellé)" value={newTypeLabel} onChange={(e) => setNewTypeLabel(e.target.value)} className="w-full" />
-                <Button onClick={addWeaponType} className="w-full sm:w-auto shrink-0">Ajouter</Button>
-              </div>
-              <Accordion
-                type="multiple"
-                value={openTypeIds}
-                onValueChange={(vals) => {
-                  const v = (vals as string[]);
-                  setOpenTypeIds(v);
-                  // Sélectionner le premier type ouvert pour charger ses données
-                  if (v.length > 0 && !v.includes(selectedWeaponTypeId)) {
-                    setSelectedWeaponTypeId(v[0]);
-                  } else if (v.length === 0) {
-                    setSelectedWeaponTypeId('');
-                  }
-                }}
-              >
-                {weaponTypes.length === 0 ? (
-                  <div className="text-sm text-muted-foreground">Aucun type d'arme. Ajoutez un type pour commencer.</div>
-                ) : (
-                  weaponTypes.map((t) => (
-                    <AccordionItem key={t.id} value={String(t.id)}>
-                      <AccordionTrigger className="flex items-center pr-8">
-                        <div className="flex items-center gap-3">
-                          <span className="font-medium">{t.label}</span>
-                          {t.isActive === false && <Badge variant="secondary">Inactif</Badge>}
-                        </div>
-                        <div className="ml-auto flex items-center">
-                          <span
-                            role="button"
-                            tabIndex={0}
-                            className="mr-2 inline-flex h-9 w-9 items-center justify-center rounded-md hover:bg-accent focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
-                            onClick={(e) => { e.stopPropagation(); openDeleteConfirm('type', String(t.id), t.label); }}
-                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openDeleteConfirm('type', String(t.id), t.label); } }}
-                          >
-                            <Trash2 className="h-4 w-4 text-red-600" />
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                      {/* Colonne gauche : Liste des types d'armes */}
+                      <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-slate-50/50 overflow-hidden">
+                        <div className="px-3.5 py-2.5 border-b border-slate-200 bg-white flex items-center justify-between">
+                          <span className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                            Types d&apos;armes
+                          </span>
+                          <span className="text-xs text-slate-500 tabular-nums">
+                            {filteredWeaponTypes.length}
                           </span>
                         </div>
-                      </AccordionTrigger>
-                      <AccordionContent>
-                        {(() => {
-                          const typeId = String(t.id);
-                          const brands = brandsByType[typeId] || [];
-                          const calibers = calibersByType[typeId] || [];
-                          const isLoading = !brandsByType[typeId] && !calibersByType[typeId];
-                          const isSelected = String(selectedWeaponTypeId) === typeId;
+                        <div className="p-2 space-y-1.5 max-h-[52vh] overflow-y-auto">
+                          {filteredWeaponTypes.length === 0 ? (
+                            <div className="p-4 text-center text-xs text-muted-foreground">
+                              Aucun type ne correspond à la recherche.
+                            </div>
+                          ) : (
+                            filteredWeaponTypes.map((t) => {
+                              const typeId = String(t.id);
+                              const isActive = typeId === activeTypeId;
+                              const bCount = brandsByType[typeId]?.length;
+                              const cCount = calibersByType[typeId]?.length;
+                              return (
+                                <div
+                                  key={typeId}
+                                  role="button"
+                                  tabIndex={0}
+                                  onClick={() => setSelectedWeaponTypeId(typeId)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      setSelectedWeaponTypeId(typeId);
+                                    }
+                                  }}
+                                  className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5 cursor-pointer transition-all ${
+                                    isActive
+                                      ? 'bg-neutral-900 text-white border-neutral-900 shadow-sm'
+                                      : 'bg-white text-slate-800 border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className="font-medium text-sm truncate">{t.label}</span>
+                                      {t.isActive === false && (
+                                        <Badge variant="secondary" className="text-[10px] shrink-0">
+                                          Inactif
+                                        </Badge>
+                                      )}
+                                    </div>
+                                    {(bCount !== undefined || cCount !== undefined) && (
+                                      <div className={`text-[11px] mt-0.5 ${isActive ? 'text-slate-300' : 'text-slate-500'}`}>
+                                        {bCount ?? 0} marque(s) · {cCount ?? 0} calibre(s)
+                                      </div>
+                                    )}
+                                  </div>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className={`h-8 w-8 shrink-0 ${
+                                      isActive
+                                        ? 'text-red-300 hover:text-white hover:bg-red-600/30'
+                                        : 'text-red-600 hover:bg-red-50'
+                                    }`}
+                                    title={`Supprimer ${t.label}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openDeleteConfirm('type', typeId, t.label);
+                                    }}
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </Button>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
 
-                          return (
+                      {/* Colonne droite : Détail Marques & Calibres du type sélectionné */}
+                      <div className="lg:col-span-8 space-y-3 min-w-0">
+                        {!selectedType ? (
+                          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/40 p-10 text-center text-sm text-muted-foreground">
+                            Sélectionnez un type d&apos;arme dans la colonne de gauche pour gérer ses marques et calibres.
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                                  Type sélectionné :
+                                </span>
+                                <span className="font-semibold text-sm text-slate-900 truncate">
+                                  {selectedType.label}
+                                </span>
+                              </div>
+                              {loadingWeapons && (
+                                <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  Chargement...
+                                </span>
+                              )}
+                            </div>
+
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                              <div className="space-y-2">
-                                <Label>Marques</Label>
-                                {isLoading ? (
-                                  <div className="p-3 text-center text-sm"><Loader2 className="inline h-4 w-4 animate-spin" /></div>
-                                ) : (
-                                  <div className="space-y-1">
-                                    {brands.length === 0 ? (
-                                      <div className="text-sm text-muted-foreground">Aucune marque</div>
+                              {/* Panneau Marques */}
+                              <div className="rounded-xl border border-slate-200 bg-white flex flex-col overflow-hidden">
+                                <div className="px-3.5 py-2.5 border-b bg-slate-50/70 flex items-center justify-between">
+                                  <Label className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                                    Marques associées
+                                  </Label>
+                                  <Badge variant="outline" className="bg-white text-[11px] tabular-nums">
+                                    {filteredBrands.length}
+                                  </Badge>
+                                </div>
+                                <div className="p-3 space-y-2 flex-1 flex flex-col">
+                                  <div className="flex gap-2">
+                                    <Input
+                                      placeholder="Nouvelle marque (ex: Beretta)"
+                                      value={newBrandLabel}
+                                      onChange={(e) => setNewBrandLabel(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          void addWeaponBrand();
+                                        }
+                                      }}
+                                      className="h-9 text-sm"
+                                    />
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      onClick={addWeaponBrand}
+                                      className="h-9 bg-neutral-900 hover:bg-neutral-800 text-white whitespace-nowrap shrink-0"
+                                    >
+                                      Ajouter
+                                    </Button>
+                                  </div>
+                                  <div className="space-y-1.5 max-h-[40vh] overflow-y-auto pr-0.5 pt-1">
+                                    {filteredBrands.length === 0 ? (
+                                      <div className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-muted-foreground">
+                                        Aucune marque enregistrée
+                                      </div>
                                     ) : (
-                                      brands.map((b) => (
-                                        <div key={b.id} className="flex items-center justify-between rounded-md border px-3 py-2 bg-white">
-                                          <span>{b.label}</span>
-                                          <Button variant="ghost" size="icon" onClick={() => { setSelectedWeaponTypeId(typeId); openDeleteConfirm('brand', b.id, b.label); }}><Trash2 className="h-4 w-4 text-red-600" /></Button>
+                                      filteredBrands.map((b) => (
+                                        <div
+                                          key={b.id}
+                                          className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 bg-slate-50/40 hover:bg-slate-50 text-sm"
+                                        >
+                                          <span className="truncate font-medium text-slate-800">{b.label}</span>
+                                          <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            className="h-7 w-7 text-red-600 hover:bg-red-50 shrink-0"
+                                            onClick={() => openDeleteConfirm('brand', b.id, b.label)}
+                                            title={`Supprimer ${b.label}`}
+                                          >
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                          </Button>
                                         </div>
                                       ))
                                     )}
                                   </div>
-                                )}
-                                <div className="flex gap-2 pt-1">
-                                  <Input placeholder="Nouvelle marque" value={isSelected ? newBrandLabel : ''} onChange={(e) => { setSelectedWeaponTypeId(typeId); setNewBrandLabel(e.target.value); }} />
-                                  <Button onClick={() => { setSelectedWeaponTypeId(typeId); addWeaponBrand(); }}>Ajouter</Button>
                                 </div>
                               </div>
-                              <div className="space-y-2">
-                                <Label>Calibres</Label>
-                                {isLoading ? (
-                                  <div className="p-3 text-center text-sm"><Loader2 className="inline h-4 w-4 animate-spin" /></div>
-                                ) : (
-                                  <div className="space-y-1">
-                                    {calibers.length === 0 ? (
-                                      <div className="text-sm text-muted-foreground">Aucun calibre</div>
+
+                              {/* Panneau Calibres */}
+                              <div className="rounded-xl border border-slate-200 bg-white flex flex-col overflow-hidden">
+                                <div className="px-3.5 py-2.5 border-b bg-slate-50/70 flex items-center justify-between">
+                                  <Label className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                                    Calibres associés
+                                  </Label>
+                                  <Badge variant="outline" className="bg-white text-[11px] tabular-nums">
+                                    {filteredCalibers.length}
+                                  </Badge>
+                                </div>
+                                <div className="p-3 space-y-2 flex-1 flex flex-col">
+                                  <div className="flex gap-2">
+                                    <Input
+                                      placeholder="Nouveau calibre (ex: Calibre 12)"
+                                      value={newCaliberLabel}
+                                      onChange={(e) => setNewCaliberLabel(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          void addWeaponCaliber();
+                                        }
+                                      }}
+                                      className="h-9 text-sm"
+                                    />
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      onClick={addWeaponCaliber}
+                                      className="h-9 bg-neutral-900 hover:bg-neutral-800 text-white whitespace-nowrap shrink-0"
+                                    >
+                                      Ajouter
+                                    </Button>
+                                  </div>
+                                  <div className="space-y-1.5 max-h-[40vh] overflow-y-auto pr-0.5 pt-1">
+                                    {filteredCalibers.length === 0 ? (
+                                      <div className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-muted-foreground">
+                                        Aucun calibre enregistré
+                                      </div>
                                     ) : (
-                                      calibers.map((c) => (
-                                        <div key={c.id} className="flex items-center justify-between rounded-md border px-3 py-2 bg-white">
-                                          <span>{c.label}</span>
-                                          <Button variant="ghost" size="icon" onClick={() => { setSelectedWeaponTypeId(typeId); openDeleteConfirm('caliber', c.id, c.label); }}><Trash2 className="h-4 w-4 text-red-600" /></Button>
+                                      filteredCalibers.map((c) => (
+                                        <div
+                                          key={c.id}
+                                          className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 bg-slate-50/40 hover:bg-slate-50 text-sm"
+                                        >
+                                          <span className="truncate font-medium text-slate-800">{c.label}</span>
+                                          <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            className="h-7 w-7 text-red-600 hover:bg-red-50 shrink-0"
+                                            onClick={() => openDeleteConfirm('caliber', c.id, c.label)}
+                                            title={`Supprimer ${c.label}`}
+                                          >
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                          </Button>
                                         </div>
                                       ))
                                     )}
                                   </div>
-                                )}
-                                <div className="flex gap-2 pt-1">
-                                  <Input placeholder="Nouveau calibre" value={isSelected ? newCaliberLabel : ''} onChange={(e) => { setSelectedWeaponTypeId(typeId); setNewCaliberLabel(e.target.value); }} />
-                                  <Button onClick={() => { setSelectedWeaponTypeId(typeId); addWeaponCaliber(); }}>Ajouter</Button>
                                 </div>
                               </div>
                             </div>
-                          );
-                        })()}
-                      </AccordionContent>
-                    </AccordionItem>
-                  ))
-                )}
-              </Accordion>
-            </CardContent>
-          </Card>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            );
+          })()}
           {/* Dialog de confirmation suppression (armes) */}
           <Dialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
             <DialogContent>
@@ -5196,37 +5164,8 @@ export default function Settings() {
                   </Dialog>
                 </TabsContent>
 
-                {/* Sous-onglet 2 : Zones Protégées & Visibilité */}
+                {/* Sous-onglet 2 : Zones Protégées (le filtrage régional a été déplacé dans Gestion des comptes > Options administratives) */}
                 <TabsContent value="types-zones-protegees" className="mt-0 space-y-5">
-                  {/* Règle de visibilité régionale dédiée aux zones protégées */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-blue-50/80 border border-blue-200 rounded-xl px-4 py-3.5">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Filter className="h-4 w-4 text-blue-700 shrink-0" />
-                        <Label htmlFor="regional-filter-toggle" className="text-sm font-semibold text-blue-950 cursor-pointer">
-                          Filtrage régional des zones protégées
-                        </Label>
-                        <Badge variant={enableRegionalFilterProtectedZones ? 'default' : 'secondary'} className="text-[11px]">
-                          {enableRegionalFilterProtectedZones ? 'Activé' : 'Désactivé'}
-                        </Badge>
-                      </div>
-                      <p className="text-xs text-blue-800">
-                        {enableRegionalFilterProtectedZones
-                          ? 'Les agents régionaux et de secteur voient uniquement les zones protégées situées dans leur région.'
-                          : 'Tous les agents peuvent consulter l’ensemble des zones protégées sur la carte nationale.'}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-                      <Switch
-                        id="regional-filter-toggle"
-                        checked={enableRegionalFilterProtectedZones}
-                        onCheckedChange={saveRegionalFilterSetting}
-                        disabled={loadingRegionalFilter}
-                        className="data-[state=checked]:bg-blue-600"
-                      />
-                    </div>
-                  </div>
-
                   {/* Catalogue des types de zones protégées */}
                   <Card className="border border-blue-100 shadow-none">
                     <CardHeader className="pb-3 border-b bg-slate-50/60">
@@ -5760,10 +5699,11 @@ export default function Settings() {
             </CardHeader>
             <CardContent>
               <Tabs defaultValue="add-shapefile" className="w-full">
-                <TabsList className="grid w-full grid-cols-2 md:grid-cols-3">
+                <TabsList className="grid w-full grid-cols-2 md:grid-cols-4">
                   <TabsTrigger value="add-shapefile">Ajouter une couche .shp (shapefile)</TabsTrigger>
                   <TabsTrigger value="modify-statuses">Modifier Statuts</TabsTrigger>
                   <TabsTrigger value="delete-zone">Gérer / Supprimer Couches</TabsTrigger>
+                  <TabsTrigger value="localites-subtab">Localités</TabsTrigger>
                 </TabsList>
 
                 {/* Ajouter une couche shapefile */}
@@ -5789,7 +5729,7 @@ export default function Settings() {
                       <Label>Niveau</Label>
                       <Select value={statusLevel} onValueChange={(v) => {
                         setStatusLevel(v as any);
-                        // Reset cascade
+                        // Reset cascade (le useEffect déterministe recharge les entités)
                         setSelectedRegionId('');
                         setSelectedDepartementId('');
                         setSelectedEntityId('');
@@ -5797,7 +5737,6 @@ export default function Settings() {
                         setDepartementsList([]);
                         setCommunesList([]);
                         setArrondissementsList([]);
-                        void loadStatusEntities(v as any);
                       }}>
                         <SelectTrigger id="levelSelect"><SelectValue placeholder="Choisir un niveau" /></SelectTrigger>
                         <SelectContent>
@@ -5900,7 +5839,21 @@ export default function Settings() {
                     <div className="space-y-1.5 md:col-span-3">
                       <Label>Entité</Label>
                       <Select value={selectedEntityId || ''} onValueChange={(v) => { setSelectedEntityId(v); const found = statusEntities.find(e => String(e.id) === String(v)); setSelectedEntityName(found?.name || ''); const nextStatus = (found?.statut || statusChoice) as string; setStatusChoice(nextStatus); const nextColor = found?.color || STATUS_COLOR[nextStatus] || STATUS_COLOR.unknown; setColorChoice(nextColor); }}>
-                        <SelectTrigger id="entitySelect"><SelectValue placeholder={statusLevel ? `Sélectionner une ${statusLevel}` : 'Sélectionner une entité'} /></SelectTrigger>
+                        <SelectTrigger id="entitySelect">
+                          <SelectValue
+                            placeholder={
+                              statusLevel === 'region'
+                                ? 'Sélectionner une région'
+                                : statusLevel === 'departement'
+                                ? 'Sélectionner un département'
+                                : statusLevel === 'commune'
+                                ? 'Sélectionner une commune'
+                                : statusLevel === 'arrondissement'
+                                ? 'Sélectionner un arrondissement'
+                                : 'Sélectionner une entité'
+                            }
+                          />
+                        </SelectTrigger>
                         <SelectContent>
                           {statusEntities.map(e => (
                             <SelectItem key={String(e.id)} value={String(e.id)}>{e.name}</SelectItem>
@@ -5971,6 +5924,54 @@ export default function Settings() {
                   <LayerTableManagerPanel
                     zoneTypes={zoneTypes}
                     protectedZoneTypes={protectedZoneTypes}
+                  />
+                </TabsContent>
+
+                {/* Sous-onglet 4 : Localités de Référence (intégré dans Régions et Shp) */}
+                <TabsContent value="localites-subtab" className="pt-4 space-y-5">
+                  <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                    <div className="min-w-0">
+                      <h3 className="text-base sm:text-lg font-bold flex items-center gap-2 text-slate-900">
+                        <MapPin className="h-5 w-5 text-green-700 shrink-0" />
+                        <span>Gestion des Localités de Référence</span>
+                      </h3>
+                      <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
+                        Consultez, modifiez ou importez de nouvelles localités de référence pour le Sénégal. L&apos;attribution administrative est gérée spatialement à la volée.
+                      </p>
+                    </div>
+                    <div className="flex flex-col sm:flex-row flex-wrap gap-2 w-full md:w-auto shrink-0">
+                      <Button
+                        variant="outline"
+                        className="w-full sm:w-auto flex items-center justify-center gap-2 whitespace-nowrap"
+                        onClick={() => {
+                          setImportShpFile(null);
+                          setImportShxFile(null);
+                          setImportDbfFile(null);
+                          setImportPrjFile(null);
+                          setImportCsvGeojFile(null);
+                          setLocalitesImportOpen(true);
+                        }}
+                      >
+                        <Upload className="h-4 w-4 shrink-0" /> Importation de masse
+                      </Button>
+                      <Button
+                        className="w-full sm:w-auto flex items-center justify-center gap-2 bg-neutral-900 hover:bg-neutral-800 text-white whitespace-nowrap"
+                        onClick={() => {
+                          setLocaliteFormMode('create');
+                          setCurrentLocalite({ nom: '', latitude: '', longitude: '' });
+                          setLocaliteFormOpen(true);
+                        }}
+                      >
+                        <Plus className="h-4 w-4 shrink-0" /> Nouvelle localité
+                      </Button>
+                    </div>
+                  </div>
+
+                  <LayerTableManagerPanel
+                    zoneTypes={zoneTypes}
+                    protectedZoneTypes={protectedZoneTypes}
+                    fixedTable="localites"
+                    refreshKey={localitesRefreshKey}
                   />
                 </TabsContent>
               </Tabs>
@@ -6980,51 +6981,7 @@ export default function Settings() {
           </Dialog>
         </TabsContent>
 
-        {/* Onglet Localités - Gestion des localités de référence */}
-        <TabsContent value="localites">
-          <Card className="min-w-0 overflow-hidden">
-            <CardHeader className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-              <div>
-                <CardTitle className="text-xl font-bold flex items-center gap-2">
-                  <MapPin className="h-6 w-6 text-green-700" />
-                  Gestion des Localités de Référence
-                </CardTitle>
-                <CardDescription>
-                  Consultez, modifiez ou importez de nouvelles localités de référence pour le Sénégal. L'attribution administrative est gérée spatialement à la volée.
-                </CardDescription>
-              </div>
-              <div className="flex flex-col sm:flex-row flex-wrap gap-2 w-full md:w-auto">
-                <Button variant="outline" className="w-full sm:w-auto flex items-center justify-center gap-2" onClick={() => {
-                  setImportShpFile(null);
-                  setImportShxFile(null);
-                  setImportDbfFile(null);
-                  setImportPrjFile(null);
-                  setImportCsvGeojFile(null);
-                  setLocalitesImportOpen(true);
-                }}>
-                  <Upload className="h-4 w-4 shrink-0" /> Importation de masse
-                </Button>
-                <Button className="w-full sm:w-auto flex items-center justify-center gap-2 bg-neutral-900 hover:bg-neutral-800 text-white" onClick={() => {
-                  setLocaliteFormMode('create');
-                  setCurrentLocalite({ nom: '', latitude: '', longitude: '' });
-                  setLocaliteFormOpen(true);
-                }}>
-                  <Plus className="h-4 w-4 shrink-0" /> Nouvelle localité
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              {/* Explorateur & Éditeur complet identique à « Régions et Shp » : colonnes complètes, édition, suppression par élément/sélection et vidage complet */}
-              <LayerTableManagerPanel
-                zoneTypes={zoneTypes}
-                protectedZoneTypes={protectedZoneTypes}
-                fixedTable="localites"
-                refreshKey={localitesRefreshKey}
-              />
-            </CardContent>
-          </Card>
-          
-        {/* Dialog Ajout/Édition Localité */}
+        {/* Dialogs Localités (montés globalement pour le sous-onglet Régions et Shp > Localités) */}
         <Dialog open={localiteFormOpen} onOpenChange={setLocaliteFormOpen}>
           <DialogContent className="sm:max-w-[450px]">
             <DialogHeader>
@@ -7284,7 +7241,6 @@ export default function Settings() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
-      </TabsContent>
 
       {/* Onglet Carnet de Chasse & Carte Permis PDF */}
       <TabsContent value="carnet-design" className="min-w-0">

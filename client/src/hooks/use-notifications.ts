@@ -318,6 +318,10 @@ export function useNotifications(enabled = true, userId?: number | null) {
         window.dispatchEvent(new CustomEvent('carnet-socket-updated', { detail: payload }));
       });
 
+      socket.on('carnet:design-updated', () => {
+        queryClient.invalidateQueries({ queryKey: ['/api/settings/carnet-design'] });
+      });
+
       socket.on('notification', (payload: { title?: string; body?: string; data?: { type?: string } }) => {
         const title = payload?.title || 'Notification';
         const body = payload?.body || '';

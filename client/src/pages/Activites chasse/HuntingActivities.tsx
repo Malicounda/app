@@ -174,7 +174,7 @@ export default function HuntingActivities() {
     document.title = 'Carnet de Chasse Numérique | SCoDiPP_Ch';
   }, []);
 
-  const isGuide = user?.role === 'hunting-guide';
+  const isGuide = user?.role === 'hunting-guide' || user?.role === 'guide';
   const carnetDesign = useResolvedCarnetDesign({
     userId: user?.id ?? null,
     isGuide,

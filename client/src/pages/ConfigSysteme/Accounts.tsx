@@ -1,10 +1,11 @@
 import AddAgentForm from "@/components/agents/AddAgentForm";
+import HuntingCampaignCard from "@/components/settings/HuntingCampaignCard";
 import NavMenuVisibilityTab from "@/components/superadmin/NavMenuVisibilityTab";
 import PartnerApiAccountsTab, { type PartnerDirectoryItem } from "@/components/superadmin/PartnerApiAccountsTab";
 import { MsnBuddyIcon } from "@/components/superadmin/PartnerAllowedContactsManager";
 import { exportMultiSheetExcel } from "@/lib/excelWorkbook";
 import AgentForm from "@/components/agents/AgentForm";
-// ResponsivePage removed: MainLayout supplies the page-frame wrapper
+import { Checkbox } from "@/components/ui/checkbox";
 import {
     AlertDialog,
     AlertDialogAction,
@@ -66,7 +67,7 @@ import { isUserSuperAdmin } from "@/utils/navigation";
 import { apiRequest } from "@/lib/queryClient";
 import { exportArrayToCsv } from "@/utils/export";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Laptop, LayoutGrid, Settings2, Users as UsersIcon } from "lucide-react";
+import { Filter, KeyRound, Laptop, LayoutGrid, MapPin, Settings2, Users as UsersIcon } from "lucide-react";
 
 type UserActivitySummary = {
   userId: number;
@@ -145,15 +146,91 @@ export default function Accounts() {
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+  const [deletingGuide, setDeletingGuide] = useState<Guide | null>(null);
   const [isEditAgentDialogOpen, setIsEditAgentDialogOpen] = useState(false);
-  const [isDeleteAllHuntersDialogOpen, setIsDeleteAllHuntersDialogOpen] = useState(false);
-  const [isDeleteAllGuidesDialogOpen, setIsDeleteAllGuidesDialogOpen] = useState(false);
   const [isSuspensionDialogOpen, setIsSuspensionDialogOpen] = useState(false);
   const [suspensionAction, setSuspensionAction] = useState<'suspend' | 'reactivate'>('suspend');
   const [isAddAgentDialogOpen, setIsAddAgentDialogOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
-  const [currentPage, setCurrentPage] = useState<Record<TabKey, number>>({ allUsers: 1, admins: 1, agents: 1, subagents: 1, guides: 1, hunters: 1, amodiataires: 1, kpiObservers: 1 });
-  const itemsPerPage = 5;
+  const [onlyOnline, setOnlyOnline] = useState(false);
+  const [selectedIdsByTab, setSelectedIdsByTab] = useState<Partial<Record<TabKey, number[]>>>({});
+  const [bulkDeleteTarget, setBulkDeleteTarget] = useState<{
+    tab: TabKey;
+    ids: number[];
+    label: string;
+  } | null>(null);
+
+  // --- Feature flag: filtrage régional des zones protégées ---
+  const { data: regionalProtectedFilterData, isLoading: isLoadingRegionalProtectedFilter } = useQuery<{ enabled: boolean }>({
+    queryKey: ["/api/settings/regional-filter-protected-zones"],
+    queryFn: async () =>
+      apiRequest<{ enabled: boolean }>({
+        url: "/api/settings/regional-filter-protected-zones",
+        method: "GET",
+      }),
+    refetchOnWindowFocus: false,
+  });
+
+  const toggleRegionalProtectedFilterMutation = useMutation({
+    mutationFn: async (enabled: boolean) =>
+      apiRequest<{ enabled: boolean }>({
+        url: "/api/settings/regional-filter-protected-zones",
+        method: "POST",
+        data: { enabled },
+      }),
+    onSuccess: (_data, enabled) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/settings/regional-filter-protected-zones"] });
+      toast({
+        title: "Paramètre mis à jour",
+        description: enabled
+          ? "Filtrage régional des zones protégées activé."
+          : "Filtrage régional des zones protégées désactivé.",
+      });
+    },
+    onError: (err: any) => {
+      toast({
+        variant: "destructive",
+        title: "Erreur",
+        description: err?.response?.data?.message || "Échec de la mise à jour du filtrage régional.",
+      });
+    },
+  });
+
+  // --- Feature flag: visibilité des zones amodiées sur la carte des amodiataires ---
+  const { data: amodiataireMapZonesData, isLoading: isLoadingAmodiataireMapZones } = useQuery<{ enabled: boolean }>({
+    queryKey: ["/api/settings/amodiataire-map-zones"],
+    queryFn: async () =>
+      apiRequest<{ enabled: boolean }>({
+        url: "/api/settings/amodiataire-map-zones",
+        method: "GET",
+      }),
+    refetchOnWindowFocus: false,
+  });
+
+  const toggleAmodiataireMapZonesMutation = useMutation({
+    mutationFn: async (enabled: boolean) =>
+      apiRequest<{ enabled: boolean }>({
+        url: "/api/settings/amodiataire-map-zones",
+        method: "POST",
+        data: { enabled },
+      }),
+    onSuccess: (_data, enabled) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/settings/amodiataire-map-zones"] });
+      toast({
+        title: "Paramètre mis à jour",
+        description: enabled
+          ? "Les amodiataires peuvent visualiser leurs zones amodiées sur la carte."
+          : "Les zones amodiées sont désormais masquées sur la carte des amodiataires.",
+      });
+    },
+    onError: (err: any) => {
+      toast({
+        variant: "destructive",
+        title: "Erreur",
+        description: err?.response?.data?.message || "Échec de la mise à jour de l'option carte amodiataires.",
+      });
+    },
+  });
 
   // --- Feature flag: override national pour agents ---
   const { data: nationalOverrideData, isLoading: isLoadingOverride } = useQuery<{ enabled: boolean}>({
@@ -359,22 +436,42 @@ export default function Accounts() {
   console.log('[Accounts.tsx] Agents Régionaux filtrés:', agents);
   console.log('[Accounts.tsx] Agents Secteurs filtrés:', subAgents);
 
-  // Filtrage des utilisateurs par recherche
-  const filterUsers = <T extends { username?: string | null; firstName?: string | null; lastName?: string | null; email?: string | null; phone?: string | null; region?: string | null }>(userList: T[]): T[] => {
-    const searchLower = searchTerm.toLowerCase();
-    return userList.filter(user =>
-      (user.username || "").toLowerCase().includes(searchLower) ||
-      (user.firstName || "").toLowerCase().includes(searchLower) ||
-      (user.lastName || "").toLowerCase().includes(searchLower) ||
-      (user.email || "").toLowerCase().includes(searchLower) ||
-      (user.phone || "").toLowerCase().includes(searchLower) ||
-      (user.region || "").toLowerCase().includes(searchLower)
-    );
+  // Filtrage des utilisateurs par recherche + filtre "En ligne"
+  const filterUsers = <T extends { id?: number; username?: string | null; firstName?: string | null; lastName?: string | null; email?: string | null; phone?: string | null; region?: string | null }>(userList: T[]): T[] => {
+    const searchLower = searchTerm.trim().toLowerCase();
+    return userList.filter((user) => {
+      if (onlyOnline && (!user.id || !userActivityMap.get(user.id)?.isOnline)) {
+        return false;
+      }
+      if (!searchLower) return true;
+      return (
+        (user.username || "").toLowerCase().includes(searchLower) ||
+        (user.firstName || "").toLowerCase().includes(searchLower) ||
+        (user.lastName || "").toLowerCase().includes(searchLower) ||
+        (user.email || "").toLowerCase().includes(searchLower) ||
+        (user.phone || "").toLowerCase().includes(searchLower) ||
+        (user.region || "").toLowerCase().includes(searchLower)
+      );
+    });
   };
 
-  // Filtrage des guides par recherche
-  const filteredGuides = guides.filter(guide => {
-    const searchLower = searchTerm.toLowerCase();
+  // Résoudre le compte utilisateur associé à un guide
+  const findGuideUser = (guide: Guide): User | undefined =>
+    users.find(
+      (u) =>
+        (guide.userId != null && u.id === guide.userId) ||
+        (u.guideId != null && u.guideId === guide.id)
+    );
+
+  // Filtrage des guides par recherche + filtre "En ligne"
+  const filteredGuides = guides.filter((guide) => {
+    if (onlyOnline) {
+      const linkedUser = findGuideUser(guide);
+      const uid = guide.userId ?? linkedUser?.id;
+      if (!uid || !userActivityMap.get(uid)?.isOnline) return false;
+    }
+    const searchLower = searchTerm.trim().toLowerCase();
+    if (!searchLower) return true;
     return (
       guide.lastName.toLowerCase().includes(searchLower) ||
       guide.firstName.toLowerCase().includes(searchLower) ||
@@ -386,14 +483,32 @@ export default function Accounts() {
     );
   });
 
-  // Pagination pour chaque onglet
-  const getPaginatedData = (data: any[], tab: TabKey) => {
-    const startIndex = (currentPage[tab] - 1) * itemsPerPage;
-    const endIndex = startIndex + itemsPerPage;
-    return data.slice(startIndex, endIndex);
+  // Helpers sélection multiple par onglet (hors administrateurs)
+  const toggleRowSelection = (tab: TabKey, id: number) => {
+    setSelectedIdsByTab((prev) => {
+      const current = prev[tab] || [];
+      const next = current.includes(id)
+        ? current.filter((x) => x !== id)
+        : [...current, id];
+      return { ...prev, [tab]: next };
+    });
   };
 
-  const getTotalPages = (data: any[]) => Math.ceil(data.length / itemsPerPage);
+  const toggleSelectAllInTab = (tab: TabKey, eligibleIds: number[]) => {
+    setSelectedIdsByTab((prev) => {
+      const current = prev[tab] || [];
+      const allSelected =
+        eligibleIds.length > 0 && eligibleIds.every((id) => current.includes(id));
+      return {
+        ...prev,
+        [tab]: allSelected ? [] : eligibleIds,
+      };
+    });
+  };
+
+  const clearTabSelection = (tab: TabKey) => {
+    setSelectedIdsByTab((prev) => ({ ...prev, [tab]: [] }));
+  };
 
   // Mutation pour réinitialiser le mot de passe d'un utilisateur
   const resetPasswordMutation = useMutation({
@@ -425,65 +540,67 @@ export default function Accounts() {
     },
   });
 
-  // Mutation pour supprimer tous les chasseurs
-  const deleteAllHuntersMutation = useMutation({
-    mutationFn: async () => {
-      const promises = hunters.map(hunter =>
-        apiRequest({
-          url: `/api/users/${hunter.id}?force=true`,
-          method: "DELETE",
-        })
-      );
-      const results = await Promise.allSettled(promises);
-      const successful = results.filter(r => r.status === "fulfilled").length;
-      const failed = results.filter(r => r.status === "rejected").length;
-      return { successful, failed };
-    },
-    onSuccess: (data) => {
-      toast({
-        title: "Chasseurs supprimés",
-        description: `${data.successful} chasseurs ont été supprimés avec succès. ${data.failed} suppressions ont échoué.`,
+  // Mutation unifiée pour supprimer un guide de chasse individuellement
+  const deleteGuideMutation = useMutation({
+    mutationFn: async (guideId: number) => {
+      return apiRequest({
+        url: `/api/guides/${guideId}?force=true`,
+        method: "DELETE",
       });
-      setIsDeleteAllHuntersDialogOpen(false);
-      queryClient.invalidateQueries({ queryKey: ["/api/users"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/hunters"] });
     },
-    onError: () => {
+    onSuccess: () => {
+      toast({
+        title: "Guide de chasse supprimé",
+        description: "Le guide de chasse et son compte associé ont été supprimés.",
+      });
+      setDeletingGuide(null);
+      queryClient.invalidateQueries({ queryKey: ["/api/guides/with-users"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/guides"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/users"] });
+    },
+    onError: (error: any) => {
       toast({
         variant: "destructive",
         title: "Erreur",
-        description: "Échec de la suppression des chasseurs.",
+        description: error?.response?.data?.message || "Échec de la suppression du guide de chasse.",
       });
     },
   });
 
-  // Mutation pour supprimer tous les guides de chasse
-  const deleteAllGuidesMutation = useMutation({
-    mutationFn: async () => {
-      const promises = guides.map(guide =>
+  // Mutation unifiée pour suppression groupée de la sélection dans un onglet (hors admins)
+  const bulkDeleteMutation = useMutation({
+    mutationFn: async ({ tab, ids }: { tab: TabKey; ids: number[] }) => {
+      const promises = ids.map((id) =>
         apiRequest({
-          url: `/api/guides/${guide.id}?force=true`,
+          url: tab === "guides" ? `/api/guides/${id}?force=true` : `/api/users/${id}?force=true`,
           method: "DELETE",
         })
       );
       const results = await Promise.allSettled(promises);
-      const successful = results.filter(r => r.status === "fulfilled").length;
-      const failed = results.filter(r => r.status === "rejected").length;
-      return { successful, failed };
+      const successful = results.filter((r) => r.status === "fulfilled").length;
+      const failed = results.filter((r) => r.status === "rejected").length;
+      return { tab, successful, failed };
     },
-    onSuccess: (data) => {
+    onSuccess: ({ tab, successful, failed }) => {
       toast({
-        title: "Guides de chasse supprimés",
-        description: `${data.successful} guides ont été supprimés avec succès. ${data.failed} suppressions ont échoué.`,
+        title: "Suppression groupée effectuée",
+        description:
+          failed > 0
+            ? `${successful} compte(s) supprimé(s), ${failed} échec(s).`
+            : `${successful} compte(s) supprimé(s) avec succès.`,
       });
-      setIsDeleteAllGuidesDialogOpen(false);
+      clearTabSelection(tab);
+      setBulkDeleteTarget(null);
+      queryClient.invalidateQueries({ queryKey: ["/api/users"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/hunters"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/guides/with-users"] });
       queryClient.invalidateQueries({ queryKey: ["/api/guides"] });
     },
     onError: () => {
       toast({
         variant: "destructive",
         title: "Erreur",
-        description: "Échec de la suppression des guides.",
+        description: "Échec de la suppression groupée.",
       });
     },
   });
@@ -677,23 +794,95 @@ export default function Accounts() {
     });
   };
 
-  // Rendu de tableau d'utilisateurs
+  // Rendu de tableau d'utilisateurs (liste défilable sans pagination + sélection multiple hors admins)
   const renderUsersTable = (userList: User[], tab: TabKey) => {
     const filteredList = filterUsers(userList);
-    const paginatedList = getPaginatedData(filteredList, tab);
-    const totalPages = getTotalPages(filteredList);
-    const startIndex = (currentPage[tab] - 1) * itemsPerPage;
-    const endIndex = Math.min(startIndex + itemsPerPage, filteredList.length);
-    const hideId = tab === 'agents' || tab === 'subagents' || tab === 'hunters' || tab === 'admins' || tab === 'allUsers' || tab === 'amodiataires' || tab === 'kpiObservers';
-    const emptyColSpan = hideId ? 9 : 10; // (optional ID) + username + nom + prenom + email + phone + region + presence/appareil + securite mdp + actions
+    const hideId =
+      tab === 'agents' ||
+      tab === 'subagents' ||
+      tab === 'hunters' ||
+      tab === 'admins' ||
+      tab === 'allUsers' ||
+      tab === 'amodiataires' ||
+      tab === 'kpiObservers';
+    const allowBulkSelect = tab !== 'admins';
+    const eligibleUsers = allowBulkSelect
+      ? filteredList.filter((u) => u.role !== 'admin' && !(u as any).isSuperAdmin)
+      : [];
+    const eligibleIds = eligibleUsers.map((u) => u.id);
+    const selectedIds = (selectedIdsByTab[tab] || []).filter((id) => eligibleIds.includes(id));
+    const allEligibleSelected =
+      eligibleIds.length > 0 && eligibleIds.every((id) => selectedIds.includes(id));
+    const someSelected = selectedIds.length > 0 && !allEligibleSelected;
+
+    const emptyColSpan = (hideId ? 9 : 10) + (allowBulkSelect ? 1 : 0);
+    const tabLabelMap: Record<TabKey, string> = {
+      allUsers: "utilisateur(s)",
+      admins: "administrateur(s)",
+      agents: "agent(s) régional(aux)",
+      subagents: "agent(s) de secteur",
+      guides: "guide(s) de chasse",
+      hunters: "chasseur(s)",
+      amodiataires: "amodiataire(s)",
+      kpiObservers: "superviseur(s) KPI",
+    };
 
     return (
-      <>
-        <div className="w-full overflow-x-auto border border-gray-200 rounded-md">
+      <div className="space-y-3">
+        {allowBulkSelect && selectedIds.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50/80 px-3 py-2 text-xs">
+            <div className="flex items-center gap-2 font-medium text-red-900">
+              <Badge variant="destructive" className="text-[11px]">
+                {selectedIds.length} sélectionné(s)
+              </Badge>
+              <span className="hidden sm:inline">
+                Prêt pour une action groupée (les comptes administrateurs sont protégés).
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => clearTabSelection(tab)}
+                className="h-8 text-xs whitespace-nowrap shrink-0 bg-white"
+              >
+                Désélectionner
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={() =>
+                  setBulkDeleteTarget({
+                    tab,
+                    ids: selectedIds,
+                    label: tabLabelMap[tab],
+                  })
+                }
+                className="h-8 text-xs whitespace-nowrap shrink-0"
+              >
+                <Trash2 className="mr-1.5 h-3.5 w-3.5 shrink-0" />
+                Supprimer la sélection ({selectedIds.length})
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <div className="w-full max-h-[60vh] overflow-y-auto overflow-x-auto border border-gray-200 rounded-md bg-white">
           <Table className="min-w-full text-sm">
-          <TableCaption>Liste des utilisateurs</TableCaption>
-          <TableHeader>
+          <TableHeader className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur border-b">
             <TableRow>
+              {allowBulkSelect && (
+                <TableHead className="w-10 text-center">
+                  <Checkbox
+                    checked={allEligibleSelected ? true : someSelected ? "indeterminate" : false}
+                    disabled={eligibleIds.length === 0}
+                    onCheckedChange={() => toggleSelectAllInTab(tab, eligibleIds)}
+                    aria-label="Tout sélectionner dans cet onglet"
+                  />
+                </TableHead>
+              )}
               {!hideId && (<TableHead className="hidden md:table-cell">ID</TableHead>)}
               <TableHead>Nom d'utilisateur</TableHead>
               <TableHead>Nom</TableHead>
@@ -707,15 +896,31 @@ export default function Accounts() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {paginatedList.length === 0 ? (
+            {filteredList.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={emptyColSpan} className="text-center">
-                  Aucun utilisateur trouvé
+                <TableCell colSpan={emptyColSpan} className="text-center py-8 text-muted-foreground">
+                  {onlyOnline ? "Aucun utilisateur actuellement en ligne dans cet onglet" : "Aucun utilisateur trouvé"}
                 </TableCell>
               </TableRow>
             ) : (
-              paginatedList.map((user) => (
-                <TableRow key={user.id}>
+              filteredList.map((user) => {
+                const isProtectedAdmin = user.role === 'admin' || Boolean((user as any).isSuperAdmin);
+                const isSelected = allowBulkSelect && selectedIds.includes(user.id);
+                return (
+                <TableRow key={user.id} className={isSelected ? "bg-red-50/40" : undefined}>
+                  {allowBulkSelect && (
+                    <TableCell className="w-10 text-center">
+                      {!isProtectedAdmin ? (
+                        <Checkbox
+                          checked={isSelected}
+                          onCheckedChange={() => toggleRowSelection(tab, user.id)}
+                          aria-label={`Sélectionner ${user.username}`}
+                        />
+                      ) : (
+                        <span className="text-xs text-slate-300" title="Compte administrateur protégé">-</span>
+                      )}
+                    </TableCell>
+                  )}
                   {!hideId && (<TableCell className="hidden md:table-cell">{user.id}</TableCell>)}
                   <TableCell className="font-medium">
                     <div className="flex items-center gap-2">
@@ -879,54 +1084,96 @@ export default function Accounts() {
                     </DropdownMenu>
                   </TableCell>
                 </TableRow>
-              ))
+                );
+              })
             )}
           </TableBody>
           </Table>
         </div>
 
-        <div className="p-3 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 text-sm mt-4 sticky bottom-0 bg-white/95 backdrop-blur border-t rounded-b-md z-20 pointer-events-auto">
-          <div className="text-muted-foreground">
-            {filteredList.length > 0 ? `Affichage de ${startIndex + 1} à ${endIndex} sur ${filteredList.length} utilisateurs` : "Aucun résultat"}
-          </div>
-          <div className="flex gap-2 sm:ml-auto">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setCurrentPage({ ...currentPage, [tab]: Math.max(1, currentPage[tab] - 1) })}
-              disabled={currentPage[tab] === 1}
+        <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50/70 border rounded-md">
+          <span>
+            {filteredList.length > 0
+              ? `${filteredList.length} ${tabLabelMap[tab]} affiché(s)${onlyOnline ? " (en ligne uniquement)" : ""}`
+              : "Aucun résultat"}
+          </span>
+          {allowBulkSelect && eligibleIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => toggleSelectAllInTab(tab, eligibleIds)}
+              className="text-slate-700 hover:text-slate-900 font-medium underline-offset-2 hover:underline whitespace-nowrap"
             >
-              Précédent
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setCurrentPage({ ...currentPage, [tab]: currentPage[tab] + 1 })}
-              disabled={currentPage[tab] >= totalPages}
-            >
-              Suivant
-            </Button>
-          </div>
+              {allEligibleSelected ? "Tout désélectionner" : `Tout sélectionner (${eligibleIds.length})`}
+            </button>
+          )}
         </div>
-      </>
+      </div>
     );
   };
 
-  // Rendu du tableau des guides de chasse
+  // Rendu du tableau des guides de chasse (liste défilable + menu Actions complet + sélection multiple)
   const renderGuidesTable = () => {
-    const paginatedGuides = getPaginatedData(filteredGuides, 'guides');
-    const totalPages = getTotalPages(filteredGuides);
-    const startIndex = (currentPage.guides - 1) * itemsPerPage;
-    const endIndex = Math.min(startIndex + itemsPerPage, filteredGuides.length);
-    const emptyColSpan = 8; // username + nom + prenom + telephone + zone + region + idNumber + actions
+    const eligibleIds = filteredGuides.map((g) => g.id);
+    const selectedIds = (selectedIdsByTab.guides || []).filter((id) => eligibleIds.includes(id));
+    const allSelected =
+      eligibleIds.length > 0 && eligibleIds.every((id) => selectedIds.includes(id));
+    const someSelected = selectedIds.length > 0 && !allSelected;
+    const emptyColSpan = 10;
 
     return (
-      <>
-        <div className="overflow-x-auto">
-          <Table>
-          <TableCaption>Liste des guides de chasse</TableCaption>
-          <TableHeader>
+      <div className="space-y-3">
+        {selectedIds.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50/80 px-3 py-2 text-xs">
+            <div className="flex items-center gap-2 font-medium text-red-900">
+              <Badge variant="destructive" className="text-[11px]">
+                {selectedIds.length} guide(s) sélectionné(s)
+              </Badge>
+              <span className="hidden sm:inline">
+                Suppression définitive des fiches et comptes associés.
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => clearTabSelection("guides")}
+                className="h-8 text-xs whitespace-nowrap shrink-0 bg-white"
+              >
+                Désélectionner
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={() =>
+                  setBulkDeleteTarget({
+                    tab: "guides",
+                    ids: selectedIds,
+                    label: "guide(s) de chasse",
+                  })
+                }
+                className="h-8 text-xs whitespace-nowrap shrink-0"
+              >
+                <Trash2 className="mr-1.5 h-3.5 w-3.5 shrink-0" />
+                Supprimer la sélection ({selectedIds.length})
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <div className="w-full max-h-[60vh] overflow-y-auto overflow-x-auto border border-gray-200 rounded-md bg-white">
+          <Table className="min-w-full text-sm">
+          <TableHeader className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur border-b">
             <TableRow>
+              <TableHead className="w-10 text-center">
+                <Checkbox
+                  checked={allSelected ? true : someSelected ? "indeterminate" : false}
+                  disabled={eligibleIds.length === 0}
+                  onCheckedChange={() => toggleSelectAllInTab("guides", eligibleIds)}
+                  aria-label="Tout sélectionner les guides de chasse"
+                />
+              </TableHead>
               <TableHead>Nom d'utilisateur</TableHead>
               <TableHead>Nom</TableHead>
               <TableHead>Prénom</TableHead>
@@ -934,19 +1181,32 @@ export default function Accounts() {
               <TableHead>Zone/Lieu</TableHead>
               <TableHead>Région</TableHead>
               <TableHead>N° Pièce d'identité</TableHead>
+              <TableHead className="hidden lg:table-cell">Présence &amp; Appareil</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {paginatedGuides.length === 0 ? (
+            {filteredGuides.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={emptyColSpan} className="text-center">
-                  Aucun guide de chasse trouvé
+                <TableCell colSpan={emptyColSpan} className="text-center py-8 text-muted-foreground">
+                  {onlyOnline ? "Aucun guide de chasse actuellement en ligne" : "Aucun guide de chasse trouvé"}
                 </TableCell>
               </TableRow>
             ) : (
-              paginatedGuides.map((guide) => (
-                <TableRow key={guide.id}>
+              filteredGuides.map((guide) => {
+                const linkedUser = findGuideUser(guide);
+                const act = linkedUser ? userActivityMap.get(linkedUser.id) : (guide.userId ? userActivityMap.get(guide.userId) : undefined);
+                const online = Boolean(act?.isOnline);
+                const isSelected = selectedIds.includes(guide.id);
+                return (
+                <TableRow key={guide.id} className={isSelected ? "bg-red-50/40" : undefined}>
+                  <TableCell className="w-10 text-center">
+                    <Checkbox
+                      checked={isSelected}
+                      onCheckedChange={() => toggleRowSelection("guides", guide.id)}
+                      aria-label={`Sélectionner ${guide.firstName} ${guide.lastName}`}
+                    />
+                  </TableCell>
                   <TableCell className="font-medium">
                     <div className="flex items-center gap-2">
                       <Avatar className="h-8 w-8">
@@ -954,7 +1214,7 @@ export default function Accounts() {
                           <User className="h-4 w-4" />
                         </AvatarFallback>
                       </Avatar>
-                      <span>{guide.username || "Non assigné"}</span>
+                      <span>{guide.username || linkedUser?.username || "Non assigné"}</span>
                     </div>
                     <Badge className="ml-2" variant="secondary">
                       Guide de chasse
@@ -966,42 +1226,97 @@ export default function Accounts() {
                   <TableCell>{guide.zone || "-"}</TableCell>
                   <TableCell>{guide.region || "-"}</TableCell>
                   <TableCell>{guide.idNumber}</TableCell>
+                  <TableCell className="hidden lg:table-cell">
+                    <div className="space-y-1 min-w-[155px]">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`h-2 w-2 rounded-full shrink-0 ${
+                            online ? "bg-emerald-500 animate-pulse" : "bg-slate-300"
+                          }`}
+                        />
+                        <span className={`text-xs font-medium ${online ? "text-emerald-700" : "text-slate-600"}`}>
+                          {online
+                            ? "En ligne"
+                            : act?.disconnectedAt
+                              ? `Déconnecté ${formatDisconnectDuration(act.disconnectedAt)}`
+                              : "Jamais connecté"}
+                        </span>
+                      </div>
+                      {act?.deviceLabel && act.deviceLabel !== "Non renseigné" && (
+                        <div className="flex items-center gap-1 text-[11px] text-slate-500 truncate max-w-[180px]">
+                          <Laptop className="h-3 w-3 shrink-0 text-slate-400" />
+                          <span className="truncate">{act.deviceLabel}</span>
+                        </div>
+                      )}
+                    </div>
+                  </TableCell>
                   <TableCell className="text-right">
-                    <Button variant="ghost" size="sm">
-                      Actions <ChevronDownIcon className="ml-1 h-4 w-4" />
-                    </Button>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="ghost" size="sm" className="whitespace-nowrap">
+                          Actions <ChevronDownIcon className="ml-1 h-4 w-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuLabel>Options</DropdownMenuLabel>
+                        <DropdownMenuSeparator />
+                        {linkedUser && (
+                          <DropdownMenuItem onClick={() => handleResetPassword(linkedUser)}>
+                            <RefreshCw className="mr-2 h-4 w-4" />
+                            Réinitialiser le mot de passe
+                          </DropdownMenuItem>
+                        )}
+                        {linkedUser && (
+                          <DropdownMenuItem onClick={() => handleToggleSuspension(linkedUser)}>
+                            {linkedUser.isSuspended ? (
+                              <>
+                                <Check className="mr-2 h-4 w-4" />
+                                Réactiver le compte
+                              </>
+                            ) : (
+                              <>
+                                <AlertTriangle className="mr-2 h-4 w-4" />
+                                Suspendre le compte
+                              </>
+                            )}
+                          </DropdownMenuItem>
+                        )}
+                        {linkedUser && <DropdownMenuSeparator />}
+                        <DropdownMenuItem
+                          onClick={() => setDeletingGuide(guide)}
+                          className="text-destructive"
+                        >
+                          <Trash2 className="mr-2 h-4 w-4" />
+                          Supprimer
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </TableCell>
                 </TableRow>
-              ))
+                );
+              })
             )}
           </TableBody>
         </Table>
         </div>
 
-        <div className="p-3 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 text-sm mt-4 sticky bottom-0 bg-white/95 backdrop-blur border-t rounded-b-md z-20 pointer-events-auto">
-          <div className="text-muted-foreground">
-            {filteredGuides.length > 0 ? `Affichage de ${startIndex + 1} à ${endIndex} sur ${filteredGuides.length} guides` : "Aucun résultat"}
-          </div>
-          <div className="flex gap-2 sm:ml-auto">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setCurrentPage({ ...currentPage, guides: Math.max(1, currentPage.guides - 1) })}
-              disabled={currentPage.guides === 1}
+        <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50/70 border rounded-md">
+          <span>
+            {filteredGuides.length > 0
+              ? `${filteredGuides.length} guide(s) de chasse affiché(s)${onlyOnline ? " (en ligne uniquement)" : ""}`
+              : "Aucun résultat"}
+          </span>
+          {eligibleIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => toggleSelectAllInTab("guides", eligibleIds)}
+              className="text-slate-700 hover:text-slate-900 font-medium underline-offset-2 hover:underline whitespace-nowrap"
             >
-              Précédent
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setCurrentPage({ ...currentPage, guides: currentPage.guides + 1 })}
-              disabled={currentPage.guides >= totalPages}
-            >
-              Suivant
-            </Button>
-          </div>
+              {allSelected ? "Tout désélectionner" : `Tout sélectionner (${eligibleIds.length})`}
+            </button>
+          )}
         </div>
-      </>
+      </div>
     );
   };
 
@@ -1041,68 +1356,136 @@ export default function Accounts() {
           </TabsList>
         </div>
 
-        <TabsContent value="options" className="mt-0">
-          {/* Administrative options card */}
+        <TabsContent value="options" className="mt-0 space-y-6">
+          {/* Options administratives globales (agents, carte zones protégées & amodiataires) */}
           <Card className="min-w-0 overflow-hidden">
-        <CardHeader className="p-4 sm:p-6">
-          <CardTitle>Options administratives</CardTitle>
-          <CardDescription>Paramètres globaux pour le comportement des agents</CardDescription>
-        </CardHeader>
-        <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="min-w-0">
-              <Label className="text-base font-medium">Permettre aux agents d'accéder aux détails des permis depuis la fiche chasseur</Label>
-              <p className="text-sm text-muted-foreground">Si activé, un bouton s'affichera dans la modal 'Détails du Chasseur' pour ouvrir le modal 'Détails du Permis'.</p>
-            </div>
-            <div className="flex items-center gap-3 shrink-0">
-              <Badge variant={agentPermitAccessData?.enabled ? "default" : "secondary"}>
-                {agentPermitAccessData?.enabled ? "Activé" : "Désactivé"}
-              </Badge>
-              {agentPermitAccessUnavailable && (
-                <div className="text-xs text-yellow-700 ml-2">(Paramètre stocké localement - backend indisponible)</div>
-              )}
-              <Switch
-                id="agent-permit-access"
-                checked={!!agentPermitAccessData?.enabled}
-                disabled={isLoadingAgentPermitAccess || toggleAgentPermitAccessMutation.isPending}
-                onCheckedChange={(_checked: boolean) => {
-                  const next = !(agentPermitAccessData?.enabled);
-                  // optimistic UI: update cache and localStorage immediately
-                  try {
-                    if (typeof window !== 'undefined') {
-                      localStorage.setItem(AGENT_PERMIT_ACCESS_LOCAL_KEY, String(next));
-                    }
-                  } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-                    // ignore
-                   }
-                  queryClient.setQueryData(["/api/settings/agent-permit-access"], { enabled: next });
-                  toggleAgentPermitAccessMutation.mutate(Boolean(next));
-                }}
-              />
-            </div>
-          </div>
+            <CardHeader className="p-4 sm:p-6">
+              <CardTitle>Options administratives</CardTitle>
+              <CardDescription>
+                Paramètres globaux de comportement des agents, de visibilité cartographique et de campagne cynégétique.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 space-y-3">
+              <div className="p-3.5 border rounded-lg bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <Label htmlFor="agent-permit-access" className="text-sm sm:text-base font-medium cursor-pointer">
+                    Permettre aux agents d&apos;accéder aux détails des permis depuis la fiche chasseur
+                  </Label>
+                  <p className="text-xs sm:text-sm text-muted-foreground">
+                    Si activé, un bouton s&apos;affichera dans la modale « Détails du Chasseur » pour ouvrir « Détails du Permis ».
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <Badge variant={agentPermitAccessData?.enabled ? "default" : "secondary"}>
+                    {agentPermitAccessData?.enabled ? "Activé" : "Désactivé"}
+                  </Badge>
+                  {agentPermitAccessUnavailable && (
+                    <div className="text-xs text-yellow-700">(Stocké localement)</div>
+                  )}
+                  <Switch
+                    id="agent-permit-access"
+                    checked={!!agentPermitAccessData?.enabled}
+                    disabled={isLoadingAgentPermitAccess || toggleAgentPermitAccessMutation.isPending}
+                    onCheckedChange={(_checked: boolean) => {
+                      const next = !agentPermitAccessData?.enabled;
+                      try {
+                        if (typeof window !== "undefined") {
+                          localStorage.setItem(AGENT_PERMIT_ACCESS_LOCAL_KEY, String(next));
+                        }
+                      } catch {
+                        // ignore
+                      }
+                      queryClient.setQueryData(["/api/settings/agent-permit-access"], { enabled: next });
+                      toggleAgentPermitAccessMutation.mutate(Boolean(next));
+                    }}
+                  />
+                </div>
+              </div>
 
-          <div className="mt-4 p-3 border rounded-md bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-1 min-w-0">
-              <Label htmlFor="national-override" className="text-base font-medium">Autoriser agents à délivrer permis/taxes à tous les chasseurs (National)</Label>
-              <p className="text-sm text-muted-foreground">
-                Lorsque cette option est activée, les agents régionaux et de secteur peuvent délivrer un permis ou ajouter une taxe à n'importe quel chasseur de la liste nationale. Les règles de portée par région/département sont temporairement suspendues.
-              </p>
-            </div>
-            <div className="flex items-center gap-3 shrink-0">
-              <Badge variant={nationalOverrideData?.enabled ? "default" : "secondary"}>
-                {nationalOverrideData?.enabled ? "Activé" : "Désactivé"}
-              </Badge>
-              <Switch
-                id="national-override"
-                checked={!!nationalOverrideData?.enabled}
-                disabled={isLoadingOverride || toggleOverrideMutation.isPending}
-                onCheckedChange={(checked: boolean) => toggleOverrideMutation.mutate(checked)}
-              />
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+              <div className="p-3.5 border rounded-lg bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <Label htmlFor="national-override" className="text-sm sm:text-base font-medium cursor-pointer">
+                    Autoriser agents à délivrer permis/taxes à tous les chasseurs (National)
+                  </Label>
+                  <p className="text-xs sm:text-sm text-muted-foreground">
+                    Lorsque cette option est activée, les agents régionaux et de secteur peuvent délivrer un permis ou ajouter une taxe à n&apos;importe quel chasseur de la liste nationale.
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <Badge variant={nationalOverrideData?.enabled ? "default" : "secondary"}>
+                    {nationalOverrideData?.enabled ? "Activé" : "Désactivé"}
+                  </Badge>
+                  <Switch
+                    id="national-override"
+                    checked={!!nationalOverrideData?.enabled}
+                    disabled={isLoadingOverride || toggleOverrideMutation.isPending}
+                    onCheckedChange={(checked: boolean) => toggleOverrideMutation.mutate(checked)}
+                  />
+                </div>
+              </div>
+
+              {/* Filtrage régional des zones protégées (déplacé depuis Paramètres > Types Zones) */}
+              <div className="p-3.5 border border-blue-200 rounded-lg bg-blue-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Filter className="h-4 w-4 text-blue-700 shrink-0" />
+                    <Label htmlFor="regional-filter-protected-toggle" className="text-sm sm:text-base font-medium text-blue-950 cursor-pointer">
+                      Filtrage régional des zones protégées
+                    </Label>
+                  </div>
+                  <p className="text-xs sm:text-sm text-blue-800">
+                    {regionalProtectedFilterData?.enabled
+                      ? "Les agents régionaux et de secteur voient uniquement les zones protégées situées dans leur région."
+                      : "Tous les agents peuvent consulter l'ensemble des zones protégées sur la carte nationale."}
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <Badge variant={regionalProtectedFilterData?.enabled ? "default" : "secondary"}>
+                    {regionalProtectedFilterData?.enabled ? "Activé" : "Désactivé"}
+                  </Badge>
+                  <Switch
+                    id="regional-filter-protected-toggle"
+                    checked={!!regionalProtectedFilterData?.enabled}
+                    disabled={isLoadingRegionalProtectedFilter || toggleRegionalProtectedFilterMutation.isPending}
+                    onCheckedChange={(checked: boolean) => toggleRegionalProtectedFilterMutation.mutate(checked)}
+                    className="data-[state=checked]:bg-blue-600"
+                  />
+                </div>
+              </div>
+
+              {/* Nouvelle option : visibilité des zones amodiées sur la carte des amodiataires */}
+              <div className="p-3.5 border border-emerald-200 rounded-lg bg-emerald-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <MapPin className="h-4 w-4 text-emerald-700 shrink-0" />
+                    <Label htmlFor="amodiataire-map-zones-toggle" className="text-sm sm:text-base font-medium text-emerald-950 cursor-pointer">
+                      Visibilité des zones amodiées sur la carte des amodiataires
+                    </Label>
+                  </div>
+                  <p className="text-xs sm:text-sm text-emerald-800">
+                    {amodiataireMapZonesData?.enabled !== false
+                      ? "Les amodiataires visualisent leurs zones amodiées directement sur leur carte."
+                      : "Les zones amodiées sont masquées sur la carte des comptes amodiataires."}
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <Badge variant={amodiataireMapZonesData?.enabled !== false ? "default" : "secondary"}>
+                    {amodiataireMapZonesData?.enabled !== false ? "Activé" : "Désactivé"}
+                  </Badge>
+                  <Switch
+                    id="amodiataire-map-zones-toggle"
+                    checked={amodiataireMapZonesData?.enabled !== false}
+                    disabled={isLoadingAmodiataireMapZones || toggleAmodiataireMapZonesMutation.isPending}
+                    onCheckedChange={(checked: boolean) => toggleAmodiataireMapZonesMutation.mutate(checked)}
+                    className="data-[state=checked]:bg-emerald-600"
+                  />
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Campagne Cynégétique de Chasse (déplacée depuis Paramètres) */}
+          <HuntingCampaignCard />
         </TabsContent>
 
         <TabsContent value="users" className="mt-0">
@@ -1113,9 +1496,9 @@ export default function Accounts() {
             Gestion des différents profils d'utilisateurs du système
           </CardDescription>
 
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-4">
-            <div className="w-full sm:w-1/2">
-              <div className="relative">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 mt-4">
+            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+              <div className="relative flex-1 min-w-[220px] max-w-md">
                 <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
                   placeholder="Rechercher (nom, email, région, rôle)"
@@ -1124,14 +1507,34 @@ export default function Accounts() {
                   className="pl-10"
                 />
               </div>
+              <Button
+                type="button"
+                variant={onlyOnline ? "default" : "outline"}
+                size="sm"
+                onClick={() => setOnlyOnline((prev) => !prev)}
+                className={`h-10 px-3 gap-2 whitespace-nowrap shrink-0 ${
+                  onlyOnline
+                    ? "bg-emerald-700 hover:bg-emerald-800 text-white"
+                    : "border-emerald-200 text-emerald-800 hover:bg-emerald-50"
+                }`}
+                title="Afficher uniquement les comptes actuellement connectés"
+              >
+                <span
+                  className={`h-2 w-2 rounded-full shrink-0 ${
+                    onlyOnline ? "bg-white animate-pulse" : "bg-emerald-500 animate-pulse"
+                  }`}
+                />
+                <span>En ligne ({onlineUsersCount})</span>
+              </Button>
             </div>
-            <div className="flex space-x-2 w-full sm:w-auto">
+            <div className="flex items-center gap-2 shrink-0">
               {showExportCsv && (
                 <Button
                   variant="outline"
                   disabled={!canExportCsv}
                   title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
                   onClick={handleExport}
+                  className="whitespace-nowrap shrink-0"
                 >
                   <Download className="mr-2 h-4 w-4" />
                   Exporter (Classeur)
@@ -1183,6 +1586,7 @@ export default function Accounts() {
                 <Button
                   variant="default"
                   size="sm"
+                  className="bg-slate-900 hover:bg-slate-800 text-white whitespace-nowrap shrink-0"
                   onClick={() => {
                     if (document.body.hasAttribute("data-session-locked")) {
                       toast({
@@ -1213,32 +1617,10 @@ export default function Accounts() {
             </TabsContent>
 
             <TabsContent value="guides" className="p-4">
-              <div className="pb-4 flex justify-end">
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  onClick={() => setIsDeleteAllGuidesDialogOpen(true)}
-                >
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  Supprimer tous les Guides de chasse
-                </Button>
-              </div>
               {renderGuidesTable()}
             </TabsContent>
 
             <TabsContent value="hunters" className="p-4">
-              <div className="pb-4 flex justify-end">
-                {hunters.length > 0 && (
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    onClick={() => setIsDeleteAllHuntersDialogOpen(true)}
-                  >
-                    <Trash2 className="mr-2 h-4 w-4" />
-                    Supprimer tous les chasseurs
-                  </Button>
-                )}
-              </div>
               {renderUsersTable(hunters, 'hunters')}
             </TabsContent>
 
@@ -1404,34 +1786,65 @@ export default function Accounts() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Dialogue de confirmation pour supprimer tous les guides de chasse */}
-      <AlertDialog open={isDeleteAllGuidesDialogOpen} onOpenChange={setIsDeleteAllGuidesDialogOpen}>
-        <AlertDialogContent>
+      {/* Dialogue de confirmation pour supprimer un guide de chasse */}
+      <AlertDialog open={Boolean(deletingGuide)} onOpenChange={(o) => !o && setDeletingGuide(null)}>
+        <AlertDialogContent className="w-[calc(100vw-2rem)] max-w-md rounded-2xl">
           <AlertDialogHeader>
-            <AlertDialogTitle>Supprimer tous les guides de chasse</AlertDialogTitle>
+            <AlertDialogTitle>Supprimer ce guide de chasse ?</AlertDialogTitle>
             <AlertDialogDescription>
-              Êtes-vous sûr de vouloir supprimer tous les guides de chasse ?
-              Cette action est irréversible et supprimera toutes les données associées à ces guides.
+              Vous allez supprimer le guide{" "}
+              <span className="font-semibold text-slate-900">
+                {deletingGuide ? `${deletingGuide.firstName} ${deletingGuide.lastName}` : ""}
+              </span>{" "}
+              ainsi que son compte utilisateur associé. Cette action est irréversible.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleteGuideMutation.isPending} className="whitespace-nowrap">
+              Annuler
+            </AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => deleteAllGuidesMutation.mutate()}
-              className="bg-destructive"
-              disabled={deleteAllGuidesMutation.isPending}
+              onClick={() => deletingGuide && deleteGuideMutation.mutate(deletingGuide.id)}
+              className="bg-destructive whitespace-nowrap"
+              disabled={deleteGuideMutation.isPending}
             >
-              {deleteAllGuidesMutation.isPending ? (
-                <>
-                  <div className="animate-spin mr-2 h-4 w-4 border-2 border-b-transparent border-white rounded-full"></div>
-                  En cours...
-                </>
-              ) : (
-                <>
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  Supprimer tous
-                </>
-              )}
+              {deleteGuideMutation.isPending ? "Suppression..." : "Supprimer"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Dialogue de confirmation pour suppression groupée de la sélection */}
+      <AlertDialog open={Boolean(bulkDeleteTarget)} onOpenChange={(o) => !o && setBulkDeleteTarget(null)}>
+        <AlertDialogContent className="w-[calc(100vw-2rem)] max-w-md rounded-2xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Confirmer la suppression groupée</AlertDialogTitle>
+            <AlertDialogDescription>
+              Vous êtes sur le point de supprimer définitivement{" "}
+              <span className="font-semibold text-slate-900">
+                {bulkDeleteTarget?.ids.length || 0} {bulkDeleteTarget?.label || "compte(s)"}
+              </span>
+              . Cette action est irréversible. Les comptes administrateurs sont protégés et ne sont jamais supprimés.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={bulkDeleteMutation.isPending} className="whitespace-nowrap">
+              Annuler
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() =>
+                bulkDeleteTarget &&
+                bulkDeleteMutation.mutate({
+                  tab: bulkDeleteTarget.tab,
+                  ids: bulkDeleteTarget.ids,
+                })
+              }
+              className="bg-destructive whitespace-nowrap"
+              disabled={bulkDeleteMutation.isPending}
+            >
+              {bulkDeleteMutation.isPending
+                ? "Suppression en cours..."
+                : `Supprimer (${bulkDeleteTarget?.ids.length || 0})`}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1475,40 +1888,6 @@ export default function Accounts() {
                       Réactiver
                     </>
                   )}
-                </>
-              )}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Dialogue de confirmation pour supprimer tous les chasseurs */}
-      <AlertDialog open={isDeleteAllHuntersDialogOpen} onOpenChange={setIsDeleteAllHuntersDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Supprimer tous les chasseurs</AlertDialogTitle>
-            <AlertDialogDescription>
-              Êtes-vous sûr de vouloir supprimer tous les comptes chasseurs ({hunters.length}) ?
-              Cette action est irréversible et supprimera également toutes les données associées à ces utilisateurs.
-              Les comptes administrateurs et agents seront préservés.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Annuler</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => deleteAllHuntersMutation.mutate()}
-              className="bg-destructive"
-              disabled={deleteAllHuntersMutation.isPending}
-            >
-              {deleteAllHuntersMutation.isPending ? (
-                <>
-                  <div className="animate-spin mr-2 h-4 w-4 border-2 border-b-transparent border-white rounded-full"></div>
-                  En cours...
-                </>
-              ) : (
-                <>
-                  <AlertTriangle className="mr-2 h-4 w-4" />
-                  Supprimer tous les chasseurs
                 </>
               )}
             </AlertDialogAction>

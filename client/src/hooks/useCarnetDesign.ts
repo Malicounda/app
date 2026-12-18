@@ -39,10 +39,10 @@ export function useCarnetDesignConfig(enabled = true) {
   const query = useQuery<CarnetDesignConfig>({
     queryKey: CARNET_DESIGN_QUERY_KEY,
     enabled,
-    staleTime: 5 * 60_000,
+    staleTime: 30_000,
     gcTime: 30 * 60_000,
-    refetchOnWindowFocus: false,
-    initialData: cached,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
     placeholderData: cached ?? DEFAULT_CARNET_DESIGN_CONFIG,
     queryFn: async () => {
       const resp = await apiRequest<{ ok?: boolean; data?: CarnetDesignConfig }>(

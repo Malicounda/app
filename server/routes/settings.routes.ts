@@ -1854,18 +1854,17 @@ router.put('/map-menu-config', isAuthenticated, async (req, res) => {
 // GET /api/settings/regional-filter-protected-zones
 router.get('/regional-filter-protected-zones', async (req, res) => {
   try {
-
-
-    // Récupérer le paramètre depuis system_settings
-    const result = await db.execute(sql`
-      SELECT setting_value FROM system_settings
-      WHERE setting_key = 'regional_filter_protected_zones'
-      LIMIT 1
-    `);
+    const rows = extractRows<{ setting_value?: any }>(
+      await db.execute(sql`
+        SELECT setting_value FROM system_settings
+        WHERE setting_key = 'regional_filter_protected_zones'
+        LIMIT 1
+      `)
+    );
 
     let enabled = false;
-    if (Array.isArray(result) && result.length > 0) {
-      const value = (result[0] as any).setting_value;
+    if (rows.length > 0) {
+      const value = rows[0]?.setting_value;
       enabled = value === 'true' || value === '1' || value === 1 || value === true;
     }
 
@@ -1880,7 +1879,8 @@ router.get('/regional-filter-protected-zones', async (req, res) => {
 router.post('/regional-filter-protected-zones', isAuthenticated, async (req, res) => {
   try {
     const role = (req as any)?.user?.role;
-    if (role !== 'admin') {
+    const isSuper = await isRequestSuperAdmin(req);
+    if (role !== 'admin' && !isSuper) {
       return res.status(403).json({ message: "Accès refusé." });
     }
 
@@ -1904,6 +1904,65 @@ router.post('/regional-filter-protected-zones', isAuthenticated, async (req, res
     return res.json({ enabled });
   } catch (error) {
     console.error('[POST /api/settings/regional-filter-protected-zones] error', error);
+    return res.status(500).json({ message: 'Erreur interne du serveur.' });
+  }
+});
+
+// ============ VISIBILITÉ CARTE ZONES AMODIÉES POUR LES AMODIATAIRES ============
+
+// GET /api/settings/amodiataire-map-zones -> { enabled: boolean } (activé par défaut)
+router.get('/amodiataire-map-zones', async (_req, res) => {
+  try {
+    const rows = extractRows<{ setting_value?: any }>(
+      await db.execute(sql`
+        SELECT setting_value FROM system_settings
+        WHERE setting_key = 'amodiataire_show_zones_on_map'
+        LIMIT 1
+      `)
+    );
+
+    let enabled = true;
+    if (rows.length > 0) {
+      const value = rows[0]?.setting_value;
+      enabled = !(value === 'false' || value === '0' || value === 0 || value === false);
+    }
+
+    return res.json({ enabled });
+  } catch (error) {
+    console.error('[GET /api/settings/amodiataire-map-zones] error', error);
+    return res.status(500).json({ message: 'Erreur interne du serveur.' });
+  }
+});
+
+// POST /api/settings/amodiataire-map-zones -> { enabled: boolean }
+router.post('/amodiataire-map-zones', isAuthenticated, async (req, res) => {
+  try {
+    const role = (req as any)?.user?.role;
+    const isSuper = await isRequestSuperAdmin(req);
+    if (role !== 'admin' && !isSuper) {
+      return res.status(403).json({ message: "Accès refusé." });
+    }
+
+    const { enabled } = (req.body || {}) as { enabled?: boolean };
+    if (typeof enabled !== 'boolean') {
+      return res.status(400).json({ message: "Paramètre 'enabled' (boolean) requis" });
+    }
+
+    const value = enabled ? 'true' : 'false';
+    const descriptionText = 'Autorise les comptes amodiataires à visualiser leurs zones amodiées sur la carte';
+
+    await db.execute(sql`
+      INSERT INTO system_settings(setting_key, setting_value, description)
+      VALUES ('amodiataire_show_zones_on_map', ${value}, ${descriptionText})
+      ON CONFLICT (setting_key) DO UPDATE SET
+        setting_value = EXCLUDED.setting_value,
+        description = EXCLUDED.description,
+        updated_at = CURRENT_TIMESTAMP
+    `);
+
+    return res.json({ enabled });
+  } catch (error) {
+    console.error('[POST /api/settings/amodiataire-map-zones] error', error);
     return res.status(500).json({ message: 'Erreur interne du serveur.' });
   }
 });
@@ -1937,7 +1996,7 @@ router.get('/carnet-design', isAuthenticated, async (_req, res) => {
   try {
     const now = Date.now();
     if (carnetDesignCache && carnetDesignCache.expiresAt > now) {
-      res.setHeader('Cache-Control', 'private, max-age=60');
+      res.setHeader('Cache-Control', 'no-store');
       return res.json({ ok: true, data: carnetDesignCache.config });
     }
 
@@ -1960,7 +2019,7 @@ router.get('/carnet-design', isAuthenticated, async (_req, res) => {
     }
 
     carnetDesignCache = { config, expiresAt: now + CARNET_DESIGN_CACHE_TTL_MS };
-    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.setHeader('Cache-Control', 'no-store');
     return res.json({ ok: true, data: config });
   } catch (error) {
     console.error('[GET /api/settings/carnet-design] error', error);
@@ -2002,6 +2061,14 @@ router.put('/carnet-design', isAuthenticated, async (req, res) => {
     `);
 
     carnetDesignCache = { config: sanitized, expiresAt: Date.now() + CARNET_DESIGN_CACHE_TTL_MS };
+    try {
+      const io = (req.app as any)?.get?.('io');
+      if (io && typeof io.emit === 'function') {
+        io.emit('carnet:design-updated', { updatedAt: sanitized.updatedAt });
+      }
+    } catch {
+      // Non bloquant si Socket.IO non initialisé
+    }
     return res.json({ ok: true, data: sanitized });
   } catch (error) {
     console.error('[PUT /api/settings/carnet-design] error', error);

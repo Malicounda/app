@@ -21,14 +21,21 @@ interface RegionStatusFromDB {
   color: string | null;
 }
 
+const extractRows = <T = any>(result: unknown): T[] => {
+  if (Array.isArray(result)) return result as T[];
+  if (result && typeof result === 'object' && Array.isArray((result as any).rows)) {
+    return (result as any).rows as T[];
+  }
+  return [];
+};
+
 export const getRegionStatuses = async (req: Request, res: Response) => {
   try {
     // Utiliser directement la table regions avec colonnes connues
-    const query = sql`SELECT id, nom as region_name, statut_chasse as status FROM regions`;
-    const rows = await db.execute(query) as any[];
-    const items = Array.isArray(rows) ? rows : (rows as any);
+    const query = sql`SELECT id, nom as region_name, statut_chasse as status, color FROM regions ORDER BY nom ASC`;
+    const items = extractRows<any>(await db.execute(query));
 
-    const formattedStatuses = (items as any[]).reduce((acc: RegionStatusMap, item: any) => {
+    const formattedStatuses = items.reduce((acc: RegionStatusMap, item: any) => {
       const key = item.region_name as string | null;
       if (key) {
         const status = (['open', 'partial', 'closed', 'unknown'].includes(item.status || '')
@@ -36,7 +43,7 @@ export const getRegionStatuses = async (req: Request, res: Response) => {
           : 'unknown') as RegionStatus;
         acc[key] = {
           status,
-          color: STATUS_COLOR[status] || STATUS_COLOR.unknown,
+          color: item.color || STATUS_COLOR[status] || STATUS_COLOR.unknown,
         };
       }
       return acc;
@@ -54,11 +61,10 @@ export const getRegionStatuses = async (req: Request, res: Response) => {
 // Helpers dynamiques (globaux)
 // ------------------------------
 const hasColumn = async (table: string, column: string) => {
-  const rows = await db.execute(sql`
+  const cols = extractRows<any>(await db.execute(sql`
     SELECT column_name FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = ${table}
-  ` as any) as any[];
-  const cols = Array.isArray(rows) ? rows : (rows as any);
+  ` as any));
   return cols.some((r: any) => r.column_name === column);
 };
 
@@ -98,8 +104,36 @@ const STATUS_COLOR: Record<string, string> = {
 };
 
 // ------------------------------
-// READ listes pour niveaux infra
+// READ listes pour niveaux infra (avec résolution ID/nom + repli spatial PostGIS)
 // ------------------------------
+const resolveRegionId = async (regionIdParam?: string, regionNameParam?: string): Promise<number | null> => {
+  const raw = (regionIdParam || regionNameParam || '').trim();
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) {
+    const id = Number(raw);
+    const found = extractRows<{ id: number }>(await db.execute(sql`SELECT id FROM regions WHERE id = ${id} LIMIT 1`));
+    if (found.length > 0) return Number(found[0].id);
+  }
+  const targetNorm = normalize(regionNameParam || raw);
+  const allRegions = extractRows<{ id: number; nom: string }>(await db.execute(sql`SELECT id, nom FROM regions`));
+  const matched = allRegions.find((r) => normalize(r.nom) === targetNorm);
+  return matched ? Number(matched.id) : null;
+};
+
+const resolveDepartementId = async (deptIdParam?: string, deptNameParam?: string): Promise<number | null> => {
+  const raw = (deptIdParam || deptNameParam || '').trim();
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) {
+    const id = Number(raw);
+    const found = extractRows<{ id: number }>(await db.execute(sql`SELECT id FROM departements WHERE id = ${id} LIMIT 1`));
+    if (found.length > 0) return Number(found[0].id);
+  }
+  const targetNorm = normalize(deptNameParam || raw);
+  const allDepts = extractRows<{ id: number; nom: string }>(await db.execute(sql`SELECT id, nom FROM departements`));
+  const matched = allDepts.find((d) => normalize(d.nom) === targetNorm);
+  return matched ? Number(matched.id) : null;
+};
+
 export const getDepartementStatuses = async (req: Request, res: Response) => {
   try {
     const regionIdParam = (req.query.regionId as string | undefined) || undefined;
@@ -107,30 +141,42 @@ export const getDepartementStatuses = async (req: Request, res: Response) => {
 
     if (DEBUG_STATUSES) console.log(`[DEBUG] getDepartementStatuses - regionId: ${regionIdParam}, regionName: ${regionNameParam}`);
 
-    let rows: any[];
+    let items: any[] = [];
 
-    if (regionIdParam) {
-      const query = sql`SELECT id, nom, statut_chasse, color FROM departements WHERE region_id = ${Number(regionIdParam)}`;
-      rows = await db.execute(query) as any[];
-    } else if (regionNameParam) {
-      const regQuery = sql`SELECT id, nom FROM regions WHERE LOWER(nom) = LOWER(${regionNameParam})`;
-      const regRows = await db.execute(regQuery);
-      const regions = Array.isArray(regRows) ? regRows : [regRows];
+    if (regionIdParam || regionNameParam) {
+      const resolvedRegionId = await resolveRegionId(regionIdParam, regionNameParam);
+      if (resolvedRegionId !== null) {
+        items = extractRows(await db.execute(sql`
+          SELECT id, nom, statut_chasse, color
+          FROM departements
+          WHERE region_id = ${resolvedRegionId}
+          ORDER BY nom ASC
+        `));
 
-      if (regions.length > 0) {
-        const regionId = (regions[0] as any).id;
-        const query = sql`SELECT id, nom, statut_chasse, color FROM departements WHERE region_id = ${regionId}`;
-        rows = await db.execute(query) as any[];
-      } else {
-        const query = sql`SELECT id, nom, statut_chasse, color FROM departements`;
-        rows = await db.execute(query) as any[];
+        // Repli spatial PostGIS si region_id est NULL ou non lié après import Shapefile
+        if (items.length === 0) {
+          try {
+            items = extractRows(await db.execute(sql`
+              SELECT DISTINCT d.id, d.nom, d.statut_chasse, d.color
+              FROM departements d
+              JOIN regions r ON r.id = ${resolvedRegionId}
+              WHERE d.geom IS NOT NULL AND r.geom IS NOT NULL
+                AND ST_Intersects(ST_PointOnSurface(ST_MakeValid(d.geom)), ST_MakeValid(r.geom))
+              ORDER BY d.nom ASC
+            `));
+          } catch (spatialErr) {
+            if (DEBUG_STATUSES) console.warn('[getDepartementStatuses] spatial fallback error:', spatialErr);
+          }
+        }
       }
     } else {
-      const query = sql`SELECT id, nom, statut_chasse, color FROM departements`;
-      rows = await db.execute(query) as any[];
+      items = extractRows(await db.execute(sql`
+        SELECT id, nom, statut_chasse, color
+        FROM departements
+        ORDER BY nom ASC
+      `));
     }
 
-    const items = Array.isArray(rows) ? rows : [rows];
     const result = items.map((r: any) => ({
       id: r.id,
       name: r.nom,
@@ -149,25 +195,49 @@ export const getDepartementStatuses = async (req: Request, res: Response) => {
 export const getCommuneStatuses = async (req: Request, res: Response) => {
   try {
     const departementIdParam = (req.query.departementId as string | undefined) || undefined;
+    const departementNameParam = (req.query.departementName as string | undefined) || undefined;
 
     if (DEBUG_STATUSES) console.log(`[DEBUG] getCommuneStatuses - departementId: ${departementIdParam}`);
 
-    let rows: any[];
+    let items: any[] = [];
 
-    if (departementIdParam) {
-      const query = sql`SELECT id, nom, statut_chasse, color FROM communes WHERE departement_id = ${Number(departementIdParam)}`;
-      rows = await db.execute(query) as any[];
+    if (departementIdParam || departementNameParam) {
+      const resolvedDeptId = await resolveDepartementId(departementIdParam, departementNameParam);
+      if (resolvedDeptId !== null) {
+        items = extractRows(await db.execute(sql`
+          SELECT id, nom, statut_chasse, color
+          FROM communes
+          WHERE departement_id = ${resolvedDeptId}
+          ORDER BY nom ASC
+        `));
+
+        if (items.length === 0) {
+          try {
+            items = extractRows(await db.execute(sql`
+              SELECT DISTINCT c.id, c.nom, c.statut_chasse, c.color
+              FROM communes c
+              JOIN departements d ON d.id = ${resolvedDeptId}
+              WHERE c.geom IS NOT NULL AND d.geom IS NOT NULL
+                AND ST_Intersects(ST_PointOnSurface(ST_MakeValid(c.geom)), ST_MakeValid(d.geom))
+              ORDER BY c.nom ASC
+            `));
+          } catch (spatialErr) {
+            if (DEBUG_STATUSES) console.warn('[getCommuneStatuses] spatial fallback error:', spatialErr);
+          }
+        }
+      }
     } else {
-      const query = sql`SELECT id, nom, statut_chasse, color FROM communes LIMIT 10`;
-      rows = await db.execute(query) as any[];
+      items = extractRows(await db.execute(sql`SELECT id, nom, statut_chasse, color FROM communes ORDER BY nom ASC LIMIT 50`));
     }
 
-    const items = Array.isArray(rows) ? rows : [rows];
     const result = items.map((r: any) => {
-      // statut_chasse est boolean dans communes: true=open, false=closed
+      // statut_chasse peut être boolean (true=open, false=closed) ou string ('open','partial','closed')
       let statutStr = 'unknown';
       if (r.statut_chasse === true) statutStr = 'open';
       else if (r.statut_chasse === false) statutStr = 'closed';
+      else if (typeof r.statut_chasse === 'string' && ['open', 'partial', 'closed', 'unknown'].includes(r.statut_chasse)) {
+        statutStr = r.statut_chasse;
+      }
 
       return {
         id: r.id,
@@ -188,20 +258,41 @@ export const getCommuneStatuses = async (req: Request, res: Response) => {
 export const getArrondissementStatuses = async (req: Request, res: Response) => {
   try {
     const departementIdParam = (req.query.departementId as string | undefined) || undefined;
+    const departementNameParam = (req.query.departementName as string | undefined) || undefined;
 
     if (DEBUG_STATUSES) console.log(`[DEBUG] getArrondissementStatuses - departementId: ${departementIdParam}`);
 
-    let rows: any[];
+    let items: any[] = [];
 
-    if (departementIdParam) {
-      const query = sql`SELECT id, nom, statut_chasse, color FROM arrondissements WHERE departement_id = ${Number(departementIdParam)}`;
-      rows = await db.execute(query) as any[];
+    if (departementIdParam || departementNameParam) {
+      const resolvedDeptId = await resolveDepartementId(departementIdParam, departementNameParam);
+      if (resolvedDeptId !== null) {
+        items = extractRows(await db.execute(sql`
+          SELECT id, nom, statut_chasse, color
+          FROM arrondissements
+          WHERE departement_id = ${resolvedDeptId}
+          ORDER BY nom ASC
+        `));
+
+        if (items.length === 0) {
+          try {
+            items = extractRows(await db.execute(sql`
+              SELECT DISTINCT a.id, a.nom, a.statut_chasse, a.color
+              FROM arrondissements a
+              JOIN departements d ON d.id = ${resolvedDeptId}
+              WHERE a.geom IS NOT NULL AND d.geom IS NOT NULL
+                AND ST_Intersects(ST_PointOnSurface(ST_MakeValid(a.geom)), ST_MakeValid(d.geom))
+              ORDER BY a.nom ASC
+            `));
+          } catch (spatialErr) {
+            if (DEBUG_STATUSES) console.warn('[getArrondissementStatuses] spatial fallback error:', spatialErr);
+          }
+        }
+      }
     } else {
-      const query = sql`SELECT id, nom, statut_chasse, color FROM arrondissements LIMIT 10`;
-      rows = await db.execute(query) as any[];
+      items = extractRows(await db.execute(sql`SELECT id, nom, statut_chasse, color FROM arrondissements ORDER BY nom ASC LIMIT 50`));
     }
 
-    const items = Array.isArray(rows) ? rows : [rows];
     const result = items.map((r: any) => ({
       id: r.id,
       name: r.nom,

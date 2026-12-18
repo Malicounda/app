@@ -128,7 +128,7 @@ export default function HuntingReports() {
   const { user } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const isGuide = user?.role === 'hunting-guide';
+  const isGuide = user?.role === 'hunting-guide' || user?.role === 'guide';
   const [, setLocation] = useLocation();
   const [selectedHunterId, setSelectedHunterId] = useState<number | null>(null);
   const carnetOffline = useCarnetOffline();
