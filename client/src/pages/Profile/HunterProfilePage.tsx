@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   PasswordMatchIndicator,
   PasswordStrengthMeter,
@@ -9,8 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   Save, Edit, Check, X, Briefcase, Target, LogOut,
-  UserRound, Calendar, BadgeCheck, Mail, Phone, MapPin, Clock, Eye, EyeOff, Pencil,
-  Camera, Upload, Loader2
+  UserRound, Calendar, BadgeCheck, Mail, Phone, MapPin, Clock, Eye, EyeOff, Pencil
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -18,7 +17,6 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { apiRequestBlob } from "@/lib/api";
-import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import {
   blobToDataUrl,
   readOfflineSnapshot,
@@ -26,8 +24,6 @@ import {
   writeOfflineSnapshot,
 } from "@/lib/offlineSnapshotCache";
 import { isNetworkLikelyOffline } from "@/lib/pwaUtils";
-import CameraCaptureModal from "@/components/messaging/CameraCaptureModal";
-import { compressImageFileToWebp, isImageUploadFile } from "@/lib/imageCompression";
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 // Cache mémoire de session pour la photo de profil chasseur (0 rechargement au changement d'onglet)
@@ -106,7 +102,7 @@ export default function HunterProfilePage() {
         throw err;
       }
     },
-    enabled: Boolean(user?.hunterId),
+    enabled: Boolean(user?.id),
     staleTime: 10 * 60_000,
     gcTime: 30 * 60_000,
     refetchOnMount: false,
@@ -125,11 +121,7 @@ export default function HunterProfilePage() {
     if (mem) return mem;
     return readOfflineSnapshot<string>(user?.id, 'hunter_avatar')?.data || "";
   });
-  const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
-  const [showCameraModal, setShowCameraModal] = useState(false);
-  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoVersion, setPhotoVersion] = useState(0);
-  const photoFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const { data: attachmentsStatus } = useQuery<{ updatedAt: string | null; items: Array<{ type: string; present: boolean }> }, Error>({
     queryKey: ['/api/attachments', hunterId],
@@ -163,15 +155,15 @@ export default function HunterProfilePage() {
       }
     },
     enabled: Boolean(hunterId),
-    staleTime: 10 * 60_000,
+    staleTime: 30_000,
     gcTime: 30 * 60_000,
-    refetchOnMount: false,
+    refetchOnMount: true,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     placeholderData: keepPreviousData,
   });
 
-  // Écouter les mises à jour de photo depuis Documents ou Profil
+  // Écouter les mises à jour de photo effectuées par un agent
   useEffect(() => {
     const onPhotoUpdated = () => {
       if (avatarCacheKey) {
@@ -189,102 +181,72 @@ export default function HunterProfilePage() {
     return () => window.removeEventListener('hunter:photo-updated', onPhotoUpdated);
   }, [hunterId, avatarCacheKey, user?.id, queryClient]);
 
-  // Téléverser directement la Photo du Chasseur depuis le profil (caméra ou fichier)
-  const handleUploadHunterPhoto = async (rawFile: File) => {
-    if (!hunterId) {
-      toast({ title: "Profil incomplet", description: "Veuillez d'abord compléter votre profil chasseur.", variant: "destructive" });
-      return;
-    }
-    if (!isImageUploadFile(rawFile)) {
-      toast({ title: "Fichier invalide", description: "Veuillez sélectionner une image (JPG, PNG ou WebP).", variant: "destructive" });
-      return;
-    }
-    setUploadingPhoto(true);
-    setPhotoMenuOpen(false);
-    try {
-      const file = await compressImageFileToWebp(rawFile, { maxDimension: 1024, quality: 0.82 });
-      if (file.size > 5 * 1024 * 1024) {
-        toast({ title: "Image trop volumineuse", description: "La taille maximale est de 5 Mo.", variant: "destructive" });
-        return;
-      }
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("documentType", "hunterPhoto");
-      const res = await authenticatedFetch(`/api/attachments/${hunterId}`, {
-        method: "POST",
-        body: formData,
-      });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData?.message || "Échec de l'enregistrement de la photo.");
-      }
-      const localPreview = URL.createObjectURL(file);
-      if (avatarCacheKey) {
-        hunterProfileAvatarCache.set(avatarCacheKey, localPreview);
-      }
-      setAvatarUrl(localPreview);
-      await queryClient.invalidateQueries({ queryKey: ['/api/attachments', hunterId] });
-      await queryClient.invalidateQueries({ queryKey: ['hunter-documents'] });
-      window.dispatchEvent(new CustomEvent('hunter:photo-updated'));
-      toast({ title: "Photo mise à jour", description: "Votre photo de profil a été enregistrée avec succès." });
-    } catch (e: any) {
-      toast({ title: "Erreur", description: e?.message || "Impossible d'enregistrer la photo.", variant: "destructive" });
-    } finally {
-      setUploadingPhoto(false);
-      if (photoFileInputRef.current) photoFileInputRef.current.value = "";
-    }
-  };
-
-  // Charger la photo du chasseur une seule fois par session grâce au cache mémoire + snapshot persistant (0 latence hors-ligne)
+  // Charger la photo du chasseur (lecture instantanée depuis cache/snapshot + revalidation en ligne)
   useEffect(() => {
-    if (!avatarCacheKey) return;
+    const targetId = hunterId ?? user?.id;
+    const effectiveKey = targetId ? String(targetId) : "";
+    if (!effectiveKey) return;
+
     if (photoVersion === 0) {
-      const cached = hunterProfileAvatarCache.get(avatarCacheKey);
+      const cached = hunterProfileAvatarCache.get(effectiveKey);
       if (cached) {
         setAvatarUrl(cached);
-        return;
-      }
-      const persisted = readOfflineSnapshot<string>(user?.id, 'hunter_avatar')?.data;
-      if (persisted) {
-        hunterProfileAvatarCache.set(avatarCacheKey, persisted);
-        setAvatarUrl(persisted);
         if (isNetworkLikelyOffline()) return;
+      } else {
+        const persisted = readOfflineSnapshot<string>(user?.id, 'hunter_avatar')?.data;
+        if (persisted) {
+          hunterProfileAvatarCache.set(effectiveKey, persisted);
+          setAvatarUrl(persisted);
+          if (isNetworkLikelyOffline()) return;
+        }
       }
     }
     if (isNetworkLikelyOffline()) return;
+
     let cancelled = false;
-    const hasPhoto = attachmentsStatus?.items?.some(i => i.type === 'hunterPhoto' && i.present);
-    if (hunterId && (hasPhoto || photoVersion > 0)) {
-      (async () => {
+    (async () => {
+      const endpoints = [
+        `/attachments/${targetId}/hunterPhoto?inline=1`,
+        `/api/hunters/${targetId}/photo`,
+      ];
+      for (const ep of endpoints) {
         try {
-          const res = await apiRequestBlob(`/attachments/${hunterId}/hunterPhoto?inline=1`, 'GET');
+          const res = await apiRequestBlob(ep, 'GET');
           if (res.ok && res.blob && res.blob.size > 0) {
             const url = URL.createObjectURL(res.blob);
-            hunterProfileAvatarCache.set(avatarCacheKey, url);
+            hunterProfileAvatarCache.set(effectiveKey, url);
             if (!cancelled) setAvatarUrl(url);
-            if (res.blob.size <= 140_000) {
+            if (res.blob.size <= 160_000) {
               blobToDataUrl(res.blob)
                 .then((dataUrl) => {
                   if (dataUrl) writeOfflineSnapshot(user?.id, 'hunter_avatar', dataUrl);
                 })
                 .catch(() => {});
             }
-          } else if (!cancelled && !isNetworkLikelyOffline()) {
-            setAvatarUrl("");
+            return;
           }
         } catch (_) {
-          if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', _);
+          // Essayer l'endpoint suivant
         }
-      })();
-    } else if (attachmentsStatus && !hasPhoto && !isNetworkLikelyOffline()) {
-      hunterProfileAvatarCache.delete(avatarCacheKey);
-      removeOfflineSnapshot(user?.id, 'hunter_avatar');
-      setAvatarUrl("");
-    }
+      }
+
+      // Aucune photo disponible côté serveur : nettoyer un éventuel cache obsolète
+      const explicitlyMissing =
+        attachmentsStatus &&
+        Array.isArray(attachmentsStatus.items) &&
+        attachmentsStatus.items.some((i) => i.type === 'hunterPhoto') &&
+        !attachmentsStatus.items.some((i) => i.type === 'hunterPhoto' && i.present);
+      if (!cancelled && explicitlyMissing && !isNetworkLikelyOffline()) {
+        hunterProfileAvatarCache.delete(effectiveKey);
+        removeOfflineSnapshot(user?.id, 'hunter_avatar');
+        setAvatarUrl("");
+      }
+    })();
+
     return () => {
       cancelled = true;
     };
-  }, [hunterId, avatarCacheKey, user?.id, attachmentsStatus?.updatedAt, photoVersion]);
+  }, [hunterId, user?.id, attachmentsStatus?.updatedAt, photoVersion]);
 
   // État du formulaire
   const [formData, setFormData] = useState({
@@ -537,67 +499,6 @@ export default function HunterProfilePage() {
                         {user?.firstName?.charAt(0) || user?.lastName?.charAt(0) || "P"}
                       </AvatarFallback>
                     </Avatar>
-
-                    <button
-                      type="button"
-                      disabled={uploadingPhoto}
-                      onClick={() => setPhotoMenuOpen((o) => !o)}
-                      className="absolute bottom-1 right-1 h-9 w-9 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white shadow-md border-2 border-white flex items-center justify-center transition-all active:scale-95 disabled:opacity-60"
-                      title="Prendre ou importer une photo de profil"
-                    >
-                      {uploadingPhoto ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Camera className="h-4 w-4" />
-                      )}
-                    </button>
-
-                    {photoMenuOpen && (
-                      <>
-                        <div className="fixed inset-0 z-40" onClick={() => setPhotoMenuOpen(false)} />
-                        <div className="absolute left-1/2 -translate-x-1/2 top-full mt-2 w-52 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPhotoMenuOpen(false);
-                              setShowCameraModal(true);
-                            }}
-                            className="w-full text-left px-3.5 py-2.5 text-sm font-medium text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 flex items-center gap-2.5 transition-colors"
-                          >
-                            <Camera className="h-4 w-4 text-emerald-600" />
-                            <span>Prendre une photo</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPhotoMenuOpen(false);
-                              photoFileInputRef.current?.click();
-                            }}
-                            className="w-full text-left px-3.5 py-2.5 text-sm font-medium text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 flex items-center gap-2.5 transition-colors"
-                          >
-                            <Upload className="h-4 w-4 text-emerald-600" />
-                            <span>Choisir un fichier</span>
-                          </button>
-                        </div>
-                      </>
-                    )}
-
-                    <input
-                      ref={photoFileInputRef}
-                      type="file"
-                      accept="image/jpeg,image/png,image/jpg,image/webp"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) handleUploadHunterPhoto(f);
-                      }}
-                    />
-
-                    <CameraCaptureModal
-                      open={showCameraModal}
-                      onClose={() => setShowCameraModal(false)}
-                      onCapture={(capturedFile) => handleUploadHunterPhoto(capturedFile)}
-                    />
                   </div>
                   <div className="text-center">
                     <h3 className="font-medium text-lg">{user?.firstName} {user?.lastName}</h3>

@@ -3,11 +3,52 @@ import bcrypt from 'bcryptjs';
 import { sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { db } from '../db.js';
+import fs from 'fs';
+import path from 'path';
 import { decodeStoredBinary } from '../lib/binaryData.js';
 import { sendCachedBinary } from '../lib/httpMediaCache.js';
+import { resolveStoredBinary } from '../lib/objectStorage.js';
 import { emitCarnetUpdated } from '../lib/socketEvents.js';
+import { getUploadsDir } from '../lib/uploadsPath.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
+
+const GUIDE_PHOTO_STAFF_ROLES = new Set([
+  'admin',
+  'super_admin',
+  'superadmin',
+  'agent',
+  'sub_agent',
+  'sector_agent',
+  'agent_secteur',
+  'regional_agent',
+  'departmental_agent',
+  'agent_regional',
+  'agent_departemental',
+  'brigade',
+  'triage',
+  'poste_control',
+  'sous_secteur',
+]);
+
+function isGuidePhotoEditorAllowed(requester: any): boolean {
+  if (requester?.isSuperAdmin === true) return true;
+  const roleNorm = String(requester?.role || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[-\s]+/g, '_');
+  return GUIDE_PHOTO_STAFF_ROLES.has(roleNorm);
+}
+
+function hasImageMagicBytes(buf: Buffer | null | undefined): boolean {
+  if (!buf || buf.length < 4) return false;
+  if (buf[0] === 0xff && buf[1] === 0xd8) return true; // JPEG
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true; // PNG
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) return true; // GIF
+  if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46) return true; // WebP/RIFF
+  if (buf[0] === 0x42 && buf[1] === 0x4d) return true; // BMP
+  return false;
+}
 
 const router = Router();
 router.use(isAuthenticated, checkDomain('CHASSE'));
@@ -426,7 +467,9 @@ router.put('/:id', isAuthenticated, async (req, res) => {
       }
     }
 
-    const photoValue = typeof photo === 'string' ? photo : null;
+    const canEditPhoto = isGuidePhotoEditorAllowed(requester);
+    const photoValue = canEditPhoto && typeof photo === 'string' ? photo : null;
+    const allowClearPhoto = canEditPhoto && photo === "";
 
     // 1. D'abord, mettre à jour les informations du guide
     const updatedRows: any[] = await db.execute(sql`
@@ -437,7 +480,7 @@ router.put('/:id', isAuthenticated, async (req, res) => {
         departement = COALESCE(${departement ?? null}::text, departement),
         region = COALESCE(${forcedRegion ?? null}::text, COALESCE(${region ?? null}::text, region)),
         id_number = COALESCE(${idNumber ?? null}::text, id_number),
-        photo = ${photo === "" ? sql`NULL` : sql`COALESCE(${photoValue}::text, photo)`},
+        photo = ${allowClearPhoto ? sql`NULL` : sql`COALESCE(${photoValue}::text, photo)`},
         is_active = COALESCE(${typeof isActive === 'boolean' ? isActive : null}::boolean, is_active),
         zone_id = COALESCE(${_zoneId}::integer, zone_id),
         domain_id = 1
@@ -829,9 +872,16 @@ router.patch('/:id/status', isAuthenticated, async (req, res) => {
   }
 });
 
-// Uploader une photo pour un guide (stockage direct en BYTEA)
+// Uploader une photo pour un guide (réservé aux agents et administrateurs)
 router.post('/:id/photo', isAuthenticated, async (req, res) => {
   try {
+    const requester: any = (req as any).user || (req as any).session?.user;
+    if (!isGuidePhotoEditorAllowed(requester)) {
+      return res.status(403).json({
+        message: "Seuls les agents et administrateurs sont autorisés à modifier la photo d'un guide.",
+      });
+    }
+
     const id = Number(req.params.id);
     if (Number.isNaN(id)) {
       return res.status(400).json({ message: 'ID invalide' });
@@ -884,9 +934,13 @@ router.get('/:id/photo', isAuthenticated, async (req, res) => {
 
     console.log(`📡 [GUIDES PHOTO] Récupération photo pour guide ${id}`);
 
-    // Récupérer les données binaires de la photo depuis la base de données
+    // Récupérer les données de la photo depuis la base de données (id prioritaire sur user_id)
     const rows: any[] = await db.execute(sql`
-      SELECT photo FROM hunting_guides WHERE id = ${id} OR user_id = ${id} LIMIT 1
+      SELECT id, photo
+      FROM hunting_guides
+      WHERE id = ${id} OR user_id = ${id}
+      ORDER BY CASE WHEN id = ${id} THEN 0 ELSE 1 END
+      LIMIT 1
     ` as any) as any[];
 
     console.log(`📊 [GUIDES PHOTO] Résultat DB: ${rows.length} lignes trouvées`);
@@ -896,13 +950,30 @@ router.get('/:id/photo', isAuthenticated, async (req, res) => {
       return res.status(404).json({ message: 'Guide non trouvé' });
     }
 
-    if (!rows[0].photo) {
+    const rawPhoto = rows[0].photo;
+    if (!rawPhoto) {
       console.log(`⚠️ [GUIDES PHOTO] Guide ${id} n'a pas de photo`);
       return res.status(404).json({ message: 'Photo non trouvée' });
     }
 
-    // Décoder proprement (bytea, texte hex '\x...', base64 ou data URL)
-    const photoBuffer = decodeStoredBinary(rows[0].photo);
+    // Résoudre proprement (S3 pointer s3://..., bytea, texte hex '\x...', data URL, base64 ou fichier uploads/)
+    let photoBuffer: Buffer | null = await resolveStoredBinary(rawPhoto);
+    if (!photoBuffer || !hasImageMagicBytes(photoBuffer)) {
+      const decodedFallback = decodeStoredBinary(rawPhoto);
+      if (decodedFallback && hasImageMagicBytes(decodedFallback)) {
+        photoBuffer = decodedFallback;
+      } else if (typeof rawPhoto === 'string') {
+        const cleaned = rawPhoto.trim().replace(/^\/+/, '').replace(/^uploads\//i, '');
+        if (cleaned && !cleaned.includes('..') && !cleaned.startsWith('data:') && !cleaned.startsWith('s3://')) {
+          const uploadsRoot = path.resolve(getUploadsDir());
+          const candidatePath = path.resolve(uploadsRoot, cleaned);
+          if (candidatePath.startsWith(uploadsRoot + path.sep) && fs.existsSync(candidatePath)) {
+            photoBuffer = fs.readFileSync(candidatePath);
+          }
+        }
+      }
+    }
+
     if (!photoBuffer || photoBuffer.length === 0) {
       return res.status(404).json({ message: 'Photo invalide' });
     }

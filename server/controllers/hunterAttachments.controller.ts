@@ -20,6 +20,34 @@ type DocBaseName =
   | 'insurance'
   | 'moral_certificate';
 
+const HUNTER_PHOTO_STAFF_ROLES = new Set([
+  'admin',
+  'super_admin',
+  'superadmin',
+  'agent',
+  'sub_agent',
+  'sector_agent',
+  'agent_secteur',
+  'regional_agent',
+  'departmental_agent',
+  'agent_regional',
+  'agent_departemental',
+  'brigade',
+  'triage',
+  'poste_control',
+  'sous_secteur',
+]);
+
+function canEditHunterProfilePhoto(req: Request): boolean {
+  const requester: any = (req as any).user || (req as any).session?.user;
+  if (requester?.isSuperAdmin === true) return true;
+  const roleNorm = String(requester?.role || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[-\s]+/g, '_');
+  return HUNTER_PHOTO_STAFF_ROLES.has(roleNorm);
+}
+
 function toBaseName(documentType: string): DocBaseName | null {
   const t = String(documentType);
   const mapping: Record<string, DocBaseName> = {
@@ -49,6 +77,11 @@ export const uploadAttachment = async (req: Request, res: Response) => {
     const base = toBaseName(documentType || '');
     if (!base) {
       return res.status(400).json({ message: 'Type de document invalide' });
+    }
+    if (base === 'hunter_photo' && !canEditHunterProfilePhoto(req)) {
+      return res.status(403).json({
+        message: 'Seuls les agents et administrateurs sont autorisés à ajouter ou modifier la photo de profil.',
+      });
     }
     const hunterIdNum = Number(hunterId);
     if (!Number.isInteger(hunterIdNum) || hunterIdNum <= 0) {
@@ -183,11 +216,32 @@ export const downloadAttachment = async (req: Request, res: Response) => {
     if (!Number.isInteger(hunterIdNum) || hunterIdNum <= 0) {
       return res.status(400).json({ message: 'ID du chasseur invalide' });
     }
-    const recordQuery = sql`SELECT ${sql.raw('"' + base + '_data"')}, ${sql.raw('"' + base + '_mime"')}, ${sql.raw('"' + base + '_name"')} FROM hunter_attachments WHERE hunter_id = ${hunterIdNum} LIMIT 1`;
+    let resolvedHunterId = hunterIdNum;
+    const recordQuery = sql`SELECT ${sql.raw('"' + base + '_data"')}, ${sql.raw('"' + base + '_mime"')}, ${sql.raw('"' + base + '_name"')} FROM hunter_attachments WHERE hunter_id = ${resolvedHunterId} LIMIT 1`;
     const list = await db.execute(recordQuery as any);
-    const record: any = Array.isArray(list) ? list[0] : (list as any)[0];
+    let record: any = Array.isArray(list) ? list[0] : (list as any)[0];
+
+    // Fallback si un client a passé users.id au lieu de hunters.id pour la photo de profil
+    if ((!record || !record[`${base}_data`]) && base === 'hunter_photo') {
+      try {
+        const userRows: any = await db.execute(
+          sql`SELECT hunter_id FROM users WHERE id = ${hunterIdNum} AND hunter_id IS NOT NULL LIMIT 1` as any
+        );
+        const mappedHunterId = Number((Array.isArray(userRows) ? userRows[0] : userRows?.[0])?.hunter_id);
+        if (Number.isInteger(mappedHunterId) && mappedHunterId > 0 && mappedHunterId !== resolvedHunterId) {
+          resolvedHunterId = mappedHunterId;
+          const fallbackList = await db.execute(
+            sql`SELECT hunter_photo_data, hunter_photo_mime, hunter_photo_name FROM hunter_attachments WHERE hunter_id = ${resolvedHunterId} LIMIT 1` as any
+          );
+          record = Array.isArray(fallbackList) ? fallbackList[0] : (fallbackList as any)[0];
+        }
+      } catch {
+        // fallback best-effort
+      }
+    }
+
     console.debug('[attachments] downloadAttachment fetched', {
-      hunterIdNum,
+      hunterIdNum: resolvedHunterId,
       base,
       hasData: Boolean(record && record[`${base}_data`]),
       keys: record ? Object.keys(record) : null,
@@ -239,6 +293,11 @@ export const deleteAttachment = async (req: Request, res: Response) => {
     const base = toBaseName(documentType);
     if (!base) {
       return res.status(400).json({ message: 'Type de document invalide' });
+    }
+    if (base === 'hunter_photo' && !canEditHunterProfilePhoto(req)) {
+      return res.status(403).json({
+        message: 'Seuls les agents et administrateurs sont autorisés à supprimer la photo de profil.',
+      });
     }
     const hunterIdNum = Number(hunterId);
     if (!Number.isInteger(hunterIdNum) || hunterIdNum <= 0) {

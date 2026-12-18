@@ -2,13 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import QRCode from "qrcode";
-import { Download, X } from "lucide-react";
+import { Download, Loader2, Maximize2, QrCode, X } from "lucide-react";
 
 import { Badge } from "@/components/layout/HunterLayout";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { useResolvedCarnetDesign } from "@/hooks/useCarnetDesign";
+import { downloadPermitPdfCard } from "@/utils/permitPdfDownload";
 
 const quitusQrCache = new Map<string, string>();
 let cachedForetsLogoPromise: Promise<HTMLImageElement | null> | null = null;
@@ -257,20 +259,42 @@ export default function PermitQuitusModal({
     };
   }, [open, permit, hunterInfo, renewalCount, serviceLocation]);
 
+  const { toast } = useToast();
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [showQrFullscreen, setShowQrFullscreen] = useState(false);
+
   const handleDownloadPermit = async () => {
-    const el = cardRef.current;
-    if (!el || !permit) return;
-    const [{ default: html2canvas }, { default: jsPDF }] = await Promise.all([
-      import("html2canvas"),
-      import("jspdf"),
-    ]);
-    const canvas = await html2canvas(el, { scale: 2 });
-    const imgData = canvas.toDataURL("image/png");
-    const pdf = new jsPDF("p", "mm", "a6");
-    const pdfWidth = pdf.internal.pageSize.getWidth();
-    const pdfHeight = pdf.internal.pageSize.getHeight();
-    pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight);
-    pdf.save(`permis-${permit.permitNumber}.pdf`);
+    if (!permit || downloadingPdf) return;
+    setDownloadingPdf(true);
+    try {
+      const hunterFullName = hunterInfo
+        ? `${String(hunterInfo.lastName || "").toUpperCase()} ${String(hunterInfo.firstName || "").toUpperCase()}`.trim()
+        : "-";
+      const outcome = await downloadPermitPdfCard({
+        permitNumber: permit.permitNumber,
+        permitType: permitTypeDisplay,
+        hunterFullName,
+        priceText: `${Number(permit.price || 0).toLocaleString("fr-FR")} FCFA`,
+        issueDateText: formatSafeDate(permit.issueDate),
+        expiryDateText: formatSafeDate(permit.expiryDate),
+        receiptNumber: permit.receiptNumber || "N/A",
+        serviceLocation,
+        qrCodeUrl,
+        style: pdfStyle,
+      });
+      toast({
+        title: outcome === "shared" ? "Permis prêt" : "Permis téléchargé",
+        description: `Le fichier PDF du permis ${permit.permitNumber} a été généré.`,
+      });
+    } catch (err: any) {
+      toast({
+        title: "Erreur de téléchargement",
+        description: err?.message || "Impossible de générer le PDF du permis.",
+        variant: "destructive",
+      });
+    } finally {
+      setDownloadingPdf(false);
+    }
   };
 
   return (
@@ -348,9 +372,14 @@ export default function PermitQuitusModal({
 
                   <div className={pdfStyle.showColoredHeaderBanner ? "p-4" : "px-4 pb-4"}>
                   {qrCodeUrl && (
-                    <div className="w-32 h-32 mx-auto mb-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowQrFullscreen(true)}
+                      className="block w-32 h-32 mx-auto mb-3 rounded-lg p-1 bg-white border border-slate-200 hover:ring-2 hover:ring-emerald-500 transition-all cursor-pointer"
+                      title="Cliquer pour afficher le QR Code en grand écran"
+                    >
                       <img src={qrCodeUrl} alt="QR Code" className="w-full h-full" />
-                    </div>
+                    </button>
                   )}
 
                   <p className="text-xs font-semibold mb-2 text-center" style={{ color: pdfStyle.accentTextColor }}>
@@ -394,19 +423,38 @@ export default function PermitQuitusModal({
                   </div>
                 </div>
 
-                <Button
-                  type="button"
-                  onClick={handleDownloadPermit}
-                  size="sm"
-                  style={{
-                    backgroundColor: pdfStyle.headerBgFrom,
-                    color: pdfStyle.headerTextColor,
-                  }}
-                  className="mt-4 w-full max-w-[256px] hover:brightness-110 text-xs font-semibold h-9 rounded-xl shadow-sm whitespace-nowrap"
-                >
-                  <Download className="w-4 h-4 mr-2 shrink-0" />
-                  Télécharger le Permis
-                </Button>
+                <div className="mt-4 w-full max-w-[256px] space-y-2">
+                  {qrCodeUrl && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setShowQrFullscreen(true)}
+                      size="sm"
+                      className="w-full text-xs font-semibold h-9 rounded-xl border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 whitespace-nowrap"
+                    >
+                      <Maximize2 className="w-4 h-4 mr-2 shrink-0" />
+                      QR Code plein écran
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    onClick={handleDownloadPermit}
+                    disabled={downloadingPdf}
+                    size="sm"
+                    style={{
+                      backgroundColor: pdfStyle.headerBgFrom,
+                      color: pdfStyle.headerTextColor,
+                    }}
+                    className="w-full hover:brightness-110 text-xs font-semibold h-9 rounded-xl shadow-sm whitespace-nowrap"
+                  >
+                    {downloadingPdf ? (
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin shrink-0" />
+                    ) : (
+                      <Download className="w-4 h-4 mr-2 shrink-0" />
+                    )}
+                    {downloadingPdf ? "Génération..." : "Télécharger le Permis"}
+                  </Button>
+                </div>
               </div>
 
               {/* COLONNE DROITE : Fiches structurées identiques au compte Chasseur */}
@@ -584,6 +632,47 @@ export default function PermitQuitusModal({
           )}
         </div>
       </DialogContent>
+
+      {/* Mode Grand Écran QR Code uniquement pour scan rapide par téléphone */}
+      <Dialog open={showQrFullscreen} onOpenChange={setShowQrFullscreen}>
+        <DialogContent
+          hideClose
+          className="w-fit max-w-[calc(100vw-1.5rem)] max-h-[92dvh] p-5 sm:p-6 bg-white rounded-3xl border shadow-2xl flex flex-col items-center gap-4"
+        >
+          <DialogTitle className="flex items-center gap-2 text-sm sm:text-base font-bold text-slate-900">
+            <QrCode className="h-5 w-5 text-emerald-700 shrink-0" />
+            <span>QR Code du Permis</span>
+          </DialogTitle>
+          {qrCodeUrl && (
+            <div className="p-4 bg-white rounded-2xl border-2 border-slate-200 shadow-inner">
+              <img
+                src={qrCodeUrl}
+                alt={`QR Code ${permit?.permitNumber || ""}`}
+                className="w-64 h-64 sm:w-80 sm:h-80 object-contain"
+                style={{ imageRendering: "pixelated" }}
+              />
+            </div>
+          )}
+          <div className="text-center space-y-0.5">
+            <p className="text-sm sm:text-base font-bold font-mono text-slate-900">
+              {permit?.permitNumber}
+            </p>
+            {hunterInfo && (
+              <p className="text-xs sm:text-sm font-medium text-slate-600">
+                {hunterInfo.firstName} {hunterInfo.lastName}
+              </p>
+            )}
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setShowQrFullscreen(false)}
+            className="w-full rounded-xl h-10 font-semibold whitespace-nowrap"
+          >
+            Fermer
+          </Button>
+        </DialogContent>
+      </Dialog>
     </Dialog>
   );
 }

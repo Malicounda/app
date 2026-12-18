@@ -33,7 +33,6 @@ import { useEffect, useState } from "react";
 
 // Cache mémoire de session pour la photo du guide (évite tout rechargement au changement d'onglet)
 const guideProfilePhotoCache = new Map<string, string>();
-const guideProfilePhotoMissing = new Set<string>();
 
 export default function GuideProfilePage() {
     const { user, logout } = useAuth();
@@ -253,27 +252,40 @@ export default function GuideProfilePage() {
         if (mem) return mem;
         return readOfflineSnapshot<string>(user?.id, 'guide_avatar')?.data || "";
     });
+    const [photoTick, setPhotoTick] = useState(0);
+
+    useEffect(() => {
+        const onGuidePhotoUpdated = () => {
+            if (photoCacheKey) guideProfilePhotoCache.delete(photoCacheKey);
+            setPhotoTick((t) => t + 1);
+        };
+        window.addEventListener("guide:photo-updated", onGuidePhotoUpdated);
+        return () => window.removeEventListener("guide:photo-updated", onGuidePhotoUpdated);
+    }, [photoCacheKey]);
 
     useEffect(() => {
         if (!photoCacheKey) return;
-        const cached = guideProfilePhotoCache.get(photoCacheKey);
-        if (cached) {
-            setBlobUrl(cached);
-            return;
+        if (photoTick === 0) {
+            const cached = guideProfilePhotoCache.get(photoCacheKey);
+            if (cached) {
+                setBlobUrl(cached);
+                if (isNetworkLikelyOffline()) return;
+            } else {
+                const persisted = readOfflineSnapshot<string>(user?.id, 'guide_avatar')?.data;
+                if (persisted) {
+                    guideProfilePhotoCache.set(photoCacheKey, persisted);
+                    setBlobUrl(persisted);
+                    if (isNetworkLikelyOffline()) return;
+                }
+            }
         }
-        const persisted = readOfflineSnapshot<string>(user?.id, 'guide_avatar')?.data;
-        if (persisted) {
-            guideProfilePhotoCache.set(photoCacheKey, persisted);
-            setBlobUrl(persisted);
-            if (isNetworkLikelyOffline()) return;
-        }
-        if (isNetworkLikelyOffline() || guideProfilePhotoMissing.has(photoCacheKey)) {
+        if (isNetworkLikelyOffline()) {
             return;
         }
         let cancelled = false;
         (async () => {
             const persistBlob = (blob: Blob) => {
-                if (blob.size <= 140_000) {
+                if (blob.size <= 160_000) {
                     blobToDataUrl(blob)
                         .then((dataUrl) => {
                             if (dataUrl) writeOfflineSnapshot(user?.id, 'guide_avatar', dataUrl);
@@ -281,39 +293,31 @@ export default function GuideProfilePage() {
                         .catch(() => {});
                 }
             };
-            try {
-                const res = await apiRequestBlob(`/api/guides/${photoCacheKey}/photo`, 'GET');
-                if (res.ok && res.blob && res.blob.size > 0) {
-                    const url = URL.createObjectURL(res.blob);
-                    guideProfilePhotoCache.set(photoCacheKey, url);
-                    if (!cancelled) setBlobUrl(url);
-                    persistBlob(res.blob);
-                    return;
+            const candidateIds = Array.from(
+                new Set([guideId, user?.id].filter((v): v is string | number => v !== undefined && v !== null && String(v).trim() !== ""))
+            );
+            for (const cid of candidateIds) {
+                const endpoints = [`/api/guides/${cid}/photo`, `/api/guides/photo/${cid}`];
+                for (const ep of endpoints) {
+                    try {
+                        const res = await apiRequestBlob(ep, 'GET');
+                        if (res.ok && res.blob && res.blob.size > 0) {
+                            const url = URL.createObjectURL(res.blob);
+                            guideProfilePhotoCache.set(photoCacheKey, url);
+                            if (!cancelled) setBlobUrl(url);
+                            persistBlob(res.blob);
+                            return;
+                        }
+                    } catch {
+                        // Essayer l'endpoint suivant
+                    }
                 }
-            } catch {
-                // Fallback endpoint alternatif
-            }
-
-            try {
-                const res2 = await apiRequestBlob(`/api/guides/photo/${photoCacheKey}`, 'GET');
-                if (res2.ok && res2.blob && res2.blob.size > 0) {
-                    const url = URL.createObjectURL(res2.blob);
-                    guideProfilePhotoCache.set(photoCacheKey, url);
-                    if (!cancelled) setBlobUrl(url);
-                    persistBlob(res2.blob);
-                    return;
-                }
-            } catch {
-                // Pas de photo disponible
-            }
-            if (!isNetworkLikelyOffline()) {
-                guideProfilePhotoMissing.add(photoCacheKey);
             }
         })();
         return () => {
             cancelled = true;
         };
-    }, [photoCacheKey, user?.id]);
+    }, [photoCacheKey, guideId, user?.id, photoTick]);
 
     // Ne pas faire de return anticipé ici pour préserver l'ordre des hooks.
 
@@ -361,42 +365,36 @@ export default function GuideProfilePage() {
 
         console.log('Processing photo URL:', s);
 
+        // Ignorer les pointeurs S3, chaînes hexadécimales PostgreSQL, base64 brutes ou endpoints protégés /api/* :
+        // ils sont servis proprement via blobUrl authentifié (/api/guides/:id/photo).
+        if (
+            s.startsWith("s3://") ||
+            s.startsWith("\\x") ||
+            s.startsWith("\\\\x") ||
+            s.startsWith("/api/")
+        ) {
+            return "";
+        }
+
         // Si c'est une data URL (base64)
         if (s.startsWith("data:")) {
-            console.log('Photo détectée comme data URL base64');
             return s;
         }
 
         // Si c'est une URL absolue
         if (/^https?:\/\//i.test(s)) {
-            console.log('Photo détectée comme URL absolue');
             return s;
         }
 
-        // Éviter d'utiliser des endpoints protégés /api/* dans <img>
-        if (s.startsWith("/api/")) {
-            console.log('Photo détectée comme endpoint API, ignorée pour éviter les problèmes d\'authentification');
-            return "";
+        // Si chemin uploads explicite
+        if (s.startsWith("/uploads/")) {
+            return `${serverOrigin}${s}`;
         }
-
-        // Si chemin root-relatif déjà fourni
-        if (s.startsWith("/")) {
-            const fullUrl = `${serverOrigin}${s}`;
-            console.log('Photo détectée comme chemin absolu, URL finale:', fullUrl);
-            return fullUrl;
-        }
-
-        // Si déjà un chemin 'uploads/...' sans slash initial
         if (s.toLowerCase().startsWith("uploads/")) {
-            const fullUrl = `${serverOrigin}/${s}`;
-            console.log('Photo détectée comme chemin uploads, URL finale:', fullUrl);
-            return fullUrl;
+            return `${serverOrigin}/${s}`;
         }
 
-        // Par défaut: stocké à la racine des uploads
-        const fullUrl = `${serverOrigin}/uploads/${s}`;
-        console.log('Photo par défaut dans uploads, URL finale:', fullUrl);
-        return fullUrl;
+        return "";
     };
 
     // La photo de profil doit provenir en priorité du blob en cache mémoire, puis fallback sur chemin décodé
@@ -460,20 +458,6 @@ export default function GuideProfilePage() {
                                                 src={photoSrc}
                                                 alt={`${guideData?.firstName || ''} ${guideData?.lastName || ''}`}
                                                 className="w-full h-full object-cover"
-                                                debug={true}
-                                                onError={(e) => {
-                                                    console.error('Erreur de chargement de l\'image de profil:', {
-                                                        src: photoSrc,
-                                                        error: e,
-                                                        blobUrl,
-                                                        primaryPhoto,
-                                                        guideData: guideData ? {
-                                                            id: guideData.id || 'inconnu',
-                                                            hasPhoto: !!guideData.photo,
-                                                            photoType: typeof guideData.photo
-                                                        } : 'no guideData'
-                                                    });
-                                                }}
                                             />
                                             <AvatarFallback className="w-full h-full flex items-center justify-center bg-green-100">
                                                 <span className="text-5xl font-bold text-green-800">

@@ -14,6 +14,8 @@ import { z } from 'zod';
 import { db } from '../db.js';
 import { storage } from '../storage.js';
 import { decodeStoredBinary } from '../lib/binaryData.js';
+import { sendCachedBinary } from '../lib/httpMediaCache.js';
+import { resolveStoredBinary } from '../lib/objectStorage.js';
 import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 import { parsePaginationParams, setPaginationHeaders } from '../lib/pagination.js';
 
@@ -349,17 +351,29 @@ router.get('/search', isAuthenticated, async (req: Request, res: Response) => {
     const userRegion = String((req.user as any)?.region || '');
     const userDepartement = String((req.user as any)?.departement || (req.user as any)?.zone || '');
 
-    // Construire le WHERE (inclut nom complet, CNI, téléphone et n° permis)
+    // Construire le WHERE (mode 'associate' / guide : permis, téléphone normalisé, CNI - sans recherche par nom)
+    const searchMode = String(req.query.mode || '').trim().toLowerCase();
+    const isAssociateSearch = searchMode === 'associate' || isGuideCaller;
     const escaped = q.replace(/'/g, "''");
+    const digitsOnly = q.replace(/\D+/g, '');
+    const phoneDigitsClause = digitsOnly.length >= 4
+      ? `OR REGEXP_REPLACE(COALESCE(CAST(h.phone AS TEXT), ''), '[^0-9]+', '', 'g') LIKE '%${digitsOnly}%'`
+      : '';
     const baseWhere = Number.isFinite(explicitHunterId) && explicitHunterId > 0
       ? `h.id = ${Math.trunc(explicitHunterId)}`
+      : isAssociateSearch
+      ? `(
+          h.id_number ILIKE '%${escaped}%' OR
+          CAST(h.phone AS TEXT) ILIKE '%${escaped}%' ${phoneDigitsClause} OR
+          p.permit_number ILIKE '%${escaped}%'
+        )`
       : `(
           h.id_number ILIKE '%${escaped}%' OR
           h.first_name ILIKE '%${escaped}%' OR
           h.last_name ILIKE '%${escaped}%' OR
           CONCAT(COALESCE(h.first_name, ''), ' ', COALESCE(h.last_name, '')) ILIKE '%${escaped}%' OR
           CONCAT(COALESCE(h.last_name, ''), ' ', COALESCE(h.first_name, '')) ILIKE '%${escaped}%' OR
-          CAST(h.phone AS TEXT) ILIKE '%${escaped}%' OR
+          CAST(h.phone AS TEXT) ILIKE '%${escaped}%' ${phoneDigitsClause} OR
           p.permit_number ILIKE '%${escaped}%'
         )`;
 
@@ -1439,30 +1453,57 @@ router.get('/:id', isAuthenticated, async (req: Request, res: Response) => {
   }
 });
 
-// Récupérer la photo d'un chasseur
+// Récupérer la photo d'un chasseur (depuis hunter_attachments avec support S3/BYTEA/base64)
 router.get('/:id/photo', isAuthenticated, async (req: Request, res: Response) => {
   try {
-    const hunterId = Number(req.params.id);
-    if (isNaN(hunterId)) {
+    const rawId = Number(req.params.id);
+    if (!Number.isInteger(rawId) || rawId <= 0) {
       return res.status(400).json({ message: "ID invalide" });
     }
 
-    const hunter = await storage.getHunter(hunterId);
+    let resolvedHunterId = rawId;
+    const hunter = await storage.getHunter(rawId);
     if (!hunter) {
-      return res.status(404).json({ message: "Chasseur non trouvé" });
+      // Fallback si l'appelant a fourni users.id au lieu de hunters.id
+      const userRows: any = await db.execute(
+        sql`SELECT hunter_id FROM users WHERE id = ${rawId} AND hunter_id IS NOT NULL LIMIT 1` as any
+      );
+      const mappedId = Number((Array.isArray(userRows) ? userRows[0] : userRows?.[0])?.hunter_id);
+      if (!Number.isInteger(mappedId) || mappedId <= 0) {
+        return res.status(404).json({ message: "Chasseur non trouvé" });
+      }
+      resolvedHunterId = mappedId;
     }
 
-    // Pour l'instant, retourner une erreur 404 car les photos ne sont pas encore implémentées
-    // TODO: Implémenter le stockage et la récupération des photos chasseur
-    return res.status(404).json({ message: "Photo non disponible" });
+    const attRows: any = await db.execute(
+      sql`
+        SELECT hunter_photo_data, hunter_photo_mime, hunter_photo_name
+        FROM hunter_attachments
+        WHERE hunter_id = ${resolvedHunterId}
+        LIMIT 1
+      ` as any
+    );
+    const record: any = Array.isArray(attRows) ? attRows[0] : attRows?.[0];
+    if (!record || !record.hunter_photo_data) {
+      return res.status(404).json({ message: "Photo non disponible" });
+    }
 
-    // Code futur pour servir les photos:
-    // const photoPath = path.join(process.cwd(), 'uploads', 'hunters', `${hunterId}.jpg`);
-    // if (fs.existsSync(photoPath)) {
-    //   return res.sendFile(photoPath);
-    // } else {
-    //   return res.status(404).json({ message: "Photo non trouvée" });
-    // }
+    const binary = await resolveStoredBinary(record.hunter_photo_data);
+    if (!binary || binary.length === 0) {
+      return res.status(404).json({ message: "Photo non disponible" });
+    }
+
+    const mime = record.hunter_photo_mime ? String(record.hunter_photo_mime) : 'image/jpeg';
+    const safeName = record.hunter_photo_name ? String(record.hunter_photo_name) : `hunter-${resolvedHunterId}.jpg`;
+    const hasVersion = typeof req.query.v === 'string' && req.query.v.trim().length > 0;
+
+    return sendCachedBinary(req, res, binary, {
+      mime,
+      filename: safeName,
+      disposition: 'inline',
+      etagPrefix: `hunter-photo-${resolvedHunterId}`,
+      cacheControl: hasVersion ? 'private, max-age=2592000, immutable' : 'private, no-cache',
+    });
   } catch (error) {
     console.error("Erreur lors de la récupération de la photo:", error);
     res.status(500).json({ message: "Erreur lors de la récupération de la photo" });

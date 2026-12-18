@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
 import { useToast } from '@/hooks/use-toast';
 import { apiRequest } from '@/lib/queryClient';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -69,8 +70,11 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
     const [isSearching, setIsSearching] = useState(false);
     const [selectedHunter, setSelectedHunter] = useState<Hunter | null>(null);
     const [isScanning, setIsScanning] = useState(false);
+    const [cameraStarting, setCameraStarting] = useState(false);
     const videoRef = useRef<HTMLVideoElement>(null);
     const qrScannerRef = useRef<QrScanner | null>(null);
+    const scanHandledRef = useRef(false);
+    const startingRef = useRef(false);
     const { toast } = useToast();
     const queryClient = useQueryClient();
 
@@ -144,12 +148,12 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
         }
     });
 
-    // Recherche unifiée par numéro d'identité ou numéro de permis
+    // Recherche unifiée par numéro de permis, numéro de téléphone ou pièce d'identité
     const searchHunters = async () => {
         if (!searchQuery.trim()) {
             toast({
                 title: "Recherche vide",
-                description: "Veuillez saisir un numéro d'identité ou de permis pour rechercher.",
+                description: "Veuillez saisir un numéro de permis, un numéro de téléphone ou une pièce d'identité.",
                 variant: "destructive",
             });
             return;
@@ -157,9 +161,9 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
 
         setIsSearching(true);
         try {
-            // D'abord essayer la recherche unifiée (CNI, nom, téléphone ou n° de permis)
+            // Recherche par n° de permis, téléphone ou pièce d'identité (sans recherche par nom)
             let response = await apiRequest<Hunter[]>({
-                url: `/api/hunters/search?q=${encodeURIComponent(searchQuery.trim())}`,
+                url: `/api/hunters/search?q=${encodeURIComponent(searchQuery.trim())}&mode=associate`,
                 method: 'GET'
             });
 
@@ -184,7 +188,6 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
                         }
                     }
                 } catch (permitError) {
-                    // Ignorer l'erreur de recherche par permis si la recherche par ID a déjà échoué
                     console.debug('Recherche par permis échouée:', permitError);
                 }
             }
@@ -194,7 +197,7 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
             if (!response || response.length === 0) {
                 toast({
                     title: "Aucun résultat",
-                    description: "Aucun chasseur trouvé avec ce numéro d'identité ou de permis.",
+                    description: "Aucun chasseur trouvé avec ce numéro de permis, téléphone ou pièce d'identité.",
                     variant: "destructive",
                 });
             }
@@ -210,63 +213,91 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
         }
     };
 
-    // Démarrer la caméra pour le scan QR
+    // Démarrer la caméra pour le scan QR (stable sur Web et Android Capacitor WebView)
     const startCamera = async () => {
+        if (startingRef.current) return;
+        startingRef.current = true;
+        scanHandledRef.current = false;
+        setCameraStarting(true);
+
         try {
-            // Nettoyer toute instance précédente avant de redémarrer
+            // Nettoyer proprement toute instance précédente
             if (qrScannerRef.current) {
-                qrScannerRef.current.stop();
-                qrScannerRef.current.destroy();
+                try {
+                    qrScannerRef.current.stop();
+                    qrScannerRef.current.destroy();
+                } catch {}
                 qrScannerRef.current = null;
             }
-            setIsScanning(true);
-            
-            if (videoRef.current) {
-                // Créer une instance QrScanner
-                const qrScanner = new QrScanner(
-                    videoRef.current,
-                    (result: any) => {
-                        // QR code détecté avec succès
-                        console.log('QR Scanner result:', result);
-                        const qrData = result.data || result;
-                        console.log('QR Data extracted:', qrData);
-                        handleQRScanResult(qrData);
-                    },
-                    {
-                        onDecodeError: (error: any) => {
-                            // Ignorer les erreurs de décodage (normales pendant le scan)
-                            console.debug('QR decode error:', error);
-                        },
-                        highlightScanRegion: true,
-                        highlightCodeOutline: true,
-                        preferredCamera: 'environment',
-                        maxScansPerSecond: 25,
-                        returnDetailedScanResult: true,
-                        calculateScanRegion: (video: HTMLVideoElement) => {
-                            // Scanner toute la zone vidéo pour une détection plus rapide
-                            return {
-                                x: 0,
-                                y: 0,
-                                width: video.videoWidth,
-                                height: video.videoHeight,
-                                downScaledWidth: video.videoWidth,
-                                downScaledHeight: video.videoHeight
-                            };
-                        }
-                    }
-                );
 
-                qrScannerRef.current = qrScanner;
-                await qrScanner.start();
+            setIsScanning(true);
+
+            // Attendre que la balise <video> soit pleinement visible et dimensionnée avant de démarrer le flux
+            await new Promise<void>((resolve) => {
+                requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+            });
+
+            const videoEl = videoRef.current;
+            if (!videoEl) {
+                throw new Error("Élément vidéo introuvable.");
             }
+
+            videoEl.muted = true;
+            videoEl.playsInline = true;
+            videoEl.setAttribute('playsinline', 'true');
+            videoEl.setAttribute('webkit-playsinline', 'true');
+            videoEl.setAttribute('autoplay', 'true');
+
+            const qrScanner = new QrScanner(
+                videoEl,
+                (result: any) => {
+                    if (scanHandledRef.current) return;
+                    const qrData = result?.data || result;
+                    if (!qrData || typeof qrData !== 'string' || !qrData.trim()) return;
+                    scanHandledRef.current = true;
+                    handleQRScanResult(qrData);
+                },
+                {
+                    onDecodeError: () => {
+                        // Erreur normale tant qu'aucun QR n'est présent dans le cadre
+                    },
+                    highlightScanRegion: false,
+                    highlightCodeOutline: true,
+                    preferredCamera: 'environment',
+                    maxScansPerSecond: 10,
+                    returnDetailedScanResult: true,
+                    calculateScanRegion: (video: HTMLVideoElement) => {
+                        const vw = video.videoWidth || 640;
+                        const vh = video.videoHeight || 480;
+                        const size = Math.max(200, Math.round(Math.min(vw, vh) * 0.9));
+                        return {
+                            x: Math.max(0, Math.round((vw - size) / 2)),
+                            y: Math.max(0, Math.round((vh - size) / 2)),
+                            width: Math.min(size, vw),
+                            height: Math.min(size, vh),
+                            downScaledWidth: 400,
+                            downScaledHeight: 400,
+                        };
+                    }
+                }
+            );
+
+            qrScannerRef.current = qrScanner;
+            await qrScanner.start();
+            try {
+                await videoEl.play();
+            } catch {}
         } catch (error) {
             console.error('Erreur d\'accès à la caméra:', error);
+            stopCamera();
             toast({
                 title: "Erreur caméra",
-                description: "Impossible d'accéder à la caméra. Vérifiez les permissions.",
+                description: "Impossible d'accéder à la caméra. Vérifiez les permissions de votre appareil.",
                 variant: "destructive",
             });
-            setIsScanning(false);
+        } finally {
+            startingRef.current = false;
+            setCameraStarting(false);
         }
     };
 
@@ -287,6 +318,8 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
             videoRef.current.srcObject = null;
         }
         setIsScanning(false);
+        setCameraStarting(false);
+        startingRef.current = false;
     };
 
     // Gérer le résultat du scan QR
@@ -449,7 +482,13 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
         }
     };
 
-    // Nettoyer les ressources à la fermeture
+    // Nettoyer les ressources à la fermeture de la modale ou démontage
+    useEffect(() => {
+        if (!isOpen) {
+            stopCamera();
+        }
+    }, [isOpen]);
+
     useEffect(() => {
         return () => {
             stopCamera();
@@ -497,7 +536,7 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
                                 Associer des Chasseurs
                             </DialogTitle>
                             <DialogDescription className="text-slate-500 text-xs sm:text-sm mt-1">
-                                Recherchez un chasseur par nom, numéro de permis, pièce d'identité ou QR code.
+                                Recherchez un chasseur par numéro de permis, numéro de téléphone, pièce d&apos;identité ou QR code.
                             </DialogDescription>
                         </DialogHeader>
                     </div>
@@ -511,12 +550,18 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
                                 </div>
                                 <div className="p-4 sm:p-5 space-y-5">
                                     <div className="flex items-center gap-3.5 bg-slate-50 p-3.5 rounded-xl border border-slate-100">
-                                        <Avatar className="h-12 w-12 sm:h-14 sm:w-14 ring-2 ring-white shadow-sm shrink-0">
-                                            <AvatarImage src={selectedHunter.photo} />
-                                            <AvatarFallback className="bg-emerald-100 text-emerald-700 text-base sm:text-lg font-bold">
-                                                {(selectedHunter.firstName || '').charAt(0)}{(selectedHunter.lastName || '').charAt(0)}
-                                            </AvatarFallback>
-                                        </Avatar>
+                                        <div className="h-12 w-12 sm:h-14 sm:w-14 rounded-full overflow-hidden ring-2 ring-white shadow-sm shrink-0 bg-emerald-100 flex items-center justify-center">
+                                            <AuthenticatedImage
+                                                src={`/api/attachments/${selectedHunter.id}/hunter_photo?inline=1`}
+                                                alt={`${selectedHunter.firstName} ${selectedHunter.lastName}`}
+                                                className="h-full w-full object-cover"
+                                                fallback={
+                                                    <span className="text-emerald-700 text-base sm:text-lg font-bold">
+                                                        {(selectedHunter.firstName || '').charAt(0)}{(selectedHunter.lastName || '').charAt(0)}
+                                                    </span>
+                                                }
+                                            />
+                                        </div>
                                         <div className="flex-1 min-w-0">
                                             <h4 className="font-semibold text-slate-800 text-base sm:text-lg truncate">
                                                 {selectedHunter.firstName} {selectedHunter.lastName}
@@ -583,13 +628,13 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
                                 <div className="space-y-1">
                                     <h3 className="font-semibold text-slate-800 text-sm sm:text-base">Rechercher un chasseur</h3>
                                     <p className="text-xs sm:text-sm text-slate-500">
-                                        Saisissez le numéro de permis, le nom complet ou la référence du chasseur
+                                        Saisissez le numéro de permis, le numéro de téléphone ou la pièce d&apos;identité du chasseur
                                     </p>
                                 </div>
                                 
                                 <div className="space-y-4 pt-1">
                                     <div className="space-y-2">
-                                        <Label htmlFor="search" className="text-xs font-medium text-slate-600 uppercase tracking-wider">Permis, nom ou pièce</Label>
+                                        <Label htmlFor="search" className="text-xs font-medium text-slate-600 uppercase tracking-wider">Permis, téléphone ou pièce</Label>
                                         <div className="flex gap-2">
                                             <div className="relative flex-1 min-w-0">
                                                 <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none">
@@ -597,7 +642,7 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
                                                 </div>
                                                 <Input
                                                     id="search"
-                                                    placeholder="Ex: P-SN-2026-7E142 ou nom"
+                                                    placeholder="Ex: P-SN-2026-7E142 ou 77 123 45 67"
                                                     value={searchQuery}
                                                     onChange={(e) => setSearchQuery(e.target.value)}
                                                     onKeyDown={(e) => e.key === 'Enter' && searchHunters()}
@@ -629,12 +674,18 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
                                                 {searchResults.map((hunter) => (
                                                     <div key={hunter.id} className="p-3 bg-white border border-slate-200 rounded-xl hover:border-emerald-200 hover:shadow-md transition-all group flex flex-col gap-2.5">
                                                         <div className="flex items-center gap-3">
-                                                            <Avatar className="h-10 w-10 ring-2 ring-emerald-50 shrink-0">
-                                                                <AvatarImage src={hunter.photo} />
-                                                                <AvatarFallback className="bg-emerald-100 text-emerald-700 font-bold">
-                                                                    {(hunter.firstName || '').charAt(0)}{(hunter.lastName || '').charAt(0)}
-                                                                </AvatarFallback>
-                                                            </Avatar>
+                                                            <div className="h-10 w-10 rounded-full overflow-hidden ring-2 ring-emerald-50 shrink-0 bg-emerald-100 flex items-center justify-center">
+                                                                <AuthenticatedImage
+                                                                    src={`/api/attachments/${hunter.id}/hunter_photo?inline=1`}
+                                                                    alt={`${hunter.firstName} ${hunter.lastName}`}
+                                                                    className="h-full w-full object-cover"
+                                                                    fallback={
+                                                                        <span className="text-emerald-700 font-bold text-xs">
+                                                                            {(hunter.firstName || '').charAt(0)}{(hunter.lastName || '').charAt(0)}
+                                                                        </span>
+                                                                    }
+                                                                />
+                                                            </div>
                                                             <div className="flex-1 min-w-0">
                                                                 <h5 className="font-semibold text-slate-800 truncate text-sm sm:text-base">
                                                                     {hunter.firstName} {hunter.lastName}
@@ -681,37 +732,40 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
                                         Utilisez la caméra de votre appareil pour scanner rapidement le QR code du chasseur
                                     </p>
                                 </div>
-                                <div className="space-y-4 pt-1">
-                                    <div className="relative w-full mx-auto overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                                <div className="space-y-3 pt-1">
+                                    <div className="relative w-full aspect-square min-h-[290px] sm:min-h-[340px] max-h-[58dvh] mx-auto overflow-hidden rounded-2xl border-2 border-emerald-200/80 bg-slate-950">
                                         <video
                                             ref={videoRef}
-                                            className="w-full h-auto bg-black"
-                                            style={{ 
-                                                display: isScanning ? 'block' : 'none',
-                                                minHeight: '220px',
-                                                maxHeight: '340px',
-                                                objectFit: 'cover'
-                                            }}
+                                            className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ${
+                                                isScanning ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                                            }`}
+                                            autoPlay
                                             playsInline
                                             muted
                                         />
                                         {isScanning && (
                                             <div className="absolute inset-0 pointer-events-none">
-                                                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-48 h-48 sm:w-64 sm:h-64 border-2 border-emerald-400/50 rounded-lg">
-                                                    <div className="absolute top-0 left-0 w-8 h-8 border-l-4 border-t-4 border-emerald-400 rounded-tl-lg -ml-1 -mt-1"></div>
-                                                    <div className="absolute top-0 right-0 w-8 h-8 border-r-4 border-t-4 border-emerald-400 rounded-tr-lg -mr-1 -mt-1"></div>
-                                                    <div className="absolute bottom-0 left-0 w-8 h-8 border-l-4 border-b-4 border-emerald-400 rounded-bl-lg -ml-1 -mb-1"></div>
-                                                    <div className="absolute bottom-0 right-0 w-8 h-8 border-r-4 border-b-4 border-emerald-400 rounded-br-lg -mr-1 -mb-1"></div>
+                                                {/* Viseur plein cadre occupant tout l'espace du scanner */}
+                                                <div className="absolute inset-5 sm:inset-6 border-2 border-emerald-400/55 rounded-2xl">
+                                                    <div className="absolute top-0 left-0 w-9 h-9 border-l-4 border-t-4 border-emerald-400 rounded-tl-xl -ml-0.5 -mt-0.5" />
+                                                    <div className="absolute top-0 right-0 w-9 h-9 border-r-4 border-t-4 border-emerald-400 rounded-tr-xl -mr-0.5 -mt-0.5" />
+                                                    <div className="absolute bottom-0 left-0 w-9 h-9 border-l-4 border-b-4 border-emerald-400 rounded-bl-xl -ml-0.5 -mb-0.5" />
+                                                    <div className="absolute bottom-0 right-0 w-9 h-9 border-r-4 border-b-4 border-emerald-400 rounded-br-xl -mr-0.5 -mb-0.5" />
+                                                </div>
+                                                <div className="absolute bottom-2.5 inset-x-0 flex justify-center">
+                                                    <span className="px-3 py-1 rounded-full bg-black/65 text-white text-[11px] font-medium backdrop-blur-xs">
+                                                        {cameraStarting ? "Activation de la caméra..." : "Placez le QR code dans le cadre"}
+                                                    </span>
                                                 </div>
                                             </div>
                                         )}
                                         {!isScanning && (
-                                            <div className="w-full aspect-video flex flex-col items-center justify-center gap-3 p-6">
-                                                <div className="h-14 w-14 rounded-full bg-slate-200/50 flex items-center justify-center">
-                                                    <QrCode className="h-7 w-7 text-slate-400" />
+                                            <div className="absolute inset-0 bg-slate-50 flex flex-col items-center justify-center gap-3 p-6">
+                                                <div className="h-16 w-16 rounded-2xl bg-emerald-50 border border-emerald-200/70 flex items-center justify-center">
+                                                    <QrCode className="h-8 w-8 text-emerald-600" />
                                                 </div>
-                                                <p className="text-xs sm:text-sm text-slate-500 text-center max-w-[220px]">
-                                                    Positionnez le QR code dans le cadre une fois la caméra activée
+                                                <p className="text-xs sm:text-sm text-slate-600 text-center max-w-[240px]">
+                                                    Activez la caméra et placez le QR code du permis dans le cadre
                                                 </p>
                                             </div>
                                         )}
@@ -719,12 +773,22 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
                                     
                                     <div className="flex justify-center pt-1">
                                         {!isScanning ? (
-                                            <Button onClick={startCamera} className="bg-slate-800 hover:bg-slate-900 text-white rounded-full px-6 shadow-md transition-transform active:scale-95">
-                                                <Camera className="h-4 w-4 mr-2" />
-                                                Activer la caméra
+                                            <Button
+                                                type="button"
+                                                onClick={startCamera}
+                                                disabled={cameraStarting}
+                                                className="bg-slate-900 hover:bg-slate-800 text-white rounded-full px-6 h-10 shadow-md transition-transform active:scale-95 whitespace-nowrap"
+                                            >
+                                                <Camera className="h-4 w-4 mr-2 shrink-0" />
+                                                {cameraStarting ? "Ouverture..." : "Activer la caméra"}
                                             </Button>
                                         ) : (
-                                            <Button onClick={stopCamera} variant="outline" className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 rounded-full px-6 transition-colors">
+                                            <Button
+                                                type="button"
+                                                onClick={stopCamera}
+                                                variant="outline"
+                                                className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 rounded-full px-6 h-10 transition-colors whitespace-nowrap"
+                                            >
                                                 Arrêter le scan
                                             </Button>
                                         )}

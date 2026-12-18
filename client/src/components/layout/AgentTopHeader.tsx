@@ -8,6 +8,12 @@ import { useLocation } from "wouter";
 import { useState, useEffect } from "react";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { apiRequestBlob } from "@/lib/api";
+import {
+  blobToDataUrl,
+  readOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offlineSnapshotCache";
+import { isNetworkLikelyOffline } from "@/lib/pwaUtils";
 import { getMessagingDomaineQueryParam } from "@/utils/messagingDomain";
 
 // Cache mémoire persistant entre navigations : affichage instantané (0 ms) sans cercle blanc
@@ -17,24 +23,38 @@ export default function AgentTopHeader() {
   const { user, logout } = useAuth();
   const [location, setLocation] = useLocation();
   const [profileEditMode, setProfileEditMode] = useState(false);
-  const avatarCacheKey = user ? `${user.role}:${user.id}` : "";
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(() =>
-    avatarCacheKey ? avatarMemoryCache.get(avatarCacheKey) || null : null
-  );
+  const avatarCacheKey = user
+    ? `${user.role}:${user.id}:${user.hunterId ?? ""}:${user.guideId ?? ""}`
+    : "";
+  const avatarSnapshotKey =
+    user?.role === "hunting-guide" ? "guide_avatar" : "hunter_avatar";
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(() => {
+    if (!avatarCacheKey) return null;
+    const mem = avatarMemoryCache.get(avatarCacheKey);
+    if (mem) return mem;
+    if (user?.role === "hunter" || user?.role === "hunting-guide") {
+      return readOfflineSnapshot<string>(user?.id, avatarSnapshotKey)?.data || null;
+    }
+    return null;
+  });
   const [avatarError, setAvatarError] = useState(false);
   const [photoRefreshTick, setPhotoRefreshTick] = useState(0);
 
-  // Rafraîchir immédiatement la photo quand le chasseur met à jour sa Photo du Chasseur
+  // Rafraîchir immédiatement la photo quand une photo est mise à jour
   useEffect(() => {
     const onPhotoUpdated = () => {
       if (avatarCacheKey) avatarMemoryCache.delete(avatarCacheKey);
       setPhotoRefreshTick((t) => t + 1);
     };
     window.addEventListener("hunter:photo-updated", onPhotoUpdated);
-    return () => window.removeEventListener("hunter:photo-updated", onPhotoUpdated);
+    window.addEventListener("guide:photo-updated", onPhotoUpdated);
+    return () => {
+      window.removeEventListener("hunter:photo-updated", onPhotoUpdated);
+      window.removeEventListener("guide:photo-updated", onPhotoUpdated);
+    };
   }, [avatarCacheKey]);
 
-  // Charger la photo de profil une seule fois par session et la garder en cache
+  // Charger la photo de profil (cache mémoire + snapshot hors-ligne + revalidation serveur)
   useEffect(() => {
     let active = true;
     setAvatarError(false);
@@ -45,14 +65,34 @@ export default function AgentTopHeader() {
     }
 
     const cached = avatarMemoryCache.get(avatarCacheKey);
-    if (cached) {
+    if (cached && photoRefreshTick === 0) {
       setAvatarUrl(cached);
       return;
     }
 
-    const saveAndSet = (url: string) => {
+    if (user.role === "hunter" || user.role === "hunting-guide") {
+      const persisted = readOfflineSnapshot<string>(user.id, avatarSnapshotKey)?.data;
+      if (persisted) {
+        setAvatarUrl(persisted);
+        if (isNetworkLikelyOffline()) return;
+      }
+    }
+
+    if (isNetworkLikelyOffline()) return;
+
+    const saveAndSet = (url: string, blob?: Blob) => {
       avatarMemoryCache.set(avatarCacheKey, url);
-      if (active) setAvatarUrl(url);
+      if (active) {
+        setAvatarError(false);
+        setAvatarUrl(url);
+      }
+      if (blob && blob.size <= 160_000 && (user.role === "hunter" || user.role === "hunting-guide")) {
+        blobToDataUrl(blob)
+          .then((dataUrl) => {
+            if (dataUrl) writeOfflineSnapshot(user.id, avatarSnapshotKey, dataUrl);
+          })
+          .catch(() => {});
+      }
     };
 
     const loadAvatar = async () => {
@@ -67,7 +107,7 @@ export default function AgentTopHeader() {
         let realGuideId: string | number | undefined = user.guideId;
         if (!realGuideId && user.id) {
           try {
-            const infoRes = await authenticatedFetch(`/api/guides/${user.id}`);
+            const infoRes = await authenticatedFetch(`/api/guides/${user.id}?includePhoto=false`);
             if (infoRes.ok) {
               const gd = await infoRes.json();
               realGuideId = gd?.id ?? gd?.guideId ?? user.id;
@@ -83,7 +123,7 @@ export default function AgentTopHeader() {
           try {
             const res = await apiRequestBlob(ep, "GET");
             if (res.ok && res.blob && res.blob.size > 0) {
-              saveAndSet(URL.createObjectURL(res.blob));
+              saveAndSet(URL.createObjectURL(res.blob), res.blob);
               return;
             }
           } catch {
@@ -94,7 +134,18 @@ export default function AgentTopHeader() {
       }
 
       if (user.role === "hunter") {
-        const ownerId = user.hunterId || user.id;
+        let ownerId: string | number | undefined = user.hunterId;
+        if (!ownerId && user.id) {
+          try {
+            const meRes = await authenticatedFetch("/api/hunters/me");
+            if (meRes.ok) {
+              const hd = await meRes.json();
+              ownerId = hd?.id ?? user.id;
+            }
+          } catch {
+            ownerId = user.id;
+          }
+        }
         if (ownerId) {
           const hunterEndpoints = [
             `/attachments/${ownerId}/hunterPhoto?inline=1`,
@@ -104,7 +155,7 @@ export default function AgentTopHeader() {
             try {
               const res = await apiRequestBlob(ep, "GET");
               if (res.ok && res.blob && res.blob.size > 0) {
-                saveAndSet(URL.createObjectURL(res.blob));
+                saveAndSet(URL.createObjectURL(res.blob), res.blob);
                 return;
               }
             } catch {
@@ -119,7 +170,7 @@ export default function AgentTopHeader() {
     return () => {
       active = false;
     };
-  }, [avatarCacheKey, user, photoRefreshTick]);
+  }, [avatarCacheKey, avatarSnapshotKey, user, photoRefreshTick]);
 
   useEffect(() => {
     const handleEditState = (e: Event) => {

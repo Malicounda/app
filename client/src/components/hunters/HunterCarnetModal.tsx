@@ -1,3 +1,13 @@
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
@@ -24,6 +34,7 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
   const [hunterPhotoError, setHunterPhotoError] = useState(false);
+  const [confirmDeleteActivity, setConfirmDeleteActivity] = useState<any | null>(null);
   const itemsPerPage = 5;
 
   // Récupérer les activités de chasse
@@ -106,14 +117,17 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
       }
     },
     onSuccess: () => {
+      setConfirmDeleteActivity(null);
       toast({
         title: "Activité supprimée",
         description: "L'activité a été supprimée avec succès.",
       });
       // Rafraîchir la liste
       queryClient.invalidateQueries({ queryKey: [`/api/hunting-activities/hunter/${hunterId}`] });
+      queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
     },
     onError: (error: any) => {
+      setConfirmDeleteActivity(null);
       toast({
         title: "Erreur",
         description: error?.response?.data?.message || "Impossible de supprimer l'activité.",
@@ -123,8 +137,7 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
   });
 
   const handleDeleteClick = (activity: any) => {
-    // Suppression immédiate, sans confirmation
-    deleteActivityMutation.mutate(activity);
+    setConfirmDeleteActivity(activity);
   };
 
   return (
@@ -301,155 +314,203 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {paginatedActivities.map((activity: any, index: number) => (
-                    <div key={activity.id || index} className="bg-emerald-50/30 border border-emerald-100 border-l-4 border-l-emerald-700 rounded-lg p-4 shadow-sm hover:shadow-md transition-shadow">
-                  {/* En-tête de l'activité */}
-                  <div className="flex justify-between items-start mb-3 pb-3 border-b border-gray-200">
-                    <div>
-                      <h3 className="text-lg font-bold text-gray-800">{activity.species_name || "Espèce non définie"}</h3>
-                      <div className="mt-1 flex flex-wrap items-center gap-2">
-                        <p className="text-sm text-gray-600">
-                          Quantité prélevée: <span className="font-semibold text-green-700">{activity.quantity || 0}</span>
-                        </p>
-                        {activity.guide_name ? (
-                          <span className="inline-block max-w-[220px] truncate px-2 py-0.5 rounded text-xs bg-blue-100 text-blue-800" title={`Déclaré par Guide: ${activity.guide_name}`}>
-                            Déclaré par Guide: {activity.guide_name}
-                          </span>
-                        ) : activity.activity_number ? (
-                          <span className="inline-block px-2 py-0.5 rounded text-xs bg-green-100 text-green-800 whitespace-nowrap">
-                            N° Activité: {activity.activity_number}
-                          </span>
-                        ) : null}
+                  {paginatedActivities.map((activity: any, index: number) => {
+                    const photoUrl = `/api/hunting-activities/${activity.id}/photo?source_type=${activity.source_type || ''}&status=${activity.status || ''}&is_validated=${activity.is_validated_activity ? 'true' : 'false'}`;
+                    const hasPhotoCandidate = Boolean(activity.photo_data || activity.has_photo || activity.species_id || activity.species_name);
+                    return (
+                    <div
+                      key={activity.id || index}
+                      className="bg-white border border-emerald-100 border-l-4 border-l-emerald-700 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow"
+                    >
+                      {/* En-tête : Espèce + Quantité & Sexe à gauche, Date + Statut à droite */}
+                      <div className="flex flex-wrap items-start justify-between gap-2 pb-3 mb-3 border-b border-slate-100">
+                        <div className="min-w-0 flex-1">
+                          <h3 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">
+                            {activity.species_name || "Espèce non définie"}
+                          </h3>
+                          <p className="text-xs sm:text-sm text-slate-600 mt-1">
+                            Quantité prélevée :{" "}
+                            <span className="font-semibold text-slate-900">{activity.quantity || 0}</span>
+                            {activity.sex ? (
+                              <>
+                                {" "}· Sexe : <span className="text-slate-700">{activity.sex}</span>
+                              </>
+                            ) : null}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex items-center gap-1.5 text-slate-600">
+                            <Calendar className="h-4 w-4 text-slate-500 shrink-0" />
+                            <span className="text-xs sm:text-sm font-medium whitespace-nowrap">
+                              {activity.hunting_date
+                                ? format(new Date(activity.hunting_date), "dd MMM yyyy", { locale: fr })
+                                : "Date non définie"}
+                            </span>
+                          </div>
+                          {activity.status && (
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-md text-xs font-medium whitespace-nowrap ${
+                                activity.status === 'approved'
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                                  : activity.status === 'pending'
+                                  ? 'bg-amber-50 text-amber-800 border border-amber-200/70'
+                                  : 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {activity.status === 'approved'
+                                ? 'Validé'
+                                : activity.status === 'pending'
+                                ? 'En attente'
+                                : activity.status}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      {activity.sex && (
-                        <p className="text-xs text-gray-500 mt-1">Sexe: {activity.sex}</p>
-                      )}
-                    </div>
-                    <div className="text-right flex items-start gap-3 flex-wrap justify-end">
-                      <div className="flex items-center gap-1 text-gray-600">
-                        <Calendar className="h-4 w-4" />
-                        <span className="text-sm font-medium">
-                          {activity.hunting_date ? format(new Date(activity.hunting_date), "dd MMM yyyy", { locale: fr }) : "Date non définie"}
-                        </span>
-                      </div>
-                      <div className="flex flex-col items-end gap-1">
-                        {activity.status && (
-                          <span className={`inline-block px-2 py-0.5 rounded text-xs ${
-                            activity.status === 'approved' ? 'bg-green-100 text-green-800' :
-                            activity.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
-                            'bg-gray-100 text-gray-800'
-                          }`}>
-                            {activity.status === 'approved' ? 'Validé' : activity.status === 'pending' ? 'En attente' : activity.status}
-                          </span>
+
+                      {/* Corps central : Infos empilées à gauche, Photo à droite */}
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="space-y-2.5 min-w-0 flex-1">
+                          {activity.guide_name ? (
+                            <span
+                              className="inline-block max-w-full truncate px-2.5 py-0.5 rounded-md text-xs font-medium bg-blue-50 text-blue-800 border border-blue-200/70"
+                              title={`Déclaré par Guide : ${activity.guide_name}`}
+                            >
+                              Déclaré par Guide : {activity.guide_name}
+                            </span>
+                          ) : activity.activity_number ? (
+                            <span className="inline-block px-2.5 py-0.5 rounded-md text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200/70 whitespace-nowrap">
+                              N° Activité: {activity.activity_number}
+                            </span>
+                          ) : null}
+
+                          {activity.permit_number && (
+                            <div>
+                              <p className="text-xs text-slate-500 font-medium">N° Permis</p>
+                              <p className="text-sm font-medium text-slate-800">{activity.permit_number}</p>
+                            </div>
+                          )}
+
+                          {(activity.region_name || activity.departement_name || activity.location || (activity.lat && activity.lon)) && (
+                            <div className="flex items-start gap-1.5">
+                              <MapPin className="h-4 w-4 text-emerald-600 mt-0.5 shrink-0" />
+                              <div className="min-w-0">
+                                <p className="text-xs text-slate-500 font-medium">Localisation</p>
+                                {activity.region_name || activity.departement_name ? (
+                                  <p className="text-sm text-slate-800">
+                                    {(activity.region_name || '')}
+                                    {activity.departement_name ? ` / ${activity.departement_name}` : ''}
+                                  </p>
+                                ) : activity.location ? (
+                                  <p className="text-sm text-slate-800 break-words">{activity.location}</p>
+                                ) : (
+                                  <p className="text-sm text-slate-800 font-mono">
+                                    {Number(activity.lat).toFixed(6)}, {Number(activity.lon).toFixed(6)}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {activity.scientific_name && (
+                            <p className="text-xs italic text-slate-500">{activity.scientific_name}</p>
+                          )}
+                        </div>
+
+                        {hasPhotoCandidate && (
+                          <div
+                            data-activity-photo-box="true"
+                            className="relative w-32 sm:w-40 h-24 sm:h-28 rounded-xl border border-emerald-200/80 overflow-hidden cursor-pointer hover:border-emerald-400 transition-colors shadow-xs bg-slate-50 shrink-0"
+                            onClick={() => setSelectedPhoto(photoUrl)}
+                            title="Cliquer pour agrandir la photo"
+                          >
+                            <img
+                              src={photoUrl}
+                              alt={`Photo de ${activity.species_name || 'espèce'}`}
+                              loading="lazy"
+                              className="w-full h-full object-cover hover:opacity-95 transition-opacity"
+                              onError={(e) => {
+                                const box = e.currentTarget.closest('[data-activity-photo-box]') as HTMLElement | null;
+                                if (box) box.style.display = 'none';
+                              }}
+                            />
+                            <div className="absolute inset-0 flex items-center justify-center bg-black/0 hover:bg-black/15 transition-colors">
+                              <ImageIcon className="h-5 w-5 text-white opacity-0 hover:opacity-100 transition-opacity" />
+                            </div>
+                          </div>
                         )}
+                      </div>
+
+                      {/* Pied de carte : Coordonnées à gauche, Corbeille à droite */}
+                      <div className="mt-3 pt-2 flex items-end justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          {(activity.lat && activity.lon) ? (
+                            <div>
+                              <p className="text-xs text-slate-500 font-medium mb-1">Coordonnées</p>
+                              <div className="inline-block max-w-full bg-amber-50/90 text-slate-800 px-3 py-1.5 rounded-lg font-mono text-xs truncate">
+                                {Number(activity.lat).toFixed(6)}, {Number(activity.lon).toFixed(6)}
+                              </div>
+                            </div>
+                          ) : null}
+                        </div>
+
                         <Button
                           variant="outline"
                           size="icon"
-                          className="h-8 w-8"
+                          className="h-9 w-9 rounded-xl border-slate-200 hover:bg-red-50 hover:border-red-200 shrink-0"
                           onClick={() => handleDeleteClick(activity)}
                           disabled={deleteActivityMutation.isPending}
-                          title="Supprimer cette activité"
+                          title="Supprimer ce prélèvement"
                         >
                           <Trash2 className="h-4 w-4 text-red-600" />
                         </Button>
                       </div>
                     </div>
-                  </div>
-
-                  {/* Détails de l'activité - Grille optimisée */}
-                  <div className="grid grid-cols-2 gap-4 mb-3">
-                    {/* Colonne gauche */}
-                    <div className="space-y-3">
-                      {(activity.region_name || activity.departement_name || activity.location || (activity.lat && activity.lon)) && (
-                        <div className="flex items-start gap-2">
-                          <MapPin className="h-4 w-4 text-green-600 mt-0.5 flex-shrink-0" />
-                          <div>
-                            <p className="text-xs text-gray-500 font-medium">Localisation</p>
-                            {activity.region_name || activity.departement_name ? (
-                              <p className="text-sm text-gray-700">
-                                {(activity.region_name || '')}{activity.departement_name ? ` / ${activity.departement_name}` : ''}
-                              </p>
-                            ) : (activity.lat && activity.lon) ? (
-                              <p className="text-sm text-gray-700 font-mono">
-                                GPS: {activity.lat.toFixed(6)}, {activity.lon.toFixed(6)}
-                              </p>
-                            ) : (
-                              <p className="text-sm text-gray-700">{activity.location}</p>
-                            )}
-                          </div>
-                        </div>
-                      )}
-
-                      {activity.scientific_name && (
-                        <div>
-                          <p className="text-xs text-gray-500 font-medium mb-1">Nom scientifique</p>
-                          <p className="text-sm text-gray-700 bg-gray-50 px-2 py-1 rounded italic">{activity.scientific_name}</p>
-                        </div>
-                      )}
-
-                      {(activity.lat && activity.lon) ? (
-                        <div>
-                          <p className="text-xs text-gray-500 font-medium mb-1">Coordonnées</p>
-                          <p className="text-sm text-gray-700 bg-amber-50 px-2 py-1 rounded font-mono text-xs">
-                            {activity.lat.toFixed(6)}, {activity.lon.toFixed(6)}
-                          </p>
-                        </div>
-                      ) : null}
-                    </div>
-
-                    {/* Colonne droite */}
-                    {(activity.permit_number || activity.photo_data || activity.has_photo || activity.species_id || activity.species_name) && (
-                      <div className="flex items-start gap-2">
-                        {activity.permit_number && (
-                          <Target className="h-4 w-4 text-green-600 mt-0.5 flex-shrink-0" />
-                        )}
-                        <div className="min-w-0">
-                          {activity.permit_number && (
-                            <>
-                              <p className="text-xs text-gray-500 font-medium">N° Permis</p>
-                              <p className="text-sm text-gray-700 mb-2">{activity.permit_number}</p>
-                            </>
-                          )}
-
-                          {/* Photo miniature (photo caméra prise sur le terrain OU illustration par défaut de l'espèce) */}
-                          {(activity.photo_data || activity.has_photo || activity.species_id || activity.species_name) && (() => {
-                            const photoUrl = `/api/hunting-activities/${activity.id}/photo?source_type=${activity.source_type || ''}&status=${activity.status || ''}&is_validated=${activity.is_validated_activity ? 'true' : 'false'}`;
-                            return (
-                              <div
-                                data-activity-photo-box="true"
-                                className="relative w-32 rounded-md border border-green-200 overflow-hidden cursor-pointer hover:border-green-400 transition-colors shadow-sm bg-white"
-                                onClick={() => setSelectedPhoto(photoUrl)}
-                              >
-                                <img
-                                  src={photoUrl}
-                                  alt={`Photo de ${activity.species_name || 'espèce'}`}
-                                  loading="lazy"
-                                  className="w-full h-20 object-cover hover:opacity-90 transition-opacity"
-                                  onError={(e) => {
-                                    const box = e.currentTarget.closest('[data-activity-photo-box]') as HTMLElement | null;
-                                    if (box) box.style.display = 'none';
-                                  }}
-                                />
-                                <div className="absolute inset-0 flex items-center justify-center bg-black/0 hover:bg-black/20 transition-colors">
-                                  <ImageIcon className="h-5 w-5 text-white opacity-0 hover:opacity-100 transition-opacity" />
-                                </div>
-                              </div>
-                            );
-                          })()}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-
-                </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
           </div>
         </div>
       </DialogContent>
+
+      {/* Modale de confirmation SCODI avant suppression d'un prélèvement */}
+      <AlertDialog
+        open={Boolean(confirmDeleteActivity)}
+        onOpenChange={(o) => {
+          if (!o && !deleteActivityMutation.isPending) setConfirmDeleteActivity(null);
+        }}
+      >
+        <AlertDialogContent className="w-[calc(100%-2rem)] max-w-md rounded-2xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Supprimer ce prélèvement ?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Voulez-vous vraiment supprimer{" "}
+              <span className="font-semibold text-slate-900">
+                {confirmDeleteActivity?.quantity || 1} × {confirmDeleteActivity?.species_name || "cette espèce"}
+              </span>{" "}
+              du carnet de chasse ? Cette action est irréversible.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleteActivityMutation.isPending} className="whitespace-nowrap">
+              Annuler
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (confirmDeleteActivity) {
+                  deleteActivityMutation.mutate(confirmDeleteActivity);
+                }
+              }}
+              disabled={deleteActivityMutation.isPending}
+              className="bg-red-600 hover:bg-red-700 text-white whitespace-nowrap"
+            >
+              {deleteActivityMutation.isPending ? "Suppression..." : "Supprimer"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Modal d'agrandissement de photo (cadre strictement adapté à la photo) */}
       {selectedPhoto && (

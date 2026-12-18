@@ -7,6 +7,7 @@ import { AlertCircle, FileText, Upload as UploadIcon, X, Camera } from 'lucide-r
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import CameraCaptureModal from '../messaging/CameraCaptureModal';
 import { compressImageFileToWebp, isImageUploadFile, resolveImageMime } from '../../lib/imageCompression';
+import { useAuth } from '../../contexts/AuthContext';
 
 interface FileUploadDialogProps {
   open: boolean;
@@ -21,6 +22,8 @@ interface FileUploadDialogProps {
 }
 
 export function FileUploadDialog({ open, onOpenChange, document, onUpload, providedDocumentTypes = [] }: FileUploadDialogProps) {
+  const { user } = useAuth();
+  const isPhotoEditRestricted = user?.role === 'hunter' || user?.role === 'hunting-guide';
   const [file, setFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -98,6 +101,11 @@ export function FileUploadDialog({ open, onOpenChange, document, onUpload, provi
 
     if (!document && !selectedType) {
       setError('Veuillez sélectionner le type de document.');
+      return;
+    }
+
+    if (isHunterPhoto && isPhotoEditRestricted) {
+      setError('Seuls les agents et administrateurs sont autorisés à modifier la photo de profil.');
       return;
     }
 
@@ -180,7 +188,9 @@ export function FileUploadDialog({ open, onOpenChange, document, onUpload, provi
                 <SelectContent className="z-[10050]">
                   <SelectItem value="idCardDocument" disabled={providedDocumentTypes.includes('idCardDocument')}>Pièce d'identité</SelectItem>
                   <SelectItem value="weaponPermit" disabled={providedDocumentTypes.includes('weaponPermit')}>Permis de Port d'Arme</SelectItem>
-                  <SelectItem value="hunterPhoto" disabled={providedDocumentTypes.includes('hunterPhoto')}>Photo du Chasseur</SelectItem>
+                  {!isPhotoEditRestricted && (
+                    <SelectItem value="hunterPhoto" disabled={providedDocumentTypes.includes('hunterPhoto')}>Photo du Chasseur</SelectItem>
+                  )}
                   <SelectItem value="treasuryStamp" disabled={providedDocumentTypes.includes('treasuryStamp')}>Timbre Impôt</SelectItem>
                   <SelectItem value="weaponReceipt" disabled={providedDocumentTypes.includes('weaponReceipt')}>Quittance de l'Arme par le Trésor</SelectItem>
                   <SelectItem value="insurance" disabled={providedDocumentTypes.includes('insurance')}>Assurance</SelectItem>
