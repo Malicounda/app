@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { DownloadCloud, RefreshCw, X } from 'lucide-react';
+import { DownloadCloud, RefreshCw } from 'lucide-react';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { Button } from './button';
 import { applyStagedOtaUpdate, getStagedOtaManifest, type OtaManifest } from '@/lib/otaUpdater';
@@ -40,7 +40,6 @@ async function notifyOtaReadyNative(manifest: OtaManifest): Promise<void> {
  */
 export function OtaUpdatePrompt() {
   const [manifest, setManifest] = useState<OtaManifest | null>(() => getStagedOtaManifest());
-  const [dismissed, setDismissed] = useState(false);
   const [applying, setApplying] = useState(false);
 
   useEffect(() => {
@@ -48,7 +47,6 @@ export function OtaUpdatePrompt() {
       const customEvent = event as CustomEvent<OtaManifest>;
       if (customEvent.detail) {
         setManifest(customEvent.detail);
-        setDismissed(false);
         void notifyOtaReadyNative(customEvent.detail);
       }
     };
@@ -63,7 +61,6 @@ export function OtaUpdatePrompt() {
         .then((staged) => {
           if (staged) {
             setManifest(staged);
-            setDismissed(false);
           }
         })
         .catch(() => {});
@@ -71,7 +68,7 @@ export function OtaUpdatePrompt() {
     return () => window.removeEventListener('ota-update-ready', onOtaReady);
   }, []);
 
-  if (!manifest || dismissed) return null;
+  if (!manifest) return null;
 
   const handleApply = async () => {
     try {
@@ -84,21 +81,11 @@ export function OtaUpdatePrompt() {
 
   return (
     <div className="fixed bottom-[calc(0.75rem+var(--app-safe-bottom,env(safe-area-inset-bottom,0px)))] left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-3 w-[min(264px,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] z-[9998] bg-white dark:bg-gray-800 rounded-xl shadow-xl border border-emerald-600/35 px-3 py-2.5 animate-in slide-in-from-bottom-5">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="flex-1 min-w-0 font-semibold text-gray-900 dark:text-white flex items-center justify-center gap-1.5 text-xs">
+      <div className="flex items-center justify-center">
+        <h3 className="min-w-0 font-semibold text-gray-900 dark:text-white flex items-center justify-center gap-1.5 text-xs">
           <DownloadCloud className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
           <span className="truncate">Mise à jour prête (v{manifest.version})</span>
         </h3>
-        {!manifest.mandatory && (
-          <button
-            type="button"
-            onClick={() => setDismissed(true)}
-            className="text-gray-400 hover:text-gray-600 transition-colors shrink-0 p-0.5"
-            aria-label="Fermer"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        )}
       </div>
       <div className="mt-2.5 flex items-center justify-center">
         <Button
