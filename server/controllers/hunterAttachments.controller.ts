@@ -130,49 +130,58 @@ export const uploadAttachment = async (req: Request, res: Response) => {
 
     // (Optionnel) checksum désactivé pour éviter des colonnes manquantes
 
-    // Helper format date YYYY-MM-DD
+    // Helper format date YYYY-MM-DD (sans décalage fuseau horaire)
     const fmt = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const parseYmd = (raw?: string): Date | null => {
+      if (!raw || !String(raw).trim()) return null;
+      const s = String(raw).trim();
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+      if (m) {
+        const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+        return Number.isNaN(dt.getTime()) ? null : dt;
+      }
+      const dt = new Date(s);
+      return Number.isNaN(dt.getTime()) ? null : dt;
+    };
 
-    // Documents avec date d'expiration OBLIGATOIRE
-    const requireExpiry: DocBaseName[] = ['id_card', 'weapon_permit', 'insurance', 'weapon_receipt'];
+    // Documents dont la date d'expiration est calculée automatiquement (+1 an) à partir de la date d'émission
+    const annualIssueBasedDocs: DocBaseName[] = ['treasury_stamp', 'weapon_permit', 'weapon_receipt', 'insurance'];
 
-    // Gestion des dates pour le Timbre Impôt: expiration annuelle
-    if (base === 'treasury_stamp') {
-      // issueDate: fourni ou aujourd'hui
-      const now = new Date();
-      const issueDate = issueDateRaw ? new Date(issueDateRaw) : now;
-      const computedIssue = fmt(issueDate);
+    if (annualIssueBasedDocs.includes(base)) {
+      const parsedIssue = parseYmd(issueDateRaw);
+      const parsedExpiry = parseYmd(expiryDateRaw);
 
-      // expiryDate: fourni ou issue + 1 an
-      let expiry: Date;
-      if (expiryDateRaw) {
-        expiry = new Date(expiryDateRaw);
+      if (base !== 'treasury_stamp' && !parsedIssue && !parsedExpiry) {
+        return res.status(400).json({ message: "La date d'émission (ou d'expiration) est obligatoire pour ce document" });
+      }
+
+      const issueDate = parsedIssue || new Date();
+      let expiryDate: Date;
+      if (parsedExpiry) {
+        expiryDate = parsedExpiry;
       } else {
-        expiry = new Date(issueDate);
-        expiry.setFullYear(expiry.getFullYear() + 1);
+        expiryDate = new Date(issueDate);
+        expiryDate.setFullYear(expiryDate.getFullYear() + 1);
       }
-      const computedExpiry = fmt(expiry);
 
-      // Colonnes dédiées
-      (data as any)[`treasury_stamp_issue_date`] = computedIssue;
-      (data as any)[`treasury_stamp_expiry_date`] = computedExpiry;
-      console.debug('[attachments] treasury_stamp dates', { computedIssue, computedExpiry });
-    }
-
-    // Dates pour les autres documents avec expiration obligatoire
-    if (requireExpiry.includes(base)) {
-      // La date d'expiration est obligatoire pour ces documents
-      if (!expiryDateRaw) {
-        return res.status(400).json({ message: "La date d'expiration est obligatoire pour ce document" });
-      }
-      const issueDate = issueDateRaw ? new Date(issueDateRaw) : new Date();
-      const expiryDate = new Date(expiryDateRaw);
-      if (Number.isNaN(expiryDate.getTime())) {
-        return res.status(400).json({ message: "Format de date d'expiration invalide" });
-      }
       (data as any)[`${base}_issue_date`] = fmt(issueDate);
       (data as any)[`${base}_expiry_date`] = fmt(expiryDate);
-      console.debug('[attachments] required expiry stored', { base, issue: (data as any)[`${base}_issue_date`], expiry: (data as any)[`${base}_expiry_date`] });
+      console.debug('[attachments] annual document dates stored', {
+        base,
+        issue: (data as any)[`${base}_issue_date`],
+        expiry: (data as any)[`${base}_expiry_date`],
+      });
+    }
+
+    // Pièce d'identité / Passeport : date d'expiration explicite obligatoire
+    if (base === 'id_card') {
+      const parsedExpiry = parseYmd(expiryDateRaw);
+      if (!parsedExpiry) {
+        return res.status(400).json({ message: "La date d'expiration est obligatoire pour la pièce d'identité" });
+      }
+      const issueDate = parseYmd(issueDateRaw) || new Date();
+      (data as any).id_card_issue_date = fmt(issueDate);
+      (data as any).id_card_expiry_date = fmt(parsedExpiry);
     }
 
     // Upsert via SQL (ON CONFLICT sur hunter_id)

@@ -9,6 +9,7 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 // removed user association feature (no DB column)
 import { Button } from "@/components/ui/button";
+import { DatePickerInput } from "@/components/ui/date-input";
 import {
     Dialog,
     DialogContent,
@@ -60,13 +61,60 @@ const validateFile = (file: File | string | undefined): boolean => {
   return true;
 };
 
-// Fonction de validation des dates d'expiration
+// Helpers dates YYYY-MM-DD (sans décalage fuseau horaire)
+const getTodayIso = (): string => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+
+const parseIsoLocal = (iso?: string): Date | null => {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso.trim())) return null;
+  const [y, m, d] = iso.trim().split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  if (Number.isNaN(dt.getTime()) || dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) {
+    return null;
+  }
+  return dt;
+};
+
+const formatDisplayFr = (iso?: string): string => {
+  const dt = parseIsoLocal(iso);
+  if (!dt) return '';
+  return `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}/${dt.getFullYear()}`;
+};
+
+const computeAnnualExpiryIso = (issueIso?: string): string => {
+  const dt = parseIsoLocal(issueIso);
+  if (!dt) return '';
+  const exp = new Date(dt.getFullYear() + 1, dt.getMonth(), dt.getDate());
+  return `${exp.getFullYear()}-${String(exp.getMonth() + 1).padStart(2, '0')}-${String(exp.getDate()).padStart(2, '0')}`;
+};
+
+// Fonction de validation des dates d'expiration (Pièce d'identité)
 const validateExpiryDate = (date: string | undefined): boolean => {
-  if (!date) return true; // Champ optionnel
-  const expiryDate = new Date(date);
+  if (!date) return true; // Champ optionnel si non renseigné
+  const expiryDate = parseIsoLocal(date);
+  if (!expiryDate) return false;
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   return expiryDate >= today;
+};
+
+// Fonction de validation des dates d'émission (<= aujourd'hui et expiration +1 an >= aujourd'hui)
+const validateIssueDateNotFuture = (date: string | undefined): boolean => {
+  if (!date) return true;
+  const issueDate = parseIsoLocal(date);
+  if (!issueDate) return false;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return issueDate <= today;
+};
+
+const validateIssueDateStillValid = (date: string | undefined): boolean => {
+  if (!date) return true;
+  const expiryIso = computeAnnualExpiryIso(date);
+  if (!expiryIso) return false;
+  return validateExpiryDate(expiryIso);
 };
 
 // Fonction utilitaire pour convertir une URL en Blob
@@ -179,59 +227,67 @@ const hunterFormSchema = z.object({
   weaponCaliber: z.string().default(''),
   weaponOtherDetails: z.string().optional(),
 
-  // Documents obligatoires avec validation
+  // Documents justificatifs avec validation
   idCardDocument: z.any()
     .refine(file => validateFile(file), {
       message: "Format de fichier non supporté ou taille supérieure à 5MB"
     }),
   idCardExpiryDate: z.string().optional()
     .refine(date => !date || validateExpiryDate(date), {
-      message: "Le document a expiré"
+      message: "La pièce d'identité a expiré"
     }),
 
   weaponPermit: z.any()
     .refine(file => validateFile(file), {
       message: "Format de fichier non supporté ou taille supérieure à 5MB"
     }),
-  weaponPermitExpiryDate: z.string().optional()
-    .refine(date => !date || validateExpiryDate(date), {
-      message: "Le document a expiré"
+  weaponPermitIssueDate: z.string().optional()
+    .refine(date => !date || validateIssueDateNotFuture(date), {
+      message: "La date d'émission ne peut pas être dans le futur"
+    })
+    .refine(date => !date || validateIssueDateStillValid(date), {
+      message: "Ce document a expiré (validité : 1 an)"
     }),
 
   hunterPhoto: z.any()
     .refine(file => validateFile(file), {
       message: "Format de fichier non supporté ou taille supérieure à 5MB"
     }),
-  hunterPhotoExpiryDate: z.string().optional()
-    .refine(date => !date || validateExpiryDate(date), {
-      message: "Le document a expiré"
-    }),
 
   treasuryStamp: z.any()
     .refine(file => validateFile(file), {
       message: "Format de fichier non supporté ou taille supérieure à 5MB"
     }),
-  treasuryStampExpiryDate: z.string().optional()
-    .refine(date => !date || validateExpiryDate(date), {
-      message: "Le document a expiré"
+  treasuryStampIssueDate: z.string().optional()
+    .refine(date => !date || validateIssueDateNotFuture(date), {
+      message: "La date d'émission ne peut pas être dans le futur"
+    })
+    .refine(date => !date || validateIssueDateStillValid(date), {
+      message: "Ce timbre a expiré (validité : 1 an)"
     }),
 
   weaponReceipt: z.any()
     .refine(file => validateFile(file), {
       message: "Format de fichier non supporté ou taille supérieure à 5MB"
     }),
-  weaponReceiptExpiryDate: z.string().optional()
-    .refine(date => !date || validateExpiryDate(date), {
-      message: "Le document a expiré"
+  weaponReceiptIssueDate: z.string().optional()
+    .refine(date => !date || validateIssueDateNotFuture(date), {
+      message: "La date d'émission ne peut pas être dans le futur"
+    })
+    .refine(date => !date || validateIssueDateStillValid(date), {
+      message: "Cette quittance a expiré (validité : 1 an)"
     }),
 
   insurance: z.any()
     .refine(file => validateFile(file), {
       message: "Format de fichier non supporté ou taille supérieure à 5MB"
     }),
-  insuranceExpiryDate: z.string().optional()
-    .refine(date => !date || validateExpiryDate(date), {
-      message: "Le document a expiré"
+  insuranceIssueDate: z.string().optional()
+    .refine(date => !date || validateIssueDateNotFuture(date), {
+      message: "La date d'émission ne peut pas être dans le futur"
+    })
+    .refine(date => !date || validateIssueDateStillValid(date), {
+      message: "Cette assurance a expiré (validité : 1 an)"
     }),
 
   // Document optionnel
@@ -246,8 +302,8 @@ const hunterFormSchema = z.object({
   const isTourist = cat === 'touristique' || cat.startsWith('tour');
   if (!isTourist) {
     const address = (vals.address || '').toString().trim();
-    if (!address || address.length < 5) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['address'], message: "L'adresse est requise (sauf pour la catégorie 'touristique')" });
+    if (!address || address.length < 3) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['address'], message: "L'adresse est requise (minimum 3 caractères)" });
     }
     const region = (vals.region || '').toString().trim();
     if (!region) {
@@ -259,7 +315,7 @@ const hunterFormSchema = z.object({
     }
   }
 
-  // Rendre les champs non obligatoires pour arbalète / arc / lance-pierre
+  // Rendre les champs marque/calibre non obligatoires pour arbalète / arc / lance-pierre (référence toujours optionnelle)
   const code = vals.weaponType || '';
   const normalized = normalizeStr(code);
   const isSpecial = SPECIAL_WEAPON_CODES.has(normalized);
@@ -267,12 +323,23 @@ const hunterFormSchema = z.object({
     if (!vals.weaponBrand || vals.weaponBrand.trim().length === 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['weaponBrand'], message: "La marque de l'arme est requise" });
     }
-    if (!vals.weaponReference || vals.weaponReference.trim().length === 0) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['weaponReference'], message: "La référence de l'arme est requise" });
-    }
     if (!vals.weaponCaliber || vals.weaponCaliber.trim().length === 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['weaponCaliber'], message: "Le calibre de l'arme est requis" });
     }
+  }
+
+  // Si un justificatif avec date est téléversé, exiger la date associée
+  if (vals.idCardDocument instanceof File && !vals.idCardExpiryDate) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['idCardExpiryDate'], message: "La date d'expiration de la pièce d'identité est requise" });
+  }
+  if (vals.weaponPermit instanceof File && !vals.weaponPermitIssueDate) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['weaponPermitIssueDate'], message: "La date d'émission du permis de port d'arme est requise" });
+  }
+  if (vals.weaponReceipt instanceof File && !vals.weaponReceiptIssueDate) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['weaponReceiptIssueDate'], message: "La date d'émission de la quittance est requise" });
+  }
+  if (vals.insurance instanceof File && !vals.insuranceIssueDate) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['insuranceIssueDate'], message: "La date d'émission de l'assurance est requise" });
   }
 });
 
@@ -335,14 +402,13 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
       weaponPermit: "",
       hunterPhoto: "",
       idCardExpiryDate: "",
-      weaponPermitExpiryDate: "",
-      hunterPhotoExpiryDate: "",
+      weaponPermitIssueDate: "",
       treasuryStamp: "",
-      treasuryStampExpiryDate: "",
+      treasuryStampIssueDate: "",
       weaponReceipt: "",
-      weaponReceiptExpiryDate: "",
+      weaponReceiptIssueDate: "",
       insurance: "",
-      insuranceExpiryDate: "",
+      insuranceIssueDate: "",
       moralCertificate: "",
       moralCertificateExpiryDate: "",
     },
@@ -448,9 +514,23 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
         data.forEach(d => { if (d.code) map[d.code] = d.id; });
         setTypeCodeToId(map);
 
-        // Si un type est déjà sélectionné (édition ou valeur par défaut), charger marques/calibres
+        // Si un type est déjà sélectionné (édition ou valeur par défaut), réconcilier puis charger marques/calibres
         const currentTypeCode = form.getValues('weaponType');
-        const typeId = currentTypeCode ? map[currentTypeCode] : undefined;
+        let resolvedCode = currentTypeCode;
+        let typeId = currentTypeCode ? map[currentTypeCode] : undefined;
+        if (!typeId && Array.isArray(data) && data.length > 0) {
+          const wanted = normalizeStr(currentTypeCode || '');
+          const matched = data.find(
+            (d) => normalizeStr(d.code || '') === wanted || normalizeStr(d.label || '') === wanted
+          ) || data[0];
+          if (matched?.code) {
+            resolvedCode = matched.code;
+            typeId = matched.id;
+            if (!isEditing) {
+              form.setValue('weaponType', resolvedCode, { shouldDirty: false });
+            }
+          }
+        }
         if (typeId) {
           const [brands, calibers] = await Promise.all([
             apiRequest<WeaponOption[]>({ url: `/api/weapons/brands?typeId=${encodeURIComponent(typeId)}`, method: 'GET' }),
@@ -518,11 +598,11 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
           if (hunterData.documents) {
             hunterData.documents.forEach((doc: any) => {
               if (doc.documentType) {
-                // Ajouter le document
                 documentFields[doc.documentType] = doc.fileUrl || "";
-                // Ajouter la date d'expiration si elle existe
-                if (doc.expiryDate) {
-                  documentFields[`${doc.documentType}ExpiryDate`] = format(new Date(doc.expiryDate), "yyyy-MM-dd");
+                if (doc.documentType === 'idCardDocument' && doc.expiryDate) {
+                  documentFields.idCardExpiryDate = format(new Date(doc.expiryDate), "yyyy-MM-dd");
+                } else if (doc.issueDate) {
+                  documentFields[`${doc.documentType}IssueDate`] = format(new Date(doc.issueDate), "yyyy-MM-dd");
                 }
               }
             });
@@ -754,9 +834,8 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
       const url = isEditing ? `/api/hunters/${hunterId}` : "/api/hunters";
       const method = isEditing ? "PUT" : "POST";
 
-      // Extraire les champs de fichiers et de dates d'expiration
+      // Extraire les champs de fichiers et de dates
       const {
-        // Extraire les champs de fichiers
         idCardDocument,
         weaponPermit,
         hunterPhoto,
@@ -764,27 +843,54 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
         weaponReceipt,
         insurance,
         moralCertificate,
-        // Extraire les champs de dates d'expiration
         idCardExpiryDate,
-        weaponPermitExpiryDate,
-        hunterPhotoExpiryDate,
-        treasuryStampExpiryDate,
-        weaponReceiptExpiryDate,
-        insuranceExpiryDate,
+        weaponPermitIssueDate,
+        treasuryStampIssueDate,
+        weaponReceiptIssueDate,
+        insuranceIssueDate,
         moralCertificateExpiryDate,
-        // Le reste des données du chasseur
         ...hunterSpecificData
       } = data;
 
+      const todayIso = getTodayIso();
+
       // Préparer la liste des documents (fichiers sélectionnés côté client)
-      const documents = [
-        { name: 'idCardDocument', file: idCardDocument as File | undefined, expiryDate: idCardExpiryDate },
-        { name: 'weaponPermit', file: weaponPermit as File | undefined, expiryDate: weaponPermitExpiryDate },
-        { name: 'hunterPhoto', file: hunterPhoto as File | undefined, expiryDate: hunterPhotoExpiryDate },
-        { name: 'treasuryStamp', file: treasuryStamp as File | undefined, expiryDate: treasuryStampExpiryDate },
-        { name: 'weaponReceipt', file: weaponReceipt as File | undefined, expiryDate: weaponReceiptExpiryDate },
-        { name: 'insurance', file: insurance as File | undefined, expiryDate: insuranceExpiryDate },
-        { name: 'moralCertificate', file: moralCertificate as File | undefined, expiryDate: moralCertificateExpiryDate, optional: true },
+      // - Pièce d'identité : date d'expiration explicite
+      // - Photo d'identité : date d'enregistrement automatique par l'agent (date du jour)
+      // - Autres justificatifs : date d'émission saisie -> expiration calculée automatiquement (+1 an)
+      const documents: Array<{
+        name: string;
+        file: File | undefined;
+        issueDate?: string;
+        expiryDate?: string;
+      }> = [
+        { name: 'idCardDocument', file: idCardDocument as File | undefined, issueDate: todayIso, expiryDate: idCardExpiryDate },
+        {
+          name: 'weaponPermit',
+          file: weaponPermit as File | undefined,
+          issueDate: weaponPermitIssueDate,
+          expiryDate: computeAnnualExpiryIso(weaponPermitIssueDate),
+        },
+        { name: 'hunterPhoto', file: hunterPhoto as File | undefined, issueDate: todayIso },
+        {
+          name: 'treasuryStamp',
+          file: treasuryStamp as File | undefined,
+          issueDate: treasuryStampIssueDate || todayIso,
+          expiryDate: computeAnnualExpiryIso(treasuryStampIssueDate || todayIso),
+        },
+        {
+          name: 'weaponReceipt',
+          file: weaponReceipt as File | undefined,
+          issueDate: weaponReceiptIssueDate,
+          expiryDate: computeAnnualExpiryIso(weaponReceiptIssueDate),
+        },
+        {
+          name: 'insurance',
+          file: insurance as File | undefined,
+          issueDate: insuranceIssueDate,
+          expiryDate: computeAnnualExpiryIso(insuranceIssueDate),
+        },
+        { name: 'moralCertificate', file: moralCertificate as File | undefined, expiryDate: moralCertificateExpiryDate },
       ];
 
       // Calculer automatiquement le statut mineur basé sur l'âge
@@ -827,31 +933,23 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
       const createdOrUpdated = await apiRequest<any>({ url, method, data: payload });
       const targetHunterId = isEditing ? Number(hunterId) : Number(createdOrUpdated?.id);
 
-      // Étape 2: uploader chaque document sélectionné (stockage BLOB) vers /api/attachments/:hunterId
-      const requireExpiry = new Set<string>([
-        'idCardDocument',
-        'weaponPermit',
-        'insurance',
-        'weaponReceipt',
-      ]);
+      // Étape 2: uploader chaque document sélectionné (stockage S3/BYTEA) vers /api/attachments/:hunterId
       let uploadErrors = 0;
       const uploads = documents
         .filter(d => d.file instanceof File)
         .map(async (d) => {
-          if (requireExpiry.has(d.name) && (!d.expiryDate || String(d.expiryDate).trim() === '')) {
-            uploadErrors++;
-            console.error(`La date d'expiration est obligatoire pour ${d.name}`);
-            return;
-          }
           const fd = new FormData();
           fd.append('file', d.file as File);
           fd.append('documentType', d.name);
+          if (d.issueDate && String(d.issueDate).trim() !== '') {
+            fd.append('issueDate', String(d.issueDate));
+          }
           if (d.expiryDate && String(d.expiryDate).trim() !== '') {
             fd.append('expiryDate', String(d.expiryDate));
           }
           try {
             await apiRequest<void>({ url: `/api/attachments/${targetHunterId}`, method: 'POST', data: fd });
-          } catch (err: any) { 
+          } catch (err: any) {
             if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', err);
             uploadErrors++;
             console.error(`Échec upload ${d.name}`);
@@ -903,13 +1001,47 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
     }
   }
 
+  const FIELD_LABELS: Record<string, string> = {
+    firstName: "Prénom",
+    lastName: "Nom",
+    dateOfBirth: "Date de naissance",
+    pays: "Pays",
+    nationality: "Nationalité",
+    idNumber: "N° Pièce d'identité",
+    address: "Adresse",
+    experience: "Expérience",
+    profession: "Profession",
+    category: "Catégorie",
+    region: "Région",
+    departement: "Département",
+    weaponType: "Type d'arme",
+    weaponBrand: "Marque de l'arme",
+    weaponCaliber: "Calibre",
+    idCardExpiryDate: "Expiration Pièce d'identité",
+    weaponPermitIssueDate: "Émission Permis de Port d'Arme",
+    treasuryStampIssueDate: "Émission Timbre Impôt",
+    weaponReceiptIssueDate: "Émission Quittance Arme",
+    insuranceIssueDate: "Émission Assurance",
+  };
+
   const onFormError = (errors: any) => {
-    const errorCount = Object.keys(errors).length;
+    const keys = Object.keys(errors || {});
+    const labels = keys
+      .slice(0, 4)
+      .map((k) => FIELD_LABELS[k] || k)
+      .join(", ");
+    const firstMsg = keys.length > 0 ? errors[keys[0]]?.message : null;
     toast({
-      title: "Formulaire incomplet",
-      description: `Veuillez corriger ou remplir les ${errorCount} champ(s) en rouge avant de valider.`,
+      title: `Formulaire incomplet (${keys.length} champ${keys.length > 1 ? "s" : ""})`,
+      description: firstMsg
+        ? `${labels}${keys.length > 4 ? "..." : ""} - ${firstMsg}`
+        : `Veuillez vérifier : ${labels}`,
       variant: "destructive",
     });
+    if (keys.length > 0) {
+      const firstEl = document.querySelector(`[name="${keys[0]}"]`) as HTMLElement | null;
+      firstEl?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    }
   };
 
   const handleCompressedDocumentPick = async (
@@ -1019,15 +1151,29 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
               <FormField
                 control={form.control}
                 name="dateOfBirth"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Date de Naissance * {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('dateOfBirth')}><Pencil className={`h-3 w-3 ${unlockedFields.has('dateOfBirth') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
-                    <FormControl>
-                      <Input type="date" max={new Date(new Date().setFullYear(new Date().getFullYear() - 18)).toISOString().split('T')[0]} disabled={isFieldLocked('dateOfBirth')} {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
+                render={({ field }) => {
+                  const maxBirthDate = new Date();
+                  maxBirthDate.setFullYear(maxBirthDate.getFullYear() - 18);
+                  return (
+                    <FormItem>
+                      <FormLabel>Date de Naissance * {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('dateOfBirth')}><Pencil className={`h-3 w-3 ${unlockedFields.has('dateOfBirth') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                      <FormControl>
+                        <DatePickerInput
+                          name={field.name}
+                          value={field.value}
+                          onChange={field.onChange}
+                          onBlur={field.onBlur}
+                          disabled={isFieldLocked('dateOfBirth')}
+                          maxDate={maxBirthDate}
+                          fromYear={1925}
+                          toYear={maxBirthDate.getFullYear()}
+                          showTodayShortcut={false}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  );
+                }}
               />
               <FormField
                 control={form.control}
@@ -1498,27 +1644,48 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
             </div>
 
             {/* Section Documents Justificatifs */}
-            {!isEditing && (
+            {!isEditing && (() => {
+              const todayDate = new Date();
+              todayDate.setHours(0, 0, 0, 0);
+              const todayDisplayFr = formatDisplayFr(getTodayIso());
+              const currentYear = todayDate.getFullYear();
+
+              const renderComputedExpiryHint = (issueIso?: string) => {
+                if (!issueIso) return null;
+                const expIso = computeAnnualExpiryIso(issueIso);
+                if (!expIso) return null;
+                const expFr = formatDisplayFr(expIso);
+                const stillValid = validateExpiryDate(expIso);
+                return (
+                  <p className={`text-xs font-medium mt-1 ${stillValid ? 'text-emerald-700' : 'text-red-600'}`}>
+                    {stillValid
+                      ? `Expiration calculée automatiquement : ${expFr} (validité 1 an)`
+                      : `Document expiré depuis le ${expFr} (validité 1 an)`}
+                  </p>
+                );
+              };
+
+              return (
             <div className="space-y-4">
               <h3 className="text-lg font-medium">Documents Justificatifs</h3>
               <p className="text-sm text-muted-foreground">
-                Téléchargez les documents requis. Les champs marqués d'un astérisque (*) sont obligatoires.
+                Téléversez les documents du chasseur. Saisissez la date d&apos;expiration uniquement pour la pièce d&apos;identité ; pour les autres justificatifs, saisissez la date d&apos;émission (l&apos;expiration est calculée automatiquement).
               </p>
 
-              {/* Carte d'identité */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg">
+              {/* Carte d'identité (seul document à date d'expiration manuelle) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg bg-slate-50/40">
                 <div className="space-y-2 min-w-0">
                   <FormField
                     control={form.control}
                     name="idCardDocument"
                     render={({ field: { onChange, value, ...field } }) => (
                       <FormItem>
-                        <FormLabel>Carte d'identité / Passeport *</FormLabel>
+                        <FormLabel>Carte d&apos;identité / Passeport</FormLabel>
                         <FormControl>
                           <Input
                             type="file"
                             accept=".pdf,.jpg,.jpeg,.png,.webp"
-                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
+                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis bg-white"
                             onChange={(e) => {
                               void handleCompressedDocumentPick(e.target.files?.[0], onChange);
                             }}
@@ -1533,8 +1700,8 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                     )}
                   />
                   {form.watch('idCardDocument') && (
-                    <div className="text-sm text-green-600 break-all [overflow-wrap:anywhere]">
-                      Fichier sélectionné: {form.watch('idCardDocument').name || 'Document existant'}
+                    <div className="text-xs font-medium text-emerald-700 break-all [overflow-wrap:anywhere]">
+                      Fichier sélectionné : {form.watch('idCardDocument').name || 'Document existant'}
                     </div>
                   )}
                 </div>
@@ -1543,9 +1710,18 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   name="idCardExpiryDate"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Date d'expiration *</FormLabel>
+                      <FormLabel>Date d&apos;expiration {form.watch('idCardDocument') instanceof File ? '*' : ''}</FormLabel>
                       <FormControl>
-                        <Input type="date" {...field} />
+                        <DatePickerInput
+                          name={field.name}
+                          value={field.value}
+                          onChange={field.onChange}
+                          onBlur={field.onBlur}
+                          minDate={todayDate}
+                          fromYear={currentYear}
+                          toYear={currentYear + 20}
+                          showTodayShortcut={false}
+                        />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -1553,20 +1729,20 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                 />
               </div>
 
-              {/* Permis de port d'arme */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg">
+              {/* Permis de port d'arme -> Date d'émission */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg bg-slate-50/40">
                 <div className="space-y-2 min-w-0">
                   <FormField
                     control={form.control}
                     name="weaponPermit"
                     render={({ field: { onChange, value, ...field } }) => (
                       <FormItem>
-                        <FormLabel>Permis de Port d'Arme *</FormLabel>
+                        <FormLabel>Permis de Port d&apos;Arme</FormLabel>
                         <FormControl>
                           <Input
                             type="file"
                             accept=".pdf,.jpg,.jpeg,.png,.webp"
-                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
+                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis bg-white"
                             onChange={(e) => {
                               void handleCompressedDocumentPick(e.target.files?.[0], onChange);
                             }}
@@ -1578,41 +1754,50 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                     )}
                   />
                   {form.watch('weaponPermit') && (
-                    <div className="text-sm text-green-600 break-all [overflow-wrap:anywhere]">
-                      Fichier sélectionné: {form.watch('weaponPermit').name || 'Document existant'}
+                    <div className="text-xs font-medium text-emerald-700 break-all [overflow-wrap:anywhere]">
+                      Fichier sélectionné : {form.watch('weaponPermit').name || 'Document existant'}
                     </div>
                   )}
                 </div>
                 <FormField
                   control={form.control}
-                  name="weaponPermitExpiryDate"
+                  name="weaponPermitIssueDate"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Date d'expiration *</FormLabel>
+                      <FormLabel>Date d&apos;émission {form.watch('weaponPermit') instanceof File ? '*' : ''}</FormLabel>
                       <FormControl>
-                        <Input type="date" {...field} />
+                        <DatePickerInput
+                          name={field.name}
+                          value={field.value}
+                          onChange={field.onChange}
+                          onBlur={field.onBlur}
+                          maxDate={todayDate}
+                          fromYear={currentYear - 5}
+                          toYear={currentYear}
+                        />
                       </FormControl>
+                      {renderComputedExpiryHint(field.value)}
                       <FormMessage />
                     </FormItem>
                   )}
                 />
               </div>
 
-              {/* Photo du chasseur */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg">
+              {/* Photo d'identité -> Date d'enregistrement automatique par l'agent (aucune date manuelle) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg bg-slate-50/40 items-start">
                 <div className="space-y-2 min-w-0">
                   <FormField
                     control={form.control}
                     name="hunterPhoto"
                     render={({ field: { onChange, value, ...field } }) => (
                       <FormItem>
-                        <FormLabel>Photo d'identité *</FormLabel>
+                        <FormLabel>Photo d&apos;identité</FormLabel>
                         <FormControl>
                           <Input
                             type="file"
                             accept="image/*"
                             capture="environment"
-                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
+                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis bg-white"
                             onChange={(e) => {
                               void handleCompressedDocumentPick(e.target.files?.[0], onChange, 1024);
                             }}
@@ -1627,40 +1812,41 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                     )}
                   />
                   {form.watch('hunterPhoto') && (
-                    <div className="text-sm text-green-600 break-all [overflow-wrap:anywhere]">
-                      Fichier sélectionné: {form.watch('hunterPhoto').name || 'Photo existante'}
+                    <div className="text-xs font-medium text-emerald-700 break-all [overflow-wrap:anywhere]">
+                      Fichier sélectionné : {form.watch('hunterPhoto').name || 'Photo existante'}
                     </div>
                   )}
                 </div>
-                <FormField
-                  control={form.control}
-                  name="hunterPhotoExpiryDate"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Date d'expiration *</FormLabel>
-                      <FormControl>
-                        <Input type="date" {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                <div className="space-y-1.5">
+                  <div className="text-sm font-medium text-slate-700">Date d&apos;enregistrement</div>
+                  <div className="min-h-[40px] px-3 py-2 rounded-md border border-emerald-200 bg-emerald-50/70 text-xs text-emerald-900 flex items-center">
+                    {form.watch('hunterPhoto') ? (
+                      <span>
+                        Enregistrée automatiquement le <strong>{todayDisplayFr}</strong> (date de saisie par l&apos;agent).
+                      </span>
+                    ) : (
+                      <span className="text-slate-600">
+                        Prise automatiquement à la date du jour ({todayDisplayFr}) dès le téléversement.
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
 
-              {/* Timbre Impôt */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg">
+              {/* Timbre Impôt -> Date d'émission */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg bg-slate-50/40">
                 <div className="space-y-2 min-w-0">
                   <FormField
                     control={form.control}
                     name="treasuryStamp"
                     render={({ field: { onChange, value, ...field } }) => (
                       <FormItem>
-                        <FormLabel>Timbre Impôt *</FormLabel>
+                        <FormLabel>Timbre Impôt</FormLabel>
                         <FormControl>
                           <Input
                             type="file"
                             accept=".pdf,.jpg,.jpeg,.png,.webp"
-                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
+                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis bg-white"
                             onChange={(e) => {
                               void handleCompressedDocumentPick(e.target.files?.[0], onChange);
                             }}
@@ -1672,40 +1858,49 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                     )}
                   />
                   {form.watch('treasuryStamp') && (
-                    <div className="text-sm text-green-600 break-all [overflow-wrap:anywhere]">
-                      Fichier sélectionné: {form.watch('treasuryStamp').name || 'Document existant'}
+                    <div className="text-xs font-medium text-emerald-700 break-all [overflow-wrap:anywhere]">
+                      Fichier sélectionné : {form.watch('treasuryStamp').name || 'Document existant'}
                     </div>
                   )}
                 </div>
                 <FormField
                   control={form.control}
-                  name="treasuryStampExpiryDate"
+                  name="treasuryStampIssueDate"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Date d'expiration *</FormLabel>
+                      <FormLabel>Date d&apos;émission</FormLabel>
                       <FormControl>
-                        <Input type="date" {...field} />
+                        <DatePickerInput
+                          name={field.name}
+                          value={field.value}
+                          onChange={field.onChange}
+                          onBlur={field.onBlur}
+                          maxDate={todayDate}
+                          fromYear={currentYear - 5}
+                          toYear={currentYear}
+                        />
                       </FormControl>
+                      {renderComputedExpiryHint(field.value)}
                       <FormMessage />
                     </FormItem>
                   )}
                 />
               </div>
 
-              {/* Quittance de l'arme par le Trésor */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg">
+              {/* Quittance de l'arme par le Trésor -> Date d'émission */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg bg-slate-50/40">
                 <div className="space-y-2 min-w-0">
                   <FormField
                     control={form.control}
                     name="weaponReceipt"
                     render={({ field: { onChange, value, ...field } }) => (
                       <FormItem>
-                        <FormLabel>Quittance de l'Arme par le Trésor *</FormLabel>
+                        <FormLabel>Quittance de l&apos;Arme par le Trésor</FormLabel>
                         <FormControl>
                           <Input
                             type="file"
                             accept=".pdf,.jpg,.jpeg,.png,.webp"
-                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
+                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis bg-white"
                             onChange={(e) => {
                               void handleCompressedDocumentPick(e.target.files?.[0], onChange);
                             }}
@@ -1717,40 +1912,49 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                     )}
                   />
                   {form.watch('weaponReceipt') && (
-                    <div className="text-sm text-green-600 break-all [overflow-wrap:anywhere]">
-                      Fichier sélectionné: {form.watch('weaponReceipt').name || 'Document existant'}
+                    <div className="text-xs font-medium text-emerald-700 break-all [overflow-wrap:anywhere]">
+                      Fichier sélectionné : {form.watch('weaponReceipt').name || 'Document existant'}
                     </div>
                   )}
                 </div>
                 <FormField
                   control={form.control}
-                  name="weaponReceiptExpiryDate"
+                  name="weaponReceiptIssueDate"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Date d'expiration *</FormLabel>
+                      <FormLabel>Date d&apos;émission {form.watch('weaponReceipt') instanceof File ? '*' : ''}</FormLabel>
                       <FormControl>
-                        <Input type="date" {...field} />
+                        <DatePickerInput
+                          name={field.name}
+                          value={field.value}
+                          onChange={field.onChange}
+                          onBlur={field.onBlur}
+                          maxDate={todayDate}
+                          fromYear={currentYear - 5}
+                          toYear={currentYear}
+                        />
                       </FormControl>
+                      {renderComputedExpiryHint(field.value)}
                       <FormMessage />
                     </FormItem>
                   )}
                 />
               </div>
 
-              {/* Assurance */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg">
+              {/* Assurance -> Date d'émission */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg bg-slate-50/40">
                 <div className="space-y-2 min-w-0">
                   <FormField
                     control={form.control}
                     name="insurance"
                     render={({ field: { onChange, value, ...field } }) => (
                       <FormItem>
-                        <FormLabel>Assurance *</FormLabel>
+                        <FormLabel>Assurance</FormLabel>
                         <FormControl>
                           <Input
                             type="file"
                             accept=".pdf,.jpg,.jpeg,.png,.webp"
-                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis"
+                            className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis bg-white"
                             onChange={(e) => {
                               void handleCompressedDocumentPick(e.target.files?.[0], onChange);
                             }}
@@ -1761,36 +1965,57 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                       </FormItem>
                     )}
                   />
+                  {form.watch('insurance') && (
+                    <div className="text-xs font-medium text-emerald-700 break-all [overflow-wrap:anywhere]">
+                      Fichier sélectionné : {form.watch('insurance').name || 'Document existant'}
+                    </div>
+                  )}
                 </div>
                 <FormField
                   control={form.control}
-                  name="insuranceExpiryDate"
+                  name="insuranceIssueDate"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Date d'expiration</FormLabel>
+                      <FormLabel>Date d&apos;émission {form.watch('insurance') instanceof File ? '*' : ''}</FormLabel>
                       <FormControl>
-                        <Input type="date" {...field} />
+                        <DatePickerInput
+                          name={field.name}
+                          value={field.value}
+                          onChange={field.onChange}
+                          onBlur={field.onBlur}
+                          maxDate={todayDate}
+                          fromYear={currentYear - 5}
+                          toYear={currentYear}
+                        />
                       </FormControl>
+                      {renderComputedExpiryHint(field.value)}
                       <FormMessage />
                     </FormItem>
                   )}
                 />
               </div>
             </div>
-          )}
+              );
+            })()}
 
             {/* user association field removed */}
 
-            <DialogFooter className="mt-6">
+            <DialogFooter className="mt-6 gap-2">
               <Button
+                type="button"
                 variant="outline"
                 onClick={onClose}
                 disabled={isSubmitting}
+                className="whitespace-nowrap shrink-0"
               >
                 Annuler
               </Button>
-              <Button type="submit" disabled={isSubmitting || !form.formState.isValid || !form.formState.isDirty}>
-                {isSubmitting ? "Enregistrement..." : "Enregistrer"}
+              <Button
+                type="submit"
+                disabled={isSubmitting}
+                className="bg-neutral-900 hover:bg-neutral-800 text-white whitespace-nowrap shrink-0"
+              >
+                {isSubmitting ? "Enregistrement..." : (isEditing ? "Enregistrer" : "Ajouter")}
               </Button>
             </DialogFooter>
           </form>
