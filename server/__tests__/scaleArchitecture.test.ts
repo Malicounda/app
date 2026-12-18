@@ -355,9 +355,19 @@ describe('SCODI Scale 5000+ - Phase 3 : Stockage objet S3 en double lecture (zé
     expect(stored.storedValue.length).toBeLessThan(120); // ~60 octets en PG au lieu de 300 Ko
     expect(stored.sha256).toBe(expectedSha);
 
-    // Lecture depuis le pointeur S3
+    // Lecture depuis le pointeur S3 (chaîne, Buffer BYTEA PostgreSQL et chaîne hex \x...)
     const readFromS3 = await resolveStoredBinary(stored.storedValue);
     expect(readFromS3?.equals(samplePhoto)).toBe(true);
+
+    const byteaBufferPointer = Buffer.from(stored.storedValue, 'utf8');
+    expect(isS3Pointer(byteaBufferPointer)).toBe(true);
+    const readFromByteaS3 = await resolveStoredBinary(byteaBufferPointer);
+    expect(readFromByteaS3?.equals(samplePhoto)).toBe(true);
+
+    const pgHexPointer = `\\x${byteaBufferPointer.toString('hex')}`;
+    expect(isS3Pointer(pgHexPointer)).toBe(true);
+    const readFromHexS3 = await resolveStoredBinary(pgHexPointer);
+    expect(readFromHexS3?.equals(samplePhoto)).toBe(true);
 
     // Double lecture : ancienne photo base64 stockée dans PostgreSQL toujours lisible sans coupure
     const legacyBuffer = Buffer.from('LEGACY_JPEG_IN_POSTGRES_BYTEA');

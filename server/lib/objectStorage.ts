@@ -109,12 +109,39 @@ export function getS3Client(): { client: S3ClientLike; config: ObjectStorageConf
   return { client: cachedClient, config };
 }
 
-export function isS3Pointer(raw: unknown): raw is string {
-  return typeof raw === 'string' && raw.trim().startsWith(S3_POINTER_PREFIX);
+export function resolveS3PointerString(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith(S3_POINTER_PREFIX)) {
+      return trimmed;
+    }
+    if ((trimmed.startsWith('\\x') || trimmed.startsWith('\\\\x')) && trimmed.length <= 2060) {
+      const decoded = decodeStoredBinary(trimmed);
+      if (decoded && decoded.length >= S3_POINTER_PREFIX.length + 1 && decoded.length <= 1024) {
+        const asText = decoded.toString('utf8').trim();
+        if (asText.startsWith(S3_POINTER_PREFIX)) return asText;
+      }
+    }
+    return null;
+  }
+  if (Buffer.isBuffer(raw) || raw instanceof Uint8Array) {
+    const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+    if (buf.length >= S3_POINTER_PREFIX.length + 1 && buf.length <= 1024) {
+      const asText = buf.toString('utf8').trim();
+      if (asText.startsWith(S3_POINTER_PREFIX)) return asText;
+    }
+  }
+  return null;
 }
 
-export function extractS3Key(pointer: string): string {
-  return pointer.trim().slice(S3_POINTER_PREFIX.length).replace(/^\/+/, '');
+export function isS3Pointer(raw: unknown): boolean {
+  return resolveS3PointerString(raw) !== null;
+}
+
+export function extractS3Key(pointer: unknown): string {
+  const resolved = resolveS3PointerString(pointer) ?? String(pointer ?? '').trim();
+  return resolved.slice(S3_POINTER_PREFIX.length).replace(/^\/+/, '');
 }
 
 export function formatS3Pointer(key: string): string {
@@ -363,10 +390,18 @@ export async function storeBinaryMedia(
  */
 export async function resolveStoredBinary(raw: unknown): Promise<Buffer | null> {
   if (raw == null) return null;
-  if (isS3Pointer(raw)) {
-    return getObjectBuffer(extractS3Key(raw));
+  const directPointer = resolveS3PointerString(raw);
+  if (directPointer) {
+    return getObjectBuffer(extractS3Key(directPointer));
   }
-  return decodeStoredBinary(raw);
+  const decoded = decodeStoredBinary(raw);
+  if (decoded && decoded.length >= S3_POINTER_PREFIX.length + 1 && decoded.length <= 1024) {
+    const asText = decoded.toString('utf8').trim();
+    if (asText.startsWith(S3_POINTER_PREFIX)) {
+      return getObjectBuffer(extractS3Key(asText));
+    }
+  }
+  return decoded;
 }
 
 /** Hook strictement réservé aux tests automatisés. */

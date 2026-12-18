@@ -16,7 +16,7 @@ import { apiRequest } from '@/lib/api';
 import { mergeActivitiesWithOutbox, mergeDeltaActivityLists } from '../../../../shared/carnetOfflineHelpers';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, isValid, parseISO } from 'date-fns';
-import { Eye, Feather, FileText, X, ZoomIn } from 'lucide-react';
+import { Camera, Eye, Feather, FileText, X, ZoomIn } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'wouter';
 
@@ -701,17 +701,29 @@ export default function HuntingActivities() {
                                           );
                                         }
                                         if (activity.photoAvailable && activity.reportId) {
+                                          const catalogFallbackUrl = getSpeciesCatalogPhotoUrl(activity);
                                           return (
                                             <button
                                               type="button"
                                               onClick={openDetails}
                                               aria-label={`Voir les détails : ${altText}`}
-                                              className="group relative rounded-md overflow-hidden border-2 border-amber-300 bg-white shadow-sm mb-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-500 active:scale-95 transition-transform"
+                                              className="group relative w-24 h-24 rounded-md overflow-hidden border-2 border-amber-300 bg-amber-50/70 shadow-sm mb-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-500 active:scale-95 transition-transform flex items-center justify-center"
                                             >
                                               <AuthenticatedImage
                                                 src={getActivityPhotoUrl(activity)}
                                                 alt={altText}
                                                 className="w-24 h-24 object-cover block group-hover:opacity-90 transition-opacity"
+                                                fallback={
+                                                  catalogFallbackUrl ? (
+                                                    <AuthenticatedImage
+                                                      src={catalogFallbackUrl}
+                                                      alt={altText}
+                                                      className="w-24 h-24 object-cover block"
+                                                    />
+                                                  ) : (
+                                                    <Camera className="w-6 h-6 text-amber-400" />
+                                                  )
+                                                }
                                               />
                                             </button>
                                           );

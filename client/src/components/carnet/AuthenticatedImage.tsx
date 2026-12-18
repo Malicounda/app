@@ -2,6 +2,7 @@ import { useEffect, useState, type MouseEventHandler } from 'react';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import {
   CARNET_OFFLINE_EVENT,
+  deleteHarvestPhoto,
   getHarvestPhoto,
   saveThumbCachePhoto,
 } from '@/lib/carnetOfflineDb';
@@ -58,6 +59,17 @@ interface AuthenticatedImageProps {
  * - S'appuie sur le cache local IndexedDB (`harvest_photos`, plafonné à 50 Mo LRU)
  * - Partage le cache mémoire entre vignettes et modales détail
  */
+async function isCorruptedS3PointerBlob(blob: Blob): Promise<boolean> {
+  if (!blob || blob.size === 0) return true;
+  if (blob.size > 1024) return false;
+  try {
+    const head = (await blob.slice(0, 16).text()).trim();
+    return head.startsWith('s3://') || head.startsWith('\\x73333a2f2f') || head.startsWith('{"');
+  } catch {
+    return false;
+  }
+}
+
 export function AuthenticatedImage({
   src,
   localPhotoId,
@@ -74,6 +86,7 @@ export function AuthenticatedImage({
     return key ? memoryObjectUrlCache.get(key) || null : null;
   });
   const [failed, setFailed] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -117,7 +130,7 @@ export function AuthenticatedImage({
     }
 
     const thumbId = `thumb:${cleanSrc}`;
-    const memHit = memoryObjectUrlCache.get(thumbId);
+    const memHit = retryTick === 0 ? memoryObjectUrlCache.get(thumbId) : undefined;
     if (memHit) {
       setResolvedUrl(memHit);
       return;
@@ -126,16 +139,25 @@ export function AuthenticatedImage({
     (async () => {
       try {
         // 1. Lecture instantanée depuis cache IndexedDB borné 50 Mo LRU (fonctionne aussi hors-ligne)
-        const cached = await getHarvestPhoto(thumbId);
-        if (cached?.blob && active) {
-          const objUrl = URL.createObjectURL(cached.blob);
-          rememberThumbObjectUrl(thumbId, objUrl);
-          setResolvedUrl(objUrl);
-          return;
+        if (retryTick === 0) {
+          const cached = await getHarvestPhoto(thumbId);
+          if (cached?.blob && active) {
+            if (await isCorruptedS3PointerBlob(cached.blob)) {
+              void deleteHarvestPhoto(thumbId).catch(() => {});
+            } else {
+              const objUrl = URL.createObjectURL(cached.blob);
+              rememberThumbObjectUrl(thumbId, objUrl);
+              setResolvedUrl(objUrl);
+              return;
+            }
+          }
         }
 
         // 2. Fetch sécurisé avec header Authorization: Bearer (zéro JWT dans URL)
-        const res = await authenticatedFetch(cleanSrc, { method: 'GET' });
+        const res = await authenticatedFetch(cleanSrc, {
+          method: 'GET',
+          ...(retryTick > 0 ? { cache: 'reload' as RequestCache } : {}),
+        });
         if (!res.ok) {
           if (active) {
             setFailed(true);
@@ -144,7 +166,7 @@ export function AuthenticatedImage({
           return;
         }
         const blob = await res.blob();
-        if (!active || !blob || blob.size === 0) {
+        if (!active || !blob || blob.size === 0 || (await isCorruptedS3PointerBlob(blob))) {
           if (active) {
             setFailed(true);
             onErrorFallback?.();
@@ -153,7 +175,7 @@ export function AuthenticatedImage({
         }
 
         const objUrl = URL.createObjectURL(blob);
-        rememberThumbObjectUrl(thumbId, objUrl);
+        memoryObjectUrlCache.set(thumbId, objUrl);
         if (active) setResolvedUrl(objUrl);
 
         void saveThumbCachePhoto({
@@ -173,7 +195,7 @@ export function AuthenticatedImage({
     return () => {
       active = false;
     };
-  }, [cleanSrc, localPhotoId]);
+  }, [cleanSrc, localPhotoId, retryTick]);
 
   if (failed || !resolvedUrl) {
     return <>{fallback}</>;
@@ -188,6 +210,14 @@ export function AuthenticatedImage({
       loading="lazy"
       onClick={onClick}
       onError={() => {
+        if (!localPhotoId && cleanSrc && retryTick === 0) {
+          const thumbId = `thumb:${cleanSrc}`;
+          memoryObjectUrlCache.delete(thumbId);
+          void deleteHarvestPhoto(thumbId).catch(() => {});
+          setResolvedUrl(null);
+          setRetryTick(1);
+          return;
+        }
         setFailed(true);
         onErrorFallback?.();
       }}
