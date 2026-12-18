@@ -28,6 +28,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { authenticatedFetch } from "@/lib/authenticatedFetch";
+import { compressImageFileToWebp } from "@/lib/imageCompression";
 import { apiRequest } from "@/lib/queryClient";
 import { resolveApiUrl } from "@/utils/environment";
 import { exportArrayToCsv } from "@/utils/export";
@@ -36,6 +38,7 @@ import {
   Camera,
   ChevronDown,
   ChevronRight,
+  Download,
   Edit,
   FileSpreadsheet,
   Loader2,
@@ -43,6 +46,7 @@ import {
   Search,
   Table2,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -74,6 +78,7 @@ export interface PrelevementRecord {
   declaredByRole: "guide" | "hunter";
   declaredByName: string;
   hasPhoto: boolean;
+  hasCustomPhoto?: boolean;
   photoUrl?: string | null;
   isInAmodieeZone: boolean;
   amodieeZoneId?: number | null;
@@ -129,10 +134,10 @@ export default function HuntersPrelevementsModal({
   const [declaredByFilter, setDeclaredByFilter] = useState<"all" | "hunter" | "guide">("all");
   const [zoneFilter, setZoneFilter] = useState<"all" | "amodiee" | "hors_amodiee">("all");
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
-  const [photoPreview, setPhotoPreview] = useState<{ url: string; title: string } | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<{ url: string; title: string; filename: string } | null>(null);
+  const [failedThumbKeys, setFailedThumbKeys] = useState<Record<string, boolean>>({});
   const [editingItem, setEditingItem] = useState<PrelevementRecord | null>(null);
   const [editForm, setEditForm] = useState({
-    speciesId: "",
     speciesName: "",
     scientificName: "",
     quantity: "1",
@@ -141,8 +146,42 @@ export default function HuntersPrelevementsModal({
     lon: "",
     location: "",
     huntingDate: "",
+    photoDataUrl: "",
+    photoMime: "",
+    photoName: "",
   });
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [deletingItem, setDeletingItem] = useState<PrelevementRecord | null>(null);
+
+  const downloadPhotoFromUrl = async (url: string, baseName: string) => {
+    try {
+      let blob: Blob;
+      if (url.startsWith("data:")) {
+        const res = await fetch(url);
+        blob = await res.blob();
+      } else {
+        const res = await authenticatedFetch(url);
+        if (!res.ok) throw new Error("Téléchargement impossible");
+        blob = await res.blob();
+      }
+      const ext = blob.type.includes("png") ? "png" : blob.type.includes("webp") ? "webp" : "jpg";
+      const safeBase = baseName.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 60) || "prelevement";
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = `${safeBase}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objUrl);
+    } catch {
+      toast({
+        title: "Erreur",
+        description: "Impossible de télécharger cette photo.",
+        variant: "destructive",
+      });
+    }
+  };
 
   const { data, isLoading, error } = useQuery<PrelevementsApiResponse>({
     queryKey: ["/api/hunting-activities/admin/prelevements"],
@@ -160,7 +199,6 @@ export default function HuntersPrelevementsModal({
   });
 
   const items = data?.items || [];
-  const speciesOptions = data?.speciesOptions || [];
 
   const filteredItems = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -246,7 +284,6 @@ export default function HuntersPrelevementsModal({
   const openEditDialog = (item: PrelevementRecord) => {
     setEditingItem(item);
     setEditForm({
-      speciesId: item.speciesId != null ? String(item.speciesId) : "",
       speciesName: item.speciesName || "",
       scientificName: item.scientificName || "",
       quantity: String(item.quantity || 1),
@@ -255,7 +292,38 @@ export default function HuntersPrelevementsModal({
       lon: item.lon != null ? String(item.lon) : "",
       location: item.location || "",
       huntingDate: toDatetimeLocalValue(item.huntingDate),
+      photoDataUrl: "",
+      photoMime: "",
+      photoName: "",
     });
+  };
+
+  const handleEditPhotoSelect = async (file?: File | null) => {
+    if (!file) return;
+    setUploadingPhoto(true);
+    try {
+      const compressed = await compressImageFileToWebp(file, { maxDimension: 1400, quality: 0.85 });
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("Lecture image impossible"));
+        reader.readAsDataURL(compressed);
+      });
+      setEditForm((prev) => ({
+        ...prev,
+        photoDataUrl: dataUrl,
+        photoMime: compressed.type || "image/webp",
+        photoName: compressed.name || file.name,
+      }));
+    } catch {
+      toast({
+        title: "Erreur",
+        description: "Impossible de préparer cette photo.",
+        variant: "destructive",
+      });
+    } finally {
+      setUploadingPhoto(false);
+    }
   };
 
   const updateMutation = useMutation({
@@ -265,7 +333,6 @@ export default function HuntersPrelevementsModal({
         url: `/api/hunting-activities/admin/prelevements/${editingItem.recordSource}/${editingItem.id}`,
         method: "PATCH",
         data: {
-          speciesId: editForm.speciesId || undefined,
           speciesName: editForm.speciesName.trim(),
           scientificName: editForm.scientificName.trim() || null,
           quantity: Number(editForm.quantity) || 1,
@@ -274,6 +341,13 @@ export default function HuntersPrelevementsModal({
           lon: editForm.lon.trim() === "" ? null : Number(editForm.lon.replace(",", ".")),
           location: editForm.location.trim() || null,
           huntingDate: editForm.huntingDate ? new Date(editForm.huntingDate).toISOString() : undefined,
+          ...(editForm.photoDataUrl
+            ? {
+                photoDataUrl: editForm.photoDataUrl,
+                photoMime: editForm.photoMime || "image/webp",
+                photoName: editForm.photoName || `prelevement-${editingItem.id}.webp`,
+              }
+            : {}),
         },
       });
     },
@@ -282,8 +356,13 @@ export default function HuntersPrelevementsModal({
         title: "Prélèvement corrigé",
         description: "Les modifications ont été enregistrées et synchronisées sur le carnet du chasseur.",
       });
+      const hId = editingItem?.hunterId;
       setEditingItem(null);
+      setFailedThumbKeys({});
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
+      if (hId) {
+        queryClient.invalidateQueries({ queryKey: [`/api/hunting-activities/hunter/${hId}`] });
+      }
     },
     onError: (err: any) => {
       toast({
@@ -544,27 +623,33 @@ export default function HuntersPrelevementsModal({
                           </thead>
                           <tbody className="divide-y divide-slate-200">
                             {group.rows.map((row) => {
+                              const rowKey = `${row.recordSource}-${row.id}`;
                               const resolvedPhoto = row.photoUrl ? resolveApiUrl(row.photoUrl) : null;
+                              const showThumb = Boolean(resolvedPhoto && !failedThumbKeys[rowKey]);
                               return (
-                                <tr key={`${row.recordSource}-${row.id}`} className="hover:bg-emerald-50/25">
+                                <tr key={rowKey} className="hover:bg-emerald-50/25">
                                   <td className="py-2 px-2.5 border-r border-slate-100 align-middle">
-                                    {resolvedPhoto ? (
+                                    {showThumb && resolvedPhoto ? (
                                       <button
                                         type="button"
                                         onClick={() =>
                                           setPhotoPreview({
                                             url: resolvedPhoto,
                                             title: `${row.speciesName} - ${row.hunterName} (${row.permitNumber})`,
+                                            filename: `${row.speciesName}_${row.permitNumber}`,
                                           })
                                         }
                                         className="block h-10 w-10 rounded-md overflow-hidden border border-slate-200 hover:ring-2 hover:ring-emerald-500 transition-all bg-slate-100"
-                                        title="Agrandir la photo"
+                                        title={row.hasCustomPhoto === false ? "Photo par défaut de l'espèce - Cliquer pour agrandir" : "Agrandir ou télécharger la photo"}
                                       >
                                         <img
                                           src={resolvedPhoto}
                                           alt={row.speciesName}
                                           className="h-full w-full object-cover"
                                           loading="lazy"
+                                          onError={() =>
+                                            setFailedThumbKeys((prev) => ({ ...prev, [rowKey]: true }))
+                                          }
                                         />
                                       </button>
                                     ) : (
@@ -663,19 +748,42 @@ export default function HuntersPrelevementsModal({
         </DialogContent>
       </Dialog>
 
-      {/* Aperçu plein écran de la photo */}
+      {/* Aperçu photo (cadre strictement adapté aux dimensions de la photo + bouton Télécharger) */}
       <Dialog open={Boolean(photoPreview)} onOpenChange={(o) => !o && setPhotoPreview(null)}>
-        <DialogContent className="w-[calc(100%-2rem)] max-w-2xl rounded-2xl p-4">
-          <DialogHeader>
-            <DialogTitle className="text-sm truncate">{photoPreview?.title}</DialogTitle>
+        <DialogContent className="w-fit max-w-[calc(100vw-2rem)] max-h-[90vh] rounded-2xl p-3 gap-2.5">
+          <DialogHeader className="pr-7">
+            <DialogTitle className="text-xs sm:text-sm font-semibold truncate max-w-[calc(100vw-6rem)]">
+              {photoPreview?.title}
+            </DialogTitle>
           </DialogHeader>
           {photoPreview && (
-            <div className="flex items-center justify-center bg-slate-100 rounded-xl overflow-hidden max-h-[70vh]">
+            <div className="flex flex-col items-center gap-2.5">
               <img
                 src={photoPreview.url}
                 alt={photoPreview.title}
-                className="max-h-[70vh] w-auto object-contain"
+                className="block w-auto h-auto max-w-[calc(100vw-3.5rem)] max-h-[74vh] object-contain rounded-xl border border-slate-200"
               />
+              <div className="flex items-center justify-end gap-2 w-full">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 px-3 text-xs gap-1.5 whitespace-nowrap shrink-0"
+                  onClick={() => downloadPhotoFromUrl(photoPreview.url, photoPreview.filename)}
+                >
+                  <Download className="h-3.5 w-3.5 shrink-0" />
+                  <span>Télécharger</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="h-8 px-3 text-xs whitespace-nowrap shrink-0"
+                  onClick={() => setPhotoPreview(null)}
+                >
+                  Fermer
+                </Button>
+              </div>
             </div>
           )}
         </DialogContent>
@@ -692,42 +800,97 @@ export default function HuntersPrelevementsModal({
           </DialogHeader>
 
           <div className="space-y-3 py-1">
-            {speciesOptions.length > 0 && (
-              <div className="space-y-1">
-                <Label className="text-xs">Choisir depuis le catalogue des espèces</Label>
-                <Select
-                  value={editForm.speciesId || "__custom__"}
-                  onValueChange={(val) => {
-                    if (val === "__custom__") {
-                      setEditForm((prev) => ({ ...prev, speciesId: "" }));
-                      return;
-                    }
-                    const found = speciesOptions.find((sp) => String(sp.id) === val);
-                    if (found) {
-                      setEditForm((prev) => ({
-                        ...prev,
-                        speciesId: String(found.id),
-                        speciesName: found.nom,
-                        scientificName: found.nomScientifique || prev.scientificName,
-                      }));
-                    }
-                  }}
-                >
-                  <SelectTrigger className="h-9 text-xs bg-white">
-                    <SelectValue placeholder="Sélectionner une espèce..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__custom__">- Saisie manuelle -</SelectItem>
-                    {speciesOptions.map((sp) => (
-                      <SelectItem key={sp.id} value={String(sp.id)}>
-                        {sp.nom}
-                        {sp.categorie ? ` (${sp.categorie})` : ""}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
+            {/* Aperçu + Téléversement / Téléchargement de la photo de l'espèce prélevée */}
+            {(() => {
+              const currentEditPhoto =
+                editForm.photoDataUrl ||
+                (editingItem?.photoUrl ? resolveApiUrl(editingItem.photoUrl) : null);
+              return (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold text-slate-700">
+                      Photo du prélèvement
+                    </Label>
+                    <Badge variant="outline" className="text-[10px] bg-white border-slate-200 text-slate-600">
+                      {editForm.photoDataUrl
+                        ? "Nouvelle photo prête"
+                        : editingItem?.hasCustomPhoto
+                        ? "Photo personnalisée"
+                        : editingItem?.hasPhoto
+                        ? "Photo par défaut"
+                        : "Aucune photo"}
+                    </Badge>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-center gap-3">
+                    {currentEditPhoto ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPhotoPreview({
+                            url: currentEditPhoto,
+                            title: `${editForm.speciesName || editingItem?.speciesName || "Espèce"} - ${editingItem?.hunterName || ""}`,
+                            filename: `${editForm.speciesName || "prelevement"}_${editingItem?.permitNumber || ""}`,
+                          })
+                        }
+                        className="rounded-lg overflow-hidden border border-slate-200 bg-white hover:ring-2 hover:ring-emerald-500 transition-all shrink-0"
+                        title="Cliquer pour agrandir"
+                      >
+                        <img
+                          src={currentEditPhoto}
+                          alt={editForm.speciesName || "Aperçu prélèvement"}
+                          className="block w-auto h-24 max-w-[160px] object-contain"
+                        />
+                      </button>
+                    ) : (
+                      <div className="h-20 w-24 rounded-lg bg-white border border-dashed border-slate-300 flex items-center justify-center text-slate-400 shrink-0">
+                        <Camera className="h-6 w-6" />
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                      <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0">
+                        {uploadingPhoto ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <Upload className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span>{currentEditPhoto ? "Changer la photo" : "Téléverser une photo"}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="sr-only"
+                          disabled={uploadingPhoto}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            void handleEditPhotoSelect(f);
+                          }}
+                        />
+                      </label>
+
+                      {currentEditPhoto && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-8 px-3 text-xs gap-1.5 bg-white whitespace-nowrap shrink-0"
+                          onClick={() =>
+                            downloadPhotoFromUrl(
+                              currentEditPhoto,
+                              `${editForm.speciesName || editingItem?.speciesName || "prelevement"}_${editingItem?.permitNumber || ""}`
+                            )
+                          }
+                        >
+                          <Download className="h-3.5 w-3.5 shrink-0" />
+                          <span>Télécharger</span>
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">

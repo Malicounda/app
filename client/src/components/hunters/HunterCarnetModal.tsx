@@ -5,7 +5,8 @@ import { apiRequest } from "@/lib/queryClient";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
-import { Calendar, ChevronLeft, ChevronRight, FileText, Image as ImageIcon, MapPin, Target, Trash2 } from "lucide-react";
+import { Calendar, ChevronLeft, ChevronRight, Download, FileText, Image as ImageIcon, MapPin, Target, Trash2 } from "lucide-react";
+import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { useState } from "react";
 import { useResolvedCarnetDesign } from "@/hooks/useCarnetDesign";
 import { getCarnetCoverPatternCss } from "@shared/carnetDesign";
@@ -450,21 +451,61 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
         </div>
       </DialogContent>
 
-      {/* Modal d'agrandissement de photo */}
+      {/* Modal d'agrandissement de photo (cadre strictement adapté à la photo) */}
       {selectedPhoto && (
         <Dialog open={!!selectedPhoto} onOpenChange={() => setSelectedPhoto(null)}>
-          <DialogContent hideClose className="p-2 sm:p-3 md:p-4 w-[80vw] sm:w-[75vw] md:w-[60vw] lg:w-[45vw] xl:w-[35vw] h-[70vh] max-w-none">
+          <DialogContent
+            hideClose
+            className="p-2.5 w-fit max-w-[calc(100vw-2rem)] max-h-[90vh] bg-white rounded-2xl border shadow-xl"
+          >
             <DialogTitle className="sr-only">Photo agrandie</DialogTitle>
-            <div className="relative flex items-center justify-center w-full h-full bg-white rounded-lg border shadow overflow-hidden">
-              <img src={selectedPhoto} alt="Photo agrandie" className="block mx-auto w-full h-full object-contain object-center" />
-              <Button
-                variant="secondary"
-                size="sm"
-                className="absolute top-2 right-2"
-                onClick={() => setSelectedPhoto(null)}
-              >
-                Fermer
-              </Button>
+            <div className="relative inline-flex flex-col items-center justify-center">
+              <img
+                src={selectedPhoto}
+                alt="Photo agrandie"
+                className="block w-auto h-auto max-w-[calc(100vw-3.5rem)] max-h-[78vh] object-contain rounded-xl"
+              />
+              <div className="mt-2.5 flex items-center justify-end gap-2 w-full">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 px-3 text-xs gap-1.5 whitespace-nowrap shrink-0"
+                  onClick={async () => {
+                    try {
+                      const resp = await authenticatedFetch(selectedPhoto);
+                      if (!resp.ok) throw new Error("Téléchargement impossible");
+                      const blob = await resp.blob();
+                      const ext = blob.type.includes("png") ? "png" : blob.type.includes("webp") ? "webp" : "jpg";
+                      const objectUrl = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = objectUrl;
+                      a.download = `photo-prelevement-${hunterId}.${ext}`;
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                      URL.revokeObjectURL(objectUrl);
+                    } catch {
+                      toast({
+                        title: "Erreur",
+                        description: "Impossible de télécharger cette photo.",
+                        variant: "destructive",
+                      });
+                    }
+                  }}
+                >
+                  <Download className="h-3.5 w-3.5 shrink-0" />
+                  <span>Télécharger</span>
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="h-8 px-3 text-xs whitespace-nowrap shrink-0"
+                  onClick={() => setSelectedPhoto(null)}
+                >
+                  Fermer
+                </Button>
+              </div>
             </div>
           </DialogContent>
         </Dialog>

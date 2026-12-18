@@ -3,7 +3,7 @@ import { db } from '../db.js';
 import { sql } from 'drizzle-orm';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
-import { resolveStoredBinary } from '../lib/objectStorage.js';
+import { resolveStoredBinary, storeBinaryMedia } from '../lib/objectStorage.js';
 import { resolveSpeciesDefaultPhoto } from '../lib/speciesPhotoFallback.js';
 import { sendCachedBinary } from '../lib/httpMediaCache.js';
 import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
@@ -292,7 +292,20 @@ router.get('/admin/prelevements', async (req, res) => {
           ha.lon,
           COALESCE(ha.hunting_date, ha.created_at) AS hunting_date,
           ha.created_at,
-          (ha.photo_data IS NOT NULL) AS has_photo,
+          (ha.photo_data IS NOT NULL) AS has_custom_photo,
+          (
+            ha.photo_data IS NOT NULL
+            OR EXISTS (
+              SELECT 1 FROM especes ef
+              WHERE ef.photo_data IS NOT NULL AND ef.photo_data <> ''
+                AND (
+                  ef.id::text = ha.species_id::text
+                  OR (NULLIF(TRIM(COALESCE(ha.species_name, '')), '') IS NOT NULL AND LOWER(TRIM(ef.nom)) = LOWER(TRIM(ha.species_name)))
+                  OR (NULLIF(TRIM(COALESCE(ha.scientific_name, '')), '') IS NOT NULL AND LOWER(TRIM(COALESCE(ef.nom_scientifique, ''))) = LOWER(TRIM(ha.scientific_name)))
+                )
+            )
+          ) AS has_photo,
+          LEFT(md5(COALESCE(ha.photo_data::text, '') || '|' || COALESCE(ha.species_name, '')), 10) AS photo_version,
           COALESCE(ha.source_type, 'direct_declaration') AS source_type,
           ha.source_id,
           COALESCE(NULLIF(TRIM(ha.region), ''), h.region) AS region,
@@ -357,7 +370,20 @@ router.get('/admin/prelevements', async (req, res) => {
           de.lon,
           de.created_at AS hunting_date,
           de.created_at,
-          (de.photo_data IS NOT NULL) AS has_photo,
+          (de.photo_data IS NOT NULL) AS has_custom_photo,
+          (
+            de.photo_data IS NOT NULL
+            OR EXISTS (
+              SELECT 1 FROM especes ef
+              WHERE ef.photo_data IS NOT NULL AND ef.photo_data <> ''
+                AND (
+                  ef.id::text = de.espece_id::text
+                  OR (NULLIF(TRIM(COALESCE(de.nom_espece, '')), '') IS NOT NULL AND LOWER(TRIM(ef.nom)) = LOWER(TRIM(de.nom_espece)))
+                  OR (NULLIF(TRIM(COALESCE(de.nom_scientifique, '')), '') IS NOT NULL AND LOWER(TRIM(COALESCE(ef.nom_scientifique, ''))) = LOWER(TRIM(de.nom_scientifique)))
+                )
+            )
+          ) AS has_photo,
+          LEFT(md5(COALESCE(de.photo_data::text, '') || '|' || COALESCE(de.nom_espece, '')), 10) AS photo_version,
           CASE WHEN de.guide_id IS NOT NULL THEN 'guide_declaration' ELSE 'direct_declaration' END AS source_type,
           de.id AS source_id,
           COALESCE(NULLIF(TRIM(de.region), ''), h.region) AS region,
@@ -432,6 +458,8 @@ router.get('/admin/prelevements', async (req, res) => {
         const guideName = String(row.guide_name || '').trim();
         const hunterName = String(row.hunter_name || '').trim() || `Chasseur #${row.hunter_id}`;
         const hasPhoto = Boolean(row.has_photo);
+        const hasCustomPhoto = Boolean(row.has_custom_photo);
+        const photoVer = row.photo_version ? `?v=${encodeURIComponent(String(row.photo_version))}` : '';
         const recordSource = row.record_source === 'declaration' ? 'declaration' : 'activity';
         return {
           id: Number(row.id),
@@ -460,10 +488,11 @@ router.get('/admin/prelevements', async (req, res) => {
           declaredByRole: isGuide ? 'guide' : 'hunter',
           declaredByName: isGuide ? (guideName || 'Guide de chasse') : hunterName,
           hasPhoto,
+          hasCustomPhoto,
           photoUrl: hasPhoto
             ? (recordSource === 'declaration'
-                ? `/api/hunting-reports/${row.id}/photo`
-                : `/api/hunting-activities/${row.id}/photo`)
+                ? `/api/hunting-reports/${row.id}/photo${photoVer}`
+                : `/api/hunting-activities/${row.id}/photo${photoVer}`)
             : null,
           isInAmodieeZone: Boolean(row.amodiee_zone_id),
           amodieeZoneId: row.amodiee_zone_id != null ? Number(row.amodiee_zone_id) : null,
@@ -506,7 +535,34 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
       lon,
       location,
       huntingDate,
+      photoDataUrl,
+      photoMime,
+      photoName,
     } = req.body || {};
+
+    // Traitement optionnel d'une nouvelle photo téléversée par l'agent
+    let uploadedStoredPhotoData: string | undefined;
+    let uploadedPhotoMime: string | undefined;
+    let uploadedPhotoName: string | undefined;
+    if (typeof photoDataUrl === 'string' && photoDataUrl.trim().startsWith('data:image/')) {
+      const m = photoDataUrl.trim().match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (!m) {
+        return res.status(400).json({ message: 'Format de photo invalide.' });
+      }
+      const detectedMime = String(photoMime || m[1] || 'image/webp').trim();
+      const rawBuffer = Buffer.from(m[2], 'base64');
+      if (!rawBuffer || rawBuffer.length === 0 || rawBuffer.length > 12 * 1024 * 1024) {
+        return res.status(400).json({ message: 'Photo vide ou trop volumineuse (max 12 Mo).' });
+      }
+      const stored = await storeBinaryMedia(rawBuffer, {
+        namespace: 'harvests',
+        mime: detectedMime,
+        originalName: typeof photoName === 'string' && photoName.trim() ? photoName.trim() : `prelevement-${recordId}.webp`,
+      });
+      uploadedStoredPhotoData = stored.storedValue;
+      uploadedPhotoMime = detectedMime;
+      uploadedPhotoName = typeof photoName === 'string' && photoName.trim() ? photoName.trim() : `prelevement-${recordId}.webp`;
+    }
 
     const cleanSpeciesName = speciesName !== undefined ? String(speciesName || '').trim() : undefined;
     if (cleanSpeciesName !== undefined && !cleanSpeciesName) {
@@ -594,7 +650,10 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
           region = ${nextRegion},
           departement = ${nextDept},
           commune = ${nextCommune},
-          arrondissement = ${nextArr}
+          arrondissement = ${nextArr},
+          photo_data = COALESCE(${uploadedStoredPhotoData ?? null}, photo_data),
+          photo_mime = COALESCE(${uploadedPhotoMime ?? null}, photo_mime),
+          photo_name = COALESCE(${uploadedPhotoName ?? null}, photo_name)
         WHERE id = ${recordId}
       `);
 
@@ -613,7 +672,10 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
             region = ${nextRegion},
             departement = ${nextDept},
             commune = ${nextCommune},
-            arrondissement = ${nextArr}
+            arrondissement = ${nextArr},
+            photo_data = COALESCE(${uploadedStoredPhotoData ?? null}, photo_data),
+            photo_mime = COALESCE(${uploadedPhotoMime ?? null}, photo_mime),
+            photo_name = COALESCE(${uploadedPhotoName ?? null}, photo_name)
           WHERE id = ${existing.source_id}
           RETURNING guide_id
         `)) as any[];
@@ -665,7 +727,10 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
           region = ${nextRegion},
           departement = ${nextDept},
           commune = ${nextCommune},
-          arrondissement = ${nextArr}
+          arrondissement = ${nextArr},
+          photo_data = COALESCE(${uploadedStoredPhotoData ?? null}, photo_data),
+          photo_mime = COALESCE(${uploadedPhotoMime ?? null}, photo_mime),
+          photo_name = COALESCE(${uploadedPhotoName ?? null}, photo_name)
         WHERE id = ${recordId}
       `);
     }
