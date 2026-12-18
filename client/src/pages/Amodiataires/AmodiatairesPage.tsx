@@ -58,6 +58,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  Trash2,
   Trees,
   User as UserIcon,
   UserPlus,
@@ -424,6 +425,12 @@ export default function AmodiatairesPage() {
     amoName: string;
     zoneId: number;
     zoneName: string;
+  } | null>(null);
+  const [confirmDeleteAmoTarget, setConfirmDeleteAmoTarget] = useState<{
+    id: number;
+    name: string;
+    zonesCount: number;
+    hasAccount: boolean;
   } | null>(null);
   const [editProfileForm, setEditProfileForm] = useState({
     name: "",
@@ -828,6 +835,43 @@ export default function AmodiatairesPage() {
       toast({
         title: "Erreur",
         description: err?.message || "Impossible de dissocier la zone.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const deleteAmodiataireMutation = useMutation({
+    mutationFn: async (amoId: number) => {
+      const res = await authenticatedFetch(`/api/amodiataires/${amoId}`, {
+        method: "DELETE",
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.message || "Erreur lors de la suppression de l'amodiataire.");
+      return { ...body, amoId };
+    },
+    onSuccess: (data) => {
+      try {
+        window.localStorage.removeItem("regionsZones.zonesLiteCache.v2");
+        window.localStorage.removeItem("regionsZones.zonesLiteCache");
+      } catch {}
+      if (selectedId === data.amoId) {
+        setSelectedId(null);
+      }
+      if (editProfileTarget?.id === data.amoId) {
+        setEditProfileTarget(null);
+        setShowEditProfileModal(false);
+      }
+      setConfirmDeleteAmoTarget(null);
+      toast({
+        title: "Amodiataire supprimé",
+        description: data?.message || "L'amodiataire a été supprimé avec succès.",
+      });
+      invalidateAll();
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Erreur",
+        description: err?.message || "Impossible de supprimer cet amodiataire.",
         variant: "destructive",
       });
     },
@@ -2439,6 +2483,25 @@ export default function AmodiatairesPage() {
                   >
                     Ajouter un pisteur
                   </DropdownMenuItem>
+                  {canDissociateZones && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className="text-red-600 focus:text-red-700 focus:bg-red-50"
+                        onClick={() =>
+                          setConfirmDeleteAmoTarget({
+                            id: amo.id,
+                            name: amo.name,
+                            zonesCount: Array.isArray(amo.zones) ? amo.zones.length : 0,
+                            hasAccount: Boolean(amo.userId || amo.username),
+                          })
+                        }
+                      >
+                        <Trash2 className="h-4 w-4 mr-2 text-red-600" />
+                        Supprimer l&apos;amodiataire
+                      </DropdownMenuItem>
+                    </>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -3718,6 +3781,64 @@ export default function AmodiatairesPage() {
             >
               {dissociateZoneMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
               Dissocier
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODALE DE CONFIRMATION SCODI : SUPPRESSION D'UN AMODIATAIRE */}
+      <Dialog
+        open={Boolean(confirmDeleteAmoTarget)}
+        onOpenChange={(open) => {
+          if (!open && !deleteAmodiataireMutation.isPending) setConfirmDeleteAmoTarget(null);
+        }}
+      >
+        <DialogContent className="w-[92vw] max-w-md rounded-xl p-5">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-red-100 text-red-700 shrink-0">
+                <Trash2 className="h-4 w-4" />
+              </span>
+              Supprimer l&apos;amodiataire
+            </DialogTitle>
+            <DialogDescription className="text-sm text-slate-600 pt-1 space-y-1.5">
+              <span className="block">
+                Voulez-vous vraiment supprimer définitivement{" "}
+                <strong className="text-slate-900">{confirmDeleteAmoTarget?.name}</strong> ?
+              </span>
+              {confirmDeleteAmoTarget && confirmDeleteAmoTarget.zonesCount > 0 && (
+                <span className="block text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 text-xs">
+                  {confirmDeleteAmoTarget.zonesCount} zone(s) amodiée(s) associée(s) seront automatiquement dissociées et redeviendront disponibles.
+                </span>
+              )}
+              {confirmDeleteAmoTarget?.hasAccount && (
+                <span className="block text-xs text-red-700">
+                  Le compte de connexion associé à cet amodiataire sera également supprimé. Cette action est irréversible.
+                </span>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="pt-3 gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deleteAmodiataireMutation.isPending}
+              onClick={() => setConfirmDeleteAmoTarget(null)}
+              className="whitespace-nowrap shrink-0"
+            >
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              disabled={deleteAmodiataireMutation.isPending}
+              onClick={() => {
+                if (!confirmDeleteAmoTarget) return;
+                deleteAmodiataireMutation.mutate(confirmDeleteAmoTarget.id);
+              }}
+              className="bg-red-600 hover:bg-red-700 text-white whitespace-nowrap shrink-0"
+            >
+              {deleteAmodiataireMutation.isPending && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
+              Supprimer
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -2116,6 +2116,78 @@ router.post('/:id/licences', upload.array('files', 10), async (req: Request, res
   }
 });
 
+// DELETE /api/amodiataires/:id - Supprimer un amodiataire (admin / agent régional), dissocier ses zones et nettoyer son compte dédié
+router.delete('/:id', async (req: Request, res: Response) => {
+  try {
+    const user = getRequester(req);
+    if (!isAgentOrAdmin(user)) {
+      return res.status(403).json({ message: 'Accès refusé.' });
+    }
+    const scope = await resolveAmodiataireGeoScope(user);
+    const canDelete = scope.level === 'national' || scope.level === 'region';
+    if (!canDelete) {
+      return res.status(403).json({
+        message: "Seuls un administrateur ou un agent régional sont autorisés à supprimer un amodiataire.",
+      });
+    }
+
+    const amoId = Number(req.params.id);
+    if (!Number.isInteger(amoId) || amoId <= 0) {
+      return res.status(400).json({ message: 'Identifiant amodiataire invalide.' });
+    }
+    if (!(await canAccessAmodiataire(user, amoId))) {
+      return res.status(403).json({ message: 'Cet amodiataire est hors de votre circonscription.' });
+    }
+
+    const existingRows = asRows(
+      await db.execute(sql`SELECT id, name, user_id FROM amodiataires WHERE id = ${amoId} LIMIT 1`)
+    );
+    const existing = existingRows[0];
+    if (!existing) {
+      return res.status(404).json({ message: 'Amodiataire introuvable.' });
+    }
+
+    // 1. Dissocier proprement toutes les zones liées à cet amodiataire
+    await db.execute(sql`
+      UPDATE zones
+      SET
+        amodiataire_id = NULL,
+        responsible_name = NULL,
+        responsible_phone = NULL,
+        responsible_email = NULL,
+        responsible_photo = NULL,
+        updated_at = NOW()
+      WHERE amodiataire_id = ${amoId}
+    `);
+
+    // 2. Nettoyer les tables dépendantes de l'amodiataire
+    await db.execute(sql`DELETE FROM amodiataire_licences WHERE amodiataire_id = ${amoId}`).catch(() => {});
+    await db.execute(sql`DELETE FROM zone_amodiation_payments WHERE amodiataire_id = ${amoId}`).catch(() => {});
+    await db.execute(sql`DELETE FROM amodiataire_habitat_activities WHERE amodiataire_id = ${amoId}`).catch(() => {});
+    await db.execute(sql`DELETE FROM amodiataire_socio_investments WHERE amodiataire_id = ${amoId}`).catch(() => {});
+
+    // 3. Supprimer la fiche amodiataire
+    await db.execute(sql`DELETE FROM amodiataires WHERE id = ${amoId}`);
+
+    // 4. Supprimer le compte utilisateur dédié uniquement s'il s'agit d'un compte de rôle amodiataire
+    if (existing.user_id) {
+      const linkedUserId = Number(existing.user_id);
+      const uRows = asRows(
+        await db.execute(sql`SELECT id, LOWER(role::text) AS role FROM users WHERE id = ${linkedUserId} LIMIT 1`)
+      );
+      if (uRows[0]?.role === 'amodiataire') {
+        await db.execute(sql`DELETE FROM user_domains WHERE user_id = ${linkedUserId}`).catch(() => {});
+        await db.execute(sql`DELETE FROM users WHERE id = ${linkedUserId} AND LOWER(role::text) = 'amodiataire'`).catch(() => {});
+      }
+    }
+
+    return res.json({ ok: true, message: `Amodiataire "${existing.name}" supprimé avec succès.` });
+  } catch (err) {
+    console.error('[DELETE /amodiataires/:id]', err);
+    return res.status(500).json({ message: "Erreur lors de la suppression de l'amodiataire." });
+  }
+});
+
 // DELETE /api/amodiataires/:id/zones/:zoneId - Dissocier une zone amodiée en cas d'erreur (Admin & Agent régional uniquement)
 router.delete('/:id/zones/:zoneId', async (req: Request, res: Response) => {
   try {

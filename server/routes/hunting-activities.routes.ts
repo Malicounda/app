@@ -284,7 +284,7 @@ router.get('/admin/prelevements', async (req, res) => {
           ha.species_id,
           COALESCE(NULLIF(TRIM(ha.species_name), ''), e.nom, 'Espèce déclarée') AS species_name,
           COALESCE(NULLIF(TRIM(ha.scientific_name), ''), e.nom_scientifique) AS scientific_name,
-          e.categorie AS species_category,
+          e.groupe AS species_category,
           ha.sex,
           COALESCE(ha.quantity, 1) AS quantity,
           ha.location,
@@ -323,11 +323,15 @@ router.get('/admin/prelevements', async (req, res) => {
             AND ha.lat::double precision BETWEEN -90 AND 90
             AND ha.lon::double precision BETWEEN -180 AND 180
             AND ST_Intersects(
-              ST_MakeValid(ST_Force2D(z.geometry)),
-              ST_Transform(
-                ST_SetSRID(ST_Point(ha.lon::double precision, ha.lat::double precision), 4326),
+              ST_SetSRID(
+                ST_MakeValid(ST_Force2D(z.geometry)),
                 CASE WHEN ST_SRID(z.geometry) > 0 THEN ST_SRID(z.geometry) ELSE 4326 END
-              )
+              ),
+              CASE
+                WHEN ST_SRID(z.geometry) > 0 AND ST_SRID(z.geometry) <> 4326
+                  THEN ST_Transform(ST_SetSRID(ST_MakePoint(ha.lon::double precision, ha.lat::double precision), 4326), ST_SRID(z.geometry))
+                ELSE ST_SetSRID(ST_MakePoint(ha.lon::double precision, ha.lat::double precision), 4326)
+              END
             )
           LIMIT 1
         ) za ON TRUE
@@ -345,7 +349,7 @@ router.get('/admin/prelevements', async (req, res) => {
           de.espece_id AS species_id,
           COALESCE(NULLIF(TRIM(de.nom_espece), ''), e.nom, 'Espèce déclarée') AS species_name,
           COALESCE(NULLIF(TRIM(de.nom_scientifique), ''), e.nom_scientifique) AS scientific_name,
-          COALESCE(NULLIF(TRIM(de.category), ''), e.categorie) AS species_category,
+          COALESCE(NULLIF(TRIM(de.category), ''), e.groupe) AS species_category,
           de.sexe AS sex,
           COALESCE(de.quantity, 1) AS quantity,
           de.location,
@@ -382,11 +386,15 @@ router.get('/admin/prelevements', async (req, res) => {
             AND de.lat::double precision BETWEEN -90 AND 90
             AND de.lon::double precision BETWEEN -180 AND 180
             AND ST_Intersects(
-              ST_MakeValid(ST_Force2D(z.geometry)),
-              ST_Transform(
-                ST_SetSRID(ST_Point(de.lon::double precision, de.lat::double precision), 4326),
+              ST_SetSRID(
+                ST_MakeValid(ST_Force2D(z.geometry)),
                 CASE WHEN ST_SRID(z.geometry) > 0 THEN ST_SRID(z.geometry) ELSE 4326 END
-              )
+              ),
+              CASE
+                WHEN ST_SRID(z.geometry) > 0 AND ST_SRID(z.geometry) <> 4326
+                  THEN ST_Transform(ST_SetSRID(ST_MakePoint(de.lon::double precision, de.lat::double precision), 4326), ST_SRID(z.geometry))
+                ELSE ST_SetSRID(ST_MakePoint(de.lon::double precision, de.lat::double precision), 4326)
+              END
             )
           LIMIT 1
         ) za ON TRUE
@@ -399,7 +407,7 @@ router.get('/admin/prelevements', async (req, res) => {
         LIMIT 3000
       `),
       db.execute(sql`
-        SELECT id, nom, nom_scientifique AS "nomScientifique", categorie
+        SELECT id, nom, nom_scientifique AS "nomScientifique", groupe AS categorie
         FROM especes
         ORDER BY nom ASC
       `).catch(() => [] as any[]),
