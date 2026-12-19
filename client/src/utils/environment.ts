@@ -93,10 +93,17 @@ export const isMobile = async (): Promise<boolean> => {
 
 export const getEnvironment = async (): Promise<'android' | 'desktop' | 'web'> => 'web';
 
-// URL API HTTPS canonique utilisée par défaut par les APK/IPA Capacitor (WebView locale https://localhost)
-const CAPACITOR_DEFAULT_API_URL = 'https://syscodi.org/api';
+// URL API HTTPS canonique versionnée (/api/v1) utilisée par défaut par les APK/IPA Capacitor et Electron local
+const CAPACITOR_DEFAULT_API_URL = 'https://syscodi.org/api/v1';
 
-// Centralized robust dynamic API Base URL resolver
+const normalizeApiBaseToV1 = (rawBase: string): string => {
+  const trimmed = rawBase.trim().replace(/\/+$/, "");
+  if (/\/api\/v1$/i.test(trimmed)) return trimmed;
+  if (/\/api$/i.test(trimmed)) return `${trimmed}/v1`;
+  return `${trimmed}/api/v1`;
+};
+
+// Centralized robust dynamic API Base URL resolver (principal : /api/v1)
 export const getApiBaseUrl = (): string => {
   const nativeApp = isCapacitorNative();
   const desktopLocal = isElectronLocalBundle();
@@ -107,11 +114,11 @@ export const getApiBaseUrl = (): string => {
   if (rawEnv) {
     const trimmed = rawEnv.trim().replace(/\/+$/, "");
     if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-      return trimmed.endsWith("/api") ? trimmed : `${trimmed}/api`;
+      return normalizeApiBaseToV1(trimmed);
     }
-    // En Capacitor natif (https://localhost) ou Desktop local (scodi://app), ne jamais utiliser un chemin relatif '/api'
+    // En Capacitor natif (https://localhost) ou Desktop local (scodi://app), ne jamais utiliser un chemin relatif '/api/v1'
     if (trimmed.startsWith("/") && !nativeApp && !desktopLocal) {
-      return trimmed.endsWith("/api") ? trimmed : `${trimmed}/api`;
+      return normalizeApiBaseToV1(trimmed);
     }
   }
 
@@ -120,30 +127,37 @@ export const getApiBaseUrl = (): string => {
     return CAPACITOR_DEFAULT_API_URL;
   }
 
-  // 3. Web / PWA : architecture cible même origine (/api)
+  // 3. Web / PWA : architecture cible même origine (/api/v1)
   const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
   const isDevHost = hostname === 'localhost' || hostname === '127.0.0.1' || hostname.startsWith('192.168.') || hostname.startsWith('10.');
   const isViteProd = import.meta.env.MODE === 'production';
 
   if (isViteProd && hostname) {
-    return '/api';
+    return '/api/v1';
   }
 
   // Development in a standard web browser (must use relative proxy to avoid cookie/CORS issues)
   if (isDevHost && hostname && !isTauriEnv()) {
-    return '/api';
+    return '/api/v1';
   }
 
   // Mobile / Desktop local development
-  return 'http://localhost:3000/api';
+  return 'http://localhost:3000/api/v1';
 };
 
-/** Construit l'URL API absolue à partir d'un chemin (/api/... ou /...). */
+/** Retourne l'origine serveur (sans /api ni /api/v1) pour Socket.IO et fichiers statiques /uploads. */
+export const getServerOrigin = (): string => {
+  return getApiBaseUrl().replace(/\/api(?:\/v1)?\/?$/i, '');
+};
+
+/** Construit l'URL API versionnée (/api/v1/...) à partir d'un chemin (/api/..., /api/v1/... ou /...). */
 export function resolveApiUrl(endpoint: string): string {
   if (/^https?:\/\//i.test(endpoint)) return endpoint;
   const apiBaseUrl = getApiBaseUrl();
   let path = endpoint || '';
-  if (path.startsWith('/api/')) path = path.slice(4);
+  if (path.startsWith('/api/v1/')) path = path.slice(7);
+  else if (path === '/api/v1') path = '/';
+  else if (path.startsWith('/api/')) path = path.slice(4);
   else if (path === '/api') path = '/';
   if (!path.startsWith('/')) path = `/${path}`;
   return `${apiBaseUrl}${path}`;

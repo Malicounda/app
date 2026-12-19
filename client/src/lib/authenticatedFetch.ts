@@ -1,16 +1,8 @@
-import { getApiBaseUrl } from "@/utils/environment";
+import { resolveApiUrl } from "@/utils/environment";
 import { reportApiFailure } from "./apkCrashReporter";
 
 export const authenticatedFetch = async (url: string, init?: RequestInit): Promise<Response> => {
-  let fullUrl = url || '';
-  if (!/^https?:\/\//i.test(fullUrl)) {
-    const apiBaseUrl = getApiBaseUrl();
-    let path = fullUrl;
-    if (path.startsWith('/api/')) path = path.slice(4);
-    else if (path === '/api') path = '/';
-    if (!path.startsWith('/')) path = `/${path}`;
-    fullUrl = `${apiBaseUrl}${path}`;
-  }
+  const fullUrl = resolveApiUrl(url || '');
 
   const headers = new Headers(init?.headers || {});
   const token = localStorage.getItem('token');

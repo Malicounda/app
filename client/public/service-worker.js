@@ -218,7 +218,7 @@ self.addEventListener('fetch', (event) => {
   // Requêtes API
   if (event.request.url.includes('/api/')) {
     // Si c'est une requête pour une pièce jointe d'un message
-    const match = event.request.url.match(/\/api\/messages\/(?:group\/)?([^/]+)\/attachment/);
+    const match = event.request.url.match(/\/api(?:\/v1)?\/messages\/(?:group\/)?([^/]+)\/attachment/);
     if (match) {
       const messageId = match[1];
       event.respondWith(
@@ -265,8 +265,8 @@ self.addEventListener('fetch', (event) => {
       return;
     }
 
-    // SÉCURITÉ : ne jamais mettre en cache ni servir de cache périmé pour /api/auth/*
-    if (event.request.url.includes('/api/auth/')) {
+    // SÉCURITÉ : ne jamais mettre en cache ni servir de cache périmé pour /api/auth/* ou /api/v1/auth/*
+    if (/\/api(?:\/v1)?\/auth\//.test(event.request.url)) {
       event.respondWith(
         fetch(event.request).catch(() =>
           new Response(JSON.stringify({ error: 'Offline', offline: true }), {
@@ -287,7 +287,7 @@ self.addEventListener('fetch', (event) => {
           const responseClone = response.clone();
           if (
             event.request.method === 'GET' &&
-            !event.request.url.includes('/api/attachments') &&
+            !/\/api(?:\/v1)?\/attachments/.test(event.request.url) &&
             response &&
             response.ok &&
             (response.type === 'basic' || response.type === 'cors')

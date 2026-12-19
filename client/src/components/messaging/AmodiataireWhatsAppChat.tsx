@@ -57,7 +57,8 @@ function resolveMediaUrl(rawUrl?: string | null): string {
   let fullUrl = normalized;
   if (!/^https?:\/\//i.test(fullUrl) && fullUrl.startsWith("/api/")) {
     const apiBase = getApiBaseUrl();
-    fullUrl = `${apiBase}${fullUrl.slice(4)}`;
+    const stripped = fullUrl.startsWith("/api/v1/") ? fullUrl.slice(7) : fullUrl.slice(4);
+    fullUrl = `${apiBase}${stripped}`;
   }
 
   if (typeof window !== "undefined" && (normalized.startsWith("/api/") || fullUrl.includes("/api/"))) {

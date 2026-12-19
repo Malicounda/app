@@ -53,7 +53,7 @@ export function useSocketConnected(): boolean {
 
 function getSocketServerUrl(): string {
   const api = getApiBaseUrl();
-  return api.replace(/\/api\/?$/, '');
+  return api.replace(/\/api(?:\/v1)?\/?$/i, '');
 }
 
 // ──────────────────────────────────────────────────────────────────────

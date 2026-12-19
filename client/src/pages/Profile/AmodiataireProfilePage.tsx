@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
+import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { formatSenegalPhone, isValidSenegalPhone } from "@/utils/phone";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -47,7 +48,7 @@ export default function AmodiataireProfilePage() {
   const { data: me, isLoading } = useQuery<AmodiataireMe>({
     queryKey: ["/api/amodiataires/me"],
     queryFn: async () => {
-      const res = await fetch("/api/amodiataires/me", { credentials: "include" });
+      const res = await authenticatedFetch("/api/amodiataires/me");
       if (!res.ok) throw new Error("Impossible de charger votre fiche amodiataire");
       return res.json();
     },
@@ -85,7 +86,7 @@ export default function AmodiataireProfilePage() {
         payload.password = password.trim();
       }
 
-      const res = await fetch("/api/amodiataires/me/profile", {
+      const res = await authenticatedFetch("/api/amodiataires/me/profile", {
         method: "PUT",
         credentials: "include",
         headers: { "Content-Type": "application/json" },

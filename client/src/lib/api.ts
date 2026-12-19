@@ -1,4 +1,4 @@
-import { getApiBaseUrl } from '@/utils/environment';
+import { resolveApiUrl } from '@/utils/environment';
 
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
 
@@ -15,12 +15,7 @@ export async function apiRequestBlob(
   method: HttpMethod = 'GET'
 ): Promise<{ ok: boolean; blob?: Blob; error?: string; contentType?: string; fileName?: string }> {
   try {
-    const apiBaseUrl = getApiBaseUrl();
-    let path = endpoint || '';
-    if (path.startsWith('/api/')) path = path.slice(4);
-    else if (path === '/api') path = '/';
-    if (!path.startsWith('/')) path = `/${path}`;
-    const fullUrl = `${apiBaseUrl}${path}`;
+    const fullUrl = resolveApiUrl(endpoint || '');
     
     // Log de débogage pour le chargement du blob
     console.log(`[apiRequestBlob] Chargement du blob depuis: ${fullUrl}`);
@@ -102,15 +97,8 @@ export async function apiRequest<T>(
   body?: any
 ): Promise<ApiResponse<T>> {
   try {
-    const apiBaseUrl = getApiBaseUrl();
-    // Normaliser l'endpoint: retirer un éventuel préfixe /api pour éviter /api/api
-    let path = endpoint || "";
-    if (path.startsWith("/api/")) path = path.slice(4); // retire le premier '/api'
-    else if (path === "/api") path = "/";
-    // S'assurer d'avoir un slash unique
-    if (!path.startsWith("/")) path = `/${path}`;
-    // Construire l'URL complète - utiliser toujours apiBaseUrl (/api)
-    const fullUrl = `${apiBaseUrl}${path}`;
+    // Construire l'URL complète versionnée (/api/v1/...) sans risque de double préfixe
+    const fullUrl = resolveApiUrl(endpoint || '');
     // Récupérer le token JWT si présent
     let token: string | null = null;
     try {

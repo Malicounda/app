@@ -552,7 +552,7 @@ export default function AmodiatairesPage() {
   const { data: myAmodiataire } = useQuery<AmodiataireSummary>({
     queryKey: ["/api/amodiataires/me"],
     queryFn: async () => {
-      const res = await fetch("/api/amodiataires/me", { credentials: "include" });
+      const res = await authenticatedFetch("/api/amodiataires/me");
       if (!res.ok) throw new Error("Impossible de charger votre profil amodiataire");
       return res.json();
     },
@@ -563,7 +563,7 @@ export default function AmodiatairesPage() {
   const { data: amodiataires = [], isLoading: loadingList } = useQuery<AmodiataireSummary[]>({
     queryKey: ["/api/amodiataires"],
     queryFn: async () => {
-      const res = await fetch("/api/amodiataires", { credentials: "include" });
+      const res = await authenticatedFetch("/api/amodiataires");
       if (!res.ok) throw new Error("Erreur chargement amodiataires");
       return res.json();
     },
@@ -574,7 +574,7 @@ export default function AmodiatairesPage() {
   const { data: zoneOptions = [] } = useQuery<AmodiataireZone[]>({
     queryKey: ["/api/amodiataires/zones-options"],
     queryFn: async () => {
-      const res = await fetch("/api/amodiataires/zones-options", { credentials: "include" });
+      const res = await authenticatedFetch("/api/amodiataires/zones-options");
       if (!res.ok) return [];
       return res.json();
     },
@@ -588,7 +588,7 @@ export default function AmodiatairesPage() {
   }>({
     queryKey: ["/api/amodiataires/locations"],
     queryFn: async () => {
-      const res = await fetch("/api/amodiataires/locations", { credentials: "include" });
+      const res = await authenticatedFetch("/api/amodiataires/locations");
       if (!res.ok) return { regions: [], departements: [] };
       return res.json();
     },
@@ -653,7 +653,7 @@ export default function AmodiatairesPage() {
   const { data: dashboard, isLoading: loadingDashboard } = useQuery<any>({
     queryKey: ["/api/amodiataires", effectiveSelectedId, "dashboard"],
     queryFn: async () => {
-      const res = await fetch(`/api/amodiataires/${effectiveSelectedId}/dashboard`, {
+      const res = await authenticatedFetch(`/api/amodiataires/${effectiveSelectedId}/dashboard`, {
         credentials: "include",
       });
       if (!res.ok) throw new Error("Erreur chargement fiche amodiataire");
@@ -806,7 +806,7 @@ export default function AmodiatairesPage() {
 
   const dissociateZoneMutation = useMutation({
     mutationFn: async ({ amoId, zoneId }: { amoId: number; zoneId: number }) => {
-      const res = await fetch(`/api/amodiataires/${amoId}/zones/${zoneId}`, {
+      const res = await authenticatedFetch(`/api/amodiataires/${amoId}/zones/${zoneId}`, {
         method: "DELETE",
         credentials: "include",
       });
@@ -891,7 +891,7 @@ export default function AmodiatairesPage() {
       if (editProfileForm.phone.trim() && !isValidSenegalPhone(editProfileForm.phone)) {
         throw new Error("Le numéro de téléphone doit contenir 9 chiffres (format XX XXX XX XX).");
       }
-      const res = await fetch(`/api/amodiataires/${editProfileTarget.id}`, {
+      const res = await authenticatedFetch(`/api/amodiataires/${editProfileTarget.id}`, {
         method: "PUT",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -1007,7 +1007,7 @@ export default function AmodiatairesPage() {
         else fd.append(k, String(v));
       });
       if (amoPhotoFile) fd.append("photo", amoPhotoFile);
-      const res = await fetch("/api/amodiataires", {
+      const res = await authenticatedFetch("/api/amodiataires", {
         method: "POST",
         credentials: "include",
         body: fd,
@@ -1060,7 +1060,7 @@ export default function AmodiatairesPage() {
       if (licenceFiles) {
         Array.from(licenceFiles).forEach((f) => fd.append("files", f));
       }
-      const res = await fetch(`/api/amodiataires/${effectiveSelectedId}/licences`, {
+      const res = await authenticatedFetch(`/api/amodiataires/${effectiveSelectedId}/licences`, {
         method: "POST",
         credentials: "include",
         body: fd,
@@ -1093,7 +1093,7 @@ export default function AmodiatairesPage() {
       if (amoPayFiles) {
         Array.from(amoPayFiles).forEach((f) => fd.append("files", f));
       }
-      const res = await fetch(`/api/amodiataires/${effectiveSelectedId}/amodiation-payments`, {
+      const res = await authenticatedFetch(`/api/amodiataires/${effectiveSelectedId}/amodiation-payments`, {
         method: "POST",
         credentials: "include",
         body: fd,
@@ -1128,7 +1128,7 @@ export default function AmodiatairesPage() {
       if (pisteurForm.phone.trim() && !isValidSenegalPhone(pisteurForm.phone)) {
         throw new Error("Le numéro de téléphone doit contenir 9 chiffres (format XX XXX XX XX).");
       }
-      const res = await fetch(`/api/amodiataires/${effectiveSelectedId}/pisteurs`, {
+      const res = await authenticatedFetch(`/api/amodiataires/${effectiveSelectedId}/pisteurs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -1159,7 +1159,7 @@ export default function AmodiatairesPage() {
       if (habitatFiles) {
         Array.from(habitatFiles).forEach((f) => fd.append("files", f));
       }
-      const res = await fetch(`/api/amodiataires/${effectiveSelectedId}/habitat`, {
+      const res = await authenticatedFetch(`/api/amodiataires/${effectiveSelectedId}/habitat`, {
         method: "POST",
         credentials: "include",
         body: fd,
@@ -1216,7 +1216,7 @@ export default function AmodiatairesPage() {
       if (socioFiles) {
         Array.from(socioFiles).forEach((f) => fd.append("files", f));
       }
-      const res = await fetch(`/api/amodiataires/${effectiveSelectedId}/socio`, {
+      const res = await authenticatedFetch(`/api/amodiataires/${effectiveSelectedId}/socio`, {
         method: "POST",
         credentials: "include",
         body: fd,
@@ -1268,7 +1268,7 @@ export default function AmodiatairesPage() {
       id: number;
       status: "validated" | "rejected";
     }) => {
-      const res = await fetch(`/api/amodiataires/${kind}/${id}/review`, {
+      const res = await authenticatedFetch(`/api/amodiataires/${kind}/${id}/review`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         credentials: "include",

@@ -88,10 +88,10 @@ async function throwIfResNotOk(res: Response, ctx?: { url?: string; method?: str
         method: ctx?.method,
       } as any;
       // Ne pas afficher la boîte globale pour les doublons d'alerte (409) gérés localement
-      const isAlertsEndpoint = typeof detail.url === 'string' && detail.url.includes('/api/alerts');
+      const isAlertsEndpoint = typeof detail.url === 'string' && /\/api(?:\/v1)?\/alerts/.test(detail.url);
       const isDuplicateAlert = res.status === 409 && (body?.code === 'ALERT_DUPLICATE' || isAlertsEndpoint);
       const isMessagingEndpoint =
-        typeof detail.url === 'string' && detail.url.includes('/api/messages');
+        typeof detail.url === 'string' && /\/api(?:\/v1)?\/messages/.test(detail.url);
       const isStaleMessaging404 = res.status === 404 && isMessagingEndpoint;
 
       // Détecter si la requête a échoué en mode hors ligne ou à cause d'une erreur réseau
@@ -105,7 +105,7 @@ async function throwIfResNotOk(res: Response, ctx?: { url?: string; method?: str
       const isIgnoredOfflineEndpoint = isOfflineOrNetworkError && (isMessagingEndpoint || isAlertsEndpoint);
 
       const isAlertsDeleteTimeout = res.status === 403 && isAlertsEndpoint && ctx?.method === 'DELETE';
-      const isVerifyPasswordEndpoint = typeof detail.url === 'string' && detail.url.includes('/api/auth/verify-password');
+      const isVerifyPasswordEndpoint = typeof detail.url === 'string' && /\/api(?:\/v1)?\/auth\/verify-password/.test(detail.url);
       const isReplacedSession =
         res.status === 401 && (body?.code === 'SESSION_REPLACED' || body?.code === 'SESSION_REVOKED');
 
@@ -114,7 +114,7 @@ async function throwIfResNotOk(res: Response, ctx?: { url?: string; method?: str
       }
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }
 
-    const isVerifyPasswordCall = typeof ctx?.url === 'string' && ctx.url.includes('/api/auth/verify-password');
+    const isVerifyPasswordCall = typeof ctx?.url === 'string' && /\/api(?:\/v1)?\/auth\/verify-password/.test(ctx.url);
     if (res.status === 401 && !isVerifyPasswordCall) {
       // Émettre un événement global pour que AuthContext gère le logout proprement
       console.log("Session expirée - Déclenchement du logout propre...");
@@ -183,7 +183,7 @@ export async function apiRequest<T>({
       }
     } else {
       // Ne pas afficher d'avertissement pour les routes publiques ou d'authentification
-      const isPublicRoute = fullUrl.includes('/api/auth/login') || fullUrl.includes('/api/auth/register') || fullUrl.includes('/public/');
+      const isPublicRoute = /\/api(?:\/v1)?\/auth\/(login|register)/.test(fullUrl) || fullUrl.includes('/public/');
       if (!isPublicRoute && process.env.NODE_ENV === 'development') {
         console.warn('[API Auth] ⚠️ No token in localStorage for', method, fullUrl);
       }
@@ -242,7 +242,7 @@ export async function apiRequestFallback<T = any>(options: { url: string; method
     if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', err);
     const msg = String(err?.message || '').toLowerCase();
     const url = String(options?.url || '').toLowerCase();
-    if ((url.endsWith('/api/hunters/me') || url.includes('/api/hunters/me')) && (msg.includes('chasseur non trouv') || err?.status === 404)) {
+    if (/\/api(?:\/v1)?\/hunters\/me(?:\b|\/|$)/.test(url) && (msg.includes('chasseur non trouv') || err?.status === 404)) {
       return null;
     }
     throw err;

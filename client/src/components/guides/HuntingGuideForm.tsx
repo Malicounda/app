@@ -291,7 +291,7 @@ export function HuntingGuideForm({ mode = "create", initialValues, onSuccess, on
       // In dev: getApiBaseUrl() returns '/api' → serverOrigin = '' → relative URL
       // In prod APK: returns 'https://syscodi.org/api' → strips '/api'; on web: '/api' → ''
       const apiBase = getApiBaseUrl();
-      const serverOrigin = apiBase.replace(/\/api$/, '');
+      const serverOrigin = apiBase.replace(/\/api(?:\/v1)?\/?$/i, '');
       const raw: any = (initialValues as any).photo;
       let vStr = "";
       if (typeof raw === "string") {

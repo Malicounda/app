@@ -409,7 +409,7 @@ export default function Infractions() {
       const envBase = getApiBaseUrl();
       if (envBase && typeof envBase === 'string' && /^https?:\/\//i.test(envBase)) {
         const base = envBase.replace(/\/+$/, '');
-        return base.endsWith('/api') ? base.slice(0, -4) : base;
+        return base.replace(/\/api(?:\/v1)?$/i, '');
       }
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
     try {

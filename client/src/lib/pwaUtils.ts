@@ -710,7 +710,7 @@ export async function savePendingRequest(url: string, method: string, body: any)
   }
 
   const serializedBody = typeof body === 'string' ? body : JSON.stringify(body);
-  if (url.includes('/api/settings/') || (serializedBody && serializedBody.length > 512_000)) {
+  if (/\/api(?:\/v1)?\/settings\//.test(url) || (serializedBody && serializedBody.length > 512_000)) {
     throw new Error('Modification volumineuse ou de paramétrage non éligible au mode hors-ligne');
   }
 
@@ -1075,7 +1075,7 @@ export async function syncPendingRequests(maxAttempts = 3): Promise<{ success: n
         const isLegacy = !req.action || String(req.action) === 'LEGACY_FETCH';
         const reqUrl = String(req.url || '');
         const reqBodyLen = typeof (req as any).body === 'string' ? (req as any).body.length : 0;
-        if (isLegacy && (reqUrl.includes('/api/settings/') || reqBodyLen > 512_000)) {
+        if (isLegacy && (/\/api(?:\/v1)?\/settings\//.test(reqUrl) || reqBodyLen > 512_000)) {
           if (req.id) oversizedOrObsoleteIds.push(req.id);
           return false;
         }
@@ -1868,7 +1868,7 @@ export function createOfflineFetch() {
 
     const method = (init?.method || 'GET').toUpperCase();
     const isApiRequest = url.includes('/api/');
-    const isAuthRequest = url.includes('/api/auth/');
+    const isAuthRequest = /\/api(?:\/v1)?\/auth\//.test(url);
 
     try {
       // Basculer immédiatement en mode hors-ligne sans attendre le timeout réseau si le navigateur/APK signale offline

@@ -1,4 +1,4 @@
-import { getApiBaseUrl, resolveApiUrl } from "@/utils/environment";
+import { getServerOrigin, resolveApiUrl } from "@/utils/environment";
 
 /** URL statique /uploads/{filename} - préférer buildMessageAttachmentUrl pour la messagerie. */
 export function buildAttachmentUrl(fileName: string | null | undefined): string | null {
@@ -9,7 +9,7 @@ export function buildAttachmentUrl(fileName: string | null | undefined): string 
   if (trimmed.startsWith("http")) return trimmed;
   if (trimmed.startsWith("/api/")) return resolveApiUrl(trimmed);
 
-  const origin = getApiBaseUrl().replace(/\/api\/?$/i, "");
+  const origin = getServerOrigin();
   if (trimmed.startsWith("/uploads/")) return `${origin}${trimmed}`;
   if (trimmed.startsWith("/")) return `${origin}${trimmed}`;
   return `${origin}/uploads/${trimmed}`;
