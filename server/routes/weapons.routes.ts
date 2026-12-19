@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { db } from '../db.js';
 import { sql } from 'drizzle-orm';
+import { isAuthenticated, isAdmin } from './middlewares/auth.middleware.js';
 
 const router = Router();
 
@@ -23,7 +24,7 @@ router.get('/types', async (req: Request, res: Response) => {
 });
 
 // POST /api/weapons/types
-router.post('/types', async (req: Request, res: Response) => {
+router.post('/types', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
   try {
     const { code, label } = req.body || {};
     if (!label) return res.status(400).json({ message: 'label requis' });
@@ -39,7 +40,7 @@ router.post('/types', async (req: Request, res: Response) => {
 });
 
 // PUT /api/weapons/types/:id
-router.put('/types/:id', async (req: Request, res: Response) => {
+router.put('/types/:id', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { code, label, isActive } = req.body || {};
@@ -61,7 +62,7 @@ router.put('/types/:id', async (req: Request, res: Response) => {
 });
 
 // DELETE /api/weapons/types/:id (soft delete)
-router.delete('/types/:id', async (req: Request, res: Response) => {
+router.delete('/types/:id', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     let ok = false;
@@ -110,7 +111,7 @@ router.get('/brands', async (req: Request, res: Response) => {
 });
 
 // POST /api/weapons/brands
-router.post('/brands', async (req: Request, res: Response) => {
+router.post('/brands', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
   try {
     const { weaponTypeId, code, label } = req.body || {};
     if (!weaponTypeId) return res.status(400).json({ message: 'weaponTypeId requis' });
@@ -127,7 +128,7 @@ router.post('/brands', async (req: Request, res: Response) => {
 });
 
 // PUT /api/weapons/brands/:id
-router.put('/brands/:id', async (req: Request, res: Response) => {
+router.put('/brands/:id', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { code, label, isActive, weaponTypeId } = req.body || {};
@@ -150,7 +151,7 @@ router.put('/brands/:id', async (req: Request, res: Response) => {
 });
 
 // DELETE /api/weapons/brands/:id (soft delete)
-router.delete('/brands/:id', async (req: Request, res: Response) => {
+router.delete('/brands/:id', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     let ok = false;
@@ -198,7 +199,7 @@ router.get('/calibers', async (req: Request, res: Response) => {
 });
 
 // POST /api/weapons/calibers
-router.post('/calibers', async (req: Request, res: Response) => {
+router.post('/calibers', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
   try {
     const { weaponTypeId, code, label } = req.body || {};
     if (!weaponTypeId) return res.status(400).json({ message: 'weaponTypeId requis' });
@@ -215,7 +216,7 @@ router.post('/calibers', async (req: Request, res: Response) => {
 });
 
 // PUT /api/weapons/calibers/:id
-router.put('/calibers/:id', async (req: Request, res: Response) => {
+router.put('/calibers/:id', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { code, label, isActive, weaponTypeId } = req.body || {};
@@ -238,7 +239,7 @@ router.put('/calibers/:id', async (req: Request, res: Response) => {
 });
 
 // DELETE /api/weapons/calibers/:id (soft delete)
-router.delete('/calibers/:id', async (req: Request, res: Response) => {
+router.delete('/calibers/:id', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     let ok = false;

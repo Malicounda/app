@@ -169,19 +169,22 @@ export const getDepartements = async (req: Request, res: Response) => {
       return res.json({ type: 'FeatureCollection', features: [] });
     }
 
-    const joinRegionName = has('region_id') ? 'LEFT JOIN regions r ON r.id = d.region_id' : '';
-    const regionNomSelect = joinRegionName ? (has('nom') ? `, r.nom AS region_nom` : (has('name') ? `, r.name AS region_nom` : '')) : '';
+    const joinRegionName = has('region_id');
+    const selectSql = sql.raw(selects.join(', '));
+    const regionNomSql = joinRegionName
+      ? (has('nom') ? sql`, r.nom AS region_nom` : (has('name') ? sql`, r.name AS region_nom` : sql``))
+      : sql``;
+    const joinSql = joinRegionName ? sql`LEFT JOIN regions r ON r.id = d.region_id` : sql``;
+    const whereSql = regionParam && joinRegionName
+      ? sql`WHERE UPPER(r.nom) = UPPER(${regionParam})`
+      : sql``;
 
-    const safeRegionParam = regionParam.replace(/'/g, "''");
-
-    const query = `
-      SELECT ${selects.join(', ')}${regionNomSelect}
+    const rows = await db.execute(sql`
+      SELECT ${selectSql}${regionNomSql}
       FROM departements d
-      ${joinRegionName}
-      ${safeRegionParam && joinRegionName ? `WHERE UPPER(r.nom) = UPPER('${safeRegionParam}')` : ''}
-    `;
-
-    const rows = await db.execute(sql.raw(query)) as any[];
+      ${joinSql}
+      ${whereSql}
+    `) as any[];
     const departements = Array.isArray(rows) ? rows : (rows as any);
     const features = departements.map((dept: any) => {
       const { geometry, centre, ...properties } = dept;
@@ -276,32 +279,22 @@ export const getCommunes = async (req: Request, res: Response) => {
     if (centerCol) selects.push(`ST_AsGeoJSON(ST_Transform(ST_Force2D(c.${centerCol}), 4326)) as centre`);
     selects.push(`ST_AsGeoJSON(ST_Transform(ST_Force2D(c.${geomCol}), 4326)) as geometry`);
 
-    let query = `SELECT ${selects.join(', ')}`;
-    if (withArrondissement) {
-      query += `, a.nom AS arrondissement_nom`;
-    }
-    query += ` FROM communes c`;
-    if (withArrondissement) {
-      query += ` LEFT JOIN arrondissements a ON a.geom IS NOT NULL`;
-      if (departementIdCol) {
-        query += ` AND a.departement_id = c."${departementIdCol}"`;
-      }
-      query += ` AND ST_Intersects(a.geom, ST_Transform(ST_PointOnSurface(c.${geomCol}), ST_SRID(a.geom)))`;
-    }
-    const filters: string[] = [];
+    const selectSql = sql.raw(selects.join(', '));
+    const arrSelectSql = withArrondissement ? sql`, a.nom AS arrondissement_nom` : sql``;
+    const arrJoinSql = withArrondissement
+      ? sql`LEFT JOIN arrondissements a ON a.geom IS NOT NULL ${departementIdCol ? sql`AND a.departement_id = c.${sql.identifier(departementIdCol)}` : sql``} AND ST_Intersects(a.geom, ST_Transform(ST_PointOnSurface(c.${sql.identifier(geomCol)}), ST_SRID(a.geom)))`
+      : sql``;
+    const depIdNum = departementIdParam && departementIdCol ? Number(departementIdParam) : NaN;
+    const whereSql = Number.isFinite(depIdNum) && departementIdCol
+      ? sql`WHERE c.${sql.identifier(departementIdCol)} = ${depIdNum}`
+      : sql``;
 
-    if (departementIdParam && departementIdCol) {
-      const depIdNum = Number(departementIdParam);
-      if (!Number.isNaN(depIdNum)) {
-        filters.push(`c."${departementIdCol}" = ${depIdNum}`);
-      }
-    }
-
-    if (filters.length > 0) {
-      query += ` WHERE ${filters.join(' AND ')}`;
-    }
-
-    const rows = await db.execute(sql.raw(query)) as any[];
+    const rows = await db.execute(sql`
+      SELECT ${selectSql}${arrSelectSql}
+      FROM communes c
+      ${arrJoinSql}
+      ${whereSql}
+    `) as any[];
     const communes = Array.isArray(rows) ? rows : (rows as any);
     const features = communes.map((commune: any) => {
       const { geometry, centre, ...properties } = commune;
@@ -392,21 +385,17 @@ export const getArrondissements = async (req: Request, res: Response) => {
     if (centerCol) selects.push(`ST_AsGeoJSON(ST_Transform(ST_Force2D(a.${centerCol}), 4326)) as centre`);
     selects.push(`ST_AsGeoJSON(ST_Transform(ST_Force2D(a.${geomCol}), 4326)) as geometry`);
 
-    let query = `SELECT ${selects.join(', ')} FROM arrondissements a`;
-    const filters: string[] = [];
+    const selectSql = sql.raw(selects.join(', '));
+    const depIdNum = departementIdParam && departementIdCol ? Number(departementIdParam) : NaN;
+    const whereSql = Number.isFinite(depIdNum) && departementIdCol
+      ? sql`WHERE a.${sql.identifier(departementIdCol)} = ${depIdNum}`
+      : sql``;
 
-    if (departementIdParam && departementIdCol) {
-      const depIdNum = Number(departementIdParam);
-      if (!Number.isNaN(depIdNum)) {
-        filters.push(`a."${departementIdCol}" = ${depIdNum}`);
-      }
-    }
-
-    if (filters.length > 0) {
-      query += ` WHERE ${filters.join(' AND ')}`;
-    }
-
-    const rows = await db.execute(sql.raw(query)) as any[];
+    const rows = await db.execute(sql`
+      SELECT ${selectSql}
+      FROM arrondissements a
+      ${whereSql}
+    `) as any[];
     const arrondissements = Array.isArray(rows) ? rows : (rows as any);
     const features = arrondissements.map((arrond: any) => {
       const { geometry, centre, ...properties } = arrond;

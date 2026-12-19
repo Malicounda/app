@@ -354,40 +354,40 @@ router.get('/search', isAuthenticated, async (req: Request, res: Response) => {
     // Construire le WHERE (mode 'associate' / guide : permis, téléphone normalisé, CNI - sans recherche par nom)
     const searchMode = String(req.query.mode || '').trim().toLowerCase();
     const isAssociateSearch = searchMode === 'associate' || isGuideCaller;
-    const escaped = q.replace(/'/g, "''");
+    const likePattern = `%${q}%`;
     const digitsOnly = q.replace(/\D+/g, '');
-    const phoneDigitsClause = digitsOnly.length >= 4
-      ? `OR REGEXP_REPLACE(COALESCE(CAST(h.phone AS TEXT), ''), '[^0-9]+', '', 'g') LIKE '%${digitsOnly}%'`
-      : '';
-    const baseWhere = Number.isFinite(explicitHunterId) && explicitHunterId > 0
-      ? `h.id = ${Math.trunc(explicitHunterId)}`
+    const phoneDigitsSql = digitsOnly.length >= 4
+      ? sql`OR REGEXP_REPLACE(COALESCE(CAST(h.phone AS TEXT), ''), '[^0-9]+', '', 'g') LIKE ${`%${digitsOnly}%`}`
+      : sql``;
+    const baseWhereSql = Number.isFinite(explicitHunterId) && explicitHunterId > 0
+      ? sql`h.id = ${Math.trunc(explicitHunterId)}`
       : isAssociateSearch
-      ? `(
-          h.id_number ILIKE '%${escaped}%' OR
-          CAST(h.phone AS TEXT) ILIKE '%${escaped}%' ${phoneDigitsClause} OR
-          p.permit_number ILIKE '%${escaped}%'
+      ? sql`(
+          h.id_number ILIKE ${likePattern} OR
+          CAST(h.phone AS TEXT) ILIKE ${likePattern} ${phoneDigitsSql} OR
+          p.permit_number ILIKE ${likePattern}
         )`
-      : `(
-          h.id_number ILIKE '%${escaped}%' OR
-          h.first_name ILIKE '%${escaped}%' OR
-          h.last_name ILIKE '%${escaped}%' OR
-          CONCAT(COALESCE(h.first_name, ''), ' ', COALESCE(h.last_name, '')) ILIKE '%${escaped}%' OR
-          CONCAT(COALESCE(h.last_name, ''), ' ', COALESCE(h.first_name, '')) ILIKE '%${escaped}%' OR
-          CAST(h.phone AS TEXT) ILIKE '%${escaped}%' ${phoneDigitsClause} OR
-          p.permit_number ILIKE '%${escaped}%'
+      : sql`(
+          h.id_number ILIKE ${likePattern} OR
+          h.first_name ILIKE ${likePattern} OR
+          h.last_name ILIKE ${likePattern} OR
+          CONCAT(COALESCE(h.first_name, ''), ' ', COALESCE(h.last_name, '')) ILIKE ${likePattern} OR
+          CONCAT(COALESCE(h.last_name, ''), ' ', COALESCE(h.first_name, '')) ILIKE ${likePattern} OR
+          CAST(h.phone AS TEXT) ILIKE ${likePattern} ${phoneDigitsSql} OR
+          p.permit_number ILIKE ${likePattern}
         )`;
 
-    let scopeFilter = '';
+    let scopeFilterSql = sql``;
     if (!hasNationalSearchAccess && role) {
       if (userRegion) {
-        scopeFilter = ` AND (h.region IS NOT NULL AND lower(h.region) = lower('${userRegion.replace(/'/g, "''")}'))`;
+        scopeFilterSql = sql` AND (h.region IS NOT NULL AND lower(h.region) = lower(${userRegion}))`;
       } else if (userDepartement) {
-        scopeFilter = ` AND (h.departement IS NOT NULL AND lower(h.departement) = lower('${userDepartement.replace(/'/g, "''")}'))`;
+        scopeFilterSql = sql` AND (h.departement IS NOT NULL AND lower(h.departement) = lower(${userDepartement}))`;
       }
     }
 
     // Recherche: idNumber, nom/prénom, phone, et numéro de permis avec méta permis pour l'UI d'association
-    const sqlQuery = sql.raw(`
+    const rows = await db.execute(sql`
       SELECT DISTINCT ON (h.id)
         h.*,
         lp.permit_number AS "permit_number",
@@ -419,12 +419,10 @@ router.get('/search', isAuthenticated, async (req: Request, res: Response) => {
         ORDER BY (CASE WHEN p2.status = 'active' THEN 0 ELSE 1 END), p2.expiry_date DESC NULLS LAST, p2.id DESC
         LIMIT 1
       ) lp ON TRUE
-      WHERE ${baseWhere}${scopeFilter}
+      WHERE ${baseWhereSql}${scopeFilterSql}
       ORDER BY h.id, h.created_at DESC
       LIMIT 25
     `);
-
-    const rows = await db.execute(sqlQuery);
     const mapped = Array.isArray(rows)
       ? (rows as any[]).map((r) => {
           const item: any = {
@@ -576,7 +574,7 @@ async function attachRegisteredBy(hunters: any[]) {
     .filter((id) => Number.isFinite(id));
   if (ids.length === 0) return hunters;
 
-  const creatorRows: any[] = await db.execute(sql.raw(`
+  const creatorRows: any[] = await db.execute(sql`
     SELECT DISTINCT ON (hi.entity_id)
       hi.entity_id AS "hunterId",
       u.role AS "role",
@@ -586,9 +584,9 @@ async function attachRegisteredBy(hunters: any[]) {
     LEFT JOIN users u ON u.id = hi.user_id
     WHERE hi.entity_type = 'hunter'
       AND hi.operation = 'create_hunter'
-      AND hi.entity_id IN (${ids.join(',')})
+      AND hi.entity_id IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
     ORDER BY hi.entity_id, hi.created_at DESC
-  `));
+  `);
 
   const labels = new Map<number, string>();
   for (const r of (creatorRows || [])) {
@@ -627,9 +625,9 @@ router.get('/', isAuthenticated, async (req: Request, res: Response) => {
     const region: string = String(currentUser?.region || '');
     const createdByMe = String(req.query.createdByMe || '').toLowerCase() === 'true';
     const pagination = parsePaginationParams(req.query, { defaultLimit: null, maxLimit: 1000 });
-    const limitClause = pagination.limit !== null
-      ? `LIMIT ${pagination.limit} OFFSET ${pagination.offset}`
-      : '';
+    const limitClauseSql = pagination.limit !== null
+      ? sql`LIMIT ${pagination.limit} OFFSET ${pagination.offset}`
+      : sql``;
 
     // Admin: retourne tout (ou page demandée)
     if (role === 'admin') {
@@ -645,19 +643,19 @@ router.get('/', isAuthenticated, async (req: Request, res: Response) => {
     // Affichage des chasseurs créés par l'utilisateur (agent ou sub-agent)
     if ((role === 'agent' || role === 'sub_agent' || role === 'sub-agent') && createdByMe && userId) {
       // Utilise la table d'historique pour retrouver les chasseurs créés par l'utilisateur
-      const rows = await db.execute(sql.raw(
-        `SELECT h.*
-         FROM hunters h
-         WHERE h.id IN (
-           SELECT entity_id
-           FROM history
-           WHERE entity_type = 'hunter'
-             AND operation = 'create_hunter'
-             AND user_id = ${Number(userId)}
-         )
-         ORDER BY h.created_at DESC
-         ${limitClause}`
-      ));
+      const rows = await db.execute(sql`
+        SELECT h.*
+        FROM hunters h
+        WHERE h.id IN (
+          SELECT entity_id
+          FROM history
+          WHERE entity_type = 'hunter'
+            AND operation = 'create_hunter'
+            AND user_id = ${Number(userId)}
+        )
+        ORDER BY h.created_at DESC
+        ${limitClauseSql}
+      `);
       // Uniformiser le format de réponse côté API (camelCase)
       const mapped = Array.isArray(rows) ? (rows as any[]).map(mapHunterToApi) : [];
       const withMeta = await attachRegisteredBy(mapped as any);
@@ -665,27 +663,26 @@ router.get('/', isAuthenticated, async (req: Request, res: Response) => {
       return res.json(withMeta);
     }
 
-    // Agent ou Sub-agent: filtre par région (par défaut) avec échappement sûr
+    // Agent ou Sub-agent: filtre par région (par défaut, paramétré)
     if (role === 'agent' || role === 'sub_agent' || role === 'sub-agent') {
-      const safeRegion = region.replace(/'/g, "''");
-      const rows = await db.execute(sql.raw(
-        `SELECT h.*
-         FROM hunters h
-         WHERE (
-           h.region IS NOT NULL AND lower(h.region) = lower('${safeRegion}')
-         )
-         OR h.id IN (
-           SELECT hi.entity_id
-           FROM history hi
-           INNER JOIN users u ON u.id = hi.user_id
-           WHERE hi.entity_type = 'hunter'
-             AND hi.operation = 'create_hunter'
-             AND u.region IS NOT NULL
-             AND lower(u.region) = lower('${safeRegion}')
-         )
-         ORDER BY h.created_at DESC
-         ${limitClause}`
-      ));
+      const rows = await db.execute(sql`
+        SELECT h.*
+        FROM hunters h
+        WHERE (
+          h.region IS NOT NULL AND lower(h.region) = lower(${region})
+        )
+        OR h.id IN (
+          SELECT hi.entity_id
+          FROM history hi
+          INNER JOIN users u ON u.id = hi.user_id
+          WHERE hi.entity_type = 'hunter'
+            AND hi.operation = 'create_hunter'
+            AND u.region IS NOT NULL
+            AND lower(u.region) = lower(${region})
+        )
+        ORDER BY h.created_at DESC
+        ${limitClauseSql}
+      `);
       const mapped = Array.isArray(rows) ? (rows as any[]).map(mapHunterToApi) : [];
       const withMeta = await attachRegisteredBy(mapped as any);
       setPaginationHeaders(res, pagination, withMeta.length);
@@ -752,9 +749,9 @@ router.post('/', isAuthenticated, async (req: Request, res: Response) => {
       const rawId = (hunterData as any)?.idNumber ?? (req.body as any)?.idNumber;
       const idNum = typeof rawId === 'string' ? rawId.trim() : '';
       if (idNum) {
-        const exists = await db.execute(sql.raw(`
-          SELECT 1 FROM hunters WHERE id_number = '${idNum.replace(/'/g, "''")}' LIMIT 1
-        `));
+        const exists = await db.execute(sql`
+          SELECT 1 FROM hunters WHERE id_number = ${idNum} LIMIT 1
+        `);
         if (Array.isArray(exists) && exists.length > 0) {
           return res.status(409).json({
             message: "Un chasseur avec ce numéro de pièce d'identité existe déjà.",
@@ -1041,12 +1038,12 @@ router.put('/:id/activate', isAuthenticated, async (req: Request, res: Response)
     if (!current.isActive) {
       try {
         // Dernier acteur ayant suspendu le profil
-        const hist: any[] = await db.execute(sql.raw(`
+        const hist: any[] = await db.execute(sql`
           SELECT user_id AS "userId" FROM history
           WHERE entity_type = 'hunter' AND entity_id = ${hunterId} AND operation IN ('suspend_profile','suspend')
           ORDER BY created_at DESC
           LIMIT 1
-        `));
+        `);
         const suspenderId: number | null = (Array.isArray(hist) && hist[0] && hist[0].userId) ? Number(hist[0].userId) : null;
 
         const actor = req.user as any;
@@ -1111,9 +1108,9 @@ router.put('/:id/activate', isAuthenticated, async (req: Request, res: Response)
     }
 
     // Mettre à jour tous les permis du chasseur => Actif
-    const permitsActivated = await db.execute(sql.raw(
-      `UPDATE permits SET status = 'active' WHERE hunter_id = ${hunterId}`
-    ));
+    const permitsActivated = await db.execute(sql`
+      UPDATE permits SET status = 'active' WHERE hunter_id = ${hunterId}
+    `);
 
     // Ajouter une entrée d'historique
     await storage.createHistory({
@@ -1198,9 +1195,9 @@ router.put('/:id/suspend', isAuthenticated, async (req: Request, res: Response) 
     }
 
     // Mettre à jour tous les permis du chasseur => Suspendu
-    await db.execute(sql.raw(
-      `UPDATE permits SET status = 'suspended' WHERE hunter_id = ${hunterId}`
-    ));
+    await db.execute(sql`
+      UPDATE permits SET status = 'suspended' WHERE hunter_id = ${hunterId}
+    `);
 
     // Ajouter une entrée d'historique
     await storage.createHistory({

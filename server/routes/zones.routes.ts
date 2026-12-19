@@ -42,7 +42,23 @@ const storageDocs = multer.diskStorage({
     cb(null, `${unique}-${safeBase}${ext}`);
   }
 });
-const uploadDocs = multer({ storage: storageDocs, limits: { fileSize: 20 * 1024 * 1024 } });
+const ALLOWED_ZONE_EXTENSIONS = new Set([
+  '.jpg', '.jpeg', '.png', '.webp', '.gif',
+  '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.txt',
+  '.shp', '.shx', '.dbf', '.prj', '.cpg', '.sbn', '.sbx',
+  '.geojson', '.json', '.kml', '.kmz', '.zip',
+]);
+const uploadDocs = multer({
+  storage: storageDocs,
+  limits: { fileSize: 20 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(String(file?.originalname || '')).toLowerCase();
+    if (!ALLOWED_ZONE_EXTENSIONS.has(ext)) {
+      return cb(new Error('Type de fichier non autorisé pour les zones.'));
+    }
+    cb(null, true);
+  },
+});
 
 // Service sécurisé des photos et pièces jointes de zones (passe par /api/* sous Nginx)
 router.get('/files/:filename', (req, res) => {
@@ -75,6 +91,9 @@ router.get('/files/:filename', (req, res) => {
     res.setHeader('Content-Type', mimeByExt[ext] || 'application/octet-stream');
     res.setHeader('Cache-Control', 'private, max-age=3600');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (ext === '.svg') {
+      res.setHeader('Content-Security-Policy', 'sandbox');
+    }
     return res.sendFile(foundPath);
   } catch (err) {
     console.error('[GET /api/zones/files/:filename]', err);

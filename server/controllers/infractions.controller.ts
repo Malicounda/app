@@ -15,8 +15,22 @@ import {
   storeBinaryMedia,
 } from '../lib/objectStorage.js';
 
+const ALLOWED_INFRACTION_EXTENSIONS = new Set([
+  '.jpg', '.jpeg', '.png', '.webp', '.gif',
+  '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.txt',
+]);
 const storage = multer.memoryStorage();
-export const upload = multer({ storage });
+export const upload = multer({
+  storage,
+  limits: { fileSize: 20 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(String(file?.originalname || '')).toLowerCase();
+    if (!ALLOWED_INFRACTION_EXTENSIONS.has(ext)) {
+      return cb(new Error('Type de fichier non autorisé (images, PDF ou documents bureautiques uniquement).'));
+    }
+    cb(null, true);
+  },
+});
 // Compatibilité: garder le nom "db" utilisé dans le fichier
 const db = pgdb;
 

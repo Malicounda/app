@@ -423,8 +423,8 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     if (p.startsWith('/api/zones') && r.method === 'GET') return true; // Rendre les ZICs/Amodiées accessibles publiquement pour la carte
     // Statuts des régions (utilisé pour coloriser la carte sans authentification)
     if (p.startsWith('/api/statuses/regions')) return true;
-    // Armes (types, marques, calibres) pour formulaires publics
-    if (p.startsWith('/api/weapons')) return true;
+    // Armes (types, marques, calibres) : lecture GET seule publique pour les formulaires d'inscription
+    if (p.startsWith('/api/weapons') && r.method === 'GET') return true;
 
     // Domaines publics, contact support public et télémétrie crashs APK/client (rate-limitée)
     if (p === '/api/domaines/public/active' && r.method === 'GET') return true;

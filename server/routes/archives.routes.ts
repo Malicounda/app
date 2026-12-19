@@ -19,6 +19,13 @@ const router = Router();
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 }, // 5 Mo max
+  fileFilter: (_req, file, cb) => {
+    const name = String(file?.originalname || '');
+    if (!/\.(xlsx|csv|txt)$/i.test(name)) {
+      return cb(new Error('Format non supporté. Veuillez téléverser un fichier Excel (.xlsx) ou CSV (.csv).'));
+    }
+    cb(null, true);
+  },
 });
 
 export type RevenueLineGroup = 'permis' | 'amodiation' | 'taxes_abattage' | 'contentieux' | 'autre';

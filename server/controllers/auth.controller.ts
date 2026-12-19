@@ -56,7 +56,6 @@ const registerSchema = z.object({
     password: z.string().min(6, "Le mot de passe doit contenir au moins 6 caractères"),
     firstName: z.string().min(2, "Le prénom doit contenir au moins 2 caractères").optional(),
     lastName: z.string().min(2, "Le nom de famille doit contenir au moins 2 caractères").optional(),
-    role: z.enum(["admin", "hunter", "agent", "sub-agent", "hunting-guide"]).optional()
 });
 
 export const login = async (req: Request, res: Response) => {
@@ -604,7 +603,8 @@ export const login = async (req: Request, res: Response) => {
 
 export const register = async (req: Request, res: Response) => {
     try {
-        console.log('[REGISTER] Tentative d\'inscription - payload brut:', req.body);
+        // Ne jamais journaliser req.body brut (contient le mot de passe en clair)
+        console.log('[REGISTER] Tentative d\'inscription pour:', typeof req.body?.username === 'string' ? req.body.username : 'inconnu');
 
         // Vérifier côté serveur que l'auto-inscription publique est bien activée pour ce domaine
         const rawDomainHeader = req.headers['x-domain'];
@@ -637,7 +637,8 @@ export const register = async (req: Request, res: Response) => {
         const { username, email, password } = parsed.data;
         const firstName = parsed.data.firstName || '';
         const lastName = parsed.data.lastName || '';
-        const role = parsed.data.role || 'hunter';
+        // Sécurité : l'auto-inscription publique crée exclusivement un compte 'hunter' (zéro escalade de privilège)
+        const role = 'hunter' as const;
 
         // Vérifier si l'utilisateur existe déjà (username)
         const existingUser = await storage.getUserByUsername(username);

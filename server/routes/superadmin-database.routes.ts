@@ -36,20 +36,33 @@ function quoteIdent(ident: string): string {
   return `"${String(ident).replace(/"/g, '""')}"`;
 }
 
+function quoteSqlString(raw: string): string {
+  const cleaned = raw.replace(/\0/g, '');
+  if (!/[\\\r\n]/.test(cleaned)) {
+    return `'${cleaned.replace(/'/g, "''")}'`;
+  }
+  const escaped = cleaned
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "''")
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n');
+  return `E'${escaped}'`;
+}
+
 function formatSqlLiteral(val: unknown): string {
   if (val === null || val === undefined) return 'NULL';
   if (typeof val === 'boolean') return val ? 'TRUE' : 'FALSE';
   if (typeof val === 'number') return Number.isFinite(val) ? String(val) : 'NULL';
   if (val instanceof Date) {
-    return `'${val.toISOString().replace(/'/g, "''")}'`;
+    return quoteSqlString(val.toISOString());
   }
   if (Buffer.isBuffer(val)) {
     return `'\\x${val.toString('hex')}'::bytea`;
   }
   if (typeof val === 'object') {
-    return `'${JSON.stringify(val).replace(/'/g, "''")}'`;
+    return quoteSqlString(JSON.stringify(val));
   }
-  return `'${String(val).replace(/'/g, "''")}'`;
+  return quoteSqlString(String(val));
 }
 
 function escapeCsvCell(val: unknown): string {
@@ -340,20 +353,20 @@ router.get('/tables/:schema/:table', async (req: Request, res: Response) => {
     const totalRows = Number(extractRows(totalCountRes)[0]?.cnt || 0);
     const sizeInfo = extractRows(sizeRes)[0] || {};
 
-    // Construction du filtre recherche sur colonnes (cast TEXT sécurisé)
-    let whereClause = '';
+    // Construction du filtre recherche sur colonnes (cast TEXT sécurisé, paramétré)
+    let whereSql = sql``;
     if (search && columns.length > 0) {
-      const escapedPattern = `%${search.replace(/'/g, "''")}%`;
+      const pattern = `%${search}%`;
       const searchableCols = columns.slice(0, 25);
       const predicates = searchableCols.map(
-        (c) => `CAST(${quoteIdent(c.name)} AS TEXT) ILIKE '${escapedPattern}'`
+        (c) => sql`CAST(${sql.raw(quoteIdent(c.name))} AS TEXT) ILIKE ${pattern}`
       );
-      whereClause = `WHERE (${predicates.join(' OR ')})`;
+      whereSql = sql`WHERE (${sql.join(predicates, sql` OR `)})`;
     }
 
     let filteredRows = totalRows;
-    if (whereClause) {
-      const fRes = await db.execute(sql.raw(`SELECT COUNT(*)::bigint AS cnt FROM ${fqtn} ${whereClause}`));
+    if (search && columns.length > 0) {
+      const fRes = await db.execute(sql`SELECT COUNT(*)::bigint AS cnt FROM ${sql.raw(fqtn)} ${whereSql}`);
       filteredRows = Number(extractRows(fRes)[0]?.cnt || 0);
     }
 
@@ -369,7 +382,7 @@ router.get('/tables/:schema/:table', async (req: Request, res: Response) => {
 
     const offset = (page - 1) * pageSize;
     const dataRes = await db.execute(
-      sql.raw(`SELECT * FROM ${fqtn} ${whereClause} ${orderClause} LIMIT ${pageSize} OFFSET ${offset}`)
+      sql`SELECT * FROM ${sql.raw(fqtn)} ${whereSql} ${sql.raw(orderClause)} LIMIT ${pageSize} OFFSET ${offset}`
     );
 
     const rows = extractRows(dataRes).map((row) => {
@@ -442,6 +455,8 @@ router.get('/tables/:schema/:table/export', async (req: Request, res: Response) 
         `-- Table: ${schema}.${table}`,
         `-- Date UTC: ${new Date().toISOString()}`,
         `-- Lignes: ${rowCount}`,
+        `SET client_encoding = 'UTF8';`,
+        `SET standard_conforming_strings = on;`,
         `BEGIN;`,
         ``,
       ].join('\n');
@@ -826,7 +841,10 @@ async function cascadeCleanupIncomingReferences(
       AND ccu.column_name = ${parentCol}
   `);
 
-  const inList = parentValues.map((v) => formatSqlLiteral(v)).join(', ');
+  const inListSql = sql.join(
+    parentValues.map((v) => sql`${v}`),
+    sql`, `
+  );
 
   for (const ref of extractRows(fkRefsRes)) {
     const cSchema = String(ref.child_schema);
@@ -845,12 +863,12 @@ async function cascadeCleanupIncomingReferences(
     const qChildCol = quoteIdent(cCol);
 
     if (String(ref.col_nullable) === 'YES') {
-      const updRes = await tx.execute(sql.raw(`
-        UPDATE ${childFqtn}
-        SET ${qChildCol} = NULL
-        WHERE ${qChildCol} IN (${inList})
+      const updRes = await tx.execute(sql`
+        UPDATE ${sql.raw(childFqtn)}
+        SET ${sql.raw(qChildCol)} = NULL
+        WHERE ${sql.raw(qChildCol)} IN (${inListSql})
         RETURNING 1
-      `));
+      `);
       const updCount = extractRows(updRes).length;
       if (updCount > 0) {
         stats.detachedRows += updCount;
@@ -862,17 +880,17 @@ async function cascadeCleanupIncomingReferences(
     // Colonne NOT NULL : vérifier si la table enfant a elle-même des dépendants via sa clé primaire
     const childCols = await getTableColumns(cSchema, cTable);
     const childPk = childCols.find((col) => col.isPrimaryKey)?.name;
-    const guardSuperAdmin =
+    const guardSuperAdminSql =
       cSchema === 'public' && cTable === 'users'
-        ? ` AND id NOT IN (SELECT user_id FROM public.super_admins)`
-        : '';
+        ? sql` AND id NOT IN (SELECT user_id FROM public.super_admins)`
+        : sql``;
 
     if (childPk) {
-      const childPkRes = await tx.execute(sql.raw(`
-        SELECT ${quoteIdent(childPk)} AS pk_val
-        FROM ${childFqtn}
-        WHERE ${qChildCol} IN (${inList})${guardSuperAdmin}
-      `));
+      const childPkRes = await tx.execute(sql`
+        SELECT ${sql.raw(quoteIdent(childPk))} AS pk_val
+        FROM ${sql.raw(childFqtn)}
+        WHERE ${sql.raw(qChildCol)} IN (${inListSql})${guardSuperAdminSql}
+      `);
       const childPkVals = extractRows(childPkRes)
         .map((r) => r.pk_val)
         .filter((v) => v !== null && v !== undefined);
@@ -891,11 +909,11 @@ async function cascadeCleanupIncomingReferences(
       }
     }
 
-    const delRes = await tx.execute(sql.raw(`
-      DELETE FROM ${childFqtn}
-      WHERE ${qChildCol} IN (${inList})${guardSuperAdmin}
+    const delRes = await tx.execute(sql`
+      DELETE FROM ${sql.raw(childFqtn)}
+      WHERE ${sql.raw(qChildCol)} IN (${inListSql})${guardSuperAdminSql}
       RETURNING 1
-    `));
+    `);
     const delCount = extractRows(delRes).length;
     if (delCount > 0) {
       stats.deletedChildRows += delCount;
@@ -957,7 +975,10 @@ router.post('/tables/:schema/:table/delete-rows', async (req: Request, res: Resp
 
     const fqtn = `${quoteIdent(schema)}.${quoteIdent(table)}`;
     const qPk = quoteIdent(primaryKeyColumn);
-    const inList = values.map((v) => formatSqlLiteral(v)).join(', ');
+    const inListSql = sql.join(
+      values.map((v) => sql`${v}`),
+      sql`, `
+    );
 
     const outcome = await db.transaction(async (tx) => {
       const stats = { detachedRows: 0, deletedChildRows: 0, touchedTables: new Set<string>() };
@@ -973,11 +994,11 @@ router.post('/tables/:schema/:table/delete-rows', async (req: Request, res: Resp
           stats
         );
       }
-      const delRes = await tx.execute(sql.raw(`
-        DELETE FROM ${fqtn}
-        WHERE ${qPk} IN (${inList})
+      const delRes = await tx.execute(sql`
+        DELETE FROM ${sql.raw(fqtn)}
+        WHERE ${sql.raw(qPk)} IN (${inListSql})
         RETURNING 1
-      `));
+      `);
       return {
         deletedCount: extractRows(delRes).length,
         detachedRows: stats.detachedRows,
@@ -1118,9 +1139,8 @@ router.get('/tables/:schema/:table/row-view', async (req: Request, res: Response
     }
 
     const numVal = /^\d+$/.test(pkVal) ? Number(pkVal) : pkVal;
-    const whereLit = formatSqlLiteral(numVal);
     const rowRes = await db.execute(
-      sql.raw(`SELECT ${selectParts.join(', ')} FROM ${fqtn} WHERE ${quoteIdent(pkCol)} = ${whereLit} LIMIT 1`)
+      sql`SELECT ${sql.raw(selectParts.join(', '))} FROM ${sql.raw(fqtn)} WHERE ${sql.raw(quoteIdent(pkCol))} = ${numVal} LIMIT 1`
     );
     const rawRow = extractRows(rowRes)[0];
     if (!rawRow) {

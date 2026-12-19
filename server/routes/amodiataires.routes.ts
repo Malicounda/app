@@ -188,9 +188,21 @@ const storage = multer.diskStorage({
   },
 });
 
+const ALLOWED_AMOD_EXTENSIONS = new Set([
+  '.jpg', '.jpeg', '.png', '.webp', '.gif',
+  '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.txt',
+]);
+
 const upload = multer({
   storage,
   limits: { fileSize: 20 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(String(file?.originalname || '')).toLowerCase();
+    if (!ALLOWED_AMOD_EXTENSIONS.has(ext)) {
+      return cb(new Error('Type de fichier non autorisé (images, PDF ou documents bureautiques uniquement).'));
+    }
+    cb(null, true);
+  },
 });
 
 function asRows(res: any): any[] {

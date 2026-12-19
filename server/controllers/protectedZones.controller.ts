@@ -113,8 +113,8 @@ export const getAllProtectedZonesAsGeoJSON = async (req: Request, res: Response)
       return `CASE WHEN ${src} IS NULL THEN NULL ELSE ST_GeomFromGeoJSON(${src}::text) END AS geom0`;
     };
 
-    // Construire la clause WHERE pour le filtrage par type
-    let whereClause = typeFilter ? `AND type = '${typeFilter.replace(/'/g, "''")}'` : '';
+    // Construire la clause WHERE pour le filtrage par type (paramétré)
+    const whereClauseSql = typeFilter ? sql`AND type = ${typeFilter}` : sql``;
 
     // Construire la requête principale avec option de filtrage géométrique par région
     // 1) CTE src: lecture des colonnes et géométrie source
@@ -141,47 +141,50 @@ export const getAllProtectedZonesAsGeoJSON = async (req: Request, res: Response)
     console.log(`[protectedZones] Is regional agent: ${isRegionalAgent}, Is sector agent: ${isSectorAgent}`);
     console.log(`[protectedZones] Use regional geom filter: ${useRegionalGeomFilter}`);
 
-    // Préparer des versions normalisées simples des entrées utilisateur
+    // Préparer des versions normalisées simples des entrées utilisateur (paramétrées via sql``)
     const normalizeStr = (s?: string) => (s || '')
       .toLowerCase()
       .trim();
-    const userRegionNorm = normalizeStr(userRegion).replace(/'/g, "''");
-    const userDepNorm = normalizeStr(userDepartement).replace(/'/g, "''");
+    const userRegionNorm = normalizeStr(userRegion);
+    const userRegionLike = `%${userRegionNorm.toUpperCase()}%`;
+    const userDepNorm = normalizeStr(userDepartement);
+    const userDepLike = `%${userDepNorm.toUpperCase()}%`;
 
     // Support optionnel: filtre par BBOX (format bbox=lon1,lat1,lon2,lat2 en WGS84)
     const bboxParam = (req.query.bbox as string | undefined)?.trim();
-    let bboxCte = '';
-    let bboxJoin = '';
+    let bboxCteSql = sql``;
+    let bboxJoinSql = sql``;
+    let hasBbox = false;
     if (bboxParam) {
       const parts = bboxParam.split(',').map(s => parseFloat(s.trim()));
       if (parts.length === 4 && parts.every(n => Number.isFinite(n))) {
         const [lon1, lat1, lon2, lat2] = parts;
-        bboxCte = `, viewport AS (\n  SELECT ST_Transform(ST_MakeEnvelope(${lon1}, ${lat1}, ${lon2}, ${lat2}, 4326), ${fallbackSrid}) AS env\n)`;
-        bboxJoin = `\nJOIN viewport v ON n.geom_set && v.env`;
+        hasBbox = true;
+        bboxCteSql = sql`viewport AS (SELECT ST_Transform(ST_MakeEnvelope(${lon1}, ${lat1}, ${lon2}, ${lat2}, 4326), ${fallbackSrid}) AS env)`;
+        bboxJoinSql = sql`JOIN viewport v ON n.geom_set && v.env`;
       }
     }
 
-    const query = `
-      ${useRegionalGeomFilter ? `
-      -- Géométrie de l'aire de l'agent (région OU département)
-      WITH agent_area AS (
-        SELECT COALESCE(
-          ${isRegionalAgent ? `
-            -- Région par nom (gestion accents par codes ASCII)
-            (SELECT geom FROM regions WHERE
-              lower(trim(nom)) = '${userRegionNorm}'
-              OR upper(trim(nom)) LIKE '%${userRegionNorm.toUpperCase()}%'
-              OR replace(replace(upper(trim(nom)), chr(200), 'E'), chr(232), 'E') LIKE '%${userRegionNorm.toUpperCase()}%'
-              OR translate(upper(trim(nom)), chr(200)||chr(232)||chr(201)||chr(233), 'EEEE') LIKE '%${userRegionNorm.toUpperCase()}%'
-              LIMIT 1)
-          ` : `NULL`},
-          ${isSectorAgent ? `
-            -- Département par nom (simple) - utiliser seulement geom
-            (SELECT geom FROM departements WHERE lower(trim(nom)) = '${userDepNorm}' OR upper(trim(nom)) LIKE '%${userDepNorm.toUpperCase()}%' LIMIT 1)
-          ` : `NULL`}
-        ) AS geom
-      )${bboxCte},
-      ` : `WITH ${bboxCte ? bboxCte.slice(2) : ''}`}
+    const srcGeomSql = sql.raw(buildSrcCase(geomSource, geomSourceType));
+    const cteParts = [];
+    if (useRegionalGeomFilter) {
+      const regionSubquery = isRegionalAgent
+        ? sql`(SELECT geom FROM regions WHERE
+            lower(trim(nom)) = ${userRegionNorm}
+            OR upper(trim(nom)) LIKE ${userRegionLike}
+            OR replace(replace(upper(trim(nom)), chr(200), 'E'), chr(232), 'E') LIKE ${userRegionLike}
+            OR translate(upper(trim(nom)), chr(200)||chr(232)||chr(201)||chr(233), 'EEEE') LIKE ${userRegionLike}
+            LIMIT 1)`
+        : sql`NULL`;
+      const deptSubquery = isSectorAgent
+        ? sql`(SELECT geom FROM departements WHERE lower(trim(nom)) = ${userDepNorm} OR upper(trim(nom)) LIKE ${userDepLike} LIMIT 1)`
+        : sql`NULL`;
+      cteParts.push(sql`agent_area AS (SELECT COALESCE(${regionSubquery}, ${deptSubquery}) AS geom)`);
+    }
+    if (hasBbox) {
+      cteParts.push(bboxCteSql);
+    }
+    cteParts.push(sql`
       src AS (
         SELECT
           id,
@@ -189,10 +192,13 @@ export const getAllProtectedZonesAsGeoJSON = async (req: Request, res: Response)
           type,
           surface_ha,
           perimetre_m,
-          ${buildSrcCase(geomSource, geomSourceType)}
+          ${srcGeomSql}
         FROM protected_zones
-        WHERE 1=1 ${whereClause}
-      ), norm AS (
+        WHERE 1=1 ${whereClauseSql}
+      )
+    `);
+    cteParts.push(sql`
+      norm AS (
         SELECT
           id,
           name,
@@ -202,7 +208,6 @@ export const getAllProtectedZonesAsGeoJSON = async (req: Request, res: Response)
           CASE
             WHEN geom0 IS NULL THEN NULL
             WHEN ST_SRID(geom0) = 0 THEN
-              -- SRID manquant: déduire via heuristique (coords hors bornes geo -> fallbackSrid sinon 4326)
               ST_SetSRID(
                 geom0,
                 CASE
@@ -216,6 +221,14 @@ export const getAllProtectedZonesAsGeoJSON = async (req: Request, res: Response)
           END AS geom_set
         FROM src
       )
+    `);
+
+    const regionalJoinSql = useRegionalGeomFilter
+      ? sql`JOIN agent_area ar ON n.geom_set && ar.geom AND ST_Intersects(n.geom_set, ar.geom)`
+      : sql``;
+
+    const querySql = sql`
+      WITH ${sql.join(cteParts, sql`, `)}
       SELECT
         n.id,
         n.name,
@@ -231,8 +244,8 @@ export const getAllProtectedZonesAsGeoJSON = async (req: Request, res: Response)
           )
         ) AS geojson
       FROM norm n
-      ${useRegionalGeomFilter ? `JOIN agent_area ar ON n.geom_set && ar.geom AND ST_Intersects(n.geom_set, ar.geom)` : ''}
-      ${bboxJoin}
+      ${regionalJoinSql}
+      ${bboxJoinSql}
       LEFT JOIN LATERAL (
         SELECT nom FROM regions r
         WHERE r.geom && n.geom_set AND ST_Intersects(r.geom, n.geom_set)
@@ -244,18 +257,13 @@ export const getAllProtectedZonesAsGeoJSON = async (req: Request, res: Response)
         LIMIT 1
       ) d ON TRUE
       WHERE n.geom_set IS NOT NULL
-      ;
     `;
 
     if (regionalFilterEnabled && !useRegionalGeomFilter) {
       console.warn('[protectedZones] Filtrage régional activé mais aucune aire agent déterminée (role/region/departement manquants).');
     }
 
-    if (useRegionalGeomFilter) {
-      console.log(`[protectedZones] Generated SQL query (first 500 chars):`, query.substring(0, 500));
-    }
-
-    const result = await db.execute(sql.raw(query)) as unknown as ProtectedZoneRecord[];
+    const result = await db.execute(querySql) as unknown as ProtectedZoneRecord[];
 
     console.log(`[protectedZones] Query executed, result count: ${result?.length || 0}`);
     if (useRegionalGeomFilter) {
@@ -297,21 +305,20 @@ export const deleteProtectedZone = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
 
-    if (!id || isNaN(Number(id))) {
+    const idNum = Number(id);
+    if (!id || !Number.isInteger(idNum) || idNum <= 0) {
       return res.status(400).json({ message: 'ID invalide' });
     }
 
-    // Vérifier si la zone existe
-    const checkQuery = sql.raw(`SELECT id FROM protected_zones WHERE id = ${Number(id)}`);
-    const existing = await db.execute(checkQuery) as unknown as { id: number }[];
+    // Vérifier si la zone existe (paramétré)
+    const existing = await db.execute(sql`SELECT id FROM protected_zones WHERE id = ${idNum}`) as unknown as { id: number }[];
 
     if (!existing || existing.length === 0) {
       return res.status(404).json({ message: 'Zone protégée non trouvée' });
     }
 
-    // Supprimer la zone
-    const deleteQuery = sql.raw(`DELETE FROM protected_zones WHERE id = ${Number(id)}`);
-    await db.execute(deleteQuery);
+    // Supprimer la zone (paramétré)
+    await db.execute(sql`DELETE FROM protected_zones WHERE id = ${idNum}`);
 
     res.status(200).json({ message: 'Zone protégée supprimée avec succès' });
   } catch (error) {
@@ -327,35 +334,33 @@ export const updateProtectedZone = async (req: Request, res: Response) => {
     const { id } = req.params;
     const { name, type } = req.body;
 
-    if (!id || isNaN(Number(id))) {
+    const idNum = Number(id);
+    if (!id || !Number.isInteger(idNum) || idNum <= 0) {
       return res.status(400).json({ message: 'ID invalide' });
     }
 
-    // Vérifier si la zone existe
-    const checkQuery = sql.raw(`SELECT id FROM protected_zones WHERE id = ${Number(id)}`);
-    const existing = await db.execute(checkQuery) as unknown as { id: number }[];
+    // Vérifier si la zone existe (paramétré)
+    const existing = await db.execute(sql`SELECT id FROM protected_zones WHERE id = ${idNum}`) as unknown as { id: number }[];
 
     if (!existing || existing.length === 0) {
       return res.status(404).json({ message: 'Zone protégée non trouvée' });
     }
 
-    // Construire la requête de mise à jour
-    const updates: string[] = [];
-    if (name !== undefined) updates.push(`name = '${name.replace(/'/g, "''")}'`);
-    if (type !== undefined) updates.push(`type = '${type.replace(/'/g, "''")}'`);
+    // Construire la requête de mise à jour (paramétrée)
+    const setParts = [];
+    if (name !== undefined) setParts.push(sql`name = ${String(name)}`);
+    if (type !== undefined) setParts.push(sql`type = ${String(type)}`);
 
-    if (updates.length === 0) {
+    if (setParts.length === 0) {
       return res.status(400).json({ message: 'Aucune donnée à mettre à jour' });
     }
 
-    const updateQuery = sql.raw(`
+    const result = await db.execute(sql`
       UPDATE protected_zones
-      SET ${updates.join(', ')}, updated_at = NOW()
-      WHERE id = ${Number(id)}
+      SET ${sql.join(setParts, sql`, `)}, updated_at = NOW()
+      WHERE id = ${idNum}
       RETURNING id, name, type, surface_ha, perimetre_m
-    `);
-
-    const result = await db.execute(updateQuery) as unknown as ProtectedZoneRecord[];
+    `) as unknown as ProtectedZoneRecord[];
 
     res.status(200).json({
       message: 'Zone protégée mise à jour avec succès',

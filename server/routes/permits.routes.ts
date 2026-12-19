@@ -270,10 +270,10 @@ async function computeValidityAndExpiry(params: {
     let subcategoryHint: string | null = null;
     try {
       if (categoryKey && typeof categoryKey === 'string') {
-        // Lire default_validity_days et sous_categorie depuis permit_categories selon la key
-        const rows: any[] = await db.execute(sql.raw(`
-          SELECT default_validity_days, sous_categorie FROM permit_categories WHERE key = '${categoryKey.replace(/'/g, "''")}' LIMIT 1
-        `));
+        // Lire default_validity_days et sous_categorie depuis permit_categories selon la key (paramétré)
+        const rows: any[] = await db.execute(sql`
+          SELECT default_validity_days, sous_categorie FROM permit_categories WHERE key = ${categoryKey} LIMIT 1
+        `);
         if (Array.isArray(rows) && rows.length > 0) {
           const v = rows[0]?.default_validity_days;
           const sc = rows[0]?.sous_categorie;
@@ -490,11 +490,11 @@ router.post('/:id/renew', isAuthenticated, async (req, res) => {
     // Unicité cross-tables (autoriser si identique à l'actuel)
     const currentReceipt = String(row?.receipt_number ?? row?.receiptNumber ?? '').toUpperCase();
     if (!currentReceipt || currentReceipt !== normalizedReceipt) {
-      const dupPermit = await db.execute(sql.raw(`SELECT 1 FROM permits WHERE receipt_number = '${normalizedReceipt.replace(/'/g, "''")}' LIMIT 1`));
+      const dupPermit = await db.execute(sql`SELECT 1 FROM permits WHERE receipt_number = ${normalizedReceipt} LIMIT 1`);
       if (Array.isArray(dupPermit) && dupPermit.length > 0) {
         return res.status(409).json({ message: "N° de quittance déjà utilisé (permis)." });
       }
-      const dupTax = await db.execute(sql.raw(`SELECT 1 FROM taxes WHERE receipt_number = '${normalizedReceipt.replace(/'/g, "''")}' LIMIT 1`));
+      const dupTax = await db.execute(sql`SELECT 1 FROM taxes WHERE receipt_number = ${normalizedReceipt} LIMIT 1`);
       if (Array.isArray(dupTax) && dupTax.length > 0) {
         return res.status(409).json({ message: "N° de quittance déjà utilisé (taxe)." });
       }
@@ -718,23 +718,27 @@ router.post('/', isAuthenticated, async (req, res) => {
         }
         const normalized = `${m[1]}/${m[2]} ${m[3]}`;
         (insertData as any).receiptNumber = normalized;
-        // Vérifier dans permits
-        const dupP: any[] = await db.execute(sql.raw(`
-          SELECT 1 FROM permits WHERE receipt_number = ${sql.raw(`'${normalized.replace(/'/g, "''")}'`)} LIMIT 1
-        `));
+        // Vérifier dans permits (paramétré)
+        const dupP: any[] = await db.execute(sql`
+          SELECT 1 FROM permits WHERE receipt_number = ${normalized} LIMIT 1
+        `);
         if (Array.isArray(dupP) && dupP.length > 0) {
           return res.status(409).json({ message: "N° de quittance déjà utilisé (permis)." });
         }
-        // Vérifier dans taxes si colonne existe; tester plusieurs noms possibles
-        const colCheck: any[] = await db.execute(sql.raw(`
+        // Vérifier dans taxes si colonne existe; whitelist stricte + requête paramétrée
+        const ALLOWED_RECEIPT_COLS = new Set(['receipt_number', 'receiptNumber', 'quittance']);
+        const colCheck: any[] = await db.execute(sql`
           SELECT column_name FROM information_schema.columns
           WHERE table_schema='public' AND table_name='taxes' AND column_name IN ('receipt_number','receiptNumber','quittance')
-        `));
-        const names = Array.isArray(colCheck) ? (colCheck as any[]).map(r => r.column_name as string) : [];
+        `);
+        const names = Array.isArray(colCheck)
+          ? (colCheck as any[]).map(r => String(r.column_name || '')).filter(c => ALLOWED_RECEIPT_COLS.has(c))
+          : [];
         for (const cname of names) {
           try {
-            const qs = `SELECT 1 FROM taxes WHERE ${cname} = '${normalized.replace(/'/g, "''")}' LIMIT 1`;
-            const r: any[] = await db.execute(sql.raw(qs));
+            const r: any[] = await db.execute(sql`
+              SELECT 1 FROM taxes WHERE ${sql.identifier(cname)} = ${normalized} LIMIT 1
+            `);
             if (Array.isArray(r) && r.length > 0) {
               return res.status(409).json({ message: "N° de quittance déjà utilisé (taxe)." });
             }
@@ -789,27 +793,27 @@ router.post('/', isAuthenticated, async (req, res) => {
         }
       } else {
         // Catégories classiques: résident/coutumier/touriste (exclure gibier d'eau du contrôle de groupe)
-        let whereGroup = '';
+        let whereGroupSql = sql`TRUE`;
         if (cat.includes('resident')) {
-          whereGroup = "(p.category_id ILIKE 'resident-%')";
+          whereGroupSql = sql`(p.category_id ILIKE 'resident-%')`;
         } else if (cat.includes('coutumier')) {
-          whereGroup = "(p.category_id ILIKE 'coutumier-%')";
+          whereGroupSql = sql`(p.category_id ILIKE 'coutumier-%')`;
         } else if (cat.includes('touriste') || cat.includes('touristique')) {
-          whereGroup = "(p.category_id ILIKE 'touriste-%' OR p.category_id ILIKE 'touristique-%')";
+          whereGroupSql = sql`(p.category_id ILIKE 'touriste-%' OR p.category_id ILIKE 'touristique-%')`;
         } else {
-          const prefix = cat.split('-')[0].replace(/'/g, "''");
-          whereGroup = `(p.category_id ILIKE '${prefix}-%')`;
+          const prefixPattern = `${cat.split('-')[0]}-%`;
+          whereGroupSql = sql`(p.category_id ILIKE ${prefixPattern})`;
         }
-        const conflictRows: any[] = await db.execute(sql.raw(`
+        const conflictRows: any[] = await db.execute(sql`
           SELECT p.id, p.permit_number AS "permitNumber", p.category_id AS "categoryId"
           FROM permits p
           WHERE p.hunter_id = ${Number(validatedData.hunterId)}
             AND p.status = 'active'
             AND p.expiry_date >= CURRENT_DATE
-            AND ${whereGroup}
+            AND ${whereGroupSql}
             AND (p.category_id NOT ILIKE '%gibier-eau%')
           LIMIT 1
-        `));
+        `);
         if (Array.isArray(conflictRows) && conflictRows.length > 0) {
           const c = conflictRows[0] as any;
           return res.status(409).json({
@@ -1581,11 +1585,11 @@ router.put('/:id', isAuthenticated, async (req, res) => {
       const row: any = existingPermit[0];
       const currentReceipt = String(row?.receipt_number ?? row?.receiptNumber ?? '').toUpperCase();
       if (!currentReceipt || currentReceipt !== normalized) {
-        const dupPermit = await db.execute(sql.raw(`SELECT 1 FROM permits WHERE receipt_number = '${normalized.replace(/'/g, "''")}' LIMIT 1`));
+        const dupPermit = await db.execute(sql`SELECT 1 FROM permits WHERE receipt_number = ${normalized} LIMIT 1`);
         if (Array.isArray(dupPermit) && dupPermit.length > 0) {
           return res.status(409).json({ message: "N° de quittance déjà utilisé (permis)." });
         }
-        const dupTax = await db.execute(sql.raw(`SELECT 1 FROM taxes WHERE receipt_number = '${normalized.replace(/'/g, "''")}' LIMIT 1`));
+        const dupTax = await db.execute(sql`SELECT 1 FROM taxes WHERE receipt_number = ${normalized} LIMIT 1`);
         if (Array.isArray(dupTax) && dupTax.length > 0) {
           return res.status(409).json({ message: "N° de quittance déjà utilisé (taxe)." });
         }
@@ -1634,28 +1638,28 @@ router.put('/:id', isAuthenticated, async (req, res) => {
           }
         } else {
           // Conflit groupe (resident/coutumier/touriste), exclure waterfowl
-          let whereGroup = '';
+          let whereGroupSql = sql`TRUE`;
           if (effectiveCategory.includes('resident')) {
-            whereGroup = "(p.category_id ILIKE 'resident-%')";
+            whereGroupSql = sql`(p.category_id ILIKE 'resident-%')`;
           } else if (effectiveCategory.includes('coutumier')) {
-            whereGroup = "(p.category_id ILIKE 'coutumier-%')";
+            whereGroupSql = sql`(p.category_id ILIKE 'coutumier-%')`;
           } else if (effectiveCategory.includes('touriste') || effectiveCategory.includes('touristique')) {
-            whereGroup = "(p.category_id ILIKE 'touriste-%' OR p.category_id ILIKE 'touristique-%')";
+            whereGroupSql = sql`(p.category_id ILIKE 'touriste-%' OR p.category_id ILIKE 'touristique-%')`;
           } else {
-            const prefix = effectiveCategory.split('-')[0].replace(/'/g, "''");
-            whereGroup = `(p.category_id ILIKE '${prefix}-%')`;
+            const prefixPattern = `${effectiveCategory.split('-')[0]}-%`;
+            whereGroupSql = sql`(p.category_id ILIKE ${prefixPattern})`;
           }
-          const conflictRows: any[] = await db.execute(sql.raw(`
+          const conflictRows: any[] = await db.execute(sql`
             SELECT p.id, p.permit_number AS "permitNumber", p.category_id AS "categoryId"
             FROM permits p
             WHERE p.hunter_id = ${effectiveHunterId}
               AND p.status = 'active'
               AND p.expiry_date >= CURRENT_DATE
-              AND ${whereGroup}
+              AND ${whereGroupSql}
               AND (p.category_id NOT ILIKE '%gibier-eau%')
               AND p.id <> ${permitId}
             LIMIT 1
-          `));
+          `);
           if (Array.isArray(conflictRows) && conflictRows.length > 0) {
             const c = conflictRows[0] as any;
             return res.status(409).json({

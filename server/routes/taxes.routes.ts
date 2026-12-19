@@ -126,30 +126,14 @@ router.get('/', isAuthenticated, async (req, res) => {
     // Agents: visibilité par émetteur (createdBy)
     let allowedUserIds: number[] = [userId];
     if (role === 'agent') {
-      const escapedRegion = region.replace(/'/g, "''");
-      const subAgentsQuery = `SELECT id FROM users WHERE role = 'sub-agent' AND region = '${escapedRegion}'`;
-      console.log('[GET /api/taxes] SubAgents query:', subAgentsQuery);
-      const subAgents: any[] = await db.execute(sql.raw(subAgentsQuery));
+      const subAgents: any[] = await db.execute(sql`
+        SELECT id FROM users WHERE role = 'sub-agent' AND region = ${region}
+      `);
       console.log('[GET /api/taxes] SubAgents found:', subAgents.length);
       const subAgentIds = subAgents.map((u: any) => u.id).filter(Boolean) as number[];
       allowedUserIds = Array.from(new Set([userId, ...subAgentIds]));
       console.log('[GET /api/taxes] Allowed user IDs:', allowedUserIds);
     }
-
-    let scopedQuery = `
-      SELECT
-        t.id, t.tax_number AS "taxNumber", t.hunter_id AS "hunterId", t.permit_id AS "permitId",
-        t.issue_date AS "issueDate", t.animal_type AS "animalType", t.quantity, t.receipt_number AS "receiptNumber",
-        t.amount, t.created_at AS "createdAt", t.created_by AS "createdBy",
-        u.id AS "issuerId", u.role AS "issuerRole", u.region AS "issuerRegion", u.departement AS "issuerDepartement",
-        u.username AS "issuerUsername", u.first_name AS "issuerFirstName", u.last_name AS "issuerLastName",
-        h.first_name AS "hunterFirstName", h.last_name AS "hunterLastName", h.id_number AS "hunterIdNumber", h.nationality AS "hunterNationality",
-        p.permit_number AS "permitNumber", p.type AS "permitType", p.status AS "permitStatus"
-      FROM taxes t
-      LEFT JOIN hunters h ON t.hunter_id = h.id
-      LEFT JOIN permits p ON t.permit_id = p.id
-      LEFT JOIN users u ON t.created_by = u.id
-    `;
 
     if (permitNumber) {
       const result: any[] = await db.execute(sql`
@@ -170,22 +154,32 @@ router.get('/', isAuthenticated, async (req, res) => {
       ` as any);
       console.log('[GET /api/taxes] Results count:', result.length);
       return res.json(result);
-    } else {
-      // Filtrer les IDs non valides et dédupliquer
-      const filteredIds = Array.from(new Set(allowedUserIds.filter((n) => Number.isFinite(n) && Number(n) > 0)));
-      console.log('[GET /api/taxes] Filtered IDs:', filteredIds);
-      if (filteredIds.length === 0) {
-        // Aucun ID autorisé -> retourner une liste vide proprement
-        console.log('[GET /api/taxes] No valid IDs, returning empty array');
-        return res.json([]);
-      }
-      const ids = filteredIds.join(',');
-      scopedQuery += ` WHERE t.created_by IN (${ids})`;
     }
-    scopedQuery += ` ORDER BY t.created_at DESC`;
 
-    console.log('[GET /api/taxes] Final query:', scopedQuery);
-    const scoped: any[] = await db.execute(sql.raw(scopedQuery));
+    // Filtrer les IDs non valides et dédupliquer
+    const filteredIds = Array.from(new Set(allowedUserIds.filter((n) => Number.isFinite(n) && Number(n) > 0)));
+    console.log('[GET /api/taxes] Filtered IDs:', filteredIds);
+    if (filteredIds.length === 0) {
+      // Aucun ID autorisé -> retourner une liste vide proprement
+      console.log('[GET /api/taxes] No valid IDs, returning empty array');
+      return res.json([]);
+    }
+    const scoped: any[] = await db.execute(sql`
+      SELECT
+        t.id, t.tax_number AS "taxNumber", t.hunter_id AS "hunterId", t.permit_id AS "permitId",
+        t.issue_date AS "issueDate", t.animal_type AS "animalType", t.quantity, t.receipt_number AS "receiptNumber",
+        t.amount, t.created_at AS "createdAt", t.created_by AS "createdBy",
+        u.id AS "issuerId", u.role AS "issuerRole", u.region AS "issuerRegion", u.departement AS "issuerDepartement",
+        u.username AS "issuerUsername", u.first_name AS "issuerFirstName", u.last_name AS "issuerLastName",
+        h.first_name AS "hunterFirstName", h.last_name AS "hunterLastName", h.id_number AS "hunterIdNumber", h.nationality AS "hunterNationality",
+        p.permit_number AS "permitNumber", p.type AS "permitType", p.status AS "permitStatus"
+      FROM taxes t
+      LEFT JOIN hunters h ON t.hunter_id = h.id
+      LEFT JOIN permits p ON t.permit_id = p.id
+      LEFT JOIN users u ON t.created_by = u.id
+      WHERE t.created_by IN (${sql.join(filteredIds.map((id) => sql`${id}`), sql`, `)})
+      ORDER BY t.created_at DESC
+    ` as any);
     console.log('[GET /api/taxes] Results count:', scoped.length);
     return res.json(scoped);
   } catch (err) {
@@ -418,13 +412,13 @@ router.post('/', isAuthenticated, async (req, res) => {
           return res.status(400).json({ message: "Numéro invalide (ex: 1234567/22 JS)" });
         }
         const normalized = `${m[1]}/${m[2]} ${m[3]}`;
-        // Unicité dans taxes
-        const dupTax = await db.execute(sql.raw(`SELECT 1 FROM taxes WHERE receipt_number = '${normalized.replace(/'/g, "''")}' LIMIT 1`));
+        // Unicité dans taxes (paramétré)
+        const dupTax = await db.execute(sql`SELECT 1 FROM taxes WHERE receipt_number = ${normalized} LIMIT 1`);
         if (Array.isArray(dupTax) && dupTax.length > 0) {
           return res.status(409).json({ message: "N° de quittance déjà utilisé (taxe)." });
         }
-        // Unicité dans permits
-        const dupPermit = await db.execute(sql.raw(`SELECT 1 FROM permits WHERE receipt_number = '${normalized.replace(/'/g, "''")}' LIMIT 1`));
+        // Unicité dans permits (paramétré)
+        const dupPermit = await db.execute(sql`SELECT 1 FROM permits WHERE receipt_number = ${normalized} LIMIT 1`);
         if (Array.isArray(dupPermit) && dupPermit.length > 0) {
           return res.status(409).json({ message: "N° de quittance déjà utilisé (permis)." });
         }
@@ -728,13 +722,13 @@ router.put('/:id', isAuthenticated, async (req, res) => {
         return res.status(400).json({ message: "Numéro invalide (ex: 1234567/22 JS)" });
       }
       const normalized = `${m[1]}/${m[2]} ${m[3]}`;
-      // Unicité taxes (exclure l'ID courant)
-      const dupTax = await db.execute(sql.raw(`SELECT 1 FROM taxes WHERE receipt_number = '${normalized.replace(/'/g, "''")}' AND id <> ${idNum} LIMIT 1`));
+      // Unicité taxes (exclure l'ID courant, paramétré)
+      const dupTax = await db.execute(sql`SELECT 1 FROM taxes WHERE receipt_number = ${normalized} AND id <> ${idNum} LIMIT 1`);
       if (Array.isArray(dupTax) && dupTax.length > 0) {
         return res.status(409).json({ message: "N° de quittance déjà utilisé (taxe)." });
       }
-      // Unicité permits
-      const dupPermit = await db.execute(sql.raw(`SELECT 1 FROM permits WHERE receipt_number = '${normalized.replace(/'/g, "''")}' LIMIT 1`));
+      // Unicité permits (paramétré)
+      const dupPermit = await db.execute(sql`SELECT 1 FROM permits WHERE receipt_number = ${normalized} LIMIT 1`);
       if (Array.isArray(dupPermit) && dupPermit.length > 0) {
         return res.status(409).json({ message: "N° de quittance déjà utilisé (permis)." });
       }
@@ -745,16 +739,15 @@ router.put('/:id', isAuthenticated, async (req, res) => {
       return res.status(400).json({ message: "Aucune donnée à mettre à jour" });
     }
 
-    // Construire la requête UPDATE dynamiquement
-    const setClauses: string[] = [];
-    if (updateValues.amount !== undefined) setClauses.push(`amount = '${updateValues.amount}'`);
-    if (updateValues.issueDate !== undefined) setClauses.push(`issue_date = '${updateValues.issueDate}'`);
-    if (updateValues.animalType !== undefined) setClauses.push(`animal_type = '${String(updateValues.animalType).replace(/'/g, "''")}'`);
-    if (updateValues.quantity !== undefined) setClauses.push(`quantity = ${updateValues.quantity}`);
-    if ((updateValues as any).receiptNumber !== undefined) setClauses.push(`receipt_number = '${String((updateValues as any).receiptNumber).replace(/'/g, "''")}'`);
+    // Construire la requête UPDATE dynamiquement (paramétrée)
+    const setParts = [];
+    if (updateValues.amount !== undefined) setParts.push(sql`amount = ${updateValues.amount}`);
+    if (updateValues.issueDate !== undefined) setParts.push(sql`issue_date = ${updateValues.issueDate}`);
+    if (updateValues.animalType !== undefined) setParts.push(sql`animal_type = ${String(updateValues.animalType)}`);
+    if (updateValues.quantity !== undefined) setParts.push(sql`quantity = ${updateValues.quantity}`);
+    if ((updateValues as any).receiptNumber !== undefined) setParts.push(sql`receipt_number = ${String((updateValues as any).receiptNumber)}`);
 
-    const updateQuery = `UPDATE taxes SET ${setClauses.join(', ')} WHERE id = ${idNum}`;
-    await db.execute(sql.raw(updateQuery));
+    await db.execute(sql`UPDATE taxes SET ${sql.join(setParts, sql`, `)} WHERE id = ${idNum}`);
 
     // Historique
     try {
