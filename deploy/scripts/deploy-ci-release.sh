@@ -137,10 +137,12 @@ if [ "${ACTION}" != "deploy-artifact" ] || [ -z "${ARTIFACT_PATH}" ] || [ ! -f "
   exit 2
 fi
 
-if [ -f "${ARTIFACT_PATH}.sha256" ]; then
-  echo "=== 1. Vérification intégrité SHA-256 de l'artefact ==="
-  (cd "$(dirname "${ARTIFACT_PATH}")" && sha256sum -c "$(basename "${ARTIFACT_PATH}.sha256")")
+if [ ! -f "${ARTIFACT_PATH}.sha256" ]; then
+  echo "❌ Fichier de contrôle SHA-256 manquant : ${ARTIFACT_PATH}.sha256" >&2
+  exit 1
 fi
+echo "=== 1. Vérification intégrité SHA-256 de l'artefact ==="
+(cd "$(dirname "${ARTIFACT_PATH}")" && sha256sum -c "$(basename "${ARTIFACT_PATH}.sha256")")
 
 if [ "${PRE_DEPLOY_BACKUP}" = "true" ]; then
   echo "=== 2. Sauvegarde PostgreSQL pré-déploiement obligatoire ==="
