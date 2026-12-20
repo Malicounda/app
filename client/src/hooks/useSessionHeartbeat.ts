@@ -3,6 +3,13 @@ import { afterLogoutClearAll, apiRequest } from "@/lib/queryClient";
 import { resolveApiUrl } from "@/utils/environment";
 import { getLoginRoute, resolveLogoutRedirectRoute } from "@/utils/getLoginRoute";
 import { clearOpaqueRouteMap } from "@/lib/opaqueRouter";
+import {
+  clearOfflineUnlockVerifier,
+  hasValidOfflineUnlockVerifier,
+  isOfflineSessionUnlockSupported,
+  saveOfflineUnlockVerifier,
+  verifyOfflineUnlockSecret,
+} from "@/lib/offlineSessionUnlock";
 import { removePreference } from "@/utils/preferences";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -307,8 +314,37 @@ export function useSessionHeartbeat(
     return () => window.removeEventListener("storage", onStorage);
   }, [applyDynamicInactivityTimeout]);
 
-  // ── Re-authentification (déverrouillage avec timeout sécurisé) ──
+  // ── Re-authentification (déverrouillage avec timeout sécurisé + repli hors-ligne Desktop Chasse) ──
   const reauthenticate = useCallback(async (password: string): Promise<{ ok: boolean; error?: string }> => {
+    const completeUnlock = () => {
+      const now = Date.now();
+      lastActivityRef.current = now;
+      writeLastActivity(now);
+      writePersistedLockState("active");
+      setLockState("active");
+    };
+
+    const tryOfflineDesktopUnlock = async (): Promise<{ ok: boolean; error?: string } | null> => {
+      if (!isOfflineSessionUnlockSupported() || currentUserIdRef.current == null) return null;
+      const offlineRes = await verifyOfflineUnlockSecret(currentUserIdRef.current, password);
+      if (offlineRes.ok) {
+        completeUnlock();
+        return { ok: true };
+      }
+      return offlineRes;
+    };
+
+    // Si hors-ligne confirmé sur Desktop Chasse, vérifier immédiatement via l'empreinte locale PBKDF2
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.onLine === false &&
+      isOfflineSessionUnlockSupported() &&
+      currentUserIdRef.current != null
+    ) {
+      const offlineRes = await tryOfflineDesktopUnlock();
+      if (offlineRes) return offlineRes;
+    }
+
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 10_000);
     try {
@@ -327,17 +363,18 @@ export function useSessionHeartbeat(
       }
 
       if (res.ok) {
-        const now = Date.now();
-        lastActivityRef.current = now;
-        writeLastActivity(now);
-        writePersistedLockState("active");
-        setLockState("active");
+        completeUnlock();
+        // Rafraîchir l'empreinte PBKDF2 locale sur Desktop Chasse après validation serveur réussie
+        if (isOfflineSessionUnlockSupported() && currentUserIdRef.current != null && password.trim()) {
+          void saveOfflineUnlockVerifier(currentUserIdRef.current, password);
+        }
         return { ok: true };
       }
 
       const msg = String(body?.message || body?.error || "");
       if (res.status === 401) {
         if (body?.code === "SESSION_REPLACED" || body?.code === "SESSION_REVOKED") {
+          clearOfflineUnlockVerifier();
           setLockState("expired");
           return {
             ok: false,
@@ -349,6 +386,7 @@ export function useSessionHeartbeat(
         if (msg.toLowerCase().includes("incorrect")) {
           return { ok: false, error: "Mot de passe incorrect. Veuillez réessayer." };
         }
+        clearOfflineUnlockVerifier();
         setLockState("expired");
         return {
           ok: false,
@@ -356,6 +394,7 @@ export function useSessionHeartbeat(
         };
       }
       if (res.status === 403) {
+        clearOfflineUnlockVerifier();
         return { ok: false, error: "Accès refusé. Veuillez vous reconnecter." };
       }
       return {
@@ -363,6 +402,16 @@ export function useSessionHeartbeat(
         error: msg || "Impossible de vérifier le mot de passe. Réessayez.",
       };
     } catch (err: any) {
+      // Perte réseau réelle ou délai dépassé : basculer sur le vérificateur PBKDF2 local (Desktop Chasse uniquement)
+      if (
+        isOfflineSessionUnlockSupported() &&
+        currentUserIdRef.current != null &&
+        hasValidOfflineUnlockVerifier(currentUserIdRef.current)
+      ) {
+        const offlineRes = await tryOfflineDesktopUnlock();
+        if (offlineRes) return offlineRes;
+      }
+
       if (err?.name === "AbortError") {
         return { ok: false, error: "Délai dépassé : le serveur ne répond pas. Vérifiez que le backend est actif." };
       }
@@ -415,6 +464,7 @@ export function useSessionHeartbeat(
 
     // 3. Nettoyer la session locale sans toucher à lockState (évite tout flash des données sous-jacentes)
     try {
+      clearOfflineUnlockVerifier();
       localStorage.removeItem("token");
       localStorage.removeItem("scodi_session");
       localStorage.removeItem("userRole");
@@ -469,10 +519,12 @@ export function useSessionHeartbeat(
       }
       if (res && typeof res === "object" && "active" in res && res.active === false) {
         // Session serveur explicitement expirée (ne jamais expirer sur réponse vide/hors-ligne)
+        clearOfflineUnlockVerifier();
         setLockState("expired");
       }
     } catch (err: any) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', err);
       if (err?.status === 401) {
+        clearOfflineUnlockVerifier();
         setLockState("expired");
        }
     }
@@ -508,8 +560,15 @@ export function useSessionHeartbeat(
     // Premier heartbeat immédiat à la connexion
     sendHeartbeat(true);
 
+    // Re-valider immédiatement auprès du serveur dès que la connexion Internet revient
+    const handleOnline = () => {
+      void sendHeartbeat(true);
+    };
+    window.addEventListener("online", handleOnline);
+
     return () => {
       if (heartbeatTimerRef.current) clearInterval(heartbeatTimerRef.current);
+      window.removeEventListener("online", handleOnline);
     };
   }, [isAuthenticated, sendHeartbeat]);
 

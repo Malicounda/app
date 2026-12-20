@@ -2,7 +2,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
 import { LockState } from "@/hooks/useSessionHeartbeat";
-import { Eye, EyeOff, Lock, LogOut, ShieldAlert } from "lucide-react";
+import {
+  hasValidOfflineUnlockVerifier,
+  isOfflineSessionUnlockSupported,
+} from "@/lib/offlineSessionUnlock";
+import { Eye, EyeOff, Lock, LogOut, ShieldAlert, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -84,8 +88,27 @@ export default function SessionLockOverlay({
   const [error, setError] = useState("");
   const [isVerifying, setIsVerifying] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [isOffline, setIsOffline] = useState(() =>
+    typeof navigator !== "undefined" ? navigator.onLine === false : false
+  );
   const inputRef = useRef<HTMLInputElement | null>(null);
   const { user } = useAuth();
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
+  const offlineDesktopSupported = isOfflineSessionUnlockSupported();
+  const offlineUnlockReady =
+    offlineDesktopSupported && hasValidOfflineUnlockVerifier(user?.id);
 
   const unlockWithMatricule =
     !!(user as { isDefaultRole?: boolean })?.isDefaultRole ||
@@ -273,11 +296,28 @@ export default function SessionLockOverlay({
           <h2 id="session-lock-title" className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-1">
             Session verrouillée
           </h2>
-          <p className="text-sm text-gray-500 mb-5">
+          <p className="text-sm text-gray-500 mb-3">
             {user?.firstName
               ? `${user.firstName} ${user.lastName || ""}`.trim()
               : user?.username || "Utilisateur"}
           </p>
+
+          {isOffline && offlineDesktopSupported && (
+            <div
+              className={`mb-4 inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${
+                offlineUnlockReady
+                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                  : "bg-amber-50 text-amber-700 border border-amber-200"
+              }`}
+            >
+              <WifiOff className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {offlineUnlockReady
+                  ? "Mode hors-ligne · Déverrouillage local actif"
+                  : "Hors-ligne · Connexion initiale requise"}
+              </span>
+            </div>
+          )}
 
           {/* Conteneur sans <form> ni type="password" : isolation complète vis-à-vis du gestionnaire de mots de passe */}
           <div className="space-y-3 mb-4">

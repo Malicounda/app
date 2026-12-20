@@ -15,7 +15,7 @@
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "optimize-images": "node scripts/optimize-images.js",
     "optimize-images:watch": "nodemon --watch public --ext jpg,jpeg,png,webp --exec \"npm run optimize-images\"",
-    "test": "vitest run src/lib/__tests__/syncEngine.test.ts",
+    "test": "vitest run src/lib/__tests__/syncEngine.test.ts src/lib/__tests__/offlineSessionUnlock.test.ts",
     "test:compatibility": "node scripts/test-compatibility.js",
     "test:compatibility:ci": "node scripts/test-compatibility.js http://localhost:5173",
     "test:lighthouse": "lighthouse http://localhost:5173 --output html --output-path ./test-results/lighthouse-report.html --chrome-flags=\"--headless\""

@@ -23,6 +23,11 @@ import {
 } from "@/lib/opaqueRouter";
 import { getPendingHarvestCount, wipeCarnetOfflineData } from "@/lib/carnetOfflineDb";
 import { clearAllOfflineSnapshots } from "@/lib/offlineSnapshotCache";
+import {
+  clearOfflineUnlockVerifier,
+  isOfflineSessionUnlockSupported,
+  saveOfflineUnlockVerifier,
+} from "@/lib/offlineSessionUnlock";
 import type { SessionRouteMap } from "@shared/opaqueRoutes";
 
 /* =========================
@@ -171,6 +176,7 @@ async function saveSession(u: User) {
 
 async function clearSession() {
   try {
+    clearOfflineUnlockVerifier();
     localStorage.removeItem("scodi_session_lock_state");
     localStorage.removeItem("scodi_last_activity_at");
     await clearOpaqueRouteMap();
@@ -322,11 +328,25 @@ export function AuthProvider({
         if (prevSessionStr) {
           const prevUser = JSON.parse(prevSessionStr);
           if (prevUser?.id && Number(prevUser.id) !== Number(response.user.id)) {
+            clearOfflineUnlockVerifier();
             await wipeCarnetOfflineData();
             clearAllOfflineSnapshots();
           }
         }
       } catch {}
+
+      // Desktop Chasse : enregistrer une empreinte PBKDF2 salée (jamais en clair) pour autoriser
+      // le déverrouillage de l'écran de verrouillage si la connexion Internet est coupée.
+      if (isOfflineSessionUnlockSupported()) {
+        const unlockSecret =
+          (password && password.trim()) ||
+          ((response.user.isDefaultRole || response.user.isSupervisorRole)
+            ? String(response.user.matricule || "").trim()
+            : "");
+        if (unlockSecret) {
+          void saveOfflineUnlockVerifier(response.user.id, unlockSecret);
+        }
+      }
 
       const isSuperAdmin = isUserSuperAdmin(response.user);
 
