@@ -121,11 +121,6 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
   const { toast } = useToast();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hunterSearch, setHunterSearch] = useState("");
-  const [errorModal, setErrorModal] = useState<{ open: boolean; title: string; description: string }>({
-    open: false,
-    title: "",
-    description: "",
-  });
 
   const isEditing = !!permitId;
   const { allHunters, huntersLoading, error: huntersError } = useHunters();
@@ -372,8 +367,8 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
         const details = (missingRequired.length > 0 ? missingRequired : missingOrInvalid.map((it) => it.type))
           .map((t) => ATTACHMENT_LABELS[t] || t)
           .join(", ");
-        setErrorModal({
-          open: true,
+        toast({
+          variant: "destructive",
           title: "Création du permis refusée",
           description: `Documents obligatoires manquants ou expirés${details ? ` : ${details}` : ""}`,
         });
@@ -384,8 +379,8 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
       const targetGroup = getCategoryGroup(data.categoryId);
       if (["resident", "coutumier", "touriste"].includes(targetGroup) && campaign) {
         if (!campaign.isActive) {
-          setErrorModal({
-            open: true,
+          toast({
+            variant: "destructive",
             title: "Campagne inactive",
             description:
               campaign.inactiveNotes ||
@@ -399,8 +394,8 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
           now.setHours(0, 0, 0, 0);
           end.setHours(23, 59, 59, 999);
           if (now > end) {
-            setErrorModal({
-              open: true,
+            toast({
+              variant: "destructive",
               title: "Campagne terminée",
               description: "Impossible de délivrer ce permis : la campagne de chasse est terminée.",
             });
@@ -426,8 +421,8 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
             return status === "active" && expiry >= nowIso && catId.includes("gibier-eau");
           });
           if (waterfowlConflict) {
-            setErrorModal({
-              open: true,
+            toast({
+              variant: "destructive",
               title: "Gibier d'Eau déjà actif",
               description:
                 "Ce chasseur détient déjà un permis de Gibier d'Eau actif non épuisé. Attendez son expiration ou suspendez-le avant d'en créer un autre.",
@@ -445,8 +440,8 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
           return status === "active" && expiry >= nowIso && sameGroup && !isExistingWaterfowl && !isGibierEau;
         });
         if (conflict) {
-          setErrorModal({
-            open: true,
+          toast({
+            variant: "destructive",
             title: "Conflit de catégorie",
             description:
               "Ce chasseur a déjà un permis actif dans cette grande catégorie (résident / coutumier / touriste). Attendez l'expiration ou suspendez le permis existant.",
@@ -496,8 +491,8 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
         onClose();
       } catch (error: any) {
         const serverMessage = error?.response?.data?.message || error?.message || "Une erreur est survenue";
-        setErrorModal({
-          open: true,
+        toast({
+          variant: "destructive",
           title: "Création du permis refusée",
           description: serverMessage,
         });
@@ -790,18 +785,6 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
               </form>
             </Form>
           )}
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={errorModal.open} onOpenChange={(val) => setErrorModal((prev) => ({ ...prev, open: val }))}>
-        <DialogContent className="w-[92vw] max-w-[500px] rounded-2xl">
-          <DialogHeader>
-            <DialogTitle>{errorModal.title || "Information"}</DialogTitle>
-            <DialogDescription>{errorModal.description}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button onClick={() => setErrorModal({ open: false, title: "", description: "" })}>Fermer</Button>
-          </DialogFooter>
         </DialogContent>
       </Dialog>
     </>

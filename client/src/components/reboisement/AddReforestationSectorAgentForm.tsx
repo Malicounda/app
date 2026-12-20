@@ -2,20 +2,12 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { zodResolver } from "@hookform/resolvers/zod";
-import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Eye, EyeOff, TreePine } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogDescription,
-    AlertDialogHeader,
-    AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
     Dialog,
@@ -153,16 +145,6 @@ export default function AddReforestationSectorAgentForm({ open, onClose, trigger
   const [matriculeLookupStatus, setMatriculeLookupStatus] = useState<"idle" | "found" | "not_found" | "error">("idle");
   const [matriculeLookupMessage, setMatriculeLookupMessage] = useState<string>("");
   const [isMatriculeLookupLoading, setIsMatriculeLookupLoading] = useState(false);
-  const [agentNotFoundOpen, setAgentNotFoundOpen] = useState(false);
-
-  const handleAgentNotFoundOpenChange = (open: boolean) => {
-    setAgentNotFoundOpen(open);
-    if (!open) {
-      form.setValue("matricule", "");
-      setMatriculeLookupStatus("idle");
-      setMatriculeLookupMessage("");
-    }
-  };
 
   const clearAutoFilledFields = () => {
     form.setValue("firstName", "");
@@ -200,8 +182,11 @@ export default function AddReforestationSectorAgentForm({ open, onClose, trigger
     } catch (e: any) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
       if (e?.response?.status === 404) {
         setMatriculeLookupStatus("not_found");
-        setMatriculeLookupMessage("");
-        setAgentNotFoundOpen(true);
+        setMatriculeLookupMessage("Agent introuvable");
+        toast({
+          title: "Agent introuvable",
+          description: "L'utilisateur demandé est introuvable.",
+        });
        } else {
         setMatriculeLookupStatus("error");
         setMatriculeLookupMessage("Erreur lors de la recherche");
@@ -277,32 +262,11 @@ export default function AddReforestationSectorAgentForm({ open, onClose, trigger
     <Dialog open={open} onOpenChange={(open) => {
       if (!open) {
         form.reset();
-        setAgentNotFoundOpen(false);
         setMatriculeLookupStatus("idle");
         onClose();
         if (triggerRef?.current) setTimeout(() => triggerRef.current?.focus(), 0);
       }
     }}>
-      <AlertDialog open={agentNotFoundOpen} onOpenChange={handleAgentNotFoundOpenChange}>
-        <AlertDialogPrimitive.Portal>
-          <AlertDialogPrimitive.Overlay className="fixed inset-0 z-[10020] bg-transparent" />
-          <AlertDialogPrimitive.Content className="fixed left-[50%] top-[50%] z-[10030] grid w-full max-w-md translate-x-[-50%] translate-y-[-50%] gap-4 rounded-2xl border border-border bg-background p-5 shadow-2xl">
-            <AlertDialogHeader>
-              <AlertDialogTitle className="text-xl font-bold text-center text-emerald-900">Agent introuvable</AlertDialogTitle>
-              <div className="flex items-center justify-center gap-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-700">
-                  <TreePine className="h-4 w-4 text-white" />
-                </div>
-                <AlertDialogDescription className="text-foreground/80">L'utilisateur demandé est introuvable.</AlertDialogDescription>
-              </div>
-            </AlertDialogHeader>
-            <div className="flex justify-center">
-              <AlertDialogAction className="bg-emerald-700 hover:bg-emerald-800">Fermer</AlertDialogAction>
-            </div>
-          </AlertDialogPrimitive.Content>
-        </AlertDialogPrimitive.Portal>
-      </AlertDialog>
-
       <DialogContent className="w-[95vw] max-w-[600px] max-h-[90vh] overflow-y-auto">
         <DialogHeader className="pb-2">
           <div className="min-w-0">

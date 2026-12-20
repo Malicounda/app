@@ -62,9 +62,6 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
     const setIsOpen = onOpenChange || setInternalIsOpen;
     
     const [activeTab, setActiveTab] = useState('qr');
-    const [showErrorDialog, setShowErrorDialog] = useState(false);
-    const [errorMessage, setErrorMessage] = useState('');
-    const [errorTitle, setErrorTitle] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
     const [searchResults, setSearchResults] = useState<Hunter[]>([]);
     const [isSearching, setIsSearching] = useState(false);
@@ -108,38 +105,22 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
         onError: (error: any) => {
             let errorMessage = "Une erreur est survenue lors de l'association du chasseur.";
             let errorTitle = "Erreur d'association";
-            
+
             if (error?.message) {
                 if (error.message.includes("déjà associé par vous")) {
                     errorTitle = "Chasseur déjà associé";
                     errorMessage = "Ce chasseur est déjà associé à votre compte.";
-                    setErrorTitle(errorTitle);
-                    setErrorMessage(errorMessage);
-                    setShowErrorDialog(true);
-                    return;
-                }
-                
-                if (error.message.includes("déjà associé par le guide")) {
+                } else if (error.message.includes("déjà associé par le guide")) {
                     errorTitle = "Chasseur déjà associé";
                     errorMessage = error.message;
-                    setErrorTitle(errorTitle);
-                    setErrorMessage(errorMessage);
-                    setShowErrorDialog(true);
-                    return;
-                }
-
-                if (error.status === 409 || error.message.includes("Association refusée")) {
+                } else if (error.status === 409 || error.message.includes("Association refusée")) {
                     errorTitle = "Permis actif requis";
                     errorMessage = error.message;
-                    setErrorTitle(errorTitle);
-                    setErrorMessage(errorMessage);
-                    setShowErrorDialog(true);
-                    return;
+                } else {
+                    errorMessage = error.message;
                 }
-
-                errorMessage = error.message;
             }
-            
+
             toast({
                 title: errorTitle,
                 description: errorMessage,
@@ -797,36 +778,6 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
                             </TabsContent>
                         </Tabs>
                         )}
-                    </div>
-                </DialogContent>
-            </Dialog>
-
-            {/* Boîte de dialogue d'erreur pour les associations existantes */}
-            <Dialog open={showErrorDialog} onOpenChange={setShowErrorDialog}>
-                <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md max-h-[88dvh] overflow-y-auto rounded-2xl p-5 sm:p-6">
-                    <DialogHeader>
-                        <DialogTitle className="flex items-center gap-2 text-red-600">
-                            <XCircle className="h-5 w-5" />
-                            {errorTitle}
-                        </DialogTitle>
-                    </DialogHeader>
-                    <div className="space-y-4">
-                        <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-                            <p className="text-red-800 font-medium">{errorMessage}</p>
-                        </div>
-                        <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                            <h4 className="font-medium text-blue-900 mb-2">Information importante :</h4>
-                            <ul className="text-blue-800 text-sm space-y-1">
-                                <li>• Un chasseur ne peut être associé qu'à un seul guide à la fois</li>
-                                <li>• Si le chasseur était précédemment associé, vous devez d'abord le dissocier</li>
-                                <li>• Contactez l'administrateur si vous avez besoin d'aide</li>
-                            </ul>
-                        </div>
-                        <div className="flex justify-end gap-2">
-                            <Button variant="outline" onClick={() => setShowErrorDialog(false)}>
-                                Fermer
-                            </Button>
-                        </div>
                     </div>
                 </DialogContent>
             </Dialog>

@@ -1,191 +1,80 @@
-import * as React from "react"
+import * as React from "react";
+import { toast as sonnerToast } from "sonner";
 
-import type {
-  ToastActionElement,
-  ToastProps,
-} from "@/components/ui/toast"
-
-const TOAST_LIMIT = 1
-const TOAST_REMOVE_DELAY = 1000000
-
-type ToasterToast = ToastProps & {
-  id: string
-  title?: React.ReactNode
-  description?: React.ReactNode
-  action?: ToastActionElement
+export interface ToastInput {
+  id?: string | number;
+  title?: React.ReactNode;
+  description?: React.ReactNode;
+  variant?: "default" | "destructive" | string;
+  duration?: number;
+  action?: React.ReactNode;
+  className?: string;
 }
 
-const actionTypes = {
-  ADD_TOAST: "ADD_TOAST",
-  UPDATE_TOAST: "UPDATE_TOAST",
-  DISMISS_TOAST: "DISMISS_TOAST",
-  REMOVE_TOAST: "REMOVE_TOAST",
-} as const
+const SUCCESS_PATTERN =
+  /\b(succ[eè]s|enregistr[eé]e?s?|cr[eé][eé]e?s?|modifi[eé]e?s?|mis[e]?\s+[aà]\s+jour|supprim[eé]e?s?|valid[eé]e?s?|r[eé]ussie?s?|envoy[eé]e?s?|t[eé]l[eé]vers[eé]e?s?|import[eé]e?s?|copi[eé]e?s?|export[eé]e?s?|actualis[eé]e?s?|r[eé]initialis[eé]e?s?|activ[eé]e?s?|d[eé]sactiv[eé]e?s?|associ[eé]e?s?|dissoci[eé]e?s?|appliqu[eé]e?s?|confirm[eé]e?s?|r[eé]tablie?s?|d[eé]livr[eé]e?s?|sign[eé]e?s?|connect[eé]e?s?|d[eé]connect[eé]e?s?|sauvegard[eé]e?s?|archiv[eé]e?s?)\b/i;
 
-let count = 0
+const WARNING_PATTERN =
+  /\b(attention|avertissement|hors[\s-]ligne|offline|incomplet|expir[eé]|limite|requis|obligatoire|manquant|introuvable|d[eé]j[aà]\s+existant|doublon|verrouill[eé])\b/i;
 
-function genId() {
-  count = (count + 1) % Number.MAX_SAFE_INTEGER
-  return count.toString()
+const ERROR_PATTERN =
+  /\b(erreur|[eé]chec|impossible|refus[eé]|invalide|interdit|non\s+autoris[eé]|blo[qk]u[eé]|probl[eè]me|incident)\b/i;
+
+function extractPlainText(node: React.ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  return "";
 }
 
-type ActionType = typeof actionTypes
+function toast({ title, description, variant, duration, id }: ToastInput) {
+  const titleText = extractPlainText(title).trim();
+  const descText = extractPlainText(description).trim();
+  const combined = `${titleText} ${descText}`.trim();
 
-type Action =
-  | {
-      type: ActionType["ADD_TOAST"]
-      toast: ToasterToast
-    }
-  | {
-      type: ActionType["UPDATE_TOAST"]
-      toast: Partial<ToasterToast>
-    }
-  | {
-      type: ActionType["DISMISS_TOAST"]
-      toastId?: ToasterToast["id"]
-    }
-  | {
-      type: ActionType["REMOVE_TOAST"]
-      toastId?: ToasterToast["id"]
-    }
+  // Éviter le titre générique redondant "Succès" ou "Erreur" quand une description claire est présente
+  const isGenericTitle =
+    titleText.length > 0 &&
+    descText.length > 0 &&
+    /^(succ[eè]s|erreur|information|attention|ok)$/i.test(titleText);
 
-interface State {
-  toasts: ToasterToast[]
-}
+  const primaryMessage = isGenericTitle
+    ? description
+    : title || description || "Notification";
+  const secondaryDescription = isGenericTitle
+    ? undefined
+    : title
+      ? description
+      : undefined;
 
-const toastTimeouts = new Map<string, ReturnType<typeof setTimeout>>()
+  const opts = {
+    id,
+    description: secondaryDescription,
+    duration: duration ?? (variant === "destructive" ? 5000 : 4000),
+  };
 
-const addToRemoveQueue = (toastId: string) => {
-  if (toastTimeouts.has(toastId)) {
-    return
+  let toastId: string | number;
+  if (variant === "destructive" || (!variant && ERROR_PATTERN.test(titleText))) {
+    toastId = sonnerToast.error(primaryMessage, opts);
+  } else if (SUCCESS_PATTERN.test(combined)) {
+    toastId = sonnerToast.success(primaryMessage, opts);
+  } else if (WARNING_PATTERN.test(combined)) {
+    toastId = sonnerToast.warning(primaryMessage, opts);
+  } else {
+    toastId = sonnerToast.info(primaryMessage, opts);
   }
-
-  const timeout = setTimeout(() => {
-    toastTimeouts.delete(toastId)
-    dispatch({
-      type: "REMOVE_TOAST",
-      toastId: toastId,
-    })
-  }, TOAST_REMOVE_DELAY)
-
-  toastTimeouts.set(toastId, timeout)
-}
-
-export const reducer = (state: State, action: Action): State => {
-  switch (action.type) {
-    case "ADD_TOAST":
-      return {
-        ...state,
-        toasts: [action.toast, ...state.toasts].slice(0, TOAST_LIMIT),
-      }
-
-    case "UPDATE_TOAST":
-      return {
-        ...state,
-        toasts: state.toasts.map((t) =>
-          t.id === action.toast.id ? { ...t, ...action.toast } : t
-        ),
-      }
-
-    case "DISMISS_TOAST": {
-      const { toastId } = action
-
-      // ! Side effects ! - This could be extracted into a dismissToast() action,
-      // but I'll keep it here for simplicity
-      if (toastId) {
-        addToRemoveQueue(toastId)
-      } else {
-        state.toasts.forEach((toast) => {
-          addToRemoveQueue(toast.id)
-        })
-      }
-
-      return {
-        ...state,
-        toasts: state.toasts.map((t) =>
-          t.id === toastId || toastId === undefined
-            ? {
-                ...t,
-                open: false,
-              }
-            : t
-        ),
-      }
-    }
-    case "REMOVE_TOAST":
-      if (action.toastId === undefined) {
-        return {
-          ...state,
-          toasts: [],
-        }
-      }
-      return {
-        ...state,
-        toasts: state.toasts.filter((t) => t.id !== action.toastId),
-      }
-  }
-}
-
-const listeners: Array<(state: State) => void> = []
-
-let memoryState: State = { toasts: [] }
-
-function dispatch(action: Action) {
-  memoryState = reducer(memoryState, action)
-  listeners.forEach((listener) => {
-    listener(memoryState)
-  })
-}
-
-type Toast = Omit<ToasterToast, "id">
-
-function toast({ ...props }: Toast) {
-  const id = genId()
-
-  const update = (props: ToasterToast) =>
-    dispatch({
-      type: "UPDATE_TOAST",
-      toast: { ...props, id },
-    })
-  const dismiss = () => dispatch({ type: "DISMISS_TOAST", toastId: id })
-
-  dispatch({
-    type: "ADD_TOAST",
-    toast: {
-      ...props,
-      id,
-      open: true,
-      onOpenChange: (open) => {
-        if (!open) dismiss()
-      },
-    },
-  })
 
   return {
-    id: id,
-    dismiss,
-    update,
-  }
+    id: String(toastId),
+    dismiss: () => sonnerToast.dismiss(toastId),
+    update: (next: ToastInput) => toast({ ...next, id: toastId }),
+  };
 }
 
 function useToast() {
-  const [state, setState] = React.useState<State>(memoryState)
-
-  React.useEffect(() => {
-    listeners.push(setState)
-    return () => {
-      const index = listeners.indexOf(setState)
-      if (index > -1) {
-        listeners.splice(index, 1)
-      }
-    }
-  }, [state])
-
   return {
-    ...state,
+    toasts: [] as Array<ToastInput & { id: string }>,
     toast,
-    dismiss: (toastId?: string) => dispatch({ type: "DISMISS_TOAST", toastId }),
-  }
+    dismiss: (toastId?: string | number) => sonnerToast.dismiss(toastId),
+  };
 }
 
-export { useToast, toast }
+export { toast, useToast };

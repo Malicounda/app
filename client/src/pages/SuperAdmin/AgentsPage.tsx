@@ -469,9 +469,6 @@ export default function SuperAdminAgentsPage() {
 
   const [addOpen, setAddOpen] = useState(false);
   const [userMatricule, setUserMatricule] = useState("");
-  const [addErrorOpen, setAddErrorOpen] = useState(false);
-  const [addErrorTitle, setAddErrorTitle] = useState("Erreur");
-  const [addErrorMessage, setAddErrorMessage] = useState("");
   const [newNom, setNewNom] = useState("");
   const [newPrenom, setNewPrenom] = useState("");
   const [newGrade, setNewGrade] = useState("");
@@ -677,9 +674,6 @@ export default function SuperAdminAgentsPage() {
   };
 
   const showAddError = (title: string, message: string) => {
-    setAddErrorTitle(title);
-    setAddErrorMessage(message);
-    setAddErrorOpen(true);
     toast({ title, description: message, variant: "destructive" });
   };
 
@@ -2194,20 +2188,6 @@ export default function SuperAdminAgentsPage() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
-
-        <AlertDialog open={addErrorOpen} onOpenChange={setAddErrorOpen}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>{addErrorTitle}</AlertDialogTitle>
-              <AlertDialogDescription className="whitespace-pre-line">
-                {addErrorMessage}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogAction onClick={() => setAddErrorOpen(false)}>Compris</AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
 
         <Dialog open={addOpen} onOpenChange={handleAddOpenChange}>
           <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">

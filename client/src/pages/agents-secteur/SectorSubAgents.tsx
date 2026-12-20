@@ -1,6 +1,5 @@
 import ResponsivePage from "@/components/layout/ResponsivePage";
 import { AgentGradeSelect } from "@/components/agents/AgentGradeSelect";
-import { AlertDialog, AlertDialogAction, AlertDialogDescription, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -11,9 +10,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Eye, EyeOff, Plus, User } from "lucide-react";
+import { Eye, EyeOff, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 
 type SectorSubRole = "brigade" | "triage" | "poste-control" | "sous-secteur";
@@ -48,7 +46,6 @@ export default function SectorSubAgentsPage() {
   const [matriculeLookupStatus, setMatriculeLookupStatus] = useState<"idle" | "found" | "not_found" | "error">("idle");
   const [matriculeLookupMessage, setMatriculeLookupMessage] = useState<string>("");
   const [isMatriculeLookupLoading, setIsMatriculeLookupLoading] = useState(false);
-  const [agentNotFoundOpen, setAgentNotFoundOpen] = useState(false);
 
   const [role, setRole] = useState<SectorSubRole>("brigade");
   const [username, setUsername] = useState("");
@@ -211,8 +208,11 @@ export default function SectorSubAgentsPage() {
       const status = e?.response?.status;
       if (status === 404) {
         setMatriculeLookupStatus('not_found');
-        setMatriculeLookupMessage('');
-        setAgentNotFoundOpen(true);
+        setMatriculeLookupMessage('Agent introuvable');
+        toast({
+          title: 'Agent introuvable',
+          description: "L'utilisateur demandé est introuvable.",
+        });
        } else {
         setMatriculeLookupStatus('error');
         setMatriculeLookupMessage('Erreur lors de la recherche');
@@ -233,7 +233,6 @@ export default function SectorSubAgentsPage() {
     setMatricule("");
     setMatriculeLookupStatus("idle");
     setMatriculeLookupMessage("");
-    setAgentNotFoundOpen(false);
     setGrade("");
     setGenre("");
     setArrondissement("");
@@ -376,41 +375,7 @@ export default function SectorSubAgentsPage() {
           setOpen(v);
           if (!v) resetForm();
         }}>
-          <AlertDialog open={agentNotFoundOpen} onOpenChange={(v) => {
-            setAgentNotFoundOpen(v);
-            if (!v) {
-              setMatricule('');
-              setMatriculeLookupStatus('idle');
-              setMatriculeLookupMessage('');
-            }
-          }}>
-            <AlertDialogPrimitive.Portal>
-              <AlertDialogPrimitive.Overlay className="fixed inset-0 z-[10020] bg-transparent" />
-              <AlertDialogPrimitive.Content className="fixed left-[50%] top-[50%] z-[10030] grid w-full max-w-md translate-x-[-50%] translate-y-[-50%] gap-4 rounded-2xl border border-border bg-background p-5 shadow-2xl">
-                <AlertDialogHeader>
-                  <AlertDialogTitle className="text-xl font-bold text-center">Agent introuvable</AlertDialogTitle>
-                  <div className="flex items-center justify-center gap-2">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-green-600">
-                      <User className="h-4 w-4 text-white" />
-                    </div>
-                    <AlertDialogDescription className="text-foreground/80">L'utilisateur demandé est introuvable.</AlertDialogDescription>
-                  </div>
-                </AlertDialogHeader>
-                <div className="flex justify-center">
-                  <AlertDialogAction>Fermer</AlertDialogAction>
-                </div>
-              </AlertDialogPrimitive.Content>
-            </AlertDialogPrimitive.Portal>
-          </AlertDialog>
-
-          <DialogContent className="w-[95vw] sm:max-w-[560px] max-h-[90vh] overflow-y-auto"
-            onInteractOutside={(e) => {
-              if (agentNotFoundOpen) e.preventDefault();
-            }}
-            onEscapeKeyDown={(e) => {
-              if (agentNotFoundOpen) e.preventDefault();
-            }}
-          >
+          <DialogContent className="w-[95vw] sm:max-w-[560px] max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Ajouter un agent</DialogTitle>
               <DialogDescription>

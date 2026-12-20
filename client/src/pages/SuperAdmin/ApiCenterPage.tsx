@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
@@ -13,6 +13,7 @@ import {
   GitBranch,
   KeyRound,
   Lock,
+  RefreshCw,
   Search,
   ShieldCheck,
   WifiOff,
@@ -257,6 +258,9 @@ function methodColorClass(method: string): string {
 
 export default function ApiCenterPage() {
   const queryClient = useQueryClient();
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" ? navigator.onLine === false : false
+  );
   const [windowHours, setWindowHours] = useState<string>("24");
   const [summaryModalOpen, setSummaryModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("overview");
@@ -265,6 +269,18 @@ export default function ApiCenterPage() {
   const [eventMethodFilter, setEventMethodFilter] = useState<string>("ALL");
   const [eventVersionFilter, setEventVersionFilter] = useState<string>("ALL");
   const [eventStatusFilter, setEventStatusFilter] = useState<string>("");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
 
   const overviewQuery = useQuery({
     queryKey: ["/api/v1/superadmin/api-center/overview", windowHours],
@@ -353,21 +369,23 @@ export default function ApiCenterPage() {
   });
 
   const filteredEndpoints = useMemo(() => {
-    const list = endpointsQuery.data?.endpoints ?? [];
+    const raw = endpointsQuery.data?.endpoints;
+    const list = Array.isArray(raw) ? raw : [];
     const q = endpointSearch.trim().toLowerCase();
     return list.filter((ep) => {
       if (methodFilter !== "ALL" && ep.method !== methodFilter) return false;
       if (!q) return true;
       return (
-        ep.path.toLowerCase().includes(q) ||
-        ep.tag.toLowerCase().includes(q) ||
-        ep.summary.toLowerCase().includes(q)
+        String(ep.path || "").toLowerCase().includes(q) ||
+        String(ep.tag || "").toLowerCase().includes(q) ||
+        String(ep.summary || "").toLowerCase().includes(q)
       );
     });
   }, [endpointsQuery.data, endpointSearch, methodFilter]);
 
   const chartSeries = useMemo(() => {
-    return (performanceQuery.data?.series ?? []).map((item) => ({
+    const raw = performanceQuery.data?.series;
+    return (Array.isArray(raw) ? raw : []).map((item) => ({
       ...item,
       label: formatDateTime(item.bucket),
     }));
@@ -382,8 +400,50 @@ export default function ApiCenterPage() {
       ? overviewQuery.data
       : undefined;
 
+  const hasApiLoadError =
+    isOffline ||
+    overviewQuery.isError ||
+    authDomainsQuery.isError ||
+    endpointsQuery.isError ||
+    idempotencyQuery.isError ||
+    conflictsQuery.isError ||
+    syncQuery.isError ||
+    eventsQuery.isError;
+
+  const handleRetryAll = () => {
+    void queryClient.invalidateQueries({
+      predicate: (q) =>
+        Array.isArray(q.queryKey) &&
+        typeof q.queryKey[0] === "string" &&
+        q.queryKey[0].includes("/api-center/"),
+    });
+  };
+
   return (
     <div className="space-y-5 w-full px-2 sm:px-4 py-3">
+      {/* Bandeau hors-ligne / erreur réseau non bloquant */}
+      {hasApiLoadError && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <WifiOff className="h-4 w-4 shrink-0 text-amber-600" />
+            <span className="leading-snug">
+              {isOffline
+                ? "Connexion Internet requise pour charger les statistiques API en temps réel. Les dernières données disponibles sont affichées."
+                : "Certaines statistiques API n'ont pas pu être actualisées (serveur momentanément injoignable)."}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleRetryAll}
+            className="h-8 bg-white border-amber-300 text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+            Réessayer
+          </Button>
+        </div>
+      )}
       {/* En-tête épuré */}
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <p className="text-sm text-muted-foreground">
@@ -625,9 +685,9 @@ export default function ApiCenterPage() {
               </CardHeader>
               <CardContent className="space-y-3">
                 {(overview?.byVersion ?? []).length > 0 ? (
-                  overview!.byVersion.map((v) => {
-                    const total = overview!.summary.totalRequests || 1;
-                    const pct = Math.round((v.count / total) * 100);
+                  (overview?.byVersion ?? []).map((v) => {
+                    const total = overview?.summary?.totalRequests || 1;
+                    const pct = Math.round(((v.count ?? 0) / total) * 100);
                     return (
                       <div key={v.apiVersion} className="space-y-1">
                         <div className="flex justify-between text-sm">
@@ -751,15 +811,15 @@ export default function ApiCenterPage() {
               <CardContent className="space-y-2 text-sm">
                 <div className="flex justify-between">
                   <span>Erreurs 401 (non authentifié)</span>
-                  <Badge variant="secondary">{authDomainsQuery.data?.authErrors.unauthorized401 ?? 0}</Badge>
+                  <Badge variant="secondary">{authDomainsQuery.data?.authErrors?.unauthorized401 ?? 0}</Badge>
                 </div>
                 <div className="flex justify-between">
                   <span>Erreurs 403 (accès refusé)</span>
-                  <Badge variant="destructive">{authDomainsQuery.data?.authErrors.forbidden403 ?? 0}</Badge>
+                  <Badge variant="destructive">{authDomainsQuery.data?.authErrors?.forbidden403 ?? 0}</Badge>
                 </div>
                 <div className="flex justify-between pt-2 border-t">
                   <span>Sessions actives (agrégées)</span>
-                  <span className="font-semibold">{authDomainsQuery.data?.activeSessions.totalActive ?? 0}</span>
+                  <span className="font-semibold">{authDomainsQuery.data?.activeSessions?.totalActive ?? 0}</span>
                 </div>
               </CardContent>
             </Card>
@@ -831,14 +891,14 @@ export default function ApiCenterPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {(authDomainsQuery.data?.xDomainSignals.items ?? []).map((item) => (
+                    {(authDomainsQuery.data?.xDomainSignals?.items ?? []).map((item) => (
                       <TableRow key={item.xDomainHeader}>
                         <TableCell className="font-mono text-xs">{item.xDomainHeader}</TableCell>
                         <TableCell className="text-right">{item.count}</TableCell>
                         <TableCell className="text-right">{item.errors403}</TableCell>
                       </TableRow>
                     ))}
-                    {(authDomainsQuery.data?.xDomainSignals.items ?? []).length === 0 && (
+                    {(authDomainsQuery.data?.xDomainSignals?.items ?? []).length === 0 && (
                       <TableRow>
                         <TableCell colSpan={3} className="text-center text-muted-foreground py-4">
                           Aucun signal `X-Domain` enregistré.
@@ -862,7 +922,7 @@ export default function ApiCenterPage() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="text-2xl font-bold">
-                {idempotencyQuery.data?.summary.total ?? 0}
+                {idempotencyQuery.data?.summary?.total ?? 0}
               </CardContent>
             </Card>
             <Card>
@@ -870,7 +930,7 @@ export default function ApiCenterPage() {
                 <CardTitle className="text-sm">Terminées (`completed`)</CardTitle>
               </CardHeader>
               <CardContent className="text-2xl font-bold text-emerald-500">
-                {idempotencyQuery.data?.summary.completed ?? 0}
+                {idempotencyQuery.data?.summary?.completed ?? 0}
               </CardContent>
             </Card>
             <Card>
@@ -878,7 +938,7 @@ export default function ApiCenterPage() {
                 <CardTitle className="text-sm">En cours (`processing`)</CardTitle>
               </CardHeader>
               <CardContent className="text-2xl font-bold text-amber-500">
-                {idempotencyQuery.data?.summary.processing ?? 0}
+                {idempotencyQuery.data?.summary?.processing ?? 0}
               </CardContent>
             </Card>
             <Card>
@@ -886,7 +946,7 @@ export default function ApiCenterPage() {
                 <CardTitle className="text-sm">Expirées (&gt; 72h)</CardTitle>
               </CardHeader>
               <CardContent className="text-2xl font-bold text-muted-foreground">
-                {idempotencyQuery.data?.summary.expired ?? 0}
+                {idempotencyQuery.data?.summary?.expired ?? 0}
               </CardContent>
             </Card>
           </div>
@@ -954,7 +1014,7 @@ export default function ApiCenterPage() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="text-2xl font-bold">
-                {conflictsQuery.data?.summary.total409 ?? 0}
+                {conflictsQuery.data?.summary?.total409 ?? 0}
               </CardContent>
             </Card>
             <Card>
@@ -962,7 +1022,7 @@ export default function ApiCenterPage() {
                 <CardTitle className="text-sm">`VERSION_CONFLICT` (Lot 3)</CardTitle>
               </CardHeader>
               <CardContent className="text-2xl font-bold text-amber-500">
-                {conflictsQuery.data?.summary.versionConflicts ?? 0}
+                {conflictsQuery.data?.summary?.versionConflicts ?? 0}
               </CardContent>
             </Card>
             <Card>
@@ -970,7 +1030,7 @@ export default function ApiCenterPage() {
                 <CardTitle className="text-sm">`IDEMPOTENCY_CONCURRENT_IN_PROGRESS`</CardTitle>
               </CardHeader>
               <CardContent className="text-2xl font-bold text-sky-500">
-                {conflictsQuery.data?.summary.idempotencyConcurrent ?? 0}
+                {conflictsQuery.data?.summary?.idempotencyConcurrent ?? 0}
               </CardContent>
             </Card>
           </div>
@@ -1112,9 +1172,9 @@ export default function ApiCenterPage() {
                   </CardTitle>
                   <CardDescription>
                     {openApiQuery.data?.info?.title ?? "SCODI API"} -{" "}
-                    {openApiQuery.data?.stats.paths ?? 0} chemins,{" "}
-                    {openApiQuery.data?.stats.operations ?? 0} opérations,{" "}
-                    {openApiQuery.data?.stats.schemas ?? 0} schémas
+                    {openApiQuery.data?.stats?.paths ?? 0} chemins,{" "}
+                    {openApiQuery.data?.stats?.operations ?? 0} opérations,{" "}
+                    {openApiQuery.data?.stats?.schemas ?? 0} schémas
                   </CardDescription>
                 </div>
                 <Button
