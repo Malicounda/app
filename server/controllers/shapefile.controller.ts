@@ -1,25 +1,26 @@
 import { sql } from 'drizzle-orm';
 import { Request, Response } from 'express';
-import proj4 from 'proj4';
 import shapefile from 'shapefile';
 import { db } from '../db.js';
+import {
+  cleanFeatureProperties,
+  computeGeometryMetrics,
+  detectDbfEncoding,
+  normalizeRingCoords,
+  reprojectGeometry,
+} from '../lib/shapefileUtils.js';
 import {
   detectShapefileProjection,
   extractFirstCoordFromGeometry,
   syncZoneMetricsAndAdmin,
 } from '../lib/zoneGeometryIntegrity.js';
 
-// Définir les projections
-proj4.defs('EPSG:32628', '+proj=utm +zone=28 +datum=WGS84 +units=m +no_defs');
-proj4.defs('EPSG:32629', '+proj=utm +zone=29 +datum=WGS84 +units=m +no_defs');
-proj4.defs('EPSG:4326', '+proj=longlat +datum=WGS84 +no_defs');
-proj4.defs('EPSG:3857', '+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs');
-
 interface ShapefileFiles {
   shp?: Express.Multer.File[];
   shx?: Express.Multer.File[];
   dbf?: Express.Multer.File[];
   prj?: Express.Multer.File[];
+  cpg?: Express.Multer.File[];
 }
 
 function getPropertyCaseInsensitive(properties: Record<string, any> | undefined, candidates: string[]): any {
@@ -57,20 +58,6 @@ function extractFeatureName(
   }
   const safeLayer = String(fallbackLayerName || '').trim();
   return safeLayer || `${entityLabel} ${index + 1}`;
-}
-
-function normalizeRingCoords(ring: number[][]): number[][] {
-  const pts = (Array.isArray(ring) ? ring : [])
-    .filter((c) => Array.isArray(c) && Number.isFinite(Number(c[0])) && Number.isFinite(Number(c[1])))
-    .map((c) => [Number(c[0]), Number(c[1])]);
-  if (pts.length >= 3) {
-    const first = pts[0];
-    const last = pts[pts.length - 1];
-    if (first[0] !== last[0] || first[1] !== last[1]) {
-      pts.push([first[0], first[1]]);
-    }
-  }
-  return pts;
 }
 
 // Fonction pour calculer le centroïde d'une géométrie
@@ -194,56 +181,6 @@ function geometryToWKT(geometry: any): string {
   }
 
   throw new Error(`Type de géométrie non supporté: ${geometry.type}`);
-}
-
-// Fonction pour reprojeter une géométrie
-function reprojectGeometry(geometry: any, fromProj: string, toProj: string): any {
-  if (!geometry) return geometry;
-  const reprojectCoord = (coord: number[]) => {
-    const [x, y] = proj4(fromProj, toProj, [Number(coord[0]), Number(coord[1])]);
-    return [x, y];
-  };
-
-  if (geometry.type === 'Point') {
-    return {
-      type: 'Point',
-      coordinates: reprojectCoord(geometry.coordinates)
-    };
-  }
-
-  if (geometry.type === 'LineString' || geometry.type === 'MultiPoint') {
-    return {
-      type: geometry.type,
-      coordinates: (geometry.coordinates || []).map(reprojectCoord)
-    };
-  }
-
-  if (geometry.type === 'MultiLineString') {
-    return {
-      type: 'MultiLineString',
-      coordinates: (geometry.coordinates || []).map((line: number[][]) => line.map(reprojectCoord))
-    };
-  }
-
-  if (geometry.type === 'Polygon') {
-    return {
-      type: 'Polygon',
-      coordinates: geometry.coordinates.map((ring: number[][]) =>
-        ring.map(reprojectCoord)
-      )
-    };
-  }
-
-  if (geometry.type === 'MultiPolygon') {
-    return {
-      type: 'MultiPolygon',
-      coordinates: geometry.coordinates.map((polygon: number[][][]) =>
-        polygon.map((ring: number[][]) => ring.map(reprojectCoord))
-      )
-    };
-  }
-
-  return geometry;
 }
 
 // Heuristique: deviner la projection source (4326 vs 32628 vs 3857) à partir des coordonnées
@@ -503,14 +440,32 @@ function parseJsonObject<T = Record<string, any>>(raw: any): T {
   return {} as T;
 }
 
+function parseJsonArray<T = number>(raw: any): T[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw as T[];
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as T[];
+    } catch {}
+  }
+  return [];
+}
+
 async function parseShapefileInput(files: ShapefileFiles, projectionHint?: string) {
   const shpBuffer = files.shp![0].buffer;
   const dbfBuffer = files.dbf![0].buffer;
-  const source = await shapefile.open(shpBuffer, dbfBuffer);
+  const cpgBuffer = files.cpg?.[0]?.buffer;
+  const detectedEncoding = detectDbfEncoding(dbfBuffer, cpgBuffer);
+  const source = await shapefile.open(shpBuffer, dbfBuffer, { encoding: detectedEncoding });
   const features: any[] = [];
   let result = await source.read();
   while (!result.done) {
-    features.push(result.value);
+    const feat = result.value;
+    if (feat && typeof feat === 'object') {
+      feat.properties = cleanFeatureProperties(feat.properties);
+    }
+    features.push(feat);
     result = await source.read();
   }
 
@@ -528,7 +483,7 @@ async function parseShapefileInput(files: ShapefileFiles, projectionHint?: strin
   const firstCoord = firstGeomFeature ? extractFirstCoordFromGeometry(firstGeomFeature.geometry) : null;
   const sourceProj = detectShapefileProjection(prjText, firstCoord, projectionHint);
 
-  return { features, sourceProj };
+  return { features, sourceProj, detectedEncoding };
 }
 
 function suggestMappingForColumns(destTable: DestTable, dbfColumns: string[]): Record<string, string> {
@@ -562,7 +517,7 @@ export async function previewShapefile(req: Request, res: Response) {
       return res.status(400).json({ ok: false, error: 'Table de destination invalide ou manquante.' });
     }
 
-    const { features, sourceProj } = await parseShapefileInput(files, projection);
+    const { features, sourceProj, detectedEncoding } = await parseShapefileInput(files, projection);
     const validFeatures = features.filter((f) => Boolean(f?.geometry));
 
     const colsSet = new Set<string>();
@@ -574,10 +529,16 @@ export async function previewShapefile(req: Request, res: Response) {
       }
     }
     const dbfColumns = Array.from(colsSet);
-    const sampleRows = validFeatures.slice(0, 500).map((f, idx) => ({
-      __rowIndex: idx,
-      ...(f.properties || {}),
-    }));
+    const sampleRows = validFeatures.slice(0, 1000).map((f, idx) => {
+      const metrics = computeGeometryMetrics(f.geometry, sourceProj);
+      return {
+        __rowIndex: idx,
+        __geomType: metrics.geomType,
+        __computedSurfaceHa: metrics.surfaceHa,
+        __computedPerimeterM: metrics.perimeterM,
+        ...(f.properties || {}),
+      };
+    });
 
     const targetSchema = TABLE_TARGET_FIELDS[destTable as DestTable].map(({ key, label, required, hint }) => ({
       key,
@@ -593,6 +554,7 @@ export async function previewShapefile(req: Request, res: Response) {
       dbfColumns,
       sampleRows,
       sourceProj,
+      detectedEncoding,
       targetSchema,
       suggestedMapping,
     });
@@ -610,6 +572,11 @@ export async function uploadShapefile(req: Request, res: Response) {
     const columnMapping = parseJsonObject<Record<string, string>>(req.body.columnMapping);
     const defaultValues = parseJsonObject<Record<string, string>>(req.body.defaultValues);
     const rowOverrides = parseJsonObject<Record<string, Record<string, string>>>(req.body.rowOverrides);
+    const excludedRowSet = new Set<number>(
+      parseJsonArray<number>(req.body.excludedRowIndices)
+        .map((n) => Number(n))
+        .filter((n) => Number.isInteger(n) && n >= 0)
+    );
     const shouldAutoGenCode = String(autoGenerateCode ?? 'true') !== 'false';
 
     console.log('📁 Upload shapefile - Table:', destTable, 'Couche:', layerName, 'Projection:', projection);
@@ -735,6 +702,9 @@ export async function uploadShapefile(req: Request, res: Response) {
         continue;
       }
       validFeatureIdx++;
+      if (excludedRowSet.has(validFeatureIdx)) {
+        continue;
+      }
       try {
         // Reprojeter la géométrie vers UTM 28N seulement si nécessaire
         let geometry = feature.geometry;

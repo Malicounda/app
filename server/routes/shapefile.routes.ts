@@ -16,7 +16,8 @@ const shapefileFields = upload.fields([
   { name: 'shp', maxCount: 1 },
   { name: 'shx', maxCount: 1 },
   { name: 'dbf', maxCount: 1 },
-  { name: 'prj', maxCount: 1 }
+  { name: 'prj', maxCount: 1 },
+  { name: 'cpg', maxCount: 1 }
 ]);
 
 // Route pour prévisualiser les colonnes .dbf et les premières lignes avant import

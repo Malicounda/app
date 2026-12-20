@@ -1,5 +1,6 @@
 import AddAgentForm from "@/components/agents/AddAgentForm";
 import HuntingCampaignCard from "@/components/settings/HuntingCampaignCard";
+import ExportActionPoliciesCard from "@/components/superadmin/ExportActionPoliciesCard";
 import NavMenuVisibilityTab from "@/components/superadmin/NavMenuVisibilityTab";
 import PartnerApiAccountsTab, { type PartnerDirectoryItem } from "@/components/superadmin/PartnerApiAccountsTab";
 import { MsnBuddyIcon } from "@/components/superadmin/PartnerAllowedContactsManager";
@@ -1357,7 +1358,10 @@ export default function Accounts() {
         </div>
 
         <TabsContent value="options" className="mt-0 space-y-6">
-          {/* Options administratives globales (agents, carte zones protégées & amodiataires) */}
+          {/* 1. Campagne Cynégétique de Chasse (en tête de section) */}
+          <HuntingCampaignCard />
+
+          {/* 2. Options administratives globales (agents, carte zones protégées & amodiataires) */}
           <Card className="min-w-0 overflow-hidden">
             <CardHeader className="p-4 sm:p-6">
               <CardTitle>Options administratives</CardTitle>
@@ -1484,8 +1488,8 @@ export default function Accounts() {
             </CardContent>
           </Card>
 
-          {/* Campagne Cynégétique de Chasse (déplacée depuis Paramètres) */}
-          <HuntingCampaignCard />
+          {/* 3. Contrôle des Exports (CSV / Excel) & Impressions (déplacé depuis Contrôle des Domaines) */}
+          {isViewerSuperAdmin && <ExportActionPoliciesCard />}
         </TabsContent>
 
         <TabsContent value="users" className="mt-0">
