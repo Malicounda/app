@@ -42,12 +42,13 @@ const uploadsRootDir = path.resolve(projectRootDir, 'uploads');
 const resolveStoredPath = (storagePath: string): string => {
   if (!storagePath) return storagePath;
   if (path.isAbsolute(storagePath)) return storagePath;
-
-  const candidateFromProjectRoot = path.resolve(projectRootDir, storagePath);
-  if (fs.existsSync(candidateFromProjectRoot)) return candidateFromProjectRoot;
-
-  const candidateFromCwd = path.resolve(process.cwd(), storagePath);
-  return candidateFromCwd;
+  const normalizedRel = storagePath.replace(/^[/\\]+/, '');
+  const roots = [projectRootDir, path.resolve(projectRootDir, '..'), process.cwd()];
+  for (const root of roots) {
+    const candidate = path.resolve(root, normalizedRel);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return path.resolve(process.cwd(), normalizedRel);
 };
 
 // =====================================================
@@ -654,23 +655,36 @@ export const serveCodeDocument = async (req: Request, res: Response) => {
     }
     const doc = row.rows[0];
     const safeFilename = String(doc.filename || 'document').replace(/[\r\n"]/g, '_');
+    const asciiFilename =
+      safeFilename
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^\x20-\x7E]/g, '_')
+        .replace(/[\\"]/g, '_')
+        .trim() || 'document';
+    const effectiveMime =
+      doc.mime || (/\.pdf$/i.test(safeFilename) ? 'application/pdf' : null);
 
     const applyHeaders = () => {
-      if (doc.mime) {
-        res.type(doc.mime);
+      if (effectiveMime) {
+        res.type(effectiveMime);
       }
-      if (doc.mime && (doc.mime.startsWith('image/') || doc.mime === 'application/pdf')) {
-        res.setHeader('Content-Disposition', `inline; filename="${safeFilename}"`);
-      } else {
-        res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
-      }
+      const disposition =
+        effectiveMime && (effectiveMime.startsWith('image/') || effectiveMime === 'application/pdf')
+          ? 'inline'
+          : 'attachment';
+      res.setHeader(
+        'Content-Disposition',
+        `${disposition}; filename="${asciiFilename}"; filename*=UTF-8''${encodeURIComponent(safeFilename)}`
+      );
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      res.setHeader('Cache-Control', 'private, max-age=300');
     };
 
     if (doc.file_data) {
       const buffer = await resolveStoredBinary(doc.file_data);
       if (buffer && buffer.length > 0) {
         applyHeaders();
-        res.setHeader('Cache-Control', 'private, max-age=300');
         return res.send(buffer);
       }
     }

@@ -11,6 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { apiRequest } from '@/lib/api';
+import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import { getApiBaseUrl } from '@/utils/environment';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -28,13 +29,16 @@ import {
   MapPin,
   Minus,
   Plus,
+  RotateCcw,
   Search,
   Shield,
   Trash2,
   Upload,
   User,
   Users,
-  X
+  X,
+  ZoomIn,
+  ZoomOut
 } from 'lucide-react';
 import proj4 from 'proj4';
 import { useCallback, useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react';
@@ -235,6 +239,8 @@ export default function Infractions() {
   const [loadingCodeDoc, setLoadingCodeDoc] = useState(false);
   const [codeDocLoadError, setCodeDocLoadError] = useState<string | null>(null);
   const [uploadingCodeDoc, setUploadingCodeDoc] = useState(false);
+  const [codeDocZoom, setCodeDocZoom] = useState(100);
+  const [showCodeDocList, setShowCodeDocList] = useState(true);
   const [openAgentsModal, setOpenAgentsModal] = useState(false);
   const [selectedContrevenantIds, setSelectedContrevenantIds] = useState<string[]>([]);
   const [contrevenantPage, setContrevenantPage] = useState(1);
@@ -403,40 +409,7 @@ export default function Infractions() {
     }
   }, [openCreateInfraction]);
 
-  // Compute server base URL (without /api) for static uploads
-  const getServerBaseUrlForUploads = (): string => {
-    try {
-      const envBase = getApiBaseUrl();
-      if (envBase && typeof envBase === 'string' && /^https?:\/\//i.test(envBase)) {
-        const base = envBase.replace(/\/+$/, '');
-        return base.replace(/\/api(?:\/v1)?$/i, '');
-      }
-    } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-    try {
-      const loc = typeof window !== 'undefined' ? window.location : undefined as any;
-      if (loc && (loc.port === '5173' || loc.port === '5174')) {
-        // En développement (Vite) on passe par le proxy /api, donc URL relative
-        return '';
-      }
-      // Same-origin fallback
-      if (loc) return `${loc.protocol}//${loc.host}`;
-    } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-    return '';
-  };
-
   const filteredCodeDocuments = useMemo(() => codeDocuments, [codeDocuments]);
-
-  const buildPdfViewerUrl = (base: string): string => {
-    if (!base) return base;
-    const [path, fragment = ''] = base.split('#', 2);
-    const params = new URLSearchParams(fragment);
-    params.set('toolbar', '0');
-    params.set('navpanes', '0');
-    params.set('scrollbar', '1');
-    params.set('zoom', '95');
-    const serialized = params.toString();
-    return serialized ? `${path}#${serialized}` : `${path}#toolbar=0&navpanes=0&scrollbar=1&zoom=95`;
-  };
 
   // Charger le document sélectionné en Blob authentifié (fiable Web, Desktop & Mobile pour PDF/images)
   useEffect(() => {
@@ -444,38 +417,27 @@ export default function Infractions() {
     let revoked: string | null = null;
     const load = async () => {
       try {
-        if (!selectedCodeDocument) {
+        setCodeDocZoom(100);
+        if (!selectedCodeDocument?.id) {
           setSelectedCodeDocUrl('');
           setCodeDocLoadError(null);
           setLoadingCodeDoc(false);
-          return;
-        }
-        const url = getCodeDocUrl(selectedCodeDocument);
-        if (!url) {
-          setSelectedCodeDocUrl('');
-          setCodeDocLoadError("URL du document indisponible.");
           return;
         }
 
         setLoadingCodeDoc(true);
         setCodeDocLoadError(null);
 
-        let token: string | null = null;
-        try {
-          token = localStorage.getItem('token') || sessionStorage.getItem('token');
-        } catch {}
-
-        const headers: Record<string, string> = {
-          'Cache-Control': 'no-cache',
-          'Pragma': 'no-cache',
-        };
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-
-        const resp = await fetch(url, {
-          credentials: 'include',
-          cache: 'no-store',
-          headers,
-        });
+        const resp = await authenticatedFetch(
+          `/api/infractions/codes/documents/${selectedCodeDocument.id}/file`,
+          {
+            cache: 'no-store',
+            headers: {
+              'Cache-Control': 'no-cache',
+              Pragma: 'no-cache',
+            },
+          }
+        );
         if (cancelled) return;
         if (!resp.ok) {
           setSelectedCodeDocUrl('');
@@ -569,18 +531,6 @@ export default function Infractions() {
     } catch {
       toast({ title: 'Erreur', description: 'Suppression impossible.', variant: 'destructive' });
     }
-  };
-
-  // Build a safe preview URL for code documents using the API endpoint
-  const getCodeDocUrl = (doc: any): string => {
-    try {
-      if (!doc?.id) return '';
-      const server = getServerBaseUrlForUploads();
-      const base = server || '';
-      return `${base}/api/infractions/codes/documents/${doc.id}/file`;
-    } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-      return '';
-     }
   };
 
   // Form states
@@ -5757,58 +5707,120 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
           </DialogContent>
         </Dialog>
 
-        {/* Dialog Documents d'un Code d'infraction */}
+        {/* Dialog Documents d'un Code d'infraction (lecteur pleine largeur + zoom identique e-CITES) */}
         <Dialog open={openViewCodeDocs} onOpenChange={setOpenViewCodeDocs}>
-          <DialogContent className="max-w-5xl w-[95vw] md:w-[80vw] h-[90vh] max-h-[90vh] p-6 flex flex-col overflow-hidden">
-            <DialogHeader>
-              <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                <DialogTitle>Documents - {selectedCodeForDocs?.code || ''}</DialogTitle>
-                <div className="flex flex-wrap items-center gap-2 md:mr-10">
-                  {isAdmin && selectedCodeForDocs?.id && (
-                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0">
-                      {uploadingCodeDoc ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Plus className="w-3.5 h-3.5" />
-                      )}
-                      <span>{uploadingCodeDoc ? 'Envoi...' : 'Ajouter PDF / Image'}</span>
-                      <input
-                        type="file"
-                        multiple
-                        accept="application/pdf,image/*"
-                        disabled={uploadingCodeDoc}
-                        className="hidden"
-                        onChange={(e) => {
-                          void handleUploadDocumentsForCode(selectedCodeForDocs.id, e.target.files);
-                          e.target.value = '';
-                        }}
-                      />
-                    </label>
-                  )}
-                  {selectedCodeDocument && selectedCodeDocUrl && (
-                    <>
-                      <a
-                        href={selectedCodeDocUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-3 py-1 border rounded text-sm hover:bg-gray-50 whitespace-nowrap shrink-0"
-                      >
-                        Ouvrir dans un nouvel onglet
-                      </a>
-                      <a
-                        href={selectedCodeDocUrl}
-                        download={selectedCodeDocument.filename || 'document'}
-                        className="px-3 py-1 border rounded text-sm hover:bg-gray-50 whitespace-nowrap shrink-0"
-                      >
-                        Télécharger
-                      </a>
-                    </>
-                  )}
-                </div>
+          <DialogContent className="w-[calc(100vw-1.5rem)] max-w-5xl h-[88dvh] max-h-[calc(100dvh-2rem-var(--app-safe-top)-var(--app-safe-bottom))] p-0 gap-0 flex flex-col overflow-hidden bg-white">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 pr-12 border-b bg-slate-50">
+              <DialogHeader className="text-left min-w-0 flex-1 space-y-0">
+                <DialogTitle className="text-xs sm:text-sm font-semibold truncate">
+                  {selectedCodeDocument?.filename || `Documents — ${selectedCodeForDocs?.code || ''}`}
+                </DialogTitle>
+                {selectedCodeForDocs?.code && selectedCodeDocument?.filename && (
+                  <p className="text-[11px] text-slate-500 truncate">{selectedCodeForDocs.code}</p>
+                )}
+              </DialogHeader>
+              <div className="flex flex-wrap items-center gap-1 shrink-0">
+                {codeDocuments.length > 1 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setShowCodeDocList((v) => !v)}
+                    className="h-7 px-2 text-xs whitespace-nowrap mr-1"
+                  >
+                    <FileText className="w-3.5 h-3.5 mr-1" />
+                    {showCodeDocList ? `Masquer liste (${codeDocuments.length})` : `Documents (${codeDocuments.length})`}
+                  </Button>
+                )}
+                {selectedCodeDocument && selectedCodeDocUrl && (
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={codeDocZoom <= 50}
+                      onClick={() => setCodeDocZoom((z) => Math.max(50, z - 25))}
+                      className="h-7 w-7 p-0"
+                      aria-label="Dézoomer"
+                      title="Dézoomer"
+                    >
+                      <ZoomOut className="w-3.5 h-3.5" />
+                    </Button>
+                    <span className="text-[11px] font-medium tabular-nums w-11 text-center text-slate-700">
+                      {codeDocZoom}%
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={codeDocZoom >= 300}
+                      onClick={() => setCodeDocZoom((z) => Math.min(300, z + 25))}
+                      className="h-7 w-7 p-0"
+                      aria-label="Zoomer"
+                      title="Zoomer"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setCodeDocZoom(100)}
+                      className="h-7 w-7 p-0"
+                      aria-label="Réinitialiser le zoom"
+                      title="Réinitialiser (100%)"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </Button>
+                    <a
+                      href={selectedCodeDocUrl}
+                      download={selectedCodeDocument.filename || 'document'}
+                      className="inline-flex items-center gap-1 h-7 px-2 border border-slate-300 rounded-md bg-white text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap shrink-0 ml-1"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Télécharger</span>
+                    </a>
+                  </>
+                )}
+                {isAdmin && selectedCodeForDocs?.id && (
+                  <label className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 ml-1">
+                    {uploadingCodeDoc ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5" />
+                    )}
+                    <span>{uploadingCodeDoc ? 'Envoi...' : 'Ajouter'}</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept="application/pdf,image/*"
+                      disabled={uploadingCodeDoc}
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleUploadDocumentsForCode(selectedCodeForDocs.id, e.target.files);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                )}
+                {isAdmin && selectedCodeForDocs?.id && codeDocuments.length === 1 && selectedCodeDocument && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void handleDeleteDocumentForCode(selectedCodeDocument.id, selectedCodeForDocs.id)}
+                    className="h-7 w-7 p-0 text-red-600 hover:bg-red-50 ml-0.5 shrink-0"
+                    aria-label="Supprimer ce document"
+                    title="Supprimer ce document"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </Button>
+                )}
               </div>
-            </DialogHeader>
+            </div>
+
             {codeDocuments.length === 0 ? (
-              <div className="flex-1 flex items-center justify-center text-gray-500">
+              <div className="flex-1 flex items-center justify-center text-gray-500 p-4">
                 <div className="text-center space-y-3">
                   <FileText className="w-12 h-12 mx-auto text-gray-300" />
                   <p className="text-sm font-medium text-slate-700">Aucun document disponible pour ce code</p>
@@ -5836,88 +5848,104 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                 </div>
               </div>
             ) : (
-              <div className="flex-1 flex flex-col md:flex-row gap-4 overflow-hidden">
-                <div className="md:w-64 flex-shrink-0 flex flex-col overflow-hidden">
-                  <div className="space-y-2 overflow-y-auto pr-1">
-                    {filteredCodeDocuments.length === 0 ? (
-                      <div className="text-sm text-gray-500 text-center py-6 px-3">
-                        Aucun document ne correspond à votre recherche
-                      </div>
-                    ) : (
-                      filteredCodeDocuments.map((doc: any) => (
-                        <div
-                          key={doc.id}
-                          className={`w-full flex items-center justify-between gap-1 px-2.5 py-2 rounded border ${selectedCodeDocument?.id === doc.id ? 'bg-blue-50 border-blue-300' : 'bg-white hover:bg-gray-50'}`}
+              <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden bg-slate-100/80">
+                {(codeDocuments.length > 1 && showCodeDocList) && (
+                  <div className="md:w-60 shrink-0 border-b md:border-b-0 md:border-r bg-white p-2.5 overflow-y-auto max-h-40 md:max-h-none space-y-1.5">
+                    {filteredCodeDocuments.map((doc: any) => (
+                      <div
+                        key={doc.id}
+                        className={`w-full flex items-center justify-between gap-1 px-2.5 py-2 rounded-lg border text-xs transition-colors ${
+                          selectedCodeDocument?.id === doc.id
+                            ? 'bg-teal-50 border-teal-300 text-teal-950'
+                            : 'bg-white border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCodeDocument(doc)}
+                          className="flex-1 min-w-0 text-left flex items-center gap-2"
                         >
+                          <FileText className="w-4 h-4 text-teal-700 shrink-0" />
+                          <div className="min-w-0">
+                            <p className="font-medium truncate">{doc.filename}</p>
+                            <p className="text-[10px] text-slate-500 truncate">{doc.mime || 'document'}</p>
+                          </div>
+                        </button>
+                        {isAdmin && selectedCodeForDocs?.id && (
                           <button
                             type="button"
-                            onClick={() => setSelectedCodeDocument(doc)}
-                            className="flex-1 min-w-0 text-left flex items-center gap-2"
+                            onClick={() => void handleDeleteDocumentForCode(doc.id, selectedCodeForDocs.id)}
+                            className="p-1 text-red-500 hover:bg-red-50 rounded shrink-0"
+                            title="Supprimer ce document"
                           >
-                            <FileText className="w-4 h-4 text-blue-600 shrink-0" />
-                            <div className="min-w-0">
-                              <p className="text-sm font-medium truncate">{doc.filename}</p>
-                              <p className="text-xs text-gray-500 truncate">{doc.mime || 'document'}</p>
-                            </div>
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
-                          {isAdmin && selectedCodeForDocs?.id && (
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteDocumentForCode(doc.id, selectedCodeForDocs.id)}
-                              className="p-1 text-red-500 hover:bg-red-50 rounded shrink-0"
-                              title="Supprimer ce document"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-                <div className="flex-1 overflow-hidden">
-                  {selectedCodeDocument ? (
-                    <div className="h-full flex flex-col">
-                      <div className="bg-white border rounded p-2 flex-1 flex items-center justify-center overflow-hidden">
-                        {(() => {
-                          if (loadingCodeDoc) {
-                            return (
-                              <div className="flex items-center gap-2 text-slate-500 text-sm">
-                                <Loader2 className="w-4 h-4 animate-spin" />
-                                <span>Chargement du document...</span>
-                              </div>
-                            );
-                          }
-                          if (codeDocLoadError) {
-                            return (
-                              <div className="text-center space-y-2 p-4 max-w-md">
-                                <FileText className="w-10 h-10 mx-auto text-amber-400" />
-                                <p className="text-sm font-medium text-slate-700">{codeDocLoadError}</p>
-                              </div>
-                            );
-                          }
-                          const rawUrl = selectedCodeDocUrl;
-                          if (!rawUrl) {
-                            return <div className="text-gray-500 text-sm">Aperçu indisponible</div>;
-                          }
-
-                          const isImage = String(selectedCodeDocument?.mime || '').startsWith('image/');
-                          const isPdf = String(selectedCodeDocument?.mime || '') === 'application/pdf' || /\.pdf$/i.test(selectedCodeDocument?.filename || '');
-
-                          if (isImage) {
-                            return <img src={rawUrl} alt={selectedCodeDocument?.filename} className="max-h-full max-w-full object-contain" />;
-                          }
-
-                          if (isPdf) {
-                            return <iframe src={rawUrl} title={selectedCodeDocument?.filename || 'Document PDF'} className="w-full h-full border-0" />;
-                          }
-
-                          return <iframe src={rawUrl} className="w-full h-full border-0" title={selectedCodeDocument?.filename} />;
-                        })()}
+                        )}
                       </div>
-                    </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex-1 min-w-0 min-h-0 overflow-auto p-2.5 sm:p-3 flex items-start justify-center">
+                  {selectedCodeDocument ? (
+                    (() => {
+                      if (loadingCodeDoc) {
+                        return (
+                          <div className="my-auto flex items-center gap-2 text-slate-500 text-sm">
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>Chargement du document...</span>
+                          </div>
+                        );
+                      }
+                      if (codeDocLoadError) {
+                        return (
+                          <div className="my-auto text-center space-y-2 p-5 bg-white rounded-xl border max-w-md shadow-xs">
+                            <FileText className="w-10 h-10 mx-auto text-amber-500" />
+                            <p className="text-sm font-medium text-slate-700">{codeDocLoadError}</p>
+                          </div>
+                        );
+                      }
+                      const rawUrl = selectedCodeDocUrl;
+                      if (!rawUrl) {
+                        return <div className="my-auto text-gray-500 text-sm">Aperçu indisponible</div>;
+                      }
+
+                      const isImage = String(selectedCodeDocument?.mime || '').startsWith('image/');
+                      if (isImage) {
+                        return (
+                          <img
+                            src={rawUrl}
+                            alt={selectedCodeDocument?.filename}
+                            style={{
+                              width: codeDocZoom === 100 ? 'auto' : `${codeDocZoom}%`,
+                              maxWidth: codeDocZoom === 100 ? '100%' : 'none',
+                              maxHeight: codeDocZoom === 100 ? '100%' : 'none',
+                            }}
+                            className="rounded-lg bg-white shadow-sm object-contain transition-all duration-150"
+                          />
+                        );
+                      }
+
+                      return (
+                        <div
+                          style={{
+                            width: `${Math.max(100, codeDocZoom)}%`,
+                            minHeight: codeDocZoom > 100 ? `${codeDocZoom}%` : '100%',
+                            transform: codeDocZoom < 100 ? `scale(${codeDocZoom / 100})` : undefined,
+                            transformOrigin: 'top center',
+                          }}
+                          className="h-full bg-white rounded-lg shadow-sm overflow-hidden transition-all duration-150"
+                        >
+                          <iframe
+                            src={rawUrl}
+                            title={selectedCodeDocument?.filename || 'Document PDF'}
+                            className="w-full h-full min-h-[70dvh] border-0"
+                          />
+                        </div>
+                      );
+                    })()
                   ) : (
-                    <div className="h-full flex items-center justify-center text-gray-500">
+                    <div className="my-auto text-gray-500 text-sm">
                       Sélectionnez un document pour l&apos;aperçu
                     </div>
                   )}
