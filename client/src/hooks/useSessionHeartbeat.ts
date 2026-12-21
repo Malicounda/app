@@ -225,6 +225,14 @@ export function useSessionHeartbeat(
           method: "GET",
           cache: "no-store",
         });
+        if (res.status === 401) {
+          if (!cancelled && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+            clearOfflineUnlockVerifier();
+            setLockState("expired");
+            setCountdownSeconds(0);
+          }
+          return;
+        }
         if (!res.ok) return;
         const cfg = (await res.json()) as { inactivityLockMs?: number };
         if (!cancelled && cfg?.inactivityLockMs) {
@@ -254,13 +262,22 @@ export function useSessionHeartbeat(
         void fetchConfig();
       }
     };
+    const onGlobalSessionExpired = () => {
+      if (!cancelled && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+        clearOfflineUnlockVerifier();
+        setLockState("expired");
+        setCountdownSeconds(0);
+      }
+    };
     window.addEventListener("scodi:inactivity-lock-updated", onPolicyUpdated);
+    window.addEventListener("sessionExpired", onGlobalSessionExpired);
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       cancelled = true;
       clearInterval(configPollTimer);
       window.removeEventListener("scodi:inactivity-lock-updated", onPolicyUpdated);
+      window.removeEventListener("sessionExpired", onGlobalSessionExpired);
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
     };

@@ -12,7 +12,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
       position="bottom-right"
       visibleToasts={4}
       duration={4500}
-      closeButton
+      closeButton={false}
       className="toaster group"
       style={{
         zIndex: 100000,
@@ -28,8 +28,6 @@ const Toaster = ({ ...props }: ToasterProps) => {
             "group-[.toast]:bg-slate-900 group-[.toast]:text-white dark:group-[.toast]:bg-slate-100 dark:group-[.toast]:text-slate-950 rounded-lg text-xs font-medium",
           cancelButton:
             "group-[.toast]:bg-slate-100 group-[.toast]:text-slate-700 dark:group-[.toast]:bg-slate-800 dark:group-[.toast]:text-slate-300 rounded-lg text-xs",
-          closeButton:
-            "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100",
         },
       }}
       {...props}

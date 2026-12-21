@@ -598,9 +598,12 @@ export function AuthProvider({
           } catch {}
           setLocation(targetRoute, { replace: true });
 
-          // Nettoyer le token et la session (sans toucher à la file d'attente hors-ligne pendingSync)
+          // Nettoyer le token, les drapeaux de verrouillage d'inactivité et la session (sans toucher à la file hors-ligne pendingSync)
           try {
             localStorage.removeItem("token");
+            localStorage.removeItem("scodi_session_lock_state");
+            localStorage.removeItem("scodi_session_lock_user_id");
+            localStorage.removeItem("scodi_last_activity_at");
           } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
           await clearSession();
           await afterLogoutClearAll();
