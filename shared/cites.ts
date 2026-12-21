@@ -422,6 +422,7 @@ export const CITES_REFERENCE_CATEGORIES = [
   'COUNTRY',
   'PERMIT_STATUS',
   'IDENTITY_DOC_TYPE',
+  'AGENT_ROLE',
 ] as const;
 
 export type CitesReferenceCategory = (typeof CITES_REFERENCE_CATEGORIES)[number];
@@ -497,6 +498,14 @@ export const CITES_REFERENCE_CATEGORY_META: Record<
       "Types de pièces d'identité acceptés pour compléter le profil demandeur (avec option Recto/Verso réglable).",
     codePlaceholder: 'Ex: CNI',
     labelPlaceholder: "Ex: Carte Nationale d'Identité (CNI)",
+  },
+  AGENT_ROLE: {
+    label: 'Fonctions internes CITES (Équipe & Rôles)',
+    shortLabel: 'Fonctions CITES',
+    description:
+      "Libellés dynamiques des fonctions attribuées aux agents dans l'onglet Équipe & Rôles (codes système protégés pour préserver les habilitations).",
+    codePlaceholder: 'Ex: BORDER_OFFICER',
+    labelPlaceholder: 'Ex: Contrôleur frontalier (Case 14)',
   },
 };
 
@@ -584,6 +593,40 @@ export type CitesPdfSectionId =
   | 'border_14_15';
 
 export type CitesPdfCase13Slot = 'authority' | 'signature' | 'qr';
+export type CitesPdfTextAlign = 'left' | 'center' | 'right';
+
+export interface CitesPdfFieldAlignments {
+  case2ValidUntil: CitesPdfTextAlign;
+  case3Importer: CitesPdfTextAlign;
+  case4Exporter: CitesPdfTextAlign;
+  case5Conditions: CitesPdfTextAlign;
+  case5aPurpose: CitesPdfTextAlign;
+  case5bStamp: CitesPdfTextAlign;
+  case6Authority: CitesPdfTextAlign;
+  case15Lta: CitesPdfTextAlign;
+}
+
+export const DEFAULT_CITES_PDF_ALIGNMENTS_SENEGAL: CitesPdfFieldAlignments = {
+  case2ValidUntil: 'left',
+  case3Importer: 'left',
+  case4Exporter: 'left',
+  case5Conditions: 'left',
+  case5aPurpose: 'left',
+  case5bStamp: 'left',
+  case6Authority: 'center',
+  case15Lta: 'center',
+};
+
+export const PRESET_CITES_PDF_ALIGNMENTS_MOROCCO: CitesPdfFieldAlignments = {
+  case2ValidUntil: 'center',
+  case3Importer: 'left',
+  case4Exporter: 'left',
+  case5Conditions: 'left',
+  case5aPurpose: 'center',
+  case5bStamp: 'center',
+  case6Authority: 'center',
+  case15Lta: 'center',
+};
 
 export const CITES_PDF_SECTION_IDS: readonly CitesPdfSectionId[] = [
   'header_1_2',
@@ -718,6 +761,7 @@ export interface CitesPdfTemplateConfig {
   showVerso: boolean;
   customVersoLeftText: string;
   customVersoRightText: string;
+  fieldAlignments: CitesPdfFieldAlignments;
   labels: CitesPdfCustomLabels;
 }
 
@@ -810,6 +854,7 @@ export const DEFAULT_CITES_PDF_TEMPLATE_SENEGAL: CitesPdfTemplateConfig = {
   showVerso: true,
   customVersoLeftText: '',
   customVersoRightText: '',
+  fieldAlignments: { ...DEFAULT_CITES_PDF_ALIGNMENTS_SENEGAL },
   labels: { ...DEFAULT_CITES_PDF_LABELS_SENEGAL },
 };
 
@@ -847,6 +892,7 @@ export const PRESET_CITES_PDF_TEMPLATE_MOROCCO: CitesPdfTemplateConfig = {
   showVerso: true,
   customVersoLeftText: '',
   customVersoRightText: '',
+  fieldAlignments: { ...PRESET_CITES_PDF_ALIGNMENTS_MOROCCO },
   labels: {
     ...DEFAULT_CITES_PDF_LABELS_SENEGAL,
     case1Title: '',
@@ -944,6 +990,23 @@ export function normalizeCitesPdfTemplateConfig(raw: unknown): CitesPdfTemplateC
   const authorityLogoAlign: 'left' | 'center' | 'right' =
     align === 'left' || align === 'right' || align === 'center' ? align : base.authorityLogoAlign;
 
+  const rawAligns =
+    obj.fieldAlignments && typeof obj.fieldAlignments === 'object'
+      ? (obj.fieldAlignments as Record<string, unknown>)
+      : {};
+  const pickAlign = (val: unknown, fallback: CitesPdfTextAlign): CitesPdfTextAlign =>
+    val === 'left' || val === 'center' || val === 'right' ? val : fallback;
+  const fieldAlignments: CitesPdfFieldAlignments = {
+    case2ValidUntil: pickAlign(rawAligns.case2ValidUntil, base.fieldAlignments.case2ValidUntil),
+    case3Importer: pickAlign(rawAligns.case3Importer, base.fieldAlignments.case3Importer),
+    case4Exporter: pickAlign(rawAligns.case4Exporter, base.fieldAlignments.case4Exporter),
+    case5Conditions: pickAlign(rawAligns.case5Conditions, base.fieldAlignments.case5Conditions),
+    case5aPurpose: pickAlign(rawAligns.case5aPurpose, base.fieldAlignments.case5aPurpose),
+    case5bStamp: pickAlign(rawAligns.case5bStamp, base.fieldAlignments.case5bStamp),
+    case6Authority: pickAlign(rawAligns.case6Authority, base.fieldAlignments.case6Authority),
+    case15Lta: pickAlign(rawAligns.case15Lta, base.fieldAlignments.case15Lta),
+  };
+
   return {
     preset,
     accentColor: sanitizeHexColor(obj.accentColor, base.accentColor),
@@ -987,6 +1050,7 @@ export function normalizeCitesPdfTemplateConfig(raw: unknown): CitesPdfTemplateC
       typeof obj.customVersoRightText === 'string'
         ? obj.customVersoRightText.slice(0, 6000)
         : base.customVersoRightText,
+    fieldAlignments,
     labels,
   };
 }

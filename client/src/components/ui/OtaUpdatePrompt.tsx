@@ -80,10 +80,10 @@ export function OtaUpdatePrompt() {
   };
 
   return (
-    <div className="fixed bottom-[calc(0.75rem+var(--app-safe-bottom,env(safe-area-inset-bottom,0px)))] left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-3 w-[min(264px,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] z-[9998] bg-white dark:bg-gray-800 rounded-xl shadow-xl border border-emerald-600/35 px-3 py-2.5 animate-in slide-in-from-bottom-5">
+    <div className="fixed bottom-[calc(0.75rem+var(--app-safe-bottom,env(safe-area-inset-bottom,0px)))] left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-4 w-fit max-w-[calc(100vw-2rem)] z-[9998] bg-white dark:bg-gray-800 rounded-2xl shadow-2xl border border-emerald-600/40 px-4 py-3 animate-in slide-in-from-bottom-5">
       <div className="flex items-center justify-center">
-        <h3 className="min-w-0 font-semibold text-gray-900 dark:text-white flex items-center justify-center gap-1.5 text-xs">
-          <DownloadCloud className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+        <h3 className="min-w-0 font-semibold text-gray-900 dark:text-white flex items-center justify-center gap-1.5 text-xs whitespace-nowrap">
+          <DownloadCloud className="h-4 w-4 text-emerald-600 shrink-0" />
           <span className="truncate">Mise à jour prête (v{manifest.version})</span>
         </h3>
       </div>
@@ -92,10 +92,10 @@ export function OtaUpdatePrompt() {
           size="sm"
           onClick={handleApply}
           disabled={applying}
-          className="h-7 px-4 text-xs bg-emerald-700 hover:bg-emerald-800 text-white gap-1 whitespace-nowrap shrink-0"
+          className="h-8 px-4 rounded-xl text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white gap-1.5 whitespace-nowrap shrink-0 shadow-sm"
         >
-          <RefreshCw className={`h-3 w-3 shrink-0 ${applying ? 'animate-spin' : ''}`} />
-          {applying ? 'Application…' : 'Appliquer'}
+          <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${applying ? 'animate-spin' : ''}`} />
+          {applying ? 'Application...' : 'Appliquer'}
         </Button>
       </div>
     </div>

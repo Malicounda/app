@@ -12,9 +12,11 @@ import {
   normalizeCitesPdfTemplateConfig,
   type CitesPdfCase13Slot,
   type CitesPdfCustomLabels,
+  type CitesPdfFieldAlignments,
   type CitesPdfPresetId,
   type CitesPdfSectionId,
   type CitesPdfTemplateConfig,
+  type CitesPdfTextAlign,
 } from '@shared/cites';
 import {
   AlertDialog,
@@ -34,6 +36,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowDown,
   ArrowLeft,
   ArrowLeftRight,
@@ -61,10 +66,24 @@ import { toast } from 'sonner';
 
 interface CitesPdfTemplateDesignerProps {
   authoritySettings?: any | null;
+  signatories?: any[];
+  borderPosts?: any[];
+  agentRoles?: any[];
   onRefresh: () => void;
 }
 
-const SAMPLE_PREVIEW_PERMIT: CitesPdfPermit = {
+const NEUTRAL_PREVIEW_FIELDS = {
+  signatoryName: '',
+  signatoryTitle: '',
+  signatureImage: null as string | null,
+  stampImage: null as string | null,
+  borderPostName: '',
+  endorsedByName: '',
+  endorsementSignatureImage: null as string | null,
+  endorsementStampImage: null as string | null,
+};
+
+const BASE_SAMPLE_PREVIEW_PERMIT: CitesPdfPermit = {
   permitNumber: 'SN-2026-REX-00001',
   requestNumber: 'DEM-CITES-2026-00001',
   verificationToken: 'DEMO-PREVIEW-SN-2026',
@@ -72,23 +91,23 @@ const SAMPLE_PREVIEW_PERMIT: CitesPdfPermit = {
   permitType: 'REEXPORT',
   otherPermitType: null,
   validUntil: '2026-12-22',
-  importerName: 'Fatou TIAW',
-  importerAddress: 'Rue belle vie, Cotonou',
-  importerCountry: 'BÉNIN',
-  exporterName: 'Abdoulaye SENE',
-  exporterAddress: 'Quartier Gandbyof, Dakar',
+  importerName: "Nom de l'importateur",
+  importerAddress: "Adresse de l'importateur",
+  importerCountry: 'PAYS IMPORTATEUR',
+  exporterName: "Nom de l'exportateur",
+  exporterAddress: "Adresse de l'exportateur",
   exporterCountry: 'SÉNÉGAL',
-  specialConditions: 'Spécimen conforme aux dispositions CITES - transport en caisse homologuée IATA.',
+  specialConditions: 'Conditions particulières CITES',
   purposeCode: 'Z',
   securityStampNumber: 'SN-TS-2026-00001',
   issuePlace: 'Dakar',
   issuedAt: '2026-06-22T10:30:00Z',
-  signatoryName: 'Colonel Baïdy BA',
-  signatoryTitle: 'Directeur des Eaux, Forêts, Chasses et de la Conservation des Sols',
+  signatoryName: null,
+  signatoryTitle: null,
   documentHash: '7a9e4f12b8d0c563a91e4f082c7d6b1345e8a2c901f2b4e5a7c8d9e0f1a2b3c4',
   endorsedAt: '2026-06-28T14:15:00Z',
-  endorsedByName: 'Lt. Mamadou DIALLO',
-  borderPostName: 'Aéroport International Blaise Diagne (AIBD) - Poste DEFCCS',
+  endorsedByName: null,
+  borderPostName: null,
   billOfLadingNumber: 'LTA-235-84920145',
   postEndorsementHash: '9c1d3e5f7a8b0c2d4e6f8a0b1c3d5e7f',
   items: [
@@ -96,7 +115,7 @@ const SAMPLE_PREVIEW_PERMIT: CitesPdfPermit = {
       blockLabel: 'A',
       scientificName: 'Gazella dorcas',
       commonName: 'Gazelle dorcas',
-      description: 'Spécimen vivant, pucé SN-4092',
+      description: 'Spécimen vivant',
       appendix: 'III',
       sourceCode: 'W',
       quantityAuthorized: 1,
@@ -111,6 +130,17 @@ const SAMPLE_PREVIEW_PERMIT: CitesPdfPermit = {
     },
   ],
 };
+
+const ALIGNMENT_FIELDS: ReadonlyArray<{ key: keyof CitesPdfFieldAlignments; label: string }> = [
+  { key: 'case2ValidUntil', label: 'Case 2 - Date de validité' },
+  { key: 'case3Importer', label: 'Case 3 / 3a - Importateur' },
+  { key: 'case4Exporter', label: 'Case 4 - Exportateur' },
+  { key: 'case5Conditions', label: 'Case 5 - Conditions particulières' },
+  { key: 'case5aPurpose', label: 'Case 5a - But de la transaction (ex: Z)' },
+  { key: 'case5bStamp', label: 'Case 5b - Timbre de sécurité N°' },
+  { key: 'case6Authority', label: 'Case 6 - Organe de gestion' },
+  { key: 'case15Lta', label: 'Case 15 - LTA / Connaissement' },
+];
 
 const CASE13_SLOT_LABELS: Record<CitesPdfCase13Slot, string> = {
   authority: 'Autorité & Signataire',
@@ -169,6 +199,9 @@ async function normalizeImageToPngDataUrl(
 
 export default function CitesPdfTemplateDesigner({
   authoritySettings,
+  signatories = [],
+  borderPosts = [],
+  agentRoles = [],
   onRefresh,
 }: CitesPdfTemplateDesignerProps) {
   const initialTemplate = useMemo(
@@ -177,6 +210,8 @@ export default function CitesPdfTemplateDesigner({
   );
 
   const [draft, setDraft] = useState<CitesPdfTemplateConfig>(initialTemplate);
+  const [previewFields, setPreviewFields] = useState(NEUTRAL_PREVIEW_FIELDS);
+  const [previewFieldsOpen, setPreviewFieldsOpen] = useState(false);
   const [editorTab, setEditorTab] = useState<'style' | 'layout' | 'labels' | 'verso'>('style');
   const [previewVersion, setPreviewVersion] = useState<CitesPdfVersion>('latest');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -186,6 +221,46 @@ export default function CitesPdfTemplateDesigner({
   const [restoreDialogOpen, setRestoreDialogOpen] = useState(false);
   const [presetConfirmTarget, setPresetConfirmTarget] = useState<CitesPdfPresetId | null>(null);
   const lastBlobUrlRef = useRef<string | null>(null);
+
+  const buildPreviewPermit = (): CitesPdfPermit => {
+    const base: CitesPdfPermit = {
+      ...BASE_SAMPLE_PREVIEW_PERMIT,
+      issuePlace: authoritySettings?.defaultIssuePlace || 'Dakar',
+      signatoryName: previewFields.signatoryName.trim() || null,
+      signatoryTitle: previewFields.signatoryTitle.trim() || null,
+      signatureImage: previewFields.signatureImage || null,
+      stampImage: previewFields.stampImage || null,
+      borderPostName: previewFields.borderPostName.trim() || null,
+      endorsedByName: previewFields.endorsedByName.trim() || null,
+      endorsementSignatureImage: previewFields.endorsementSignatureImage || null,
+      endorsementStampImage: previewFields.endorsementStampImage || null,
+    };
+    if (previewVersion === 'signed') {
+      return { ...base, status: 'ISSUED', endorsedAt: null };
+    }
+    if (previewVersion === 'endorsed') {
+      return { ...base, status: 'DRAFT', permitNumber: null, endorsedAt: null, signatoryName: null };
+    }
+    return base;
+  };
+
+  const loadRealPlatformPreviewData = () => {
+    const firstSig = signatories[0] || null;
+    const defPost = borderPosts.find((bp: any) => bp.isDefault) || borderPosts[0] || null;
+    const borderAgent =
+      agentRoles.find((ag: any) => ag.citesRole === 'BORDER_OFFICER') || agentRoles[0] || null;
+    setPreviewFields({
+      signatoryName: firstSig?.fullName || '',
+      signatoryTitle: firstSig?.title || '',
+      signatureImage: firstSig?.signatureImageData || null,
+      stampImage: firstSig?.stampImageData || null,
+      borderPostName: defPost?.name || '',
+      endorsedByName: borderAgent?.displayName || borderAgent?.fullName || '',
+      endorsementSignatureImage: borderAgent?.signatureImageData || null,
+      endorsementStampImage: borderAgent?.stampImageData || null,
+    });
+    toast.success('Données réelles enregistrées (signataire, poste et agent) chargées dans l’aperçu.');
+  };
 
   useEffect(() => {
     setDraft(normalizeCitesPdfTemplateConfig(authoritySettings?.pdfTemplateConfig ?? null));
@@ -202,12 +277,7 @@ export default function CitesPdfTemplateDesigner({
     setPreviewLoading(true);
     const timer = window.setTimeout(async () => {
       try {
-        const samplePermit: CitesPdfPermit =
-          previewVersion === 'signed'
-            ? { ...SAMPLE_PREVIEW_PERMIT, status: 'ISSUED', endorsedAt: null }
-            : previewVersion === 'endorsed'
-              ? { ...SAMPLE_PREVIEW_PERMIT, status: 'DRAFT', permitNumber: null, endorsedAt: null, signatoryName: null }
-              : SAMPLE_PREVIEW_PERMIT;
+        const samplePermit = buildPreviewPermit();
         const effectiveVersion: CitesPdfVersion =
           previewVersion === 'signed' ? 'signed' : 'latest';
         const blob = await generateCitesOfficialPdf(
@@ -235,7 +305,7 @@ export default function CitesPdfTemplateDesigner({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [draft, previewVersion, authoritySettings]);
+  }, [draft, previewVersion, previewFields, authoritySettings]);
 
   useEffect(() => {
     return () => {
@@ -253,6 +323,29 @@ export default function CitesPdfTemplateDesigner({
     }));
   };
 
+  const updateFieldAlign = (key: keyof CitesPdfFieldAlignments, align: CitesPdfTextAlign) => {
+    setDraft((prev) => ({
+      ...prev,
+      fieldAlignments: { ...prev.fieldAlignments, [key]: align },
+    }));
+  };
+
+  const applyAllFieldAlignments = (align: CitesPdfTextAlign) => {
+    setDraft((prev) => ({
+      ...prev,
+      fieldAlignments: {
+        case2ValidUntil: align,
+        case3Importer: align,
+        case4Exporter: align,
+        case5Conditions: align,
+        case5aPurpose: align,
+        case5bStamp: align,
+        case6Authority: align,
+        case15Lta: align,
+      },
+    }));
+  };
+
   const applyPreset = (presetId: CitesPdfPresetId) => {
     const base =
       presetId === 'morocco_anef'
@@ -261,6 +354,7 @@ export default function CitesPdfTemplateDesigner({
     setDraft((prev) => ({
       ...base,
       labels: { ...base.labels },
+      fieldAlignments: { ...base.fieldAlignments },
       sectionOrder: [...base.sectionOrder],
       hiddenSections: [...base.hiddenSections],
       case13Order: [...base.case13Order],
@@ -389,14 +483,8 @@ export default function CitesPdfTemplateDesigner({
   };
 
   const handleDownloadSamplePdf = async () => {
-    const samplePermit: CitesPdfPermit =
-      previewVersion === 'signed'
-        ? { ...SAMPLE_PREVIEW_PERMIT, status: 'ISSUED', endorsedAt: null }
-        : previewVersion === 'endorsed'
-          ? { ...SAMPLE_PREVIEW_PERMIT, status: 'DRAFT', permitNumber: null, endorsedAt: null, signatoryName: null }
-          : SAMPLE_PREVIEW_PERMIT;
     await generateCitesOfficialPdf(
-      samplePermit,
+      buildPreviewPermit(),
       'download',
       authoritySettings || null,
       previewVersion === 'signed' ? 'signed' : 'latest',
@@ -1077,6 +1165,82 @@ export default function CitesPdfTemplateDesigner({
                   </div>
                 </CardContent>
               </Card>
+
+              {/* Alignement du contenu dans les champs (Gauche / Centre / Droite) */}
+              <Card>
+                <CardHeader className="pb-2.5 flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
+                  <div>
+                    <CardTitle className="text-xs sm:text-sm">Alignement du contenu dans les cases</CardTitle>
+                    <CardDescription className="text-[11px]">
+                      Alignez à gauche, au centre ou à droite les valeurs saisies dans chaque champ (ex: lettre du but en Case 5a).
+                    </CardDescription>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        { val: 'left' as const, icon: AlignLeft, title: 'Tout aligner à gauche' },
+                        { val: 'center' as const, icon: AlignCenter, title: 'Tout centrer' },
+                        { val: 'right' as const, icon: AlignRight, title: 'Tout aligner à droite' },
+                      ]
+                    ).map((btn) => {
+                      const Icon = btn.icon;
+                      return (
+                        <Button
+                          key={btn.val}
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => applyAllFieldAlignments(btn.val)}
+                          className="h-7 px-2 text-[11px]"
+                          title={btn.title}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-1.5">
+                  {ALIGNMENT_FIELDS.map((af) => {
+                    const current = draft.fieldAlignments[af.key];
+                    return (
+                      <div
+                        key={af.key}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                      >
+                        <span className="text-xs font-medium text-slate-800 truncate">{af.label}</span>
+                        <div className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 gap-0.5 shrink-0">
+                          {(
+                            [
+                              { val: 'left' as const, icon: AlignLeft, label: 'Gauche' },
+                              { val: 'center' as const, icon: AlignCenter, label: 'Centré' },
+                              { val: 'right' as const, icon: AlignRight, label: 'Droite' },
+                            ]
+                          ).map((opt) => {
+                            const Icon = opt.icon;
+                            const active = current === opt.val;
+                            return (
+                              <button
+                                key={opt.val}
+                                type="button"
+                                onClick={() => updateFieldAlign(af.key, opt.val)}
+                                title={opt.label}
+                                className={`inline-flex items-center justify-center rounded px-2 py-1 text-[11px] transition-colors ${
+                                  active
+                                    ? 'bg-teal-800 text-white shadow-xs'
+                                    : 'text-slate-600 hover:bg-white'
+                                }`}
+                              >
+                                <Icon className="w-3.5 h-3.5" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </CardContent>
+              </Card>
             </div>
           )}
 
@@ -1360,6 +1524,76 @@ export default function CitesPdfTemplateDesigner({
               </div>
             </CardHeader>
             <CardContent className="p-0 bg-slate-200/70">
+              {/* Bandeau discret : Données d'aperçu (Neutre par défaut / Données réelles / Modifiables) */}
+              <div className="bg-white border-b border-slate-200 px-3 py-2 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="text-slate-600 font-medium">
+                    Données simulées (Case 13 &amp; 14) :{' '}
+                    <strong className="text-slate-900">
+                      {previewFields.signatoryName || previewFields.borderPostName || previewFields.endorsedByName
+                        ? 'Personnalisées'
+                        : 'Neutres'}
+                    </strong>
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setPreviewFields(NEUTRAL_PREVIEW_FIELDS)}
+                      className="h-6 px-2 text-[11px] whitespace-nowrap"
+                    >
+                      Neutre
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={loadRealPlatformPreviewData}
+                      className="h-6 px-2 text-[11px] border-teal-300 text-teal-800 hover:bg-teal-50 whitespace-nowrap"
+                    >
+                      Données réelles
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setPreviewFieldsOpen((v) => !v)}
+                      className="h-6 px-2 text-[11px] text-slate-700 whitespace-nowrap"
+                    >
+                      {previewFieldsOpen ? 'Masquer' : 'Modifier'}
+                    </Button>
+                  </div>
+                </div>
+                {previewFieldsOpen && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-slate-100">
+                    <Input
+                      value={previewFields.signatoryName}
+                      onChange={(e) => setPreviewFields((p) => ({ ...p, signatoryName: e.target.value }))}
+                      placeholder="Signataire Case 13 (laisser vide = neutre)"
+                      className="h-7 text-xs"
+                    />
+                    <Input
+                      value={previewFields.signatoryTitle}
+                      onChange={(e) => setPreviewFields((p) => ({ ...p, signatoryTitle: e.target.value }))}
+                      placeholder="Fonction signataire Case 13"
+                      className="h-7 text-xs"
+                    />
+                    <Input
+                      value={previewFields.borderPostName}
+                      onChange={(e) => setPreviewFields((p) => ({ ...p, borderPostName: e.target.value }))}
+                      placeholder="Poste frontalier Case 14 (vide = neutre)"
+                      className="h-7 text-xs"
+                    />
+                    <Input
+                      value={previewFields.endorsedByName}
+                      onChange={(e) => setPreviewFields((p) => ({ ...p, endorsedByName: e.target.value }))}
+                      placeholder="Grade Prénom NOM agent Case 14"
+                      className="h-7 text-xs"
+                    />
+                  </div>
+                )}
+              </div>
               {previewUrl ? (
                 <iframe
                   title="Aperçu en direct du permis PDF CITES"

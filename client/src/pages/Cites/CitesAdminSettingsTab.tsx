@@ -105,6 +105,38 @@ export default function CitesAdminSettingsTab({
   const [alertCatSaving, setAlertCatSaving] = useState(false);
   const [roleEdits, setRoleEdits] = useState<Record<number, { citesRole: CitesAgentRole; borderPostId: string }>>({});
   const [savingRoleUserId, setSavingRoleUserId] = useState<number | null>(null);
+  const [agentStampModal, setAgentStampModal] = useState<any | null>(null);
+  const [agentStampForm, setAgentStampForm] = useState({
+    grade: '',
+    signatureImageData: '',
+    stampImageData: '',
+    clearSignature: false,
+    clearStamp: false,
+  });
+  const [savingAgentStamp, setSavingAgentStamp] = useState(false);
+
+  const dynamicAgentRoleOptions = useMemo(() => {
+    const refRoles = referenceItems
+      .filter((it) => it.category === 'AGENT_ROLE' && it.isActive)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+    if (refRoles.length > 0) {
+      return refRoles
+        .filter((it) => Object.prototype.hasOwnProperty.call(CITES_AGENT_ROLES, it.code))
+        .map((it) => ({
+          code: it.code as CitesAgentRole,
+          label: it.label,
+        }));
+    }
+    return (Object.keys(CITES_AGENT_ROLES) as CitesAgentRole[]).map((code) => ({
+      code,
+      label: CITES_AGENT_ROLES[code].label,
+    }));
+  }, [referenceItems]);
+
+  const defaultBorderPostLabel = useMemo(() => {
+    const defPost = borderPosts.find((bp: any) => bp.isDefault) || borderPosts[0];
+    return defPost ? `- Poste par défaut (${defPost.code}) -` : '- Poste par défaut -';
+  }, [borderPosts]);
   const [editingSigId, setEditingSigId] = useState<number | null>(null);
   const [sigEditUnlocked, setSigEditUnlocked] = useState(false);
   const [authorityEditUnlocked, setAuthorityEditUnlocked] = useState(false);
@@ -239,12 +271,88 @@ export default function CitesAdminSettingsTab({
       }
       toast.success(
         json?.emailSent
-          ? `Fonction CITES enregistrée et e-mail de notification envoyé à ${agent.fullName}.`
-          : `Fonction CITES enregistrée pour ${agent.fullName}.`
+          ? `Fonction CITES enregistrée et e-mail de notification envoyé à ${agent.displayName || agent.fullName}.`
+          : `Fonction CITES enregistrée pour ${agent.displayName || agent.fullName}.`
       );
       onRefresh();
     } finally {
       setSavingRoleUserId(null);
+    }
+  };
+
+  const normalizeAgentImagePng = (file: File, onReady: (pngDataUrl: string) => void) => {
+    if (file.size > 1_500_000) {
+      toast.error('Image trop volumineuse (max 1,5 Mo).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 420;
+        const ratio = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(16, Math.round((img.width || maxDim) * ratio));
+        canvas.height = Math.max(16, Math.round((img.height || maxDim) * ratio));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        onReady(canvas.toDataURL('image/png'));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const openAgentStampModal = (ag: any) => {
+    setAgentStampModal(ag);
+    setAgentStampForm({
+      grade: ag.grade || '',
+      signatureImageData: ag.signatureImageData || '',
+      stampImageData: ag.stampImageData || '',
+      clearSignature: false,
+      clearStamp: false,
+    });
+  };
+
+  const handleSaveAgentStamp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!agentStampModal) return;
+    const draft = roleEdits[agentStampModal.userId] || {
+      citesRole: (agentStampModal.citesRole ||
+        (agentStampModal.systemRole === 'sub-agent'
+          ? 'BORDER_OFFICER'
+          : agentStampModal.systemRole === 'admin'
+            ? 'ADMIN_CITES'
+            : 'INSTRUCTOR')) as CitesAgentRole,
+      borderPostId: agentStampModal.borderPostId ? String(agentStampModal.borderPostId) : '',
+    };
+    setSavingAgentStamp(true);
+    try {
+      const res = await citesFetch(`/api/cites/agent-roles/${agentStampModal.userId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          citesRole: draft.citesRole,
+          borderPostId: draft.citesRole === 'BORDER_OFFICER' && draft.borderPostId ? Number(draft.borderPostId) : null,
+          grade: agentStampForm.grade.trim() || null,
+          signatureImageData: agentStampForm.clearSignature ? null : agentStampForm.signatureImageData || undefined,
+          stampImageData: agentStampForm.clearStamp ? null : agentStampForm.stampImageData || undefined,
+          clearSignature: agentStampForm.clearSignature,
+          clearStamp: agentStampForm.clearStamp,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        toast.error(json?.message || "Impossible d'enregistrer les éléments de l'agent.");
+        return;
+      }
+      toast.success('Grade, signature et cachet enregistrés pour cet agent.');
+      setAgentStampModal(null);
+      onRefresh();
+    } finally {
+      setSavingAgentStamp(false);
     }
   };
 
@@ -1170,17 +1278,18 @@ export default function CitesAdminSettingsTab({
                 <table className="w-full text-xs sm:text-sm">
                   <thead className="bg-slate-100 text-slate-700 border-y">
                     <tr>
-                      <th className="px-3 py-2 text-left">Agent DEFCCS</th>
+                      <th className="px-3 py-2 text-left">Agent DEFCCS (Grade, Prénom &amp; Nom)</th>
                       <th className="px-3 py-2 text-left">Rôle SCODI</th>
                       <th className="px-3 py-2 text-left">Fonction CITES</th>
                       <th className="px-3 py-2 text-left">Poste frontalier (si Case 14)</th>
+                      <th className="px-3 py-2 text-center">Signature &amp; Cachet</th>
                       <th className="px-3 py-2 text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y bg-white">
                     {agentRoles.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                        <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
                           Aucun agent n&apos;est encore affecté au domaine CITES. Ajoutez d&apos;abord des agents dans <strong>SuperAdmin &gt; Affectations</strong>.
                         </td>
                       </tr>
@@ -1190,10 +1299,18 @@ export default function CitesAdminSettingsTab({
                           citesRole: (ag.citesRole || (ag.systemRole === 'sub-agent' ? 'BORDER_OFFICER' : ag.systemRole === 'admin' ? 'ADMIN_CITES' : 'INSTRUCTOR')) as CitesAgentRole,
                           borderPostId: ag.borderPostId ? String(ag.borderPostId) : '',
                         };
+                        const hasAssets = Boolean(ag.signatureImageData || ag.stampImageData);
                         return (
                           <tr key={ag.userId}>
                             <td className="px-3 py-2.5">
-                              <div className="font-semibold text-slate-900">{ag.fullName}</div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {ag.grade && (
+                                  <Badge variant="outline" className="text-[10px] border-teal-300 bg-teal-50 text-teal-900 font-semibold">
+                                    {ag.grade}
+                                  </Badge>
+                                )}
+                                <span className="font-semibold text-slate-900">{ag.fullName}</span>
+                              </div>
                               <div className="text-[11px] text-slate-500">@{ag.username}{ag.region ? ` • ${ag.region}` : ''}</div>
                             </td>
                             <td className="px-3 py-2.5">
@@ -1210,9 +1327,9 @@ export default function CitesAdminSettingsTab({
                                 }
                                 className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs"
                               >
-                                {(Object.keys(CITES_AGENT_ROLES) as CitesAgentRole[]).map((rk) => (
-                                  <option key={rk} value={rk}>
-                                    {CITES_AGENT_ROLES[rk].label}
+                                {dynamicAgentRoleOptions.map((opt) => (
+                                  <option key={opt.code} value={opt.code}>
+                                    {opt.label}
                                   </option>
                                 ))}
                               </select>
@@ -1229,7 +1346,7 @@ export default function CitesAdminSettingsTab({
                                   }
                                   className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs"
                                 >
-                                  <option value="">- Poste par défaut (AIBD) -</option>
+                                  <option value="">{defaultBorderPostLabel}</option>
                                   {borderPosts.map((bp: any) => (
                                     <option key={bp.id} value={bp.id}>
                                       [{bp.code}] {bp.name}
@@ -1239,6 +1356,22 @@ export default function CitesAdminSettingsTab({
                               ) : (
                                 <span className="text-xs text-slate-400">Non applicable</span>
                               )}
+                            </td>
+                            <td className="px-3 py-2.5 text-center">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openAgentStampModal(ag)}
+                                className={`h-8 px-2.5 text-xs whitespace-nowrap ${
+                                  hasAssets
+                                    ? 'border-emerald-300 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100'
+                                    : 'text-slate-700'
+                                }`}
+                              >
+                                <PenTool className="w-3.5 h-3.5 mr-1 shrink-0" />
+                                {hasAssets ? 'Configuré' : 'Grade / Sig.'}
+                              </Button>
                             </td>
                             <td className="px-3 py-2.5 text-right">
                               <Button
@@ -1260,6 +1393,148 @@ export default function CitesAdminSettingsTab({
               </div>
             </CardContent>
           </Card>
+
+          <Dialog open={Boolean(agentStampModal)} onOpenChange={(o) => !o && setAgentStampModal(null)}>
+            <DialogContent className="w-[calc(100vw-2rem)] max-w-lg max-h-[90dvh] overflow-y-auto">
+              <DialogHeader>
+                <DialogTitle className="text-sm sm:text-base">
+                  Grade, Signature &amp; Cachet - {agentStampModal?.fullName}
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  Renseignez le grade officiel et téléversez la signature / le cachet de l&apos;agent (utilisés notamment lors de l&apos;imputation frontalière en Case 14).
+                </DialogDescription>
+              </DialogHeader>
+              <form onSubmit={handleSaveAgentStamp} className="space-y-4">
+                <div className="space-y-1">
+                  <Label className="text-xs">Grade officiel (ex: Colonel, Commandant, Capitaine, Lieutenant, Agent)</Label>
+                  <Input
+                    value={agentStampForm.grade}
+                    onChange={(e) => setAgentStampForm((p) => ({ ...p, grade: e.target.value }))}
+                    placeholder="Ex: Lt., Capitaine, Commandant, Colonel..."
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+                    <Label className="text-xs font-semibold">Signature (PNG/JPG)</Label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <label className="inline-flex items-center gap-1 h-8 px-2.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium cursor-pointer whitespace-nowrap">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Importer</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) {
+                              normalizeAgentImagePng(f, (dataUrl) =>
+                                setAgentStampForm((p) => ({
+                                  ...p,
+                                  signatureImageData: dataUrl,
+                                  clearSignature: false,
+                                }))
+                              );
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      {agentStampForm.signatureImageData && !agentStampForm.clearSignature && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            setAgentStampForm((p) => ({ ...p, signatureImageData: '', clearSignature: true }))
+                          }
+                          className="h-8 px-2 text-red-600 hover:bg-red-50 text-xs"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                    {agentStampForm.signatureImageData && !agentStampForm.clearSignature ? (
+                      <img
+                        src={agentStampForm.signatureImageData}
+                        alt="Signature agent"
+                        className="h-14 w-full object-contain border rounded bg-white p-1"
+                      />
+                    ) : (
+                      <p className="text-[11px] text-slate-400">Aucune signature téléversée.</p>
+                    )}
+                  </div>
+
+                  <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+                    <Label className="text-xs font-semibold">Cachet officiel (PNG/JPG)</Label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <label className="inline-flex items-center gap-1 h-8 px-2.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium cursor-pointer whitespace-nowrap">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Importer</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) {
+                              normalizeAgentImagePng(f, (dataUrl) =>
+                                setAgentStampForm((p) => ({
+                                  ...p,
+                                  stampImageData: dataUrl,
+                                  clearStamp: false,
+                                }))
+                              );
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      {agentStampForm.stampImageData && !agentStampForm.clearStamp && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setAgentStampForm((p) => ({ ...p, stampImageData: '', clearStamp: true }))}
+                          className="h-8 px-2 text-red-600 hover:bg-red-50 text-xs"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                    {agentStampForm.stampImageData && !agentStampForm.clearStamp ? (
+                      <img
+                        src={agentStampForm.stampImageData}
+                        alt="Cachet agent"
+                        className="h-14 w-full object-contain border rounded bg-white p-1"
+                      />
+                    ) : (
+                      <p className="text-[11px] text-slate-400">Aucun cachet téléversé.</p>
+                    )}
+                  </div>
+                </div>
+
+                <DialogFooter className="gap-2 pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setAgentStampModal(null)}
+                    className="whitespace-nowrap"
+                  >
+                    Annuler
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={savingAgentStamp}
+                    className="bg-teal-800 hover:bg-teal-900 text-white whitespace-nowrap"
+                  >
+                    <Save className="w-4 h-4 mr-1.5" />
+                    {savingAgentStamp ? 'Enregistrement...' : 'Enregistrer'}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
         </TabsContent>
 
         {/* POSTES FRONTALIERS (BOUTON + AJOUTER -> MODALE) */}
@@ -3283,7 +3558,13 @@ export default function CitesAdminSettingsTab({
         </TabsContent>
 
         <TabsContent value="permit-pdf" className="mt-4">
-          <CitesPdfTemplateDesigner authoritySettings={authoritySettings} onRefresh={onRefresh} />
+          <CitesPdfTemplateDesigner
+            authoritySettings={authoritySettings}
+            signatories={signatories}
+            borderPosts={borderPosts}
+            agentRoles={agentRoles}
+            onRefresh={onRefresh}
+          />
         </TabsContent>
       </Tabs>
 

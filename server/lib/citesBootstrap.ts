@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { sql } from 'drizzle-orm';
 import { db } from '../db.js';
 import {
+  CITES_AGENT_ROLES,
   CITES_CERTIFICATE_TYPES,
   CITES_CORE_STATUS_CODES,
   CITES_DECLARED_ORIGINS,
@@ -157,7 +158,7 @@ export async function ensureCitesTables(): Promise<void> {
         CREATE TABLE IF NOT EXISTS cites_reference_items (
           id SERIAL PRIMARY KEY,
           category TEXT NOT NULL CHECK (
-            category IN ('CERTIFICATE_TYPE', 'DECLARED_ORIGIN', 'DESCRIPTION_TERM', 'UNIT', 'DOC_TYPE', 'COUNTRY', 'PERMIT_STATUS', 'IDENTITY_DOC_TYPE')
+            category IN ('CERTIFICATE_TYPE', 'DECLARED_ORIGIN', 'DESCRIPTION_TERM', 'UNIT', 'DOC_TYPE', 'COUNTRY', 'PERMIT_STATUS', 'IDENTITY_DOC_TYPE', 'AGENT_ROLE')
           ),
           code TEXT NOT NULL,
           label TEXT NOT NULL,
@@ -173,7 +174,7 @@ export async function ensureCitesTables(): Promise<void> {
         BEGIN
           ALTER TABLE cites_reference_items DROP CONSTRAINT IF EXISTS cites_reference_items_category_check;
           ALTER TABLE cites_reference_items ADD CONSTRAINT cites_reference_items_category_check
-            CHECK (category IN ('CERTIFICATE_TYPE', 'DECLARED_ORIGIN', 'DESCRIPTION_TERM', 'UNIT', 'DOC_TYPE', 'COUNTRY', 'PERMIT_STATUS', 'IDENTITY_DOC_TYPE'));
+            CHECK (category IN ('CERTIFICATE_TYPE', 'DECLARED_ORIGIN', 'DESCRIPTION_TERM', 'UNIT', 'DOC_TYPE', 'COUNTRY', 'PERMIT_STATUS', 'IDENTITY_DOC_TYPE', 'AGENT_ROLE'));
         EXCEPTION WHEN OTHERS THEN NULL;
         END $$
       `);
@@ -249,6 +250,15 @@ export async function ensureCitesTables(): Promise<void> {
         await db.execute(sql`
           INSERT INTO cites_reference_items (category, code, label, meta, sort_order)
           VALUES ('IDENTITY_DOC_TYPE', ${idDoc.code}, ${idDoc.label}, ${JSON.stringify({ requiresBack: idDoc.requiresBack })}::jsonb, ${i + 1})
+          ON CONFLICT (category, code) DO NOTHING
+        `);
+      }
+      const agentRoleEntries = Object.entries(CITES_AGENT_ROLES);
+      for (let i = 0; i < agentRoleEntries.length; i++) {
+        const [roleCode, roleMeta] = agentRoleEntries[i];
+        await db.execute(sql`
+          INSERT INTO cites_reference_items (category, code, label, meta, sort_order)
+          VALUES ('AGENT_ROLE', ${roleCode}, ${roleMeta.label}, ${JSON.stringify({ description: roleMeta.description })}::jsonb, ${i + 1})
           ON CONFLICT (category, code) DO NOTHING
         `);
       }
@@ -485,6 +495,12 @@ export async function ensureCitesTables(): Promise<void> {
           updated_at TIMESTAMP NOT NULL DEFAULT NOW()
         )
       `);
+      await db.execute(sql`
+        ALTER TABLE cites_agent_roles
+        ADD COLUMN IF NOT EXISTS grade_override TEXT,
+        ADD COLUMN IF NOT EXISTS signature_image_data TEXT,
+        ADD COLUMN IF NOT EXISTS stamp_image_data TEXT
+      `);
 
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS cites_permits (
@@ -617,7 +633,9 @@ export async function ensureCitesTables(): Promise<void> {
         ALTER TABLE cites_permits
         ADD COLUMN IF NOT EXISTS cancelled_reason TEXT,
         ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMP,
-        ADD COLUMN IF NOT EXISTS cancelled_by_name TEXT
+        ADD COLUMN IF NOT EXISTS cancelled_by_name TEXT,
+        ADD COLUMN IF NOT EXISTS endorsement_signature_snapshot TEXT,
+        ADD COLUMN IF NOT EXISTS endorsement_stamp_snapshot TEXT
       `);
 
       await db.execute(sql`

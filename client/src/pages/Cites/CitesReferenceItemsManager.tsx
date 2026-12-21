@@ -149,7 +149,7 @@ export default function CitesReferenceItemsManager({ items, onRefresh }: CitesRe
             <CardTitle className="text-base">{meta.label}</CardTitle>
             <CardDescription>{meta.description}</CardDescription>
           </div>
-          {category !== 'PERMIT_STATUS' && (
+          {category !== 'PERMIT_STATUS' && category !== 'AGENT_ROLE' && (
             <Button
               type="button"
               size="sm"
@@ -221,7 +221,8 @@ export default function CitesReferenceItemsManager({ items, onRefresh }: CitesRe
                 rows.map((it) => {
                   const protectedPhoto = it.category === 'DOC_TYPE' && it.code === 'PHOTO_SPECIMEN';
                   const protectedStatus = it.category === 'PERMIT_STATUS';
-                  const isProtected = protectedPhoto || protectedStatus;
+                  const protectedRole = it.category === 'AGENT_ROLE';
+                  const isProtected = protectedPhoto || protectedStatus || protectedRole;
                   return (
                     <tr key={it.id} className="hover:bg-slate-50/80">
                       <td className="px-3 py-2 tabular-nums text-slate-500">{it.sortOrder}</td>

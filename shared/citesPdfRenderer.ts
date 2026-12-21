@@ -5,6 +5,7 @@ import {
   normalizeCitesPdfTemplateConfig,
   type CitesPdfSectionId,
   type CitesPdfTemplateConfig,
+  type CitesPdfTextAlign,
   type CitesPermitStatus,
   type CitesPermitType,
   type CitesPurposeCode,
@@ -95,6 +96,8 @@ export interface SharedCitesPdfPermit {
   documentHash?: string | null;
   endorsedAt?: string | null;
   endorsedByName?: string | null;
+  endorsementSignatureImage?: string | null;
+  endorsementStampImage?: string | null;
   borderPostName?: string | null;
   endorsementNotes?: string | null;
   billOfLadingNumber?: string | null;
@@ -146,6 +149,24 @@ function formatDateFR(raw?: string | null): string {
   const dd = String(d.getDate()).padStart(2, '0');
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   return `${dd}/${mm}/${d.getFullYear()}`;
+}
+
+function drawAlignedText(
+  doc: PdfDocLike,
+  text: string | string[],
+  boxX: number,
+  boxW: number,
+  y: number,
+  align: CitesPdfTextAlign,
+  pad = 2.5
+) {
+  if (align === 'center') {
+    doc.text(text, boxX + boxW / 2, y, { align: 'center' });
+  } else if (align === 'right') {
+    doc.text(text, boxX + boxW - pad, y, { align: 'right' });
+  } else {
+    doc.text(text, boxX + pad, y);
+  }
 }
 
 function drawCheckbox(
@@ -233,6 +254,7 @@ export function renderCitesOfficialPdf(opts: RenderCitesPdfOptions): void {
     templateOverride ?? authorityOverride?.pdfTemplateConfig ?? null
   );
   const L = tpl.labels;
+  const A = tpl.fieldAlignments;
   const isMorocco = tpl.preset === 'morocco_anef';
 
   const accentRgb = hexToRgb(tpl.accentColor, [15, 118, 110]);
@@ -415,7 +437,7 @@ export function renderCitesOfficialPdf(opts: RenderCitesPdfOptions): void {
       doc.setFontSize(7);
       doc.text(L.case2Title || "2. valable jusqu'au", rightX + 47, y + 25.5);
       doc.setFontSize(9.5);
-      doc.text(formatDateFR(permit.validUntil), rightX + 45 + (HALF - 47.5) / 2, y + 30.8, { align: 'center' });
+      drawAlignedText(doc, formatDateFR(permit.validUntil), rightX + 45, HALF - 47.5, y + 30.8, A.case2ValidUntil, 2);
     } else {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7);
@@ -450,7 +472,7 @@ export function renderCitesOfficialPdf(opts: RenderCitesPdfOptions): void {
       doc.setFontSize(7);
       doc.text(L.case2Title, rightX + 2.5, y + 30.5);
       doc.setFontSize(9.5);
-      doc.text(formatDateFR(permit.validUntil), rightX + 50, y + 30.5);
+      drawAlignedText(doc, formatDateFR(permit.validUntil), rightX + 46, HALF - 48, y + 30.5, A.case2ValidUntil, 2);
     }
 
     y += headerH;
@@ -472,27 +494,59 @@ export function renderCitesOfficialPdf(opts: RenderCitesPdfOptions): void {
     doc.setFontSize(7);
     doc.text(L.case3Title, impX + 2.5, y + 4);
     doc.setFontSize(8.2);
-    doc.text(String(permit.importerName || ''), impX + 2.5, y + 9);
+    drawAlignedText(doc, String(permit.importerName || ''), impX, HALF, y + 9, A.case3Importer, 2.5);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
-    doc.text(doc.splitTextToSize(String(permit.importerAddress || ''), HALF - 5).slice(0, 2), impX + 2.5, y + 13);
+    drawAlignedText(
+      doc,
+      doc.splitTextToSize(String(permit.importerAddress || ''), HALF - 5).slice(0, 2),
+      impX,
+      HALF,
+      y + 13,
+      A.case3Importer,
+      2.5
+    );
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7);
     doc.text(L.case3aTitle, impX + 2.5, y + 23.5);
     doc.setFontSize(8.5);
-    doc.text(String(permit.importerCountry || '').toUpperCase(), impX + 40, y + 23.5);
+    drawAlignedText(
+      doc,
+      String(permit.importerCountry || '').toUpperCase(),
+      impX + 38,
+      HALF - 40,
+      y + 23.5,
+      A.case3Importer,
+      2
+    );
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7);
     doc.text(L.case4Title, expX + 2.5, y + 4);
     doc.setFontSize(8.2);
-    doc.text(String(permit.exporterName || ''), expX + 2.5, y + 9);
+    drawAlignedText(doc, String(permit.exporterName || ''), expX, HALF, y + 9, A.case4Exporter, 2.5);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
-    doc.text(doc.splitTextToSize(String(permit.exporterAddress || ''), HALF - 5).slice(0, 2), expX + 2.5, y + 13);
+    drawAlignedText(
+      doc,
+      doc.splitTextToSize(String(permit.exporterAddress || ''), HALF - 5).slice(0, 2),
+      expX,
+      HALF,
+      y + 13,
+      A.case4Exporter,
+      2.5
+    );
     doc.setFont('helvetica', 'bold');
-    doc.text(`Pays : ${String(permit.exporterCountry || 'Sénégal').toUpperCase()}`, expX + 2.5, y + 23.5);
+    drawAlignedText(
+      doc,
+      `Pays : ${String(permit.exporterCountry || 'Sénégal').toUpperCase()}`,
+      expX,
+      HALF,
+      y + 23.5,
+      A.case4Exporter,
+      2.5
+    );
 
     y += partyH;
   };
@@ -517,23 +571,39 @@ export function renderCitesOfficialPdf(opts: RenderCitesPdfOptions): void {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.2);
     const condLines = doc.splitTextToSize(String(permit.specialConditions || 'Néant / None'), HALF - 5).slice(0, 4);
-    doc.text(condLines, condX + 2.5, y + 8.2);
+    drawAlignedText(doc, condLines, condX, HALF, y + 8.2, A.case5Conditions, 2.5);
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.8);
     doc.text(L.case5aTitle, condX + 2.5, y + 23);
     const purposeLabel =
       CITES_PURPOSE_CODES[permit.purposeCode as CitesPurposeCode]?.label || String(permit.purposeCode || '');
-    doc.setFontSize(7.8);
-    doc.text(isMorocco ? String(permit.purposeCode || '') : purposeLabel.slice(0, 26), condX + 2.5, y + 27.2);
+    doc.setFontSize(isMorocco ? 9 : 7.8);
+    drawAlignedText(
+      doc,
+      isMorocco ? String(permit.purposeCode || '') : purposeLabel.slice(0, 26),
+      condX,
+      HALF / 2,
+      y + 27.2,
+      A.case5aPurpose,
+      2.5
+    );
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.8);
     doc.text(L.case5bTitle, condX + HALF / 2 + 2.5, y + 23);
     doc.setFontSize(8.2);
-    doc.text(String(permit.securityStampNumber || '-'), condX + HALF / 2 + 2.5, y + 27.2);
+    drawAlignedText(
+      doc,
+      String(permit.securityStampNumber || '-'),
+      condX + HALF / 2,
+      HALF / 2,
+      y + 27.2,
+      A.case5bStamp,
+      2.5
+    );
 
-    // Case 6 : Organe de gestion (avec support logo dynamique positionnable)
+    // Case 6 : Organe de gestion (avec support logo dynamique positionnable & alignement texte)
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.8);
     doc.text(L.case6Title, authX + 2.5, y + 4);
@@ -556,29 +626,43 @@ export function renderCitesOfficialPdf(opts: RenderCitesPdfOptions): void {
 
     doc.setFontSize(tpl.authorityLogoData ? 7.6 : 8.5);
     doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
-    doc.text(authInfo.republic, authCenterX, authTextY, { align: 'center' });
+    drawAlignedText(doc, authInfo.republic, authX, HALF, authTextY, A.case6Authority, 2.5);
     doc.setTextColor(15, 23, 42);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(tpl.authorityLogoData ? 6.5 : 7.2);
     if (!tpl.authorityLogoData) {
-      doc.text(authInfo.ministry, authCenterX, authTextY + 4, { align: 'center' });
+      drawAlignedText(doc, authInfo.ministry, authX, HALF, authTextY + 4, A.case6Authority, 2.5);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.3);
-      doc.text(authInfo.shortAuthorityName, authCenterX, authTextY + 8.3, { align: 'center' });
+      drawAlignedText(doc, authInfo.shortAuthorityName, authX, HALF, authTextY + 8.3, A.case6Authority, 2.5);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(6.8);
-      doc.text(authInfo.address, authCenterX, authTextY + 12.5, { align: 'center' });
-      doc.text(`Tél : ${authInfo.phone}  |  Web : ${authInfo.website}`, authCenterX, authTextY + 16.5, {
-        align: 'center',
-      });
+      drawAlignedText(doc, authInfo.address, authX, HALF, authTextY + 12.5, A.case6Authority, 2.5);
+      drawAlignedText(
+        doc,
+        `Tél : ${authInfo.phone}  |  Web : ${authInfo.website}`,
+        authX,
+        HALF,
+        authTextY + 16.5,
+        A.case6Authority,
+        2.5
+      );
     } else {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(6.8);
-      doc.text(authInfo.shortAuthorityName, authCenterX, authTextY + 3.4, { align: 'center' });
+      drawAlignedText(doc, authInfo.shortAuthorityName, authX, HALF, authTextY + 3.4, A.case6Authority, 2.5);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(6.2);
-      doc.text(authInfo.address.slice(0, 62), authCenterX, authTextY + 6.8, { align: 'center' });
-      doc.text(`Tél : ${authInfo.phone} | ${authInfo.website}`, authCenterX, authTextY + 10, { align: 'center' });
+      drawAlignedText(doc, authInfo.address.slice(0, 62), authX, HALF, authTextY + 6.8, A.case6Authority, 2.5);
+      drawAlignedText(
+        doc,
+        `Tél : ${authInfo.phone} | ${authInfo.website}`,
+        authX,
+        HALF,
+        authTextY + 10,
+        A.case6Authority,
+        2.5
+      );
     }
 
     y += condH;
@@ -997,6 +1081,15 @@ export function renderCitesOfficialPdf(opts: RenderCitesPdfOptions): void {
     doc.setFont('helvetica', 'normal');
     doc.text(isEndorsed && permit.endorsedByName ? String(permit.endorsedByName) : '-', v14X + 23, y + 28.5);
 
+    if (isEndorsed && (permit.endorsementSignatureImage || permit.endorsementStampImage)) {
+      if (permit.endorsementSignatureImage) {
+        tryAddImage(doc, permit.endorsementSignatureImage, x14 + w14 - 38, y + 20.5, 18, 9);
+      }
+      if (permit.endorsementStampImage) {
+        tryAddImage(doc, permit.endorsementStampImage, x14 + w14 - 19, y + 20.5, 16, 12);
+      }
+    }
+
     if (isEndorsed && permit.postEndorsementHash) {
       doc.setFont('courier', 'normal');
       doc.setFontSize(5.5);
@@ -1016,9 +1109,15 @@ export function renderCitesOfficialPdf(opts: RenderCitesPdfOptions): void {
     }
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10);
-    doc.text(isEndorsed && permit.billOfLadingNumber ? String(permit.billOfLadingNumber) : '-', x15 + w15 / 2, y + 18, {
-      align: 'center',
-    });
+    drawAlignedText(
+      doc,
+      isEndorsed && permit.billOfLadingNumber ? String(permit.billOfLadingNumber) : '-',
+      x15,
+      w15,
+      y + 18,
+      A.case15Lta,
+      3
+    );
 
     if (isEndorsed) {
       doc.setDrawColor(accentRgb[0], accentRgb[1], accentRgb[2]);

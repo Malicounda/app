@@ -444,6 +444,8 @@ function formatPermitRow(row: Record<string, any>) {
     endorsedAt: row.endorsed_at || null,
     endorsedByUserId: row.endorsed_by_user_id ? Number(row.endorsed_by_user_id) : null,
     endorsedByName: row.endorsed_by_name || null,
+    endorsementSignatureImage: row.endorsement_signature_snapshot || null,
+    endorsementStampImage: row.endorsement_stamp_snapshot || null,
     borderPostId: row.border_post_id ? Number(row.border_post_id) : null,
     borderPostName: row.border_post_name_snapshot || null,
     endorsementNotes: row.endorsement_notes || null,
@@ -2088,10 +2090,40 @@ export async function endorseCitesPermitAtBorder(req: Request, res: Response) {
 
     const endorsedAt = new Date();
     const endorsedAtIso = endorsedAt.toISOString();
+    // Récupérer le grade + signature/cachet de l'agent viseur Case 14 (s'ils existent)
+    let endorsedByDisplayName = caps.actorName;
+    let endorsementSigSnap: string | null = null;
+    let endorsementStampSnap: string | null = null;
+    if (caps.userId) {
+      const officerRes = await db.execute(sql`
+        SELECT
+          COALESCE(NULLIF(r.grade_override, ''), a.grade) AS agent_grade,
+          COALESCE(NULLIF(u.first_name, ''), a.prenom) AS first_name,
+          COALESCE(NULLIF(u.last_name, ''), a.nom) AS last_name,
+          r.signature_image_data,
+          r.stamp_image_data
+        FROM users u
+        LEFT JOIN agents a ON a.user_id = u.id
+        LEFT JOIN cites_agent_roles r ON r.user_id = u.id
+        WHERE u.id = ${caps.userId}
+        LIMIT 1
+      `);
+      const offRow = extractSqlRows(officerRes)[0];
+      if (offRow) {
+        const composed = [offRow.agent_grade, offRow.first_name, offRow.last_name]
+          .map((x) => String(x || '').trim())
+          .filter(Boolean)
+          .join(' ');
+        if (composed) endorsedByDisplayName = composed;
+        endorsementSigSnap = offRow.signature_image_data ? String(offRow.signature_image_data) : null;
+        endorsementStampSnap = offRow.stamp_image_data ? String(offRow.stamp_image_data) : null;
+      }
+    }
+
     const permitForPostSeal = {
       ...loaded.rawPermit,
       endorsed_at: endorsedAtIso,
-      endorsed_by_name: caps.actorName,
+      endorsed_by_name: endorsedByDisplayName,
       border_post_name_snapshot: postRow.name,
       bill_of_lading_number: parsed.data.billOfLadingNumber || null,
     };
@@ -2106,7 +2138,9 @@ export async function endorseCitesPermitAtBorder(req: Request, res: Response) {
       SET status = 'ENDORSED',
           endorsed_at = ${endorsedAtIso}::timestamp,
           endorsed_by_user_id = ${caps.userId},
-          endorsed_by_name = ${caps.actorName},
+          endorsed_by_name = ${endorsedByDisplayName},
+          endorsement_signature_snapshot = ${endorsementSigSnap},
+          endorsement_stamp_snapshot = ${endorsementStampSnap},
           border_post_id = ${Number(postRow.id)},
           border_post_name_snapshot = ${postRow.name},
           endorsement_notes = ${parsed.data.endorsementNotes || null},
@@ -2967,6 +3001,8 @@ export async function publicVerifyCitesPermit(req: Request, res: Response) {
         documentHash: p.documentHash,
         endorsedAt: p.endorsedAt,
         endorsedByName: p.endorsedByName,
+        endorsementSignatureImage: p.endorsementSignatureImage,
+        endorsementStampImage: p.endorsementStampImage,
         borderPostName: p.borderPostName,
         endorsementNotes: p.endorsementNotes,
         billOfLadingNumber: p.billOfLadingNumber,
@@ -3754,8 +3790,9 @@ export async function listCitesAgentRoles(req: Request, res: Response) {
       SELECT
         u.id AS user_id,
         u.username,
-        u.first_name,
-        u.last_name,
+        COALESCE(NULLIF(u.first_name, ''), a.prenom) AS first_name,
+        COALESCE(NULLIF(u.last_name, ''), a.nom) AS last_name,
+        COALESCE(NULLIF(r.grade_override, ''), a.grade) AS agent_grade,
         u.email,
         u.role AS system_role,
         u.region,
@@ -3765,9 +3802,12 @@ export async function listCitesAgentRoles(req: Request, res: Response) {
         bp.code AS border_post_code,
         bp.name AS border_post_name,
         r.notes,
+        r.signature_image_data,
+        r.stamp_image_data,
         r.is_active AS role_active
       FROM users u
       JOIN user_domains ud ON ud.user_id = u.id AND UPPER(ud.domain) = 'CITES' AND ud.active = true
+      LEFT JOIN agents a ON a.user_id = u.id
       LEFT JOIN cites_agent_roles r ON r.user_id = u.id
       LEFT JOIN cites_border_posts bp ON bp.id = r.border_post_id
       WHERE LOWER(COALESCE(u.role::text, '')) IN ('admin', 'agent', 'sub-agent')
@@ -3776,20 +3816,33 @@ export async function listCitesAgentRoles(req: Request, res: Response) {
     `);
 
     return res.json({
-      agents: extractSqlRows(rowsRes).map((row) => ({
-        userId: Number(row.user_id),
-        username: row.username,
-        fullName: [row.first_name, row.last_name].filter(Boolean).join(' ').trim() || row.username,
-        email: row.email || null,
-        systemRole: row.system_role,
-        region: row.region || null,
-        citesRole: (row.cites_role as CitesAgentRole) || null,
-        borderPostId: row.border_post_id ? Number(row.border_post_id) : null,
-        borderPostCode: row.border_post_code || null,
-        borderPostName: row.border_post_name || null,
-        notes: row.notes || null,
-        isActive: row.role_active !== false,
-      })),
+      agents: extractSqlRows(rowsRes).map((row) => {
+        const grade = row.agent_grade ? String(row.agent_grade).trim() : null;
+        const firstName = row.first_name ? String(row.first_name).trim() : '';
+        const lastName = row.last_name ? String(row.last_name).trim() : '';
+        const fullName = [firstName, lastName].filter(Boolean).join(' ').trim() || row.username;
+        const displayName = [grade, firstName, lastName].filter(Boolean).join(' ').trim() || fullName;
+        return {
+          userId: Number(row.user_id),
+          username: row.username,
+          grade,
+          firstName: firstName || null,
+          lastName: lastName || null,
+          fullName,
+          displayName,
+          email: row.email || null,
+          systemRole: row.system_role,
+          region: row.region || null,
+          citesRole: (row.cites_role as CitesAgentRole) || null,
+          borderPostId: row.border_post_id ? Number(row.border_post_id) : null,
+          borderPostCode: row.border_post_code || null,
+          borderPostName: row.border_post_name || null,
+          notes: row.notes || null,
+          signatureImageData: row.signature_image_data ? String(row.signature_image_data) : null,
+          stampImageData: row.stamp_image_data ? String(row.stamp_image_data) : null,
+          isActive: row.role_active !== false,
+        };
+      }),
     });
   } catch (err) {
     console.error('[CITES] listCitesAgentRoles failed:', err);
@@ -3812,25 +3865,67 @@ export async function upsertCitesAgentRole(req: Request, res: Response) {
       .object({
         citesRole: z.enum(['ADMIN_CITES', 'INSTRUCTOR', 'SCIENTIFIC_AUTHORITY', 'SIGNATORY', 'BORDER_OFFICER']),
         borderPostId: z.coerce.number().int().positive().nullable().optional(),
+        grade: z.string().trim().max(80).nullable().optional(),
+        signatureImageData: z
+          .string()
+          .max(1_500_000, 'Image de signature trop volumineuse (max 1,2 Mo).')
+          .refine(
+            (v) => v === '' || /^data:image\/(png|jpeg|jpg);base64,/i.test(v),
+            'Format de signature invalide (PNG ou JPEG).'
+          )
+          .nullable()
+          .optional(),
+        stampImageData: z
+          .string()
+          .max(1_500_000, 'Image de cachet trop volumineuse (max 1,2 Mo).')
+          .refine(
+            (v) => v === '' || /^data:image\/(png|jpeg|jpg);base64,/i.test(v),
+            'Format de cachet invalide (PNG ou JPEG).'
+          )
+          .nullable()
+          .optional(),
+        clearSignature: z.boolean().optional(),
+        clearStamp: z.boolean().optional(),
         notes: z.string().trim().max(400).nullable().optional(),
       })
       .safeParse(req.body || {});
-    if (!parsed.success) return res.status(400).json({ message: 'Fonction CITES invalide.' });
+    if (!parsed.success) {
+      return res.status(400).json({ message: parsed.error.issues[0]?.message || 'Fonction CITES invalide.' });
+    }
+    const d = parsed.data;
+    const hasGradeField = Object.prototype.hasOwnProperty.call(req.body || {}, 'grade');
+    const gradeVal = hasGradeField ? (d.grade ? d.grade.trim() : null) : undefined;
+    const sigInsert =
+      !d.clearSignature && typeof d.signatureImageData === 'string' && d.signatureImageData.trim().length > 0
+        ? d.signatureImageData.trim()
+        : null;
+    const stampInsert =
+      !d.clearStamp && typeof d.stampImageData === 'string' && d.stampImageData.trim().length > 0
+        ? d.stampImageData.trim()
+        : null;
 
     await db.execute(sql`
-      INSERT INTO cites_agent_roles (user_id, cites_role, border_post_id, notes, is_active, updated_by_user_id)
+      INSERT INTO cites_agent_roles (
+        user_id, cites_role, border_post_id, notes, grade_override, signature_image_data, stamp_image_data, is_active, updated_by_user_id
+      )
       VALUES (
         ${targetUserId},
-        ${parsed.data.citesRole},
-        ${parsed.data.citesRole === 'BORDER_OFFICER' ? parsed.data.borderPostId ?? null : null},
-        ${parsed.data.notes || null},
+        ${d.citesRole},
+        ${d.citesRole === 'BORDER_OFFICER' ? d.borderPostId ?? null : null},
+        ${d.notes || null},
+        ${gradeVal ?? null},
+        ${sigInsert},
+        ${stampInsert},
         true,
         ${caps.userId || null}
       )
       ON CONFLICT (user_id) DO UPDATE SET
         cites_role = EXCLUDED.cites_role,
         border_post_id = EXCLUDED.border_post_id,
-        notes = EXCLUDED.notes,
+        notes = COALESCE(EXCLUDED.notes, cites_agent_roles.notes),
+        grade_override = CASE WHEN ${hasGradeField} THEN ${gradeVal ?? null} ELSE cites_agent_roles.grade_override END,
+        signature_image_data = CASE WHEN ${Boolean(d.clearSignature)} THEN NULL ELSE COALESCE(${sigInsert}, cites_agent_roles.signature_image_data) END,
+        stamp_image_data = CASE WHEN ${Boolean(d.clearStamp)} THEN NULL ELSE COALESCE(${stampInsert}, cites_agent_roles.stamp_image_data) END,
         is_active = true,
         updated_by_user_id = EXCLUDED.updated_by_user_id,
         updated_at = NOW()
@@ -6080,6 +6175,14 @@ export async function createCitesReferenceItem(req: Request, res: Response) {
         message: 'Seuls les statuts système du workflow CITES sont autorisés dans cette liste.',
       });
     }
+    if (
+      data.category === 'AGENT_ROLE' &&
+      !(Object.keys(CITES_AGENT_ROLES) as string[]).includes(code)
+    ) {
+      return res.status(400).json({
+        message: 'Seules les fonctions internes CITES reconnues par le système sont autorisées dans cette liste.',
+      });
+    }
 
     const meta: Record<string, unknown> = {};
     if (data.category === 'COUNTRY' && data.dialCode) {
@@ -6197,6 +6300,12 @@ export async function deleteCitesReferenceItem(req: Request, res: Response) {
       return res.status(400).json({
         message:
           'Les statuts système du workflow CITES ne peuvent pas être supprimés (vous pouvez modifier leur libellé ou les désactiver dans les filtres).',
+      });
+    }
+    if (String(existing.category) === 'AGENT_ROLE') {
+      return res.status(400).json({
+        message:
+          'Les fonctions internes CITES ne peuvent pas être supprimées (vous pouvez modifier leur libellé ou leur ordre d’affichage).',
       });
     }
 
