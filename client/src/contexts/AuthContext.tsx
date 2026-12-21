@@ -569,7 +569,7 @@ export function AuthProvider({
       // Ignorer les routes publiques (login, register, etc.)
       try {
         const currentPath = window.location.pathname;
-        const publicPaths = ['/login', '/connexion', '/register', '/produits-forestiers', '/reboisement-login', '/alerte-login'];
+        const publicPaths = ['/login', '/connexion', '/register', '/produits-forestiers', '/reboisement-login', '/alerte-login', '/cites-login', '/verify/cites'];
         if (currentPath === '/' || publicPaths.some(p => currentPath.startsWith(p))) return;
       } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
 

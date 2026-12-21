@@ -56,7 +56,13 @@ export default function DashboardRedirector() {
       }
 
       // ──────────────────────────────────────────────
-      // 3. PILOTAGE TERRITORIAL KPI (autres domaines)
+      // 3. DOMAINE e-CITES (prioritaire sur Pilotage KPI)
+      // ──────────────────────────────────────────────
+    } else if (domain === 'CITES' || user.role === 'cites-applicant') {
+      target = '/cites';
+
+      // ──────────────────────────────────────────────
+      // 4. PILOTAGE TERRITORIAL KPI (autres domaines)
       // ──────────────────────────────────────────────
     } else if ((user as any)?.territorialScope) {
       target = '/pilotage';

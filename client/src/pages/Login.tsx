@@ -73,22 +73,34 @@ export default function Login() {
       setLocation("/connexion", { replace: true });
       return;
     }
-    if (!singleVisibleDomain) return;
-    const target = resolveDomainLoginTarget(singleVisibleDomain);
-    if (target.path !== "/login") {
-      try { localStorage.setItem("domain", target.domainValue); } catch {}
-      setLocation(target.path, { replace: true });
+    if (singleVisibleDomain) {
+      const target = resolveDomainLoginTarget(singleVisibleDomain);
+      if (target.path !== "/login") {
+        try { localStorage.setItem("domain", target.domainValue); } catch {}
+        setLocation(target.path, { replace: true });
+      }
+      return;
     }
-  }, [isAuthenticated, isDomainsLoading, isDomainsError, visibleDomaines.length, singleVisibleDomain, setLocation]);
+    const hasVisibleChasse = visibleDomaines.some((d) => resolveDomainLoginTarget(d).path === "/login");
+    if (!hasVisibleChasse) {
+      setLocation("/", { replace: true });
+    }
+  }, [isAuthenticated, isDomainsLoading, isDomainsError, visibleDomaines, singleVisibleDomain, setLocation]);
 
   useEffect(() => {
+    const isLockedChasseApp =
+      (typeof navigator !== 'undefined' && navigator.userAgent.includes('ChasseAPK')) ||
+      isElectronLocalBundle();
+    if (!isLockedChasseApp && (isDomainsLoading || (!isDomainsError && !visibleDomaines.some((d) => resolveDomainLoginTarget(d).path === "/login")))) {
+      return;
+    }
     document.title = "Connexion | Système de Contrôle et de Digitalisation";
     try {
       if (!(isAuthenticated && (user as any)?.isSuperAdmin)) {
         localStorage.setItem('domain', 'CHASSE');
       }
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-  }, [isAuthenticated, user]);
+  }, [isAuthenticated, user, isDomainsLoading, isDomainsError, visibleDomaines]);
 
   // Ouvre automatiquement l'inscription si l'URL contient ?selectProfile=1 et que l'auto-inscription est autorisée
   useEffect(() => {
@@ -190,10 +202,10 @@ export default function Login() {
   if (
     !isLockedChasseClient &&
     !isAuthenticated &&
-    !isDomainsLoading &&
-    !isDomainsError &&
-    (visibleDomaines.length === 0 ||
-      (singleVisibleDomain && resolveDomainLoginTarget(singleVisibleDomain).path !== "/login"))
+    (isDomainsLoading ||
+      (!isDomainsError &&
+        (visibleDomaines.length === 0 ||
+          !visibleDomaines.some((d) => resolveDomainLoginTarget(d).path === "/login"))))
   ) {
     return null;
   }

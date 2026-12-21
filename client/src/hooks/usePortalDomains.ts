@@ -43,7 +43,7 @@ export function usePortalDomains() {
   );
 
   const isSingleDomainPortal = Boolean(singleVisibleDomain);
-  const canShowBackToModules = !isLoading && (isError || visibleDomaines.length > 0);
+  const canShowBackToModules = !isLoading && (isError || visibleDomaines.length > 1);
 
   const findDomaineByKeyOrName = (domainKeyOrName: string): PortalDomaine | undefined => {
     const q = String(domainKeyOrName || "").trim().toLowerCase();

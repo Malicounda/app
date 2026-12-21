@@ -52,14 +52,15 @@ export const getHomePage = (role?: string, type?: string, isSuperAdmin?: boolean
     }
   }
 
+  // Redirection e-CITES : priorité absolue lorsque l'utilisateur est connecté sur le domaine CITES
+  if (domain === 'CITES' || role === 'cites-applicant') {
+    return '/cites';
+  }
+
   // Cadre avec portée de pilotage KPI (National / Régional / Départemental / Arrondissement) :
   // sur les autres portails (Chasse, Reboisement, etc.), redirection directe vers /pilotage
   if (user?.territorialScope) {
     return '/pilotage';
-  }
-
-  if (domain === 'CITES' || role === 'cites-applicant') {
-    return '/cites';
   }
 
   if (domain === 'REBOISEMENT') {
