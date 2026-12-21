@@ -18,5 +18,15 @@
     "signingConfig": "alerte",
     "assetScript": "prepare-alerte-apk-assets.py",
     "domainCode": "ALERTE"
+  },
+  "cites": {
+    "key": "cites",
+    "appName": "SN e-CITES",
+    "appId": "com.eforets.cites",
+    "appendUserAgent": "CitesAPK",
+    "archiveBaseName": "SN-e-CITES",
+    "signingConfig": "cites",
+    "assetScript": "prepare-cites-apk-assets.py",
+    "domainCode": "CITES"
   }
 }

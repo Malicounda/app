@@ -1,8 +1,8 @@
-import { isCapacitorNative, isChasseAPK } from '@/utils/environment';
+import { isCapacitorNative, isChasseAPK, isCitesAPK } from '@/utils/environment';
 import { OTA_BASE_URL, OTA_BUILTIN_BUNDLE_ID } from './otaBuildInfo';
 import { reportApkCrash } from './apkCrashReporter';
 
-export type OtaChannel = 'alerte' | 'chasse';
+export type OtaChannel = 'alerte' | 'chasse' | 'cites';
 
 export interface OtaManifest {
   bundleId: string;
@@ -40,8 +40,9 @@ function isLiveUpdateSupported(): boolean {
   return Boolean(cap?.isNativePlatform?.());
 }
 
-/** Détermine le canal OTA de l'APK courant (`alerte` ou `chasse`). */
+/** Détermine le canal OTA de l'APK courant (`alerte`, `chasse` ou `cites`). */
 export function getOtaChannel(): OtaChannel {
+  if (isCitesAPK()) return 'cites';
   return isChasseAPK() ? 'chasse' : 'alerte';
 }
 

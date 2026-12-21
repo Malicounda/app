@@ -5,6 +5,7 @@ import ChasseRoute from "@/components/auth/ChasseRoute";
 import DashboardRedirector from "@/components/auth/DashboardRedirector";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import ReforestRoute from "@/components/auth/ReforestRoute";
+import CitesRoute from "@/components/auth/CitesRoute";
 import DebugInfo from "@/components/debug/DebugInfo";
 import ErrorBoundary from "@/components/debug/ErrorBoundary";
 import MainLayout from "@/components/layout/MainLayout";
@@ -21,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import NotFound from "@/pages/not-found";
 import { getHomePage, isUserSuperAdmin } from "@/utils/navigation";
 import { getLoginRoute } from "@/utils/getLoginRoute";
-import { getClientChannel, isChasseAPK } from "@/utils/environment";
+import { getClientChannel, isChasseAPK, isCitesAPK } from "@/utils/environment";
 import WebStealthGate from "@/components/auth/WebStealthGate";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Suspense, useEffect, useRef, useState } from "react";
@@ -46,6 +47,9 @@ const Login = lazy(() => import("@/pages/Login"));
 const SystemLogin = lazy(() => import("@/pages/SystemLogin"));
 const AlerteLogin = lazy(() => import("@/pages/AlerteLogin"));
 const ReboisementLogin = lazy(() => import("@/pages/ReboisementLogin"));
+const CitesLogin = lazy(() => import("@/pages/Cites/CitesLogin"));
+const CitesWorkspacePage = lazy(() => import("@/pages/Cites/CitesWorkspacePage"));
+const CitesPublicVerifyPage = lazy(() => import("@/pages/Cites/CitesPublicVerifyPage"));
 const AdminDashboard = lazy(() => import("@/pages/admin/AdminDashboard"));
 const RegionalAgentDashboard = lazy(() => import("@/pages/Regional/regional-dashboard"));
 const SectorAgentDashboard = lazy(() => import("@/pages/agents-secteur/Dashboard"));
@@ -242,6 +246,7 @@ function Router() {
       (typeof navigator !== 'undefined' &&
         (navigator.userAgent.includes('ChasseAPK') ||
           navigator.userAgent.includes('AlerteAPK') ||
+          navigator.userAgent.includes('CitesAPK') ||
           Boolean((window as any)?.Capacitor?.isNativePlatform?.())));
     if (hasNativeSplash) {
       return <div className="min-h-screen bg-[#f8fafc]" />;
@@ -259,10 +264,25 @@ function Router() {
     />
   ) : null;
 
+  // Isolation stricte des routes dans l'APK dédié SN e-CITES (uniquement /cites-login, /cites et /verify/cites)
+  if (isCitesAPK()) {
+    const isCitesAllowedPath =
+      normalizedLocation === '/cites-login' ||
+      normalizedLocation === '/cites' ||
+      normalizedLocation.startsWith('/cites/') ||
+      normalizedLocation === '/verify/cites' ||
+      normalizedLocation.startsWith('/verify/cites/');
+    if (!isCitesAllowedPath) {
+      return <Redirect to={isAuthenticated ? '/cites' : '/cites-login'} replace />;
+    }
+  }
+
   if (isPublicRoute) {
     // Sur navigateur Web classique (jamais sur APK ni Electron), masquer la page publique/connexion
     // derrière la page de maintenance si l'accès Web est désactivé pour le domaine ciblé (ou globalement).
-    if (!isAuthenticated && clientChannel === 'web') {
+    const isPublicCitesVerify =
+      normalizedLocation === '/verify/cites' || normalizedLocation.startsWith('/verify/cites/');
+    if (!isAuthenticated && clientChannel === 'web' && !isPublicCitesVerify) {
       if (portalDomains.isLoading) {
         return <div className="min-h-[100svh] w-full bg-[#f5f5f5]" />;
       }
@@ -370,6 +390,9 @@ function Router() {
         <Route path="/produits-forestiers" component={ProduitsForestiers} />
         <Route path="/reboisement-pepinieres" component={ReboisementPepinieres} />
         <Route path="/reboisement-login" component={ReboisementLogin} />
+        <Route path="/cites-login" component={CitesLogin} />
+        <Route path="/verify/cites" component={CitesPublicVerifyPage} />
+        <Route path="/verify/cites/:token" component={CitesPublicVerifyPage} />
         <Route
           path="/alerte"
           component={() => {
@@ -416,6 +439,19 @@ function Router() {
           user
         );
     return <Redirect to={safeHome} replace />;
+  }
+
+  // Routes e-CITES rendues dans leur layout dédié (sans MainLayout CHASSE)
+  if (normalizedLocation === '/cites' || normalizedLocation.startsWith('/cites/')) {
+    return (
+      <>
+        {lockOverlay}
+        <PwaUpdatePrompt />
+        <CitesRoute>
+          <CitesWorkspacePage />
+        </CitesRoute>
+      </>
+    );
   }
 
   // Routes Reboisement rendues dans un layout dédié (sans MainLayout CHASSE)
@@ -1204,6 +1240,7 @@ function Router() {
               typeof navigator !== 'undefined' &&
               (navigator.userAgent.includes('ChasseAPK') ||
                 navigator.userAgent.includes('AlerteAPK') ||
+                navigator.userAgent.includes('CitesAPK') ||
                 Boolean((window as any)?.Capacitor?.isNativePlatform?.()));
             if (isNativeOrApk || normalizedLocation.startsWith('/c/') || normalizedLocation === '/index.html') {
               const safeHome = isUserSuperAdmin(user)
@@ -1263,7 +1300,8 @@ function applyTheme(cfg: any, user: any, location: string) {
   // --- Du00e9tection APK synchrone (prioritu00e9 absolue) ---
   try {
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-    if (ua.includes('ChasseAPK')) pathDomain = 'CHASSE';
+    if (ua.includes('CitesAPK')) pathDomain = 'CITES';
+    else if (ua.includes('ChasseAPK')) pathDomain = 'CHASSE';
     else if (ua.includes('AlerteAPK')) pathDomain = 'ALERTE';
   } catch (e) {}
   if (!pathDomain) {
@@ -1450,14 +1488,24 @@ function AppContent() {
 
   // Masquer le splashscreen HTML une fois que React est chargé
   useEffect(() => {
-    // Si on est sur l'APK Alerte, on force le domaine ALERTE dans le localStorage
+    // Détection stricte du domaine APK (SN e-CITES, SN Chasse, EF Alerte)
+    const isCitesApk = isCitesAPK();
     const isAlerteApk =
+      !isCitesApk &&
       typeof window !== 'undefined' &&
       (window.location.search.includes('isApk=true') ||
         navigator.userAgent.includes('AlerteAPK') ||
-        (typeof (window as any).Capacitor !== 'undefined' && (window as any).Capacitor.isNativePlatform?.() && !isChasseAPK()));
-        
-    if (isChasseAPK()) {
+        (typeof (window as any).Capacitor !== 'undefined' &&
+          (window as any).Capacitor.isNativePlatform?.() &&
+          !isChasseAPK()));
+
+    if (isCitesApk) {
+      try {
+        localStorage.setItem('domain', 'CITES');
+      } catch (e) {
+        if (import.meta.env.DEV) console.warn('[AppContent] Failed to set domain to CITES in localStorage', e);
+      }
+    } else if (isChasseAPK()) {
       try {
         localStorage.setItem('domain', 'CHASSE');
       } catch (e) {
@@ -1471,8 +1519,10 @@ function AppContent() {
       }
     }
 
-    // Démarrer le worker outbox 2 étapes du carnet (online, premier plan, retry backoff)
-    startHarvestOutboxWorker();
+    // Démarrer le worker outbox 2 étapes du carnet uniquement hors APK CITES
+    if (!isCitesApk) {
+      startHarvestOutboxWorker();
+    }
 
     // Attendre que l'application soit complètement montée
     const timer = setTimeout(() => {

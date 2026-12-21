@@ -42,6 +42,7 @@ function canonicalDomainFamily(value: unknown): string {
   if (k.includes('REBOISEMENT') || k.includes('PEPINI') || k.includes('REFOREST')) return 'REBOISEMENT';
   if (k.includes('PRODUIT') && k.includes('FOREST')) return 'PRODUITS_FORESTIERS';
   if (k.includes('ALERTE')) return 'ALERTE';
+  if (k.includes('CITES')) return 'CITES';
   if (k.includes('PILOTAGE') || k.includes('KPI')) return 'PILOTAGE';
   if (k.includes('INFRACTION')) return 'INFRACTIONS';
   return k;

@@ -135,6 +135,9 @@ export function usePortalDomains() {
     if (cleanPath === "/reboisement-login" || cleanPath === "/reboisement-pepinieres") {
       return !isDomainWebEnabled("reboisement");
     }
+    if (cleanPath === "/cites-login") {
+      return !isDomainWebEnabled("cites");
+    }
     if (cleanPath === "/produits-forestiers") {
       return !isDomainWebEnabled("produits_forestiers");
     }

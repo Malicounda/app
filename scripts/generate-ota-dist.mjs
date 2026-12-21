@@ -219,7 +219,7 @@ function main() {
     publishedAt: new Date().toISOString(),
   };
 
-  for (const channel of ['alerte', 'chasse']) {
+  for (const channel of ['alerte', 'chasse', 'cites']) {
     const chDir = path.join(otaDir, channel);
     fs.mkdirSync(chDir, { recursive: true });
     fs.writeFileSync(path.join(chDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');

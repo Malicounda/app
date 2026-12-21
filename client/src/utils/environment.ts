@@ -7,7 +7,12 @@ export const isCapacitorNative = (): boolean => {
     if (typeof window === 'undefined') return false;
     
     // 1. Détection par l'User Agent personnalisé injecté dans la config Capacitor
-    if (window.navigator.userAgent && (window.navigator.userAgent.includes('AlerteAPK') || window.navigator.userAgent.includes('ChasseAPK'))) {
+    if (
+      window.navigator.userAgent &&
+      (window.navigator.userAgent.includes('AlerteAPK') ||
+        window.navigator.userAgent.includes('ChasseAPK') ||
+        window.navigator.userAgent.includes('CitesAPK'))
+    ) {
       return true;
     }
     
@@ -34,6 +39,15 @@ export const isChasseAPK = (): boolean => {
     if (typeof window === 'undefined') return false;
     return !!(window.navigator.userAgent && window.navigator.userAgent.includes('ChasseAPK'));
   } catch (e) {
+    return false;
+  }
+};
+
+export const isCitesAPK = (): boolean => {
+  try {
+    if (typeof window === 'undefined') return false;
+    return !!(window.navigator.userAgent && window.navigator.userAgent.includes('CitesAPK'));
+  } catch {
     return false;
   }
 };

@@ -23,7 +23,7 @@ const geometry = customType<{ data: string; driverData: string }>({
 // Enum pour les rôles utilisateur
 // Rôles principaux uniquement. Les sous-types (Brigade, Triage, Poste de contrôle, Sous-Secteur)
 // sont des sub-agent identifiés par la colonne service_location.
-export const userRoleEnum = pgEnum('user_role', ['admin', 'hunter', 'agent', 'sub-agent', 'hunting-guide', 'amodiataire']);
+export const userRoleEnum = pgEnum('user_role', ['admin', 'hunter', 'agent', 'sub-agent', 'hunting-guide', 'amodiataire', 'cites-applicant']);
 
 
 // User schema (utilisé pour l'authentification)

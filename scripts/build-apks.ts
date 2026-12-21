@@ -3,18 +3,18 @@ import path from 'path';
 import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
 
-type Target = 'alerte' | 'chasse';
+type Target = 'alerte' | 'chasse' | 'cites';
 
 const rawArgs = process.argv.slice(2);
 const arg = rawArgs.find((a) => !a.startsWith('--')) || 'all';
 const skipClientBuild = rawArgs.includes('--skip-client-build');
 const explicitBundleId = rawArgs.find((a) => a.startsWith('--bundle-id='))?.split('=')[1]?.trim() || '';
-if (arg !== 'all' && arg !== 'alerte' && arg !== 'chasse') {
-  console.error('Usage: tsx scripts/build-apks.ts [all|alerte|chasse] [--skip-client-build] [--bundle-id=<id>]');
+if (arg !== 'all' && arg !== 'alerte' && arg !== 'chasse' && arg !== 'cites') {
+  console.error('Usage: tsx scripts/build-apks.ts [all|alerte|chasse|cites] [--skip-client-build] [--bundle-id=<id>]');
   process.exit(1);
 }
 
-const targets: Target[] = arg === 'all' ? ['alerte', 'chasse'] : [arg];
+const targets: Target[] = arg === 'all' ? ['alerte', 'chasse', 'cites'] : [arg];
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
@@ -33,7 +33,8 @@ function findLatestSdkTool(toolName: string): string | null {
 }
 
 function findReleaseApk(target: Target): string {
-  const expectedPrefix = target === 'alerte' ? 'EF-Alerte' : 'SN-Chasse';
+  const expectedPrefix =
+    target === 'alerte' ? 'EF-Alerte' : target === 'cites' ? 'SN-e-CITES' : 'SN-Chasse';
   const releaseDir = path.join(androidDir, 'app', 'build', 'outputs', 'apk', 'release');
   if (!fs.existsSync(releaseDir)) {
     throw new Error(`Dossier release introuvable: ${releaseDir}`);
@@ -100,9 +101,12 @@ export const OTA_BASE_URL =
 }
 
 function verifyApk(apkPath: string, target: Target): void {
-  const expectedAppId = target === 'alerte' ? 'com.eforets.alerte' : 'com.eforets.chasse';
-  const expectedAppName = target === 'alerte' ? 'EF Alerte' : 'SN Chasse';
-  const expectedUA = target === 'alerte' ? 'AlerteAPK' : 'ChasseAPK';
+  const expectedAppId =
+    target === 'alerte' ? 'com.eforets.alerte' : target === 'cites' ? 'com.eforets.cites' : 'com.eforets.chasse';
+  const expectedAppName =
+    target === 'alerte' ? 'EF Alerte' : target === 'cites' ? 'SN e-CITES' : 'SN Chasse';
+  const expectedUA =
+    target === 'alerte' ? 'AlerteAPK' : target === 'cites' ? 'CitesAPK' : 'ChasseAPK';
 
   const aapt2 = findLatestSdkTool(process.platform === 'win32' ? 'aapt2.exe' : 'aapt2');
   if (aapt2) {
@@ -136,8 +140,8 @@ async function main() {
     writeOtaBuildInfo(versionName, bundleId);
     console.log(`\n📦 Build SCODI APK (version=${versionName}, bundleId=${bundleId})\n`);
 
-    // Préparer les deux logos in-app avant le build Vite pour que client/dist contienne toujours les deux
-    for (const py of ['prepare-alerte-apk-assets.py', 'prepare-chasse-apk-assets.py']) {
+    // Préparer les logos in-app avant le build Vite pour que client/dist contienne tous les logos
+    for (const py of ['prepare-alerte-apk-assets.py', 'prepare-chasse-apk-assets.py', 'prepare-cites-apk-assets.py']) {
       try {
         execSync(`python scripts/${py}`, { stdio: 'inherit', cwd: rootDir });
       } catch {
@@ -166,7 +170,8 @@ async function main() {
     execSync(gradlewCmd, { stdio: 'inherit', cwd: androidDir });
 
     const builtApk = findReleaseApk(target);
-    const outFileName = target === 'alerte' ? 'EF Alerte.apk' : 'SN Chasse.apk';
+    const outFileName =
+      target === 'alerte' ? 'EF Alerte.apk' : target === 'cites' ? 'SN e-CITES.apk' : 'SN Chasse.apk';
     const destPath = path.join(rootDir, outFileName);
     fs.copyFileSync(builtApk, destPath);
     console.log(`\n📱 APK exporté: ${destPath}`);

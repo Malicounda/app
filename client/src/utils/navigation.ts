@@ -58,6 +58,10 @@ export const getHomePage = (role?: string, type?: string, isSuperAdmin?: boolean
     return '/pilotage';
   }
 
+  if (domain === 'CITES' || role === 'cites-applicant') {
+    return '/cites';
+  }
+
   if (domain === 'REBOISEMENT') {
     switch (role) {
       case 'admin':

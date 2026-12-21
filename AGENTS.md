@@ -19,3 +19,5 @@ description: Règles permanentes d'ergonomie UI/UX pour SCODI (textes des bouton
 6. **Zéro sur-ingénierie, zéro code fantôme et préservation de l'existant validé** :
    - Chaque ajout ou réorganisation doit réutiliser les routes API, composants et mécanismes existants sans créer de code dupliqué, mort ou fantôme, ni sur-ingénierer des abstractions inutiles.
    - Toutes les étapes précédemment validées doivent rester strictement intactes et opérationnelles après chaque nouvelle évolution.
+7. **Aucun tiret long (`—` ou `–`) : utiliser exclusivement le tiret court `-`** :
+   - Ne jamais utiliser de tiret cadratin (`—`) ni de tiret demi-cadratin (`–`) dans l'interface, les libellés, les messages d'erreur/toast, les PDF, les e-mails, les descriptions ou la documentation du projet. Utiliser systématiquement le tiret simple `-` quelle que soit la nature du texte.

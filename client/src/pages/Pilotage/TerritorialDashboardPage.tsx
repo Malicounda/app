@@ -78,10 +78,32 @@ interface TerritorialOverviewResponse {
     }>;
     breakdownBySubZone: Array<{ zone: string; total: number; unread: number }>;
   } | null;
+  cites?: {
+    year: number;
+    totalRequests: number;
+    pendingCount: number;
+    issuedCount: number;
+    endorsedCount: number;
+    rejectedCount: number;
+    cancelledCount: number;
+    endorsementRate: number;
+    avgProcessingHours: number;
+    byAppendix: Array<{ appendix: string; lines: number; quantityAuthorized: number; quantityEndorsed: number }>;
+    byType: Array<{ type: string; count: number }>;
+    byBorderPost: Array<{ postName: string; count: number }>;
+    topSpecies: Array<{
+      scientificName: string;
+      commonName: string;
+      appendix: string;
+      quantityAuthorized: number;
+      quantityEndorsed: number;
+      unit: string;
+    }>;
+  } | null;
   extraDomains?: Array<{ codeSlug: string; nomDomaine: string; agentsCount: number }>;
 }
 
-type TabKey = "chasse" | "reboisement" | "alerte" | "sms" | "map" | `extra:${string}`;
+type TabKey = "chasse" | "reboisement" | "alerte" | "cites" | "sms" | "map" | `extra:${string}`;
 type ChasseSubTab = "synthese" | "regions" | "categories" | "especes" | "infractions" | "alertes" | "recette" | "armes";
 type AlerteSubTab = "synthese" | "inbox";
 
@@ -106,12 +128,13 @@ const normalizeDomainKey = (v: unknown): string =>
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[\s-]+/g, "_");
 
-const matchBuiltInDomain = (v: unknown): "CHASSE" | "REBOISEMENT" | "ALERTE" | null => {
+const matchBuiltInDomain = (v: unknown): "CHASSE" | "REBOISEMENT" | "ALERTE" | "CITES" | null => {
   const k = normalizeDomainKey(v);
   if (!k) return null;
   if (k.includes("CHASSE") || k.includes("FAUNE")) return "CHASSE";
   if (k.includes("REBOISEMENT") || k.includes("PEPINI") || k.includes("REFOREST")) return "REBOISEMENT";
   if (k.includes("ALERTE")) return "ALERTE";
+  if (k.includes("CITES")) return "CITES";
   return null;
 };
 
@@ -193,7 +216,7 @@ export default function TerritorialDashboardPage() {
     return set;
   }, [activeDomainesList]);
 
-  const isAddedInSystem = (target: "CHASSE" | "REBOISEMENT" | "ALERTE"): boolean => {
+  const isAddedInSystem = (target: "CHASSE" | "REBOISEMENT" | "ALERTE" | "CITES"): boolean => {
     if (!Array.isArray(activeDomainesList)) return true;
     return activeDomainesList.some(
       (d) =>
@@ -209,6 +232,7 @@ export default function TerritorialDashboardPage() {
   const chasse = data?.chasse && isAddedInSystem("CHASSE") ? data.chasse : null;
   const reboisement = data?.reboisement && isAddedInSystem("REBOISEMENT") ? data.reboisement : null;
   const alerte = data?.alerte && isAddedInSystem("ALERTE") ? data.alerte : null;
+  const cites = data?.cites && isAddedInSystem("CITES") ? data.cites : null;
   const extraDomains = useMemo(() => {
     const raw = data?.extraDomains ?? [];
     if (!activeSystemDomainKeys) return raw;
@@ -223,11 +247,12 @@ export default function TerritorialDashboardPage() {
     const list: Array<{ key: TabKey; label: string }> = [];
     if (chasse) list.push({ key: "chasse", label: "Situation Chasse" });
     if (reboisement) list.push({ key: "reboisement", label: "Reboisement" });
+    if (cites) list.push({ key: "cites", label: "Permis CITES" });
     for (const dom of extraDomains) {
       list.push({ key: `extra:${dom.codeSlug}`, label: dom.nomDomaine });
     }
     return list;
-  }, [chasse, reboisement, extraDomains]);
+  }, [chasse, reboisement, cites, extraDomains]);
 
   // Compteur léger de SMS non lus pour la pastille du bandeau haut
   const { data: smsInboxPreview } = useQuery<any[]>({
@@ -385,6 +410,16 @@ export default function TerritorialDashboardPage() {
       summaryRows.push(
         ["Alertes - Total", alerte.totalAlerts],
         ["Alertes - Non lues", alerte.unreadAlerts]
+      );
+    }
+    if (cites) {
+      summaryRows.push(
+        [`CITES (${cites.year}) - Total dossiers`, cites.totalRequests],
+        [`CITES (${cites.year}) - En instruction`, cites.pendingCount],
+        [`CITES (${cites.year}) - Permis délivrés & signés`, cites.issuedCount],
+        [`CITES (${cites.year}) - Imputés frontière (AIBD+)`, cites.endorsedCount],
+        [`CITES (${cites.year}) - Taux d'imputation (%)`, cites.endorsementRate],
+        [`CITES (${cites.year}) - Délai moyen instruction (h)`, cites.avgProcessingHours]
       );
     }
     for (const dom of extraDomains) {
@@ -1103,6 +1138,149 @@ export default function TerritorialDashboardPage() {
             />
           </div>
         )
+      )}
+
+      {/* ══════════════════ PERMIS CITES (KPI EXÉCUTIF) ══════════════════ */}
+      {activeTab === "cites" && cites && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <Card className="border-slate-200">
+              <CardContent className="p-4 flex flex-col items-center justify-center text-center gap-1">
+                <span className="text-xs font-medium text-slate-500">Total dossiers ({cites.year})</span>
+                <span className="text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">{fmtNum(cites.totalRequests)}</span>
+              </CardContent>
+            </Card>
+            <Card className="border-blue-200 bg-blue-50/30">
+              <CardContent className="p-4 flex flex-col items-center justify-center text-center gap-1">
+                <span className="text-xs font-medium text-blue-800">En instruction</span>
+                <span className="text-2xl sm:text-3xl font-bold text-blue-950 tabular-nums">{fmtNum(cites.pendingCount)}</span>
+              </CardContent>
+            </Card>
+            <Card className="border-emerald-200 bg-emerald-50/30">
+              <CardContent className="p-4 flex flex-col items-center justify-center text-center gap-1">
+                <span className="text-xs font-medium text-emerald-800">Délivrés &amp; signés</span>
+                <span className="text-2xl sm:text-3xl font-bold text-emerald-950 tabular-nums">{fmtNum(cites.issuedCount)}</span>
+              </CardContent>
+            </Card>
+            <Card className="border-teal-300 bg-teal-50/40">
+              <CardContent className="p-4 flex flex-col items-center justify-center text-center gap-1">
+                <span className="text-xs font-medium text-teal-900">Imputés (Case 14)</span>
+                <span className="text-2xl sm:text-3xl font-bold text-teal-950 tabular-nums">{fmtNum(cites.endorsedCount)}</span>
+                <span className="text-[11px] text-teal-700">{cites.endorsementRate}% des permis</span>
+              </CardContent>
+            </Card>
+            <Card className="border-amber-200 bg-amber-50/30 col-span-2 lg:col-span-1">
+              <CardContent className="p-4 flex flex-col items-center justify-center text-center gap-1">
+                <span className="text-xs font-medium text-amber-900">Délai moyen</span>
+                <span className="text-2xl sm:text-3xl font-bold text-amber-950 tabular-nums">{cites.avgProcessingHours} h</span>
+                <span className="text-[11px] text-amber-700">Dépôt → Signature</span>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-bold flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-teal-700" />
+                  Répartition par Annexe CITES ({cites.year})
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                {cites.byAppendix.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4 text-center">Aucune donnée CITES enregistrée cette année.</p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Annexe</TableHead>
+                        <TableHead className="text-right">Lignes</TableHead>
+                        <TableHead className="text-right">Autorisé</TableHead>
+                        <TableHead className="text-right">Imputé (Case 14)</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {cites.byAppendix.map((a) => (
+                        <TableRow key={a.appendix}>
+                          <TableCell>
+                            <Badge variant="outline">Annexe {a.appendix}</Badge>
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">{fmtNum(a.lines)}</TableCell>
+                          <TableCell className="text-right tabular-nums font-medium">{fmtNum(a.quantityAuthorized)}</TableCell>
+                          <TableCell className="text-right tabular-nums font-bold text-teal-800">{fmtNum(a.quantityEndorsed)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-bold">Imputations par poste frontalier DEFCCS</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {cites.byBorderPost.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4 text-center">Aucune imputation frontalière enregistrée cette année.</p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Poste frontalier</TableHead>
+                        <TableHead className="text-right">Permis visés (Case 14)</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {cites.byBorderPost.map((bp) => (
+                        <TableRow key={bp.postName}>
+                          <TableCell className="font-medium">{bp.postName}</TableCell>
+                          <TableCell className="text-right tabular-nums font-bold text-teal-800">{fmtNum(bp.count)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm font-bold">Principales espèces CITES déclarées ({cites.year})</CardTitle>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              {cites.topSpecies.length === 0 ? (
+                <p className="text-xs text-slate-500 py-4 text-center">Aucune espèce CITES déclarée cette année.</p>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Nom scientifique</TableHead>
+                      <TableHead>Nom commun</TableHead>
+                      <TableHead className="text-center">Annexe</TableHead>
+                      <TableHead className="text-right">Quantité autorisée</TableHead>
+                      <TableHead className="text-right">Quantité imputée (Case 14)</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {cites.topSpecies.map((sp, idx) => (
+                      <TableRow key={`${sp.scientificName}-${idx}`}>
+                        <TableCell className="italic font-semibold">{sp.scientificName}</TableCell>
+                        <TableCell>{sp.commonName}</TableCell>
+                        <TableCell className="text-center">
+                          <Badge variant="outline">Ann. {sp.appendix}</Badge>
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">{fmtNum(sp.quantityAuthorized)} {sp.unit}</TableCell>
+                        <TableCell className="text-right tabular-nums font-bold text-teal-800">{fmtNum(sp.quantityEndorsed)} {sp.unit}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+        </div>
       )}
 
       </div>

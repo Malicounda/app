@@ -17,7 +17,9 @@ const fallbackModules = DOMAIN_CONFIGS.map((d) => ({
         ? "Produits Forestiers"
         : d.key === "reboisement"
           ? "Reboisement et Pépinières"
-          : "Alerte",
+          : d.key === "cites"
+            ? "Permis CITES"
+            : "Alerte",
   description:
     d.key === "chasse"
       ? "Demande de permis et suivi des zones de chasse"
@@ -25,7 +27,9 @@ const fallbackModules = DOMAIN_CONFIGS.map((d) => ({
         ? "Circulation et traçabilité des produits forestiers"
         : d.key === "reboisement"
           ? "Demande et suivi des plants et pépinières"
-          : "Signalement géolocalisé des incidents et alertes sur le terrain.",
+          : d.key === "cites"
+            ? "Délivrance informatisée, signature électronique et visa frontalier (AIBD) des permis CITES"
+            : "Signalement géolocalisé des incidents et alertes sur le terrain.",
   icon: d.icon,
   color: `${d.color} ${d.colorTo}`,
   hoverColor:
@@ -35,7 +39,9 @@ const fallbackModules = DOMAIN_CONFIGS.map((d) => ({
         ? "hover:from-teal-600 hover:to-teal-700"
         : d.key === "reboisement"
           ? "hover:from-green-600 hover:to-green-700"
-          : "hover:from-amber-600 hover:to-orange-600",
+          : d.key === "cites"
+            ? "hover:from-teal-700 hover:to-emerald-800"
+            : "hover:from-amber-600 hover:to-orange-600",
   path: d.loginPath,
 }));
 
@@ -124,6 +130,8 @@ export default function HomePage() {
         localStorage.setItem("domain", "REBOISEMENT");
       } else if (t.includes("alerte")) {
         localStorage.setItem("domain", "ALERTE");
+      } else if (t.includes("cites")) {
+        localStorage.setItem("domain", "CITES");
       }
     } catch {}
   };
@@ -158,6 +166,7 @@ export default function HomePage() {
         "produits-forestiers": "hover:from-teal-600 hover:to-teal-700",
         reboisement: "hover:from-green-600 hover:to-green-700",
         alerte: "hover:from-amber-600 hover:to-orange-600",
+        cites: "hover:from-teal-700 hover:to-emerald-800",
       };
       return {
         title: d.nomDomaine,
@@ -169,7 +178,9 @@ export default function HomePage() {
               ? "Circulation des produits forestiers"
               : cfg.key === "reboisement"
                 ? "Demande et suivi des plants"
-                : "Signalement en temps réel des infractions et incidents sur le terrain."),
+                : cfg.key === "cites"
+                  ? "Délivrance informatisée, signature électronique et visa frontalier (AIBD) des permis CITES"
+                  : "Signalement en temps réel des infractions et incidents sur le terrain."),
         icon: icon || cfg.icon,
         color: `${cfg.color} ${cfg.colorTo}`,
         hoverColor: hoverMap[cfg.key] || "",

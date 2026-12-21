@@ -44,6 +44,7 @@ import permitRoutes from './permits.routes.js';
 import protectedZonesRoutes from './protectedZones.routes.js';
 import pushRoutes from './push.routes.js';
 import reboisementRoutes from './reboisement.routes.js';
+import citesRoutes from './cites.routes.js';
 import regionsRoutes from './regions.routes.js';
 import rolesMetierRoutes from './rolesMetier.routes.js';
 import agentGradesRoutes from './agentGrades.routes.js';
@@ -208,6 +209,9 @@ export function createApiRouter(): Router {
 
   // Routes pour le module Reboisement (Division REBOISEMENT)
   api.use('/reboisement', reboisementRoutes);
+
+  // Routes pour le module e-CITES Sénégal (Permis & Certificats CITES - Rés. Conf. 12.3 Rév. CoP19)
+  api.use('/cites', citesRoutes);
 
   // Routes pour les communications SuperAdmin
   api.use('/superadmin/comms', superadminCommsRoutes);

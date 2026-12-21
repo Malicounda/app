@@ -430,6 +430,9 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     if (p === '/api/domaines/public/active' && r.method === 'GET') return true;
     if (p === '/api/themes/active' && r.method === 'GET') return true;
     if ((p === '/api/public/support-contact' || p === '/api/v1/public/support-contact') && r.method === 'POST') return true;
+    if (p === '/api/public/cites/register' && r.method === 'POST') return true;
+    if (p === '/api/public/cites/applicant-types' && r.method === 'GET') return true;
+    if (p.startsWith('/api/public/cites/verify/') && r.method === 'GET') return true;
     if ((p === '/api/client-diagnostics/report' || p === '/api/v1/client-diagnostics/report') && r.method === 'POST') return true;
 
     // Routes qui ont leur propre middleware d'authentification - les laisser passer
@@ -456,6 +459,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     if (p.startsWith('/api/roles-metier')) return true;
     if (p.startsWith('/api/agent-grades')) return true;
     if (p.startsWith('/api/agents')) return true;
+    if (p.startsWith('/api/cites')) return true;
     if (p === '/api/partner/v1' || p.startsWith('/api/partner/v1/')) return true;
 
     return false;

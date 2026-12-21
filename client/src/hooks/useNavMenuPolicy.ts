@@ -10,6 +10,7 @@ export const NAV_MENU_POLICY_ME_QUERY_KEY = ["/api/domaines/nav-menu/me"] as con
 type NavMenuPolicyMeResponse = {
   disabledKeys: string[];
   roleKey: string;
+  activeDomains?: string[];
 };
 
 export function useNavMenuPolicy() {
@@ -68,8 +69,25 @@ export function useNavMenuPolicy() {
     return !disabledSet.has(key);
   };
 
+  const activeDomainSet = useMemo(
+    () =>
+      new Set(
+        Array.isArray(data?.activeDomains)
+          ? data.activeDomains.map((d) => String(d || "").trim().toUpperCase()).filter(Boolean)
+          : []
+      ),
+    [data?.activeDomains]
+  );
+
+  const hasActiveDomain = (domainCode: string): boolean => {
+    if (isSA) return true;
+    return activeDomainSet.has(String(domainCode || "").trim().toUpperCase());
+  };
+
   return {
     disabledSet,
+    activeDomains: Array.from(activeDomainSet),
+    hasActiveDomain,
     isLoading: isPolicyPending,
     isMenuPageVisible,
     isPathAllowed,

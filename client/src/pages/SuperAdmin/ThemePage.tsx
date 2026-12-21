@@ -110,6 +110,11 @@ const DEFAULT_CFG: ThemeConfig = {
       from: '#51c27b',
       to: '#219bc4',
     },
+    'CITES': {
+      from: '#0f766e',
+      to: '#047857',
+      icon: 'Globe',
+    },
   },
 };
 
@@ -224,6 +229,7 @@ function normalizeCfg(cfg: ThemeConfig): ThemeConfig {
     domains: {
       'CHASSE': { from: '#16a34a', to: '#15803d' },
       'ALERTE': { from: '#f59e0b', to: '#f97316' },
+      'CITES': { from: '#0f766e', to: '#047857' },
       ...(cfg.domains || {}),
     }
   };

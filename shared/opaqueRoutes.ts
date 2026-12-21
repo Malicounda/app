@@ -17,6 +17,8 @@ export const PUBLIC_ROUTE_PATHS: readonly string[] = [
   "/produits-forestiers",
   "/reboisement-pepinieres",
   "/reboisement-login",
+  "/cites-login",
+  "/verify/cites",
   "/alerte",
   "/alerte-login",
   "/a-propos",
@@ -43,6 +45,9 @@ export const PROTECTED_CANONICAL_ROUTES: readonly string[] = [
   "/reboisement/admin",
   "/reboisement/suivi",
   "/reboisement",
+
+  // e-CITES Sénégal
+  "/cites",
 
   // SuperAdmin
   "/superadmin/affectations",

@@ -10,6 +10,7 @@ import {
 } from '../../shared/navMenuCatalog.js';
 import { pg } from '../db.js';
 import { storage } from '../storage.js';
+import { userDomainsCache } from '../lib/userDomainsCache.js';
 
 let schemaEnsuredPromise: Promise<void> | null = null;
 
@@ -105,7 +106,25 @@ export async function getMyNavMenuPolicy(req: Request, res: Response) {
       isSuperAdmin: sessionUser?.isSuperAdmin,
       territorialScope: sessionUser?.territorialScope,
     });
-    return res.json(policy);
+
+    let activeDomains: string[] = [];
+    try {
+      const cached = userDomainsCache.get(String(userId));
+      const rows = cached ?? (await (storage as any).getUserDomainsByUserId(userId, { skipSuperAdminCheck: true }));
+      if (!cached && Array.isArray(rows)) {
+        userDomainsCache.set(String(userId), rows);
+      }
+      activeDomains = Array.isArray(rows)
+        ? rows
+            .filter((d: any) => d && d.active !== false)
+            .map((d: any) => String(d.domain || '').trim().toUpperCase())
+            .filter(Boolean)
+        : [];
+    } catch {
+      activeDomains = [];
+    }
+
+    return res.json({ ...policy, activeDomains });
   } catch (err) {
     console.error('[navMenu.getMyPolicy] failed', err);
     return res.json({ disabledKeys: [], roleKey: 'unknown' });

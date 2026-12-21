@@ -139,6 +139,13 @@ export const NAV_MENU_CATALOG: NavMenuCatalogItem[] = [
     roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire'],
   },
   {
+    key: 'cites',
+    label: 'Permis CITES',
+    category: 'Opérations',
+    paths: ['/cites'],
+    roles: ['admin', 'agent', 'sub-agent'],
+  },
+  {
     key: 'taxes',
     label: "Taxes d'Abattage",
     category: 'Opérations',

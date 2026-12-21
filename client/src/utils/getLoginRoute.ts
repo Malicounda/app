@@ -39,7 +39,9 @@ export function resolveDomainLoginTarget(
         ? "REBOISEMENT"
         : key === "alerte"
           ? "ALERTE"
-          : String(domaine.nomDomaine || "CHASSE").trim().toUpperCase();
+          : key === "cites"
+            ? "CITES"
+            : String(domaine.nomDomaine || "CHASSE").trim().toUpperCase();
 
   return { path, domainValue };
 }
@@ -49,6 +51,7 @@ function getApkForcedLoginRoute(): string | null {
   try {
     if (isElectronLocalBundle()) return "/login";
     const ua = window.navigator.userAgent || "";
+    if (ua.includes("CitesAPK")) return "/cites-login";
     if (ua.includes("ChasseAPK")) return "/login";
     if (
       ua.includes("AlerteAPK") ||
@@ -71,6 +74,7 @@ function getStoredDomainLoginFallback(): string {
       if (domain === "SYSTEM") return "/connexion";
       if (domain === "ALERTE") return "/alerte-login";
       if (domain === "REBOISEMENT") return "/reboisement-login";
+      if (domain === "CITES") return "/cites-login";
       if (domain === "PRODUITS FORESTIERS" || domain === "PRODUITS_FORESTIERS") {
         return "/produits-forestiers";
       }

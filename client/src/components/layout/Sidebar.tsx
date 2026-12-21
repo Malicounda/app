@@ -35,7 +35,7 @@ import { useNavMenuPolicy } from '@/hooks/useNavMenuPolicy';
 import { cn } from '@/lib/utils';
 import { getUserSubType, isUserSuperAdmin } from '@/utils/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, Activity, Server, Database, Archive, SlidersHorizontal } from 'lucide-react';
+import { FileText, Activity, Server, Database, Archive, SlidersHorizontal, Globe } from 'lucide-react';
 import { useAppearanceStore } from '@/stores/useAppearanceStore';
 import { type ComponentProps, useCallback, useEffect, useState } from 'react';
 import { Link as WouterLink, useLocation } from 'wouter';
@@ -55,7 +55,11 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
 
   const isSuperAdminNav = isUserSuperAdmin(user);
   const subType = getUserSubType(user);
-  const { disabledSet, isPathAllowed, isMenuPageVisible, isLoading: isNavPolicyLoading } = useNavMenuPolicy();
+  const { disabledSet, hasActiveDomain, isPathAllowed, isMenuPageVisible, isLoading: isNavPolicyLoading } = useNavMenuPolicy();
+  const canShowCitesSidebarLink =
+    !isSuperAdminNav &&
+    ['admin', 'agent', 'sub-agent'].includes(String(user?.role || '').toLowerCase()) &&
+    hasActiveDomain('CITES');
   const openAppearancePanel = useAppearanceStore((s) => s.openPanel);
   const canShowAppearanceButton = isSuperAdminNav || isMenuPageVisible('appearance');
 
@@ -572,6 +576,17 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                 <DomainesIcon className={cn('text-slate-400', iconSize)} />
               </span>
               <span className={labelCls}>Domaines</span>
+            </Link>
+
+            <Link
+              href="/cites"
+              onClick={handleLinkClick}
+              className={location === '/cites' ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                <Globe className={cn('text-teal-400', iconSize)} />
+              </span>
+              <span className={labelCls}>e-CITES</span>
             </Link>
 
             <Link
@@ -1765,6 +1780,20 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
               <span className={labelCls}>Mon Profil</span>
             </Link>
           </>
+        )}
+
+        {/* Volet dynamique Permis CITES : visible uniquement si l'agent est habilité au domaine CITES ET autorisé dans Menus & Visibilité des pages */}
+        {canShowCitesSidebarLink && (
+          <Link
+            href="/cites"
+            onClick={handleLinkClick}
+            className={location === '/cites' ? activeLinkStyle : linkStyle}
+          >
+            <span className={iconWrapCls}>
+              <Globe className={cn('text-teal-600', iconSize)} />
+            </span>
+            <span className={labelCls}>Permis CITES</span>
+          </Link>
         )}
         </div>
 

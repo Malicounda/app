@@ -3,6 +3,7 @@ import { Request, Response, Router } from 'express';
 import { agents, rolesMetier, users } from '../../shared/schema.js';
 import { db } from '../db.js';
 import { ensureRolesMetierPilotageColumns } from '../controllers/rolesMetier.controller.js';
+import { ensureCitesTables } from '../lib/citesBootstrap.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { buildSafeZoneAreaHaSql } from '../lib/zoneGeometryIntegrity.js';
 import { storage } from '../storage.js';
@@ -125,16 +126,17 @@ const normalizeDomainKey = (v: unknown): string =>
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[\s-]+/g, '_');
 
-const matchBuiltInDomain = (v: unknown): 'CHASSE' | 'REBOISEMENT' | 'ALERTE' | null => {
+const matchBuiltInDomain = (v: unknown): 'CHASSE' | 'REBOISEMENT' | 'ALERTE' | 'CITES' | null => {
   const k = normalizeDomainKey(v);
   if (!k) return null;
   if (k.includes('CHASSE') || k.includes('FAUNE')) return 'CHASSE';
   if (k.includes('REBOISEMENT') || k.includes('PEPINI') || k.includes('REFOREST')) return 'REBOISEMENT';
   if (k.includes('ALERTE')) return 'ALERTE';
+  if (k.includes('CITES')) return 'CITES';
   return null;
 };
 
-function canSeeDomain(allowedDomains: string[], target: 'CHASSE' | 'REBOISEMENT' | 'ALERTE'): boolean {
+function canSeeDomain(allowedDomains: string[], target: 'CHASSE' | 'REBOISEMENT' | 'ALERTE' | 'CITES'): boolean {
   if (allowedDomains.includes('ALL')) return true;
   return allowedDomains.some((d) => matchBuiltInDomain(d) === target);
 }
@@ -1164,6 +1166,163 @@ router.get('/overview', async (req: Request, res: Response) => {
       }
     }
 
+    // ── 3b. KPI CITES (Permis, Annexes I/II/III, Quotas & Imputations AIBD) ───
+    let citesKpi: any = null;
+    const isCitesActiveInSystem = allDbDomains.some(
+      (d: any) => d && d.isActive !== false && matchBuiltInDomain(d.codeSlug || d.nomDomaine) === 'CITES'
+    );
+    if (isCitesActiveInSystem && canSeeDomain(posture.allowedDomains, 'CITES')) {
+      try {
+        await ensureCitesTables();
+        const currentYear = new Date().getFullYear();
+
+        const [permitsRes, itemsRes] = await Promise.all([
+          db.execute(sql`
+            SELECT
+              p.id,
+              p.status,
+              p.permit_type,
+              p.created_at,
+              p.issued_at,
+              p.endorsed_at,
+              p.border_post_name_snapshot,
+              bp.region AS border_post_region
+            FROM cites_permits p
+            LEFT JOIN cites_border_posts bp ON bp.id = p.border_post_id
+            WHERE EXTRACT(YEAR FROM p.created_at) = ${currentYear}
+          `),
+          db.execute(sql`
+            SELECT
+              i.permit_id,
+              i.appendix,
+              i.scientific_name,
+              i.common_name,
+              i.quantity_authorized,
+              i.quantity_endorsed,
+              i.unit
+            FROM cites_permit_items i
+            JOIN cites_permits p ON p.id = i.permit_id
+            WHERE EXTRACT(YEAR FROM p.created_at) = ${currentYear}
+          `),
+        ]);
+
+        const rawPermits = asRows(permitsRes);
+        const scopedPermits =
+          posture.level === 'national'
+            ? rawPermits
+            : rawPermits.filter((p) => !p.border_post_region || inTerritorialScope({ region: p.border_post_region }));
+        const scopedPermitIds = new Set(scopedPermits.map((p) => Number(p.id)));
+        const scopedItems = asRows(itemsRes).filter((i) => scopedPermitIds.has(Number(i.permit_id)));
+
+        let pendingCount = 0;
+        let issuedCount = 0;
+        let endorsedCount = 0;
+        let rejectedCount = 0;
+        let cancelledCount = 0;
+        let procHoursSum = 0;
+        let procHoursN = 0;
+
+        const typeMap = new Map<string, number>();
+        const postMap = new Map<string, number>();
+
+        for (const p of scopedPermits) {
+          const st = String(p.status || '');
+          if (['SUBMITTED', 'UNDER_REVIEW', 'SCIENTIFIC_REVIEW', 'READY_FOR_SIGNATURE', 'COMPLEMENT_REQUIRED'].includes(st)) {
+            pendingCount++;
+          } else if (st === 'ISSUED') {
+            issuedCount++;
+          } else if (st === 'ENDORSED') {
+            endorsedCount++;
+          } else if (st === 'REJECTED') {
+            rejectedCount++;
+          } else if (st === 'CANCELLED') {
+            cancelledCount++;
+          }
+
+          const pt = String(p.permit_type || 'EXPORT');
+          typeMap.set(pt, (typeMap.get(pt) || 0) + 1);
+
+          if (st === 'ENDORSED') {
+            const postName = String(p.border_post_name_snapshot || 'Poste frontalier DEFCCS');
+            postMap.set(postName, (postMap.get(postName) || 0) + 1);
+          }
+
+          if (p.issued_at && p.created_at) {
+            const diffHrs = (new Date(p.issued_at).getTime() - new Date(p.created_at).getTime()) / 3_600_000;
+            if (Number.isFinite(diffHrs) && diffHrs >= 0) {
+              procHoursSum += diffHrs;
+              procHoursN++;
+            }
+          }
+        }
+
+        const appendixMap = new Map<string, { appendix: string; lines: number; quantityAuthorized: number; quantityEndorsed: number }>();
+        const speciesMap = new Map<string, { scientificName: string; commonName: string; appendix: string; quantityAuthorized: number; quantityEndorsed: number; unit: string }>();
+
+        for (const it of scopedItems) {
+          const app = String(it.appendix || 'II');
+          const appEntry = appendixMap.get(app) || { appendix: app, lines: 0, quantityAuthorized: 0, quantityEndorsed: 0 };
+          appEntry.lines++;
+          appEntry.quantityAuthorized += Number(it.quantity_authorized || 0);
+          appEntry.quantityEndorsed += Number(it.quantity_endorsed || 0);
+          appendixMap.set(app, appEntry);
+
+          const spKey = `${String(it.scientific_name || '').toLowerCase()}|${String(it.unit || '')}`;
+          const spEntry = speciesMap.get(spKey) || {
+            scientificName: String(it.scientific_name || ''),
+            commonName: String(it.common_name || ''),
+            appendix: app,
+            quantityAuthorized: 0,
+            quantityEndorsed: 0,
+            unit: String(it.unit || 'spécimens'),
+          };
+          spEntry.quantityAuthorized += Number(it.quantity_authorized || 0);
+          spEntry.quantityEndorsed += Number(it.quantity_endorsed || 0);
+          speciesMap.set(spKey, spEntry);
+        }
+
+        const totalDelivered = issuedCount + endorsedCount;
+        const endorsementRate = totalDelivered > 0 ? Math.round((endorsedCount / totalDelivered) * 100) : 0;
+
+        citesKpi = {
+          year: currentYear,
+          totalRequests: scopedPermits.length,
+          pendingCount,
+          issuedCount,
+          endorsedCount,
+          rejectedCount,
+          cancelledCount,
+          endorsementRate,
+          avgProcessingHours: procHoursN > 0 ? Math.round((procHoursSum / procHoursN) * 10) / 10 : 0,
+          byAppendix: Array.from(appendixMap.values()).sort((a, b) => a.appendix.localeCompare(b.appendix)),
+          byType: Array.from(typeMap.entries()).map(([type, count]) => ({ type, count })),
+          byBorderPost: Array.from(postMap.entries())
+            .map(([postName, count]) => ({ postName, count }))
+            .sort((a, b) => b.count - a.count),
+          topSpecies: Array.from(speciesMap.values())
+            .sort((a, b) => b.quantityAuthorized - a.quantityAuthorized)
+            .slice(0, 8),
+        };
+      } catch (e) {
+        console.warn('[territorial-kpi] cites fallback:', e);
+        citesKpi = {
+          year: new Date().getFullYear(),
+          totalRequests: 0,
+          pendingCount: 0,
+          issuedCount: 0,
+          endorsedCount: 0,
+          rejectedCount: 0,
+          cancelledCount: 0,
+          endorsementRate: 0,
+          avgProcessingHours: 0,
+          byAppendix: [],
+          byType: [],
+          byBorderPost: [],
+          topSpecies: [],
+        };
+      }
+    }
+
     // ── 4. AUTRES DOMAINES DYNAMIQUES (créés depuis la page Domaines) ──────────
     let extraDomains: Array<{ codeSlug: string; nomDomaine: string; agentsCount: number }> = [];
     try {
@@ -1232,6 +1391,7 @@ router.get('/overview', async (req: Request, res: Response) => {
       chasse: chasseKpi,
       reboisement: reboisementKpi,
       alerte: alerteKpi,
+      cites: citesKpi,
       extraDomains,
     });
   } catch (err: any) {

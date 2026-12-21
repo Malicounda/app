@@ -4,6 +4,19 @@ import { z } from 'zod';
 import { db } from '../db.js';
 import { storage } from '../storage.js';
 import { isSmtpConfigured, sendSupportContactEmail } from '../utils/mailer.js';
+import {
+  publicConfirmCitesPasswordReset,
+  publicDownloadCitesPermitPdf,
+  publicGetCitesBranding,
+  publicListCitesApplicantTypes,
+  publicRegisterCitesApplicant,
+  publicRequestCitesPasswordResetOtp,
+  publicRequestCitesRegisterOtp,
+  publicResendCitesOtp,
+  publicVerifyCitesPasswordResetOtp,
+  publicVerifyCitesPermit,
+  publicVerifyCitesRegisterOtp,
+} from '../controllers/cites.controller.js';
 
 const router = Router();
 
@@ -130,5 +143,20 @@ router.post('/support-contact', async (req: Request, res: Response) => {
     });
   }
 });
+
+// Vérification publique internationale d'un permis CITES (QR Code / Numéro - sans authentification)
+router.get('/cites/verify/:token/pdf', publicDownloadCitesPermitPdf);
+router.get('/cites/verify/:token', publicVerifyCitesPermit);
+
+// Auto-inscription publique d'un demandeur e-CITES (avec OTP e-mail), mot de passe oublié OTP & identité du portail
+router.get('/cites/branding', publicGetCitesBranding);
+router.get('/cites/applicant-types', publicListCitesApplicantTypes);
+router.post('/cites/register', publicRegisterCitesApplicant);
+router.post('/cites/register/request-otp', publicRequestCitesRegisterOtp);
+router.post('/cites/register/verify-otp', publicVerifyCitesRegisterOtp);
+router.post('/cites/password-reset/request-otp', publicRequestCitesPasswordResetOtp);
+router.post('/cites/password-reset/verify-otp', publicVerifyCitesPasswordResetOtp);
+router.post('/cites/password-reset/confirm', publicConfirmCitesPasswordReset);
+router.post('/cites/otp/resend', publicResendCitesOtp);
 
 export default router;

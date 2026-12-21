@@ -99,13 +99,17 @@ export default function DomainesPage() {
       { nomDomaine: 'PRODUITS FORESTIERS', codeSlug: 'Produits_forestiers' },
       { nomDomaine: 'REBOISEMENT', codeSlug: 'Reboisement' },
       { nomDomaine: 'ALERTE', codeSlug: 'Alerte' },
+      { nomDomaine: 'CITES', codeSlug: 'cites' },
     ],
     []
   );
 
   const missingDefaultDomaines = useMemo(() => {
-    const existing = new Set(domaines.map((d) => String(d?.nomDomaine || '').trim().toUpperCase()));
-    return defaultDomaines.filter((d) => !existing.has(d.nomDomaine));
+    const existingNames = new Set(domaines.map((d) => String(d?.nomDomaine || '').trim().toUpperCase()));
+    const existingSlugs = new Set(domaines.map((d) => String(d?.codeSlug || '').trim().toLowerCase()));
+    return defaultDomaines.filter(
+      (d) => !existingNames.has(d.nomDomaine.toUpperCase()) && !existingSlugs.has(d.codeSlug.toLowerCase())
+    );
   }, [defaultDomaines, domaines]);
 
   const [nomDomaine, setNomDomaine] = useState("");
@@ -513,7 +517,6 @@ export default function DomainesPage() {
                       <TableHeader>
                         <TableRow>
                           <TableHead>Nom du Domaine</TableHead>
-                          <TableHead>Description</TableHead>
                           <TableHead className="w-[155px]">Statut</TableHead>
                           <TableHead className="w-[165px]">Affichage</TableHead>
                           <TableHead className="w-[180px]">Auto-inscription</TableHead>
@@ -532,8 +535,16 @@ export default function DomainesPage() {
                           const allowsApk = d.isActive && d.allowApk !== false;
                           return (
                           <TableRow key={d.id}>
-                            <TableCell>{d.nomDomaine}</TableCell>
-                            <TableCell>{d.description || "-"}</TableCell>
+                            <TableCell>
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-medium">{d.nomDomaine}</span>
+                                {String(d.codeSlug || '').toLowerCase() === 'cites' && (
+                                  <Badge variant="outline" className="text-[10px] bg-teal-50 text-teal-800 border-teal-200 whitespace-nowrap">
+                                    e-CITES
+                                  </Badge>
+                                )}
+                              </div>
+                            </TableCell>
                             <TableCell>
                               <div className="flex items-center gap-2">
                                 <Badge

@@ -5,6 +5,7 @@ import { affectations, domaines, exportActionRules, userDomains } from '../../sh
 import { db, pg } from '../db.js';
 import type { ClientChannel } from '../lib/clientChannel.js';
 import { TtlCache } from '../lib/ttlCache.js';
+import { ensureCitesTables } from '../lib/citesBootstrap.js';
 
 let visibilityColumnPromise: Promise<void> | null = null;
 let exportRulesTablePromise: Promise<void> | null = null;
@@ -59,6 +60,37 @@ export async function ensureDomaineVisibilityColumn(): Promise<void> {
         ADD COLUMN IF NOT EXISTS allow_desktop BOOLEAN NOT NULL DEFAULT true,
         ADD COLUMN IF NOT EXISTS allow_apk BOOLEAN NOT NULL DEFAULT true
       `);
+      await db.execute(sql`
+        INSERT INTO domaines (
+          nom_domaine, code_slug, description, couleur_theme,
+          is_active, is_visible, allow_self_registration, allow_password_reset,
+          allow_web, allow_desktop, allow_apk
+        )
+        SELECT
+          'CITES',
+          'cites',
+          NULL,
+          '#0f766e',
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          false
+        WHERE NOT EXISTS (
+          SELECT 1 FROM domaines WHERE UPPER(nom_domaine) = 'CITES' OR LOWER(code_slug) = 'cites'
+        )
+      `);
+      await db.execute(sql`
+        UPDATE domaines
+        SET description = NULL
+        WHERE (UPPER(nom_domaine) = 'CITES' OR LOWER(code_slug) = 'cites')
+          AND description LIKE 'Délivrance informatisée%'
+      `);
+      await ensureCitesTables().catch((err) => {
+        console.warn('[domaines] ensureCitesTables non-blocking warning:', err);
+      });
     })().catch((err) => {
       visibilityColumnPromise = null;
       throw err;
@@ -111,6 +143,15 @@ const resetDataTypes: Record<string, { value: string; label: string; tables: { t
       { tableName: 'alerts', display: 'Alertes' },
       { tableName: 'notifications', display: 'Notifications' },
       { tableName: 'history', display: 'Historique des opérations' },
+    ],
+  },
+  CITES: {
+    value: 'CITES',
+    label: 'Permis CITES',
+    tables: [
+      { tableName: 'cites_permits', display: 'Permis et demandes CITES' },
+      { tableName: 'cites_permit_items', display: 'Spécimens déclarés CITES' },
+      { tableName: 'cites_events', display: 'Journal des événements CITES' },
     ],
   },
 };
@@ -368,6 +409,7 @@ const canonicalDomainFamily = (name?: string | null, slug?: string | null): stri
   if (text.includes('produit') || text.includes('forestier')) return 'PRODUITS_FORESTIERS';
   if (text.includes('reboisement') || text.includes('pepini')) return 'REBOISEMENT';
   if (text.includes('alerte')) return 'ALERTE';
+  if (text.includes('cites')) return 'CITES';
   return String(name || slug || '').trim().toUpperCase().replace(/\s+/g, '_');
 };
 

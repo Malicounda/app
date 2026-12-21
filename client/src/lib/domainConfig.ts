@@ -5,6 +5,7 @@
  */
 import {
   AlertTriangle,
+  Globe,
   Sprout,
   Target,
   Trees,
@@ -48,6 +49,13 @@ export const DOMAIN_CONFIGS: DomainConfig[] = [
     colorTo: "to-orange-500",
     loginPath: "/alerte-login",
   },
+  {
+    key: "cites",
+    icon: Globe,
+    color: "from-teal-600",
+    colorTo: "to-emerald-700",
+    loginPath: "/cites-login",
+  },
 ];
 
 /** Retrouver la config d'un domaine par son key (ex: "chasse") */
@@ -66,6 +74,7 @@ export const resolveDomainConfig = (name: string, slug?: string): DomainConfig |
   if (n.includes("produit") || n.includes("forestier") || s.includes("produit") || s.includes("forestier")) return getDomainConfig("produits-forestiers");
   if (n.includes("reboisement") || n.includes("pepini") || s.includes("reboisement")) return getDomainConfig("reboisement");
   if (n.includes("alerte") || s.includes("alerte")) return getDomainConfig("alerte");
+  if (n.includes("cites") || s.includes("cites")) return getDomainConfig("cites");
 
   return undefined;
 };
