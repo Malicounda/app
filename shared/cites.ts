@@ -573,3 +573,422 @@ export function validateCitesComplianceRules(input: CitesComplianceInput): strin
   return errors;
 }
 
+export type CitesPdfPresetId = 'senegal_default' | 'morocco_anef';
+
+export type CitesPdfSectionId =
+  | 'header_1_2'
+  | 'parties_3_4'
+  | 'conditions_5_6'
+  | 'specimens_7_12'
+  | 'issuance_13'
+  | 'border_14_15';
+
+export type CitesPdfCase13Slot = 'authority' | 'signature' | 'qr';
+
+export const CITES_PDF_SECTION_IDS: readonly CitesPdfSectionId[] = [
+  'header_1_2',
+  'parties_3_4',
+  'conditions_5_6',
+  'specimens_7_12',
+  'issuance_13',
+  'border_14_15',
+] as const;
+
+export const CITES_PDF_CASE13_SLOTS: readonly CitesPdfCase13Slot[] = [
+  'authority',
+  'signature',
+  'qr',
+] as const;
+
+export const CITES_PDF_SECTION_META: Record<
+  CitesPdfSectionId,
+  { label: string; description: string }
+> = {
+  header_1_2: {
+    label: 'En-tête CITES & Cases 1 / 2',
+    description: 'Logo CITES, titre officiel, cases à cocher du type, numéro et date de validité.',
+  },
+  parties_3_4: {
+    label: 'Cases 3 / 3a (Importateur) & 4 (Exportateur)',
+    description: "Identité, adresse et pays de l'importateur et de l'exportateur.",
+  },
+  conditions_5_6: {
+    label: 'Cases 5 / 5a / 5b & 6 (Organe de gestion)',
+    description: "Conditions particulières, but, timbre de sécurité et coordonnées de l'organe CITES.",
+  },
+  specimens_7_12: {
+    label: 'Tableau Spécimens (Blocs A, B, C - Cases 7 à 12a)',
+    description: "Espèces, descriptions, Annexes/Sources, quantités, quotas et origines.",
+  },
+  issuance_13: {
+    label: 'Case 13 (Délivrance, Signature & QR Code)',
+    description: 'Autorité émettrice, lieu/date, signature habilitée, cachet et QR Code.',
+  },
+  border_14_15: {
+    label: 'Cases 14 & 15 (Imputation frontalière & LTA)',
+    description: 'Tableau des quantités imputées à la frontière, visa douanier/DEFCCS et LTA.',
+  },
+};
+
+export interface CitesPdfCustomLabels {
+  citesWordmark: string;
+  headerTitleLine1: string;
+  headerTitleLine2: string;
+  headerTitleLine3: string;
+  headerSubtitleLine1: string;
+  headerSubtitleLine2: string;
+  case1Title: string;
+  checkboxExport: string;
+  checkboxReexport: string;
+  checkboxImport: string;
+  checkboxOther: string;
+  checkboxOriginPermit: string;
+  checkboxOriginCert: string;
+  permitNumberLabel: string;
+  case2Title: string;
+  case3Title: string;
+  case3aTitle: string;
+  case4Title: string;
+  case5Title: string;
+  case5aTitle: string;
+  case5bTitle: string;
+  case6Title: string;
+  colBlock: string;
+  colSpeciesTop: string;
+  colSpeciesSub: string;
+  colDescTop: string;
+  colDescSub: string;
+  colAppendixTop: string;
+  colAppendixSub: string;
+  colQtyTop: string;
+  colQtySub: string;
+  colQuotaTop: string;
+  colQuotaSub: string;
+  case12Title: string;
+  case12aTitle: string;
+  footnoteCase12: string;
+  case13Title: string;
+  case13SignatoryHeading: string;
+  case13StampHeading: string;
+  case13QrHeading: string;
+  case13QrScanHint: string;
+  case14Title: string;
+  case14Subtitle: string;
+  case14PostLabel: string;
+  case15Title: string;
+  case15Subtitle: string;
+  rectoFooterPrefix: string;
+  versoTitle: string;
+  versoSubtitle: string;
+  versoFooterFr: string;
+  versoFooterEn: string;
+}
+
+export interface CitesPdfTemplateConfig {
+  preset: CitesPdfPresetId;
+  accentColor: string;
+  borderColor: string;
+  tableHeaderBg: string;
+  showTopBanner: boolean;
+  bannerHeightMm: number;
+  bannerColorLeft: string;
+  bannerColorCenter: string;
+  bannerColorRight: string;
+  showSenegalStar: boolean;
+  starColor: string;
+  showStatusBanner: boolean;
+  showOriginCheckboxes: boolean;
+  showWatermark: boolean;
+  watermarkText: string;
+  watermarkAngle: number;
+  watermarkImageData: string | null;
+  citesLogoData: string | null;
+  citesLogoWidthMm: number;
+  authorityLogoData: string | null;
+  authorityLogoHeightMm: number;
+  authorityLogoAlign: 'left' | 'center' | 'right';
+  sectionOrder: CitesPdfSectionId[];
+  hiddenSections: CitesPdfSectionId[];
+  swapHeaderSides: boolean;
+  swapPartiesSides: boolean;
+  swapConditionsSides: boolean;
+  swapBorderSides: boolean;
+  case13Order: CitesPdfCase13Slot[];
+  showRectoFooter: boolean;
+  showVerso: boolean;
+  customVersoLeftText: string;
+  customVersoRightText: string;
+  labels: CitesPdfCustomLabels;
+}
+
+export const DEFAULT_CITES_PDF_LABELS_SENEGAL: CitesPdfCustomLabels = {
+  citesWordmark: 'CITES',
+  headerTitleLine1: 'CONVENTION SUR LE COMMERCE INTERNATIONAL',
+  headerTitleLine2: 'DES ESPÈCES DE FAUNE ET DE FLORE SAUVAGES',
+  headerTitleLine3: "MENACÉES D'EXTINCTION",
+  headerSubtitleLine1: 'Convention on International Trade in Endangered Species',
+  headerSubtitleLine2: 'of Wild Fauna and Flora (Rés. Conf. 12.3 Rév. CoP19)',
+  case1Title: '1. PERMIS / CERTIFICAT (Cocher la case appropriée)',
+  checkboxExport: 'EXPORTATION',
+  checkboxReexport: 'RÉEXPORTATION',
+  checkboxImport: 'IMPORTATION',
+  checkboxOther: "AUTRE / CERT. D'ORIGINE",
+  checkboxOriginPermit: "PERMIS D'ORIGINE",
+  checkboxOriginCert: "CERTIFICAT D'ORIGINE",
+  permitNumberLabel: 'N° UNIQUE DU PERMIS :',
+  case2Title: "2. Valable jusqu'au / Valid until :",
+  case3Title: '3. IMPORTATEUR (Nom et Adresse / Name & Address)',
+  case3aTitle: "3a. PAYS D'IMPORTATION :",
+  case4Title: '4. EXPORTATEUR (Nom, Adresse et Pays / Name, Address & Country)',
+  case5Title: '5. CONDITIONS PARTICULIÈRES / Special conditions',
+  case5aTitle: '5a. But de la transaction',
+  case5bTitle: '5b. Timbre de sécurité N°',
+  case6Title: "6. Nom, adresse et pays de l'organe de gestion / Management Authority",
+  colBlock: 'Bloc',
+  colSpeciesTop: '7/8. Nom scientifique et nom commun',
+  colSpeciesSub: "de l'animal ou de la plante",
+  colDescTop: '9. Description des parties ou produits',
+  colDescSub: "ou N° d'identification (marques, sexe)",
+  colAppendixTop: '10. Annexe',
+  colAppendixSub: '& Source',
+  colQtyTop: '11. Quantité',
+  colQtySub: '(et unité)',
+  colQuotaTop: '11a. Total',
+  colQuotaSub: 'exp./quota',
+  case12Title: "12. Pays d'origine* / Permis N° / Date :",
+  case12aTitle: '12a. Pays de provenance / Certificat N° / Date :',
+  footnoteCase12:
+    '* Pays dans lequel les spécimens ont été prélevés dans la nature, sont nés et ont été élevés en captivité ou reproduits artificiellement (seulement en cas de réexportation).',
+  case13Title: "13. Ce permis est délivré par l'autorité suivante / Issued by :",
+  case13SignatoryHeading: 'Signataire habilité (notifié au Secrétariat CITES) :',
+  case13StampHeading: 'Signature & Cachet officiel',
+  case13QrHeading: 'Vérification QR CITES',
+  case13QrScanHint: 'Scanner pour vérifier',
+  case14Title: '14. Réservé au contrôle frontalier (DEFCCS AIBD / Poste frontalier)',
+  case14Subtitle: 'Approbation de la quantité réellement exportée, réexportée ou importée :',
+  case14PostLabel: 'Poste de sortie / entrée :',
+  case15Title: '15. Connaissement / Lettre de transport aérien',
+  case15Subtitle: 'Bill of Lading / Air Waybill Number (LTA) :',
+  rectoFooterPrefix: 'Document généré par le système e-CITES Sénégal (SYSCoDi / DEFCCS) - Vérification internationale :',
+  versoTitle: 'Instructions et explications / Instructions and explanations',
+  versoSubtitle: '(Elles correspondent aux numéros des rubriques du formulaire - Résolution Conf. 12.3 Rév. CoP19)',
+  versoFooterFr: "APRÈS UTILISATION, CE DOCUMENT DOIT ÊTRE RETOURNÉ À UN ORGANE DE GESTION DU PAYS D'IMPORTATION.",
+  versoFooterEn: 'AFTER USE, THIS DOCUMENT MUST BE RETURNED TO A MANAGEMENT AUTHORITY OF THE IMPORTING COUNTRY.',
+};
+
+export const DEFAULT_CITES_PDF_TEMPLATE_SENEGAL: CitesPdfTemplateConfig = {
+  preset: 'senegal_default',
+  accentColor: '#0F766E',
+  borderColor: '#1E293B',
+  tableHeaderBg: '#F1F5F9',
+  showTopBanner: true,
+  bannerHeightMm: 3.4,
+  bannerColorLeft: '#00853F',
+  bannerColorCenter: '#FDEF42',
+  bannerColorRight: '#E31B23',
+  showSenegalStar: true,
+  starColor: '#00853F',
+  showStatusBanner: true,
+  showOriginCheckboxes: false,
+  showWatermark: true,
+  watermarkText: 'e-CITES SÉNÉGAL - DEFCCS',
+  watermarkAngle: 34,
+  watermarkImageData: null,
+  citesLogoData: null,
+  citesLogoWidthMm: 20,
+  authorityLogoData: null,
+  authorityLogoHeightMm: 9,
+  authorityLogoAlign: 'center',
+  sectionOrder: [...CITES_PDF_SECTION_IDS],
+  hiddenSections: [],
+  swapHeaderSides: false,
+  swapPartiesSides: false,
+  swapConditionsSides: false,
+  swapBorderSides: false,
+  case13Order: [...CITES_PDF_CASE13_SLOTS],
+  showRectoFooter: true,
+  showVerso: true,
+  customVersoLeftText: '',
+  customVersoRightText: '',
+  labels: { ...DEFAULT_CITES_PDF_LABELS_SENEGAL },
+};
+
+export const PRESET_CITES_PDF_TEMPLATE_MOROCCO: CitesPdfTemplateConfig = {
+  preset: 'morocco_anef',
+  accentColor: '#0F5132',
+  borderColor: '#111827',
+  tableHeaderBg: '#F8FAFC',
+  showTopBanner: false,
+  bannerHeightMm: 3.4,
+  bannerColorLeft: '#00853F',
+  bannerColorCenter: '#FDEF42',
+  bannerColorRight: '#E31B23',
+  showSenegalStar: true,
+  starColor: '#00853F',
+  showStatusBanner: false,
+  showOriginCheckboxes: true,
+  showWatermark: true,
+  watermarkText: 'e-CITES',
+  watermarkAngle: 0,
+  watermarkImageData: null,
+  citesLogoData: null,
+  citesLogoWidthMm: 22,
+  authorityLogoData: null,
+  authorityLogoHeightMm: 10,
+  authorityLogoAlign: 'center',
+  sectionOrder: [...CITES_PDF_SECTION_IDS],
+  hiddenSections: [],
+  swapHeaderSides: false,
+  swapPartiesSides: false,
+  swapConditionsSides: false,
+  swapBorderSides: false,
+  case13Order: ['authority', 'qr', 'signature'],
+  showRectoFooter: false,
+  showVerso: true,
+  customVersoLeftText: '',
+  customVersoRightText: '',
+  labels: {
+    ...DEFAULT_CITES_PDF_LABELS_SENEGAL,
+    case1Title: '',
+    checkboxOther: 'AUTRE',
+    permitNumberLabel: 'N° :',
+    case2Title: "2. valable jusqu'au",
+    case3Title: '3. IMPORTATEUR (Nom et Adresse)',
+    case3aTitle: "3a. PAYS D'IMPORTATION",
+    case4Title: '4. EXPORTATEUR (Nom et Adresse, Pays)',
+    case5Title: '5. CONDITIONS PARTICULIÈRES',
+    case5aTitle: '5a. But de la transaction',
+    case5bTitle: '5b. Timbre de sécurité n°',
+    case6Title: "6. Nom, adresse et pays de l'organe de gestion",
+    colSpeciesTop: '7/8. Nom scientifique et nom commun',
+    colSpeciesSub: "de l'animal ou de la plante",
+    colDescTop: '9. Description des parties ou',
+    colDescSub: "produits ou n° d'identification",
+    colAppendixTop: '10. Annexe et',
+    colAppendixSub: 'source (voir verso)',
+    colQtyTop: '11. Quantité',
+    colQtySub: "(y compris l'unité)",
+    colQuotaTop: '11a. Total',
+    colQuotaSub: 'exporté/quota',
+    case13Title: "13. Ce permis est délivré par l'autorité suivante :",
+    case13StampHeading: 'Signature et cachet officiel',
+    case14Title: "14. Réservé à l'Administration des Douanes / Contrôle frontalier",
+    case14Subtitle: 'Approbation de la quantité exportée ou importée',
+    case14PostLabel: "Bureau douanier d'exportation ou d'importation",
+    case15Title: '15. Connaissement / Lettre de transport aérien',
+    case15Subtitle: '',
+    versoTitle: 'Instructions et explications',
+    versoSubtitle: '(Elles correspondent aux numéros des rubriques du formulaire)',
+  },
+};
+
+function sanitizeHexColor(value: unknown, fallback: string): string {
+  const s = String(value || '').trim();
+  return /^#[0-9a-fA-F]{6}$/.test(s) ? s.toUpperCase() : fallback;
+}
+
+function sanitizeImageDataUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 1_200_000) return null;
+  return /^data:image\/(png|jpeg|jpg);base64,/i.test(trimmed) ? trimmed : null;
+}
+
+export function normalizeCitesPdfTemplateConfig(raw: unknown): CitesPdfTemplateConfig {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
+  const preset: CitesPdfPresetId = obj.preset === 'morocco_anef' ? 'morocco_anef' : 'senegal_default';
+  const base =
+    preset === 'morocco_anef' ? PRESET_CITES_PDF_TEMPLATE_MOROCCO : DEFAULT_CITES_PDF_TEMPLATE_SENEGAL;
+
+  const rawOrder = Array.isArray(obj.sectionOrder) ? obj.sectionOrder : base.sectionOrder;
+  const validOrder: CitesPdfSectionId[] = [];
+  for (const s of rawOrder) {
+    if ((CITES_PDF_SECTION_IDS as readonly string[]).includes(s) && !validOrder.includes(s as CitesPdfSectionId)) {
+      validOrder.push(s as CitesPdfSectionId);
+    }
+  }
+  for (const s of CITES_PDF_SECTION_IDS) {
+    if (!validOrder.includes(s)) validOrder.push(s);
+  }
+
+  const rawHidden = Array.isArray(obj.hiddenSections) ? obj.hiddenSections : base.hiddenSections;
+  const validHidden = Array.from(
+    new Set(
+      rawHidden.filter((s: unknown): s is CitesPdfSectionId =>
+        (CITES_PDF_SECTION_IDS as readonly string[]).includes(String(s))
+      )
+    )
+  );
+
+  const rawCase13 = Array.isArray(obj.case13Order) ? obj.case13Order : base.case13Order;
+  const validCase13: CitesPdfCase13Slot[] = [];
+  for (const s of rawCase13) {
+    if ((CITES_PDF_CASE13_SLOTS as readonly string[]).includes(s) && !validCase13.includes(s as CitesPdfCase13Slot)) {
+      validCase13.push(s as CitesPdfCase13Slot);
+    }
+  }
+  for (const s of CITES_PDF_CASE13_SLOTS) {
+    if (!validCase13.includes(s)) validCase13.push(s);
+  }
+
+  const rawLabels = obj.labels && typeof obj.labels === 'object' ? (obj.labels as Record<string, unknown>) : {};
+  const labels = { ...base.labels } as CitesPdfCustomLabels;
+  (Object.keys(base.labels) as Array<keyof CitesPdfCustomLabels>).forEach((k) => {
+    if (typeof rawLabels[k] === 'string') {
+      labels[k] = String(rawLabels[k]).slice(0, 320);
+    }
+  });
+
+  const align = obj.authorityLogoAlign;
+  const authorityLogoAlign: 'left' | 'center' | 'right' =
+    align === 'left' || align === 'right' || align === 'center' ? align : base.authorityLogoAlign;
+
+  return {
+    preset,
+    accentColor: sanitizeHexColor(obj.accentColor, base.accentColor),
+    borderColor: sanitizeHexColor(obj.borderColor, base.borderColor),
+    tableHeaderBg: sanitizeHexColor(obj.tableHeaderBg, base.tableHeaderBg),
+    showTopBanner: typeof obj.showTopBanner === 'boolean' ? obj.showTopBanner : base.showTopBanner,
+    bannerHeightMm: Math.max(1.8, Math.min(6.5, Number(obj.bannerHeightMm) || base.bannerHeightMm)),
+    bannerColorLeft: sanitizeHexColor(obj.bannerColorLeft, base.bannerColorLeft),
+    bannerColorCenter: sanitizeHexColor(obj.bannerColorCenter, base.bannerColorCenter),
+    bannerColorRight: sanitizeHexColor(obj.bannerColorRight, base.bannerColorRight),
+    showSenegalStar: typeof obj.showSenegalStar === 'boolean' ? obj.showSenegalStar : base.showSenegalStar,
+    starColor: sanitizeHexColor(obj.starColor, base.starColor),
+    showStatusBanner: typeof obj.showStatusBanner === 'boolean' ? obj.showStatusBanner : base.showStatusBanner,
+    showOriginCheckboxes:
+      typeof obj.showOriginCheckboxes === 'boolean' ? obj.showOriginCheckboxes : base.showOriginCheckboxes,
+    showWatermark: typeof obj.showWatermark === 'boolean' ? obj.showWatermark : base.showWatermark,
+    watermarkText: typeof obj.watermarkText === 'string' ? obj.watermarkText.slice(0, 80) : base.watermarkText,
+    watermarkAngle: Math.max(
+      -60,
+      Math.min(60, typeof obj.watermarkAngle === 'number' ? obj.watermarkAngle : base.watermarkAngle)
+    ),
+    watermarkImageData: sanitizeImageDataUrl(obj.watermarkImageData),
+    citesLogoData: sanitizeImageDataUrl(obj.citesLogoData),
+    citesLogoWidthMm: Math.max(12, Math.min(34, Number(obj.citesLogoWidthMm) || base.citesLogoWidthMm)),
+    authorityLogoData: sanitizeImageDataUrl(obj.authorityLogoData),
+    authorityLogoHeightMm: Math.max(5, Math.min(16, Number(obj.authorityLogoHeightMm) || base.authorityLogoHeightMm)),
+    authorityLogoAlign,
+    sectionOrder: validOrder,
+    hiddenSections: validHidden,
+    swapHeaderSides: typeof obj.swapHeaderSides === 'boolean' ? obj.swapHeaderSides : base.swapHeaderSides,
+    swapPartiesSides: typeof obj.swapPartiesSides === 'boolean' ? obj.swapPartiesSides : base.swapPartiesSides,
+    swapConditionsSides:
+      typeof obj.swapConditionsSides === 'boolean' ? obj.swapConditionsSides : base.swapConditionsSides,
+    swapBorderSides: typeof obj.swapBorderSides === 'boolean' ? obj.swapBorderSides : base.swapBorderSides,
+    case13Order: validCase13,
+    showRectoFooter: typeof obj.showRectoFooter === 'boolean' ? obj.showRectoFooter : base.showRectoFooter,
+    showVerso: typeof obj.showVerso === 'boolean' ? obj.showVerso : base.showVerso,
+    customVersoLeftText:
+      typeof obj.customVersoLeftText === 'string' ? obj.customVersoLeftText.slice(0, 6000) : base.customVersoLeftText,
+    customVersoRightText:
+      typeof obj.customVersoRightText === 'string'
+        ? obj.customVersoRightText.slice(0, 6000)
+        : base.customVersoRightText,
+    labels,
+  };
+}
+
+

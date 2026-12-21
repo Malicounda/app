@@ -1,4 +1,5 @@
 import { citesFetch } from '@/lib/citesFetch';
+import CitesPdfTemplateDesigner from './CitesPdfTemplateDesigner';
 import CitesReferenceItemsManager from './CitesReferenceItemsManager';
 import {
   CITES_AGENT_ROLES,
@@ -29,7 +30,7 @@ import { Input } from '@/components/ui/input';
 import InternationalPhoneInput from '@/components/ui/InternationalPhoneInput';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Building2, CheckCircle2, Edit, Eye, EyeOff, FileSpreadsheet, FileText, FileUp, Globe, Image as ImageIcon, Leaf, ListChecks, Lock, Pencil, PenTool, PlaneTakeoff, Plus, QrCode, RefreshCw, RotateCcw, Save, Search, Settings, ShieldAlert, Square, Trash2, Upload, Users, X } from 'lucide-react';
+import { Building2, CheckCircle2, Edit, Eye, EyeOff, FileSpreadsheet, FileText, FileUp, Globe, Image as ImageIcon, LayoutTemplate, Leaf, ListChecks, Lock, Pencil, PenTool, PlaneTakeoff, Plus, QrCode, RefreshCw, RotateCcw, Save, Search, Settings, ShieldAlert, Square, Trash2, Upload, Users, X } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -64,7 +65,7 @@ export default function CitesAdminSettingsTab({
 }: CitesAdminSettingsTabProps) {
   const [deleteTarget, setDeleteTarget] = useState<{ kind: 'signatory' | 'post' | 'species' | 'applicantType' | 'permitType' | 'purposeCode' | 'alertCategory'; id: number; label: string } | null>(null);
   const [adminSection, setAdminSection] = useState<'signatories' | 'team' | 'posts' | 'authority' | 'params'>('signatories');
-  const [paramSubTab, setParamSubTab] = useState<'species' | 'applicant-types' | 'permit-types' | 'purpose-codes' | 'alert-categories' | 'reference-lists' | 'qr-link' | 'branding'>('species');
+  const [paramSubTab, setParamSubTab] = useState<'species' | 'applicant-types' | 'permit-types' | 'purpose-codes' | 'alert-categories' | 'reference-lists' | 'qr-link' | 'branding' | 'permit-pdf'>('species');
   const [qrEditUnlocked, setQrEditUnlocked] = useState(false);
   const [logoPreviewOpen, setLogoPreviewOpen] = useState(true);
   const [portalLogoDraft, setPortalLogoDraft] = useState<string | null>(null);
@@ -885,6 +886,7 @@ export default function CitesAdminSettingsTab({
               { id: 'reference-lists' as const, label: `Listes & Pays (${referenceItems.length})`, icon: ListChecks },
               { id: 'qr-link' as const, label: 'Lien QR Code', icon: QrCode },
               { id: 'branding' as const, label: 'Logo & Apparence', icon: ImageIcon },
+              { id: 'permit-pdf' as const, label: 'Permis', icon: LayoutTemplate },
             ].map((sub) => {
               const SubIcon = sub.icon;
               const isSubActive = paramSubTab === sub.id;
@@ -3278,6 +3280,10 @@ export default function CitesAdminSettingsTab({
               </form>
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="permit-pdf" className="mt-4">
+          <CitesPdfTemplateDesigner authoritySettings={authoritySettings} onRefresh={onRefresh} />
         </TabsContent>
       </Tabs>
 

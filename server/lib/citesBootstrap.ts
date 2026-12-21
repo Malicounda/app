@@ -325,6 +325,10 @@ export async function ensureCitesTables(): Promise<void> {
         ALTER TABLE cites_settings
         ADD COLUMN IF NOT EXISTS otp_animation_style TEXT NOT NULL DEFAULT 'petals'
       `);
+      await db.execute(sql`
+        ALTER TABLE cites_settings
+        ADD COLUMN IF NOT EXISTS pdf_template_config JSONB
+      `);
 
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS cites_email_otps (

@@ -29,6 +29,7 @@ import {
   evaluateApplicantIdentityCompleteness,
   getLocalIsoDate,
   isCitesValidUntilAfterRequestDate,
+  normalizeCitesPdfTemplateConfig,
   validateCitesComplianceRules,
   type CitesAgentRole,
   type CitesPermitStatus,
@@ -660,6 +661,8 @@ async function loadCitesAuthoritySettings() {
       portalLogoData: null as string | null,
       portalLogoSize: 56,
       otpAnimationStyle: 'petals' as (typeof CITES_OTP_ANIMATION_IDS)[number],
+      pdfTemplateConfig: normalizeCitesPdfTemplateConfig(null),
+      hasCustomPdfTemplate: false,
       countryCode: CITES_AUTHORITY_SENEGAL.countryCode,
       defaultIssuePlace: 'Dakar',
       hasSpeciesPlusToken: Boolean(envToken),
@@ -684,6 +687,8 @@ async function loadCitesAuthoritySettings() {
     otpAnimationStyle: (CITES_OTP_ANIMATION_IDS as readonly string[]).includes(String(r.otp_animation_style || ''))
       ? (String(r.otp_animation_style) as (typeof CITES_OTP_ANIMATION_IDS)[number])
       : ('petals' as (typeof CITES_OTP_ANIMATION_IDS)[number]),
+    pdfTemplateConfig: normalizeCitesPdfTemplateConfig(r.pdf_template_config),
+    hasCustomPdfTemplate: Boolean(r.pdf_template_config),
     countryCode: String(r.country_code || CITES_AUTHORITY_SENEGAL.countryCode),
     defaultIssuePlace: String(r.default_issue_place || 'Dakar'),
     hasSpeciesPlusToken: Boolean(token),
@@ -4155,6 +4160,8 @@ export async function updateCitesSettings(req: Request, res: Response) {
         portalLogoSize: z.coerce.number().int().min(36).max(120).optional(),
         clearPortalLogo: z.boolean().optional(),
         otpAnimationStyle: z.enum(CITES_OTP_ANIMATION_IDS).optional(),
+        pdfTemplateConfig: z.record(z.any()).nullable().optional(),
+        resetPdfTemplate: z.boolean().optional(),
         countryCode: z.string().trim().min(2).max(4).default('SN'),
         defaultIssuePlace: z.string().trim().min(2).max(100).default('Dakar'),
         speciesPlusApiToken: z.string().trim().max(250).optional(),
@@ -4176,6 +4183,13 @@ export async function updateCitesSettings(req: Request, res: Response) {
     if (d.clearPortalLogo) {
       await db.execute(sql`UPDATE cites_settings SET portal_logo_data = NULL, updated_at = NOW() WHERE id = 1`);
     }
+    if (d.resetPdfTemplate) {
+      await db.execute(sql`UPDATE cites_settings SET pdf_template_config = NULL, updated_at = NOW() WHERE id = 1`);
+    }
+    const normalizedPdfTemplateJson =
+      !d.resetPdfTemplate && d.pdfTemplateConfig && typeof d.pdfTemplateConfig === 'object'
+        ? JSON.stringify(normalizeCitesPdfTemplateConfig(d.pdfTemplateConfig))
+        : null;
     const logoUpdate =
       typeof d.portalLogoData === 'string' && d.portalLogoData.trim().length > 0
         ? d.portalLogoData.trim()
@@ -4197,6 +4211,7 @@ export async function updateCitesSettings(req: Request, res: Response) {
           portal_logo_data = COALESCE(${logoUpdate}, portal_logo_data),
           portal_logo_size = COALESCE(${d.portalLogoSize ?? null}, portal_logo_size),
           otp_animation_style = COALESCE(${d.otpAnimationStyle ?? null}, otp_animation_style),
+          pdf_template_config = COALESCE(${normalizedPdfTemplateJson}::jsonb, pdf_template_config),
           country_code = ${d.countryCode.toUpperCase()},
           default_issue_place = ${d.defaultIssuePlace},
           species_plus_api_token = COALESCE(${tokenUpdate}, species_plus_api_token),
@@ -4208,11 +4223,19 @@ export async function updateCitesSettings(req: Request, res: Response) {
     const { _rawToken: _hidden, ...settings } = await loadCitesAuthoritySettings();
     await logCitesEvent({
       permitId: null,
-      eventType: 'SETTINGS_UPDATED',
+      eventType: d.resetPdfTemplate
+        ? 'PDF_TEMPLATE_RESTORED'
+        : normalizedPdfTemplateJson
+          ? 'PDF_TEMPLATE_UPDATED'
+          : 'SETTINGS_UPDATED',
       actorUserId: caps.userId,
       actorName: caps.actorName,
       actorRole: caps.actorRole,
-      details: { authorityName: d.authorityName, tokenUpdated: Boolean(tokenUpdate) },
+      details: {
+        authorityName: d.authorityName,
+        tokenUpdated: Boolean(tokenUpdate),
+        pdfPreset: normalizedPdfTemplateJson ? settings.pdfTemplateConfig.preset : undefined,
+      },
     });
     return res.json({ settings });
   } catch (err) {
