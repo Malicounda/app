@@ -211,7 +211,7 @@ export default function CitesReferenceItemsManager({ items, onRefresh }: CitesRe
         <div
           ref={rowsWindow.scrollRef}
           onScroll={rowsWindow.onScroll}
-          className="overflow-x-auto border-t bg-white max-h-[520px] overflow-y-auto"
+          className="overflow-x-auto border-t bg-white max-h-[max(220px,calc(100dvh-410px))] overflow-y-auto overscroll-y-contain"
         >
           <table className="w-full min-w-[640px] table-fixed text-xs sm:text-sm">
             <colgroup>

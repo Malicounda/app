@@ -1879,7 +1879,7 @@ export default function CitesAdminSettingsTab({
               <div
                 ref={speciesWindow.scrollRef}
                 onScroll={speciesWindow.onScroll}
-                className="overflow-x-auto border-t bg-white max-h-[460px] overflow-y-auto"
+                className="overflow-x-auto border-t bg-white max-h-[max(220px,calc(100dvh-395px))] overflow-y-auto overscroll-y-contain"
               >
                 <table className="w-full min-w-[760px] table-fixed text-xs sm:text-sm">
                   <colgroup>

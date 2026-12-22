@@ -112,15 +112,9 @@ export default function CitesLayout({
   );
 
   return (
-    <div
-      className={
-        lockMobileViewport
-          ? 'h-[100dvh] overflow-hidden md:h-auto md:min-h-[100dvh] md:overflow-visible md:overflow-x-hidden w-full max-w-full flex flex-col bg-slate-50'
-          : 'min-h-[100dvh] w-full max-w-full overflow-x-hidden flex flex-col bg-slate-50'
-      }
-    >
+    <div className="h-[100dvh] overflow-hidden w-full max-w-full flex flex-col bg-slate-50">
       <div
-        className={`${lockMobileViewport ? 'shrink-0 md:sticky' : 'sticky'} top-0 z-30 bg-teal-900 text-white shadow-sm border-b border-teal-800`}
+        className="shrink-0 z-30 bg-teal-900 text-white shadow-sm border-b border-teal-800"
         style={{ paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))' }}
       >
         {/* Bandeau tricolore Sénégal */}
@@ -284,21 +278,29 @@ export default function CitesLayout({
         </header>
       </div>
 
-      <main
-        className={`flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 pt-2.5 sm:pt-6 min-w-0 ${
+      <div
+        className={`flex-1 min-h-0 w-full overflow-x-hidden ${
           lockMobileViewport
-            ? 'min-h-0 flex flex-col overflow-hidden pb-0 md:block md:overflow-visible md:pb-6'
-            : bottomNav
-              ? 'pb-[calc(5.25rem+var(--app-safe-bottom))] md:pb-6'
-              : 'pb-[calc(1.25rem+var(--app-safe-bottom))] md:pb-6'
+            ? 'flex flex-col overflow-hidden md:block md:overflow-y-auto md:overscroll-y-contain'
+            : 'overflow-y-auto overscroll-y-contain'
         }`}
-        style={{
-          paddingLeft: 'max(0.75rem, var(--app-safe-left))',
-          paddingRight: 'max(0.75rem, var(--app-safe-right))',
-        }}
       >
-        {children}
-      </main>
+        <main
+          className={`w-full max-w-[1440px] mx-auto px-3 sm:px-6 pt-2.5 sm:pt-5 min-w-0 ${
+            lockMobileViewport
+              ? 'flex-1 min-h-0 flex flex-col overflow-hidden pb-0 md:block md:flex-none md:overflow-visible md:pb-5'
+              : bottomNav
+                ? 'pb-[calc(5.25rem+var(--app-safe-bottom))] md:pb-5'
+                : 'pb-[calc(1.25rem+var(--app-safe-bottom))] md:pb-5'
+          }`}
+          style={{
+            paddingLeft: 'max(0.75rem, var(--app-safe-left))',
+            paddingRight: 'max(0.75rem, var(--app-safe-right))',
+          }}
+        >
+          {children}
+        </main>
+      </div>
 
       {bottomNav && (
         <nav

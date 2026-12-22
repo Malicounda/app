@@ -1245,9 +1245,9 @@ export default function CitesWorkspacePage() {
       )}
 
       {/* Vue tablette & ordinateur */}
-      <div className="hidden md:block overflow-x-auto">
+      <div className="hidden md:block overflow-x-auto max-h-[max(240px,calc(100dvh-310px))] overflow-y-auto overscroll-y-contain">
       <table className="w-full text-xs sm:text-sm">
-        <thead className="bg-slate-100 text-slate-700 border-y">
+        <thead className="bg-slate-100 text-slate-700 border-y sticky top-0 z-10">
           <tr>
             <th className="px-3 py-2.5 text-left">N° Dossier / Permis</th>
             <th className="px-3 py-2.5 text-left">Type &amp; But</th>
@@ -2567,7 +2567,7 @@ export default function CitesWorkspacePage() {
                 <div
                   ref={historyTableWindow.scrollRef}
                   onScroll={historyTableWindow.onScroll}
-                  className="hidden md:block overflow-x-auto border-t bg-white max-h-[520px] overflow-y-auto"
+                  className="hidden md:block overflow-x-auto border-t bg-white max-h-[max(240px,calc(100dvh-310px))] overflow-y-auto overscroll-y-contain"
                 >
                   <table className="w-full min-w-[780px] table-fixed text-xs sm:text-sm">
                     <colgroup>

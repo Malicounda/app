@@ -61,6 +61,22 @@ export function useVirtualTableWindow<T>(
   }, [resetKey]);
 
   useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !isVirtualized) return;
+    const syncHeight = () => {
+      const h = el.clientHeight;
+      if (h > 100) {
+        setMeasuredHeight((prev) => (Math.abs(prev - h) > 20 ? h : prev));
+      }
+    };
+    syncHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isVirtualized, resetKey]);
+
+  useEffect(() => {
     return () => {
       if (rafRef.current != null) {
         cancelAnimationFrame(rafRef.current);
