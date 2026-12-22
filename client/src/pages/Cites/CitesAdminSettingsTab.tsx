@@ -32,7 +32,7 @@ import InternationalPhoneInput from '@/components/ui/InternationalPhoneInput';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Building2, CheckCircle2, Edit, Eye, EyeOff, FileSpreadsheet, FileText, FileUp, Globe, Image as ImageIcon, LayoutTemplate, Leaf, ListChecks, Lock, Pencil, PenTool, PlaneTakeoff, Plus, QrCode, RefreshCw, RotateCcw, Save, Search, Settings, ShieldAlert, Square, Trash2, Upload, Users, X } from 'lucide-react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 interface CitesAdminSettingsTabProps {
@@ -185,15 +185,20 @@ export default function CitesAdminSettingsTab({
   });
   const [spRows, setSpRows] = useState<Array<ReturnType<typeof emptySpeciesRow>>>([emptySpeciesRow()]);
 
-  const filteredSpecies = useMemo(() => {
-    const q = spFilterText.trim().toLowerCase();
-    return species.filter((sp) => {
-      if (spFilterKingdom !== 'ALL' && sp.kingdom !== spFilterKingdom) return false;
-      if (spFilterAppendix !== 'ALL' && sp.appendix !== spFilterAppendix) return false;
-      if (spFilterQuota === 'WITH' && (sp.senegalQuotaAnnual == null || sp.senegalQuotaAnnual === '')) return false;
-      if (spFilterQuota === 'WITHOUT' && sp.senegalQuotaAnnual != null && sp.senegalQuotaAnnual !== '') return false;
-      if (q) {
-        const hay = [
+  // Pré-indexation unique + recherche différée + virtualisation native (60 fps sur 9 000+ espèces)
+  const deferredSpFilterText = useDeferredValue(spFilterText);
+  const SPECIES_ROW_HEIGHT = 44;
+  const SPECIES_VIEWPORT_HEIGHT = 460;
+  const SPECIES_OVERSCAN = 10;
+  const speciesScrollRef = useRef<HTMLDivElement | null>(null);
+  const speciesRafRef = useRef<number | null>(null);
+  const [speciesScrollTop, setSpeciesScrollTop] = useState(0);
+
+  const indexedSpecies = useMemo(
+    () =>
+      species.map((sp) => ({
+        sp,
+        haystack: [
           sp.scientificName,
           sp.commonNameFr,
           sp.commonNameEn,
@@ -203,12 +208,63 @@ export default function CitesAdminSettingsTab({
         ]
           .filter(Boolean)
           .join(' ')
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
+          .toLowerCase(),
+      })),
+    [species],
+  );
+
+  const filteredSpecies = useMemo(() => {
+    const q = deferredSpFilterText.trim().toLowerCase();
+    const out: any[] = [];
+    for (let i = 0; i < indexedSpecies.length; i++) {
+      const { sp, haystack } = indexedSpecies[i];
+      if (spFilterKingdom !== 'ALL' && sp.kingdom !== spFilterKingdom) continue;
+      if (spFilterAppendix !== 'ALL' && sp.appendix !== spFilterAppendix) continue;
+      if (spFilterQuota === 'WITH' && (sp.senegalQuotaAnnual == null || sp.senegalQuotaAnnual === '')) continue;
+      if (spFilterQuota === 'WITHOUT' && sp.senegalQuotaAnnual != null && sp.senegalQuotaAnnual !== '') continue;
+      if (q && !haystack.includes(q)) continue;
+      out.push(sp);
+    }
+    return out;
+  }, [indexedSpecies, deferredSpFilterText, spFilterKingdom, spFilterAppendix, spFilterQuota]);
+
+  useEffect(() => {
+    setSpeciesScrollTop(0);
+    if (speciesScrollRef.current) {
+      speciesScrollRef.current.scrollTop = 0;
+    }
+  }, [deferredSpFilterText, spFilterKingdom, spFilterAppendix, spFilterQuota]);
+
+  useEffect(() => {
+    return () => {
+      if (speciesRafRef.current != null) {
+        cancelAnimationFrame(speciesRafRef.current);
       }
-      return true;
+    };
+  }, []);
+
+  const handleSpeciesScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const nextTop = e.currentTarget.scrollTop;
+    if (speciesRafRef.current != null) return;
+    speciesRafRef.current = requestAnimationFrame(() => {
+      speciesRafRef.current = null;
+      setSpeciesScrollTop(nextTop);
     });
-  }, [species, spFilterText, spFilterKingdom, spFilterAppendix, spFilterQuota]);
+  };
+
+  const speciesWindow = useMemo(() => {
+    const total = filteredSpecies.length;
+    const startIndex = Math.max(0, Math.floor(speciesScrollTop / SPECIES_ROW_HEIGHT) - SPECIES_OVERSCAN);
+    const visibleCount = Math.ceil(SPECIES_VIEWPORT_HEIGHT / SPECIES_ROW_HEIGHT) + SPECIES_OVERSCAN * 2;
+    const endIndex = Math.min(total, startIndex + visibleCount);
+    return {
+      startIndex,
+      endIndex,
+      topSpacerHeight: startIndex * SPECIES_ROW_HEIGHT,
+      bottomSpacerHeight: Math.max(0, (total - endIndex) * SPECIES_ROW_HEIGHT),
+      items: filteredSpecies.slice(startIndex, endIndex),
+    };
+  }, [filteredSpecies, speciesScrollTop]);
 
   const hasSpeciesFilters =
     Boolean(spFilterText.trim()) || spFilterKingdom !== 'ALL' || spFilterAppendix !== 'ALL' || spFilterQuota !== 'ALL';
@@ -1855,7 +1911,11 @@ export default function CitesAdminSettingsTab({
               </div>
             </CardHeader>
             <CardContent className="p-0">
-              <div className="overflow-x-auto border-t bg-white max-h-[460px] overflow-y-auto">
+              <div
+                ref={speciesScrollRef}
+                onScroll={handleSpeciesScroll}
+                className="overflow-x-auto border-t bg-white max-h-[460px] overflow-y-auto"
+              >
                 <table className="w-full text-xs sm:text-sm">
                   <thead className="bg-slate-100 text-slate-700 sticky top-0 z-10">
                     <tr>
@@ -1876,54 +1936,72 @@ export default function CitesAdminSettingsTab({
                         </td>
                       </tr>
                     ) : (
-                      filteredSpecies.map((sp) => (
-                        <tr key={sp.id} className="hover:bg-slate-50/80">
-                          <td className="px-3 py-2 italic font-semibold text-slate-900">{sp.scientificName}</td>
-                          <td className="px-3 py-2">{sp.commonNameFr}</td>
-                          <td className="px-3 py-2 text-slate-600">{sp.taxonomicGroup || '-'}</td>
-                          <td className="px-3 py-2 text-center">
-                            <Badge variant="outline">{sp.kingdom === 'FLORA' ? 'Flore' : 'Faune'}</Badge>
-                          </td>
-                          <td className="px-3 py-2 text-center">
-                            <Badge className={sp.appendix === 'I' ? 'bg-red-700' : sp.appendix === 'II' ? 'bg-amber-600' : 'bg-slate-600'}>
-                              Ann. {sp.appendix}
-                            </Badge>
-                          </td>
-                          <td className="px-3 py-2 text-right tabular-nums">{sp.senegalQuotaAnnual ?? '-'}</td>
-                          <td className="px-3 py-2 text-right whitespace-nowrap">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => {
-                                setEditingSpeciesId(sp.id);
-                                setSpRows([
-                                  {
-                                    scientificName: sp.scientificName || '',
-                                    commonNameFr: sp.commonNameFr || '',
-                                    commonNameEn: sp.commonNameEn || '',
-                                    kingdom: sp.kingdom || 'FAUNA',
-                                    taxonomicGroup: sp.taxonomicGroup || '',
-                                    appendix: sp.appendix || 'II',
-                                    senegalQuotaAnnual: sp.senegalQuotaAnnual != null ? String(sp.senegalQuotaAnnual) : '',
-                                  },
-                                ]);
-                                setSpeciesModalOpen(true);
-                              }}
-                              className="text-slate-600 hover:bg-slate-100"
-                            >
-                              <Edit className="w-4 h-4" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => setDeleteTarget({ kind: 'species', id: sp.id, label: sp.scientificName })}
-                              className="text-red-600 hover:bg-red-50"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </Button>
-                          </td>
-                        </tr>
-                      ))
+                      <>
+                        {speciesWindow.topSpacerHeight > 0 && (
+                          <tr aria-hidden="true" className="border-0">
+                            <td colSpan={7} style={{ height: speciesWindow.topSpacerHeight, padding: 0, border: 0 }} />
+                          </tr>
+                        )}
+                        {speciesWindow.items.map((sp) => (
+                          <tr key={sp.id} className="h-[44px] hover:bg-slate-50/80">
+                            <td className="px-3 py-1.5 italic font-semibold text-slate-900 max-w-[240px] truncate" title={sp.scientificName}>
+                              {sp.scientificName}
+                            </td>
+                            <td className="px-3 py-1.5 max-w-[260px] truncate" title={sp.commonNameFr || ''}>
+                              {sp.commonNameFr}
+                            </td>
+                            <td className="px-3 py-1.5 text-slate-600 max-w-[160px] truncate" title={sp.taxonomicGroup || ''}>
+                              {sp.taxonomicGroup || '-'}
+                            </td>
+                            <td className="px-3 py-1.5 text-center whitespace-nowrap">
+                              <Badge variant="outline">{sp.kingdom === 'FLORA' ? 'Flore' : 'Faune'}</Badge>
+                            </td>
+                            <td className="px-3 py-1.5 text-center whitespace-nowrap">
+                              <Badge className={sp.appendix === 'I' ? 'bg-red-700' : sp.appendix === 'II' ? 'bg-amber-600' : 'bg-slate-600'}>
+                                Ann. {sp.appendix}
+                              </Badge>
+                            </td>
+                            <td className="px-3 py-1.5 text-right tabular-nums whitespace-nowrap">{sp.senegalQuotaAnnual ?? '-'}</td>
+                            <td className="px-3 py-1.5 text-right whitespace-nowrap">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                  setEditingSpeciesId(sp.id);
+                                  setSpRows([
+                                    {
+                                      scientificName: sp.scientificName || '',
+                                      commonNameFr: sp.commonNameFr || '',
+                                      commonNameEn: sp.commonNameEn || '',
+                                      kingdom: sp.kingdom || 'FAUNA',
+                                      taxonomicGroup: sp.taxonomicGroup || '',
+                                      appendix: sp.appendix || 'II',
+                                      senegalQuotaAnnual: sp.senegalQuotaAnnual != null ? String(sp.senegalQuotaAnnual) : '',
+                                    },
+                                  ]);
+                                  setSpeciesModalOpen(true);
+                                }}
+                                className="h-8 w-8 p-0 text-slate-600 hover:bg-slate-100"
+                              >
+                                <Edit className="w-4 h-4" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setDeleteTarget({ kind: 'species', id: sp.id, label: sp.scientificName })}
+                                className="h-8 w-8 p-0 text-red-600 hover:bg-red-50"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </Button>
+                            </td>
+                          </tr>
+                        ))}
+                        {speciesWindow.bottomSpacerHeight > 0 && (
+                          <tr aria-hidden="true" className="border-0">
+                            <td colSpan={7} style={{ height: speciesWindow.bottomSpacerHeight, padding: 0, border: 0 }} />
+                          </tr>
+                        )}
+                      </>
                     )}
                   </tbody>
                 </table>

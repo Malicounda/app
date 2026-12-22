@@ -425,6 +425,8 @@ export default function CitesWorkspacePage() {
   const { data: speciesData, refetch: refetchSpecies } = useQuery({
     queryKey: ['cites', 'species', currentUserId],
     enabled: capsMatchCurrentUser,
+    staleTime: 5 * 60 * 1000,
+    gcTime: 15 * 60 * 1000,
     queryFn: async () => {
       const res = await citesFetch('/api/cites/species');
       if (!res.ok) throw new Error('Erreur espèces');
