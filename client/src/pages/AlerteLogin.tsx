@@ -8,6 +8,7 @@ import { useLocation } from "wouter";
 import { z } from "zod";
 
 import ForgotPasswordDialog from "@/components/auth/ForgotPasswordDialog";
+import LoginDomainsBreadcrumb from "@/components/auth/LoginDomainsBreadcrumb";
 import { Button } from "@/components/ui/button";
 import {
   Form,
@@ -193,6 +194,11 @@ export default function AlerteLogin() {
       style={{ backgroundImage: loginTheme.bgImage ? `url("${loginTheme.bgImage}")` : undefined, backgroundColor: loginTheme.bgColor || "#2d6a4f" }}>
 
       <div className="w-full max-w-md bg-white/70 backdrop-blur rounded-2xl shadow-xl p-6">
+        <LoginDomainsBreadcrumb
+          domainLabel="Alerte"
+          linkClassName="text-slate-700 hover:text-amber-800 bg-white/75 hover:bg-white border border-slate-200/80 shadow-xs"
+          currentClassName="text-slate-700"
+        />
 
         <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-amber-100 flex items-center justify-center">
           {logoUrl && !isApk ? (

@@ -8,6 +8,7 @@ import { useLocation } from "wouter";
 import { z } from "zod";
 
 import ForgotPasswordDialog from "@/components/auth/ForgotPasswordDialog";
+import LoginDomainsBreadcrumb from "@/components/auth/LoginDomainsBreadcrumb";
 import { Button } from "@/components/ui/button";
 import {
     Form,
@@ -151,6 +152,11 @@ export default function ReboisementLogin() {
     <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] bg-cover bg-center bg-no-repeat"
       style={{ backgroundImage: loginTheme.bgImage ? `url("${loginTheme.bgImage}")` : "none", backgroundColor: loginTheme.bgColor || undefined, ...(loginTheme.bgImage || loginTheme.bgColor ? {} : { background: "linear-gradient(to bottom right, #f7fee7, #f0fdf4, #d1fae5)" }) }}>
       <div className="w-full max-w-md bg-white/70 backdrop-blur rounded-2xl shadow-xl p-6">
+        <LoginDomainsBreadcrumb
+          domainLabel="Reboisement"
+          linkClassName="text-slate-700 hover:text-green-800 bg-white/75 hover:bg-white border border-slate-200/80 shadow-xs"
+          currentClassName="text-slate-700"
+        />
         <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-green-100 flex items-center justify-center">
           {logoUrl ? (
             <img src={logoUrl} alt="Reboisement" className="w-10 h-10 object-contain" />

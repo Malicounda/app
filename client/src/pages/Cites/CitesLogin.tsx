@@ -1,7 +1,7 @@
 import { useAuth } from '@/contexts/AuthContext';
 import { usePortalDomains } from '@/hooks/usePortalDomains';
 import { apiRequest } from '@/lib/queryClient';
-import { isCitesAPK } from '@/utils/environment';
+import LoginDomainsBreadcrumb from '@/components/auth/LoginDomainsBreadcrumb';
 import { getHomePage } from '@/utils/navigation';
 import CitesOtpVerificationView, { type CitesOtpViewState } from './CitesOtpVerificationView';
 import type { CitesOtpAnimationStyle } from '@shared/cites';
@@ -65,7 +65,7 @@ function readCachedBranding(): CitesPortalBranding {
 
 export default function CitesLogin() {
   const { login, isLoading, isAuthenticated, user } = useAuth();
-  const { isDomainRegistrationEnabled, isDomainPasswordResetEnabled, canShowBackToModules } = usePortalDomains();
+  const { isDomainRegistrationEnabled, isDomainPasswordResetEnabled } = usePortalDomains();
   const [, setLocation] = useLocation();
 
   const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
@@ -449,6 +449,12 @@ export default function CitesLogin() {
           <Card className="border-0 shadow-2xl bg-white/95 backdrop-blur rounded-2xl overflow-hidden">
             {viewMode === 'auth' && (
               <CardHeader className="pb-3 pt-4 px-5">
+                <LoginDomainsBreadcrumb
+                  domainLabel="e-CITES"
+                  className="mb-3"
+                  linkClassName="text-slate-600 hover:text-teal-900 bg-slate-100 hover:bg-slate-200/80 border border-slate-200"
+                  currentClassName="text-teal-900"
+                />
                 {allowRegistration ? (
                   <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1">
                     <button
@@ -882,20 +888,6 @@ export default function CitesLogin() {
                       Vérifier un permis CITES (QR / N°)
                     </Button>
                   </Link>
-
-                  {canShowBackToModules && !isCitesAPK() && (
-                    <Link href="/?showModules=1">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="w-full text-slate-500 hover:text-slate-800 whitespace-nowrap"
-                      >
-                        <ArrowLeft className="w-3.5 h-3.5 mr-1" />
-                        Retour aux modules SYSCoDi
-                      </Button>
-                    </Link>
-                  )}
                 </div>
               )}
             </CardContent>

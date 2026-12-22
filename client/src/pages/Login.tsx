@@ -8,6 +8,7 @@ import { useLocation } from "wouter";
 import { z } from "zod";
 
 import ForgotPasswordDialog from "@/components/auth/ForgotPasswordDialog";
+import LoginDomainsBreadcrumb from "@/components/auth/LoginDomainsBreadcrumb";
 import { Button } from "@/components/ui/button";
 import {
     Form,
@@ -217,6 +218,11 @@ export default function Login() {
     >
       <div className="w-full max-w-md my-auto flex flex-col items-center">
       <div className="w-full bg-white/30 backdrop-blur-lg border-2 border-white/80 rounded-3xl shadow-2xl p-6 sm:p-8 relative">
+        <LoginDomainsBreadcrumb
+          domainLabel="Chasse"
+          linkClassName="text-slate-800 hover:text-green-800 bg-white/65 hover:bg-white/95 border border-white/80 shadow-xs"
+          currentClassName="text-slate-800"
+        />
         <div className="w-24 h-24 mx-auto mb-4 rounded-full flex items-center justify-center overflow-hidden border-2 border-green-100 shadow-sm bg-white">
           <img src="/login_icon_chasse.webp" alt="Chasse" decoding="async" className="w-full h-full object-cover" />
         </div>
