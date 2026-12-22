@@ -19,6 +19,7 @@ import { fr } from 'date-fns/locale';
 import { Activity, MapPin, Search, Bell, MessageSquare, Trash2, Paperclip, Download, Bug, Smartphone } from 'lucide-react';
 import MessageAttachmentViewer from '@/components/messaging/MessageAttachmentViewer';
 import { parseUserAgentDevice } from '@/lib/deviceParser';
+import { CLIENT_APP_REGISTRY, resolveClientAppIdentity, type ClientAppChannel } from '@shared/clientApps';
 import ApkDiagnosticsTab, { APK_ERROR_TYPE_LABELS, type ApkCrashRow } from './ApkDiagnosticsTab';
 
 // ═══════════════ Types ═══════════════
@@ -110,6 +111,8 @@ function SessionsTab({ sessions, isLoading, error }: { sessions: any[]; isLoadin
   const { toast } = useToast();
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [appFilter, setAppFilter] = useState('all');
+  const [domainFilter, setDomainFilter] = useState('all');
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
 
@@ -139,10 +142,65 @@ function SessionsTab({ sessions, isLoading, error }: { sessions: any[]; isLoadin
     }
   };
 
+  const enrichedSessions = useMemo(() => {
+    return (sessions || []).map((session: any) => {
+      const app = resolveClientAppIdentity({
+        userAgent: session.userAgent || session.deviceId,
+        domain: session.domain,
+        role: session.role,
+      });
+      return { ...session, _app: app };
+    });
+  }, [sessions]);
+
+  const appFilterItems = useMemo(() => {
+    const map = new Map<
+      string,
+      { appName: string; count: number; channel: ClientAppChannel; badgeClass: string }
+    >();
+    for (const def of CLIENT_APP_REGISTRY) {
+      map.set(def.label, {
+        appName: def.label,
+        count: 0,
+        channel: def.channel,
+        badgeClass: def.badgeClass,
+      });
+    }
+    for (const s of enrichedSessions) {
+      const existing = map.get(s._app.appName);
+      if (existing) existing.count += 1;
+      else {
+        map.set(s._app.appName, {
+          appName: s._app.appName,
+          count: 1,
+          channel: s._app.channel,
+          badgeClass: s._app.badgeClass,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [enrichedSessions]);
+
+  const domainOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    map.set('CHASSE', 'Chasse');
+    map.set('ALERTE', 'Alerte');
+    map.set('CITES', 'e-CITES');
+    map.set('REBOISEMENT', 'Reboisement');
+    for (const s of enrichedSessions) {
+      if (s._app.domain && s._app.domain !== 'GLOBAL' && !map.has(s._app.domain)) {
+        map.set(s._app.domain, s._app.domainLabel || s._app.domain);
+      }
+    }
+    return Array.from(map.entries()).map(([code, label]) => ({ code, label }));
+  }, [enrichedSessions]);
+
   const filteredSessions = useMemo(() => {
-    let list = sessions || [];
+    let list = enrichedSessions;
     if (statusFilter === 'active') list = list.filter((s: any) => s.isActive);
     else if (statusFilter === 'inactive') list = list.filter((s: any) => !s.isActive);
+    if (appFilter !== 'all') list = list.filter((s: any) => s._app.appName === appFilter);
+    if (domainFilter !== 'all') list = list.filter((s: any) => s._app.domain === domainFilter);
 
     if (!searchTerm.trim()) return list;
     const q = searchTerm.toLowerCase();
@@ -151,9 +209,11 @@ function SessionsTab({ sessions, isLoading, error }: { sessions: any[]; isLoadin
       (session.username || '').toLowerCase().includes(q) ||
       (session.agentMatricule || '').toLowerCase().includes(q) ||
       (session.role || '').toLowerCase().includes(q) ||
-      (session.deviceId || '').toLowerCase().includes(q)
+      (session.deviceId || '').toLowerCase().includes(q) ||
+      (session._app.appName || '').toLowerCase().includes(q) ||
+      (session._app.domainLabel || '').toLowerCase().includes(q)
     );
-  }, [sessions, searchTerm, statusFilter]);
+  }, [enrichedSessions, searchTerm, statusFilter, appFilter, domainFilter]);
 
   const allVisibleSelected = filteredSessions.length > 0 && filteredSessions.every((s: any) => selectedIds.has(s.id));
 
@@ -226,12 +286,55 @@ function SessionsTab({ sessions, isLoading, error }: { sessions: any[]; isLoadin
           </div>
         </div>
 
+        {/* Filtres rapides dynamiques par application cliente (APK / Desktop / Web) */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setAppFilter('all')}
+            className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+              appFilter === 'all'
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            Toutes ({enrichedSessions.length})
+          </button>
+          {appFilterItems.map((a) => (
+            <button
+              key={a.appName}
+              type="button"
+              onClick={() => setAppFilter(appFilter === a.appName ? 'all' : a.appName)}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                appFilter === a.appName
+                  ? 'bg-emerald-700 text-white border-emerald-800'
+                  : a.count > 0
+                    ? 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
+                    : 'bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              {a.appName} ({a.count})
+            </button>
+          ))}
+        </div>
+
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-            <Input placeholder="Rechercher (Nom, identifiant, matricule, rôle...)" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="pl-9 bg-background" />
+            <Input placeholder="Rechercher (Nom, identifiant, matricule, rôle, application...)" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="pl-9 bg-background" />
           </div>
-          <div className="w-full sm:w-48">
+          <div className="w-full sm:w-44">
+            <select
+              value={domainFilter}
+              onChange={e => setDomainFilter(e.target.value)}
+              className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+            >
+              <option value="all">Tous les domaines</option>
+              {domainOptions.map((d) => (
+                <option key={d.code} value={d.code}>{d.label}</option>
+              ))}
+            </select>
+          </div>
+          <div className="w-full sm:w-44">
             <select
               value={statusFilter}
               onChange={e => setStatusFilter(e.target.value)}
@@ -258,6 +361,7 @@ function SessionsTab({ sessions, isLoading, error }: { sessions: any[]; isLoadin
                 />
               </TableHead>
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Utilisateur</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 whitespace-nowrap">Application &amp; Domaine</TableHead>
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Appareil</TableHead>
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Position GPS</TableHead>
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Statut</TableHead>
@@ -295,6 +399,18 @@ function SessionsTab({ sessions, isLoading, error }: { sessions: any[]; isLoadin
                       )}
                       {session.username && session.username !== name && (
                         <span>@{session.username}</span>
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap">
+                    <div className="flex flex-col gap-0.5 items-start">
+                      <Badge variant="outline" className={`text-[10px] font-semibold px-1.5 py-0.5 ${session._app.badgeClass}`}>
+                        {session._app.appName}
+                      </Badge>
+                      {session._app.domain !== 'GLOBAL' && (
+                        <span className="text-[10px] text-slate-500 font-medium">
+                          {session._app.domainLabel}
+                        </span>
                       )}
                     </div>
                   </TableCell>
@@ -357,7 +473,7 @@ function SessionsTab({ sessions, isLoading, error }: { sessions: any[]; isLoadin
                 </TableRow>
               );
             }) : (
-              <TableRow><TableCell colSpan={8} className="h-32 text-center text-slate-500">Aucune session enregistrée.</TableCell></TableRow>
+              <TableRow><TableCell colSpan={9} className="h-32 text-center text-slate-500">Aucune session enregistrée.</TableCell></TableRow>
             )}
           </TableBody>
         </Table>
@@ -913,17 +1029,17 @@ export default function ApkHistoryPage() {
   };
 
   const tabs: { key: TabKey; label: string; count: number; alertCount?: number; icon: React.ReactNode }[] = [
-    { key: "sessions", label: "Sessions APK", count: sessionsList.length, icon: <Activity className="h-4 w-4" /> },
+    { key: "sessions", label: "Sessions Clients", count: sessionsList.length, icon: <Activity className="h-4 w-4" /> },
     { key: "alertes", label: "Alertes", count: alertsList.length, icon: <Bell className="h-4 w-4" /> },
     { key: "messages", label: "Messages", count: messagesList.length, icon: <MessageSquare className="h-4 w-4" /> },
-    { key: "diagnostics", label: "Crashs & Diagnostics APK", count: crashSummaryData?.total ?? crashList.length, alertCount: unresolvedCrashCount, icon: <Bug className="h-4 w-4 text-red-600" /> },
+    { key: "diagnostics", label: "Crashs & Diagnostics", count: crashSummaryData?.total ?? crashList.length, alertCount: unresolvedCrashCount, icon: <Bug className="h-4 w-4 text-red-600" /> },
   ];
 
   return (
     <div className="w-full min-w-0 mx-auto p-2 sm:p-4 md:p-8 max-w-7xl flex flex-col min-h-[calc(100dvh-110px)] md:h-[calc(100dvh-80px)]">
       {/* Barre supérieure compacte avec bouton unique d'export classeur multi-onglets */}
       <div className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <p className="text-xs sm:text-sm opacity-75">Suivi des sessions actives, alertes, messages et crashs techniques des APK</p>
+        <p className="text-xs sm:text-sm opacity-75">Suivi dynamique des sessions, alertes, messages et diagnostics (APK, Desktop et Web)</p>
 
         {showExportCsv && (
           <Button

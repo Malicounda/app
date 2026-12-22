@@ -480,6 +480,10 @@ router.get('/', isAuthenticated, isAdminAgentOrSubAgent, async (req, res) => {
         clauses.push(`(h.entity_type = 'alert' OR h.operation = 'alert')`);
       } else if (normalizedTab === 'reboisement') {
         clauses.push(`h.entity_type = 'reboisement'`);
+      } else if (normalizedTab === 'cites') {
+        clauses.push(`(LOWER(COALESCE(h.entity_type, '')) LIKE '%cites%' OR COALESCE(h.details, '') ILIKE '%cites%')`);
+      } else if (normalizedTab === 'domain') {
+        clauses.push(`(LOWER(COALESCE(h.entity_type, '')) IN ('domain', 'domaine', 'settings', 'setting', 'theme', 'config', 'role', 'affectation') OR LOWER(COALESCE(h.operation, '')) LIKE '%domain%')`);
       } else if (normalizedTab === 'user') {
         clauses.push(`h.entity_type = 'user'`);
       } else if (normalizedTab === 'agent') {
@@ -497,17 +501,13 @@ router.get('/', isAuthenticated, isAdminAgentOrSubAgent, async (req, res) => {
 
     const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
 
-    // Compte total (jointure users nécessaire pour les filtres de périmètre)
+    // Exécution parallèle du compte et des lignes (réduit la latence perçue de moitié)
     const countQuery = `
       SELECT COUNT(*)::int AS count
       FROM history h
       LEFT JOIN users u ON u.id = h.user_id
       ${whereSql}
     `;
-    const countRes = await pg.query(countQuery, params);
-    let total: number = countRes.rows[0]?.count ?? 0;
-
-    // Données paginées enrichies
     const dataQuery = `
       ${ENRICHED_HISTORY_SELECT}
       ${whereSql}
@@ -515,7 +515,11 @@ router.get('/', isAuthenticated, isAdminAgentOrSubAgent, async (req, res) => {
       LIMIT $${p++} OFFSET $${p++}
     `;
     const dataParams = [...params, safeLimit, offset];
-    const dataRes = await pg.query(dataQuery, dataParams);
+    const [countRes, dataRes] = await Promise.all([
+      pg.query(countQuery, params),
+      pg.query(dataQuery, dataParams),
+    ]);
+    let total: number = countRes.rows[0]?.count ?? 0;
     let rows: any[] = dataRes.rows || [];
 
     // Inclure les alertes issues de la table `alerts` uniquement pour SuperAdmin, domaine ALERTE ou onglet explicite `alert`

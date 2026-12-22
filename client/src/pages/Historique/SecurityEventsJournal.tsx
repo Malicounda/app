@@ -17,6 +17,12 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
+import {
+  CLIENT_APP_REGISTRY,
+  inferDomainFromApiPath,
+  resolveClientAppIdentity,
+  type ClientAppChannel,
+} from "@shared/clientApps";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import {
@@ -66,6 +72,14 @@ export interface SecurityEventRow {
   resolvedBy: number | null;
   resolvedAt: string | null;
   resolutionNote: string | null;
+  clientApp?: {
+    appKey: string;
+    appName: string;
+    channel: ClientAppChannel;
+    domain: string;
+    domainLabel: string;
+    badgeClass: string;
+  };
 }
 
 interface SecurityOverviewResponse {
@@ -98,6 +112,22 @@ interface SecurityOverviewResponse {
     bruteForceAlerts: number;
     suspectIps: number;
   };
+  byApp?: Array<{
+    appKey: string;
+    appName: string;
+    channel: ClientAppChannel;
+    domain: string;
+    domainLabel: string;
+    badgeClass: string;
+    events: number;
+    occurrences: number;
+  }>;
+  byDomain?: Array<{
+    domain: string;
+    domainLabel: string;
+    events: number;
+    occurrences: number;
+  }>;
   topOffendingIps: Array<{
     sourceIp: string;
     events: number;
@@ -159,6 +189,8 @@ export default function SecurityEventsJournal({
   const qc = useQueryClient();
 
   const [timeframe, setTimeframe] = useState("24h");
+  const [appNameFilter, setAppNameFilter] = useState("all");
+  const [domainFilter, setDomainFilter] = useState("all");
   const [category, setCategory] = useState("all");
   const [severity, setSeverity] = useState("all");
   const [status, setStatus] = useState("all");
@@ -178,13 +210,17 @@ export default function SecurityEventsJournal({
         url: `/api/superadmin/security-events/overview?timeframe=${encodeURIComponent(timeframe)}`,
         method: "GET",
       }),
+    staleTime: 15_000,
     refetchInterval: 20_000,
+    placeholderData: (prev) => prev,
   });
 
   const queryParams = new URLSearchParams({
     page: String(page),
     limit: "25",
     timeframe,
+    ...(appNameFilter !== "all" ? { appName: appNameFilter } : {}),
+    ...(domainFilter !== "all" ? { domain: domainFilter } : {}),
     category,
     severity,
     status,
@@ -205,6 +241,8 @@ export default function SecurityEventsJournal({
       "/api/superadmin/security-events",
       page,
       timeframe,
+      appNameFilter,
+      domainFilter,
       category,
       severity,
       status,
@@ -216,7 +254,9 @@ export default function SecurityEventsJournal({
         url: `/api/superadmin/security-events?${queryParams.toString()}`,
         method: "GET",
       }),
+    staleTime: 15_000,
     refetchInterval: 20_000,
+    placeholderData: (prev) => prev,
   });
 
   const events = listData?.events ?? [];
@@ -356,6 +396,35 @@ export default function SecurityEventsJournal({
   const vitals = overview?.vitals;
   const kpis = overview?.kpis;
   const allVisibleSelected = events.length > 0 && events.every((e) => selectedIds.has(e.id));
+
+  const appFilterItems = React.useMemo(() => {
+    const map = new Map<string, { appName: string; events: number }>();
+    for (const def of CLIENT_APP_REGISTRY) {
+      map.set(def.label, { appName: def.label, events: 0 });
+    }
+    for (const a of overview?.byApp || []) {
+      const existing = map.get(a.appName);
+      if (existing) existing.events += Number(a.events || 0);
+      else map.set(a.appName, { appName: a.appName, events: Number(a.events || 0) });
+    }
+    return Array.from(map.values());
+  }, [overview?.byApp]);
+
+  const domainOptions = React.useMemo(() => {
+    const map = new Map<string, string>();
+    map.set("CHASSE", "Chasse");
+    map.set("ALERTE", "Alerte");
+    map.set("CITES", "e-CITES");
+    map.set("REBOISEMENT", "Reboisement");
+    map.set("INFRACTIONS", "Infractions");
+    map.set("SYSTEM", "Système");
+    for (const d of overview?.byDomain || []) {
+      if (d.domain && d.domain !== "GLOBAL" && !map.has(d.domain)) {
+        map.set(d.domain, d.domainLabel || d.domain);
+      }
+    }
+    return Array.from(map.entries()).map(([code, label]) => ({ code, label }));
+  }, [overview?.byDomain]);
 
   const toggleAll = () => {
     setSelectedIds((prev) => {
@@ -539,8 +608,45 @@ export default function SecurityEventsJournal({
         </CardHeader>
 
         <CardContent className="p-3 sm:p-5 space-y-4">
+          {/* Pastilles dynamiques d'origine (APK / Desktop / Web) */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setAppNameFilter("all");
+                setPage(1);
+              }}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                appNameFilter === "all"
+                  ? "bg-slate-900 text-white border-slate-900"
+                  : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+              }`}
+            >
+              Toutes ({kpis?.totalEvents ?? 0})
+            </button>
+            {appFilterItems.map((a) => (
+              <button
+                key={a.appName}
+                type="button"
+                onClick={() => {
+                  setAppNameFilter(appNameFilter === a.appName ? "all" : a.appName);
+                  setPage(1);
+                }}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                  appNameFilter === a.appName
+                    ? "bg-emerald-700 text-white border-emerald-800"
+                    : a.events > 0
+                      ? "bg-white text-slate-800 border-slate-300 hover:bg-slate-100"
+                      : "bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100"
+                }`}
+              >
+                {a.appName} ({a.events})
+              </button>
+            ))}
+          </div>
+
           {/* Filtres */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
             <div className="relative lg:col-span-2">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <Input
@@ -553,6 +659,26 @@ export default function SecurityEventsJournal({
                 className="pl-9 h-9 text-sm"
               />
             </div>
+
+            <Select
+              value={domainFilter}
+              onValueChange={(v) => {
+                setDomainFilter(v);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="h-9 text-xs sm:text-sm">
+                <SelectValue placeholder="Domaine" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Tous domaines</SelectItem>
+                {domainOptions.map((d) => (
+                  <SelectItem key={d.code} value={d.code}>
+                    {d.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
 
             <Select
               value={category}
@@ -613,7 +739,7 @@ export default function SecurityEventsJournal({
             </Select>
           </div>
 
-          {(sourceIpFilter || category !== "all" || severity !== "all" || status !== "all" || search) && (
+          {(sourceIpFilter || appNameFilter !== "all" || domainFilter !== "all" || category !== "all" || severity !== "all" || status !== "all" || search) && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
               {sourceIpFilter && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 font-mono">
@@ -629,6 +755,8 @@ export default function SecurityEventsJournal({
                 size="sm"
                 className="h-7 px-2 text-xs gap-1"
                 onClick={() => {
+                  setAppNameFilter("all");
+                  setDomainFilter("all");
                   setCategory("all");
                   setSeverity("all");
                   setStatus("all");
@@ -658,6 +786,7 @@ export default function SecurityEventsJournal({
                     />
                   </th>
                   <th className="py-2.5 px-3 text-left font-semibold">Date / Freq.</th>
+                  <th className="py-2.5 px-3 text-left font-semibold whitespace-nowrap">Origine &amp; Domaine</th>
                   <th className="py-2.5 px-3 text-left font-semibold">Gravité &amp; Risque</th>
                   <th className="py-2.5 px-3 text-left font-semibold">Catégorie / Règle</th>
                   <th className="py-2.5 px-3 text-left font-semibold">Source (IP / Compte)</th>
@@ -669,13 +798,13 @@ export default function SecurityEventsJournal({
               <tbody className="divide-y divide-slate-200">
                 {listLoading ? (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-slate-500">
+                    <td colSpan={9} className="py-10 text-center text-slate-500">
                       Analyse des journaux sécurité en cours...
                     </td>
                   </tr>
                 ) : events.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-slate-500">
+                    <td colSpan={9} className="py-10 text-center text-slate-500">
                       <CheckCircle2 className="h-8 w-8 text-emerald-500 mx-auto mb-2" />
                       Aucun incident sécurité ou surcharge sur cette période.
                     </td>
@@ -684,6 +813,13 @@ export default function SecurityEventsJournal({
                   events.map((ev) => {
                     const sev = SEVERITY_META[ev.severity] || SEVERITY_META.info;
                     const st = STATUS_META[ev.status] || STATUS_META.open;
+                    const appOrigin =
+                      ev.clientApp ||
+                      resolveClientAppIdentity({
+                        userAgent: ev.userAgent,
+                        domain: inferDomainFromApiPath(ev.path),
+                        role: ev.actorRole,
+                      });
                     return (
                       <tr key={ev.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-3 px-3 align-top">
@@ -711,6 +847,18 @@ export default function SecurityEventsJournal({
                               ×{ev.occurrenceCount} occurrences
                             </span>
                           )}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap align-top">
+                          <div className="flex flex-col gap-0.5 items-start">
+                            <Badge variant="outline" className={`text-[10px] font-semibold px-1.5 py-0.5 ${appOrigin.badgeClass}`}>
+                              {appOrigin.appName}
+                            </Badge>
+                            {appOrigin.domain !== "GLOBAL" && (
+                              <span className="text-[10px] text-slate-500 font-medium">
+                                {appOrigin.domainLabel}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap align-top">
                           <Badge variant="outline" className={`text-[11px] font-semibold ${sev.className}`}>

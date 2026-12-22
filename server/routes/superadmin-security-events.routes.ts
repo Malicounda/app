@@ -7,6 +7,25 @@ import {
   flushSecurityEvents,
   getLiveSystemVitals,
 } from '../lib/securityMonitor.js';
+import {
+  inferDomainFromApiPath,
+  resolveClientAppIdentity,
+} from '../../shared/clientApps.js';
+
+function enrichSecurityRowOrigin(row: any) {
+  const evidenceDomain =
+    typeof row?.evidence?.domain === 'string' ? row.evidence.domain : null;
+  const inferredDomain = inferDomainFromApiPath(row?.path) || evidenceDomain;
+  const clientApp = resolveClientAppIdentity({
+    userAgent: row?.userAgent || row?.user_agent,
+    domain: inferredDomain,
+    role: row?.actorRole || row?.actor_role,
+  });
+  return {
+    ...row,
+    clientApp,
+  };
+}
 
 const router = Router();
 
@@ -54,7 +73,7 @@ router.get('/overview', async (req: Request, res: Response) => {
     const interval = parseTimeframeInterval(req.query.timeframe) ?? '24 hours';
     const timeClause = interval ? `last_seen_at >= NOW() - INTERVAL '${interval}'` : 'TRUE';
 
-    const [vitals, kpiRes, byCatRes, bySevRes, topIpsRes] = await Promise.all([
+    const [vitals, kpiRes, byCatRes, bySevRes, topIpsRes, originRes] = await Promise.all([
       getLiveSystemVitals(),
       pg.query(`
         SELECT
@@ -100,7 +119,70 @@ router.get('/overview', async (req: Request, res: Response) => {
         ORDER BY "maxRiskScore" DESC, occurrences DESC
         LIMIT 8
       `),
+      pg.query(`
+        SELECT
+          path,
+          user_agent AS "userAgent",
+          actor_role AS "actorRole",
+          evidence,
+          occurrence_count AS "occurrenceCount"
+        FROM system_security_events
+        WHERE ${timeClause}
+      `),
     ]);
+
+    const appMap = new Map<
+      string,
+      {
+        appKey: string;
+        appName: string;
+        channel: string;
+        domain: string;
+        domainLabel: string;
+        badgeClass: string;
+        events: number;
+        occurrences: number;
+      }
+    >();
+    const domainMap = new Map<
+      string,
+      { domain: string; domainLabel: string; events: number; occurrences: number }
+    >();
+
+    for (const row of originRes.rows) {
+      const enriched = enrichSecurityRowOrigin(row);
+      const app = enriched.clientApp;
+      const occ = Number(row.occurrenceCount || 1);
+      const existingApp = appMap.get(app.appName);
+      if (existingApp) {
+        existingApp.events += 1;
+        existingApp.occurrences += occ;
+      } else {
+        appMap.set(app.appName, {
+          appKey: app.appKey,
+          appName: app.appName,
+          channel: app.channel,
+          domain: app.domain,
+          domainLabel: app.domainLabel,
+          badgeClass: app.badgeClass,
+          events: 1,
+          occurrences: occ,
+        });
+      }
+      const domKey = app.domain || 'GLOBAL';
+      const existingDom = domainMap.get(domKey);
+      if (existingDom) {
+        existingDom.events += 1;
+        existingDom.occurrences += occ;
+      } else {
+        domainMap.set(domKey, {
+          domain: domKey,
+          domainLabel: app.domainLabel,
+          events: 1,
+          occurrences: occ,
+        });
+      }
+    }
 
     const kpi = kpiRes.rows[0] || {};
     return res.json({
@@ -118,6 +200,8 @@ router.get('/overview', async (req: Request, res: Response) => {
       },
       byCategory: byCatRes.rows,
       bySeverity: bySevRes.rows,
+      byApp: Array.from(appMap.values()).sort((a, b) => b.occurrences - a.occurrences),
+      byDomain: Array.from(domainMap.values()).sort((a, b) => b.occurrences - a.occurrences),
       topOffendingIps: topIpsRes.rows,
     });
   } catch (err: any) {
@@ -181,50 +265,76 @@ router.get('/', async (req: Request, res: Response) => {
       idx++;
     }
 
+    const appNameFilter = String(req.query.appName || '').trim();
+    const domainFilter = String(req.query.domain || '').trim().toUpperCase();
+    const hasOriginFilter =
+      (appNameFilter && appNameFilter !== 'all') || (domainFilter && domainFilter !== 'ALL');
+
     const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+    const baseSelect = `
+      SELECT
+        id,
+        created_at AS "createdAt",
+        last_seen_at AS "lastSeenAt",
+        occurrence_count AS "occurrenceCount",
+        category,
+        event_type AS "eventType",
+        severity,
+        risk_score AS "riskScore",
+        source_ip AS "sourceIp",
+        method,
+        path,
+        status_code AS "statusCode",
+        duration_ms AS "durationMs",
+        user_id AS "userId",
+        actor_username AS "actorUsername",
+        actor_role AS "actorRole",
+        user_agent AS "userAgent",
+        rule_id AS "ruleId",
+        mitre_tactic AS "mitreTactic",
+        summary,
+        evidence,
+        status,
+        resolved_by AS "resolvedBy",
+        resolved_at AS "resolvedAt",
+        resolution_note AS "resolutionNote"
+      FROM system_security_events
+      ${whereSql}
+      ORDER BY last_seen_at DESC, id DESC
+    `;
+
+    if (hasOriginFilter) {
+      // Filtrage exact via le registre dynamique shared/clientApps.ts (coherent avec les pastilles overview)
+      const allRes = await pg.query(`${baseSelect} LIMIT 1000`, params);
+      const filtered = allRes.rows
+        .map(enrichSecurityRowOrigin)
+        .filter((ev: any) => {
+          if (appNameFilter && appNameFilter !== 'all' && ev.clientApp.appName !== appNameFilter) {
+            return false;
+          }
+          if (domainFilter && domainFilter !== 'ALL' && ev.clientApp.domain !== domainFilter) {
+            return false;
+          }
+          return true;
+        });
+      const total = filtered.length;
+      return res.json({
+        events: filtered.slice(offset, offset + limit),
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      });
+    }
 
     const [countRes, rowsRes] = await Promise.all([
       pg.query(`SELECT COUNT(*)::int AS total FROM system_security_events ${whereSql}`, params),
-      pg.query(
-        `
-        SELECT
-          id,
-          created_at AS "createdAt",
-          last_seen_at AS "lastSeenAt",
-          occurrence_count AS "occurrenceCount",
-          category,
-          event_type AS "eventType",
-          severity,
-          risk_score AS "riskScore",
-          source_ip AS "sourceIp",
-          method,
-          path,
-          status_code AS "statusCode",
-          duration_ms AS "durationMs",
-          user_id AS "userId",
-          actor_username AS "actorUsername",
-          actor_role AS "actorRole",
-          user_agent AS "userAgent",
-          rule_id AS "ruleId",
-          mitre_tactic AS "mitreTactic",
-          summary,
-          evidence,
-          status,
-          resolved_by AS "resolvedBy",
-          resolved_at AS "resolvedAt",
-          resolution_note AS "resolutionNote"
-        FROM system_security_events
-        ${whereSql}
-        ORDER BY last_seen_at DESC, id DESC
-        LIMIT $${idx} OFFSET $${idx + 1}
-        `,
-        [...params, limit, offset]
-      ),
+      pg.query(`${baseSelect} LIMIT $${idx} OFFSET $${idx + 1}`, [...params, limit, offset]),
     ]);
 
     const total = Number(countRes.rows[0]?.total ?? 0);
     return res.json({
-      events: rowsRes.rows,
+      events: rowsRes.rows.map(enrichSecurityRowOrigin),
       total,
       page,
       limit,

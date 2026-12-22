@@ -1,5 +1,9 @@
+import { resolveClientAppIdentity } from '@shared/clientApps';
+
 export interface ParsedDeviceInfo {
   appLabel: string | null;
+  appKey: string;
+  channel: 'apk' | 'desktop' | 'web';
   manufacturer: string;
   model: string;
   osName: string;
@@ -85,6 +89,8 @@ export function parseUserAgentDevice(
   if (!ua) {
     return {
       appLabel: null,
+      appKey: 'unknown',
+      channel: 'web',
       manufacturer: 'Inconnu',
       model: 'Appareil non identifié',
       osName: '-',
@@ -95,9 +101,8 @@ export function parseUserAgentDevice(
     };
   }
 
-  let appLabel: string | null = null;
-  if (ua.includes('ChasseAPK')) appLabel = 'SN Chasse';
-  else if (ua.includes('AlerteAPK')) appLabel = 'EF Alerte';
+  const resolvedApp = resolveClientAppIdentity({ userAgent: ua });
+  const appLabel: string | null = resolvedApp.channel === 'web' ? null : resolvedApp.appName;
 
   // OS
   let osName = 'Inconnu';
@@ -134,7 +139,9 @@ export function parseUserAgentDevice(
   const ffMatch = ua.match(/Firefox\/([0-9]+\.[0-9]+)/i);
   const safariMatch = ua.match(/Version\/([0-9]+\.[0-9]+).*Safari/i);
 
-  if (/\bwv\b|ChasseAPK|AlerteAPK/i.test(ua)) {
+  if (resolvedApp.channel === 'desktop') {
+    browserOrWebview = 'Application Desktop';
+  } else if (/\bwv\b|ChasseAPK|AlerteAPK|CitesAPK|[A-Za-z0-9_-]{2,24}APK\b/i.test(ua)) {
     browserOrWebview = wvChromeMatch ? `WebView ${wvChromeMatch[1]}` : 'Android WebView';
   } else if (edgeMatch) {
     browserOrWebview = `Edge ${edgeMatch[1]}`;
@@ -184,6 +191,8 @@ export function parseUserAgentDevice(
 
   return {
     appLabel,
+    appKey: resolvedApp.appKey,
+    channel: resolvedApp.channel,
     manufacturer,
     model,
     osName,

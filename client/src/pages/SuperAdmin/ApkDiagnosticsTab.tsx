@@ -16,6 +16,12 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
+import {
+  CLIENT_APP_REGISTRY,
+  getClientAppBadgeClass,
+  normalizeStoredClientApp,
+  type ClientAppChannel,
+} from "@shared/clientApps";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import {
@@ -93,7 +99,18 @@ interface ApkOverviewResponse {
     last24h: number;
     affectedUsers: number;
   };
-  byApp: Array<{ appName: string; reports: number; occurrences: number; unresolved: number }>;
+  byApp: Array<{
+    appKey?: string;
+    appName: string;
+    channel?: ClientAppChannel;
+    domain?: string;
+    domainLabel?: string;
+    badgeClass?: string;
+    reports: number;
+    occurrences: number;
+    unresolved: number;
+  }>;
+  byDomain?: Array<{ domain: string; domainLabel: string; reports: number; occurrences: number }>;
   topDevices: Array<{ device: string; osName: string; reports: number; occurrences: number }>;
   byErrorType: Array<{ errorType: string; reports: number; occurrences: number }>;
   byOta: Array<{ otaBundleId: string; appVersion: string; reports: number; occurrences: number }>;
@@ -154,6 +171,7 @@ export default function ApkDiagnosticsTab() {
 
   const [timeframe, setTimeframe] = useState("30d");
   const [appName, setAppName] = useState("all");
+  const [domainFilter, setDomainFilter] = useState("all");
   const [errorType, setErrorType] = useState("all");
   const [severity, setSeverity] = useState("all");
   const [status, setStatus] = useState("all");
@@ -181,6 +199,7 @@ export default function ApkDiagnosticsTab() {
     limit: "25",
     timeframe,
     appName,
+    ...(domainFilter !== "all" ? { domain: domainFilter } : {}),
     errorType,
     severity,
     status,
@@ -201,6 +220,7 @@ export default function ApkDiagnosticsTab() {
       page,
       timeframe,
       appName,
+      domainFilter,
       errorType,
       severity,
       status,
@@ -297,6 +317,52 @@ export default function ApkDiagnosticsTab() {
   const topDevice = overview?.topDevices?.[0];
   const allVisibleSelected = reports.length > 0 && reports.every((r) => selectedIds.has(r.id));
 
+  // Liste dynamique fusionnant le registre officiel (toujours visible) + toute future APK/Desktop remontee par l'API
+  const appFilterItems = React.useMemo(() => {
+    const map = new Map<
+      string,
+      { appName: string; reports: number; channel: ClientAppChannel; badgeClass: string; domainLabel: string }
+    >();
+    for (const def of CLIENT_APP_REGISTRY) {
+      map.set(def.label, {
+        appName: def.label,
+        reports: 0,
+        channel: def.channel,
+        badgeClass: def.badgeClass,
+        domainLabel: def.domain,
+      });
+    }
+    for (const a of overview?.byApp || []) {
+      const existing = map.get(a.appName);
+      if (existing) {
+        existing.reports += Number(a.reports || 0);
+      } else {
+        map.set(a.appName, {
+          appName: a.appName,
+          reports: Number(a.reports || 0),
+          channel: a.channel || "apk",
+          badgeClass: a.badgeClass || getClientAppBadgeClass(a.appName, a.channel),
+          domainLabel: a.domainLabel || a.domain || "Multi-domaines",
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [overview?.byApp]);
+
+  const domainFilterOptions = React.useMemo(() => {
+    const map = new Map<string, string>();
+    map.set("CHASSE", "Chasse");
+    map.set("ALERTE", "Alerte");
+    map.set("CITES", "e-CITES");
+    map.set("REBOISEMENT", "Reboisement");
+    for (const d of overview?.byDomain || []) {
+      if (d.domain && d.domain !== "GLOBAL" && !map.has(d.domain)) {
+        map.set(d.domain, d.domainLabel || d.domain);
+      }
+    }
+    return Array.from(map.entries()).map(([code, label]) => ({ code, label }));
+  }, [overview?.byDomain]);
+
   const toggleAll = () => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -318,7 +384,7 @@ export default function ApkDiagnosticsTab() {
                 Suivi des Crashs &amp; Diagnostics APK
               </CardTitle>
               <CardDescription className="mt-1">
-                Remontée automatique (en ligne &amp; hors-ligne) des plantages SN Chasse, EF Alerte et Web : modèle de téléphone, version OTA, utilisateur et stack trace ({total} rapport(s)).
+                Remontée automatique (en ligne &amp; hors-ligne) des plantages APK, Desktop et Web : modèle d&apos;appareil, version OTA, domaine, utilisateur et stack trace ({total} rapport(s)).
               </CardDescription>
             </div>
 
@@ -372,45 +438,45 @@ export default function ApkDiagnosticsTab() {
             </div>
           </div>
 
-          {/* Filtres rapides par APK */}
-          {(overview?.byApp?.length ?? 0) > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
+          {/* Filtres rapides dynamiques par application cliente (APK / Desktop / Web) */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setAppName("all");
+                setPage(1);
+              }}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                appName === "all"
+                  ? "bg-slate-900 text-white border-slate-900"
+                  : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+              }`}
+            >
+              Toutes ({kpis?.totalReports ?? 0})
+            </button>
+            {appFilterItems.map((a) => (
               <button
+                key={a.appName}
                 type="button"
                 onClick={() => {
-                  setAppName("all");
+                  setAppName(appName === a.appName ? "all" : a.appName);
                   setPage(1);
                 }}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
-                  appName === "all"
-                    ? "bg-slate-900 text-white border-slate-900"
-                    : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+                className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                  appName === a.appName
+                    ? "bg-emerald-700 text-white border-emerald-800"
+                    : a.reports > 0
+                      ? "bg-white text-slate-800 border-slate-300 hover:bg-slate-100"
+                      : "bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100"
                 }`}
               >
-                Toutes les APK ({kpis?.totalReports ?? 0})
+                {a.appName} ({a.reports})
               </button>
-              {overview!.byApp.map((a) => (
-                <button
-                  key={a.appName}
-                  type="button"
-                  onClick={() => {
-                    setAppName(appName === a.appName ? "all" : a.appName);
-                    setPage(1);
-                  }}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
-                    appName === a.appName
-                      ? "bg-emerald-700 text-white border-emerald-800"
-                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
-                  }`}
-                >
-                  {a.appName} ({a.reports})
-                </button>
-              ))}
-            </div>
-          )}
+            ))}
+          </div>
 
           {/* Barre de filtres avancés */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
             <div className="relative lg:col-span-2">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <Input
@@ -423,6 +489,26 @@ export default function ApkDiagnosticsTab() {
                 className="pl-9 h-9 text-sm bg-background"
               />
             </div>
+
+            <Select
+              value={domainFilter}
+              onValueChange={(v) => {
+                setDomainFilter(v);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="h-9 text-xs sm:text-sm bg-background">
+                <SelectValue placeholder="Domaine" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Tous les domaines</SelectItem>
+                {domainFilterOptions.map((d) => (
+                  <SelectItem key={d.code} value={d.code}>
+                    {d.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
 
             <Select
               value={errorType}
@@ -482,7 +568,7 @@ export default function ApkDiagnosticsTab() {
             </Select>
           </div>
 
-          {(appName !== "all" || errorType !== "all" || severity !== "all" || status !== "all" || search) && (
+          {(appName !== "all" || domainFilter !== "all" || errorType !== "all" || severity !== "all" || status !== "all" || search) && (
             <div>
               <Button
                 type="button"
@@ -491,6 +577,7 @@ export default function ApkDiagnosticsTab() {
                 className="h-7 px-2 text-xs gap-1"
                 onClick={() => {
                   setAppName("all");
+                  setDomainFilter("all");
                   setErrorType("all");
                   setSeverity("all");
                   setStatus("all");
@@ -519,7 +606,7 @@ export default function ApkDiagnosticsTab() {
                   />
                 </th>
                 <th className="py-2.5 px-3 text-left font-semibold">Date / Freq.</th>
-                <th className="py-2.5 px-3 text-left font-semibold">APK &amp; Version</th>
+                <th className="py-2.5 px-3 text-left font-semibold">Application &amp; Version</th>
                 <th className="py-2.5 px-3 text-left font-semibold">Téléphone &amp; Système</th>
                 <th className="py-2.5 px-3 text-left font-semibold">Utilisateur</th>
                 <th className="py-2.5 px-3 text-left font-semibold">Erreur &amp; Écran</th>
@@ -545,7 +632,15 @@ export default function ApkDiagnosticsTab() {
                 reports.map((r) => {
                   const sev = SEVERITY_META[r.severity] || SEVERITY_META.error;
                   const st = STATUS_META[r.status] || STATUS_META.new;
-                  const appCls = APP_BADGE_COLORS[r.appName] || "bg-slate-100 text-slate-700 border-slate-200";
+                  const normalizedApp = normalizeStoredClientApp({
+                    appName: r.appName,
+                    appChannel: r.appChannel,
+                    rawUserAgent: r.rawUserAgent,
+                    platform: r.platform,
+                    userRole: r.userRole,
+                    route: r.route,
+                  });
+                  const appCls = normalizedApp.badgeClass || APP_BADGE_COLORS[r.appName] || "bg-slate-100 text-slate-700 border-slate-200";
                   return (
                     <tr key={r.id} className="hover:bg-slate-50 transition-colors">
                       <td className="py-3 px-3 align-top">
@@ -576,8 +671,13 @@ export default function ApkDiagnosticsTab() {
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap align-top">
                         <Badge variant="outline" className={`text-[11px] font-semibold ${appCls}`}>
-                          {r.appName}
+                          {normalizedApp.appName}
                         </Badge>
+                        {normalizedApp.domain !== "GLOBAL" && (
+                          <div className="text-[10px] font-medium text-slate-500 mt-1">
+                            Domaine : {normalizedApp.domainLabel}
+                          </div>
+                        )}
                         <div className="text-[11px] font-mono text-slate-600 mt-1">
                           v: {r.appVersion || "-"}
                         </div>

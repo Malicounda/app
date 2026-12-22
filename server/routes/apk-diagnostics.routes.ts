@@ -9,6 +9,7 @@ import { requireSuperAdmin } from './superadmin-api-center.routes.js';
 import { extractClientIp } from '../lib/clientIp.js';
 import { getJwtSecret } from '../lib/securitySecrets.js';
 import { ensureSecurityAndDiagnosticsTables, recordRateLimitHit } from '../lib/securityMonitor.js';
+import { CLIENT_APP_REGISTRY, normalizeStoredClientApp } from '../../shared/clientApps.js';
 
 const VALID_ERROR_TYPES = new Set([
   'js_error',
@@ -373,12 +374,17 @@ superadminApkDiagnosticsRoutes.get('/overview', async (req: Request, res: Respon
       pg.query(`
         SELECT
           app_name AS "appName",
+          app_channel AS "appChannel",
+          platform,
+          raw_user_agent AS "rawUserAgent",
+          user_role AS "userRole",
+          route,
           COUNT(*)::int AS reports,
           COALESCE(SUM(occurrence_count), 0)::int AS occurrences,
           COUNT(*) FILTER (WHERE status = 'new')::int AS unresolved
         FROM apk_crash_reports
         WHERE ${timeClause}
-        GROUP BY app_name
+        GROUP BY app_name, app_channel, platform, raw_user_agent, user_role, route
         ORDER BY occurrences DESC
       `),
       pg.query(`
@@ -418,6 +424,70 @@ superadminApkDiagnosticsRoutes.get('/overview', async (req: Request, res: Respon
     ]);
 
     const k = kpiRes.rows[0] || {};
+    const appMap = new Map<
+      string,
+      {
+        appKey: string;
+        appName: string;
+        channel: string;
+        domain: string;
+        domainLabel: string;
+        badgeClass: string;
+        reports: number;
+        occurrences: number;
+        unresolved: number;
+      }
+    >();
+    const domainMap = new Map<
+      string,
+      { domain: string; domainLabel: string; reports: number; occurrences: number }
+    >();
+
+    for (const row of byAppRes.rows) {
+      const resolved = normalizeStoredClientApp({
+        appName: row.appName,
+        appChannel: row.appChannel,
+        rawUserAgent: row.rawUserAgent,
+        platform: row.platform,
+        userRole: row.userRole,
+        route: row.route,
+      });
+      const existingApp = appMap.get(resolved.appName);
+      if (existingApp) {
+        existingApp.reports += Number(row.reports || 0);
+        existingApp.occurrences += Number(row.occurrences || 0);
+        existingApp.unresolved += Number(row.unresolved || 0);
+      } else {
+        appMap.set(resolved.appName, {
+          appKey: resolved.appKey,
+          appName: resolved.appName,
+          channel: resolved.channel,
+          domain: resolved.domain,
+          domainLabel: resolved.domainLabel,
+          badgeClass: resolved.badgeClass,
+          reports: Number(row.reports || 0),
+          occurrences: Number(row.occurrences || 0),
+          unresolved: Number(row.unresolved || 0),
+        });
+      }
+      const domKey = resolved.domain || 'GLOBAL';
+      const existingDom = domainMap.get(domKey);
+      if (existingDom) {
+        existingDom.reports += Number(row.reports || 0);
+        existingDom.occurrences += Number(row.occurrences || 0);
+      } else {
+        domainMap.set(domKey, {
+          domain: domKey,
+          domainLabel: resolved.domainLabel,
+          reports: Number(row.reports || 0),
+          occurrences: Number(row.occurrences || 0),
+        });
+      }
+    }
+
+    const normalizedByApp = Array.from(appMap.values()).sort((a, b) => b.occurrences - a.occurrences);
+    const normalizedByDomain = Array.from(domainMap.values()).sort((a, b) => b.occurrences - a.occurrences);
+
     return res.json({
       kpis: {
         totalReports: Number(k.total_reports ?? 0),
@@ -427,7 +497,8 @@ superadminApkDiagnosticsRoutes.get('/overview', async (req: Request, res: Respon
         last24h: Number(k.last_24h ?? 0),
         affectedUsers: Number(k.affected_users ?? 0),
       },
-      byApp: byAppRes.rows,
+      byApp: normalizedByApp,
+      byDomain: normalizedByDomain,
       topDevices: byDeviceRes.rows,
       byErrorType: byErrorTypeRes.rows,
       byOta: byOtaRes.rows,
@@ -455,9 +526,54 @@ superadminApkDiagnosticsRoutes.get('/', async (req: Request, res: Response) => {
     }
 
     const appName = String(req.query.appName || '').trim();
+    const domainFilter = String(req.query.domain || '').trim().toUpperCase();
     if (appName && appName !== 'all') {
-      whereClauses.push(`app_name = $${idx++}`);
-      params.push(appName);
+      const regEntry = CLIENT_APP_REGISTRY.find(
+        (d) => d.label.toLowerCase() === appName.toLowerCase() || d.key === appName.toLowerCase()
+      );
+      if (regEntry) {
+        const names = [regEntry.label, ...(regEntry.legacyNames || [])];
+        if (regEntry.key === 'chasse-desktop') {
+          whereClauses.push(
+            `(app_name = ANY($${idx}::text[]) OR platform ILIKE '%desktop-electron%' OR raw_user_agent ~* 'Electron/|SN-Chasse-Desktop|SYSCODI-Desktop')`
+          );
+          params.push(names);
+          idx++;
+        } else if (regEntry.key === 'cites-apk') {
+          whereClauses.push(
+            `(app_name = ANY($${idx}::text[]) OR raw_user_agent ILIKE '%CitesAPK%' OR (app_name = 'APK SYSCoDi' AND (LOWER(COALESCE(app_channel,'')) = 'cites' OR route ILIKE '/cites%' OR user_role ILIKE 'cites%')))`
+          );
+          params.push(names);
+          idx++;
+        } else if (regEntry.key === 'web') {
+          whereClauses.push(
+            `(app_name = ANY($${idx}::text[]) AND NOT (platform ILIKE '%desktop-electron%' OR COALESCE(raw_user_agent, '') ~* 'Electron/|SN-Chasse-Desktop|SYSCODI-Desktop'))`
+          );
+          params.push(names);
+          idx++;
+        } else {
+          whereClauses.push(`app_name = ANY($${idx++}::text[])`);
+          params.push(names);
+        }
+      } else {
+        whereClauses.push(`app_name = $${idx++}`);
+        params.push(appName);
+      }
+    }
+
+    if (domainFilter && domainFilter !== 'ALL') {
+      if (domainFilter === 'CITES') {
+        whereClauses.push(`(UPPER(COALESCE(app_channel,'')) LIKE '%CITES%' OR raw_user_agent ILIKE '%CitesAPK%' OR route ILIKE '/cites%' OR user_role ILIKE 'cites%')`);
+      } else if (domainFilter === 'CHASSE') {
+        whereClauses.push(`(UPPER(COALESCE(app_channel,'')) LIKE '%CHASSE%' OR app_name IN ('SN Chasse', 'SN Chasse APK', 'SN Chasse Desktop') OR raw_user_agent ~* 'ChasseAPK|SN-Chasse-Desktop|SYSCODI-Desktop|Electron/' OR user_role IN ('hunter','hunting-guide'))`);
+      } else if (domainFilter === 'ALERTE') {
+        whereClauses.push(`(UPPER(COALESCE(app_channel,'')) LIKE '%ALERTE%' OR app_name IN ('EF Alerte', 'EF Alerte APK') OR raw_user_agent ILIKE '%AlerteAPK%' OR route ILIKE '/alerte%')`);
+      } else if (domainFilter === 'REBOISEMENT') {
+        whereClauses.push(`(UPPER(COALESCE(app_channel,'')) LIKE '%REBOIS%' OR app_name IN ('Reboisement', 'Reboisement APK') OR raw_user_agent ILIKE '%ReboisementAPK%' OR route ILIKE '/reboisement%')`);
+      } else {
+        whereClauses.push(`UPPER(COALESCE(app_channel,'')) = $${idx++}`);
+        params.push(domainFilter);
+      }
     }
 
     const errorType = String(req.query.errorType || '').trim();

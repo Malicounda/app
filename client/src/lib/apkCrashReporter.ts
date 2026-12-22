@@ -1,4 +1,5 @@
-import { isCapacitorNative, isChasseAPK, resolveApiUrl } from '@/utils/environment';
+import { isCapacitorNative, isChasseAPK, isElectronDesktop, resolveApiUrl } from '@/utils/environment';
+import { resolveClientAppIdentity } from '@shared/clientApps';
 import { OTA_BUILTIN_BUNDLE_ID } from './otaBuildInfo';
 import { parseUserAgentDevice } from './deviceParser';
 
@@ -53,6 +54,7 @@ let cachedOtaBundleId: string | null = OTA_BUILTIN_BUNDLE_ID || null;
 function resolveAppIdentity(): { appName: string; appChannel: string; platform: string } {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
   const native = isCapacitorNative();
+  const desktop = isElectronDesktop();
   let domain = '';
   try {
     domain = String(localStorage.getItem('domain') || '').toUpperCase().trim();
@@ -60,33 +62,28 @@ function resolveAppIdentity(): { appName: string; appChannel: string; platform: 
     // ignore
   }
 
-  let appName = 'SYSCoDi Web';
-  let appChannel = 'web';
-
-  if (isChasseAPK() || (native && domain === 'CHASSE')) {
-    appName = 'SN Chasse';
-    appChannel = 'chasse';
-  } else if (ua.includes('AlerteAPK') || (native && domain === 'ALERTE')) {
-    appName = 'EF Alerte';
-    appChannel = 'alerte';
-  } else if (native && domain === 'REBOISEMENT') {
-    appName = 'Reboisement';
-    appChannel = 'reboisement';
-  } else if (native) {
-    appName = 'APK SYSCoDi';
-    appChannel = domain ? domain.toLowerCase() : 'native';
-  }
+  const resolved = resolveClientAppIdentity({
+    userAgent: ua,
+    domain,
+    isNative: native || isChasseAPK(),
+    isDesktop: desktop,
+  });
 
   let platform = 'desktop-web';
   const isAndroid = /Android/i.test(ua);
   const isIos = /iPhone|iPad|iPod/i.test(ua);
-  if (native && isAndroid) platform = 'android-apk';
+  if (desktop) platform = 'desktop-electron';
+  else if (native && isAndroid) platform = 'android-apk';
   else if (native && isIos) platform = 'ios-ipa';
   else if (native) platform = 'android-apk';
   else if (isAndroid) platform = 'android-web';
   else if (isIos) platform = 'ios-web';
 
-  return { appName, appChannel, platform };
+  return {
+    appName: resolved.appName,
+    appChannel: resolved.domain.toLowerCase(),
+    platform,
+  };
 }
 
 function readClientUserHint(): Record<string, unknown> | undefined {

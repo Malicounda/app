@@ -12,9 +12,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { DatePickerInput } from "@/components/ui/date-input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { apiRequest, getQueryFn } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { exportMultiSheetExcel } from "@/lib/excelWorkbook";
 import { Hunter } from "@/types/hunters";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
@@ -22,7 +23,7 @@ import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
-import { AlertCircle, AlertTriangle, Banknote, Calendar, Clock, Download, Edit, Eye, Filter, PenTool, Scale, Search, Send, ShieldAlert, ShieldCheck, Trash, Upload, UserIcon } from "lucide-react";
+import { AlertCircle, AlertTriangle, Banknote, Clock, Download, Edit, Eye, Filter, PenTool, Scale, Search, Send, ShieldAlert, ShieldCheck, Trash, Upload, UserIcon } from "lucide-react";
 import { useDeferredValue, useMemo, useState } from "react";
 import SecurityEventsJournal from "./SecurityEventsJournal";
 
@@ -221,10 +222,26 @@ export default function AdminHistory() {
 
 
 
-  const { data, isLoading: isHistoryLoading, refetch: refetchHistory } = useQuery<HistoryEvent[] | { data: HistoryEvent[] }>({
-    queryKey: ["/api/history"],
-    queryFn: getQueryFn({ on401: "throw" }),
-    staleTime: 1000 * 60 * 5, // 5 minutes
+  const [historyLimit, setHistoryLimit] = useState(500);
+
+  const {
+    data,
+    isLoading: isHistoryLoading,
+    isFetching: isHistoryFetching,
+    isError: isHistoryError,
+    refetch: refetchHistory,
+  } = useQuery<HistoryEvent[] | { data: HistoryEvent[]; pagination?: { total?: number; totalPages?: number } }>({
+    queryKey: ["/api/history", historyLimit],
+    queryFn: () =>
+      apiRequest({
+        url: `/api/history?limit=${historyLimit}`,
+        method: "GET",
+      }),
+    staleTime: 1000 * 60 * 10, // 10 minutes : évite de tout recharger à chaque changement d'onglet/page
+    gcTime: 1000 * 60 * 30,
+    refetchOnWindowFocus: false,
+    refetchOnMount: false,
+    placeholderData: (prev) => prev,
   });
 
   // Badge temps réel des alertes sécurité / surcharge ouvertes
@@ -250,111 +267,124 @@ export default function AdminHistory() {
     },
     refetchOnWindowFocus: false,
   });
-  const systemHistory: HistoryEvent[] = Array.isArray(data)
-    ? data
-    : (data && Array.isArray((data as any).data) ? (data as any).data : []);
-  console.log('[AdminHistory] Raw systemHistory:', systemHistory);
+  const systemHistory: HistoryEvent[] = useMemo(
+    () =>
+      Array.isArray(data)
+        ? data
+        : data && Array.isArray((data as any).data)
+          ? (data as any).data
+          : [],
+    [data]
+  );
+  const serverTotalHistory: number =
+    !Array.isArray(data) && typeof (data as any)?.pagination?.total === "number"
+      ? (data as any).pagination.total
+      : systemHistory.length;
 
-  // Obtenir les opérations uniques pour le filtre
-  // Utility to filter only valid, non-empty strings
-function isNonEmptyString(val: unknown): val is string {
-  return typeof val === "string" && val.trim().length > 0;
-}
+  // Helper pour filtrer uniquement les chaînes non vides
+  const isNonEmptyString = (val: unknown): val is string =>
+    typeof val === "string" && val.trim().length > 0;
 
-// Obtenir les opérations uniques pour le filtre, en excluant tout ce qui n'est pas une string non vide
-const uniqueOperations = Array.from(
-  new Set((systemHistory as HistoryEvent[])
-    .map((event) => event.operation)
-    .filter(isNonEmptyString))
-);
-console.log('[AdminHistory] Unique Operations:', uniqueOperations);
+  // Opérations uniques (mémorisées)
+  const uniqueOperations = useMemo(
+    () => Array.from(new Set(systemHistory.map((event) => event.operation).filter(isNonEmptyString))),
+    [systemHistory]
+  );
 
-// Obtenir les types d'entités uniques pour le filtre, en excluant tout ce qui n'est pas une string non vide
-const uniqueEntityTypes = Array.from(
-  new Set((systemHistory as HistoryEvent[])
-    .map((event) => event.entityType)
-    .filter(isNonEmptyString))
-);
-console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
+  // Types d'entités uniques (mémorisés)
+  const uniqueEntityTypes = useMemo(
+    () => Array.from(new Set(systemHistory.map((event) => event.entityType).filter(isNonEmptyString))),
+    [systemHistory]
+  );
 
-// (DEBUG VISUEL supprimé, car la nouvelle logique garantit l'absence de valeurs invalides)
+  const matchesTab = (event: HistoryEvent, tab: string): boolean => {
+    if (tab === "all") return true;
+    const et = String(event.entityType || "").toLowerCase();
+    const op = String(event.operation || "").toLowerCase();
+    const det = String(event.details || "");
 
-
-  // Filtrer les événements selon les critères
-  const filteredHistory = (systemHistory as HistoryEvent[]).filter((event) => {
-    // Filtrer par opération si une opération est sélectionnée
-    if (selectedOperation && selectedOperation !== ALL_OPERATIONS_VALUE && event.operation !== selectedOperation) {
-      return false;
-    }
-
-    // Filtrer par type d'entité si un type est sélectionné
-    if (selectedEntityType && selectedEntityType !== ALL_ENTITY_TYPES_VALUE && event.entityType !== selectedEntityType) {
-      return false;
-    }
-
-    // Filtrer par date si une date est sélectionnée
-    if (selectedDate) {
-      const eventDate = new Date(event.createdAt).toISOString().split('T')[0];
-      if (eventDate !== selectedDate) {
-        return false;
-      }
-    }
-
-    // Filtrer par texte de recherche (insensible à la casse et aux accents)
-    if (searchQuery) {
-      const query = normalizeSearchText(searchQuery);
-      const searchable = normalizeSearchText([
-        event.details,
-        event.actorName,
-        event.actorUsername,
-        event.actorRegion,
-        event.actorDepartement,
-        event.operation,
-        event.entityType,
-      ].filter(Boolean).join(" "));
-      if (!searchable.includes(query)) return false;
-    }
-
-    // Onglet global "Tout" : afficher l'ensemble des événements du système
-    if (currentTab === "all") return true;
-
-    // Filtrer par onglet
-    // Onglets simples : correspondance exacte sur entityType
-    if (["user", "agent", "hunter"].includes(currentTab)) {
-      if (currentTab === "agent") {
-        // Agent : entityType=user avec operation create/update/activate/suspend liées aux agents
-        return event.entityType === "user" && ["create", "update", "activate", "suspend", "delete"].includes(event.operation);
-      }
-      if (currentTab === "hunter") {
-        return event.entityType === "hunter" || event.entityType === "permit";
-      }
-      return event.entityType === currentTab;
-    }
-    // Onglet Recettes : taxes d'abattage, permis (create/renew), paiements
-    if (currentTab === "recettes") {
-      const isRevenueType = ["tax", "revenue", "payment"].includes(event.entityType);
-      const isPermitRevenue = event.entityType === "permit" && ["create", "renew"].includes(event.operation);
-      const isRevenueOp = ["payment", "renew"].includes(event.operation);
-      const isRevenueDetail = /revenue|tax|payment|receipt|transaction|taxe|montant|quittance|prix|price/i.test(event.details || "");
-      return isRevenueType || isPermitRevenue || isRevenueOp || isRevenueDetail;
-    }
-    // Onglet Reboisement
-    if (currentTab === "reboisement") {
-      return event.entityType === "reboisement" || /reboisement|pépinière|plantation|reforestation|cnr/i.test(event.entityType + " " + event.details);
-    }
-    // Onglet Erreurs & Audit : connexions, déconnexions, erreurs, actions système
-    if (currentTab === "errors") {
-      const isErrorOp = ["login", "logout", "session_expired", "login_failed", "error", "activate", "suspend", "suspend_profile", "activate_profile", "validate_dossier", "invalidate_dossier"].includes(event.operation);
-      const isSystemType = event.entityType === "system" || event.entityType === "auth";
-      const isErrorDetail = /erreur|error|échec|fail|refusé|invalid|impossible|connexion|déconnexion/i.test(event.details || "");
+    if (tab === "errors") {
+      const isErrorOp = ["login", "logout", "session_expired", "login_failed", "error", "activate", "suspend", "suspend_profile", "activate_profile", "validate_dossier", "invalidate_dossier"].includes(op);
+      const isSystemType = et === "system" || et === "auth";
+      const isErrorDetail = /erreur|error|échec|fail|refusé|invalid|impossible|connexion|déconnexion/i.test(det);
       return isErrorOp || isSystemType || isErrorDetail;
     }
+    if (tab === "hunter") {
+      return et === "hunter" || et === "permit";
+    }
+    if (tab === "cites") {
+      return et.includes("cites") || /cites|permis\s*cites|dem-cites|sn-\d{4}/i.test(`${et} ${det}`);
+    }
+    if (tab === "alert") {
+      return et === "alert" || op === "alert" || /braconnage|spotrep|feu de brousse|alerte/i.test(det);
+    }
+    if (tab === "reboisement") {
+      return et === "reboisement" || /reboisement|pépinière|plantation|reforestation|cnr/i.test(`${et} ${det}`);
+    }
+    if (tab === "user") {
+      return et === "user";
+    }
+    if (tab === "agent") {
+      return et === "agent" || (et === "user" && ["create", "update", "activate", "suspend", "delete"].includes(op));
+    }
+    if (tab === "recettes") {
+      const isRevenueType = ["tax", "revenue", "payment"].includes(et);
+      const isPermitRevenue = et === "permit" && ["create", "renew"].includes(op);
+      const isRevenueOp = ["payment", "renew"].includes(op);
+      const isRevenueDetail = /revenue|tax|payment|receipt|transaction|taxe|montant|quittance|prix|price/i.test(det);
+      return isRevenueType || isPermitRevenue || isRevenueOp || isRevenueDetail;
+    }
+    if (tab === "domain") {
+      return ["domain", "domaine", "settings", "setting", "theme", "config", "role", "affectation"].includes(et) || op.includes("domain");
+    }
+    return et === tab;
+  };
 
-    return true;
-  });
-  console.log('[AdminHistory] Filtered History:', filteredHistory);
+  // Compteurs mémorisés par onglet (mis à jour sans bloquer le rendu)
+  const tabCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: systemHistory.length };
+    const keys = ["errors", "hunter", "cites", "alert", "reboisement", "user", "agent", "recettes", "domain"];
+    for (const k of keys) counts[k] = 0;
+    for (const ev of systemHistory) {
+      for (const k of keys) {
+        if (matchesTab(ev, k)) counts[k]++;
+      }
+    }
+    return counts;
+  }, [systemHistory]);
 
-  const sortedHistory = filteredHistory.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  // Filtrage et tri mémorisés
+  const sortedHistory = useMemo(() => {
+    const q = deferredSearchQuery ? normalizeSearchText(deferredSearchQuery) : "";
+    return systemHistory
+      .filter((event) => {
+        if (selectedOperation && selectedOperation !== ALL_OPERATIONS_VALUE && event.operation !== selectedOperation) {
+          return false;
+        }
+        if (selectedEntityType && selectedEntityType !== ALL_ENTITY_TYPES_VALUE && event.entityType !== selectedEntityType) {
+          return false;
+        }
+        if (selectedDate) {
+          const eventDate = new Date(event.createdAt).toISOString().split("T")[0];
+          if (eventDate !== selectedDate) return false;
+        }
+        if (q) {
+          const searchable = normalizeSearchText([
+            event.details,
+            event.actorName,
+            event.actorUsername,
+            event.actorRegion,
+            event.actorDepartement,
+            event.operation,
+            event.entityType,
+          ].filter(Boolean).join(" "));
+          if (!searchable.includes(q)) return false;
+        }
+        return matchesTab(event, currentTab);
+      })
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [systemHistory, selectedOperation, selectedEntityType, selectedDate, deferredSearchQuery, currentTab]);
+  const filteredHistory = sortedHistory;
   const historyWindow = useVirtualTableWindow(sortedHistory, {
     rowHeight: 58,
     viewportHeight: 520,
@@ -809,11 +839,23 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
           <div>
             <CardTitle>Activités du système</CardTitle>
             <CardDescription>
-              Consultez l&apos;historique des actions effectuées sur la plateforme ({filteredHistory.length} événement(s))
+              Consultez l&apos;historique des actions effectuées sur la plateforme ({filteredHistory.length}
+              {serverTotalHistory > systemHistory.length ? ` / ${serverTotalHistory}` : ""} événement(s))
             </CardDescription>
           </div>
           {currentTab !== 'infractions' && (
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {serverTotalHistory > systemHistory.length && historyLimit < 2000 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setHistoryLimit((prev) => Math.min(2000, prev + 500))}
+                  disabled={isHistoryFetching}
+                  className="whitespace-nowrap"
+                >
+                  Charger +500
+                </Button>
+              )}
               <Button size="sm" variant="outline" onClick={selectAllVisible} disabled={sortedHistory.length === 0}>
                 {allSelectedOnPage ? "Tout désélectionner" : "Tout sélectionner"}
               </Button>
@@ -893,15 +935,13 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
                 </Select>
               </div>
               <div className="w-full sm:w-48">
-                <div className="relative">
-                  <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 pointer-events-none" />
-                  <Input
-                    type="date"
-                    value={selectedDate}
-                    onChange={(e) => setSelectedDate(e.target.value)}
-                    className="pl-10"
-                  />
-                </div>
+                <DatePickerInput
+                  value={selectedDate}
+                  onChange={setSelectedDate}
+                  placeholder="JJ/MM/AAAA"
+                  showTodayShortcut
+                  className="w-full"
+                />
               </div>
               {(selectedOperation || selectedEntityType || selectedDate || searchQuery) && (
                 <Button
@@ -929,13 +969,16 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <TabsList className="flex-wrap h-auto justify-start">
-                <TabsTrigger value="all">Tout ({systemHistory.length})</TabsTrigger>
-                <TabsTrigger value="errors">Connexions &amp; Audit</TabsTrigger>
-                <TabsTrigger value="hunter">Chasseurs &amp; Permis</TabsTrigger>
-                <TabsTrigger value="user">Utilisateurs</TabsTrigger>
-                <TabsTrigger value="agent">Agents</TabsTrigger>
-                <TabsTrigger value="recettes">Recettes</TabsTrigger>
-                <TabsTrigger value="reboisement">Reboisement</TabsTrigger>
+                <TabsTrigger value="all">Tout ({tabCounts.all ?? 0})</TabsTrigger>
+                <TabsTrigger value="errors">Connexions &amp; Audit ({tabCounts.errors ?? 0})</TabsTrigger>
+                <TabsTrigger value="hunter">Chasseurs &amp; Permis ({tabCounts.hunter ?? 0})</TabsTrigger>
+                <TabsTrigger value="cites">e-CITES ({tabCounts.cites ?? 0})</TabsTrigger>
+                <TabsTrigger value="alert">Alertes ({tabCounts.alert ?? 0})</TabsTrigger>
+                <TabsTrigger value="reboisement">Reboisement ({tabCounts.reboisement ?? 0})</TabsTrigger>
+                <TabsTrigger value="user">Utilisateurs ({tabCounts.user ?? 0})</TabsTrigger>
+                <TabsTrigger value="agent">Agents ({tabCounts.agent ?? 0})</TabsTrigger>
+                <TabsTrigger value="recettes">Recettes ({tabCounts.recettes ?? 0})</TabsTrigger>
+                <TabsTrigger value="domain">Domaines &amp; Config ({tabCounts.domain ?? 0})</TabsTrigger>
                 <TabsTrigger value="infractions">Infractions</TabsTrigger>
               </TabsList>
 
@@ -1069,7 +1112,18 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
                   ) : (
                     <tr>
                       <td colSpan={7} className="py-8 text-center text-gray-500">
-                        {isHistoryLoading ? "Chargement de l'historique..." : "Aucun événement trouvé"}
+                        {isHistoryLoading ? (
+                          "Chargement de l'historique..."
+                        ) : isHistoryError ? (
+                          <div className="space-y-2">
+                            <p className="text-red-600 font-medium">Impossible de charger l&apos;historique métier.</p>
+                            <Button size="sm" variant="outline" onClick={() => void refetchHistory()}>
+                              Réessayer
+                            </Button>
+                          </div>
+                        ) : (
+                          "Aucun événement trouvé"
+                        )}
                       </td>
                     </tr>
                   )}
