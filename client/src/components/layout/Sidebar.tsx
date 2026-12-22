@@ -599,17 +599,6 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
             </Link>
 
             <Link
-              href="/cites"
-              onClick={handleLinkClick}
-              className={location === '/cites' ? activeLinkStyle : linkStyle}
-            >
-              <span className={iconWrapCls}>
-                <Globe className={cn('text-teal-400', iconSize)} />
-              </span>
-              <span className={labelCls}>e-CITES</span>
-            </Link>
-
-            <Link
               href="/superadmin/roles-metier"
               onClick={handleLinkClick}
               className={location === '/superadmin/roles-metier' ? activeLinkStyle : linkStyle}
@@ -688,14 +677,14 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
             </Link>
 
             <Link
-              href="/superadmin/theme"
+              href="/cites"
               onClick={handleLinkClick}
-              className={location === '/superadmin/theme' ? activeLinkStyle : linkStyle}
+              className={location === '/cites' ? activeLinkStyle : linkStyle}
             >
               <span className={iconWrapCls}>
-                <ThemeIcon className={cn('text-slate-400', iconSize)} />
+                <Globe className={cn('text-teal-400', iconSize)} />
               </span>
-              <span className={labelCls}>Thème</span>
+              <span className={labelCls}>e-CITES</span>
             </Link>
 
             <Link
@@ -1817,30 +1806,49 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
         )}
         </div>
 
-        {/* Raccourci Apparence (contrôlable par le Super-Admin via Menus & Visibilité des pages) */}
-        {canShowAppearanceButton && (
+        {/* Raccourci Apparence (contrôlable par le Super-Admin via Menus & Visibilité des pages) + Thème (SuperAdmin) */}
+        {(canShowAppearanceButton || isSuperAdminNav) && (
           <div className={cn(
-            "shrink-0 border-t px-2 py-2",
+            "shrink-0 border-t px-2 py-2 space-y-1",
             isSuperAdminNav ? 'border-[#3d4947]' : 'border-gray-200'
           )}>
-            <button
-              type="button"
-              onClick={() => {
-                handleLinkClick();
-                openAppearancePanel();
-              }}
-              title="Apparence et affichage"
-              className={cn(
-                "w-full flex items-center rounded-lg transition-colors whitespace-nowrap",
-                collapsed ? "justify-center px-2 py-2" : "gap-3 px-3 py-2 text-sm font-medium",
-                isSuperAdminNav
-                  ? "text-slate-300 hover:bg-teal-900/30 hover:text-teal-300"
-                  : "text-gray-700 hover:bg-gray-100 hover:text-gray-900"
-              )}
-            >
-              <SlidersHorizontal className="h-5 w-5 shrink-0 text-emerald-600" />
-              {!collapsed && <span className="truncate">Apparence</span>}
-            </button>
+            {canShowAppearanceButton && (
+              <button
+                type="button"
+                onClick={() => {
+                  handleLinkClick();
+                  openAppearancePanel();
+                }}
+                title="Apparence et affichage"
+                className={cn(
+                  "w-full flex items-center rounded-lg transition-colors whitespace-nowrap",
+                  collapsed ? "justify-center px-2 py-2" : "gap-3 px-3 py-2 text-sm font-medium",
+                  isSuperAdminNav
+                    ? "text-slate-300 hover:bg-teal-900/30 hover:text-teal-300"
+                    : "text-gray-700 hover:bg-gray-100 hover:text-gray-900"
+                )}
+              >
+                <SlidersHorizontal className="h-5 w-5 shrink-0 text-emerald-600" />
+                {!collapsed && <span className="truncate">Apparence</span>}
+              </button>
+            )}
+            {isSuperAdminNav && (
+              <Link
+                href="/superadmin/theme"
+                onClick={handleLinkClick}
+                title="Thème"
+                className={cn(
+                  "w-full flex items-center rounded-lg transition-colors whitespace-nowrap",
+                  collapsed ? "justify-center px-2 py-2" : "gap-3 px-3 py-2 text-sm font-medium",
+                  location === '/superadmin/theme'
+                    ? "bg-teal-900/40 text-teal-300"
+                    : "text-slate-300 hover:bg-teal-900/30 hover:text-teal-300"
+                )}
+              >
+                <ThemeIcon className="h-5 w-5 shrink-0 text-slate-400" />
+                {!collapsed && <span className="truncate">Thème</span>}
+              </Link>
+            )}
           </div>
         )}
 
