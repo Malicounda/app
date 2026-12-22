@@ -771,30 +771,37 @@ export default function CitesAdminSettingsTab({
     e.preventDefault();
     setBrandingSaving(true);
     try {
+      const nextSize = Math.max(36, Math.min(120, Number(portalLogoSizeDraft) || 56));
       const res = await citesFetch('/api/cites/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...cfgForm,
-          applicantNotesMaxWords: Math.max(10, Math.min(2000, Number(cfgForm.applicantNotesMaxWords) || 100)),
-          portalLogoSize: Math.max(36, Math.min(120, Number(portalLogoSizeDraft) || 56)),
+          portalLogoSize: nextSize,
           portalLogoData: portalLogoCleared ? '' : portalLogoDraft || '',
           clearPortalLogo: portalLogoCleared,
           otpAnimationStyle: otpAnimStyleDraft,
         }),
       });
-      const json = await res.json();
+      const json = await res.json().catch(() => null);
       if (!res.ok) {
         toast.error(json?.message || 'Sauvegarde du logo impossible.');
         return;
       }
+      const saved = json?.settings;
+      const savedLogo = saved ? saved.portalLogoData || null : portalLogoCleared ? null : portalLogoDraft || null;
+      const savedSize = saved ? Math.max(36, Math.min(120, Number(saved.portalLogoSize || nextSize))) : nextSize;
+      const savedAnim = (saved?.otpAnimationStyle as CitesOtpAnimationStyle) || otpAnimStyleDraft;
+      setPortalLogoDraft(savedLogo);
+      setPortalLogoCleared(false);
+      setPortalLogoSizeDraft(savedSize);
+      setOtpAnimStyleDraft(savedAnim);
       try {
         localStorage.setItem(
           'cites_portal_branding_cache_v1',
           JSON.stringify({
-            portalLogoData: portalLogoCleared ? null : portalLogoDraft || null,
-            portalLogoSize: Math.max(36, Math.min(120, Number(portalLogoSizeDraft) || 56)),
-            otpAnimationStyle: otpAnimStyleDraft,
+            portalLogoData: savedLogo,
+            portalLogoSize: savedSize,
+            otpAnimationStyle: savedAnim,
           })
         );
       } catch {}

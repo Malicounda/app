@@ -1011,19 +1011,19 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
     }
 
     async getAllHunters(): Promise<Hunter[]> {
-      console.log("Tentative de récupération de tous les chasseurs");
-      // Certains environnements peuvent encore avoir la colonne 'zone' au lieu de 'departement'.
-      // On détecte dynamiquement la colonne disponible et on sélectionne en conséquence pour éviter un 500.
+      // Cache en mémoire de la détection de colonne (évite une requête information_schema à chaque chargement)
       try {
-        // Vérifier si la colonne 'departement' existe dans la table hunters
-        const existsDepartement = await db.execute(sqlRaw`
-          SELECT EXISTS (
-            SELECT 1 FROM information_schema.columns
-            WHERE table_schema = 'public' AND table_name = 'hunters' AND column_name = 'departement'
-          ) AS exists;
-        `);
-        const hasDepartement = Array.isArray(existsDepartement) && (existsDepartement as any)[0]?.exists === true;
-        const zoneColumn = hasDepartement ? 'departement' : 'zone';
+        if ((this as any)._cachedHunterZoneColumn === undefined) {
+          const existsDepartement = await db.execute(sqlRaw`
+            SELECT EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'hunters' AND column_name = 'departement'
+            ) AS exists;
+          `);
+          const hasDepartement = Array.isArray(existsDepartement) && (existsDepartement as any)[0]?.exists === true;
+          (this as any)._cachedHunterZoneColumn = hasDepartement ? 'departement' : 'zone';
+        }
+        const zoneColumn: string = (this as any)._cachedHunterZoneColumn;
 
         const rows = await db.execute(sqlRaw.raw(`
           SELECT

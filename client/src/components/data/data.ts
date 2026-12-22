@@ -553,14 +553,13 @@ function deleteZone(name: string): boolean {
 export async function loadEcoZones() {
   try {
     // Importer dynamiquement pour éviter les problèmes de cycle
-    const { resolveApiUrl } = await import('@/utils/environment');
-    // Charger les données depuis l'API
-    const response = await fetch(resolveApiUrl('/api/eco-zones'), {
+    const { authenticatedFetch } = await import('@/lib/authenticatedFetch');
+    // Inclut automatiquement Bearer JWT + cookies (indispensable sur Desktop Electron & APK)
+    const response = await authenticatedFetch('/api/eco-zones', {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
       },
-      credentials: 'include', // Pour inclure les cookies d'authentification
     });
     
     if (!response.ok) {
@@ -568,12 +567,13 @@ export async function loadEcoZones() {
     }
     
     const data = await response.json();
-    console.log('Zones écogéographiques chargées depuis l\'API:', data);
-    
+    if (!data || !Array.isArray(data.features)) {
+      return { type: 'FeatureCollection', features: [] };
+    }
     return data; // Retourner la FeatureCollection brute
   } catch (error) {
     console.error('Erreur lors du chargement des zones écogéographiques:', error);
-    return null; // Ou { type: 'FeatureCollection', features: [] }
+    return null;
   }
 
 }

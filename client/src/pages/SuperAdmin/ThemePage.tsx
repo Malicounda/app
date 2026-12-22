@@ -16,8 +16,10 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { compressImageFileToDataUrlWebp, readFileAsDataUrl } from "@/lib/imageCompression";
+import { ICONS, PAGE_ICON_CHOICES } from "@/lib/domainIcons";
+import { NAV_MENU_CATALOG } from "@shared/navMenuCatalog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Loader2 } from "lucide-react";
+import { Pencil, Loader2, RotateCcw } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useEffect, useMemo, useState } from "react";
 
@@ -70,6 +72,7 @@ type DomainTheme = {
 type ThemeConfig = {
   superAdmin: SuperAdminTheme;
   domains: Record<string, DomainTheme>;
+  pageIcons?: Record<string, string>;
 };
 
 const DEFAULT_CFG: ThemeConfig = {
@@ -195,20 +198,7 @@ const SUPERADMIN_PALETTES: Array<{ name: string; values: Omit<SuperAdminTheme, '
   },
 ];
 
-const DOMAIN_ICON_CHOICES = [
-  'Target',
-  'Trees',
-  'Sprout',
-  'AlertTriangle',
-  'Shield',
-  'Leaf',
-  'MapPin',
-  'Bell',
-  'MessageSquare',
-  'Users',
-  'FileText',
-  'Settings',
-] as const;
+const DOMAIN_ICON_CHOICES = PAGE_ICON_CHOICES;
 
 function safeParse(raw: string | null): ThemeConfig | null {
   if (!raw) return null;
@@ -231,7 +221,8 @@ function normalizeCfg(cfg: ThemeConfig): ThemeConfig {
       'ALERTE': { from: '#f59e0b', to: '#f97316' },
       'CITES': { from: '#0f766e', to: '#047857' },
       ...(cfg.domains || {}),
-    }
+    },
+    pageIcons: cfg.pageIcons && typeof cfg.pageIcons === 'object' ? { ...cfg.pageIcons } : {},
   };
 }
 
@@ -325,9 +316,16 @@ export default function ThemePage() {
         },
       });
     },
-    onSuccess: () => {
+    onSuccess: (saved: any) => {
+      if (saved?.config) {
+        const synced = normalizeCfg(saved.config as ThemeConfig);
+        setAppliedCfg(synced);
+        setDraftCfg(synced);
+        try { localStorage.setItem("theme:superadmin", JSON.stringify(synced)); } catch {}
+        try { window.dispatchEvent(new Event('theme:superadmin:updated')); } catch {}
+      }
       qc.invalidateQueries({ queryKey: ["/api/themes/active"] });
-      toast({ title: "Thème sauvegardé", description: "Le thème a été enregistré et sera appliqué à tous les utilisateurs." });
+      toast({ title: "Thème sauvegardé", description: "Couleurs, logos et icônes ont été enregistrés et seront appliqués partout." });
     },
     onError: (e: any) => {
       toast({ title: "Erreur", description: e?.message || "Impossible de sauvegarder le thème.", variant: "destructive" });
@@ -536,6 +534,7 @@ export default function ThemePage() {
             {domainesList.map((d) => (
               <TabsTrigger key={d.id} value={d.nomDomaine}>{d.nomDomaine}</TabsTrigger>
             ))}
+            <TabsTrigger value="page-icons">Icônes des pages</TabsTrigger>
           </TabsList>
 
           <TabsContent value="superadmin" className="mt-0">
@@ -642,7 +641,80 @@ export default function ThemePage() {
             </Card>
           </TabsContent>
 
-          {activeTab !== "superadmin" && (
+          <TabsContent value="page-icons" className="mt-0">
+            <Card className="min-w-0 overflow-hidden">
+              <CardHeader className="p-4 sm:p-6 flex flex-row flex-wrap items-start justify-between gap-2">
+                <div>
+                  <CardTitle className="text-base sm:text-lg">Icônes des pages et menus</CardTitle>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Personnalisez les icônes affichées dans la barre de navigation. Cliquez sur « Appliquer » pour enregistrer en base pour tous les postes.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setDraftCfg((prev) => ({ ...prev, pageIcons: {} }))}
+                  className="whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
+                  Réinitialiser les icônes
+                </Button>
+              </CardHeader>
+              <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {NAV_MENU_CATALOG.map((item) => {
+                    const selected = draftCfg.pageIcons?.[item.key] || "";
+                    const PreviewIcon = selected && ICONS[selected] ? ICONS[selected] : null;
+                    return (
+                      <div
+                        key={item.key}
+                        className="flex items-center gap-3 rounded-lg border border-border bg-card p-3 min-w-0"
+                      >
+                        <div className="h-9 w-9 rounded-md border bg-muted/60 flex items-center justify-center shrink-0">
+                          {PreviewIcon ? (
+                            <PreviewIcon className="h-4 w-4 text-teal-600" />
+                          ) : (
+                            <span className="text-[10px] font-medium text-muted-foreground">Auto</span>
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="text-xs font-semibold truncate" title={item.label}>
+                            {item.label}
+                          </div>
+                          <select
+                            className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                            value={selected}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setDraftCfg((prev) => {
+                                const nextIcons = { ...(prev.pageIcons || {}) };
+                                if (!nextVal) {
+                                  delete nextIcons[item.key];
+                                } else {
+                                  nextIcons[item.key] = nextVal;
+                                }
+                                return { ...prev, pageIcons: nextIcons };
+                              });
+                            }}
+                          >
+                            <option value="">(Icône par défaut)</option>
+                            {PAGE_ICON_CHOICES.map((iconName) => (
+                              <option key={iconName} value={iconName}>
+                                {iconName}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          {activeTab !== "superadmin" && activeTab !== "page-icons" && (
             <TabsContent value={activeTab} className="mt-0">
               <Card className="min-w-0 overflow-hidden">
                 <CardHeader className="p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2">

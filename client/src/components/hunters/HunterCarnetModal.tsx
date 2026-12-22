@@ -12,12 +12,13 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { apiRequestBlob } from "@/lib/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { Calendar, ChevronLeft, ChevronRight, Download, FileText, Image as ImageIcon, MapPin, Target, Trash2 } from "lucide-react";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useResolvedCarnetDesign } from "@/hooks/useCarnetDesign";
 import { getCarnetCoverPatternCss } from "@shared/carnetDesign";
 
@@ -34,8 +35,36 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
   const [hunterPhotoError, setHunterPhotoError] = useState(false);
+  const [hunterPhotoUrl, setHunterPhotoUrl] = useState<string | null>(null);
   const [confirmDeleteActivity, setConfirmDeleteActivity] = useState<any | null>(null);
   const itemsPerPage = 5;
+
+  // Charger la photo du chasseur avec authentification Bearer + resolveApiUrl (Web, Desktop scodi://app et APK)
+  useEffect(() => {
+    let active = true;
+    let objectUrl: string | null = null;
+    setHunterPhotoError(false);
+    setHunterPhotoUrl(null);
+    if (!open || !hunterId) return;
+
+    (async () => {
+      const res = await apiRequestBlob(`/attachments/${hunterId}/hunter_photo?inline=1`, "GET");
+      if (!active) return;
+      if (res.ok && res.blob && res.blob.size > 0) {
+        objectUrl = URL.createObjectURL(res.blob);
+        setHunterPhotoUrl(objectUrl);
+      } else {
+        setHunterPhotoError(true);
+      }
+    })();
+
+    return () => {
+      active = false;
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [open, hunterId]);
 
   // Récupérer les activités de chasse
   const { data: activities, isLoading: activitiesLoading } = useQuery<any[]>({
@@ -208,9 +237,9 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
             {/* Photo du chasseur (fallback icône) */}
             <div className="flex justify-center mb-4">
               <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-white/95 ring-2 ring-white/80 flex items-center justify-center shadow-lg overflow-hidden">
-                {!hunterPhotoError ? (
+                {!hunterPhotoError && hunterPhotoUrl ? (
                   <img
-                    src={`/api/attachments/${hunterId}/hunter_photo`}
+                    src={hunterPhotoUrl}
                     alt={`Photo du chasseur ${hunterName}`}
                     className="w-full h-full object-cover"
                     onError={() => setHunterPhotoError(true)}

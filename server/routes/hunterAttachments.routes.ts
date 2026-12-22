@@ -13,10 +13,8 @@ const router = express.Router();
 // Multer en mémoire pour écrire directement en BLOB
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
-router.use(isAuthenticated);
-
-// Statut des chunks déjà reçus pour reprise au morceau exact
-router.get('/attachments/chunk/status', async (req, res) => {
+// Auth appliquée route par route (jamais router.use global sur un routeur monté à '/')
+router.get('/attachments/chunk/status', isAuthenticated, async (req, res) => {
   try {
     const uploadId = typeof req.query.uploadId === 'string' ? req.query.uploadId.trim() : '';
     if (!uploadId || !/^[a-zA-Z0-9_-]{8,128}$/.test(uploadId)) {
@@ -57,7 +55,7 @@ router.get('/attachments/chunk/status', async (req, res) => {
 });
 
 // Upload d'un chunk pour l'architecture offline-first
-router.post('/attachments/chunk', upload.single('chunk'), async (req, res) => {
+router.post('/attachments/chunk', isAuthenticated, upload.single('chunk'), async (req, res) => {
   try {
     const { uploadId, chunkIndex: chunkIndexRaw, totalChunks: totalChunksRaw, chunkHash } = req.body;
     const file = req.file;
@@ -159,16 +157,16 @@ router.post('/attachments/chunk', upload.single('chunk'), async (req, res) => {
 });
 
 // Upload d'une pièce jointe pour un chasseur et un type
-router.post('/attachments/:hunterId', upload.single('file'), uploadAttachment);
+router.post('/attachments/:hunterId', isAuthenticated, upload.single('file'), uploadAttachment);
 
 // Téléchargement/aperçu d'une pièce jointe
-router.get('/attachments/:hunterId/:documentType', downloadAttachment);
+router.get('/attachments/:hunterId/:documentType', isAuthenticated, downloadAttachment);
 
 // Suppression d'une pièce jointe pour un type
-router.delete('/attachments/:hunterId/:documentType', deleteAttachment);
+router.delete('/attachments/:hunterId/:documentType', isAuthenticated, deleteAttachment);
 
 // Statut synthétique des pièces jointes d'un chasseur
-router.get('/attachments/:hunterId', getAttachmentsStatus);
+router.get('/attachments/:hunterId', isAuthenticated, getAttachmentsStatus);
 
 export default router;
 

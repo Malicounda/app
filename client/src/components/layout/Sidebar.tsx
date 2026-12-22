@@ -37,7 +37,8 @@ import { getUserSubType, isUserSuperAdmin } from '@/utils/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { FileText, Activity, Server, Database, Archive, SlidersHorizontal, Globe } from 'lucide-react';
 import { useAppearanceStore } from '@/stores/useAppearanceStore';
-import { type ComponentProps, useCallback, useEffect, useState } from 'react';
+import { resolvePageIconForPath, usePageIcons } from '@/lib/domainIcons';
+import { Children, cloneElement, isValidElement, type ComponentProps, type ReactElement, useCallback, useEffect, useState } from 'react';
 import { Link as WouterLink, useLocation } from 'wouter';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
 
@@ -56,6 +57,7 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
   const isSuperAdminNav = isUserSuperAdmin(user);
   const subType = getUserSubType(user);
   const { disabledSet, hasActiveDomain, isPathAllowed, isMenuPageVisible, isLoading: isNavPolicyLoading } = useNavMenuPolicy();
+  const pageIcons = usePageIcons();
   const canShowCitesSidebarLink =
     !isSuperAdminNav &&
     ['admin', 'agent', 'sub-agent'].includes(String(user?.role || '').toLowerCase()) &&
@@ -64,15 +66,33 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
   const canShowAppearanceButton = isSuperAdminNav || isMenuPageVisible('appearance');
 
   // Enveloppe légère autour de Wouter Link : masque dynamiquement les pages désactivées par le SuperAdmin
+  // et applique les icônes de pages personnalisées depuis la page Thème.
   const Link = useCallback(
     (props: ComponentProps<typeof WouterLink>) => {
       const targetHref = typeof props.href === 'string' ? props.href : '';
       if (!isSuperAdminNav && targetHref && !isPathAllowed(targetHref)) {
         return null;
       }
+      const CustomIcon = targetHref ? resolvePageIconForPath(targetHref, pageIcons) : null;
+      if (CustomIcon && props.children) {
+        const kids = Children.toArray(props.children).map((child, idx) => {
+          if (idx === 0 && isValidElement(child)) {
+            const innerKids = Children.toArray((child.props as any)?.children);
+            if (innerKids.length === 1) {
+              return cloneElement(child as ReactElement<any>, {}, <CustomIcon className={cn(iconSize, 'text-current')} />);
+            }
+            if (innerKids.length > 1) {
+              const nextInner = [<CustomIcon key="custom-icon" className={cn(iconSize, 'text-current')} />, ...innerKids.slice(1)];
+              return cloneElement(child as ReactElement<any>, {}, nextInner);
+            }
+          }
+          return child;
+        });
+        return <WouterLink {...(props as any)}>{kids}</WouterLink>;
+      }
       return <WouterLink {...props} />;
     },
-    [disabledSet, isSuperAdminNav, isNavPolicyLoading]
+    [disabledSet, isSuperAdminNav, isNavPolicyLoading, pageIcons]
   );
 
   // Fermer les sections au changement de page

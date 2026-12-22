@@ -4510,13 +4510,13 @@ export async function updateCitesSettings(req: Request, res: Response) {
 
     const parsed = z
       .object({
-        republicName: z.string().trim().min(2).max(160),
-        ministryName: z.string().trim().min(2).max(240),
-        authorityName: z.string().trim().min(2).max(240),
-        shortAuthorityName: z.string().trim().min(2).max(180),
-        address: z.string().trim().min(2).max(300),
-        phone: z.string().trim().max(60),
-        website: z.string().trim().max(160),
+        republicName: z.string().trim().min(2).max(160).optional(),
+        ministryName: z.string().trim().min(2).max(240).optional(),
+        authorityName: z.string().trim().min(2).max(240).optional(),
+        shortAuthorityName: z.string().trim().min(2).max(180).optional(),
+        address: z.string().trim().min(2).max(300).optional(),
+        phone: z.string().trim().max(60).optional(),
+        website: z.string().trim().max(160).optional(),
         qrVerifyBaseUrl: z.string().trim().max(240).optional(),
         applicantNotesMaxWords: z.coerce.number().int().min(10).max(2000).optional(),
         portalLogoData: z
@@ -4533,8 +4533,8 @@ export async function updateCitesSettings(req: Request, res: Response) {
         otpAnimationStyle: z.enum(CITES_OTP_ANIMATION_IDS).optional(),
         pdfTemplateConfig: z.record(z.any()).nullable().optional(),
         resetPdfTemplate: z.boolean().optional(),
-        countryCode: z.string().trim().min(2).max(4).default('SN'),
-        defaultIssuePlace: z.string().trim().min(2).max(100).default('Dakar'),
+        countryCode: z.string().trim().min(2).max(4).optional(),
+        defaultIssuePlace: z.string().trim().min(2).max(100).optional(),
         speciesPlusApiToken: z.string().trim().max(250).optional(),
         clearSpeciesPlusToken: z.boolean().optional(),
       })
@@ -4566,25 +4566,26 @@ export async function updateCitesSettings(req: Request, res: Response) {
         ? d.portalLogoData.trim()
         : null;
 
-    const rawQrBase = typeof d.qrVerifyBaseUrl === 'string' ? d.qrVerifyBaseUrl.trim().replace(/\/+$/, '') : '';
-    const qrBaseUpdate = rawQrBase ? rawQrBase : null;
+    const rawQrBase = typeof d.qrVerifyBaseUrl === 'string' ? d.qrVerifyBaseUrl.trim().replace(/\/+$/, '') : undefined;
+    const hasQrBaseField = Object.prototype.hasOwnProperty.call(req.body || {}, 'qrVerifyBaseUrl');
+    const qrBaseUpdate = hasQrBaseField ? (rawQrBase || null) : undefined;
     await db.execute(sql`
       UPDATE cites_settings
-      SET republic_name = ${d.republicName},
-          ministry_name = ${d.ministryName},
-          authority_name = ${d.authorityName},
-          short_authority_name = ${d.shortAuthorityName},
-          address = ${d.address},
-          phone = ${d.phone},
-          website = ${d.website},
-          qr_verify_base_url = ${qrBaseUpdate},
+      SET republic_name = COALESCE(${d.republicName ?? null}, republic_name),
+          ministry_name = COALESCE(${d.ministryName ?? null}, ministry_name),
+          authority_name = COALESCE(${d.authorityName ?? null}, authority_name),
+          short_authority_name = COALESCE(${d.shortAuthorityName ?? null}, short_authority_name),
+          address = COALESCE(${d.address ?? null}, address),
+          phone = COALESCE(${d.phone ?? null}, phone),
+          website = COALESCE(${d.website ?? null}, website),
+          qr_verify_base_url = CASE WHEN ${hasQrBaseField} THEN ${qrBaseUpdate ?? null} ELSE qr_verify_base_url END,
           applicant_notes_max_words = COALESCE(${d.applicantNotesMaxWords ?? null}, applicant_notes_max_words),
           portal_logo_data = COALESCE(${logoUpdate}, portal_logo_data),
           portal_logo_size = COALESCE(${d.portalLogoSize ?? null}, portal_logo_size),
           otp_animation_style = COALESCE(${d.otpAnimationStyle ?? null}, otp_animation_style),
           pdf_template_config = COALESCE(${normalizedPdfTemplateJson}::jsonb, pdf_template_config),
-          country_code = ${d.countryCode.toUpperCase()},
-          default_issue_place = ${d.defaultIssuePlace},
+          country_code = COALESCE(${d.countryCode ? d.countryCode.toUpperCase() : null}, country_code),
+          default_issue_place = COALESCE(${d.defaultIssuePlace ?? null}, default_issue_place),
           species_plus_api_token = COALESCE(${tokenUpdate}, species_plus_api_token),
           updated_by_user_id = ${caps.userId || null},
           updated_at = NOW()

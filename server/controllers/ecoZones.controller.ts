@@ -26,29 +26,24 @@ export const getAllEcoZonesAsGeoJSON = async (req: Request, res: Response) => {
         area, 
         perimeter, 
         zone, 
-        ST_AsGeoJSON(ST_Transform(geometry, 4326)) as geojson 
+        ST_AsGeoJSON(
+          ST_Transform(
+            CASE WHEN ST_SRID(geometry) = 0 THEN ST_SetSRID(ST_Force2D(geometry), 32628) ELSE ST_Force2D(geometry) END,
+            4326
+          )
+        ) as geojson 
       FROM eco_geographie_zones;
     `;
-    // Si votre géométrie est déjà en SRID 4326, la requête peut être simplifiée :
-    // const query = `
-    //   SELECT 
-    //     ogc_fid, 
-    //     nom, 
-    //     area, 
-    //     perimeter, 
-    //     zone, 
-    //     ST_AsGeoJSON(geometry) as geojson 
-    //   FROM eco_geographie_zones;
-    // `;
 
-    const result = await db.execute(sql.raw(query)) as unknown as EcoZoneRecord[];
-    // Note: db.execute avec sql.raw retourne un type générique, d'où le 'as unknown as EcoZoneRecord[]'.
-    // Pour une meilleure gestion des types avec Drizzle et les requêtes brutes,
-    // vous pourriez avoir besoin de définir plus précisément le type de retour attendu
-    // ou d'utiliser des fonctionnalités de mapping de Drizzle si disponibles pour cela.
+    const rawResult = await db.execute(sql.raw(query)) as any;
+    const result: EcoZoneRecord[] = Array.isArray(rawResult)
+      ? rawResult
+      : Array.isArray(rawResult?.rows)
+        ? rawResult.rows
+        : [];
 
-    if (!result) {
-      return res.status(404).json({ message: 'Aucune zone écogéographique trouvée.' });
+    if (result.length === 0) {
+      return res.status(200).json({ type: 'FeatureCollection', features: [] });
     }
 
     // Transformation en format GeoJSON FeatureCollection

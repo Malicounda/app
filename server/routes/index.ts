@@ -234,6 +234,9 @@ export function createApiRouter(): Router {
   // Routes pour le système de thèmes
   api.use('/themes', themesRoutes);
 
+  // Fail-closed: toute route inconnue sans authentification retourne 401
+  api.use(isAuthenticated);
+
   // 404 JSON pour toute route inconnue sous /api ou /api/v1
   api.use((_req: Request, res: Response) => {
     res.status(404).json({ message: 'Route non trouvée' });
