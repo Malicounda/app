@@ -16,7 +16,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // ── Configuration ─────────────────────────────────────────────────
 const DEFAULT_INACTIVITY_TIMEOUT_MS = 4 * 60 * 1000; // 4 minutes par défaut avant verrouillage
 const MIN_INACTIVITY_TIMEOUT_MS     = 30 * 1000;     // 30 secondes minimum
-const MAX_INACTIVITY_TIMEOUT_MS     = 120 * 60 * 1000; // 120 minutes maximum
+const MAX_INACTIVITY_TIMEOUT_MS     = 24 * 60 * 60 * 1000; // 24 heures maximum
 const COUNTDOWN_MS                  = 30 * 1000;     // 30 secondes de compte à rebours max avant verrouillage
 const HEARTBEAT_INTERVAL_MS         = 60 * 1000;     // Heartbeat toutes les 60 secondes
 

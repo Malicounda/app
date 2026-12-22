@@ -11,7 +11,7 @@ export const MAX_PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 heures
 /** Durée d'inactivité avant verrouillage automatique de session côté client (ms). */
 export const DEFAULT_INACTIVITY_LOCK_MS = 4 * 60 * 1000; // 4 minutes
 export const MIN_INACTIVITY_LOCK_MS = 30 * 1000; // 30 secondes
-export const MAX_INACTIVITY_LOCK_MS = 120 * 60 * 1000; // 120 minutes
+export const MAX_INACTIVITY_LOCK_MS = 24 * 60 * 60 * 1000; // 24 heures
 
 let runtimeSessionMaxAgeMs: number | null = null;
 let runtimePruneIntervalMs: number | null = null;

@@ -1,18 +1,28 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Calendar } from "@/components/ui/calendar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { DatePickerInput } from "@/components/ui/date-input";
 import { Label } from "@/components/ui/label";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/api";
-import { cn } from "@/lib/utils";
 import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { CalendarIcon, Edit, Loader2, Save } from "lucide-react";
+import { Edit, Loader2, Save } from "lucide-react";
 import { useEffect, useState } from "react";
+
+function dateToLocalIso(d?: Date | null): string {
+  if (!d || Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function localIsoToDate(iso: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const [y, m, day] = iso.split("-").map(Number);
+  const dt = new Date(y, m - 1, day);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
 
 const CAMPAIGN_CACHE_KEY = "scodi_campaign_settings_cache";
 
@@ -223,71 +233,42 @@ export default function HuntingCampaignCard() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Date d'ouverture */}
           <div className="flex flex-col space-y-1.5">
-            <Label>Date d&apos;ouverture de la Campagne</Label>
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className={cn(
-                    "w-full justify-start text-left font-normal",
-                    !campaign.startDate && "text-muted-foreground",
-                    campaign.isActive && "opacity-60 cursor-not-allowed"
-                  )}
-                  disabled={campaign.isActive}
-                >
-                  <CalendarIcon className="mr-2 h-4 w-4 shrink-0" />
-                  {campaign.startDate ? format(campaign.startDate, "dd/MM/yyyy") : <span>Choisissez une date</span>}
-                </Button>
-              </PopoverTrigger>
-              {!campaign.isActive && (
-                <PopoverContent className="w-auto p-0 z-[10020]">
-                  <Calendar
-                    mode="single"
-                    selected={campaign.startDate}
-                    onSelect={(day) =>
-                      setCampaign((prev) => ({ ...prev, startDate: day || prev.startDate }))
-                    }
-                    initialFocus
-                  />
-                </PopoverContent>
-              )}
-            </Popover>
+            <Label htmlFor="campaign-start-date">Date d&apos;ouverture de la Campagne</Label>
+            <DatePickerInput
+              id="campaign-start-date"
+              value={dateToLocalIso(campaign.startDate)}
+              onChange={(iso) => {
+                const parsed = localIsoToDate(iso);
+                if (parsed) {
+                  setCampaign((prev) => ({ ...prev, startDate: parsed }));
+                }
+              }}
+              disabled={campaign.isActive}
+              fromYear={2020}
+              toYear={new Date().getFullYear() + 10}
+              placeholder="JJ/MM/AAAA"
+            />
             <p className="text-xs text-muted-foreground">Date officielle d&apos;ouverture de la campagne</p>
           </div>
 
           {/* Date de fermeture */}
           <div className="flex flex-col space-y-1.5">
-            <Label>Date de fermeture de la Campagne</Label>
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className={cn(
-                    "w-full justify-start text-left font-normal",
-                    !campaign.endDate && "text-muted-foreground",
-                    campaign.isActive && "opacity-60 cursor-not-allowed"
-                  )}
-                  disabled={campaign.isActive}
-                >
-                  <CalendarIcon className="mr-2 h-4 w-4 shrink-0" />
-                  {campaign.endDate ? format(campaign.endDate, "dd/MM/yyyy") : <span>Choisissez une date</span>}
-                </Button>
-              </PopoverTrigger>
-              {!campaign.isActive && (
-                <PopoverContent className="w-auto p-0 z-[10020]">
-                  <Calendar
-                    mode="single"
-                    selected={campaign.endDate}
-                    onSelect={(day) =>
-                      setCampaign((prev) => ({ ...prev, endDate: day || prev.endDate }))
-                    }
-                    initialFocus
-                  />
-                </PopoverContent>
-              )}
-            </Popover>
+            <Label htmlFor="campaign-end-date">Date de fermeture de la Campagne</Label>
+            <DatePickerInput
+              id="campaign-end-date"
+              value={dateToLocalIso(campaign.endDate)}
+              onChange={(iso) => {
+                const parsed = localIsoToDate(iso);
+                if (parsed) {
+                  setCampaign((prev) => ({ ...prev, endDate: parsed }));
+                }
+              }}
+              minDate={campaign.startDate}
+              disabled={campaign.isActive}
+              fromYear={2020}
+              toYear={new Date().getFullYear() + 10}
+              placeholder="JJ/MM/AAAA"
+            />
             <p className="text-xs text-muted-foreground">Date officielle de fermeture de la campagne</p>
           </div>
         </div>

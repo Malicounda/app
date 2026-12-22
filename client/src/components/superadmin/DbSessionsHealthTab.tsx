@@ -220,7 +220,7 @@ export default function DbSessionsHealthTab() {
   const [pruneMinutesInput, setPruneMinutesInput] = useState<string>("60");
   const [inactivityDialogOpen, setInactivityDialogOpen] = useState(false);
   const [inactivityValue, setInactivityValue] = useState<string>("4");
-  const [inactivityUnit, setInactivityUnit] = useState<"minutes" | "seconds">("minutes");
+  const [inactivityUnit, setInactivityUnit] = useState<"hours" | "minutes" | "seconds">("minutes");
 
   const healthQuery = useQuery({
     queryKey: ["/api/v1/superadmin/api-center/db-sessions-health"],
@@ -517,7 +517,10 @@ export default function DbSessionsHealthTab() {
 
   const openInactivityModal = () => {
     const currentMs = health?.activeSessions.inactivityLockMs ?? 4 * 60_000;
-    if (currentMs >= 60_000 && currentMs % 60_000 === 0) {
+    if (currentMs >= 3_600_000 && currentMs % 3_600_000 === 0) {
+      setInactivityUnit("hours");
+      setInactivityValue(String(currentMs / 3_600_000));
+    } else if (currentMs >= 60_000 && currentMs % 60_000 === 0) {
       setInactivityUnit("minutes");
       setInactivityValue(String(currentMs / 60_000));
     } else {
@@ -533,10 +536,21 @@ export default function DbSessionsHealthTab() {
       if (!Number.isFinite(numVal) || numVal <= 0) {
         throw new Error("Veuillez saisir une durée valide supérieure à 0.");
       }
+      const computedMs =
+        inactivityUnit === "hours"
+          ? numVal * 3_600_000
+          : inactivityUnit === "minutes"
+            ? numVal * 60_000
+            : numVal * 1_000;
+      if (computedMs < 30_000 || computedMs > 24 * 3_600_000) {
+        throw new Error("La durée doit être comprise entre 30 secondes et 24 heures.");
+      }
       const payload: Record<string, number> =
-        inactivityUnit === "minutes"
-          ? { inactivityLockMinutes: numVal }
-          : { inactivityLockSeconds: numVal };
+        inactivityUnit === "hours"
+          ? { inactivityLockHours: numVal }
+          : inactivityUnit === "minutes"
+            ? { inactivityLockMinutes: numVal }
+            : { inactivityLockSeconds: numVal };
       return apiRequest<{
         policy: { maxAgeMs: number; pruneIntervalMs: number; inactivityLockMs: number };
         health: DbSessionsHealthData;
@@ -555,18 +569,24 @@ export default function DbSessionsHealthTab() {
         } catch {}
         window.dispatchEvent(new CustomEvent("scodi:inactivity-lock-updated", { detail: nextMs }));
       }
+      if (res.health) {
+        queryClient.setQueryData<HealthResponse | undefined>(
+          ["/api/v1/superadmin/api-center/db-sessions-health"],
+          (prev) => (prev ? { ...prev, health: res.health } : prev)
+        );
+      }
       void queryClient.invalidateQueries({
         queryKey: ["/api/v1/superadmin/api-center/db-sessions-health"],
       });
       toast({
-        title: "Durée d'inactivité mise à jour",
-        description: `Verrouillage automatique après ${formatDurationCompact(nextMs ?? 240_000)} d'inactivité.`,
+        title: "Durée d'inactivité enregistrée",
+        description: `Verrouillage automatique persisté à ${formatDurationCompact(nextMs ?? 240_000)} d'inactivité.`,
       });
     },
     onError: (err: any) => {
       toast({
         title: "Erreur lors de la mise à jour",
-        description: err?.message || "Durée invalide (30 secondes à 120 minutes).",
+        description: err?.message || "Durée invalide (30 secondes à 24 heures).",
         variant: "destructive",
       });
     },
@@ -1291,25 +1311,26 @@ export default function DbSessionsHealthTab() {
                   id="inactivity-lock-val"
                   type="number"
                   min={inactivityUnit === "seconds" ? 30 : 1}
-                  max={inactivityUnit === "seconds" ? 7200 : 120}
+                  max={inactivityUnit === "hours" ? 24 : inactivityUnit === "minutes" ? 1440 : 86400}
                   value={inactivityValue}
                   onChange={(e) => setInactivityValue(e.target.value)}
                 />
                 <Select
                   value={inactivityUnit}
-                  onValueChange={(v) => setInactivityUnit(v as "minutes" | "seconds")}
+                  onValueChange={(v) => setInactivityUnit(v as "hours" | "minutes" | "seconds")}
                 >
-                  <SelectTrigger className="w-[140px]">
+                  <SelectTrigger className="w-[155px]">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="minutes">Minutes (1-120)</SelectItem>
-                    <SelectItem value="seconds">Secondes (30-7200)</SelectItem>
+                    <SelectItem value="hours">Heures (1-24)</SelectItem>
+                    <SelectItem value="minutes">Minutes (1-1440)</SelectItem>
+                    <SelectItem value="seconds">Secondes (30-86400)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <p className="text-xs text-muted-foreground">
-                Valeur par défaut : <strong>4 minutes</strong>. Plage autorisée : 30 secondes à 120 minutes.
+                Valeur par défaut : <strong>4 minutes</strong>. Plage autorisée : 30 secondes à 24 heures (persistée en base).
                 Un compte à rebours s&apos;affiche automatiquement avant le verrouillage.
               </p>
             </div>

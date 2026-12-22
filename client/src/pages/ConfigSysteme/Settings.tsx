@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { DatePickerInput } from "@/components/ui/date-input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -3494,29 +3495,41 @@ export default function Settings() {
                                     <span className="text-gray-400 text-xs ml-1 block md:inline">({row.categoryKey})</span>
                                   </div>
                                 </td>
-                                <td className="p-2">
-                                  <Popover>
-                                    <PopoverTrigger asChild>
-                                      <Button variant={"outline"} disabled={savingCategoryPeriods} className={cn("w-full justify-start text-left font-normal")}>{format(row.startDate, "dd/MM/yyyy")}</Button>
-                                    </PopoverTrigger>
-                                    <PopoverContent className="w-auto p-0 z-[10020]"><Calendar mode="single" selected={row.startDate} onSelect={(d) => {
-                                      if (!d) return;
+                                <td className="p-2 min-w-[175px]">
+                                  <DatePickerInput
+                                    value={format(row.startDate, "yyyy-MM-dd")}
+                                    disabled={savingCategoryPeriods}
+                                    fromYear={2020}
+                                    toYear={new Date().getFullYear() + 10}
+                                    minDate={row.derogationEnabled ? undefined : huntingSeason.startDate}
+                                    maxDate={row.derogationEnabled ? undefined : huntingSeason.endDate}
+                                    onChange={(iso) => {
+                                      if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+                                      const [y, m, day] = iso.split("-").map(Number);
+                                      const d = new Date(y, m - 1, day);
+                                      if (Number.isNaN(d.getTime())) return;
                                       const next = categoryPeriods.map((p, i) => i === originalIdx ? { ...p, startDate: d } : p);
                                       void persistCategoryPeriods(next, "Date d'ouverture mise à jour.");
-                                    }} initialFocus /></PopoverContent>
-                                  </Popover>
+                                    }}
+                                  />
                                 </td>
-                                <td className="p-2">
-                                  <Popover>
-                                    <PopoverTrigger asChild>
-                                      <Button variant={"outline"} disabled={savingCategoryPeriods} className={cn("w-full justify-start text-left font-normal")}>{format(row.endDate, "dd/MM/yyyy")}</Button>
-                                    </PopoverTrigger>
-                                    <PopoverContent className="w-auto p-0 z-[10020]"><Calendar mode="single" selected={row.endDate} onSelect={(d) => {
-                                      if (!d) return;
+                                <td className="p-2 min-w-[175px]">
+                                  <DatePickerInput
+                                    value={format(row.endDate, "yyyy-MM-dd")}
+                                    disabled={savingCategoryPeriods}
+                                    fromYear={2020}
+                                    toYear={new Date().getFullYear() + 10}
+                                    minDate={row.derogationEnabled ? undefined : huntingSeason.startDate}
+                                    maxDate={row.derogationEnabled ? undefined : huntingSeason.endDate}
+                                    onChange={(iso) => {
+                                      if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+                                      const [y, m, day] = iso.split("-").map(Number);
+                                      const d = new Date(y, m - 1, day);
+                                      if (Number.isNaN(d.getTime())) return;
                                       const next = categoryPeriods.map((p, i) => i === originalIdx ? { ...p, endDate: d } : p);
                                       void persistCategoryPeriods(next, 'Date de fermeture mise à jour.');
-                                    }} initialFocus /></PopoverContent>
-                                  </Popover>
+                                    }}
+                                  />
                                 </td>
                                 <td className="p-2">
                                   <Switch disabled={savingCategoryPeriods} checked={row.derogationEnabled} onCheckedChange={(v) => {
@@ -3598,34 +3611,50 @@ export default function Settings() {
                         {newCategoryPeriodType === 'cynegetique' ? (
                           <div className="space-y-3">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                              <Popover>
-                                <PopoverTrigger asChild>
-                                  <Button variant={"outline"} className={cn("w-full justify-start text-left font-normal")}>Ouverture: {format(newCategoryPeriod.startDate, "dd/MM/yyyy")}</Button>
-                                </PopoverTrigger>
-                                <PopoverContent className="w-auto p-0 z-[10020]">
-                                  <Calendar
-                                    mode="single"
-                                    selected={newCategoryPeriod.startDate}
-                                    onSelect={(d) => d && setNewCategoryPeriod({ ...newCategoryPeriod, startDate: d })}
-                                    initialFocus
-                                    disabled={newCategoryPeriod.derogationEnabled ? (() => false) : (date => date < huntingSeason.startDate || date > huntingSeason.endDate)}
-                                  />
-                                </PopoverContent>
-                              </Popover>
-                              <Popover>
-                                <PopoverTrigger asChild>
-                                  <Button variant={"outline"} className={cn("w-full justify-start text-left font-normal")}>Fermeture: {format(newCategoryPeriod.endDate, "dd/MM/yyyy")}</Button>
-                                </PopoverTrigger>
-                                <PopoverContent className="w-auto p-0 z-[10020]">
-                                  <Calendar
-                                    mode="single"
-                                    selected={newCategoryPeriod.endDate}
-                                    onSelect={(d) => d && setNewCategoryPeriod({ ...newCategoryPeriod, endDate: d })}
-                                    initialFocus
-                                    disabled={newCategoryPeriod.derogationEnabled ? (() => false) : (date => date < huntingSeason.startDate || date > huntingSeason.endDate)}
-                                  />
-                                </PopoverContent>
-                              </Popover>
+                              <div className="space-y-1.5">
+                                <Label htmlFor="new-period-start-date" className="text-xs font-medium text-slate-700">
+                                  Date d&apos;ouverture
+                                </Label>
+                                <DatePickerInput
+                                  id="new-period-start-date"
+                                  value={format(newCategoryPeriod.startDate, "yyyy-MM-dd")}
+                                  fromYear={2020}
+                                  toYear={new Date().getFullYear() + 10}
+                                  minDate={newCategoryPeriod.derogationEnabled ? undefined : huntingSeason.startDate}
+                                  maxDate={newCategoryPeriod.derogationEnabled ? undefined : huntingSeason.endDate}
+                                  placeholder="JJ/MM/AAAA"
+                                  onChange={(iso) => {
+                                    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+                                    const [y, m, day] = iso.split("-").map(Number);
+                                    const d = new Date(y, m - 1, day);
+                                    if (!Number.isNaN(d.getTime())) {
+                                      setNewCategoryPeriod({ ...newCategoryPeriod, startDate: d });
+                                    }
+                                  }}
+                                />
+                              </div>
+                              <div className="space-y-1.5">
+                                <Label htmlFor="new-period-end-date" className="text-xs font-medium text-slate-700">
+                                  Date de fermeture
+                                </Label>
+                                <DatePickerInput
+                                  id="new-period-end-date"
+                                  value={format(newCategoryPeriod.endDate, "yyyy-MM-dd")}
+                                  fromYear={2020}
+                                  toYear={new Date().getFullYear() + 10}
+                                  minDate={newCategoryPeriod.derogationEnabled ? undefined : huntingSeason.startDate}
+                                  maxDate={newCategoryPeriod.derogationEnabled ? undefined : huntingSeason.endDate}
+                                  placeholder="JJ/MM/AAAA"
+                                  onChange={(iso) => {
+                                    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+                                    const [y, m, day] = iso.split("-").map(Number);
+                                    const d = new Date(y, m - 1, day);
+                                    if (!Number.isNaN(d.getTime())) {
+                                      setNewCategoryPeriod({ ...newCategoryPeriod, endDate: d });
+                                    }
+                                  }}
+                                />
+                              </div>
                             </div>
                             <div className="flex items-center gap-2">
                               <Switch checked={newCategoryPeriod.derogationEnabled} onCheckedChange={(v) => setNewCategoryPeriod({ ...newCategoryPeriod, derogationEnabled: v })} />

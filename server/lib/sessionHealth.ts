@@ -398,6 +398,7 @@ export interface SessionPolicyUpdateInput {
   pruneIntervalMs?: unknown;
   pruneIntervalMinutes?: unknown;
   inactivityLockMs?: unknown;
+  inactivityLockHours?: unknown;
   inactivityLockMinutes?: unknown;
   inactivityLockSeconds?: unknown;
 }
@@ -436,6 +437,12 @@ export async function savePersistedSessionPolicy(input: SessionPolicyUpdateInput
     Number(input.inactivityLockMs) > 0
   ) {
     nextInactivityLockMs = clampInactivityLockMs(Number(input.inactivityLockMs));
+  } else if (
+    input.inactivityLockHours !== undefined &&
+    Number.isFinite(Number(input.inactivityLockHours)) &&
+    Number(input.inactivityLockHours) > 0
+  ) {
+    nextInactivityLockMs = clampInactivityLockMs(Number(input.inactivityLockHours) * 3_600_000);
   } else if (
     input.inactivityLockMinutes !== undefined &&
     Number.isFinite(Number(input.inactivityLockMinutes)) &&
@@ -520,7 +527,8 @@ export async function collectDbSessionsHealth(
   now: Date = new Date(),
   campaignOverride?: CampaignWindowInfo
 ): Promise<DbSessionsHealthSnapshotData> {
-  await loadPersistedSessionPolicy();
+  // Relire de façon fraîche depuis system_settings pour garantir la persistance inter-instances
+  await loadPersistedSessionPolicy(true);
   const poolCfg = resolveDbPoolConfig();
   const campaign = campaignOverride ?? (await getCurrentCampaignWindow(now));
 

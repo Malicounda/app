@@ -135,7 +135,8 @@ export function DatePickerInput({
         !Number.isNaN(candidate.getTime()) &&
         candidate.getFullYear() === yyyy &&
         candidate.getMonth() === mm - 1 &&
-        candidate.getDate() === dd
+        candidate.getDate() === dd &&
+        !isDateDisabled(candidate)
       ) {
         setViewMonth(new Date(yyyy, mm - 1, 1));
         onChange(formatIsoDate(candidate));
