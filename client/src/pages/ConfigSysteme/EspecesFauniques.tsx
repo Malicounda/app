@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/hooks/use-toast';
+import { useVirtualTableWindow } from '@/hooks/useVirtualTableWindow';
 import { apiRequest } from '@/lib/api';
 import { compressImageFileToDataUrlWebp, isImageUploadFile, readFileAsDataUrl } from '@/lib/imageCompression';
 import { queryClient } from '@/lib/queryClient';
@@ -101,20 +102,6 @@ const EspecesFauniques: React.FC = () => {
   const [previewLoading, setPreviewLoading] = useState(false);
   const photoCacheRef = useRef<Record<number, { photo_url?: string; photo_data?: string; photo_mime?: string; photo_name?: string }>>({});
   const photoInFlightRef = useRef<Map<number, Promise<{ photo_url?: string; photo_data?: string; photo_mime?: string; photo_name?: string } | null>>>(new Map());
-  const [currentPage, setCurrentPage] = useState<number>(() => {
-    try {
-      const raw = localStorage.getItem('settings_species_page');
-      const n = raw ? parseInt(raw, 10) : 1;
-      return Number.isFinite(n) && n > 0 ? n : 1;
-    } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-      return 1;
-     }
-  });
-  const itemsPerPage = 10;
-
-  useEffect(() => {
-    try { localStorage.setItem('settings_species_page', String(currentPage)); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-  }, [currentPage]);
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Species | null>(null);
@@ -180,26 +167,13 @@ const EspecesFauniques: React.FC = () => {
   // Garde: s'assurer que species est toujours un tableau pour le rendu
   const list = useMemo(() => Array.isArray(species) ? species : [], [species]);
 
-  useEffect(() => {
-    const maxPage = Math.max(1, Math.ceil(list.length / itemsPerPage));
-    if (currentPage > maxPage) setCurrentPage(maxPage);
-  }, [list.length, itemsPerPage, currentPage]);
-
-  // Pagination optimisée avec useMemo
-  const paginationData = useMemo(() => {
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    const endIndex = startIndex + itemsPerPage;
-    const paginatedList = list.slice(startIndex, endIndex);
-    const totalPages = Math.ceil(list.length / itemsPerPage);
-    const displayEndIndex = Math.min(startIndex + itemsPerPage, list.length);
-    
-    return {
-      paginatedList,
-      totalPages,
-      startIndex,
-      endIndex: displayEndIndex
-    };
-  }, [list, currentPage, itemsPerPage]);
+  const speciesWindow = useVirtualTableWindow(list, {
+    rowHeight: 54,
+    viewportHeight: 520,
+    overscan: 12,
+    threshold: 40,
+    resetKey: list.length,
+  });
 
   // Rendu sécurisé d'une ligne pour éviter tout crash sur des données inattendues
   const renderSpeciesRow = useCallback((sp: Species, idx: number) => {
@@ -214,7 +188,7 @@ const EspecesFauniques: React.FC = () => {
       const hasPhoto = Boolean(sp.has_photo || sp.photo_data || sp.photo_url);
 
       return (
-        <tr key={sp.id} className="border-b border-gray-200 hover:bg-blue-50 transition-colors">
+        <tr key={sp.id} className="h-[54px] border-b border-gray-200 hover:bg-blue-50 transition-colors">
           <td className="p-2 sm:p-3">
             {hasPhoto ? (
               <Button
@@ -614,49 +588,60 @@ const EspecesFauniques: React.FC = () => {
                 <p className="text-gray-600">Chargement des espèces...</p>
               </div>
             ) : (
-              <div className="overflow-x-auto rounded-lg">
-                <table className="w-full min-w-[900px] text-sm">
-                  <thead className="bg-gray-100">
+              <div className="rounded-lg overflow-hidden">
+                <div
+                  ref={speciesWindow.scrollRef}
+                  onScroll={speciesWindow.onScroll}
+                  className="overflow-x-auto max-h-[max(260px,calc(100dvh-290px))] overflow-y-auto overscroll-y-contain"
+                >
+                <table className="w-full min-w-[920px] table-fixed text-sm">
+                  <colgroup>
+                    <col className="w-[62px]" />
+                    <col className="w-[18%]" />
+                    <col className="w-[18%]" />
+                    <col className="w-[12%]" />
+                    <col className="w-[12%]" />
+                    <col className="w-[72px] hidden md:table-column" />
+                    <col className="w-[92px] hidden lg:table-column" />
+                    <col className="w-[88px] hidden sm:table-column" />
+                    <col className="w-[98px] hidden lg:table-column" />
+                    <col className="w-[92px]" />
+                  </colgroup>
+                  <thead className="bg-gray-100 sticky top-0 z-10 shadow-[0_1px_0_0_rgba(229,231,235,1)]">
                     <tr>
-                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700">Photo</th>
-                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700">Nom</th>
-                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700">Nom Scientifique</th>
-                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700">Groupe</th>
-                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700">Statut Protection</th>
-                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 hidden md:table-cell">Quota</th>
-                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 hidden lg:table-cell">CITES</th>
-                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 hidden sm:table-cell">Chassable</th>
-                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 hidden lg:table-cell">Taxable</th>
-                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700">Actions</th>
+                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 truncate">Photo</th>
+                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 truncate">Nom</th>
+                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 truncate">Nom Scientifique</th>
+                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 truncate">Groupe</th>
+                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 truncate">Statut Protection</th>
+                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 hidden md:table-cell truncate">Quota</th>
+                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 hidden lg:table-cell truncate">CITES</th>
+                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 hidden sm:table-cell truncate">Chassable</th>
+                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 hidden lg:table-cell truncate">Taxable</th>
+                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 truncate">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {paginationData.paginatedList.map((sp, idx) => renderSpeciesRow(sp, idx))}
+                    {speciesWindow.topSpacerHeight > 0 && (
+                      <tr aria-hidden="true" className="border-0">
+                        <td colSpan={10} className="p-0 border-0" style={{ height: speciesWindow.topSpacerHeight }} />
+                      </tr>
+                    )}
+                    {speciesWindow.visibleItems.map((sp, idx) => renderSpeciesRow(sp, idx))}
+                    {speciesWindow.bottomSpacerHeight > 0 && (
+                      <tr aria-hidden="true" className="border-0">
+                        <td colSpan={10} className="p-0 border-0" style={{ height: speciesWindow.bottomSpacerHeight }} />
+                      </tr>
+                    )}
                   </tbody>
                 </table>
+                </div>
                 {list.length > 0 && (
-                  <div className="p-4 flex justify-between items-center text-sm bg-gray-50 border-t">
-                    <div className="text-muted-foreground">
-                      Affichage de {paginationData.startIndex + 1} à {paginationData.endIndex} sur {list.length} espèces
-                    </div>
-                    <div className="flex space-x-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
-                        disabled={currentPage === 1}
-                      >
-                        Précédent
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setCurrentPage(currentPage + 1)}
-                        disabled={currentPage >= paginationData.totalPages}
-                      >
-                        Suivant
-                      </Button>
-                    </div>
+                  <div className="px-4 py-2.5 flex justify-between items-center text-xs text-muted-foreground bg-gray-50 border-t">
+                    <span>
+                      Total : <strong className="text-slate-900">{list.length}</strong> espèce{list.length > 1 ? 's' : ''}
+                    </span>
+                    <span className="text-[11px] text-slate-400">Liste continue</span>
                   </div>
                 )}
                 {loading && list.length > 0 && (

@@ -3,6 +3,7 @@ import ResponsivePage from "@/components/layout/ResponsivePage";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { departmentsByRegion } from "@/lib/constants";
 import { apiRequest } from "@/lib/queryClient";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -95,6 +96,14 @@ export default function SubAccounts() {
     // pour l'agent régional connecté.
     // Assurez-vous que l'endpoint `regionalAgentApiEndpoint` retourne bien
     // un tableau d'utilisateurs (agents secteur) pertinent.
+  });
+
+  const usersWindow = useVirtualTableWindow(users, {
+    rowHeight: 52,
+    viewportHeight: 500,
+    overscan: 12,
+    threshold: 40,
+    resetKey: users.length,
   });
 
   // Mutation pour réinitialiser le mot de passe d'un utilisateur
@@ -311,50 +320,68 @@ export default function SubAccounts() {
               </div>
             </div>
 
-            <div className="w-full overflow-x-auto rounded-md border">
-              <Table className="min-w-full text-sm">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="hidden md:table-cell">ID</TableHead>
-                    <TableHead>Nom d'utilisateur</TableHead>
-                    <TableHead>Nom</TableHead>
-                    <TableHead className="hidden sm:table-cell">Prénom</TableHead>
-                    <TableHead>Téléphone</TableHead>
-                    <TableHead className="hidden md:table-cell">Matricule</TableHead>
-                    <TableHead>Secteur</TableHead>
-                    <TableHead>Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
+            <div
+              ref={usersWindow.scrollRef}
+              onScroll={usersWindow.onScroll}
+              className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-310px))] overflow-y-auto overscroll-y-contain rounded-t-md border"
+            >
+              <table className="w-full min-w-[780px] table-fixed text-sm divide-y divide-slate-200">
+                <colgroup>
+                  <col className="w-[56px] hidden md:table-column" />
+                  <col className="w-[16%]" />
+                  <col className="w-[14%]" />
+                  <col className="w-[14%] hidden sm:table-column" />
+                  <col className="w-[14%]" />
+                  <col className="w-[13%] hidden md:table-column" />
+                  <col className="w-[16%]" />
+                  <col className="w-[70px]" />
+                </colgroup>
+                <thead className="bg-slate-50 sticky top-0 z-10 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-3 py-3 text-left font-medium hidden md:table-cell">ID</th>
+                    <th className="px-3 py-3 text-left font-medium truncate">Nom d&apos;utilisateur</th>
+                    <th className="px-3 py-3 text-left font-medium truncate">Nom</th>
+                    <th className="px-3 py-3 text-left font-medium truncate hidden sm:table-cell">Prénom</th>
+                    <th className="px-3 py-3 text-left font-medium truncate">Téléphone</th>
+                    <th className="px-3 py-3 text-left font-medium truncate hidden md:table-cell">Matricule</th>
+                    <th className="px-3 py-3 text-left font-medium truncate">Secteur</th>
+                    <th className="px-3 py-3 text-left font-medium truncate">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="bg-white divide-y divide-slate-100">
                   {isLoading ? (
-                    <TableRow>
-                      <TableCell colSpan={8} className="text-center py-8">Chargement...</TableCell>
-                    </TableRow>
+                    <tr>
+                      <td colSpan={8} className="text-center py-8">Chargement...</td>
+                    </tr>
                   ) : users.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={8} className="text-center py-8 text-gray-500">
+                    <tr>
+                      <td colSpan={8} className="text-center py-8 text-gray-500">
                         Aucun Agent Secteur trouvé dans votre région
-                      </TableCell>
-                    </TableRow>
+                      </td>
+                    </tr>
                   ) : (
-                    users.map((user) => (
-                      <TableRow key={user.id}>
-                        <TableCell className="hidden md:table-cell">
+                    <>
+                    {usersWindow.topSpacerHeight > 0 && (
+                      <tr aria-hidden="true" className="border-0">
+                        <td colSpan={8} className="p-0 border-0" style={{ height: usersWindow.topSpacerHeight }} />
+                      </tr>
+                    )}
+                    {usersWindow.visibleItems.map((user) => (
+                      <tr key={user.id} className="h-[52px] hover:bg-slate-50/70">
+                        <td className="px-3 py-2 hidden md:table-cell">
                           <Avatar className="h-8 w-8">
-                            {/* If you have a profile image, you can set it via AvatarImage */}
-                            {/* <AvatarImage src={user.avatarUrl} alt={user.username} /> */}
                             <AvatarFallback className="bg-green-600 text-white">
                               <User className="h-4 w-4" />
                             </AvatarFallback>
                           </Avatar>
-                        </TableCell>
-                        <TableCell>{user.username}</TableCell>
-                        <TableCell>{user.lastName}</TableCell>
-                        <TableCell className="hidden sm:table-cell">{user.firstName}</TableCell>
-                        <TableCell>{user.phone}</TableCell>
-                        <TableCell className="hidden md:table-cell">{user.matricule ?? '-'}</TableCell>
-                        <TableCell>{resolveSectorLabel(user)}</TableCell>
-                        <TableCell>
+                        </td>
+                        <td className="px-3 py-2 truncate font-medium">{user.username}</td>
+                        <td className="px-3 py-2 truncate">{user.lastName}</td>
+                        <td className="px-3 py-2 truncate hidden sm:table-cell">{user.firstName}</td>
+                        <td className="px-3 py-2 truncate">{user.phone}</td>
+                        <td className="px-3 py-2 truncate hidden md:table-cell">{user.matricule ?? '-'}</td>
+                        <td className="px-3 py-2 truncate">{resolveSectorLabel(user)}</td>
+                        <td className="px-3 py-2">
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                               <Button size="sm" variant="outline">
@@ -385,14 +412,23 @@ export default function SubAccounts() {
                               </DropdownMenuItem>
                             </DropdownMenuContent>
                           </DropdownMenu>
-                        </TableCell>
-                      </TableRow>
-                    ))
+                        </td>
+                      </tr>
+                    ))}
+                    {usersWindow.bottomSpacerHeight > 0 && (
+                      <tr aria-hidden="true" className="border-0">
+                        <td colSpan={8} className="p-0 border-0" style={{ height: usersWindow.bottomSpacerHeight }} />
+                      </tr>
+                    )}
+                    </>
                   )}
-                </TableBody>
-              </Table>
+                </tbody>
+              </table>
             </div>
-            <div className="text-xs text-center text-muted-foreground mt-3">Liste des Agents Secteur</div>
+            <div className="px-3 py-2 flex items-center justify-between text-xs text-muted-foreground bg-slate-50 border border-t-0 rounded-b-md">
+              <span>Total : <strong className="text-slate-900">{users.length}</strong> Agent(s) Secteur</span>
+              <span className="text-[11px] text-slate-400">Liste continue</span>
+            </div>
           </CardContent>
         </Card>
       </div>

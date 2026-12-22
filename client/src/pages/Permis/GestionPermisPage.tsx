@@ -3,14 +3,14 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAuth } from '@/contexts/AuthContext';
 import { useActionPolicy } from '@/hooks/useActionPolicy';
+import { useVirtualTableWindow } from '@/hooks/useVirtualTableWindow';
 import { getLoginRoute } from '@/utils/getLoginRoute';
 import { PermitStatus, PermitWithHunterInfo, TypePermis } from '@/types/permis';
 import { exportToCsv } from '@/utils/export';
 import { AlertCircle, AlertTriangle, BookPlus, CalendarX, Check, Clock, Eye, FileDown, FileText, Printer, Search, XCircle, XOctagon } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useDeferredValue, useEffect, useState } from 'react';
 import { useLocation } from 'wouter';
 
 const permitStatutCouleurs: Record<PermitStatus, string> = {
@@ -51,8 +51,7 @@ const GestionPermisPage = () => {
   const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [, setShowSuspended] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
+  const deferredSearchTerm = useDeferredValue(searchTerm);
 
   useEffect(() => {
     const fetchPermis = async () => {
@@ -218,23 +217,13 @@ const GestionPermisPage = () => {
     return matchesSearchTerm && matchesSuspendedFilter;
   });
 
-  // Pagination
-  const getPaginatedData = () => {
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    const endIndex = startIndex + itemsPerPage;
-    return filteredPermis.slice(startIndex, endIndex);
-  };
-
-  const getTotalPages = () => Math.ceil(filteredPermis.length / itemsPerPage);
-  const paginatedPermis = getPaginatedData();
-  const totalPages = getTotalPages();
-  const startIndex = (currentPage - 1) * itemsPerPage;
-  const endIndex = Math.min(startIndex + itemsPerPage, filteredPermis.length);
-
-  // Réinitialiser la page quand on change de recherche
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchTerm]);
+  const permisWindow = useVirtualTableWindow(filteredPermis, {
+    rowHeight: 50,
+    viewportHeight: 520,
+    overscan: 12,
+    threshold: 40,
+    resetKey: deferredSearchTerm,
+  });
 
   return (
     <>
@@ -317,35 +306,53 @@ const GestionPermisPage = () => {
               </div>
             ) : (
               <div>
-                <div className="w-full overflow-x-auto rounded-t-lg border">
-                  <Table className="w-full min-w-[900px]">
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>N° Permis</TableHead>
-                        <TableHead>Titulaire</TableHead>
-                        <TableHead>Type de permis</TableHead>
-                        <TableHead>Date d'émission</TableHead>
-                        <TableHead>Date d'expiration</TableHead>
-                        <TableHead>Statut</TableHead>
-                        <TableHead className="text-right">Actions</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {paginatedPermis.map((permis) => (
-                        <TableRow key={permis.id}>
-                          <TableCell className="font-medium">{permis.permitNumber}</TableCell>
-                          <TableCell>{permis.hunterFirstName} {permis.hunterLastName}</TableCell>
-                          <TableCell>{typePermisLabels[permis.type as TypePermis] || permis.type}</TableCell>
-                          <TableCell>
+                <div
+                  ref={permisWindow.scrollRef}
+                  onScroll={permisWindow.onScroll}
+                  className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-310px))] overflow-y-auto overscroll-y-contain rounded-t-lg border"
+                >
+                  <table className="w-full min-w-[880px] table-fixed text-sm divide-y divide-gray-200">
+                    <colgroup>
+                      <col className="w-[140px]" />
+                      <col className="w-[210px]" />
+                      <col className="w-[190px]" />
+                      <col className="w-[125px]" />
+                      <col className="w-[125px]" />
+                      <col className="w-[120px]" />
+                      <col className="w-[75px]" />
+                    </colgroup>
+                    <thead className="bg-slate-50 sticky top-0 z-10 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="px-4 py-3 text-left font-medium truncate">N° Permis</th>
+                        <th className="px-4 py-3 text-left font-medium truncate">Titulaire</th>
+                        <th className="px-4 py-3 text-left font-medium truncate">Type de permis</th>
+                        <th className="px-4 py-3 text-left font-medium truncate">Date d&apos;émission</th>
+                        <th className="px-4 py-3 text-left font-medium truncate">Date d&apos;expiration</th>
+                        <th className="px-4 py-3 text-left font-medium truncate">Statut</th>
+                        <th className="px-4 py-3 text-right font-medium truncate">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="bg-white divide-y divide-gray-100">
+                      {permisWindow.topSpacerHeight > 0 && (
+                        <tr aria-hidden="true" className="border-0">
+                          <td colSpan={7} className="p-0 border-0" style={{ height: permisWindow.topSpacerHeight }} />
+                        </tr>
+                      )}
+                      {permisWindow.visibleItems.map((permis) => (
+                        <tr key={permis.id} className="h-[50px] hover:bg-slate-50/70">
+                          <td className="px-4 py-2 font-medium truncate" title={permis.permitNumber}>{permis.permitNumber}</td>
+                          <td className="px-4 py-2 truncate" title={`${permis.hunterFirstName} ${permis.hunterLastName}`}>{permis.hunterFirstName} {permis.hunterLastName}</td>
+                          <td className="px-4 py-2 truncate" title={typePermisLabels[permis.type as TypePermis] || permis.type}>{typePermisLabels[permis.type as TypePermis] || permis.type}</td>
+                          <td className="px-4 py-2 whitespace-nowrap tabular-nums">
                             {new Date(permis.issueDate).toLocaleDateString('fr-FR')}
-                          </TableCell>
-                          <TableCell>
+                          </td>
+                          <td className="px-4 py-2 whitespace-nowrap tabular-nums">
                             {(() => { const ee = getEffectiveExpiry(permis); return ee ? new Date(ee).toLocaleDateString('fr-FR') : ''; })()}
-                          </TableCell>
-                          <TableCell>
+                          </td>
+                          <td className="px-4 py-2 whitespace-nowrap">
                             {getPermitStatutBadge(getDerivedStatus(permis))}
-                          </TableCell>
-                          <TableCell className="text-right">
+                          </td>
+                          <td className="px-4 py-2 text-right">
                             <Button
                               variant="ghost"
                               size="icon"
@@ -355,35 +362,24 @@ const GestionPermisPage = () => {
                             >
                               <Eye className="h-4 w-4" />
                             </Button>
-                          </TableCell>
-                        </TableRow>
+                          </td>
+                        </tr>
                       ))}
-                    </TableBody>
-                  </Table>
+                      {permisWindow.bottomSpacerHeight > 0 && (
+                        <tr aria-hidden="true" className="border-0">
+                          <td colSpan={7} className="p-0 border-0" style={{ height: permisWindow.bottomSpacerHeight }} />
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
                 </div>
                 {filteredPermis.length > 0 && (
-                  <div className="p-3 flex justify-between items-center text-sm bg-gray-50 border border-t-0 rounded-b-lg">
-                    <div className="text-muted-foreground">
-                      Affichage de {startIndex + 1} à {endIndex} sur {filteredPermis.length} permis
-                    </div>
-                    <div className="flex space-x-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
-                        disabled={currentPage === 1}
-                      >
-                        Précédent
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setCurrentPage(currentPage + 1)}
-                        disabled={currentPage >= totalPages}
-                      >
-                        Suivant
-                      </Button>
-                    </div>
+                  <div className="px-4 py-2.5 flex justify-between items-center text-xs text-muted-foreground bg-gray-50 border border-t-0 rounded-b-lg">
+                    <span>
+                      Total : <strong className="text-slate-900">{filteredPermis.length}</strong> permis
+                      {permisList.length !== filteredPermis.length ? ` sur ${permisList.length}` : ''}
+                    </span>
+                    <span className="text-[11px] text-slate-400">Liste continue</span>
                   </div>
                 )}
               </div>

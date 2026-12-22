@@ -25,7 +25,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
-import { usePagination } from "@/hooks/usePagination";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { departmentsByRegion, regionEnum } from "@/lib/constants";
 import { apiRequest } from "@/lib/queryClient";
 import { exportArrayToCsv } from "@/utils/export";
@@ -689,7 +689,6 @@ export default function AffectationsPage() {
     setFilterDomaineId("ALL");
     setFilterNiveau("ALL");
     setFilterStatut("ALL");
-    pagination.setPage(1);
   };
 
   const filtered = useMemo(() => {
@@ -720,14 +719,13 @@ export default function AffectationsPage() {
     });
   }, [affectations, searchQuery, filterDomaineId, filterNiveau, filterStatut, agentsById]);
 
-  const pagination = usePagination(filtered, { pageSize: 10 });
-
-  // Reset pagination if filters shrink result count below current page
-  useEffect(() => {
-    if (pagination.page > pagination.pageCount && pagination.pageCount >= 1) {
-      pagination.setPage(1);
-    }
-  }, [pagination.page, pagination.pageCount]);
+  const affectationsWindow = useVirtualTableWindow(filtered, {
+    rowHeight: 62,
+    viewportHeight: 520,
+    overscan: 12,
+    threshold: 40,
+    resetKey: `${searchQuery}|${filterDomaineId}|${filterNiveau}|${filterStatut}`,
+  });
 
   // ===== STATS RÉELLES =====
   const activeCount = affectations.filter((a) => a.active).length;
@@ -1233,7 +1231,6 @@ export default function AffectationsPage() {
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
-                  pagination.setPage(1);
                 }}
                 className="h-9 pl-9 pr-8"
               />
@@ -1242,7 +1239,6 @@ export default function AffectationsPage() {
                   type="button"
                   onClick={() => {
                     setSearchQuery("");
-                    pagination.setPage(1);
                   }}
                   title="Effacer la recherche"
                   aria-label="Effacer la recherche"
@@ -1257,7 +1253,6 @@ export default function AffectationsPage() {
               value={filterDomaineId}
               onValueChange={(v) => {
                 setFilterDomaineId(v);
-                pagination.setPage(1);
               }}
             >
               <SelectTrigger className="h-9">
@@ -1277,7 +1272,6 @@ export default function AffectationsPage() {
               value={filterNiveau}
               onValueChange={(v) => {
                 setFilterNiveau(v);
-                pagination.setPage(1);
               }}
             >
               <SelectTrigger className="h-9">
@@ -1295,7 +1289,6 @@ export default function AffectationsPage() {
               value={filterStatut}
               onValueChange={(v) => {
                 setFilterStatut(v);
-                pagination.setPage(1);
               }}
             >
               <SelectTrigger className="h-9">
@@ -1314,7 +1307,7 @@ export default function AffectationsPage() {
           <div className="p-12 text-center text-muted-foreground animate-pulse">
             Chargement des affectations...
           </div>
-        ) : pagination.currentItems.length === 0 ? (
+        ) : filtered.length === 0 ? (
           <div className="p-12 text-center text-muted-foreground space-y-2">
             <p className="font-medium text-foreground">Aucune affectation ne correspond aux critères.</p>
             {hasActiveFilters && (
@@ -1325,9 +1318,9 @@ export default function AffectationsPage() {
           </div>
         ) : (
           <>
-            {/* Vue Mobile (< md) : cartes empilées sans débordement */}
-            <div className="md:hidden divide-y divide-border">
-              {pagination.currentItems.map((a) => {
+            {/* Vue Mobile (< md) : cartes empilées avec défilement borné */}
+            <div className="md:hidden divide-y divide-border max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain">
+              {filtered.map((a) => {
                 const niveauMeta = NIVEAU_META[a.niveauHierarchique];
                 return (
                   <div key={a.id} className="p-4 space-y-3">
@@ -1388,67 +1381,85 @@ export default function AffectationsPage() {
             </div>
 
             {/* Vue Desktop / Tablette (>= md) */}
-            <div className="hidden md:block overflow-x-auto">
-              <Table>
-                <TableHeader className="bg-muted/30">
-                  <TableRow className="hover:bg-transparent border-border">
-                    <TableHead className="py-3.5 px-5 text-xs font-bold tracking-wider uppercase text-muted-foreground">
+            <div
+              ref={affectationsWindow.scrollRef}
+              onScroll={affectationsWindow.onScroll}
+              className="hidden md:block overflow-x-auto max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain"
+            >
+              <table className="w-full min-w-[920px] table-fixed text-sm divide-y divide-border/50">
+                <colgroup>
+                  <col className="w-[22%]" />
+                  <col className="w-[14%]" />
+                  <col className="w-[11%]" />
+                  <col className="w-[18%]" />
+                  <col className="w-[10%]" />
+                  <col className="w-[11%]" />
+                  <col className="w-[14%]" />
+                </colgroup>
+                <thead className="bg-muted/80 backdrop-blur sticky top-0 z-10 border-b border-border">
+                  <tr>
+                    <th className="py-3 px-4 text-left text-xs font-bold tracking-wider uppercase text-muted-foreground truncate">
                       Agent
-                    </TableHead>
-                    <TableHead className="py-3.5 px-5 text-xs font-bold tracking-wider uppercase text-muted-foreground">
+                    </th>
+                    <th className="py-3 px-4 text-left text-xs font-bold tracking-wider uppercase text-muted-foreground truncate">
                       Domaine
-                    </TableHead>
-                    <TableHead className="py-3.5 px-5 text-xs font-bold tracking-wider uppercase text-muted-foreground">
+                    </th>
+                    <th className="py-3 px-4 text-left text-xs font-bold tracking-wider uppercase text-muted-foreground truncate">
                       Niveau
-                    </TableHead>
-                    <TableHead className="py-3.5 px-5 text-xs font-bold tracking-wider uppercase text-muted-foreground">
+                    </th>
+                    <th className="py-3 px-4 text-left text-xs font-bold tracking-wider uppercase text-muted-foreground truncate">
                       Zone
-                    </TableHead>
-                    <TableHead className="py-3.5 px-5 text-xs font-bold tracking-wider uppercase text-muted-foreground">
+                    </th>
+                    <th className="py-3 px-4 text-left text-xs font-bold tracking-wider uppercase text-muted-foreground truncate">
                       Date
-                    </TableHead>
-                    <TableHead className="py-3.5 px-5 text-xs font-bold tracking-wider uppercase text-muted-foreground">
+                    </th>
+                    <th className="py-3 px-4 text-left text-xs font-bold tracking-wider uppercase text-muted-foreground truncate">
                       Statut
-                    </TableHead>
-                    <TableHead className="py-3.5 px-5 text-xs font-bold tracking-wider uppercase text-muted-foreground text-right">
+                    </th>
+                    <th className="py-3 px-4 text-right text-xs font-bold tracking-wider uppercase text-muted-foreground truncate">
                       Actions
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody className="divide-y divide-border/50">
-                  {pagination.currentItems.map((a) => {
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/50">
+                  {affectationsWindow.topSpacerHeight > 0 && (
+                    <tr aria-hidden="true" className="border-0">
+                      <td colSpan={7} className="p-0 border-0" style={{ height: affectationsWindow.topSpacerHeight }} />
+                    </tr>
+                  )}
+                  {affectationsWindow.visibleItems.map((a) => {
                     const niveauMeta = NIVEAU_META[a.niveauHierarchique];
                     return (
-                      <TableRow key={a.id} className="hover:bg-muted/30 transition-colors border-border/50">
-                        <TableCell className="py-3.5 px-5">
-                          <div className="flex items-center gap-3">
+                      <tr key={a.id} className="h-[62px] hover:bg-muted/30 transition-colors">
+                        <td className="py-2 px-4">
+                          <div className="flex items-center gap-3 min-w-0">
                             <div className="w-9 h-9 rounded-full bg-teal-500/10 border border-teal-500/20 flex items-center justify-center text-teal-700 font-bold text-xs shrink-0">
                               {a.agentMatricule ? a.agentMatricule.substring(0, 2).toUpperCase() : "AG"}
                             </div>
                             <div className="min-w-0">
-                              <div className="font-medium text-foreground">{a.agentMatricule || "Inconnu"}</div>
+                              <div className="font-medium text-foreground truncate">{a.agentMatricule || "Inconnu"}</div>
                               <div className="text-xs text-muted-foreground mt-0.5 truncate">{getDisplayName(a)}</div>
                             </div>
                           </div>
-                        </TableCell>
-                        <TableCell className="py-3.5 px-5 font-medium text-sm">
+                        </td>
+                        <td className="py-2 px-4 font-medium text-sm truncate" title={a.domaineNom || ""}>
                           {a.domaineNom || <span className="text-muted-foreground italic">Non défini</span>}
-                        </TableCell>
-                        <TableCell className="py-3.5 px-5">
+                        </td>
+                        <td className="py-2 px-4 whitespace-nowrap">
                           <Badge variant="outline" className={`text-xs ${niveauMeta?.badgeClass || ""}`}>
                             {niveauMeta?.label || a.niveauHierarchique}
                           </Badge>
-                        </TableCell>
-                        <TableCell className="py-3.5 px-5">
-                          <div className="flex items-center text-sm font-medium">
+                        </td>
+                        <td className="py-2 px-4">
+                          <div className="flex items-center text-sm font-medium min-w-0">
                             <MapPin className="w-3.5 h-3.5 mr-1.5 text-muted-foreground shrink-0" />
-                            <span>{getZoneDisplay(a)}</span>
+                            <span className="truncate" title={getZoneDisplay(a)}>{getZoneDisplay(a)}</span>
                           </div>
-                        </TableCell>
-                        <TableCell className="py-3.5 px-5 text-sm text-muted-foreground whitespace-nowrap">
+                        </td>
+                        <td className="py-2 px-4 text-sm text-muted-foreground whitespace-nowrap tabular-nums">
                           {a.dateAffectation ? new Date(a.dateAffectation).toLocaleDateString("fr-FR") : "-"}
-                        </TableCell>
-                        <TableCell className="py-3.5 px-5">
+                        </td>
+                        <td className="py-2 px-4 whitespace-nowrap">
                           <div className="flex items-center gap-2">
                             <Switch
                               checked={!!a.active}
@@ -1463,8 +1474,8 @@ export default function AffectationsPage() {
                               {a.active ? "Actif" : "Inactif"}
                             </span>
                           </div>
-                        </TableCell>
-                        <TableCell className="py-3.5 px-5 text-right whitespace-nowrap">
+                        </td>
+                        <td className="py-2 px-4 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
                             <Button
                               variant="outline"
@@ -1485,43 +1496,27 @@ export default function AffectationsPage() {
                               <Trash2 className="w-3.5 h-3.5" />
                             </Button>
                           </div>
-                        </TableCell>
-                      </TableRow>
+                        </td>
+                      </tr>
                     );
                   })}
-                </TableBody>
-              </Table>
+                  {affectationsWindow.bottomSpacerHeight > 0 && (
+                    <tr aria-hidden="true" className="border-0">
+                      <td colSpan={7} className="p-0 border-0" style={{ height: affectationsWindow.bottomSpacerHeight }} />
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
           </>
         )}
 
         {!isLoading && filtered.length > 0 && (
-          <div className="px-4 sm:px-6 py-4 border-t border-border bg-muted/10 flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
-            <span className="text-xs sm:text-sm text-muted-foreground font-medium">
-              Affichage {(pagination.page - 1) * 10 + 1}-{Math.min(pagination.page * 10, filtered.length)} sur{" "}
-              {filtered.length} affectation(s)
+          <div className="px-4 sm:px-6 py-2.5 border-t border-border bg-muted/10 flex items-center justify-between text-xs text-muted-foreground">
+            <span>
+              Total : <strong className="text-foreground">{filtered.length}</strong> affectation(s)
             </span>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => pagination.prevPage()}
-                disabled={pagination.page <= 1}
-              >
-                Précédent
-              </Button>
-              <Button variant="default" size="sm" className="bg-teal-600 text-white hover:bg-teal-600 min-w-[32px]">
-                {pagination.page}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => pagination.nextPage()}
-                disabled={pagination.page >= pagination.pageCount}
-              >
-                Suivant
-              </Button>
-            </div>
+            <span className="text-[11px] opacity-70">Liste continue</span>
           </div>
         )}
       </section>

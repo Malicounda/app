@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useDeferredValue } from "react";
 // ResponsivePage removed: layout provides page-frame centering
 import AddAgentForm from "@/components/agents/AddAgentForm";
 import {
@@ -31,14 +31,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow
-} from "@/components/ui/table";
-import {
     Tabs,
     TabsContent,
     TabsList,
@@ -46,8 +38,8 @@ import {
 } from "@/components/ui/tabs";
 import { useAuth } from "@/contexts/AuthContext";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { useToast } from "@/hooks/use-toast";
-import { usePagination } from "@/hooks/usePagination";
 import { departmentsByRegion, regionEnum } from "@/lib/constants";
 import { apiRequest } from "@/lib/queryClient";
 import { exportArrayToCsv } from "@/utils/export";
@@ -192,8 +184,21 @@ export default function AgentsPage() {
     return matchesRegion && matchesSearch;
   });
 
-  const regionalPagination = usePagination(filteredRegionalAgents, { pageSize: 10 });
-  const sectorPagination = usePagination(filteredSectorAgents, { pageSize: 10 });
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const regionalWindow = useVirtualTableWindow(filteredRegionalAgents, {
+    rowHeight: 52,
+    viewportHeight: 500,
+    overscan: 12,
+    threshold: 40,
+    resetKey: `${deferredSearchQuery}|${filterRegion}|regional`,
+  });
+  const sectorWindow = useVirtualTableWindow(filteredSectorAgents, {
+    rowHeight: 52,
+    viewportHeight: 500,
+    overscan: 12,
+    threshold: 40,
+    resetKey: `${deferredSearchQuery}|${filterRegion}|sector`,
+  });
 
   // Obtenir la liste des régions uniques parmi les agents
   const uniqueRegionsSet = new Set<string>();
@@ -460,97 +465,97 @@ export default function AgentsPage() {
                 </div>
               </div>
 
-              <div className="w-full overflow-x-auto border rounded-md">
-                <Table className="min-w-full text-sm">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Nom d'utilisateur</TableHead>
-                      <TableHead>Nom</TableHead>
-                      <TableHead className="hidden sm:table-cell">Prénom</TableHead>
-                      <TableHead>Région</TableHead>
-                      <TableHead className="hidden md:table-cell">Matricule</TableHead>
-                      <TableHead>Statut</TableHead>
-                      <TableHead className="text-right">Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
+              <div
+                ref={regionalWindow.scrollRef}
+                onScroll={regionalWindow.onScroll}
+                className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain border rounded-t-md"
+              >
+                <table className="w-full min-w-[780px] table-fixed text-sm divide-y divide-gray-200">
+                  <colgroup>
+                    <col className="w-[21%]" />
+                    <col className="w-[15%]" />
+                    <col className="w-[15%] hidden sm:table-column" />
+                    <col className="w-[16%]" />
+                    <col className="w-[13%] hidden md:table-column" />
+                    <col className="w-[10%]" />
+                    <col className="w-[70px]" />
+                  </colgroup>
+                  <thead className="bg-slate-50 sticky top-0 z-10 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3 text-left font-medium truncate">Nom d&apos;utilisateur</th>
+                      <th className="px-4 py-3 text-left font-medium truncate">Nom</th>
+                      <th className="px-4 py-3 text-left font-medium truncate hidden sm:table-cell">Prénom</th>
+                      <th className="px-4 py-3 text-left font-medium truncate">Région</th>
+                      <th className="px-4 py-3 text-left font-medium truncate hidden md:table-cell">Matricule</th>
+                      <th className="px-4 py-3 text-left font-medium truncate">Statut</th>
+                      <th className="px-4 py-3 text-right font-medium truncate">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="bg-white divide-y divide-gray-100">
                     {filteredRegionalAgents.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={7} className="text-center">
+                      <tr>
+                        <td colSpan={7} className="text-center py-6 text-muted-foreground">
                           Aucun agent régional trouvé
-                        </TableCell>
-                      </TableRow>
+                        </td>
+                      </tr>
                     ) : (
-                      regionalPagination.currentItems.map((agent) => (
-                        <TableRow key={agent.id}>
-                          <TableCell className="font-medium">
-                            <div className="flex items-center gap-2">
-                              <Avatar className="h-8 w-8">
-                                <AvatarFallback className="bg-green-600 text-white">
-                                  <User className="h-4 w-4" />
-                                </AvatarFallback>
-                              </Avatar>
-                              <span>{agent.username}</span>
-                            </div>
-                          </TableCell>
-                          <TableCell>{agent.lastName || "Non défini"}</TableCell>
-                          <TableCell className="hidden sm:table-cell">{agent.firstName || "Non défini"}</TableCell>
-                          <TableCell>
-                            <div className="flex items-center">
-                              <MapPin className="mr-1 h-4 w-4 text-muted-foreground" />
-                              {agent.region ? agent.region.toUpperCase() : "NON DÉFINI"}
-                            </div>
-                          </TableCell>
-                          <TableCell className="hidden md:table-cell">{agent.matricule || "Non défini"}</TableCell>
-                          <TableCell>
-                            <Badge variant={agent.isActive ? "default" : "destructive"}>
-                              {agent.isActive ? "Actif" : "Inactif"}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => viewAgentDetails(agent)}
-                              title="Voir les détails"
-                            >
-                              <Eye className="h-4 w-4" />
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))
+                      <>
+                        {regionalWindow.topSpacerHeight > 0 && (
+                          <tr aria-hidden="true" className="border-0">
+                            <td colSpan={7} className="p-0 border-0" style={{ height: regionalWindow.topSpacerHeight }} />
+                          </tr>
+                        )}
+                        {regionalWindow.visibleItems.map((agent) => (
+                          <tr key={agent.id} className="h-[52px] hover:bg-slate-50/70">
+                            <td className="px-4 py-2 font-medium">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Avatar className="h-8 w-8 shrink-0">
+                                  <AvatarFallback className="bg-green-600 text-white">
+                                    <User className="h-4 w-4" />
+                                  </AvatarFallback>
+                                </Avatar>
+                                <span className="truncate" title={agent.username}>{agent.username}</span>
+                              </div>
+                            </td>
+                            <td className="px-4 py-2 truncate">{agent.lastName || "Non défini"}</td>
+                            <td className="px-4 py-2 truncate hidden sm:table-cell">{agent.firstName || "Non défini"}</td>
+                            <td className="px-4 py-2">
+                              <div className="flex items-center min-w-0">
+                                <MapPin className="mr-1 h-4 w-4 text-muted-foreground shrink-0" />
+                                <span className="truncate">{agent.region ? agent.region.toUpperCase() : "NON DÉFINI"}</span>
+                              </div>
+                            </td>
+                            <td className="px-4 py-2 truncate hidden md:table-cell">{agent.matricule || "Non défini"}</td>
+                            <td className="px-4 py-2 whitespace-nowrap">
+                              <Badge variant={agent.isActive ? "default" : "destructive"}>
+                                {agent.isActive ? "Actif" : "Inactif"}
+                              </Badge>
+                            </td>
+                            <td className="px-4 py-2 text-right">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => viewAgentDetails(agent)}
+                                title="Voir les détails"
+                              >
+                                <Eye className="h-4 w-4" />
+                              </Button>
+                            </td>
+                          </tr>
+                        ))}
+                        {regionalWindow.bottomSpacerHeight > 0 && (
+                          <tr aria-hidden="true" className="border-0">
+                            <td colSpan={7} className="p-0 border-0" style={{ height: regionalWindow.bottomSpacerHeight }} />
+                          </tr>
+                        )}
+                      </>
                     )}
-                  </TableBody>
-                </Table>
+                  </tbody>
+                </table>
               </div>
-
-              <div className="mt-4 flex items-center justify-between gap-2">
-                <div className="text-xs text-muted-foreground">
-                  {regionalPagination.total > 0
-                    ? `${regionalPagination.rangeFrom}-${regionalPagination.rangeTo} sur ${regionalPagination.total}`
-                    : `0 sur 0`}
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => regionalPagination.prevPage()}
-                    disabled={regionalPagination.page <= 1}
-                  >
-                    Précédent
-                  </Button>
-                  <div className="text-sm text-muted-foreground">
-                    Page {regionalPagination.page} / {regionalPagination.pageCount}
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => regionalPagination.nextPage()}
-                    disabled={regionalPagination.page >= regionalPagination.pageCount}
-                  >
-                    Suivant
-                  </Button>
-                </div>
+              <div className="px-4 py-2 flex items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50 border border-t-0 rounded-b-md">
+                <span>Total : <strong className="text-slate-900">{filteredRegionalAgents.length}</strong> agent(s) régional(aux)</span>
+                <span className="text-[11px] text-slate-400">Liste continue</span>
               </div>
             </TabsContent>
 
@@ -607,99 +612,100 @@ export default function AgentsPage() {
                 </div>
               </div>
 
-              <div className="w-full overflow-x-auto border rounded-md">
-                <Table className="min-w-full text-sm">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Nom d'utilisateur</TableHead>
-                      <TableHead>Nom</TableHead>
-                      <TableHead className="hidden sm:table-cell">Prénom</TableHead>
-                      <TableHead>Région</TableHead>
-                      <TableHead>Secteur</TableHead>
-                      <TableHead className="hidden md:table-cell">Matricule</TableHead>
-                      <TableHead>Statut</TableHead>
-                      <TableHead className="text-right">Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
+              <div
+                ref={sectorWindow.scrollRef}
+                onScroll={sectorWindow.onScroll}
+                className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain border rounded-t-md"
+              >
+                <table className="w-full min-w-[820px] table-fixed text-sm divide-y divide-gray-200">
+                  <colgroup>
+                    <col className="w-[19%]" />
+                    <col className="w-[13%]" />
+                    <col className="w-[13%] hidden sm:table-column" />
+                    <col className="w-[14%]" />
+                    <col className="w-[14%]" />
+                    <col className="w-[11%] hidden md:table-column" />
+                    <col className="w-[9%]" />
+                    <col className="w-[68px]" />
+                  </colgroup>
+                  <thead className="bg-slate-50 sticky top-0 z-10 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3 text-left font-medium truncate">Nom d&apos;utilisateur</th>
+                      <th className="px-4 py-3 text-left font-medium truncate">Nom</th>
+                      <th className="px-4 py-3 text-left font-medium truncate hidden sm:table-cell">Prénom</th>
+                      <th className="px-4 py-3 text-left font-medium truncate">Région</th>
+                      <th className="px-4 py-3 text-left font-medium truncate">Secteur</th>
+                      <th className="px-4 py-3 text-left font-medium truncate hidden md:table-cell">Matricule</th>
+                      <th className="px-4 py-3 text-left font-medium truncate">Statut</th>
+                      <th className="px-4 py-3 text-right font-medium truncate">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="bg-white divide-y divide-gray-100">
                     {filteredSectorAgents.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={8} className="text-center">
+                      <tr>
+                        <td colSpan={8} className="text-center py-6 text-muted-foreground">
                           Aucun agent de secteur trouvé
-                        </TableCell>
-                      </TableRow>
+                        </td>
+                      </tr>
                     ) : (
-                      sectorPagination.currentItems.map((agent) => (
-                        <TableRow key={agent.id}>
-                          <TableCell className="font-medium">
-                            <div className="flex items-center gap-2">
-                              <Avatar className="h-8 w-8">
-                                <AvatarFallback className="bg-green-600 text-white">
-                                  <User className="h-4 w-4" />
-                                </AvatarFallback>
-                              </Avatar>
-                              <span>{agent.username}</span>
-                            </div>
-                          </TableCell>
-                          <TableCell>{agent.lastName || "Non défini"}</TableCell>
-                          <TableCell className="hidden sm:table-cell">{agent.firstName || "Non défini"}</TableCell>
-                          <TableCell>
-                            <div className="flex items-center">
-                              <MapPin className="mr-1 h-4 w-4 text-muted-foreground" />
-                              {agent.region ? agent.region.toUpperCase() : "NON DÉFINI"}
-                            </div>
-                          </TableCell>
-                          <TableCell>{agent.departement || "Non défini"}</TableCell>
-                          <TableCell className="hidden md:table-cell">{agent.matricule || "Non défini"}</TableCell>
-                          <TableCell>
-                            <Badge variant={agent.isActive ? "default" : "destructive"}>
-                              {agent.isActive ? "Actif" : "Inactif"}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => viewAgentDetails(agent)}
-                              title="Voir les détails"
-                            >
-                              <Eye className="h-4 w-4" />
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))
+                      <>
+                        {sectorWindow.topSpacerHeight > 0 && (
+                          <tr aria-hidden="true" className="border-0">
+                            <td colSpan={8} className="p-0 border-0" style={{ height: sectorWindow.topSpacerHeight }} />
+                          </tr>
+                        )}
+                        {sectorWindow.visibleItems.map((agent) => (
+                          <tr key={agent.id} className="h-[52px] hover:bg-slate-50/70">
+                            <td className="px-4 py-2 font-medium">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Avatar className="h-8 w-8 shrink-0">
+                                  <AvatarFallback className="bg-green-600 text-white">
+                                    <User className="h-4 w-4" />
+                                  </AvatarFallback>
+                                </Avatar>
+                                <span className="truncate" title={agent.username}>{agent.username}</span>
+                              </div>
+                            </td>
+                            <td className="px-4 py-2 truncate">{agent.lastName || "Non défini"}</td>
+                            <td className="px-4 py-2 truncate hidden sm:table-cell">{agent.firstName || "Non défini"}</td>
+                            <td className="px-4 py-2">
+                              <div className="flex items-center min-w-0">
+                                <MapPin className="mr-1 h-4 w-4 text-muted-foreground shrink-0" />
+                                <span className="truncate">{agent.region ? agent.region.toUpperCase() : "NON DÉFINI"}</span>
+                              </div>
+                            </td>
+                            <td className="px-4 py-2 truncate">{agent.departement || "Non défini"}</td>
+                            <td className="px-4 py-2 truncate hidden md:table-cell">{agent.matricule || "Non défini"}</td>
+                            <td className="px-4 py-2 whitespace-nowrap">
+                              <Badge variant={agent.isActive ? "default" : "destructive"}>
+                                {agent.isActive ? "Actif" : "Inactif"}
+                              </Badge>
+                            </td>
+                            <td className="px-4 py-2 text-right">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => viewAgentDetails(agent)}
+                                title="Voir les détails"
+                              >
+                                <Eye className="h-4 w-4" />
+                              </Button>
+                            </td>
+                          </tr>
+                        ))}
+                        {sectorWindow.bottomSpacerHeight > 0 && (
+                          <tr aria-hidden="true" className="border-0">
+                            <td colSpan={8} className="p-0 border-0" style={{ height: sectorWindow.bottomSpacerHeight }} />
+                          </tr>
+                        )}
+                      </>
                     )}
-                  </TableBody>
-                </Table>
+                  </tbody>
+                </table>
               </div>
-
-              <div className="mt-4 flex items-center justify-between gap-2">
-                <div className="text-xs text-muted-foreground">
-                  {sectorPagination.total > 0
-                    ? `${sectorPagination.rangeFrom}-${sectorPagination.rangeTo} sur ${sectorPagination.total}`
-                    : `0 sur 0`}
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => sectorPagination.prevPage()}
-                    disabled={sectorPagination.page <= 1}
-                  >
-                    Précédent
-                  </Button>
-                  <div className="text-sm text-muted-foreground">
-                    Page {sectorPagination.page} / {sectorPagination.pageCount}
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => sectorPagination.nextPage()}
-                    disabled={sectorPagination.page >= sectorPagination.pageCount}
-                  >
-                    Suivant
-                  </Button>
-                </div>
+              <div className="px-4 py-2 flex items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50 border border-t-0 rounded-b-md">
+                <span>Total : <strong className="text-slate-900">{filteredSectorAgents.length}</strong> agent(s) de secteur</span>
+                <span className="text-[11px] text-slate-400">Liste continue</span>
               </div>
             </TabsContent>
           </Tabs>

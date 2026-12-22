@@ -62,6 +62,7 @@ import {
     TabsTrigger,
 } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { useAuth } from "@/contexts/AuthContext";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { isUserSuperAdmin } from "@/utils/navigation";
@@ -69,6 +70,37 @@ import { apiRequest } from "@/lib/queryClient";
 import { exportArrayToCsv } from "@/utils/export";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Filter, KeyRound, Laptop, LayoutGrid, MapPin, Settings2, Users as UsersIcon } from "lucide-react";
+
+function VirtualScrollWrapper<T>({
+  items,
+  rowHeight,
+  resetKey,
+  className,
+  children,
+}: {
+  items: readonly T[];
+  rowHeight: number;
+  resetKey: string;
+  className: string;
+  children: (win: {
+    visibleItems: T[];
+    topSpacerHeight: number;
+    bottomSpacerHeight: number;
+  }) => React.ReactNode;
+}) {
+  const win = useVirtualTableWindow(items, {
+    rowHeight,
+    viewportHeight: 520,
+    overscan: 12,
+    threshold: 40,
+    resetKey,
+  });
+  return (
+    <div ref={win.scrollRef} onScroll={win.onScroll} className={className}>
+      {children(win)}
+    </div>
+  );
+}
 
 type UserActivitySummary = {
   userId: number;
@@ -870,41 +902,53 @@ export default function Accounts() {
           </div>
         )}
 
-        <div className="w-full max-h-[60vh] overflow-y-auto overflow-x-auto border border-gray-200 rounded-md bg-white">
-          <Table className="min-w-full text-sm">
-          <TableHeader className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur border-b">
-            <TableRow>
+        <VirtualScrollWrapper
+          items={filteredList}
+          rowHeight={60}
+          resetKey={`${tab}|${searchTerm}|${onlyOnline ? "1" : "0"}`}
+          className="w-full max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overflow-x-auto overscroll-y-contain border border-gray-200 rounded-md bg-white"
+        >
+          {({ visibleItems, topSpacerHeight, bottomSpacerHeight }) => (
+          <table className="w-full min-w-[1080px] table-fixed text-sm border-collapse">
+          <thead className="sticky top-0 z-10 bg-slate-50 border-b text-xs text-muted-foreground">
+            <tr className="border-b">
               {allowBulkSelect && (
-                <TableHead className="w-10 text-center">
+                <th className="w-10 h-11 px-2 text-center font-medium">
                   <Checkbox
                     checked={allEligibleSelected ? true : someSelected ? "indeterminate" : false}
                     disabled={eligibleIds.length === 0}
                     onCheckedChange={() => toggleSelectAllInTab(tab, eligibleIds)}
                     aria-label="Tout sélectionner dans cet onglet"
                   />
-                </TableHead>
+                </th>
               )}
-              {!hideId && (<TableHead className="hidden md:table-cell">ID</TableHead>)}
-              <TableHead>Nom d'utilisateur</TableHead>
-              <TableHead>Nom</TableHead>
-              <TableHead className="hidden sm:table-cell">Prénom</TableHead>
-              <TableHead className="hidden md:table-cell">Email</TableHead>
-              <TableHead>Téléphone</TableHead>
-              <TableHead className="hidden sm:table-cell">Région</TableHead>
-              <TableHead className="hidden lg:table-cell">Présence &amp; Appareil</TableHead>
-              <TableHead className="hidden xl:table-cell">Sécurité MDP</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
+              {!hideId && (<th className="hidden md:table-cell w-[64px] h-11 px-3 text-left font-medium truncate">ID</th>)}
+              <th className="w-[215px] h-11 px-3 text-left font-medium truncate">Nom d&apos;utilisateur</th>
+              <th className="w-[115px] h-11 px-3 text-left font-medium truncate">Nom</th>
+              <th className="hidden sm:table-cell w-[115px] h-11 px-3 text-left font-medium truncate">Prénom</th>
+              <th className="hidden md:table-cell w-[185px] h-11 px-3 text-left font-medium truncate">Email</th>
+              <th className="w-[120px] h-11 px-3 text-left font-medium truncate">Téléphone</th>
+              <th className="hidden sm:table-cell w-[105px] h-11 px-3 text-left font-medium truncate">Région</th>
+              <th className="hidden lg:table-cell w-[175px] h-11 px-3 text-left font-medium truncate">Présence &amp; Appareil</th>
+              <th className="hidden xl:table-cell w-[125px] h-11 px-3 text-left font-medium truncate">Sécurité MDP</th>
+              <th className="text-right w-[105px] h-11 px-3 font-medium truncate">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
             {filteredList.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={emptyColSpan} className="text-center py-8 text-muted-foreground">
+              <tr>
+                <td colSpan={emptyColSpan} className="text-center py-8 text-muted-foreground">
                   {onlyOnline ? "Aucun utilisateur actuellement en ligne dans cet onglet" : "Aucun utilisateur trouvé"}
-                </TableCell>
-              </TableRow>
+                </td>
+              </tr>
             ) : (
-              filteredList.map((user) => {
+              <>
+              {topSpacerHeight > 0 && (
+                <tr aria-hidden="true" className="border-0">
+                  <td colSpan={emptyColSpan} className="p-0 border-0" style={{ height: topSpacerHeight }} />
+                </tr>
+              )}
+              {visibleItems.map((user) => {
                 const isProtectedAdmin = user.role === 'admin' || Boolean((user as any).isSuperAdmin);
                 const isSelected = allowBulkSelect && selectedIds.includes(user.id);
                 return (
@@ -1086,11 +1130,18 @@ export default function Accounts() {
                   </TableCell>
                 </TableRow>
                 );
-              })
+              })}
+              {bottomSpacerHeight > 0 && (
+                <tr aria-hidden="true" className="border-0">
+                  <td colSpan={emptyColSpan} className="p-0 border-0" style={{ height: bottomSpacerHeight }} />
+                </tr>
+              )}
+              </>
             )}
-          </TableBody>
-          </Table>
-        </div>
+          </tbody>
+          </table>
+          )}
+        </VirtualScrollWrapper>
 
         <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50/70 border rounded-md">
           <span>
@@ -1163,38 +1214,50 @@ export default function Accounts() {
           </div>
         )}
 
-        <div className="w-full max-h-[60vh] overflow-y-auto overflow-x-auto border border-gray-200 rounded-md bg-white">
-          <Table className="min-w-full text-sm">
-          <TableHeader className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur border-b">
-            <TableRow>
-              <TableHead className="w-10 text-center">
+        <VirtualScrollWrapper
+          items={filteredGuides}
+          rowHeight={60}
+          resetKey={`guides|${searchTerm}|${onlyOnline ? "1" : "0"}`}
+          className="w-full max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overflow-x-auto overscroll-y-contain border border-gray-200 rounded-md bg-white"
+        >
+          {({ visibleItems, topSpacerHeight, bottomSpacerHeight }) => (
+          <table className="w-full min-w-[1060px] table-fixed text-sm border-collapse">
+          <thead className="sticky top-0 z-10 bg-slate-50 border-b text-xs text-muted-foreground">
+            <tr className="border-b">
+              <th className="w-10 h-11 px-2 text-center font-medium">
                 <Checkbox
                   checked={allSelected ? true : someSelected ? "indeterminate" : false}
                   disabled={eligibleIds.length === 0}
                   onCheckedChange={() => toggleSelectAllInTab("guides", eligibleIds)}
                   aria-label="Tout sélectionner les guides de chasse"
                 />
-              </TableHead>
-              <TableHead>Nom d'utilisateur</TableHead>
-              <TableHead>Nom</TableHead>
-              <TableHead>Prénom</TableHead>
-              <TableHead>Téléphone</TableHead>
-              <TableHead>Zone/Lieu</TableHead>
-              <TableHead>Région</TableHead>
-              <TableHead>N° Pièce d'identité</TableHead>
-              <TableHead className="hidden lg:table-cell">Présence &amp; Appareil</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
+              </th>
+              <th className="w-[205px] h-11 px-3 text-left font-medium truncate">Nom d&apos;utilisateur</th>
+              <th className="w-[115px] h-11 px-3 text-left font-medium truncate">Nom</th>
+              <th className="w-[115px] h-11 px-3 text-left font-medium truncate">Prénom</th>
+              <th className="w-[120px] h-11 px-3 text-left font-medium truncate">Téléphone</th>
+              <th className="w-[120px] h-11 px-3 text-left font-medium truncate">Zone/Lieu</th>
+              <th className="w-[105px] h-11 px-3 text-left font-medium truncate">Région</th>
+              <th className="w-[135px] h-11 px-3 text-left font-medium truncate">N° Pièce d&apos;identité</th>
+              <th className="hidden lg:table-cell w-[170px] h-11 px-3 text-left font-medium truncate">Présence &amp; Appareil</th>
+              <th className="text-right w-[105px] h-11 px-3 font-medium truncate">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
             {filteredGuides.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={emptyColSpan} className="text-center py-8 text-muted-foreground">
+              <tr>
+                <td colSpan={emptyColSpan} className="text-center py-8 text-muted-foreground">
                   {onlyOnline ? "Aucun guide de chasse actuellement en ligne" : "Aucun guide de chasse trouvé"}
-                </TableCell>
-              </TableRow>
+                </td>
+              </tr>
             ) : (
-              filteredGuides.map((guide) => {
+              <>
+              {topSpacerHeight > 0 && (
+                <tr aria-hidden="true" className="border-0">
+                  <td colSpan={emptyColSpan} className="p-0 border-0" style={{ height: topSpacerHeight }} />
+                </tr>
+              )}
+              {visibleItems.map((guide) => {
                 const linkedUser = findGuideUser(guide);
                 const act = linkedUser ? userActivityMap.get(linkedUser.id) : (guide.userId ? userActivityMap.get(guide.userId) : undefined);
                 const online = Boolean(act?.isOnline);
@@ -1295,11 +1358,18 @@ export default function Accounts() {
                   </TableCell>
                 </TableRow>
                 );
-              })
+              })}
+              {bottomSpacerHeight > 0 && (
+                <tr aria-hidden="true" className="border-0">
+                  <td colSpan={emptyColSpan} className="p-0 border-0" style={{ height: bottomSpacerHeight }} />
+                </tr>
+              )}
+              </>
             )}
-          </TableBody>
-        </Table>
-        </div>
+          </tbody>
+        </table>
+        )}
+        </VirtualScrollWrapper>
 
         <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50/70 border rounded-md">
           <span>

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useDeferredValue, useEffect, useState } from "react";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -201,8 +202,7 @@ export default function History() {
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [selectedHunterCategory, setSelectedHunterCategory] = useState<string>("all");
   const [currentTab, setCurrentTab] = useState("all");
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
+
 
   const activeDomainCode = (() => {
     try {
@@ -443,16 +443,21 @@ export default function History() {
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
   );
   const activeListLength = isDeclarationsTab ? sortedDeclarations.length : sortedHistory.length;
-  const totalPages = Math.max(1, Math.ceil(activeListLength / itemsPerPage));
-  const safePage = Math.min(currentPage, totalPages);
-  const startIndex = (safePage - 1) * itemsPerPage;
-  const endIndex = Math.min(startIndex + itemsPerPage, activeListLength);
-  const paginatedHistory = sortedHistory.slice(startIndex, endIndex);
-  const paginatedDeclarations = sortedDeclarations.slice(startIndex, endIndex);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, selectedOperation, selectedEntityType, selectedDate, selectedHunterCategory, currentTab]);
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const historyWindow = useVirtualTableWindow(sortedHistory, {
+    rowHeight: 58,
+    viewportHeight: 520,
+    overscan: 12,
+    threshold: 40,
+    resetKey: `${deferredSearchQuery}|${selectedOperation}|${selectedEntityType}|${selectedDate}|${selectedHunterCategory}|${currentTab}`,
+  });
+  const declarationsWindow = useVirtualTableWindow(sortedDeclarations, {
+    rowHeight: 64,
+    viewportHeight: 520,
+    overscan: 12,
+    threshold: 40,
+    resetKey: `${deferredSearchQuery}|${selectedDate}|${selectedHunterCategory}|decl`,
+  });
 
   const getEntityTypeColor = (entityType: string) => {
     switch (entityType) {
@@ -743,22 +748,40 @@ export default function History() {
       </Tabs>
 
       <Card className="overflow-hidden">
-        <div className="w-full overflow-x-auto table-container">
-          {isDeclarationsTab ? (
-            <table className="w-full min-w-[960px] text-sm table-sticky">
-              <thead className="bg-gray-50 text-left text-gray-600">
+        {isDeclarationsTab ? (
+          <div
+            ref={declarationsWindow.scrollRef}
+            onScroll={declarationsWindow.onScroll}
+            className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-330px))] overflow-y-auto overscroll-y-contain"
+          >
+            <table className="w-full min-w-[960px] table-fixed text-sm">
+              <colgroup>
+                <col className="w-[150px]" />
+                <col className="w-[180px]" />
+                <col className="w-[175px]" />
+                <col className="w-[155px]" />
+                <col className="w-[130px]" />
+                <col className="w-[170px]" />
+              </colgroup>
+              <thead className="bg-gray-50 text-left text-gray-600 sticky top-0 z-10 shadow-[0_1px_0_0_rgba(229,231,235,1)]">
                 <tr>
-                  <th className="py-4 px-5 font-medium">Date et Heure</th>
-                  <th className="py-4 px-5 font-medium">Espèce &amp; Prélèvement</th>
-                  <th className="py-4 px-5 font-medium">Chasseur / Statut</th>
-                  <th className="py-4 px-5 font-medium">Guide / Déclarant</th>
-                  <th className="py-4 px-5 font-medium">Permis</th>
-                  <th className="py-4 px-5 font-medium">Lieu de prélèvement</th>
+                  <th className="py-3 px-4 font-medium truncate">Date et Heure</th>
+                  <th className="py-3 px-4 font-medium truncate">Espèce &amp; Prélèvement</th>
+                  <th className="py-3 px-4 font-medium truncate">Chasseur / Statut</th>
+                  <th className="py-3 px-4 font-medium truncate">Guide / Déclarant</th>
+                  <th className="py-3 px-4 font-medium truncate">Permis</th>
+                  <th className="py-3 px-4 font-medium truncate">Lieu de prélèvement</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200">
-                {paginatedDeclarations.length > 0 ? (
-                  paginatedDeclarations.map((decl) => {
+                {sortedDeclarations.length > 0 ? (
+                  <>
+                  {declarationsWindow.topSpacerHeight > 0 && (
+                    <tr aria-hidden="true" className="border-0">
+                      <td colSpan={6} className="p-0 border-0" style={{ height: declarationsWindow.topSpacerHeight }} />
+                    </tr>
+                  )}
+                  {declarationsWindow.visibleItems.map((decl) => {
                     const dateVal = decl.huntingDate || decl.createdAt;
                     const geoParts = Array.from(
                       new Set(
@@ -862,7 +885,13 @@ export default function History() {
                         </td>
                       </tr>
                     );
-                  })
+                  })}
+                  {declarationsWindow.bottomSpacerHeight > 0 && (
+                    <tr aria-hidden="true" className="border-0">
+                      <td colSpan={6} className="p-0 border-0" style={{ height: declarationsWindow.bottomSpacerHeight }} />
+                    </tr>
+                  )}
+                  </>
                 ) : (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-gray-500">
@@ -874,20 +903,39 @@ export default function History() {
                 )}
               </tbody>
             </table>
+          </div>
           ) : (
-          <table className="w-full min-w-[760px] text-sm table-sticky">
-            <thead className="bg-gray-50 text-left text-gray-600">
+          <div
+            ref={historyWindow.scrollRef}
+            onScroll={historyWindow.onScroll}
+            className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-330px))] overflow-y-auto overscroll-y-contain"
+          >
+          <table className="w-full min-w-[880px] table-fixed text-sm">
+            <colgroup>
+              <col className="w-[155px]" />
+              <col className="w-[165px]" />
+              <col className="w-[115px]" />
+              <col className="w-[185px]" />
+              <col className="w-[260px]" />
+            </colgroup>
+            <thead className="bg-gray-50 text-left text-gray-600 sticky top-0 z-10 shadow-[0_1px_0_0_rgba(229,231,235,1)]">
               <tr>
-                <th className="py-4 px-6 font-medium">Date et Heure</th>
-                <th className="py-4 px-6 font-medium">Opération</th>
-                <th className="py-4 px-6 font-medium">Type</th>
-                <th className="py-4 px-6 font-medium">Acteur</th>
-                <th className="py-4 px-6 font-medium">Détails</th>
+                <th className="py-3 px-4 font-medium truncate">Date et Heure</th>
+                <th className="py-3 px-4 font-medium truncate">Opération</th>
+                <th className="py-3 px-4 font-medium truncate">Type</th>
+                <th className="py-3 px-4 font-medium truncate">Acteur</th>
+                <th className="py-3 px-4 font-medium truncate">Détails</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-200">
-              {paginatedHistory.length > 0 ? (
-                paginatedHistory.map((event) => {
+              {sortedHistory.length > 0 ? (
+                <>
+                {historyWindow.topSpacerHeight > 0 && (
+                  <tr aria-hidden="true" className="border-0">
+                    <td colSpan={5} className="p-0 border-0" style={{ height: historyWindow.topSpacerHeight }} />
+                  </tr>
+                )}
+                {historyWindow.visibleItems.map((event) => {
                   const actorName = getActorDisplayName(event);
                   const roleLabel = getRoleDisplayLabel(event);
                   const affectation = getActorAffectation(event);
@@ -931,7 +979,13 @@ export default function History() {
                       </td>
                     </tr>
                   );
-                })
+                })}
+                {historyWindow.bottomSpacerHeight > 0 && (
+                  <tr aria-hidden="true" className="border-0">
+                    <td colSpan={5} className="p-0 border-0" style={{ height: historyWindow.bottomSpacerHeight }} />
+                  </tr>
+                )}
+                </>
               ) : (
                 <tr>
                   <td colSpan={5} className="py-8 text-center text-gray-500">
@@ -941,31 +995,14 @@ export default function History() {
               )}
             </tbody>
           </table>
+          </div>
           )}
-        </div>
         {activeListLength > 0 && (
-          <div className="p-4 flex justify-between items-center text-sm bg-gray-50 border-t">
-            <div className="text-muted-foreground">
-              Affichage de {startIndex + 1} à {endIndex} sur {activeListLength} {isDeclarationsTab ? "déclarations" : "événements"}
-            </div>
-            <div className="flex space-x-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setCurrentPage(Math.max(1, safePage - 1))}
-                disabled={safePage === 1}
-              >
-                Précédent
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setCurrentPage(safePage + 1)}
-                disabled={safePage >= totalPages}
-              >
-                Suivant
-              </Button>
-            </div>
+          <div className="px-4 py-2.5 flex justify-between items-center text-xs bg-gray-50 border-t text-muted-foreground">
+            <span>
+              Total : <strong className="text-slate-900">{activeListLength}</strong> {isDeclarationsTab ? "déclaration(s)" : "événement(s)"}
+            </span>
+            <span className="text-[11px] text-slate-400">Liste continue</span>
           </div>
         )}
       </Card>

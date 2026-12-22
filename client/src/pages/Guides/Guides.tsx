@@ -21,6 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { HuntingGuide } from "@shared/schema";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -38,7 +39,7 @@ import {
     Unlink,
     UserX
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useDeferredValue, useState } from "react";
 
 type GuideWithAssociationCounts = HuntingGuide & {
   username?: string;
@@ -102,12 +103,11 @@ export default function GuidesPage() {
   } | null>(null);
 
   const [searchTerm, setSearchTerm] = useState("");
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   const [processing, setProcessing] = useState<{[key: number]: boolean}>({});
   const [guideToDelete, setGuideToDelete] = useState<GuideWithAssociationCounts | null>(null);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
   const [activeTab, setActiveTab] = useState("all");
-  const itemsPerPage = 10;
 
   // Récupération des guides de chasse
   const { data: guides = [], isLoading } = useQuery<GuideWithAssociationCounts[]>({
@@ -178,23 +178,20 @@ export default function GuidesPage() {
     );
   });
 
-  // Pagination
-  const getPaginatedData = () => {
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    const endIndex = startIndex + itemsPerPage;
-    return filteredGuides.slice(startIndex, endIndex);
-  };
+  const displayedGuides =
+    activeTab === "active"
+      ? filteredGuides.filter((g) => g.isActive)
+      : activeTab === "inactive"
+        ? filteredGuides.filter((g) => !g.isActive)
+        : filteredGuides;
 
-  const getTotalPages = () => Math.ceil(filteredGuides.length / itemsPerPage);
-  const paginatedGuides = getPaginatedData();
-  const totalPages = getTotalPages();
-  const startIndex = (currentPage - 1) * itemsPerPage;
-  const endIndex = Math.min(startIndex + itemsPerPage, filteredGuides.length);
-
-  // Réinitialiser la page quand on change de recherche ou d'onglet
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchTerm, activeTab]);
+  const guidesWindow = useVirtualTableWindow(displayedGuides, {
+    rowHeight: 54,
+    viewportHeight: 520,
+    overscan: 12,
+    threshold: 40,
+    resetKey: `${deferredSearchTerm}|${activeTab}`,
+  });
 
   // Mutation pour supprimer définitivement un guide
   const deleteGuideMutation = useMutation({
@@ -251,55 +248,69 @@ export default function GuidesPage() {
     }
   };
 
-  // Rendu du tableau de guides
+  // Rendu du tableau virtualisé de guides (liste continue avec barre dédiée)
   const renderGuidesTable = (guides: GuideWithAssociationCounts[]) => {
-    // Pagination spécifique pour les guides filtrés passés en paramètre
-    const startIdx = (currentPage - 1) * itemsPerPage;
-    const endIdx = startIdx + itemsPerPage;
-    const paginatedData = guides.slice(startIdx, endIdx);
-    const totalPgs = Math.ceil(guides.length / itemsPerPage);
-
     return (
-      <div className="border rounded-md overflow-x-auto">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>ID</TableHead>
-              <TableHead>Nom</TableHead>
-              <TableHead>Téléphone</TableHead>
-              <TableHead>Département</TableHead>
-              <TableHead>Région</TableHead>
-              <TableHead>N° pièce d'identité</TableHead>
-              <TableHead>Statut</TableHead>
-              <TableHead>Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {paginatedData.map((guide) => {
+      <div className="border rounded-md overflow-hidden">
+        <div
+          ref={guidesWindow.scrollRef}
+          onScroll={guidesWindow.onScroll}
+          className="overflow-x-auto max-h-[max(260px,calc(100dvh-310px))] overflow-y-auto overscroll-y-contain"
+        >
+        <table className="w-full min-w-[920px] table-fixed text-sm divide-y divide-slate-200">
+          <colgroup>
+            <col className="w-[75px]" />
+            <col className="w-[180px]" />
+            <col className="w-[125px]" />
+            <col className="w-[125px]" />
+            <col className="w-[115px]" />
+            <col className="w-[130px]" />
+            <col className="w-[82px]" />
+            <col className="w-[190px]" />
+          </colgroup>
+          <thead className="bg-slate-50 sticky top-0 z-10 text-xs uppercase text-slate-500">
+            <tr>
+              <th className="px-3 py-3 text-left font-medium truncate">ID</th>
+              <th className="px-3 py-3 text-left font-medium truncate">Nom</th>
+              <th className="px-3 py-3 text-left font-medium truncate">Téléphone</th>
+              <th className="px-3 py-3 text-left font-medium truncate">Département</th>
+              <th className="px-3 py-3 text-left font-medium truncate">Région</th>
+              <th className="px-3 py-3 text-left font-medium truncate">N° pièce d&apos;identité</th>
+              <th className="px-3 py-3 text-left font-medium truncate">Statut</th>
+              <th className="px-3 py-3 text-left font-medium truncate">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="bg-white divide-y divide-slate-100">
+            {guidesWindow.topSpacerHeight > 0 && (
+              <tr aria-hidden="true" className="border-0">
+                <td colSpan={8} className="p-0 border-0" style={{ height: guidesWindow.topSpacerHeight }} />
+              </tr>
+            )}
+            {guidesWindow.visibleItems.map((guide) => {
               const activeCount = Number(guide.activeHuntersCount ?? 0);
               const totalCount = Number(guide.totalAssociationsCount ?? 0);
               const deptDisplay = guide.departement || guide.zone || "";
               return (
-              <TableRow key={guide.id}>
-                <TableCell>
+              <tr key={guide.id} className="h-[54px] hover:bg-slate-50/70">
+                <td className="px-3 py-2">
                   <IdBadge id={guide.id} type="guide" />
-                </TableCell>
-                <TableCell>
+                </td>
+                <td className="px-3 py-2 truncate" title={`${guide.lastName} ${guide.firstName}`}>
                   <span className="font-medium">{guide.lastName}</span> {guide.firstName}
-                </TableCell>
-                <TableCell>{guide.phone}</TableCell>
-                <TableCell>{deptDisplay}</TableCell>
-                <TableCell>{guide.region}</TableCell>
-                <TableCell>{guide.idNumber}</TableCell>
-                <TableCell>
+                </td>
+                <td className="px-3 py-2 truncate">{guide.phone}</td>
+                <td className="px-3 py-2 truncate">{deptDisplay}</td>
+                <td className="px-3 py-2 truncate">{guide.region}</td>
+                <td className="px-3 py-2 truncate">{guide.idNumber}</td>
+                <td className="px-3 py-2 whitespace-nowrap">
                   <Badge
                     variant={guide.isActive ? "outline" : "destructive"}
                     className={guide.isActive ? "bg-green-50 text-green-700 hover:bg-green-50" : ""}
                   >
                     {guide.isActive ? "Actif" : "Inactif"}
                   </Badge>
-                </TableCell>
-                <TableCell>
+                </td>
+                <td className="px-3 py-2">
                   <div className="flex items-center gap-1.5 flex-nowrap">
                     <Button
                       variant="outline"
@@ -373,42 +384,29 @@ export default function GuidesPage() {
                       <span className="text-xs font-semibold tabular-nums">{activeCount}</span>
                     </Button>
                   </div>
-                </TableCell>
-              </TableRow>
+                </td>
+              </tr>
               );
             })}
-            {guides.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={8} className="h-24 text-center">
-                  Aucun résultat trouvé
-                </TableCell>
-              </TableRow>
+            {guidesWindow.bottomSpacerHeight > 0 && (
+              <tr aria-hidden="true" className="border-0">
+                <td colSpan={8} className="p-0 border-0" style={{ height: guidesWindow.bottomSpacerHeight }} />
+              </tr>
             )}
-          </TableBody>
-        </Table>
+            {guides.length === 0 && (
+              <tr>
+                <td colSpan={8} className="h-24 text-center">
+                  Aucun résultat trouvé
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+        </div>
         {guides.length > 0 && (
-          <div className="p-4 flex justify-between items-center text-sm bg-gray-50 border-t">
-            <div className="text-muted-foreground">
-              Affichage de {startIdx + 1} à {Math.min(endIdx, guides.length)} sur {guides.length} guides
-            </div>
-            <div className="flex space-x-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
-                disabled={currentPage === 1}
-              >
-                Précédent
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setCurrentPage(currentPage + 1)}
-                disabled={currentPage >= totalPgs}
-              >
-                Suivant
-              </Button>
-            </div>
+          <div className="px-4 py-2.5 flex justify-between items-center text-xs text-muted-foreground bg-gray-50 border-t">
+            <span>Total : <strong className="text-slate-900">{guides.length}</strong> guide(s)</span>
+            <span className="text-[11px] text-slate-400">Liste continue</span>
           </div>
         )}
       </div>

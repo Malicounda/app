@@ -54,8 +54,7 @@ export default function RegionsZones() {
   const [activeTab, setActiveTab] = useState("hunting-zones");
   const [showStatsCards, setShowStatsCards] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
+
   const PERSIST_KEY = 'regionsZones.toggles';
   const [initializedFromStorage, setInitializedFromStorage] = useState(false);
   const [pendingMapType, setPendingMapType] = useState<string | null>(null);
@@ -677,7 +676,6 @@ export default function RegionsZones() {
         if (data && typeof data === 'object') {
           if (typeof data.activeTab === 'string') setActiveTab(data.activeTab);
           if (typeof data.searchQuery === 'string') setSearchQuery(data.searchQuery);
-          if (typeof data.currentPage === 'number' && data.currentPage > 0) setCurrentPage(data.currentPage);
           if (typeof data.typeFilter === 'string') { setTypeFilter(data.typeFilter); appliedFromPersist = true; }
           if (typeof data.statusFilter === 'string') setStatusFilter(data.statusFilter);
           if (typeof data.regionFilter === 'string') setRegionFilter(data.regionFilter);
@@ -727,7 +725,6 @@ export default function RegionsZones() {
       const payload = {
         activeTab,
         searchQuery,
-        currentPage,
         typeFilter,
         statusFilter,
         regionFilter,
@@ -738,7 +735,7 @@ export default function RegionsZones() {
         window.localStorage.setItem(PERSIST_KEY, JSON.stringify(payload));
       }
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-  }, [activeTab, searchQuery, currentPage, typeFilter, statusFilter, regionFilter, displayMode, form]);
+  }, [activeTab, searchQuery, typeFilter, statusFilter, regionFilter, displayMode, form]);
   // Verrouillage des champs Région/Département après détection automatique
   const [locationLocked, setLocationLocked] = useState(false);
   // Boîte de dialogue informative en cas de périmètre hors autorisation
@@ -1626,37 +1623,20 @@ export default function RegionsZones() {
     return zones.filter(z => byLocation(z) && byQuery(z) && byType(z) && byAllowed(z) && byStatus(z) && byRegion(z));
   }, [zones, searchQuery, typeFilter, statusFilter, regionFilter, user, zoneTypesConfig]);
 
-  // Pagination
-  const getPaginatedData = () => {
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    const endIndex = startIndex + itemsPerPage;
-    return filteredZones.slice(startIndex, endIndex);
-  };
-
-  const getTotalPages = () => Math.ceil(filteredZones.length / itemsPerPage);
-  const paginatedZones = getPaginatedData();
-  const totalPages = getTotalPages();
-  const startIndex = (currentPage - 1) * itemsPerPage;
-  const endIndex = Math.min(startIndex + itemsPerPage, filteredZones.length);
-  const zonesTableWindow = useVirtualTableWindow(paginatedZones, {
+  const zonesTableWindow = useVirtualTableWindow(filteredZones, {
     rowHeight: 46,
     viewportHeight: 540,
-    overscan: 10,
-    threshold: 60,
-    resetKey: `${currentPage}|${itemsPerPage}|${filteredZones.length}`,
+    overscan: 12,
+    threshold: 40,
+    resetKey: `${searchQuery}|${typeFilter}|${statusFilter}|${regionFilter}|${displayMode}`,
   });
 
-  // Réinitialiser la page quand on change de recherche ou de filtre
   // Options de régions dérivées des données
   const regionFilterOptions = useMemo(() => {
     const set = new Set<string>();
     zones.forEach(z => { if (z.region) set.add(z.region); });
     return Array.from(set).sort();
   }, [zones]);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, typeFilter, statusFilter, regionFilter]);
 
   // Synchroniser les zones avec la carte pour appliquer les styles (zones inactives en gris avec croix)
   useEffect(() => {
@@ -3273,7 +3253,7 @@ export default function RegionsZones() {
                   {error}
                 </div>
               )}
-              {!loading && displayMode === 'cards' && paginatedZones.map((zone) => (
+              {!loading && displayMode === 'cards' && filteredZones.map((zone) => (
                 <Card key={zone.id} className="border-0 shadow-md hover:shadow-lg transition-all duration-200 bg-white/80 backdrop-blur-sm overflow-hidden group">
                   <CardHeader className="py-1 pb-1">
                     <div className="flex justify-between items-start">
@@ -3360,7 +3340,7 @@ export default function RegionsZones() {
                   <div
                     ref={zonesTableWindow.scrollRef}
                     onScroll={zonesTableWindow.onScroll}
-                    className="overflow-auto max-h-[540px] rounded-xl border border-slate-200 bg-white/80 backdrop-blur-sm"
+                    className="overflow-auto max-h-[max(260px,calc(100dvh-310px))] overscroll-y-contain rounded-xl border border-slate-200 bg-white/80 backdrop-blur-sm"
                   >
                     <table className="min-w-[820px] w-full table-fixed text-xs sm:text-sm">
                       <colgroup>
@@ -3444,33 +3424,13 @@ export default function RegionsZones() {
               )}
             </div>
 
-            {/* Pagination */}
+            {/* Pied de synthèse (liste continue) */}
             {!loading && filteredZones.length > 0 && (
-              <div className="p-3 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 text-sm bg-white sticky bottom-0 z-[210] border-t rounded-b-lg shadow-sm pointer-events-auto">
-                <div className="text-muted-foreground">
-                  Affichage de {startIndex + 1} à {endIndex} sur {filteredZones.length} zones
-                  {totalPages > 1 && (
-                    <span className="ml-2 text-xs text-gray-500">(Page {currentPage} / {totalPages})</span>
-                  )}
-                </div>
-                <div className="flex gap-2 sm:ml-auto">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
-                    disabled={currentPage === 1}
-                  >
-                    Précédent
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setCurrentPage(currentPage + 1)}
-                    disabled={currentPage >= totalPages}
-                  >
-                    Suivant
-                  </Button>
-                </div>
+              <div className="px-4 py-2.5 flex justify-between items-center text-xs bg-white border-t rounded-b-lg text-muted-foreground">
+                <span>
+                  Total : <strong className="text-slate-900">{filteredZones.length}</strong> zone{filteredZones.length > 1 ? 's' : ''}
+                </span>
+                <span className="text-[11px] text-slate-400">Liste continue</span>
               </div>
             )}
 

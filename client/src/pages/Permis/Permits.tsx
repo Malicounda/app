@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/contexts/AuthContext";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { useToast } from "@/hooks/use-toast";
 import { useHunters } from "@/lib/hooks/useHunters";
 import { usePermits } from "@/lib/hooks/usePermits";
@@ -13,7 +14,7 @@ import { isPermitExpired, isPermitSuspended } from "@/lib/utils/permits";
 import { exportToCsv } from "@/utils/export";
 import { format } from "date-fns";
 import { BookPlus, Eye, FileDown, Printer, Search, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useDeferredValue, useState } from "react";
 
 export default function Permits() {
   console.log('[Permits] Composant Permits chargé');
@@ -24,9 +25,7 @@ export default function Permits() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended'>("all");
   const [showAddForm, setShowAddForm] = useState(false);
   const [selectedPermitId, setSelectedPermitId] = useState<number | null>(null);
-  // Pagination state
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
+  const deferredSearchTerm = useDeferredValue(searchTerm);
 
   const { allPermits: permits, isLoading: permitsLoading, error: permitsError } = usePermits();
   const { allHunters, huntersLoading, error: huntersError } = useHunters();
@@ -154,16 +153,13 @@ export default function Permits() {
     firstPermit: permitsList[0]
   });
 
-  // Pagination helpers (computed after filteredPermits)
-  const totalPages = Math.max(1, Math.ceil((filteredPermits?.length || 0) / itemsPerPage));
-  const startIndex = (currentPage - 1) * itemsPerPage;
-  const endIndex = Math.min(startIndex + itemsPerPage, filteredPermits?.length || 0);
-  const paginatedPermits = (filteredPermits || []).slice(startIndex, endIndex);
-
-  // Reset to page 1 when search/filter changes
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchTerm, statusFilter]);
+  const permitsWindow = useVirtualTableWindow(filteredPermits || [], {
+    rowHeight: 52,
+    viewportHeight: 520,
+    overscan: 12,
+    threshold: 40,
+    resetKey: `${deferredSearchTerm}|${statusFilter}`,
+  });
 
   const handleSearch = () => {
     // Client-side filtering is already happening with the state change
@@ -398,49 +394,67 @@ export default function Permits() {
               <div className="p-8 text-center text-red-500">Erreur: Impossible de charger les permis</div>
             ) : filteredPermits && filteredPermits.length > 0 ? (
               <>
-              <div className="overflow-x-auto rounded-lg print:overflow-visible relative">
-                <table className="min-w-full divide-y divide-gray-200">
-                  <thead className="bg-gray-50">
+              <div
+                ref={permitsWindow.scrollRef}
+                onScroll={permitsWindow.onScroll}
+                className="overflow-x-auto max-h-[max(260px,calc(100dvh-310px))] overflow-y-auto overscroll-y-contain rounded-t-lg print:max-h-none print:overflow-visible relative"
+              >
+                <table className="w-full min-w-[980px] table-fixed divide-y divide-gray-200">
+                  <colgroup>
+                    <col className="w-[130px]" />
+                    <col className="w-[170px]" />
+                    <col className="w-[190px]" />
+                    <col className="w-[140px]" />
+                    <col className="w-[115px]" />
+                    <col className="w-[110px]" />
+                    <col className="w-[115px]" />
+                    <col className="w-[105px]" />
+                    <col className="w-[72px]" />
+                  </colgroup>
+                  <thead className="bg-gray-50 sticky top-0 z-20">
                     <tr>
-                      <th scope="col" className="px-3 md:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">N° Permis</th>
-                      <th scope="col" className="px-3 md:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Chasseur</th>
-                      <th scope="col" className="px-3 md:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Informations</th>
-                      <th scope="col" className="px-3 md:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Type</th>
-                      <th scope="col" className="px-3 md:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Date Expiration</th>
-                      <th scope="col" className="px-3 md:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Prix</th>
-                      <th scope="col" className="px-3 md:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">N° Quittance</th>
-                      <th scope="col" className="px-3 md:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Statut</th>
-                      <th scope="col" className="px-3 md:px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider sticky right-0 bg-gray-50 z-10 print:hidden w-24">Détail</th>
+                      <th scope="col" className="px-3 md:px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider truncate">N° Permis</th>
+                      <th scope="col" className="px-3 md:px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider truncate">Chasseur</th>
+                      <th scope="col" className="px-3 md:px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider truncate">Informations</th>
+                      <th scope="col" className="px-3 md:px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider truncate">Type</th>
+                      <th scope="col" className="px-3 md:px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider truncate">Expiration</th>
+                      <th scope="col" className="px-3 md:px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider truncate">Prix</th>
+                      <th scope="col" className="px-3 md:px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider truncate">N° Quittance</th>
+                      <th scope="col" className="px-3 md:px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider truncate">Statut</th>
+                      <th scope="col" className="px-3 md:px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider sticky right-0 bg-gray-50 z-30 print:hidden">Détail</th>
                     </tr>
                   </thead>
                   <tbody className="bg-white divide-y divide-gray-200">
-                    {paginatedPermits.map((permit: any) => (
-                      <tr key={permit.id}>
-                        <td className="px-3 md:px-6 py-2 md:py-4 whitespace-nowrap text-xs md:text-sm font-medium text-gray-900">{permit.permitNumber}</td>
-                        <td className="px-3 md:px-6 py-2 md:py-4 whitespace-nowrap text-xs md:text-sm text-gray-500">{getHunterName(permit.hunterId)}</td>
-                        <td className="px-3 md:px-6 py-2 md:py-4 whitespace-nowrap text-[11px] md:text-sm text-gray-600">
-                          <div className="flex flex-col">
-                            <span className="mt-0.5"><strong>Émetteur:</strong> {computeIssuerServiceLocation(permit) || '-'}</span>
-                          </div>
+                    {permitsWindow.topSpacerHeight > 0 && (
+                      <tr aria-hidden="true" className="border-0">
+                        <td colSpan={9} className="p-0 border-0" style={{ height: permitsWindow.topSpacerHeight }} />
+                      </tr>
+                    )}
+                    {permitsWindow.visibleItems.map((permit: any) => (
+                      <tr key={permit.id} className="h-[52px] hover:bg-gray-50/70">
+                        <td className="px-3 md:px-4 py-2 text-xs md:text-sm font-medium text-gray-900 truncate" title={permit.permitNumber}>{permit.permitNumber}</td>
+                        <td className="px-3 md:px-4 py-2 text-xs md:text-sm text-gray-500 truncate" title={getHunterName(permit.hunterId)}>{getHunterName(permit.hunterId)}</td>
+                        <td className="px-3 md:px-4 py-2 text-[11px] md:text-xs text-gray-600 truncate" title={computeIssuerServiceLocation(permit) || '-'}>
+                          <strong>Émetteur:</strong> {computeIssuerServiceLocation(permit) || '-'}
                         </td>
-                        <td className="px-3 md:px-6 py-2 md:py-4 whitespace-nowrap text-xs md:text-sm text-gray-500">
+                        <td className="px-3 md:px-4 py-2 text-xs md:text-sm text-gray-500 truncate" title={permit.categoryId || permit.type || '-'}>
                           {permit.categoryId || permit.type || '-'}
                         </td>
-                        <td className="px-3 md:px-6 py-2 md:py-4 whitespace-nowrap text-xs md:text-sm text-gray-500">
+                        <td className="px-3 md:px-4 py-2 text-xs md:text-sm text-gray-500 whitespace-nowrap">
                           {(() => { const ee = getEffectiveExpiry(permit); return ee ? format(new Date(ee), "dd/MM/yyyy") : ''; })()}
                         </td>
-                        <td className="px-3 md:px-6 py-2 md:py-4 whitespace-nowrap text-xs md:text-sm text-gray-500">
+                        <td className="px-3 md:px-4 py-2 text-xs md:text-sm text-gray-500 whitespace-nowrap tabular-nums">
                           {Number(permit.price).toLocaleString()} FCFA
                         </td>
-                        <td className="px-3 md:px-6 py-2 md:py-4 whitespace-nowrap text-xs md:text-sm text-gray-500">
+                        <td className="px-3 md:px-4 py-2 text-xs md:text-sm text-gray-500 truncate" title={permit.receiptNumber || ''}>
                           {permit.receiptNumber || ''}
                         </td>
-                        <td className="px-3 md:px-6 py-2 md:py-4 whitespace-nowrap">
+                        <td className="px-3 md:px-4 py-2 whitespace-nowrap">
                           <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getStatusClass(permit)}`}>
                             {getStatusText(permit)}
                           </span>
                         </td>
-                        <td className="px-3 md:px-6 py-2 md:py-4 whitespace-nowrap text-xs md:text-sm text-gray-500 print:hidden sticky right-0 bg-white z-10 text-right w-24">
+                        <td className="px-3 md:px-4 py-2 text-xs md:text-sm text-gray-500 print:hidden sticky right-0 bg-white z-10 text-right">
                           <Button
                             variant="ghost"
                             size="icon"
@@ -454,32 +468,20 @@ export default function Permits() {
                         </td>
                       </tr>
                     ))}
+                    {permitsWindow.bottomSpacerHeight > 0 && (
+                      <tr aria-hidden="true" className="border-0">
+                        <td colSpan={9} className="p-0 border-0" style={{ height: permitsWindow.bottomSpacerHeight }} />
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>
-              {/* Pagination footer (outside of the scrollable table) */}
-              <div className="p-3 flex justify-between items-center text-sm bg-gray-50 border-t">
-                <div className="text-gray-600">
-                  Affichage de {filteredPermits.length === 0 ? 0 : startIndex + 1} à {endIndex} sur {filteredPermits.length} permis
-                </div>
-                <div className="flex space-x-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                    disabled={currentPage === 1}
-                  >
-                    Précédent
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                    disabled={currentPage >= totalPages}
-                  >
-                    Suivant
-                  </Button>
-                </div>
+              <div className="px-4 py-2.5 flex justify-between items-center text-xs text-gray-600 bg-gray-50 border-t rounded-b-lg">
+                <span>
+                  Total : <strong className="text-gray-900">{filteredPermits.length}</strong> permis
+                  {permitsList.length !== filteredPermits.length ? ` sur ${permitsList.length}` : ''}
+                </span>
+                <span className="text-[11px] text-gray-400">Liste continue</span>
               </div>
               </>
             ) : (

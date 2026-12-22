@@ -10,6 +10,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
+import { useVirtualTableWindow } from '@/hooks/useVirtualTableWindow';
 import { apiRequest } from '@/lib/api';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import { getApiBaseUrl } from '@/utils/environment';
@@ -2407,17 +2408,13 @@ const getAgentCreatorDetails = useCallback((agent: any) => {
   };
 }, []);
 
-const totalAgentPages = Math.max(1, Math.ceil(filteredAgentsList.length / AGENT_PAGE_SIZE));
-
-const paginatedAgents = useMemo(() => {
-  const safePage = Math.min(agentPage, totalAgentPages);
-  const start = (safePage - 1) * AGENT_PAGE_SIZE;
-  return filteredAgentsList.slice(start, start + AGENT_PAGE_SIZE);
-}, [filteredAgentsList, agentPage, totalAgentPages]);
-
-const agentPageCursor = Math.min(agentPage, totalAgentPages);
-const agentStartIndex = filteredAgentsList.length === 0 ? 0 : (agentPageCursor - 1) * AGENT_PAGE_SIZE + 1;
-const agentEndIndex = filteredAgentsList.length === 0 ? 0 : Math.min(filteredAgentsList.length, agentPageCursor * AGENT_PAGE_SIZE);
+const agentTableWindow = useVirtualTableWindow(filteredAgentsList, {
+  rowHeight: 54,
+  viewportHeight: 500,
+  overscan: 12,
+  threshold: 40,
+  resetKey: `${searchTerm}|agents`,
+});
 
 const handleCloseCheckContrevenant = useCallback((open: boolean) => {
   setOpenCheckContrevenant(open);
@@ -2820,59 +2817,19 @@ const visibleContrevenantIdsForStats = useMemo(() => {
   return ids;
 }, [filteredContrevenantsWithAssociations, associatedContrevenantsMetadata, roleContext]);
 
-const totalContrevenantPages = Math.max(1, Math.ceil(filteredContrevenantsWithAssociations.length / PAGE_SIZE));
-
-const paginatedContrevenants = useMemo(() => {
-  const safePage = Math.min(contrevenantPage, totalContrevenantPages);
-  const start = (safePage - 1) * PAGE_SIZE;
-  return filteredContrevenantsWithAssociations.slice(start, start + PAGE_SIZE);
-}, [filteredContrevenantsWithAssociations, contrevenantPage, totalContrevenantPages]);
-
-const contrevenantPageCursor = Math.min(contrevenantPage, totalContrevenantPages);
-const contrevenantStartIndex = filteredContrevenantsWithAssociations.length === 0 ? 0 : (contrevenantPageCursor - 1) * PAGE_SIZE + 1;
-const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 ? 0 : Math.min(filteredContrevenantsWithAssociations.length, contrevenantPageCursor * PAGE_SIZE);
-
-  useEffect(() => {
-    if (contrevenantPage > totalContrevenantPages) {
-      setContrevenantPage(totalContrevenantPages);
-    }
-  }, [contrevenantPage, totalContrevenantPages]);
-
-  useEffect(() => {
-    if (activeTab === 'contrevenants') {
-      setContrevenantPage(1);
-    }
-  }, [searchTerm, activeTab]);
-
-  useEffect(() => {
-    if (contrevenantPage > totalContrevenantPages) {
-      setContrevenantPage(totalContrevenantPages);
-    }
-  }, [contrevenantPage, totalContrevenantPages]);
-
-  useEffect(() => {
-    if (activeTab === 'agents') {
-      setAgentPage(1);
-    }
-  }, [searchTerm, activeTab]);
-
-  useEffect(() => {
-    if (activeTab === 'infractions') {
-      setInfractionPage(1);
-    }
-  }, [searchTerm, activeTab]);
+const contrevenantTableWindow = useVirtualTableWindow(filteredContrevenantsWithAssociations, {
+  rowHeight: 60,
+  viewportHeight: 500,
+  overscan: 12,
+  threshold: 40,
+  resetKey: `${searchTerm}|contrevenants`,
+});
 
   useEffect(() => {
     if (activeTab === 'pv') {
       setPvPage(1);
     }
   }, [searchTerm, activeTab]);
-
-  useEffect(() => {
-    if (agentPage > totalAgentPages) {
-      setAgentPage(totalAgentPages);
-    }
-  }, [agentPage, totalAgentPages]);
 
   const contrevenantsForInfraction = useMemo(() => {
   if (selectedContrevenantIds.length === 0) {
@@ -3234,23 +3191,13 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
     );
   }, [filteredInfractions, searchTerm]);
 
-  const totalInfractionPages = Math.max(1, Math.ceil(filteredInfractionsBySearch.length / INFRACTION_PAGE_SIZE));
-
-  const paginatedInfractions = useMemo(() => {
-    const safePage = Math.min(infractionPage, totalInfractionPages);
-    const start = (safePage - 1) * INFRACTION_PAGE_SIZE;
-    return filteredInfractionsBySearch.slice(start, start + INFRACTION_PAGE_SIZE);
-  }, [filteredInfractionsBySearch, infractionPage, totalInfractionPages]);
-
-  const infractionPageCursor = Math.min(infractionPage, totalInfractionPages);
-  const infractionStartIndex = filteredInfractionsBySearch.length === 0 ? 0 : (infractionPageCursor - 1) * INFRACTION_PAGE_SIZE + 1;
-  const infractionEndIndex = filteredInfractionsBySearch.length === 0 ? 0 : Math.min(filteredInfractionsBySearch.length, infractionPageCursor * INFRACTION_PAGE_SIZE);
-
-  useEffect(() => {
-    if (infractionPage > totalInfractionPages) {
-      setInfractionPage(totalInfractionPages);
-    }
-  }, [infractionPage, totalInfractionPages]);
+  const infractionTableWindow = useVirtualTableWindow(filteredInfractionsBySearch, {
+    rowHeight: 54,
+    viewportHeight: 500,
+    overscan: 12,
+    threshold: 40,
+    resetKey: `${searchTerm}|infractions`,
+  });
 
   const pendingPvCount = useMemo(() => {
     return (Array.isArray(filteredInfractions) ? filteredInfractions : []).filter((inf: any) => !inf?.pv).length;
@@ -4069,51 +4016,70 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                   </div>
                 ) : (
                   <div className="rounded-xl border border-slate-200 overflow-hidden">
-                    <div className="overflow-x-auto">
-                      <table className="min-w-full divide-y divide-slate-200">
-                        <thead className="bg-slate-50">
+                    <div
+                      ref={infractionTableWindow.scrollRef}
+                      onScroll={infractionTableWindow.onScroll}
+                      className="overflow-x-auto max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain"
+                    >
+                      <table className="w-full min-w-[920px] table-fixed divide-y divide-slate-200">
+                        <colgroup>
+                          <col className="w-[105px]" />
+                          <col className="w-[24%]" />
+                          <col className="w-[12%]" />
+                          <col className="w-[105px]" />
+                          <col className="w-[18%]" />
+                          <col className="w-[125px]" />
+                          <col className="w-[72px]" />
+                        </colgroup>
+                        <thead className="bg-slate-50 sticky top-0 z-10 shadow-[0_1px_0_0_rgba(226,232,240,1)]">
                           <tr>
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Code</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Nature</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Article</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Date</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Lieu</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Montant</th>
-                            <th className="px-4 py-3 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Actions</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Code</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Nature</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Article</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Date</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Lieu</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Montant</th>
+                            <th className="px-4 py-3 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="bg-white divide-y divide-slate-100">
-                          {paginatedInfractions.length === 0 ? (
+                          {filteredInfractionsBySearch.length === 0 ? (
                             <tr>
                               <td colSpan={7} className="px-6 py-8 text-center text-sm text-slate-500">
                                 Aucune infraction ne correspond à votre recherche.
                               </td>
                             </tr>
                           ) : (
-                            paginatedInfractions.map((infraction: any) => {
+                            <>
+                            {infractionTableWindow.topSpacerHeight > 0 && (
+                              <tr aria-hidden="true" className="border-0">
+                                <td colSpan={7} className="p-0 border-0" style={{ height: infractionTableWindow.topSpacerHeight }} />
+                              </tr>
+                            )}
+                            {infractionTableWindow.visibleItems.map((infraction: any) => {
                               const canManageInfraction = roleContext.isAdmin || roleContext.isCreatedByMe(infraction);
 
                               return (
-                                <tr key={infraction.id} className="hover:bg-slate-50/70 transition-colors">
-                                  <td className="px-4 py-3.5 whitespace-nowrap text-sm font-semibold text-slate-900">
+                                <tr key={infraction.id} className="h-[54px] hover:bg-slate-50/70 transition-colors">
+                                  <td className="px-4 py-2 whitespace-nowrap text-sm font-semibold text-slate-900 truncate">
                                     {infraction.code?.code || 'N/A'}
                                   </td>
-                                  <td className="px-4 py-3.5 text-sm text-slate-700 max-w-xs">
+                                  <td className="px-4 py-2 text-sm text-slate-700 truncate" title={infraction.item_nature || infraction.nature || infraction.code?.nature || '-'}>
                                     {infraction.item_nature || infraction.nature || infraction.code?.nature || '-'}
                                   </td>
-                                  <td className="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">
+                                  <td className="px-4 py-2 text-sm text-slate-600 truncate">
                                     {infraction.item_article || infraction.article_code || infraction.code?.article_code || '-'}
                                   </td>
-                                  <td className="px-4 py-3.5 whitespace-nowrap text-sm text-slate-600 tabular-nums">
+                                  <td className="px-4 py-2 whitespace-nowrap text-sm text-slate-600 tabular-nums">
                                     {new Date(infraction.date_infraction).toLocaleDateString('fr-FR')}
                                   </td>
-                                  <td className="px-4 py-3.5 text-sm text-slate-600">
+                                  <td className="px-4 py-2 text-sm text-slate-600 truncate">
                                     {infraction.region && infraction.departement ? `${infraction.region} - ${infraction.departement}` : infraction.region || infraction.departement || '-'}
                                   </td>
-                                  <td className="px-4 py-3.5 whitespace-nowrap text-sm font-medium text-slate-900 tabular-nums">
+                                  <td className="px-4 py-2 whitespace-nowrap text-sm font-medium text-slate-900 tabular-nums">
                                     {infraction.montant_chiffre ? `${infraction.montant_chiffre.toLocaleString('fr-FR')} FCFA` : '-'}
                                   </td>
-                                  <td className="px-4 py-3.5 whitespace-nowrap text-right text-sm">
+                                  <td className="px-4 py-2 whitespace-nowrap text-right text-sm">
                                     {canManageInfraction ? (
                                       <button
                                         type="button"
@@ -4129,36 +4095,20 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                                   </td>
                                 </tr>
                               );
-                            })
+                            })}
+                            {infractionTableWindow.bottomSpacerHeight > 0 && (
+                              <tr aria-hidden="true" className="border-0">
+                                <td colSpan={7} className="p-0 border-0" style={{ height: infractionTableWindow.bottomSpacerHeight }} />
+                              </tr>
+                            )}
+                            </>
                           )}
                         </tbody>
                       </table>
                     </div>
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-4 py-3 border-t border-slate-200 bg-slate-50/70">
-                      <div className="text-xs sm:text-sm text-slate-600">
-                        {`Affichage ${infractionStartIndex}-${infractionEndIndex} sur ${filteredInfractionsBySearch.length}`}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          className="px-3 py-1.5 border border-slate-200 bg-white rounded-lg text-xs sm:text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
-                          onClick={() => setInfractionPage((page) => Math.max(1, page - 1))}
-                          disabled={infractionPageCursor === 1}
-                        >
-                          Précédent
-                        </button>
-                        <span className="text-xs sm:text-sm text-slate-600">
-                          Page {infractionPageCursor} / {totalInfractionPages}
-                        </span>
-                        <button
-                          type="button"
-                          className="px-3 py-1.5 border border-slate-200 bg-white rounded-lg text-xs sm:text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
-                          onClick={() => setInfractionPage((page) => Math.min(totalInfractionPages, page + 1))}
-                          disabled={infractionPageCursor === totalInfractionPages}
-                        >
-                          Suivant
-                        </button>
-                      </div>
+                    <div className="flex items-center justify-between px-4 py-2.5 border-t border-slate-200 bg-slate-50/70 text-xs text-slate-600">
+                      <span>Total : <strong className="text-slate-900">{filteredInfractionsBySearch.length}</strong> infraction(s)</span>
+                      <span className="text-[11px] text-slate-400">Liste continue</span>
                     </div>
                   </div>
                 )}
@@ -4372,36 +4322,52 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                   </div>
                 ) : (
                   <div className="rounded-xl border border-slate-200 overflow-hidden">
-                    <div className="overflow-x-auto">
-                      <table className="min-w-full divide-y divide-slate-200">
-                        <thead className="bg-slate-50">
+                    <div
+                      ref={agentTableWindow.scrollRef}
+                      onScroll={agentTableWindow.onScroll}
+                      className="overflow-x-auto max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain"
+                    >
+                      <table className="w-full min-w-[680px] table-fixed divide-y divide-slate-200">
+                        <colgroup>
+                          <col className="w-[26%]" />
+                          <col className="w-[24%]" />
+                          <col className="w-[34%]" />
+                          <col className="w-[16%]" />
+                        </colgroup>
+                        <thead className="bg-slate-50 sticky top-0 z-10 shadow-[0_1px_0_0_rgba(226,232,240,1)]">
                           <tr>
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Prénom</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Nom</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Inscrit par</th>
-                            <th className="px-4 py-3 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Actions</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Prénom</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Nom</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Inscrit par</th>
+                            <th className="px-4 py-3 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="bg-white divide-y divide-slate-100">
-                          {paginatedAgents.length === 0 ? (
+                          {filteredAgentsList.length === 0 ? (
                             <tr>
                               <td colSpan={4} className="px-6 py-8 text-center text-sm text-slate-500">
-                                Aucun agent sur cette page.
+                                Aucun agent trouvé.
                               </td>
                             </tr>
                           ) : (
-                            paginatedAgents.map((agent: any) => (
-                              <tr key={agent.id} className="hover:bg-slate-50/70 transition-colors">
-                                <td className="px-4 py-3.5 whitespace-nowrap text-sm font-medium text-slate-900">
-                                  <div className="flex items-center gap-2.5">
+                            <>
+                            {agentTableWindow.topSpacerHeight > 0 && (
+                              <tr aria-hidden="true" className="border-0">
+                                <td colSpan={4} className="p-0 border-0" style={{ height: agentTableWindow.topSpacerHeight }} />
+                              </tr>
+                            )}
+                            {agentTableWindow.visibleItems.map((agent: any) => (
+                              <tr key={agent.id} className="h-[54px] hover:bg-slate-50/70 transition-colors">
+                                <td className="px-4 py-2 text-sm font-medium text-slate-900">
+                                  <div className="flex items-center gap-2.5 min-w-0">
                                     <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-emerald-50 border border-emerald-200/70 text-emerald-700 shrink-0">
                                       <User className="w-3.5 h-3.5" />
                                     </span>
-                                    <span>{agent.prenom}</span>
+                                    <span className="truncate">{agent.prenom}</span>
                                   </div>
                                 </td>
-                                <td className="px-4 py-3.5 whitespace-nowrap text-sm font-semibold text-slate-900">{agent.nom}</td>
-                                <td className="px-4 py-3.5 whitespace-nowrap text-sm text-slate-500">
+                                <td className="px-4 py-2 text-sm font-semibold text-slate-900 truncate">{agent.nom}</td>
+                                <td className="px-4 py-2 text-sm text-slate-500 truncate">
                                   {(() => {
                                     const meta = getAgentCreatorDetails(agent);
                                     if (!meta) {
@@ -4409,16 +4375,16 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                                     }
 
                                     return meta.displayName ? (
-                                      <div className="flex flex-col">
-                                        <span className="text-sm font-medium text-slate-800">{meta.displayName}</span>
-                                        <span className="text-xs text-slate-500">{meta.description}</span>
+                                      <div className="flex flex-col min-w-0">
+                                        <span className="text-sm font-medium text-slate-800 truncate">{meta.displayName}</span>
+                                        <span className="text-xs text-slate-500 truncate">{meta.description}</span>
                                       </div>
                                     ) : (
-                                      <span className="text-sm text-slate-600">{meta.description}</span>
+                                      <span className="text-sm text-slate-600 truncate">{meta.description}</span>
                                     );
                                   })()}
                                 </td>
-                                <td className="px-4 py-3.5 whitespace-nowrap text-right text-sm">
+                                <td className="px-4 py-2 whitespace-nowrap text-right text-sm">
                                   <div className="inline-flex items-center gap-1">
                                     <button
                                       type="button"
@@ -4439,36 +4405,20 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                                   </div>
                                 </td>
                               </tr>
-                            ))
+                            ))}
+                            {agentTableWindow.bottomSpacerHeight > 0 && (
+                              <tr aria-hidden="true" className="border-0">
+                                <td colSpan={4} className="p-0 border-0" style={{ height: agentTableWindow.bottomSpacerHeight }} />
+                              </tr>
+                            )}
+                            </>
                           )}
                         </tbody>
                       </table>
                     </div>
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-4 py-3 border-t border-slate-200 bg-slate-50/70">
-                      <div className="text-xs sm:text-sm text-slate-600">
-                        {`Affichage ${agentStartIndex}-${agentEndIndex} sur ${filteredAgentsList.length}`}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          className="px-3 py-1.5 border border-slate-200 bg-white rounded-lg text-xs sm:text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
-                          onClick={() => setAgentPage((page) => Math.max(1, page - 1))}
-                          disabled={agentPageCursor === 1}
-                        >
-                          Précédent
-                        </button>
-                        <span className="text-xs sm:text-sm text-slate-600">
-                          Page {agentPageCursor} / {totalAgentPages}
-                        </span>
-                        <button
-                          type="button"
-                          className="px-3 py-1.5 border border-slate-200 bg-white rounded-lg text-xs sm:text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
-                          onClick={() => setAgentPage((page) => Math.min(totalAgentPages, page + 1))}
-                          disabled={agentPageCursor === totalAgentPages}
-                        >
-                          Suivant
-                        </button>
-                      </div>
+                    <div className="flex items-center justify-between px-4 py-2.5 border-t border-slate-200 bg-slate-50/70 text-xs text-slate-600">
+                      <span>Total : <strong className="text-slate-900">{filteredAgentsList.length}</strong> agent(s)</span>
+                      <span className="text-[11px] text-slate-400">Liste continue</span>
                     </div>
                   </div>
                 )}
@@ -4532,30 +4482,51 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
 
                   return (
                     <div className="rounded-xl border border-slate-200 overflow-hidden">
-                      <div className="overflow-x-auto">
-                      <table className="min-w-full divide-y divide-slate-200">
-                        <thead className="bg-slate-50">
+                      <div
+                        ref={contrevenantTableWindow.scrollRef}
+                        onScroll={contrevenantTableWindow.onScroll}
+                        className="overflow-x-auto max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain"
+                      >
+                      <table className="w-full min-w-[980px] table-fixed divide-y divide-slate-200">
+                        <colgroup>
+                          <col className="w-[74px]" />
+                          <col className="w-[12%]" />
+                          <col className="w-[12%]" />
+                          <col className="w-[13%]" />
+                          <col className="w-[10%]" />
+                          <col className="w-[10%]" />
+                          <col className="w-[16%]" />
+                          <col className="w-[11%]" />
+                          <col className="w-[82px]" />
+                        </colgroup>
+                        <thead className="bg-slate-50 sticky top-0 z-10 shadow-[0_1px_0_0_rgba(226,232,240,1)]">
                           <tr>
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Sélection</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Prénom</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Nom</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">N° Pièce</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Type Pièce</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Date</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider">Inscrit par</th>
-                            <th className="px-4 py-3 text-center text-xs font-semibold text-slate-600 uppercase tracking-wider">Suivi</th>
-                            <th className="px-4 py-3 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider">Actions</th>
+                            <th className="px-3 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Sélection</th>
+                            <th className="px-3 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Prénom</th>
+                            <th className="px-3 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Nom</th>
+                            <th className="px-3 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">N° Pièce</th>
+                            <th className="px-3 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Type Pièce</th>
+                            <th className="px-3 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Date</th>
+                            <th className="px-3 py-3 text-left text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Inscrit par</th>
+                            <th className="px-3 py-3 text-center text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Suivi</th>
+                            <th className="px-3 py-3 text-right text-xs font-semibold text-slate-600 uppercase tracking-wider truncate">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="bg-white divide-y divide-gray-200">
-                          {paginatedContrevenants.length === 0 ? (
+                          {filteredContrevenantsWithAssociations.length === 0 ? (
                             <tr>
-                              <td colSpan={8} className="px-6 py-8 text-center text-sm text-gray-500">
-                                Aucun contrevenant sur cette page.
+                              <td colSpan={9} className="px-6 py-8 text-center text-sm text-gray-500">
+                                Aucun contrevenant trouvé.
                               </td>
                             </tr>
                           ) : (
-                            paginatedContrevenants.map((contrevenant: any) => (
+                            <>
+                            {contrevenantTableWindow.topSpacerHeight > 0 && (
+                              <tr aria-hidden="true" className="border-0">
+                                <td colSpan={9} className="p-0 border-0" style={{ height: contrevenantTableWindow.topSpacerHeight }} />
+                              </tr>
+                            )}
+                            {contrevenantTableWindow.visibleItems.map((contrevenant: any) => (
                               <tr
                                 key={contrevenant.id}
                                 className={`transition-colors ${selectedContrevenantIds.includes(String(contrevenant.id)) ? 'bg-red-50 hover:bg-red-100/80' : 'hover:bg-gray-50'}`}
@@ -4911,36 +4882,20 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
                                   })()}
                                 </td>
                               </tr>
-                            ))
+                            ))}
+                            {contrevenantTableWindow.bottomSpacerHeight > 0 && (
+                              <tr aria-hidden="true" className="border-0">
+                                <td colSpan={9} className="p-0 border-0" style={{ height: contrevenantTableWindow.bottomSpacerHeight }} />
+                              </tr>
+                            )}
+                            </>
                           )}
                         </tbody>
                       </table>
                       </div>
-                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-6 py-4 border-t border-gray-200 bg-gray-50">
-                        <div className="text-sm text-gray-600">
-                          {`Affichage ${contrevenantStartIndex}-${contrevenantEndIndex} sur ${filteredContrevenantsList.length}`}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            className="px-3 py-1.5 border border-gray-300 rounded-md text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
-                            onClick={() => setContrevenantPage((page) => Math.max(1, page - 1))}
-                            disabled={contrevenantPageCursor === 1}
-                          >
-                            Précédent
-                          </button>
-                          <span className="text-sm text-gray-600">
-                            Page {contrevenantPageCursor} / {totalContrevenantPages}
-                          </span>
-                          <button
-                            type="button"
-                            className="px-3 py-1.5 border border-gray-300 rounded-md text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
-                            onClick={() => setContrevenantPage((page) => Math.min(totalContrevenantPages, page + 1))}
-                            disabled={contrevenantPageCursor === totalContrevenantPages}
-                          >
-                            Suivant
-                          </button>
-                        </div>
+                      <div className="flex items-center justify-between px-4 py-2.5 border-t border-gray-200 bg-gray-50 text-xs text-gray-600">
+                        <span>Total : <strong className="text-slate-900">{filteredContrevenantsList.length}</strong> contrevenant(s)</span>
+                        <span className="text-[11px] text-slate-400">Liste continue</span>
                       </div>
                     </div>
                   );
@@ -5713,7 +5668,7 @@ const contrevenantEndIndex = filteredContrevenantsWithAssociations.length === 0 
             <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 pr-12 border-b bg-slate-50">
               <DialogHeader className="text-left min-w-0 flex-1 space-y-0">
                 <DialogTitle className="text-xs sm:text-sm font-semibold truncate">
-                  {selectedCodeDocument?.filename || `Documents — ${selectedCodeForDocs?.code || ''}`}
+                  {selectedCodeDocument?.filename || `Documents - ${selectedCodeForDocs?.code || ''}`}
                 </DialogTitle>
                 {selectedCodeForDocs?.code && selectedCodeDocument?.filename && (
                   <p className="text-[11px] text-slate-500 truncate">{selectedCodeForDocs.code}</p>

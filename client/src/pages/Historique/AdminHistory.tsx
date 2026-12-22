@@ -18,11 +18,12 @@ import { apiRequest, getQueryFn } from "@/lib/queryClient";
 import { exportMultiSheetExcel } from "@/lib/excelWorkbook";
 import { Hunter } from "@/types/hunters";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { AlertCircle, AlertTriangle, Banknote, Calendar, Clock, Download, Edit, Eye, Filter, PenTool, Scale, Search, Send, ShieldAlert, ShieldCheck, Trash, Upload, UserIcon } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import SecurityEventsJournal from "./SecurityEventsJournal";
 
 interface HistoryEvent {
@@ -61,18 +62,19 @@ function normalizeSearchText(value: unknown): string {
 }
 
 /* ── Infractions Journal ─────────────────────────────────────────────── */
-function InfractionsJournal({ page, setPage, perPage }: { page: number; setPage: (p: number) => void; perPage: number }) {
+function InfractionsJournal() {
   const { data: infractions, isLoading } = useQuery<any[]>({
     queryKey: ["/api/infractions/infractions"],
     queryFn: () => apiRequest({ url: "/api/infractions/infractions", method: "GET" }),
   });
 
   const [searchInfraction, setSearchInfraction] = useState("");
+  const deferredSearch = useDeferredValue(searchInfraction);
 
   const filtered = useMemo(() => {
     if (!infractions) return [];
-    if (!searchInfraction) return infractions;
-    const q = normalizeSearchText(searchInfraction);
+    if (!deferredSearch) return infractions;
+    const q = normalizeSearchText(deferredSearch);
     return infractions.filter((inf: any) => {
       const contrevenants = (inf.contrevenants || []) as any[];
       const contStr = contrevenants.map((c: any) => `${c.nom || ""} ${c.prenom || ""} ${c.numero_piece || ""}`).join(" ");
@@ -82,12 +84,15 @@ function InfractionsJournal({ page, setPage, perPage }: { page: number; setPage:
       const quittance = inf.numero_quittance || "";
       return normalizeSearchText(`${contStr} ${nature} ${agent} ${lieu} ${quittance}`).includes(q);
     });
-  }, [infractions, searchInfraction]);
+  }, [infractions, deferredSearch]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
-  const safePage = Math.min(page, totalPages);
-  const startIdx = (safePage - 1) * perPage;
-  const paginated = filtered.slice(startIdx, startIdx + perPage);
+  const infractionsWindow = useVirtualTableWindow(filtered, {
+    rowHeight: 48,
+    viewportHeight: 520,
+    overscan: 12,
+    threshold: 40,
+    resetKey: deferredSearch,
+  });
 
   return (
     <div className="space-y-3">
@@ -95,33 +100,55 @@ function InfractionsJournal({ page, setPage, perPage }: { page: number; setPage:
         <Input
           placeholder="Rechercher (contrevenant, nature, agent, lieu…)"
           value={searchInfraction}
-          onChange={(e) => { setSearchInfraction(e.target.value); setPage(1); }}
+          onChange={(e) => setSearchInfraction(e.target.value)}
           className="max-w-sm"
         />
-        <div className="text-sm text-gray-600">{filtered.length} infraction(s)</div>
+        <div className="text-xs text-gray-600">
+          Total : <strong className="text-slate-900">{filtered.length}</strong> infraction(s)
+        </div>
       </div>
 
-      <div className="border rounded-md overflow-x-auto">
-        <table className="w-full min-w-[1100px] text-sm">
-          <thead className="bg-gray-50 text-gray-700">
+      <div
+        ref={infractionsWindow.scrollRef}
+        onScroll={infractionsWindow.onScroll}
+        className="border rounded-md overflow-x-auto max-h-[max(260px,calc(100dvh-330px))] overflow-y-auto overscroll-y-contain"
+      >
+        <table className="w-full min-w-[1060px] table-fixed text-sm">
+          <colgroup>
+            <col className="w-[115px]" />
+            <col className="w-[160px]" />
+            <col className="w-[140px]" />
+            <col className="w-[115px]" />
+            <col className="w-[115px]" />
+            <col className="w-[180px]" />
+            <col className="w-[145px]" />
+            <col className="w-[140px]" />
+          </colgroup>
+          <thead className="bg-gray-50 text-gray-700 sticky top-0 z-10 shadow-[0_1px_0_0_rgba(229,231,235,1)]">
             <tr>
-              <th className="py-3 px-4 text-left font-medium">Date</th>
-              <th className="py-3 px-4 text-left font-medium">Contrevenant</th>
-              <th className="py-3 px-4 text-left font-medium">Pièce d'identité</th>
-              <th className="py-3 px-4 text-left font-medium">Montant</th>
-              <th className="py-3 px-4 text-left font-medium">N° Quittance</th>
-              <th className="py-3 px-4 text-left font-medium">Nature infraction</th>
-              <th className="py-3 px-4 text-left font-medium">Agent verbalisateur</th>
-              <th className="py-3 px-4 text-left font-medium">Lieu</th>
+              <th className="py-3 px-4 text-left font-medium truncate">Date</th>
+              <th className="py-3 px-4 text-left font-medium truncate">Contrevenant</th>
+              <th className="py-3 px-4 text-left font-medium truncate">Pièce d&apos;identité</th>
+              <th className="py-3 px-4 text-left font-medium truncate">Montant</th>
+              <th className="py-3 px-4 text-left font-medium truncate">N° Quittance</th>
+              <th className="py-3 px-4 text-left font-medium truncate">Nature infraction</th>
+              <th className="py-3 px-4 text-left font-medium truncate">Agent verbalisateur</th>
+              <th className="py-3 px-4 text-left font-medium truncate">Lieu</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-200">
             {isLoading ? (
               <tr><td colSpan={8} className="py-8 text-center text-gray-500">Chargement des infractions…</td></tr>
-            ) : paginated.length === 0 ? (
+            ) : filtered.length === 0 ? (
               <tr><td colSpan={8} className="py-8 text-center text-gray-500">Aucune infraction trouvée</td></tr>
             ) : (
-              paginated.map((inf: any) => {
+              <>
+              {infractionsWindow.topSpacerHeight > 0 && (
+                <tr aria-hidden="true" className="border-0">
+                  <td colSpan={8} className="p-0 border-0" style={{ height: infractionsWindow.topSpacerHeight }} />
+                </tr>
+              )}
+              {infractionsWindow.visibleItems.map((inf: any) => {
                 const contrevenants = (inf.contrevenants || []) as any[];
                 const contNames = contrevenants.map((c: any) => `${c.nom || "-"} ${c.prenom || ""}`.trim()).join(", ") || "-";
                 const contPiece = contrevenants.map((c: any) => `${c.type_piece || ""} ${c.numero_piece || ""}`.trim()).join(", ") || "-";
@@ -131,51 +158,45 @@ function InfractionsJournal({ page, setPage, perPage }: { page: number; setPage:
                 const agentVerb = [inf.agent_prenom, inf.agent_nom].filter(Boolean).join(" ") || inf.created_by_prenom && inf.created_by_nom ? `${inf.created_by_prenom} ${inf.created_by_nom}` : "-";
                 const nature = inf.item_nature || inf.code || "-";
                 return (
-                  <tr key={inf.id} className="hover:bg-gray-50">
-                    <td className="py-3 px-4 whitespace-nowrap">
+                  <tr key={inf.id} className="h-[48px] hover:bg-gray-50">
+                    <td className="py-2 px-4 whitespace-nowrap tabular-nums">
                       <div className="flex items-center gap-1.5">
-                        <Clock className="h-4 w-4 text-gray-500" />
+                        <Clock className="h-4 w-4 text-gray-500 shrink-0" />
                         <span>{dateInf}</span>
                       </div>
                     </td>
-                    <td className="py-3 px-4">
-                      <div className="flex items-center gap-1.5">
-                        <UserIcon className="h-4 w-4 text-gray-500" />
-                        <span>{contNames}</span>
+                    <td className="py-2 px-4 truncate" title={contNames}>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <UserIcon className="h-4 w-4 text-gray-500 shrink-0" />
+                        <span className="truncate">{contNames}</span>
                       </div>
                     </td>
-                    <td className="py-3 px-4 text-gray-700">{contPiece}</td>
-                    <td className="py-3 px-4 font-semibold text-gray-800">{montant}</td>
-                    <td className="py-3 px-4 text-gray-700">{inf.numero_quittance || "-"}</td>
-                    <td className="py-3 px-4">
-                      <Badge className="bg-red-100 text-red-800">{nature}</Badge>
+                    <td className="py-2 px-4 text-gray-700 truncate" title={contPiece}>{contPiece}</td>
+                    <td className="py-2 px-4 font-semibold text-gray-800 whitespace-nowrap tabular-nums">{montant}</td>
+                    <td className="py-2 px-4 text-gray-700 truncate">{inf.numero_quittance || "-"}</td>
+                    <td className="py-2 px-4 truncate" title={nature}>
+                      <Badge className="bg-red-100 text-red-800 max-w-full truncate">{nature}</Badge>
                     </td>
-                    <td className="py-3 px-4">
-                      <div className="flex items-center gap-1.5">
-                        <Scale className="h-4 w-4 text-indigo-600" />
-                        <span>{agentVerb}</span>
+                    <td className="py-2 px-4 truncate" title={agentVerb}>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Scale className="h-4 w-4 text-indigo-600 shrink-0" />
+                        <span className="truncate">{agentVerb}</span>
                       </div>
                     </td>
-                    <td className="py-3 px-4 text-gray-700">{lieu}</td>
+                    <td className="py-2 px-4 text-gray-700 truncate" title={lieu}>{lieu}</td>
                   </tr>
                 );
-              })
+              })}
+              {infractionsWindow.bottomSpacerHeight > 0 && (
+                <tr aria-hidden="true" className="border-0">
+                  <td colSpan={8} className="p-0 border-0" style={{ height: infractionsWindow.bottomSpacerHeight }} />
+                </tr>
+              )}
+              </>
             )}
           </tbody>
         </table>
       </div>
-
-      {totalPages > 1 && (
-        <div className="flex items-center justify-center gap-4 pt-2">
-          <Button variant="outline" size="sm" onClick={() => setPage(Math.max(1, safePage - 1))} disabled={safePage <= 1}>
-            Précédent
-          </Button>
-          <span className="text-sm text-gray-600">Page {safePage} / {totalPages}</span>
-          <Button variant="outline" size="sm" onClick={() => setPage(Math.min(totalPages, safePage + 1))} disabled={safePage >= totalPages}>
-            Suivant
-          </Button>
-        </div>
-      )}
     </div>
   );
 }
@@ -191,10 +212,7 @@ export default function AdminHistory() {
   const [selectedEntityType, setSelectedEntityType] = useState<string>("");
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [currentTab, setCurrentTab] = useState("all");
-  const [currentPage, setCurrentPage] = useState(1);
-  const [infractionPage, setInfractionPage] = useState(1);
-  const itemsPerPage = 10;
-  const infractionItemsPerPage = 12;
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [isDeleting, setIsDeleting] = useState(false);
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
@@ -337,21 +355,13 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
   console.log('[AdminHistory] Filtered History:', filteredHistory);
 
   const sortedHistory = filteredHistory.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  const totalPages = Math.max(1, Math.ceil(sortedHistory.length / itemsPerPage));
-  const safeCurrentPage = Math.min(currentPage, totalPages);
-  const startIndex = (safeCurrentPage - 1) * itemsPerPage;
-  const endIndex = Math.min(startIndex + itemsPerPage, sortedHistory.length);
-  const paginatedHistory = sortedHistory.slice(startIndex, endIndex);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, selectedOperation, selectedEntityType, selectedDate, currentTab]);
-
-  useEffect(() => {
-    if (currentPage !== safeCurrentPage) {
-      setCurrentPage(safeCurrentPage);
-    }
-  }, [currentPage, safeCurrentPage]);
+  const historyWindow = useVirtualTableWindow(sortedHistory, {
+    rowHeight: 58,
+    viewportHeight: 520,
+    overscan: 12,
+    threshold: 40,
+    resetKey: `${deferredSearchQuery}|${selectedOperation}|${selectedEntityType}|${selectedDate}|${currentTab}`,
+  });
 
   // Sélectionner/désélectionner un événement
   const toggleSelect = (id: number) => {
@@ -363,16 +373,16 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
     });
   };
 
-  const allSelectedOnPage = paginatedHistory.length > 0 && paginatedHistory.every((e) => selectedIds.has(e.id));
+  const allSelectedOnPage = sortedHistory.length > 0 && sortedHistory.every((e) => selectedIds.has(e.id));
 
   const selectAllVisible = () => {
-    const allSelectedOnPage = paginatedHistory.length > 0 && paginatedHistory.every((e) => selectedIds.has(e.id));
+    const allSelected = sortedHistory.length > 0 && sortedHistory.every((e) => selectedIds.has(e.id));
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (allSelectedOnPage) {
-        paginatedHistory.forEach((e) => next.delete(e.id));
+      if (allSelected) {
+        sortedHistory.forEach((e) => next.delete(e.id));
       } else {
-        paginatedHistory.forEach((e) => next.add(e.id));
+        sortedHistory.forEach((e) => next.add(e.id));
       }
       return next;
     });
@@ -804,7 +814,7 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
           </div>
           {currentTab !== 'infractions' && (
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <Button size="sm" variant="outline" onClick={selectAllVisible} disabled={paginatedHistory.length === 0}>
+              <Button size="sm" variant="outline" onClick={selectAllVisible} disabled={sortedHistory.length === 0}>
                 {allSelectedOnPage ? "Tout désélectionner" : "Tout sélectionner"}
               </Button>
               {selectedIds.size > 0 && (
@@ -930,52 +940,53 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
               </TabsList>
 
               {currentTab !== 'infractions' && (
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  disabled={safeCurrentPage <= 1}
-                >
-                  Précédent
-                </Button>
-                <div className="text-sm text-gray-600 whitespace-nowrap">
-                  Page {safeCurrentPage} / {totalPages}
+                <div className="text-xs text-gray-600 whitespace-nowrap">
+                  Total : <strong className="text-slate-900">{sortedHistory.length}</strong> événement(s)
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={safeCurrentPage >= totalPages}
-                >
-                  Suivant
-                </Button>
-              </div>
               )}
             </div>
           </Tabs>
 
           {currentTab === 'infractions' ? (
-            <InfractionsJournal page={infractionPage} setPage={setInfractionPage} perPage={infractionItemsPerPage} />
+            <InfractionsJournal />
           ) : (<>
-            <div className="border rounded-md overflow-x-auto">
-              <table className="w-full min-w-[800px] text-sm">
-                <thead className="bg-gray-50 text-gray-700">
+            <div
+              ref={historyWindow.scrollRef}
+              onScroll={historyWindow.onScroll}
+              className="border rounded-md overflow-x-auto max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain"
+            >
+              <table className="w-full min-w-[920px] table-fixed text-sm">
+                <colgroup>
+                  <col className="w-[44px]" />
+                  <col className="w-[155px]" />
+                  <col className="w-[165px]" />
+                  <col className="w-[115px]" />
+                  <col className="w-[165px]" />
+                  <col className="w-[240px]" />
+                  <col className="w-[68px]" />
+                </colgroup>
+                <thead className="bg-gray-50 text-gray-700 sticky top-0 z-10 shadow-[0_1px_0_0_rgba(229,231,235,1)]">
                   <tr>
                     <th className="py-3 px-4 text-left font-medium w-12">
                       {/* intentionally empty: no select-all checkbox in header */}
                     </th>
-                    <th className="py-3 px-6 text-left font-medium">Date</th>
-                    <th className="py-3 px-6 text-left font-medium">Opération</th>
-                    <th className="py-3 px-6 text-left font-medium">Type</th>
-                    <th className="py-3 px-6 text-left font-medium">Acteur</th>
-                    <th className="py-3 px-6 text-left font-medium">Détails</th>
-                    <th className="py-3 px-6 text-left font-medium">Actions</th>
+                    <th className="py-3 px-4 text-left font-medium truncate">Date</th>
+                    <th className="py-3 px-4 text-left font-medium truncate">Opération</th>
+                    <th className="py-3 px-4 text-left font-medium truncate">Type</th>
+                    <th className="py-3 px-4 text-left font-medium truncate">Acteur</th>
+                    <th className="py-3 px-4 text-left font-medium truncate">Détails</th>
+                    <th className="py-3 px-4 text-left font-medium truncate">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200">
-                  {paginatedHistory.length > 0 ? (
-                    paginatedHistory.map((event) => (
+                  {sortedHistory.length > 0 ? (
+                    <>
+                    {historyWindow.topSpacerHeight > 0 && (
+                      <tr aria-hidden="true" className="border-0">
+                        <td colSpan={7} className="p-0 border-0" style={{ height: historyWindow.topSpacerHeight }} />
+                      </tr>
+                    )}
+                    {historyWindow.visibleItems.map((event) => (
                         <tr key={event.id} className="hover:bg-gray-50">
                           <td className="py-4 px-4 whitespace-nowrap">
                             <input type="checkbox" checked={selectedIds.has(event.id)} onChange={() => toggleSelect(event.id)} />
@@ -1048,7 +1059,13 @@ console.log('[AdminHistory] Unique Entity Types:', uniqueEntityTypes);
                             </div>
                           </td>
                         </tr>
-                    ))
+                    ))}
+                    {historyWindow.bottomSpacerHeight > 0 && (
+                      <tr aria-hidden="true" className="border-0">
+                        <td colSpan={7} className="p-0 border-0" style={{ height: historyWindow.bottomSpacerHeight }} />
+                      </tr>
+                    )}
+                    </>
                   ) : (
                     <tr>
                       <td colSpan={7} className="py-8 text-center text-gray-500">

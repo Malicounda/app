@@ -1,7 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useDeferredValue } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { queryClient } from "@/lib/queryClient";
 import { resolveApiUrl } from "@/utils/environment";
 import { Badge } from "@/components/ui/badge";
@@ -34,14 +35,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { Calendar, Check, FileText, Filter, MoreHorizontal, RefreshCw, Search, X, Loader2, AlertCircle, Hourglass } from "lucide-react";
@@ -218,8 +211,7 @@ export default function PermitRequestReception() {
 
   const [bulkActionOpen, setBulkActionOpen] = useState(false);
   const [bulkAction, setBulkAction] = useState<"approve" | "reject" | null>(null);
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
+  const deferredSearchTerm = useDeferredValue(searchTerm);
 
   // Récupérer la région de l'agent connecté
   const { data: agentProfile } = useQuery({
@@ -479,35 +471,25 @@ export default function PermitRequestReception() {
     })
     : [];
 
-  // Pagination
   const countPending = permitRequests ? permitRequests.filter(r => r.status === 'pending').length : 0;
   const countApproved = permitRequests ? permitRequests.filter(r => r.status === 'approved').length : 0;
   const countRejected = permitRequests ? permitRequests.filter(r => r.status === 'rejected').length : 0;
   const countTotal = permitRequests ? permitRequests.length : 0;
 
-  const getPaginatedData = () => {
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    const endIndex = startIndex + itemsPerPage;
-    return filteredRequests.slice(startIndex, endIndex);
-  };
-
-  const getTotalPages = () => Math.ceil(filteredRequests.length / itemsPerPage);
-  const paginatedRequests = getPaginatedData();
-  const totalPages = getTotalPages();
-  const startIndex = (currentPage - 1) * itemsPerPage;
-  const endIndex = Math.min(startIndex + itemsPerPage, filteredRequests.length);
-
-  // Réinitialiser la page quand on change de filtre
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchTerm, filterStatus, filterRegion]);
+  const requestsWindow = useVirtualTableWindow(filteredRequests, {
+    rowHeight: 56,
+    viewportHeight: 520,
+    overscan: 12,
+    threshold: 40,
+    resetKey: `${deferredSearchTerm}|${filterStatus || ''}|${filterRegion || ''}`,
+  });
 
   // Fonctions de gestion des sélections
   const toggleSelectAll = () => {
-    if (selectedRequests.length === paginatedRequests.length) {
+    if (selectedRequests.length === filteredRequests.length && filteredRequests.length > 0) {
       setSelectedRequests([]);
     } else {
-      setSelectedRequests(paginatedRequests.map((r) => r.id));
+      setSelectedRequests(filteredRequests.map((r) => r.id));
     }
   };
 
@@ -703,104 +685,115 @@ export default function PermitRequestReception() {
         ) : error ? (
           <div className="p-8 text-center text-red-500">Erreur: Impossible de charger les demandes</div>
         ) : filteredRequests.length > 0 ? (
-          <div className="overflow-x-auto rounded-lg">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-10">
-                    <div className="flex items-center justify-center">
-                      <Checkbox
-                        checked={selectedRequests.length === paginatedRequests.length && paginatedRequests.length > 0}
-                        onCheckedChange={toggleSelectAll}
-                      />
-                    </div>
-                  </TableHead>
-                  <TableHead>N° Demande</TableHead>
-                  <TableHead>Chasseur</TableHead>
-                  <TableHead>Type de Permis</TableHead>
-                  <TableHead>Date de Demande</TableHead>
-                  <TableHead>Catégorie</TableHead>
-                  <TableHead>Téléphone</TableHead>
-                  <TableHead>Statut</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {paginatedRequests.map((request) => (
-                  <TableRow key={request.id} className="hover:bg-gray-50">
-                    <TableCell>
+          <div className="rounded-lg overflow-hidden">
+            <div
+              ref={requestsWindow.scrollRef}
+              onScroll={requestsWindow.onScroll}
+              className="overflow-x-auto max-h-[max(260px,calc(100dvh-330px))] overflow-y-auto overscroll-y-contain"
+            >
+              <table className="w-full min-w-[960px] table-fixed text-sm divide-y divide-slate-200">
+                <colgroup>
+                  <col className="w-[44px]" />
+                  <col className="w-[135px]" />
+                  <col className="w-[190px]" />
+                  <col className="w-[155px]" />
+                  <col className="w-[120px]" />
+                  <col className="w-[105px]" />
+                  <col className="w-[125px]" />
+                  <col className="w-[115px]" />
+                  <col className="w-[90px]" />
+                </colgroup>
+                <thead className="bg-slate-50 sticky top-0 z-10 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-2 py-3 text-center">
                       <div className="flex items-center justify-center">
                         <Checkbox
-                          checked={selectedRequests.includes(request.id)}
-                          onCheckedChange={() => toggleSelectRequest(request.id)}
+                          checked={selectedRequests.length === filteredRequests.length && filteredRequests.length > 0}
+                          onCheckedChange={toggleSelectAll}
                         />
                       </div>
-                    </TableCell>
-                    <TableCell>
-                      {request.referenceNumber ? (
-                        <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 uppercase whitespace-nowrap">
-                          {request.referenceNumber}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 italic text-xs">Non défini</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="font-medium text-slate-800">{request.hunterName}</div>
-                      {request.idNumber && (
-                        <div className="text-[11px] text-slate-500 mt-0.5 font-mono">
-                          N° Pièce: {request.idNumber}
+                    </th>
+                    <th className="px-3 py-3 text-left font-medium truncate">N° Demande</th>
+                    <th className="px-3 py-3 text-left font-medium truncate">Chasseur</th>
+                    <th className="px-3 py-3 text-left font-medium truncate">Type de Permis</th>
+                    <th className="px-3 py-3 text-left font-medium truncate">Date de Demande</th>
+                    <th className="px-3 py-3 text-left font-medium truncate">Catégorie</th>
+                    <th className="px-3 py-3 text-left font-medium truncate">Téléphone</th>
+                    <th className="px-3 py-3 text-left font-medium truncate">Statut</th>
+                    <th className="px-3 py-3 text-right font-medium truncate">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="bg-white divide-y divide-slate-100">
+                  {requestsWindow.topSpacerHeight > 0 && (
+                    <tr aria-hidden="true" className="border-0">
+                      <td colSpan={9} className="p-0 border-0" style={{ height: requestsWindow.topSpacerHeight }} />
+                    </tr>
+                  )}
+                  {requestsWindow.visibleItems.map((request) => (
+                    <tr key={request.id} className="h-[56px] hover:bg-gray-50">
+                      <td className="px-2 py-2">
+                        <div className="flex items-center justify-center">
+                          <Checkbox
+                            checked={selectedRequests.includes(request.id)}
+                            onCheckedChange={() => toggleSelectRequest(request.id)}
+                          />
                         </div>
-                      )}
-                    </TableCell>
-                    <TableCell>{request.permitType}</TableCell>
-                    <TableCell>
-                      {format(new Date(request.requestDate), "dd MMM yyyy", { locale: fr })}
-                    </TableCell>
-                    <TableCell className="capitalize">{request.hunterCategory}</TableCell>
-                    <TableCell className="text-sm whitespace-nowrap">
-                      {request.phone || <span className="text-slate-400 italic">Non fourni</span>}
-                    </TableCell>
-                    <TableCell>
-                      {getStatusBadge(request.status)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => viewRequestDetails(request)}
-                        className="text-blue-600 hover:text-blue-700 text-xs"
-                      >
-                        Détails
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                      </td>
+                      <td className="px-3 py-2 truncate">
+                        {request.referenceNumber ? (
+                          <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 uppercase whitespace-nowrap">
+                            {request.referenceNumber}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 italic text-xs">Non défini</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="font-medium text-slate-800 truncate" title={request.hunterName}>{request.hunterName}</div>
+                        {request.idNumber && (
+                          <div className="text-[11px] text-slate-500 font-mono truncate">
+                            N° Pièce: {request.idNumber}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 truncate" title={request.permitType}>{request.permitType}</td>
+                      <td className="px-3 py-2 whitespace-nowrap tabular-nums">
+                        {format(new Date(request.requestDate), "dd MMM yyyy", { locale: fr })}
+                      </td>
+                      <td className="px-3 py-2 capitalize truncate">{request.hunterCategory}</td>
+                      <td className="px-3 py-2 text-sm whitespace-nowrap truncate">
+                        {request.phone || <span className="text-slate-400 italic">Non fourni</span>}
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        {getStatusBadge(request.status)}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => viewRequestDetails(request)}
+                          className="text-blue-600 hover:text-blue-700 text-xs whitespace-nowrap"
+                        >
+                          Détails
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                  {requestsWindow.bottomSpacerHeight > 0 && (
+                    <tr aria-hidden="true" className="border-0">
+                      <td colSpan={9} className="p-0 border-0" style={{ height: requestsWindow.bottomSpacerHeight }} />
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
             {filteredRequests.length > 0 && (
-              <div className="p-4 flex justify-between items-center text-sm bg-gray-50 border-t">
-                <div className="text-muted-foreground">
-                  Affichage de {startIndex + 1} à {endIndex} sur {filteredRequests.length} demandes
-                </div>
-                <div className="flex space-x-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
-                    disabled={currentPage === 1}
-                  >
-                    Précédent
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setCurrentPage(currentPage + 1)}
-                    disabled={currentPage >= totalPages}
-                  >
-                    Suivant
-                  </Button>
-                </div>
+              <div className="px-4 py-2.5 flex justify-between items-center text-xs text-muted-foreground bg-gray-50 border-t">
+                <span>
+                  Total : <strong className="text-slate-900">{filteredRequests.length}</strong> demande{filteredRequests.length > 1 ? 's' : ''}
+                  {countTotal !== filteredRequests.length ? ` sur ${countTotal}` : ''}
+                </span>
+                <span className="text-[11px] text-slate-400">Liste continue</span>
               </div>
             )}
           </div>

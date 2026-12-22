@@ -12,6 +12,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { useToast } from "@/hooks/use-toast";
 import { useTaxes } from "@/lib/hooks/useTaxes";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -19,7 +20,7 @@ import { exportToCsv } from "@/utils/export";
 import { isSectorSubRole } from "@/utils/navigation";
 import { format } from "date-fns";
 import { Coins, FileDown, FileText, Pencil, Search, Trash, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 
 interface TaxRecord {
   id: number;
@@ -57,8 +58,7 @@ export default function Taxes() {
   const [deleteTaxId, setDeleteTaxId] = useState<number | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
+  const deferredSearchTerm = useDeferredValue(searchTerm);
 
   const { taxes, isLoading, error } = useTaxes();
 
@@ -72,7 +72,7 @@ export default function Taxes() {
   );
 
   const filteredTaxes = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
+    const q = deferredSearchTerm.trim().toLowerCase();
     if (!q) return list;
     return list.filter((tax) => {
       const haystack = [
@@ -91,22 +91,20 @@ export default function Taxes() {
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [list, searchTerm]);
+  }, [list, deferredSearchTerm]);
 
   const totalAmount = useMemo(
     () => filteredTaxes.reduce((acc, t) => acc + (Number(t.amount) || 0), 0),
     [filteredTaxes]
   );
 
-  const totalPages = Math.max(1, Math.ceil(filteredTaxes.length / itemsPerPage));
-  const safePage = Math.min(currentPage, totalPages);
-  const startIndex = (safePage - 1) * itemsPerPage;
-  const endIndex = Math.min(startIndex + itemsPerPage, filteredTaxes.length);
-  const paginatedTaxes = filteredTaxes.slice(startIndex, endIndex);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchTerm]);
+  const taxesWindow = useVirtualTableWindow(filteredTaxes, {
+    rowHeight: 62,
+    viewportHeight: 520,
+    overscan: 12,
+    threshold: 40,
+    resetKey: deferredSearchTerm,
+  });
 
   const handleExportCsv = () => {
     if (!canExportCsv) {
@@ -233,8 +231,8 @@ export default function Taxes() {
             ) : (
               <>
                 {/* Vue mobile / APK : cartes tactiles sans débordement horizontal */}
-                <div className="md:hidden divide-y divide-slate-100">
-                  {paginatedTaxes.map((tax) => (
+                <div className="md:hidden divide-y divide-slate-100 max-h-[max(260px,calc(100dvh-310px))] overflow-y-auto overscroll-y-contain">
+                  {filteredTaxes.map((tax) => (
                     <div key={tax.id} className="p-3.5 space-y-2 bg-white">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -306,70 +304,83 @@ export default function Taxes() {
                   ))}
                 </div>
 
-                {/* Vue desktop / tablette : tableau compact dans conteneur borné */}
-                <div className="hidden md:block w-full overflow-x-auto">
-                  <table className="w-full divide-y divide-slate-200">
-                    <thead className="bg-slate-50">
+                {/* Vue desktop / tablette : tableau virtualisé avec barre de défilement dédiée */}
+                <div
+                  ref={taxesWindow.scrollRef}
+                  onScroll={taxesWindow.onScroll}
+                  className="hidden md:block w-full overflow-x-auto max-h-[max(260px,calc(100dvh-310px))] overflow-y-auto overscroll-y-contain"
+                >
+                  <table className="w-full min-w-[840px] table-fixed divide-y divide-slate-200">
+                    <colgroup>
+                      <col className="w-[125px]" />
+                      <col className="w-[105px]" />
+                      <col className="w-[155px]" />
+                      <col className="w-[125px]" />
+                      <col className={canManageTaxes ? "w-[225px]" : "w-[310px]"} />
+                      <col className="w-[130px]" />
+                      {canManageTaxes && <col className="w-[95px]" />}
+                    </colgroup>
+                    <thead className="bg-slate-50 sticky top-0 z-10">
                       <tr>
-                        <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase">
+                        <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase truncate">
                           N° Taxe
                         </th>
-                        <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase">
+                        <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase truncate">
                           Date
                         </th>
-                        <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase">
+                        <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase truncate">
                           Animal / Qté
                         </th>
-                        <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase">
+                        <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase truncate">
                           Quittance
                         </th>
-                        <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase">
+                        <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase truncate">
                           Chasseur &amp; Permis
                         </th>
-                        <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase">
+                        <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase truncate">
                           Montant
                         </th>
                         {canManageTaxes && (
-                          <th scope="col" className="px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase">
+                          <th scope="col" className="px-4 py-3 text-right text-xs font-semibold text-slate-500 uppercase truncate">
                             Actions
                           </th>
                         )}
                       </tr>
                     </thead>
                     <tbody className="bg-white divide-y divide-slate-100">
-                      {paginatedTaxes.map((tax) => (
-                        <tr key={tax.id} className="hover:bg-slate-50/70 transition-colors">
-                          <td className="px-4 py-3 whitespace-nowrap text-sm font-semibold text-slate-900">
+                      {taxesWindow.topSpacerHeight > 0 && (
+                        <tr aria-hidden="true" className="border-0">
+                          <td colSpan={canManageTaxes ? 7 : 6} className="p-0 border-0" style={{ height: taxesWindow.topSpacerHeight }} />
+                        </tr>
+                      )}
+                      {taxesWindow.visibleItems.map((tax) => (
+                        <tr key={tax.id} className="h-[62px] hover:bg-slate-50/70 transition-colors">
+                          <td className="px-4 py-2 text-sm font-semibold text-slate-900 truncate" title={tax.taxNumber || `#${tax.id}`}>
                             {tax.taxNumber || `#${tax.id}`}
                           </td>
-                          <td className="px-4 py-3 whitespace-nowrap text-sm text-slate-600">
+                          <td className="px-4 py-2 whitespace-nowrap text-sm text-slate-600 tabular-nums">
                             {formatTaxDate(tax.issueDate)}
                           </td>
-                          <td className="px-4 py-3 whitespace-nowrap text-sm text-slate-700">
+                          <td className="px-4 py-2 text-sm text-slate-700 truncate" title={`${tax.animalType || "-"} x${tax.quantity ?? 1}`}>
                             <span className="capitalize font-medium">{tax.animalType || "-"}</span>
                             <span className="ml-1.5 text-xs text-slate-500">×{tax.quantity ?? 1}</span>
                           </td>
-                          <td className="px-4 py-3 whitespace-nowrap text-sm text-slate-600 font-mono">
+                          <td className="px-4 py-2 text-sm text-slate-600 font-mono truncate" title={tax.receiptNumber || "-"}>
                             {tax.receiptNumber || "-"}
                           </td>
-                          <td className="px-4 py-3 text-sm text-slate-600">
-                            <div className="space-y-0.5">
-                              <div className="font-semibold text-slate-900">
+                          <td className="px-4 py-2 text-sm text-slate-600">
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="font-semibold text-slate-900 truncate">
                                 {tax.hunterFirstName} {tax.hunterLastName}
                               </div>
-                              <div className="text-xs text-slate-500">
+                              <div className="text-xs text-slate-500 truncate">
                                 {tax.hunterIdNumber ? `ID : ${tax.hunterIdNumber}` : ""}
                                 {tax.hunterNationality ? ` · ${tax.hunterNationality}` : ""}
+                                {tax.permitNumber ? ` · Permis : ${tax.permitNumber}` : ""}
                               </div>
-                              {tax.permitNumber && (
-                                <div className="text-xs text-blue-600 font-medium">
-                                  Permis : {tax.permitNumber}
-                                  {tax.permitType ? ` (${tax.permitType})` : ""}
-                                </div>
-                              )}
                             </div>
                           </td>
-                          <td className="px-4 py-3 whitespace-nowrap text-sm font-semibold text-slate-900">
+                          <td className="px-4 py-2 whitespace-nowrap text-sm font-semibold text-slate-900 tabular-nums">
                             <span className="inline-flex items-center gap-1">
                               {(Number(tax.amount) || 0).toLocaleString("fr-FR")}
                               <Coins className="h-3.5 w-3.5 text-amber-500" />
@@ -377,7 +388,7 @@ export default function Taxes() {
                             </span>
                           </td>
                           {canManageTaxes && (
-                            <td className="px-4 py-3 whitespace-nowrap text-sm text-right">
+                            <td className="px-4 py-2 whitespace-nowrap text-sm text-right">
                               <div className="inline-flex items-center gap-1.5">
                                 <Button
                                   variant="outline"
@@ -410,37 +421,22 @@ export default function Taxes() {
                           )}
                         </tr>
                       ))}
+                      {taxesWindow.bottomSpacerHeight > 0 && (
+                        <tr aria-hidden="true" className="border-0">
+                          <td colSpan={canManageTaxes ? 7 : 6} className="p-0 border-0" style={{ height: taxesWindow.bottomSpacerHeight }} />
+                        </tr>
+                      )}
                     </tbody>
                   </table>
                 </div>
 
-                {/* Pagination */}
-                <div className="px-4 py-3 flex flex-col sm:flex-row justify-between items-center gap-2 text-xs sm:text-sm bg-slate-50 border-t border-slate-200">
-                  <div className="text-slate-600">
-                    Affichage de {startIndex + 1} à {endIndex} sur {filteredTaxes.length} taxe
-                    {filteredTaxes.length > 1 ? "s" : ""}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage(Math.max(1, safePage - 1))}
-                      disabled={safePage === 1}
-                    >
-                      Précédent
-                    </Button>
-                    <span className="text-xs font-semibold text-slate-700 px-1">
-                      {safePage} / {totalPages}
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage(Math.min(totalPages, safePage + 1))}
-                      disabled={safePage >= totalPages}
-                    >
-                      Suivant
-                    </Button>
-                  </div>
+                {/* Pied de synthèse */}
+                <div className="px-4 py-2.5 flex justify-between items-center gap-2 text-xs bg-slate-50 border-t border-slate-200 text-slate-600">
+                  <span>
+                    Total : <strong className="text-slate-900">{filteredTaxes.length}</strong> taxe{filteredTaxes.length > 1 ? "s" : ""}
+                    {list.length !== filteredTaxes.length ? ` sur ${list.length}` : ""}
+                  </span>
+                  <span className="text-[11px] text-slate-400">Liste continue</span>
                 </div>
               </>
             )}

@@ -71,8 +71,6 @@ export default function Hunters() {
     const role = typeof window !== 'undefined' ? localStorage.getItem('userRole') : null;
     return role === 'agent' ? 'region' : role === 'sub-agent' ? 'zone' : 'all';
   });
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
 
   // Synchroniser l'onglet actif avec le rôle de l'utilisateur
   useEffect(() => {
@@ -332,38 +330,13 @@ export default function Hunters() {
 
   const filteredHunters = applyAttributeFilters(serverResults !== null ? serverResults : clientFiltered);
 
-  // Pagination
-  const getPaginatedData = () => {
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    const endIndex = startIndex + itemsPerPage;
-    return filteredHunters.slice(startIndex, endIndex);
-  };
-
-  const getTotalPages = () => Math.ceil(filteredHunters.length / itemsPerPage);
-  const paginatedHunters = getPaginatedData();
-  const totalPages = getTotalPages();
-  const startIndex = (currentPage - 1) * itemsPerPage;
-  const endIndex = Math.min(startIndex + itemsPerPage, filteredHunters.length);
-  const huntersTableWindow = useVirtualTableWindow(paginatedHunters, {
+  const huntersTableWindow = useVirtualTableWindow(filteredHunters, {
     rowHeight: 54,
     viewportHeight: 540,
-    overscan: 10,
-    threshold: 60,
-    resetKey: `${currentPage}|${itemsPerPage}|${filteredHunters.length}`,
+    overscan: 12,
+    threshold: 40,
+    resetKey: `${searchTerm}|${activeTab}|${categoryFilter}|${statusFilter}|${regionFilter}|${departementFilter}`,
   });
-
-  // Réinitialiser la page quand on change de recherche, de filtres ou d'onglet
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchTerm, activeTab, categoryFilter, statusFilter, regionFilter, departementFilter]);
-
-  // Éviter une page invalide après suppression (ex: suppression du dernier élément de la dernière page)
-  useEffect(() => {
-    const tp = Math.max(1, Math.ceil((filteredHunters?.length ?? 0) / itemsPerPage));
-    if (currentPage > tp) {
-      setCurrentPage(tp);
-    }
-  }, [filteredHunters, currentPage]);
 
   const handleSearch = () => {
     // Client-side filtering is already happening with the state change
@@ -734,7 +707,7 @@ export default function Hunters() {
               <div
                 ref={huntersTableWindow.scrollRef}
                 onScroll={huntersTableWindow.onScroll}
-                className="overflow-auto max-h-[60vh] print:max-h-none print:overflow-visible"
+                className="overflow-auto max-h-[max(260px,calc(100dvh-330px))] overscroll-y-contain print:max-h-none print:overflow-visible"
               >
               <table className="w-full min-w-[760px] table-fixed" id="hunters-table">
                 <colgroup>
@@ -864,28 +837,11 @@ export default function Hunters() {
                 </tbody>
               </table>
               </div>
-              <div className="p-3 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 text-sm bg-gray-50 sticky bottom-0 z-20 border-t border-gray-200 pointer-events-auto">
-                <div className="text-muted-foreground">
-                  {filteredHunters.length > 0 ? `Affichage de ${startIndex + 1} à ${endIndex} sur ${filteredHunters.length} chasseurs` : "Aucun résultat"}
-                </div>
-                <div className="flex gap-2 sm:ml-auto">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
-                    disabled={currentPage === 1}
-                  >
-                    Précédent
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setCurrentPage(currentPage + 1)}
-                    disabled={currentPage >= totalPages}
-                  >
-                    Suivant
-                  </Button>
-                </div>
+              <div className="px-4 py-2.5 flex flex-wrap justify-between items-center gap-2 text-xs bg-gray-50 border-t border-gray-200 text-muted-foreground">
+                <span>
+                  Total : <strong className="text-slate-900">{filteredHunters.length}</strong> chasseur{filteredHunters.length > 1 ? 's' : ''}
+                </span>
+                <span className="text-[11px] text-slate-400">Liste continue</span>
               </div>
             </div>
           ) : (

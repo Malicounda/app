@@ -19,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { exportMultiSheetXlsx, type ExcelSheetData } from "@/utils/export";
 import { getMessagingDomaineIdForHook } from "@/utils/messagingDomain";
@@ -66,7 +67,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { FaDrawPolygon } from "react-icons/fa";
 import { useLocation } from "wouter";
 
@@ -412,8 +413,7 @@ export default function AmodiatairesPage() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [showDetailsModal, setShowDetailsModal] = useState(false);
   const [activeTab, setActiveTab] = useState("profil");
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
+  const deferredSearch = useDeferredValue(search);
 
   // Modales
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -741,10 +741,6 @@ export default function AmodiatairesPage() {
       });
   }, [filteredAmodiataires]);
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [search, regionFilter, departementFilter]);
-
   const openEditProfileForAmo = (amo: AmodiataireSummary) => {
     const liveZones: AmodiataireZone[] =
       dashboard?.amodiataire?.id === amo.id && Array.isArray(dashboard?.zones) && dashboard.zones.length > 0
@@ -963,13 +959,13 @@ export default function AmodiatairesPage() {
     },
   });
 
-  const totalPages = Math.max(1, Math.ceil(filteredAmodiataires.length / itemsPerPage));
-  const startIndex = (currentPage - 1) * itemsPerPage;
-  const endIndex = Math.min(startIndex + itemsPerPage, filteredAmodiataires.length);
-  const paginatedAmodiataires = useMemo(
-    () => filteredAmodiataires.slice(startIndex, endIndex),
-    [filteredAmodiataires, startIndex, endIndex]
-  );
+  const amodiatairesWindow = useVirtualTableWindow(filteredAmodiataires, {
+    rowHeight: 68,
+    viewportHeight: 520,
+    overscan: 12,
+    threshold: 40,
+    resetKey: `${deferredSearch}|${regionFilter}|${departementFilter}|${viewMode}`,
+  });
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ["/api/amodiataires"] });
@@ -2779,50 +2775,55 @@ export default function AmodiatairesPage() {
                 })}
               </div>
             ) : (
-              /* Tableau complet paginé */
-              <div className="bg-white rounded-lg border border-gray-200 shadow-sm">
-                <div className="overflow-x-auto rounded-lg">
-                  <table className="w-full">
-                    <thead>
-                      <tr className="border-b border-gray-200 bg-gray-50/70">
-                        <th className="p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Amodiataire</th>
-                        <th className="p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Numéro de licence</th>
-                        <th className="p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Prix de la licence</th>
-                        <th className="p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Taxes d&apos;amodiation</th>
-                        <th className="hidden md:table-cell p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Zones &amp; Ressources</th>
-                        <th className="hidden sm:table-cell p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Statut / Compte</th>
-                        <th className="p-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider">Actions</th>
+              /* Tableau complet virtualisé (liste continue avec barre dédiée) */
+              <div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden">
+                <div
+                  ref={amodiatairesWindow.scrollRef}
+                  onScroll={amodiatairesWindow.onScroll}
+                  className="overflow-x-auto max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain"
+                >
+                  <table className="w-full min-w-[920px] table-fixed">
+                    <colgroup>
+                      <col className="w-[21%]" />
+                      <col className="w-[14%]" />
+                      <col className="w-[12%]" />
+                      <col className="w-[13%]" />
+                      <col className="w-[18%] hidden md:table-column" />
+                      <col className="w-[13%] hidden sm:table-column" />
+                      <col className="w-[9%]" />
+                    </colgroup>
+                    <thead className="sticky top-0 z-10 bg-gray-50 border-b border-gray-200">
+                      <tr>
+                        <th className="p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">Amodiataire</th>
+                        <th className="p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">Numéro de licence</th>
+                        <th className="p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">Prix de la licence</th>
+                        <th className="p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">Taxes d&apos;amodiation</th>
+                        <th className="hidden md:table-cell p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">Zones &amp; Ressources</th>
+                        <th className="hidden sm:table-cell p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">Statut / Compte</th>
+                        <th className="p-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="bg-white divide-y divide-gray-200">
-                      {paginatedAmodiataires.map(renderAmodiataireTableRow)}
+                      {amodiatairesWindow.topSpacerHeight > 0 && (
+                        <tr aria-hidden="true" className="border-0">
+                          <td colSpan={7} className="p-0 border-0" style={{ height: amodiatairesWindow.topSpacerHeight }} />
+                        </tr>
+                      )}
+                      {amodiatairesWindow.visibleItems.map(renderAmodiataireTableRow)}
+                      {amodiatairesWindow.bottomSpacerHeight > 0 && (
+                        <tr aria-hidden="true" className="border-0">
+                          <td colSpan={7} className="p-0 border-0" style={{ height: amodiatairesWindow.bottomSpacerHeight }} />
+                        </tr>
+                      )}
                     </tbody>
                   </table>
+                </div>
 
-                  {/* Pagination collée en bas style Gestion des Chasseurs */}
-                  <div className="p-3 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 text-sm bg-gray-50 border-t border-gray-200">
-                    <div className="text-muted-foreground text-xs sm:text-sm">
-                      Affichage de {startIndex + 1} à {endIndex} sur {filteredAmodiataires.length} amodiataire{filteredAmodiataires.length > 1 ? "s" : ""}
-                    </div>
-                    <div className="flex gap-2 sm:ml-auto">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
-                        disabled={currentPage === 1}
-                      >
-                        Précédent
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setCurrentPage(currentPage + 1)}
-                        disabled={currentPage >= totalPages}
-                      >
-                        Suivant
-                      </Button>
-                    </div>
-                  </div>
+                <div className="px-4 py-2.5 flex justify-between items-center text-xs bg-gray-50 border-t border-gray-200 text-muted-foreground">
+                  <span>
+                    Total : <strong className="text-slate-900">{filteredAmodiataires.length}</strong> amodiataire{filteredAmodiataires.length > 1 ? "s" : ""}
+                  </span>
+                  <span className="text-[11px] text-slate-400">Liste continue</span>
                 </div>
               </div>
             )}

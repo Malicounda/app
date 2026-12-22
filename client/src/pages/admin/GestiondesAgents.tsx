@@ -2,9 +2,9 @@ import { resolveApiUrl } from "@/utils/environment";
 import ResponsivePage from "@/components/layout/ResponsivePage";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
-import { usePagination } from "@/hooks/usePagination";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -23,21 +23,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import {
-  Pagination,
-  PaginationContent,
-  PaginationItem,
-  PaginationNext,
-  PaginationPrevious,
-} from "@/components/ui/pagination";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import {
   Tabs,
   TabsContent,
@@ -189,9 +174,21 @@ export default function GestiondesAgents() {
     (agent.telephone && agent.telephone.toLowerCase().includes(searchTerm.toLowerCase()))
   );
 
-  // Pagination des listes
-  const regionalPagination = usePagination(filteredRegionalAgents, { pageSize: 10 });
-  const sectorPagination = usePagination(filteredSectorAgents, { pageSize: 10 });
+  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const regionalWindow = useVirtualTableWindow(filteredRegionalAgents, {
+    rowHeight: 52,
+    viewportHeight: 500,
+    overscan: 12,
+    threshold: 40,
+    resetKey: `${deferredSearchTerm}|regional`,
+  });
+  const sectorWindow = useVirtualTableWindow(filteredSectorAgents, {
+    rowHeight: 52,
+    viewportHeight: 500,
+    overscan: 12,
+    threshold: 40,
+    resetKey: `${deferredSearchTerm}|sector`,
+  });
 
   // Fonction pour rafraîchir les données
   const handleRefresh = async () => {
@@ -293,105 +290,118 @@ export default function GestiondesAgents() {
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <div className="w-full overflow-x-auto border border-gray-200 rounded-md">
-                <Table className="min-w-full text-sm">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Matricule</TableHead>
-                      <TableHead>Nom</TableHead>
-                      <TableHead>Prénom</TableHead>
-                      <TableHead className="hidden sm:table-cell">Région</TableHead>
-                      <TableHead className="hidden md:table-cell">Service</TableHead>
-                      <TableHead>Téléphone</TableHead>
-                      <TableHead>Statut</TableHead>
-                      <TableHead className="text-right">Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
+                <div
+                  ref={regionalWindow.scrollRef}
+                  onScroll={regionalWindow.onScroll}
+                  className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain border border-gray-200 rounded-t-md"
+                >
+                <table className="w-full min-w-[820px] table-fixed text-sm divide-y divide-gray-200">
+                  <colgroup>
+                    <col className="w-[155px]" />
+                    <col className="w-[130px]" />
+                    <col className="w-[130px]" />
+                    <col className="w-[115px] hidden sm:table-column" />
+                    <col className="w-[125px] hidden md:table-column" />
+                    <col className="w-[120px]" />
+                    <col className="w-[85px]" />
+                    <col className="w-[70px]" />
+                  </colgroup>
+                  <thead className="bg-slate-50 sticky top-0 z-10 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3 text-left font-medium truncate">Matricule</th>
+                      <th className="px-4 py-3 text-left font-medium truncate">Nom</th>
+                      <th className="px-4 py-3 text-left font-medium truncate">Prénom</th>
+                      <th className="px-4 py-3 text-left font-medium truncate hidden sm:table-cell">Région</th>
+                      <th className="px-4 py-3 text-left font-medium truncate hidden md:table-cell">Service</th>
+                      <th className="px-4 py-3 text-left font-medium truncate">Téléphone</th>
+                      <th className="px-4 py-3 text-left font-medium truncate">Statut</th>
+                      <th className="px-4 py-3 text-right font-medium truncate">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="bg-white divide-y divide-gray-100">
                     {isLoadingRegional ? (
-                      <TableRow>
-                        <TableCell colSpan={8} className="text-center py-4">
+                      <tr>
+                        <td colSpan={8} className="text-center py-6">
                           <Loader2 className="h-6 w-6 animate-spin mx-auto" />
-                        </TableCell>
-                      </TableRow>
-                    ) : regionalPagination.currentItems.length > 0 ? (
-                      regionalPagination.currentItems.map((agent: AgentRegional) => (
-                        <TableRow key={agent.id}>
-                          <TableCell className="font-medium">
-                            <div className="flex items-center gap-2">
-                              <Avatar className="h-8 w-8">
-                                <AvatarFallback className="bg-green-600 text-white">
-                                  <User className="h-4 w-4" />
-                                </AvatarFallback>
-                              </Avatar>
-                              <span>{agent.matricule}</span>
-                            </div>
-                          </TableCell>
-                          <TableCell>{agent.nom}</TableCell>
-                          <TableCell>{agent.prenom}</TableCell>
-                          <TableCell className="hidden sm:table-cell">{agent.region}</TableCell>
-                          <TableCell className="hidden md:table-cell">{agent.service}</TableCell>
-                          <TableCell>{agent.telephone}</TableCell>
-                          <TableCell>
-                            <Badge
-                              variant={agent.est_actif ? "default" : "destructive"}
-                              className={agent.est_actif ? "bg-green-500 hover:bg-green-600" : ""}
-                            >
-                              {agent.est_actif ? "Actif" : "Inactif"}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <Button variant="ghost" className="h-8 w-8 p-0">
-                                  <span className="sr-only">Menu</span>
-                                  <MoreHorizontal className="h-4 w-4" />
-                                </Button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                <DropdownMenuItem onClick={() => handleViewProfile(agent.id, "regional")}>
-                                  <Eye className="mr-2 h-4 w-4" />
-                                  Voir profil
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onClick={() => handleEditAgent(agent.id, "regional")}>
-                                  <Edit className="mr-2 h-4 w-4" />
-                                  Modifier
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onClick={() => handleDeleteAgent(agent.id, "regional")} className="text-red-600 hover:text-red-700 focus:text-red-700">
-                                  <Trash2 className="mr-2 h-4 w-4" />
-                                  Supprimer
-                                </DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </TableCell>
-                        </TableRow>
-                      ))
+                        </td>
+                      </tr>
+                    ) : filteredRegionalAgents.length > 0 ? (
+                      <>
+                        {regionalWindow.topSpacerHeight > 0 && (
+                          <tr aria-hidden="true" className="border-0">
+                            <td colSpan={8} className="p-0 border-0" style={{ height: regionalWindow.topSpacerHeight }} />
+                          </tr>
+                        )}
+                        {regionalWindow.visibleItems.map((agent: AgentRegional) => (
+                          <tr key={agent.id} className="h-[52px] hover:bg-slate-50/70">
+                            <td className="px-4 py-2 font-medium">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Avatar className="h-8 w-8 shrink-0">
+                                  <AvatarFallback className="bg-green-600 text-white">
+                                    <User className="h-4 w-4" />
+                                  </AvatarFallback>
+                                </Avatar>
+                                <span className="truncate" title={agent.matricule}>{agent.matricule}</span>
+                              </div>
+                            </td>
+                            <td className="px-4 py-2 truncate" title={agent.nom}>{agent.nom}</td>
+                            <td className="px-4 py-2 truncate" title={agent.prenom}>{agent.prenom}</td>
+                            <td className="px-4 py-2 truncate hidden sm:table-cell" title={agent.region}>{agent.region}</td>
+                            <td className="px-4 py-2 truncate hidden md:table-cell" title={agent.service}>{agent.service}</td>
+                            <td className="px-4 py-2 truncate">{agent.telephone}</td>
+                            <td className="px-4 py-2 whitespace-nowrap">
+                              <Badge
+                                variant={agent.est_actif ? "default" : "destructive"}
+                                className={agent.est_actif ? "bg-green-500 hover:bg-green-600" : ""}
+                              >
+                                {agent.est_actif ? "Actif" : "Inactif"}
+                              </Badge>
+                            </td>
+                            <td className="px-4 py-2 text-right">
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button variant="ghost" className="h-8 w-8 p-0">
+                                    <span className="sr-only">Menu</span>
+                                    <MoreHorizontal className="h-4 w-4" />
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                  <DropdownMenuItem onClick={() => handleViewProfile(agent.id, "regional")}>
+                                    <Eye className="mr-2 h-4 w-4" />
+                                    Voir profil
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => handleEditAgent(agent.id, "regional")}>
+                                    <Edit className="mr-2 h-4 w-4" />
+                                    Modifier
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => handleDeleteAgent(agent.id, "regional")} className="text-red-600 hover:text-red-700 focus:text-red-700">
+                                    <Trash2 className="mr-2 h-4 w-4" />
+                                    Supprimer
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            </td>
+                          </tr>
+                        ))}
+                        {regionalWindow.bottomSpacerHeight > 0 && (
+                          <tr aria-hidden="true" className="border-0">
+                            <td colSpan={8} className="p-0 border-0" style={{ height: regionalWindow.bottomSpacerHeight }} />
+                          </tr>
+                        )}
+                      </>
                     ) : (
-                      <TableRow>
-                        <TableCell colSpan={8} className="text-center py-4">
+                      <tr>
+                        <td colSpan={8} className="text-center py-6">
                           Aucun agent régional trouvé
-                        </TableCell>
-                      </TableRow>
+                        </td>
+                      </tr>
                     )}
-                  </TableBody>
-                </Table>
+                  </tbody>
+                </table>
                 </div>
-                <div className="mt-4 flex items-center justify-between gap-2">
-                  <div className="text-xs text-muted-foreground">
-                    {regionalPagination.total > 0
-                      ? `${regionalPagination.rangeFrom}-${regionalPagination.rangeTo} sur ${regionalPagination.total}`
-                      : `0 sur 0`}
-                  </div>
-                  <Pagination>
-                    <PaginationContent>
-                      <PaginationItem>
-                        <PaginationPrevious onClick={() => regionalPagination.prevPage()} />
-                      </PaginationItem>
-                      <PaginationItem>
-                        <PaginationNext onClick={() => regionalPagination.nextPage()} />
-                      </PaginationItem>
-                    </PaginationContent>
-                  </Pagination>
+                <div className="px-4 py-2 flex items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50 border border-t-0 rounded-b-md">
+                  <span>Total : <strong className="text-slate-900">{filteredRegionalAgents.length}</strong> agent(s) régional(aux)</span>
+                  <span className="text-[11px] text-slate-400">Liste continue</span>
                 </div>
               </CardContent>
             </Card>
@@ -406,105 +416,118 @@ export default function GestiondesAgents() {
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <div className="w-full overflow-x-auto border border-gray-200 rounded-md">
-                <Table className="min-w-full text-sm">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Matricule</TableHead>
-                      <TableHead>Nom</TableHead>
-                      <TableHead>Prénom</TableHead>
-                      <TableHead className="hidden sm:table-cell">Région</TableHead>
-                      <TableHead className="hidden md:table-cell">Secteur</TableHead>
-                      <TableHead>Téléphone</TableHead>
-                      <TableHead>Statut</TableHead>
-                      <TableHead className="text-right">Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
+                <div
+                  ref={sectorWindow.scrollRef}
+                  onScroll={sectorWindow.onScroll}
+                  className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain border border-gray-200 rounded-t-md"
+                >
+                <table className="w-full min-w-[820px] table-fixed text-sm divide-y divide-gray-200">
+                  <colgroup>
+                    <col className="w-[155px]" />
+                    <col className="w-[130px]" />
+                    <col className="w-[130px]" />
+                    <col className="w-[115px] hidden sm:table-column" />
+                    <col className="w-[125px] hidden md:table-column" />
+                    <col className="w-[120px]" />
+                    <col className="w-[85px]" />
+                    <col className="w-[70px]" />
+                  </colgroup>
+                  <thead className="bg-slate-50 sticky top-0 z-10 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3 text-left font-medium truncate">Matricule</th>
+                      <th className="px-4 py-3 text-left font-medium truncate">Nom</th>
+                      <th className="px-4 py-3 text-left font-medium truncate">Prénom</th>
+                      <th className="px-4 py-3 text-left font-medium truncate hidden sm:table-cell">Région</th>
+                      <th className="px-4 py-3 text-left font-medium truncate hidden md:table-cell">Secteur</th>
+                      <th className="px-4 py-3 text-left font-medium truncate">Téléphone</th>
+                      <th className="px-4 py-3 text-left font-medium truncate">Statut</th>
+                      <th className="px-4 py-3 text-right font-medium truncate">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="bg-white divide-y divide-gray-100">
                     {isLoadingSector ? (
-                      <TableRow>
-                        <TableCell colSpan={8} className="text-center py-4">
+                      <tr>
+                        <td colSpan={8} className="text-center py-6">
                           <Loader2 className="h-6 w-6 animate-spin mx-auto" />
-                        </TableCell>
-                      </TableRow>
-                    ) : sectorPagination.currentItems.length > 0 ? (
-                      sectorPagination.currentItems.map((agent: AgentSecteur) => (
-                        <TableRow key={agent.id}>
-                          <TableCell className="font-medium">
-                            <div className="flex items-center gap-2">
-                              <Avatar className="h-8 w-8">
-                                <AvatarFallback className="bg-green-600 text-white">
-                                  <User className="h-4 w-4" />
-                                </AvatarFallback>
-                              </Avatar>
-                              <span>{agent.matricule}</span>
-                            </div>
-                          </TableCell>
-                          <TableCell>{agent.nom}</TableCell>
-                          <TableCell>{agent.prenom}</TableCell>
-                          <TableCell className="hidden sm:table-cell">{agent.region}</TableCell>
-                          <TableCell className="hidden md:table-cell">{agent.secteur}</TableCell>
-                          <TableCell>{agent.telephone || "-"}</TableCell>
-                          <TableCell>
-                            <Badge
-                              variant={agent.est_actif ? "default" : "destructive"}
-                              className={agent.est_actif ? "bg-green-500 hover:bg-green-600" : ""}
-                            >
-                              {agent.est_actif ? "Actif" : "Inactif"}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <Button variant="ghost" className="h-8 w-8 p-0">
-                                  <span className="sr-only">Menu</span>
-                                  <MoreHorizontal className="h-4 w-4" />
-                                </Button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                <DropdownMenuItem onClick={() => handleViewProfile(agent.id, "sector")}>
-                                  <Eye className="mr-2 h-4 w-4" />
-                                  Voir profil
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onClick={() => handleEditAgent(agent.id, "sector")}>
-                                  <Edit className="mr-2 h-4 w-4" />
-                                  Modifier
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onClick={() => handleDeleteAgent(agent.id, "sector")} className="text-red-600 hover:text-red-700 focus:text-red-700">
-                                  <Trash2 className="mr-2 h-4 w-4" />
-                                  Supprimer
-                                </DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </TableCell>
-                        </TableRow>
-                      ))
+                        </td>
+                      </tr>
+                    ) : filteredSectorAgents.length > 0 ? (
+                      <>
+                        {sectorWindow.topSpacerHeight > 0 && (
+                          <tr aria-hidden="true" className="border-0">
+                            <td colSpan={8} className="p-0 border-0" style={{ height: sectorWindow.topSpacerHeight }} />
+                          </tr>
+                        )}
+                        {sectorWindow.visibleItems.map((agent: AgentSecteur) => (
+                          <tr key={agent.id} className="h-[52px] hover:bg-slate-50/70">
+                            <td className="px-4 py-2 font-medium">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Avatar className="h-8 w-8 shrink-0">
+                                  <AvatarFallback className="bg-green-600 text-white">
+                                    <User className="h-4 w-4" />
+                                  </AvatarFallback>
+                                </Avatar>
+                                <span className="truncate" title={agent.matricule}>{agent.matricule}</span>
+                              </div>
+                            </td>
+                            <td className="px-4 py-2 truncate" title={agent.nom}>{agent.nom}</td>
+                            <td className="px-4 py-2 truncate" title={agent.prenom}>{agent.prenom}</td>
+                            <td className="px-4 py-2 truncate hidden sm:table-cell" title={agent.region}>{agent.region}</td>
+                            <td className="px-4 py-2 truncate hidden md:table-cell" title={agent.secteur}>{agent.secteur}</td>
+                            <td className="px-4 py-2 truncate">{agent.telephone || "-"}</td>
+                            <td className="px-4 py-2 whitespace-nowrap">
+                              <Badge
+                                variant={agent.est_actif ? "default" : "destructive"}
+                                className={agent.est_actif ? "bg-green-500 hover:bg-green-600" : ""}
+                              >
+                                {agent.est_actif ? "Actif" : "Inactif"}
+                              </Badge>
+                            </td>
+                            <td className="px-4 py-2 text-right">
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button variant="ghost" className="h-8 w-8 p-0">
+                                    <span className="sr-only">Menu</span>
+                                    <MoreHorizontal className="h-4 w-4" />
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                  <DropdownMenuItem onClick={() => handleViewProfile(agent.id, "sector")}>
+                                    <Eye className="mr-2 h-4 w-4" />
+                                    Voir profil
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => handleEditAgent(agent.id, "sector")}>
+                                    <Edit className="mr-2 h-4 w-4" />
+                                    Modifier
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onClick={() => handleDeleteAgent(agent.id, "sector")} className="text-red-600 hover:text-red-700 focus:text-red-700">
+                                    <Trash2 className="mr-2 h-4 w-4" />
+                                    Supprimer
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            </td>
+                          </tr>
+                        ))}
+                        {sectorWindow.bottomSpacerHeight > 0 && (
+                          <tr aria-hidden="true" className="border-0">
+                            <td colSpan={8} className="p-0 border-0" style={{ height: sectorWindow.bottomSpacerHeight }} />
+                          </tr>
+                        )}
+                      </>
                     ) : (
-                      <TableRow>
-                        <TableCell colSpan={8} className="text-center py-4">
+                      <tr>
+                        <td colSpan={8} className="text-center py-6">
                           Aucun agent secteur trouvé
-                        </TableCell>
-                      </TableRow>
+                        </td>
+                      </tr>
                     )}
-                  </TableBody>
-                </Table>
+                  </tbody>
+                </table>
                 </div>
-                <div className="mt-4 flex items-center justify-between gap-2">
-                  <div className="text-xs text-muted-foreground">
-                    {sectorPagination.total > 0
-                      ? `${sectorPagination.rangeFrom}-${sectorPagination.rangeTo} sur ${sectorPagination.total}`
-                      : `0 sur 0`}
-                  </div>
-                  <Pagination>
-                    <PaginationContent>
-                      <PaginationItem>
-                        <PaginationPrevious onClick={() => sectorPagination.prevPage()} />
-                      </PaginationItem>
-                      <PaginationItem>
-                        <PaginationNext onClick={() => sectorPagination.nextPage()} />
-                      </PaginationItem>
-                    </PaginationContent>
-                  </Pagination>
+                <div className="px-4 py-2 flex items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50 border border-t-0 rounded-b-md">
+                  <span>Total : <strong className="text-slate-900">{filteredSectorAgents.length}</strong> agent(s) secteur</span>
+                  <span className="text-[11px] text-slate-400">Liste continue</span>
                 </div>
               </CardContent>
             </Card>
