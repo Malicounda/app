@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -258,6 +259,14 @@ export default function DatabaseExplorerPage() {
 
   const tree = treeQuery.data;
   const detail = tableDetailQuery.data;
+
+  const dbRowsWindow = useVirtualTableWindow(detail?.rows ?? [], {
+    rowHeight: 36,
+    viewportHeight: 520,
+    overscan: 12,
+    threshold: 40,
+    resetKey: `${selectedTable?.schema || ""}.${selectedTable?.table || ""}|${page}|${pageSize}|${rowSearch}|${sortBy}|${sortDir}`,
+  });
 
   const pkColumn = useMemo(() => {
     if (!detail) return null;
@@ -1123,8 +1132,19 @@ export default function DatabaseExplorerPage() {
                       </div>
                     ) : detail ? (
                       <>
-                        <div className="overflow-x-auto border border-border/60 rounded-lg max-h-[60vh] lg:max-h-[calc(100vh-21rem)]">
-                          <table className="w-full text-xs border-collapse">
+                        <div
+                          ref={dbRowsWindow.scrollRef}
+                          onScroll={dbRowsWindow.onScroll}
+                          className="overflow-auto border border-border/60 rounded-lg max-h-[60vh] lg:max-h-[calc(100vh-21rem)]"
+                        >
+                          <table className="w-max min-w-full table-fixed text-xs border-collapse">
+                            <colgroup>
+                              {canDeleteRows && <col className="w-[38px]" />}
+                              {detail.columns.map((col) => (
+                                <col key={col.name} className="w-[180px]" />
+                              ))}
+                              {pkColumn && <col className="w-[82px]" />}
+                            </colgroup>
                             <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border/70">
                               <tr>
                                 {canDeleteRows && (
@@ -1179,15 +1199,23 @@ export default function DatabaseExplorerPage() {
                               </tr>
                             </thead>
                             <tbody>
-                              {detail.rows.map((row, idx) => {
+                              {dbRowsWindow.topSpacerHeight > 0 && (
+                                <tr aria-hidden="true" className="border-0">
+                                  <td
+                                    colSpan={detail.columns.length + (canDeleteRows ? 1 : 0) + (pkColumn ? 1 : 0)}
+                                    style={{ height: dbRowsWindow.topSpacerHeight, padding: 0, border: 0 }}
+                                  />
+                                </tr>
+                              )}
+                              {dbRowsWindow.visibleItems.map((row, idx) => {
                                 const pkVal = pkColumn ? row[pkColumn] : null;
                                 const pkStr = pkVal !== null && pkVal !== undefined ? String(pkVal) : "";
                                 const isProtectedRow = Boolean(pkStr && protectedPkSet.has(pkStr));
                                 const isRowSelected = Boolean(pkStr && selectedRowKeys.has(pkStr));
                                 return (
                                   <tr
-                                    key={pkStr || idx}
-                                    className={`border-b border-border/40 transition-colors ${
+                                    key={pkStr || dbRowsWindow.startIndex + idx}
+                                    className={`h-[36px] border-b border-border/40 transition-colors ${
                                       isRowSelected ? "bg-destructive/10" : "hover:bg-muted/40"
                                     }`}
                                   >
@@ -1312,6 +1340,14 @@ export default function DatabaseExplorerPage() {
                                   </tr>
                                 );
                               })}
+                              {dbRowsWindow.bottomSpacerHeight > 0 && (
+                                <tr aria-hidden="true" className="border-0">
+                                  <td
+                                    colSpan={detail.columns.length + (canDeleteRows ? 1 : 0) + (pkColumn ? 1 : 0)}
+                                    style={{ height: dbRowsWindow.bottomSpacerHeight, padding: 0, border: 0 }}
+                                  />
+                                </tr>
+                              )}
                             </tbody>
                           </table>
                         </div>

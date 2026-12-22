@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { apiRequest } from "@/lib/api";
 import {
   AlertTriangle,
@@ -355,6 +356,14 @@ export default function LayerTableManagerPanel({
     const start = (currentPage - 1) * pageSize;
     return filteredAndSortedRows.slice(start, start + pageSize);
   }, [filteredAndSortedRows, currentPage, pageSize]);
+
+  const layerRowsWindow = useVirtualTableWindow(pagedRows, {
+    rowHeight: 42,
+    viewportHeight: 520,
+    overscan: 12,
+    threshold: 60,
+    resetKey: `${selectedTable}|${currentPage}|${pageSize}|${searchTerm}|${sortCol}|${sortDir}`,
+  });
 
   const selectedInViewCount = useMemo(() => {
     const idSet = new Set(selectedIds.map(String));
@@ -869,8 +878,19 @@ export default function LayerTableManagerPanel({
                 </div>
               ) : (
                 <>
-                  <div className="border rounded-lg overflow-auto max-h-[520px] bg-white shadow-sm">
-                    <table className="min-w-full border-collapse text-sm">
+                  <div
+                    ref={layerRowsWindow.scrollRef}
+                    onScroll={layerRowsWindow.onScroll}
+                    className="border rounded-lg overflow-auto max-h-[520px] bg-white shadow-sm"
+                  >
+                    <table className="w-max min-w-full table-fixed border-collapse text-sm">
+                      <colgroup>
+                        <col className="w-[42px]" />
+                        <col className="w-[82px]" />
+                        {visibleColumns.map((col) => (
+                          <col key={col.name} className="w-[180px]" />
+                        ))}
+                      </colgroup>
                       <thead className="bg-slate-100 sticky top-0 z-10 border-b border-slate-200">
                         <tr>
                           <th className="px-3 py-2.5 text-left w-10 sticky left-0 bg-slate-100 z-20 border-r border-slate-200">
@@ -924,13 +944,21 @@ export default function LayerTableManagerPanel({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {pagedRows.map((row) => {
+                        {layerRowsWindow.topSpacerHeight > 0 && (
+                          <tr aria-hidden="true" className="border-0">
+                            <td
+                              colSpan={visibleColumns.length + 2}
+                              style={{ height: layerRowsWindow.topSpacerHeight, padding: 0, border: 0 }}
+                            />
+                          </tr>
+                        )}
+                        {layerRowsWindow.visibleItems.map((row) => {
                           const rowId = row[primaryKey];
                           const isSelected = selectedIds.some((id) => String(id) === String(rowId));
                           return (
                             <tr
                               key={String(rowId)}
-                              className={`hover:bg-slate-50 transition-colors ${
+                              className={`h-[42px] hover:bg-slate-50 transition-colors ${
                                 isSelected ? "bg-red-50/70" : "bg-white"
                               }`}
                             >
@@ -1082,6 +1110,14 @@ export default function LayerTableManagerPanel({
                             </tr>
                           );
                         })}
+                        {layerRowsWindow.bottomSpacerHeight > 0 && (
+                          <tr aria-hidden="true" className="border-0">
+                            <td
+                              colSpan={visibleColumns.length + 2}
+                              style={{ height: layerRowsWindow.bottomSpacerHeight, padding: 0, border: 0 }}
+                            />
+                          </tr>
+                        )}
                       </tbody>
                     </table>
                   </div>

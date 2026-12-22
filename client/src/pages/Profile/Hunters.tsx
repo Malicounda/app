@@ -22,6 +22,7 @@ import {
   DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/contexts/AuthContext";
@@ -343,6 +344,13 @@ export default function Hunters() {
   const totalPages = getTotalPages();
   const startIndex = (currentPage - 1) * itemsPerPage;
   const endIndex = Math.min(startIndex + itemsPerPage, filteredHunters.length);
+  const huntersTableWindow = useVirtualTableWindow(paginatedHunters, {
+    rowHeight: 54,
+    viewportHeight: 540,
+    overscan: 10,
+    threshold: 60,
+    resetKey: `${currentPage}|${itemsPerPage}|${filteredHunters.length}`,
+  });
 
   // Réinitialiser la page quand on change de recherche, de filtres ou d'onglet
   useEffect(() => {
@@ -722,34 +730,55 @@ export default function Hunters() {
               Erreur : impossible de charger la liste des chasseurs. Veuillez réessayer.
             </div>
           ) : filteredHunters && filteredHunters.length > 0 ? (
-            <div className="overflow-x-auto rounded-lg print:overflow-visible">
-              <table className="w-full" id="hunters-table">
-                <thead>
+            <div className="rounded-lg print:overflow-visible">
+              <div
+                ref={huntersTableWindow.scrollRef}
+                onScroll={huntersTableWindow.onScroll}
+                className="overflow-auto max-h-[60vh] print:max-h-none print:overflow-visible"
+              >
+              <table className="w-full min-w-[760px] table-fixed" id="hunters-table">
+                <colgroup>
+                  <col className="w-[24%]" />
+                  <col className="w-[14%]" />
+                  <col className="w-[13%] hidden sm:table-column" />
+                  <col className="w-[19%] hidden sm:table-column" />
+                  <col className="w-[11%] hidden sm:table-column" />
+                  <col className="w-[12%]" />
+                  <col className="w-[70px]" />
+                </colgroup>
+                <thead className="sticky top-0 z-10 bg-gray-50 shadow-[0_1px_0_0_rgba(229,231,235,1)]">
                   <tr className="border-b border-gray-200">
-                    <th className="p-3 text-left text-xs font-medium text-gray-500">NOM COMPLET</th>
-                    <th className="p-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Téléphone</th>
-                    <th className="hidden sm:table-cell p-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Catégorie</th>
-                    <th className="hidden sm:table-cell p-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Enregistré par</th>
-                    <th className="hidden sm:table-cell p-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Statut Compte</th>
-                    <th className="p-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Carnet de chasse</th>
-                    <th className="p-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
+                    <th className="p-3 text-left text-xs font-medium text-gray-500 truncate">NOM COMPLET</th>
+                    <th className="p-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider truncate">Téléphone</th>
+                    <th className="hidden sm:table-cell p-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider truncate">Catégorie</th>
+                    <th className="hidden sm:table-cell p-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider truncate">Enregistré par</th>
+                    <th className="hidden sm:table-cell p-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider truncate">Statut Compte</th>
+                    <th className="p-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider truncate">Carnet de chasse</th>
+                    <th className="p-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider truncate">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
-                  {paginatedHunters.map((hunter) => (
-                    <tr key={hunter.id} className="hover:bg-gray-50">
-                      <td className="p-3 text-sm text-gray-700">
-                        <div className="flex items-center gap-2">
-                          <Avatar className="h-7 w-7 sm:h-8 sm:w-8">
+                  {huntersTableWindow.topSpacerHeight > 0 && (
+                    <tr aria-hidden="true" className="border-0">
+                      <td colSpan={7} style={{ height: huntersTableWindow.topSpacerHeight, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                  {huntersTableWindow.visibleItems.map((hunter) => (
+                    <tr key={hunter.id} className="h-[54px] hover:bg-gray-50">
+                      <td className="p-2.5 text-sm text-gray-700">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Avatar className="h-7 w-7 sm:h-8 sm:w-8 shrink-0">
                             <AvatarFallback className="bg-amber-100 text-amber-600">
                               <User className="h-4 w-4" />
                             </AvatarFallback>
                           </Avatar>
-                          <span className="text-sm sm:text-base">{hunter.firstName} {hunter.lastName}</span>
+                          <span className="text-sm truncate" title={`${hunter.firstName} ${hunter.lastName}`}>
+                            {hunter.firstName} {hunter.lastName}
+                          </span>
                         </div>
                       </td>
-                      <td className="p-3 text-sm text-gray-700">{hunter.phone}</td>
-                      <td className="hidden sm:table-cell p-3 text-sm text-gray-700 capitalize">{hunter.category}</td>
+                      <td className="p-2.5 text-sm text-gray-700 truncate">{hunter.phone}</td>
+                      <td className="hidden sm:table-cell p-2.5 text-sm text-gray-700 capitalize truncate">{hunter.category}</td>
                       <td className="hidden sm:table-cell p-3 text-sm text-gray-700">
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate">{(hunter as any).registeredBy || '-'}</span>
@@ -827,8 +856,14 @@ export default function Hunters() {
                       </td>
                     </tr>
                   ))}
+                  {huntersTableWindow.bottomSpacerHeight > 0 && (
+                    <tr aria-hidden="true" className="border-0">
+                      <td colSpan={7} style={{ height: huntersTableWindow.bottomSpacerHeight, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
                 </tbody>
               </table>
+              </div>
               <div className="p-3 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 text-sm bg-gray-50 sticky bottom-0 z-20 border-t border-gray-200 pointer-events-auto">
                 <div className="text-muted-foreground">
                   {filteredHunters.length > 0 ? `Affichage de ${startIndex + 1} à ${endIndex} sur ${filteredHunters.length} chasseurs` : "Aucun résultat"}

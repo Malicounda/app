@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { apiRequest } from "@/lib/api";
 import {
   Calculator,
@@ -145,6 +146,14 @@ export default function ShapefileImportPanel({
       (row, idx) => !deletedRowIndices.has(Number(row.__rowIndex ?? idx))
     );
   }, [preview, deletedRowIndices]);
+
+  const sampleRowsWindow = useVirtualTableWindow(activeSampleRows, {
+    rowHeight: 42,
+    viewportHeight: 420,
+    overscan: 10,
+    threshold: 50,
+    resetKey: `${destTable}|${activeSampleRows.length}`,
+  });
 
   const activeFeatureCount = Math.max(
     0,
@@ -842,8 +851,20 @@ export default function ShapefileImportPanel({
               </div>
             </div>
 
-            <div className="bg-white rounded-lg border border-slate-200 max-h-[420px] overflow-y-auto overflow-x-auto subtle-scrollbar overscroll-contain">
-              <Table>
+            <div
+              ref={sampleRowsWindow.scrollRef}
+              onScroll={sampleRowsWindow.onScroll}
+              className="bg-white rounded-lg border border-slate-200 max-h-[420px] overflow-y-auto overflow-x-auto subtle-scrollbar overscroll-contain"
+            >
+              <table className="w-max min-w-full table-fixed text-sm border-collapse">
+                <colgroup>
+                  <col className="w-[40px]" />
+                  <col className="w-[48px]" />
+                  {preview.targetSchema.map((field) => (
+                    <col key={field.key} className="w-[175px]" />
+                  ))}
+                  <col className="w-[52px]" />
+                </colgroup>
                 <TableHeader className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_rgba(226,232,240,1)]">
                   <TableRow className="bg-slate-50">
                     <TableHead className="w-10 text-center px-2">
@@ -855,7 +876,7 @@ export default function ShapefileImportPanel({
                     </TableHead>
                     <TableHead className="w-12 text-center">#</TableHead>
                     {preview.targetSchema.map((field) => (
-                      <TableHead key={field.key}>{field.label}</TableHead>
+                      <TableHead key={field.key} className="truncate">{field.label}</TableHead>
                     ))}
                     <TableHead className="w-12 text-center">Suppr.</TableHead>
                   </TableRow>
@@ -871,11 +892,20 @@ export default function ShapefileImportPanel({
                       </TableCell>
                     </TableRow>
                   ) : (
-                    activeSampleRows.map((row, idx) => {
-                      const rIdx = Number(row.__rowIndex ?? idx);
+                    <>
+                    {sampleRowsWindow.topSpacerHeight > 0 && (
+                      <tr aria-hidden="true" className="border-0">
+                        <td
+                          colSpan={preview.targetSchema.length + 3}
+                          style={{ height: sampleRowsWindow.topSpacerHeight, padding: 0, border: 0 }}
+                        />
+                      </tr>
+                    )}
+                    {sampleRowsWindow.visibleItems.map((row, idx) => {
+                      const rIdx = Number(row.__rowIndex ?? sampleRowsWindow.startIndex + idx);
                       const isChecked = selectedInlineRows.has(rIdx);
                       return (
-                        <TableRow key={rIdx} className={isChecked ? "bg-red-50/40" : undefined}>
+                        <TableRow key={rIdx} className={`h-[42px] ${isChecked ? "bg-red-50/40" : ""}`}>
                           <TableCell className="text-center px-2">
                             <Checkbox
                               checked={isChecked}
@@ -923,10 +953,19 @@ export default function ShapefileImportPanel({
                           </TableCell>
                         </TableRow>
                       );
-                    })
+                    })}
+                    {sampleRowsWindow.bottomSpacerHeight > 0 && (
+                      <tr aria-hidden="true" className="border-0">
+                        <td
+                          colSpan={preview.targetSchema.length + 3}
+                          style={{ height: sampleRowsWindow.bottomSpacerHeight, padding: 0, border: 0 }}
+                        />
+                      </tr>
+                    )}
+                    </>
                   )}
                 </TableBody>
-              </Table>
+              </table>
             </div>
           </div>
         </div>

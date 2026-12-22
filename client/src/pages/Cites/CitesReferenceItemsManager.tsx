@@ -1,4 +1,5 @@
 import { citesFetch } from '@/lib/citesFetch';
+import { useVirtualTableWindow } from '@/hooks/useVirtualTableWindow';
 import {
   CITES_REFERENCE_CATEGORIES,
   CITES_REFERENCE_CATEGORY_META,
@@ -22,7 +23,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Edit, Plus, Save, Search, Trash2 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import React, { useDeferredValue, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 interface CitesReferenceItemsManagerProps {
@@ -48,8 +49,10 @@ export default function CitesReferenceItemsManager({ items, onRefresh }: CitesRe
     return map;
   }, [items]);
 
+  const deferredSearch = useDeferredValue(search);
+
   const rows = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return items
       .filter((it) => it.category === category)
       .filter((it) => {
@@ -61,7 +64,15 @@ export default function CitesReferenceItemsManager({ items, onRefresh }: CitesRe
         );
       })
       .sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label, 'fr'));
-  }, [items, category, search]);
+  }, [items, category, deferredSearch]);
+
+  const rowsWindow = useVirtualTableWindow(rows, {
+    rowHeight: 44,
+    viewportHeight: 520,
+    overscan: 10,
+    threshold: 50,
+    resetKey: `${category}|${deferredSearch}`,
+  });
 
   const openCreate = () => {
     setEditing(null);
@@ -197,17 +208,29 @@ export default function CitesReferenceItemsManager({ items, onRefresh }: CitesRe
       </CardHeader>
 
       <CardContent className="p-0">
-        <div className="overflow-x-auto border-t bg-white max-h-[520px] overflow-y-auto">
-          <table className="w-full text-xs sm:text-sm">
+        <div
+          ref={rowsWindow.scrollRef}
+          onScroll={rowsWindow.onScroll}
+          className="overflow-x-auto border-t bg-white max-h-[520px] overflow-y-auto"
+        >
+          <table className="w-full min-w-[640px] table-fixed text-xs sm:text-sm">
+            <colgroup>
+              <col className="w-[64px]" />
+              <col className="w-[140px]" />
+              <col className={category === 'COUNTRY' || category === 'IDENTITY_DOC_TYPE' ? 'w-[34%]' : 'w-[48%]'} />
+              {(category === 'COUNTRY' || category === 'IDENTITY_DOC_TYPE') && <col className="w-[125px]" />}
+              <col className="w-[95px]" />
+              <col className="w-[100px]" />
+            </colgroup>
             <thead className="bg-slate-100 text-slate-700 sticky top-0 z-10">
               <tr>
-                <th className="px-3 py-2 text-left w-14">Ordre</th>
-                <th className="px-3 py-2 text-left">Code</th>
-                <th className="px-3 py-2 text-left">Libellé</th>
-                {category === 'COUNTRY' && <th className="px-3 py-2 text-left">Indicatif</th>}
-                {category === 'IDENTITY_DOC_TYPE' && <th className="px-3 py-2 text-left">Faces</th>}
-                <th className="px-3 py-2 text-center">Statut</th>
-                <th className="px-3 py-2 text-right">Actions</th>
+                <th className="px-3 py-2 text-left truncate">Ordre</th>
+                <th className="px-3 py-2 text-left truncate">Code</th>
+                <th className="px-3 py-2 text-left truncate">Libellé</th>
+                {category === 'COUNTRY' && <th className="px-3 py-2 text-left truncate">Indicatif</th>}
+                {category === 'IDENTITY_DOC_TYPE' && <th className="px-3 py-2 text-left truncate">Faces</th>}
+                <th className="px-3 py-2 text-center truncate">Statut</th>
+                <th className="px-3 py-2 text-right truncate">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -218,65 +241,87 @@ export default function CitesReferenceItemsManager({ items, onRefresh }: CitesRe
                   </td>
                 </tr>
               ) : (
-                rows.map((it) => {
-                  const protectedPhoto = it.category === 'DOC_TYPE' && it.code === 'PHOTO_SPECIMEN';
-                  const protectedStatus = it.category === 'PERMIT_STATUS';
-                  const protectedRole = it.category === 'AGENT_ROLE';
-                  const isProtected = protectedPhoto || protectedStatus || protectedRole;
-                  return (
-                    <tr key={it.id} className="hover:bg-slate-50/80">
-                      <td className="px-3 py-2 tabular-nums text-slate-500">{it.sortOrder}</td>
-                      <td className="px-3 py-2 font-mono text-xs font-bold text-teal-800">{it.code}</td>
-                      <td className="px-3 py-2 font-medium text-slate-900">{it.label}</td>
-                      {category === 'COUNTRY' && (
-                        <td className="px-3 py-2 tabular-nums text-slate-700">
-                          {String(it.meta?.dialCode || '-')}
+                <>
+                  {rowsWindow.topSpacerHeight > 0 && (
+                    <tr aria-hidden="true" className="border-0">
+                      <td
+                        colSpan={category === 'COUNTRY' || category === 'IDENTITY_DOC_TYPE' ? 6 : 5}
+                        style={{ height: rowsWindow.topSpacerHeight, padding: 0, border: 0 }}
+                      />
+                    </tr>
+                  )}
+                  {rowsWindow.visibleItems.map((it) => {
+                    const protectedPhoto = it.category === 'DOC_TYPE' && it.code === 'PHOTO_SPECIMEN';
+                    const protectedStatus = it.category === 'PERMIT_STATUS';
+                    const protectedRole = it.category === 'AGENT_ROLE';
+                    const isProtected = protectedPhoto || protectedStatus || protectedRole;
+                    return (
+                      <tr key={it.id} className="h-[44px] hover:bg-slate-50/80">
+                        <td className="px-3 py-1.5 tabular-nums text-slate-500">{it.sortOrder}</td>
+                        <td className="px-3 py-1.5 font-mono text-xs font-bold text-teal-800 truncate" title={it.code}>
+                          {it.code}
                         </td>
-                      )}
-                      {category === 'IDENTITY_DOC_TYPE' && (
-                        <td className="px-3 py-2">
-                          <Badge variant="outline" className="text-[11px] bg-slate-50">
-                            {it.meta?.requiresBack ? 'Recto / Verso' : 'Recto seul'}
+                        <td className="px-3 py-1.5 font-medium text-slate-900 truncate" title={it.label}>
+                          {it.label}
+                        </td>
+                        {category === 'COUNTRY' && (
+                          <td className="px-3 py-1.5 tabular-nums text-slate-700 truncate">
+                            {String(it.meta?.dialCode || '-')}
+                          </td>
+                        )}
+                        {category === 'IDENTITY_DOC_TYPE' && (
+                          <td className="px-3 py-1.5 whitespace-nowrap">
+                            <Badge variant="outline" className="text-[11px] bg-slate-50">
+                              {it.meta?.requiresBack ? 'Recto / Verso' : 'Recto seul'}
+                            </Badge>
+                          </td>
+                        )}
+                        <td className="px-3 py-1.5 text-center whitespace-nowrap">
+                          <Badge
+                            variant="outline"
+                            className={it.isActive ? 'border-emerald-300 text-emerald-800 bg-emerald-50' : 'text-slate-500'}
+                          >
+                            {it.isActive ? 'Actif' : 'Inactif'}
                           </Badge>
                         </td>
-                      )}
-                      <td className="px-3 py-2 text-center">
-                        <Badge
-                          variant="outline"
-                          className={it.isActive ? 'border-emerald-300 text-emerald-800 bg-emerald-50' : 'text-slate-500'}
-                        >
-                          {it.isActive ? 'Actif' : 'Inactif'}
-                        </Badge>
-                      </td>
-                      <td className="px-3 py-2 text-right whitespace-nowrap">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => openEdit(it)}
-                          className="text-slate-600 hover:bg-slate-100"
-                        >
-                          <Edit className="w-4 h-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={isProtected}
-                          title={
-                            protectedStatus
-                              ? 'Statut système protégé (libellé modifiable)'
-                              : protectedPhoto
-                                ? 'Requis pour le dépôt photo obligatoire'
-                                : 'Supprimer'
-                          }
-                          onClick={() => setDeleteTarget(it)}
-                          className="text-red-600 hover:bg-red-50 disabled:opacity-40"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
-                      </td>
+                        <td className="px-3 py-1.5 text-right whitespace-nowrap">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => openEdit(it)}
+                            className="h-8 w-8 p-0 text-slate-600 hover:bg-slate-100"
+                          >
+                            <Edit className="w-4 h-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={isProtected}
+                            title={
+                              protectedStatus
+                                ? 'Statut système protégé (libellé modifiable)'
+                                : protectedPhoto
+                                  ? 'Requis pour le dépôt photo obligatoire'
+                                  : 'Supprimer'
+                            }
+                            onClick={() => setDeleteTarget(it)}
+                            className="h-8 w-8 p-0 text-red-600 hover:bg-red-50 disabled:opacity-40"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {rowsWindow.bottomSpacerHeight > 0 && (
+                    <tr aria-hidden="true" className="border-0">
+                      <td
+                        colSpan={category === 'COUNTRY' || category === 'IDENTITY_DOC_TYPE' ? 6 : 5}
+                        style={{ height: rowsWindow.bottomSpacerHeight, padding: 0, border: 0 }}
+                      />
                     </tr>
-                  );
-                })
+                  )}
+                </>
               )}
             </tbody>
           </table>

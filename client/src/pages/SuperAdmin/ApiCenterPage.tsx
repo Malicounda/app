@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
@@ -368,10 +369,12 @@ export default function ApiCenterPage() {
       }),
   });
 
+  const deferredEndpointSearch = useDeferredValue(endpointSearch);
+
   const filteredEndpoints = useMemo(() => {
     const raw = endpointsQuery.data?.endpoints;
     const list = Array.isArray(raw) ? raw : [];
-    const q = endpointSearch.trim().toLowerCase();
+    const q = deferredEndpointSearch.trim().toLowerCase();
     return list.filter((ep) => {
       if (methodFilter !== "ALL" && ep.method !== methodFilter) return false;
       if (!q) return true;
@@ -381,7 +384,24 @@ export default function ApiCenterPage() {
         String(ep.summary || "").toLowerCase().includes(q)
       );
     });
-  }, [endpointsQuery.data, endpointSearch, methodFilter]);
+  }, [endpointsQuery.data, deferredEndpointSearch, methodFilter]);
+
+  const endpointsWindow = useVirtualTableWindow(filteredEndpoints, {
+    rowHeight: 46,
+    viewportHeight: 520,
+    overscan: 10,
+    threshold: 50,
+    resetKey: `${deferredEndpointSearch}|${methodFilter}`,
+  });
+
+  const apiEventsList = eventsQuery.data?.events ?? [];
+  const apiEventsWindow = useVirtualTableWindow(apiEventsList, {
+    rowHeight: 44,
+    viewportHeight: 520,
+    overscan: 10,
+    threshold: 50,
+    resetKey: eventsUrl,
+  });
 
   const chartSeries = useMemo(() => {
     const raw = performanceQuery.data?.series;
@@ -620,54 +640,83 @@ export default function ApiCenterPage() {
                 </div>
               </div>
             </CardHeader>
-            <CardContent className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Méthode</TableHead>
-                    <TableHead>Chemin</TableHead>
-                    <TableHead>Domaine / Tag</TableHead>
-                    <TableHead>Protections</TableHead>
-                    <TableHead className="text-right">Appels</TableHead>
-                    <TableHead className="text-right">Erreurs</TableHead>
-                    <TableHead className="text-right">Durée moy.</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredEndpoints.map((ep) => (
-                    <TableRow key={`${ep.method}-${ep.path}`}>
-                      <TableCell>
-                        <Badge variant="outline" className={methodColorClass(ep.method)}>
-                          {ep.method}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">{ep.path}</TableCell>
-                      <TableCell className="text-xs">{ep.tag}</TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap gap-1">
-                          {ep.requiresAuth && <Badge variant="secondary">Auth</Badge>}
-                          {ep.supportsIdempotency && <Badge variant="outline">Idempotence</Badge>}
-                          {ep.supportsOptimisticLock && (
-                            <Badge variant="outline" className="border-amber-500/40 text-amber-500">
-                              Verrou 409
-                            </Badge>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right font-medium">{ep.hits}</TableCell>
-                      <TableCell className="text-right">{ep.errors}</TableCell>
-                      <TableCell className="text-right">{ep.avgDurationMs} ms</TableCell>
-                    </TableRow>
-                  ))}
-                  {filteredEndpoints.length === 0 && (
+            <CardContent className="p-0">
+              <div
+                ref={endpointsWindow.scrollRef}
+                onScroll={endpointsWindow.onScroll}
+                className="overflow-x-auto max-h-[520px] overflow-y-auto border-t"
+              >
+                <table className="w-full min-w-[820px] table-fixed text-sm">
+                  <colgroup>
+                    <col className="w-[90px]" />
+                    <col className="w-[34%]" />
+                    <col className="w-[15%]" />
+                    <col className="w-[22%]" />
+                    <col className="w-[85px]" />
+                    <col className="w-[85px]" />
+                    <col className="w-[95px]" />
+                  </colgroup>
+                  <TableHeader className="sticky top-0 z-10 bg-muted/95 backdrop-blur">
                     <TableRow>
-                      <TableCell colSpan={7} className="text-center text-muted-foreground py-6">
-                        Aucun endpoint correspondant.
-                      </TableCell>
+                      <TableHead className="truncate">Méthode</TableHead>
+                      <TableHead className="truncate">Chemin</TableHead>
+                      <TableHead className="truncate">Domaine / Tag</TableHead>
+                      <TableHead className="truncate">Protections</TableHead>
+                      <TableHead className="text-right truncate">Appels</TableHead>
+                      <TableHead className="text-right truncate">Erreurs</TableHead>
+                      <TableHead className="text-right truncate">Durée moy.</TableHead>
                     </TableRow>
-                  )}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {endpointsWindow.topSpacerHeight > 0 && (
+                      <tr aria-hidden="true" className="border-0">
+                        <td colSpan={7} style={{ height: endpointsWindow.topSpacerHeight, padding: 0, border: 0 }} />
+                      </tr>
+                    )}
+                    {endpointsWindow.visibleItems.map((ep) => (
+                      <TableRow key={`${ep.method}-${ep.path}`} className="h-[46px]">
+                        <TableCell className="py-2">
+                          <Badge variant="outline" className={methodColorClass(ep.method)}>
+                            {ep.method}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="py-2 font-mono text-xs truncate" title={ep.path}>
+                          {ep.path}
+                        </TableCell>
+                        <TableCell className="py-2 text-xs truncate" title={ep.tag}>
+                          {ep.tag}
+                        </TableCell>
+                        <TableCell className="py-2">
+                          <div className="flex flex-nowrap gap-1 overflow-hidden">
+                            {ep.requiresAuth && <Badge variant="secondary" className="shrink-0">Auth</Badge>}
+                            {ep.supportsIdempotency && <Badge variant="outline" className="shrink-0">Idempotence</Badge>}
+                            {ep.supportsOptimisticLock && (
+                              <Badge variant="outline" className="border-amber-500/40 text-amber-500 shrink-0">
+                                Verrou 409
+                              </Badge>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="py-2 text-right font-medium tabular-nums">{ep.hits}</TableCell>
+                        <TableCell className="py-2 text-right tabular-nums">{ep.errors}</TableCell>
+                        <TableCell className="py-2 text-right tabular-nums">{ep.avgDurationMs} ms</TableCell>
+                      </TableRow>
+                    ))}
+                    {endpointsWindow.bottomSpacerHeight > 0 && (
+                      <tr aria-hidden="true" className="border-0">
+                        <td colSpan={7} style={{ height: endpointsWindow.bottomSpacerHeight, padding: 0, border: 0 }} />
+                      </tr>
+                    )}
+                    {filteredEndpoints.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={7} className="text-center text-muted-foreground py-6">
+                          Aucun endpoint correspondant.
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </table>
+              </div>
             </CardContent>
           </Card>
         </TabsContent>
@@ -1229,54 +1278,85 @@ export default function ApiCenterPage() {
                 </div>
               </div>
             </CardHeader>
-            <CardContent className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Horodatage</TableHead>
-                    <TableHead>Version</TableHead>
-                    <TableHead>Méthode</TableHead>
-                    <TableHead>Chemin</TableHead>
-                    <TableHead>Statut</TableHead>
-                    <TableHead>Code erreur</TableHead>
-                    <TableHead>Durée</TableHead>
-                    <TableHead>Domaine</TableHead>
-                    <TableHead>Auth / Idemp.</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {(eventsQuery.data?.events ?? []).map((ev) => (
-                    <TableRow key={ev.id}>
-                      <TableCell className="text-xs">{formatDateTime(ev.createdAt)}</TableCell>
-                      <TableCell>
-                        <Badge variant="outline">{ev.apiVersion}</Badge>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline" className={methodColorClass(ev.method)}>
-                          {ev.method}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">{ev.pathPattern}</TableCell>
-                      <TableCell>
-                        <Badge variant={statusBadgeVariant(ev.statusCode)}>{ev.statusCode}</Badge>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">{ev.errorCode ?? "-"}</TableCell>
-                      <TableCell className="text-xs">{ev.durationMs} ms</TableCell>
-                      <TableCell className="text-xs">{ev.controlledDomain ?? "-"}</TableCell>
-                      <TableCell className="text-xs">
-                        {ev.authMode} / {ev.idempotencyStatus}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {(eventsQuery.data?.events ?? []).length === 0 && (
+            <CardContent className="p-0">
+              <div
+                ref={apiEventsWindow.scrollRef}
+                onScroll={apiEventsWindow.onScroll}
+                className="overflow-x-auto max-h-[520px] overflow-y-auto border-t"
+              >
+                <table className="w-full min-w-[960px] table-fixed text-sm">
+                  <colgroup>
+                    <col className="w-[140px]" />
+                    <col className="w-[75px]" />
+                    <col className="w-[82px]" />
+                    <col className="w-[24%]" />
+                    <col className="w-[75px]" />
+                    <col className="w-[14%]" />
+                    <col className="w-[80px]" />
+                    <col className="w-[100px]" />
+                    <col className="w-[130px]" />
+                  </colgroup>
+                  <TableHeader className="sticky top-0 z-10 bg-muted/95 backdrop-blur">
                     <TableRow>
-                      <TableCell colSpan={9} className="text-center text-muted-foreground py-6">
-                        Aucun événement correspondant aux filtres.
-                      </TableCell>
+                      <TableHead className="truncate">Horodatage</TableHead>
+                      <TableHead className="truncate">Version</TableHead>
+                      <TableHead className="truncate">Méthode</TableHead>
+                      <TableHead className="truncate">Chemin</TableHead>
+                      <TableHead className="truncate">Statut</TableHead>
+                      <TableHead className="truncate">Code erreur</TableHead>
+                      <TableHead className="truncate">Durée</TableHead>
+                      <TableHead className="truncate">Domaine</TableHead>
+                      <TableHead className="truncate">Auth / Idemp.</TableHead>
                     </TableRow>
-                  )}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {apiEventsWindow.topSpacerHeight > 0 && (
+                      <tr aria-hidden="true" className="border-0">
+                        <td colSpan={9} style={{ height: apiEventsWindow.topSpacerHeight, padding: 0, border: 0 }} />
+                      </tr>
+                    )}
+                    {apiEventsWindow.visibleItems.map((ev) => (
+                      <TableRow key={ev.id} className="h-[44px]">
+                        <TableCell className="py-1.5 text-xs truncate">{formatDateTime(ev.createdAt)}</TableCell>
+                        <TableCell className="py-1.5">
+                          <Badge variant="outline">{ev.apiVersion}</Badge>
+                        </TableCell>
+                        <TableCell className="py-1.5">
+                          <Badge variant="outline" className={methodColorClass(ev.method)}>
+                            {ev.method}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="py-1.5 font-mono text-xs truncate" title={ev.pathPattern}>
+                          {ev.pathPattern}
+                        </TableCell>
+                        <TableCell className="py-1.5">
+                          <Badge variant={statusBadgeVariant(ev.statusCode)}>{ev.statusCode}</Badge>
+                        </TableCell>
+                        <TableCell className="py-1.5 font-mono text-xs truncate" title={ev.errorCode ?? "-"}>
+                          {ev.errorCode ?? "-"}
+                        </TableCell>
+                        <TableCell className="py-1.5 text-xs tabular-nums">{ev.durationMs} ms</TableCell>
+                        <TableCell className="py-1.5 text-xs truncate">{ev.controlledDomain ?? "-"}</TableCell>
+                        <TableCell className="py-1.5 text-xs truncate">
+                          {ev.authMode} / {ev.idempotencyStatus}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {apiEventsWindow.bottomSpacerHeight > 0 && (
+                      <tr aria-hidden="true" className="border-0">
+                        <td colSpan={9} style={{ height: apiEventsWindow.bottomSpacerHeight, padding: 0, border: 0 }} />
+                      </tr>
+                    )}
+                    {apiEventsList.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={9} className="text-center text-muted-foreground py-6">
+                          Aucun événement correspondant aux filtres.
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </table>
+              </div>
             </CardContent>
           </Card>
         </TabsContent>

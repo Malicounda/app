@@ -17,7 +17,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
+import { useDeferredValue, useMemo, useState } from "react";
 
 export interface DbfColumnState {
   originalKey: string;
@@ -153,8 +154,10 @@ export default function ShapefileAttributeTableDialog({
     [rows, deletedRowIndices]
   );
 
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
   const visibleRows = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     if (!q) return activeRows;
     return activeRows.filter((row, idx) => {
       const rIdx = Number(row.__rowIndex ?? idx);
@@ -167,7 +170,15 @@ export default function ShapefileAttributeTableDialog({
       return false;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeRows, activeColumns, searchQuery, dbfCellEdits]);
+  }, [activeRows, activeColumns, deferredSearchQuery, dbfCellEdits]);
+
+  const rowsWindow = useVirtualTableWindow(visibleRows, {
+    rowHeight: 42,
+    viewportHeight: 560,
+    overscan: 12,
+    threshold: 60,
+    resetKey: `${destTable}|${deferredSearchQuery}|${activeRows.length}`,
+  });
 
   const hasAnyGeometryMetrics = useMemo(
     () =>
@@ -279,7 +290,7 @@ export default function ShapefileAttributeTableDialog({
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <DialogTitle className="text-sm sm:text-base font-semibold text-slate-900 flex items-center gap-2">
                 <TableProperties className="h-4 w-4 text-emerald-700 shrink-0" />
-                <span>Table attributaire — {destTable}</span>
+                <span>Table attributaire - {destTable}</span>
               </DialogTitle>
               <Badge variant="outline" className="bg-white text-xs">
                 {activeRows.length} / {rows.length} entité(s)
@@ -450,9 +461,27 @@ export default function ShapefileAttributeTableDialog({
             </div>
           )}
 
-        {/* Grille attributaire plein écran */}
-        <div className="flex-1 min-h-0 overflow-auto bg-white">
-          <Table className="w-max min-w-full border-collapse">
+        {/* Grille attributaire plein écran (virtualisée avec colonnes verrouillées) */}
+        <div
+          ref={rowsWindow.scrollRef}
+          onScroll={rowsWindow.onScroll}
+          className="flex-1 min-h-0 overflow-auto bg-white"
+        >
+          <table className="w-max min-w-full table-fixed border-collapse text-sm">
+            <colgroup>
+              <col className="w-[40px]" />
+              <col className="w-[50px]" />
+              {activeColumns.map((col) => (
+                <col key={col.originalKey} className="w-[185px]" />
+              ))}
+              {hasAnyGeometryMetrics && (
+                <>
+                  <col className="w-[165px]" />
+                  <col className="w-[160px]" />
+                </>
+              )}
+              <col className="w-[52px]" />
+            </colgroup>
             <TableHeader className="sticky top-0 z-20 bg-slate-100 shadow-[0_1px_0_0_rgba(203,213,225,1)]">
               <TableRow className="bg-slate-100 hover:bg-slate-100">
                 <TableHead className="w-10 text-center px-2 border-r border-slate-200">
@@ -612,8 +641,17 @@ export default function ShapefileAttributeTableDialog({
                   </TableCell>
                 </TableRow>
               ) : (
-                visibleRows.map((row, idx) => {
-                  const rIdx = Number(row.__rowIndex ?? idx);
+                <>
+                {rowsWindow.topSpacerHeight > 0 && (
+                  <tr aria-hidden="true" className="border-0">
+                    <td
+                      colSpan={activeColumns.length + (hasAnyGeometryMetrics ? 5 : 3)}
+                      style={{ height: rowsWindow.topSpacerHeight, padding: 0, border: 0 }}
+                    />
+                  </tr>
+                )}
+                {rowsWindow.visibleItems.map((row, idx) => {
+                  const rIdx = Number(row.__rowIndex ?? rowsWindow.startIndex + idx);
                   const isRowSelected = selectedRowIds.has(rIdx);
                   const calcSurf =
                     typeof row.__computedSurfaceHa === "number" ? row.__computedSurfaceHa : null;
@@ -631,7 +669,7 @@ export default function ShapefileAttributeTableDialog({
                   return (
                     <TableRow
                       key={rIdx}
-                      className={isRowSelected ? "bg-red-50/50 hover:bg-red-50/70" : "hover:bg-slate-50/80"}
+                      className={`h-[42px] ${isRowSelected ? "bg-red-50/50 hover:bg-red-50/70" : "hover:bg-slate-50/80"}`}
                     >
                       <TableCell className="text-center px-2 py-1 border-r border-slate-100">
                         <Checkbox
@@ -758,10 +796,19 @@ export default function ShapefileAttributeTableDialog({
                       </TableCell>
                     </TableRow>
                   );
-                })
+                })}
+                {rowsWindow.bottomSpacerHeight > 0 && (
+                  <tr aria-hidden="true" className="border-0">
+                    <td
+                      colSpan={activeColumns.length + (hasAnyGeometryMetrics ? 5 : 3)}
+                      style={{ height: rowsWindow.bottomSpacerHeight, padding: 0, border: 0 }}
+                    />
+                  </tr>
+                )}
+                </>
               )}
             </TableBody>
-          </Table>
+          </table>
         </div>
 
         {/* Barre d'état inférieure style QGIS */}

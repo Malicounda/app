@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { apiRequest } from "@/lib/api";
 import { formatSenegalPhone } from "@/utils/phone";
 import { resolveApiUrl } from "@/utils/environment";
@@ -1637,6 +1638,13 @@ export default function RegionsZones() {
   const totalPages = getTotalPages();
   const startIndex = (currentPage - 1) * itemsPerPage;
   const endIndex = Math.min(startIndex + itemsPerPage, filteredZones.length);
+  const zonesTableWindow = useVirtualTableWindow(paginatedZones, {
+    rowHeight: 46,
+    viewportHeight: 540,
+    overscan: 10,
+    threshold: 60,
+    resetKey: `${currentPage}|${itemsPerPage}|${filteredZones.length}`,
+  });
 
   // Réinitialiser la page quand on change de recherche ou de filtre
   // Options de régions dérivées des données
@@ -3346,45 +3354,63 @@ export default function RegionsZones() {
               ))}
 
 
-              {/* Mode Liste: tableau compact */}
+              {/* Mode Liste: tableau compact virtualisé à colonnes verrouillées */}
               {!loading && displayMode === 'list' && (
                 <div className="col-span-full">
-                  <div className="overflow-auto rounded-xl border border-slate-200 bg-white/80 backdrop-blur-sm">
-                    <table className="min-w-[820px] w-full text-xs sm:text-sm">
-                      <thead className="bg-slate-50 text-slate-700">
+                  <div
+                    ref={zonesTableWindow.scrollRef}
+                    onScroll={zonesTableWindow.onScroll}
+                    className="overflow-auto max-h-[540px] rounded-xl border border-slate-200 bg-white/80 backdrop-blur-sm"
+                  >
+                    <table className="min-w-[820px] w-full table-fixed text-xs sm:text-sm">
+                      <colgroup>
+                        <col className="w-[26%]" />
+                        <col className="w-[15%]" />
+                        <col className="w-[14%] hidden md:table-column" />
+                        <col className="w-[14%] hidden lg:table-column" />
+                        <col className="w-[11%] hidden lg:table-column" />
+                        <col className="w-[10%]" />
+                        <col className="w-[125px]" />
+                      </colgroup>
+                      <thead className="bg-slate-50 text-slate-700 sticky top-0 z-10 shadow-[0_1px_0_0_rgba(226,232,240,1)]">
                         <tr>
-                          <th className="text-left px-3 sm:px-4 py-2">Nom</th>
-                          <th className="text-left px-3 sm:px-4 py-2">Type</th>
-                          <th className="text-left px-3 sm:px-4 py-2 hidden md:table-cell">Région</th>
-                          <th className="text-left px-3 sm:px-4 py-2 hidden lg:table-cell">Département</th>
-                          <th className="text-left px-3 sm:px-4 py-2 hidden lg:table-cell">Superficie</th>
-                          <th className="text-left px-3 sm:px-4 py-2">Statut</th>
-                          <th className="text-right px-3 sm:px-4 py-2">Actions</th>
+                          <th className="text-left px-3 sm:px-4 py-2 truncate">Nom</th>
+                          <th className="text-left px-3 sm:px-4 py-2 truncate">Type</th>
+                          <th className="text-left px-3 sm:px-4 py-2 hidden md:table-cell truncate">Région</th>
+                          <th className="text-left px-3 sm:px-4 py-2 hidden lg:table-cell truncate">Département</th>
+                          <th className="text-left px-3 sm:px-4 py-2 hidden lg:table-cell truncate">Superficie</th>
+                          <th className="text-left px-3 sm:px-4 py-2 truncate">Statut</th>
+                          <th className="text-right px-3 sm:px-4 py-2 truncate">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200">
-                        {paginatedZones.map((zone) => (
-                          <tr key={zone.id} className="hover:bg-slate-50">
-                            <td className="px-3 sm:px-4 py-2 whitespace-nowrap">
-                              <div className="flex items-center gap-2">
-                                <span className="inline-block w-3 h-3 rounded-full" style={{ backgroundColor: zone.color || getZoneTypeColor(zone.type || '') }} />
-                                <span className="font-medium text-slate-800 text-xs sm:text-sm">{zone.name}</span>
+                        {zonesTableWindow.topSpacerHeight > 0 && (
+                          <tr aria-hidden="true" className="border-0">
+                            <td colSpan={7} style={{ height: zonesTableWindow.topSpacerHeight, padding: 0, border: 0 }} />
+                          </tr>
+                        )}
+                        {zonesTableWindow.visibleItems.map((zone) => (
+                          <tr key={zone.id} className="h-[46px] hover:bg-slate-50">
+                            <td className="px-3 sm:px-4 py-1.5 whitespace-nowrap">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="inline-block w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: zone.color || getZoneTypeColor(zone.type || '') }} />
+                                <span className="font-medium text-slate-800 text-xs sm:text-sm truncate" title={zone.name}>{zone.name}</span>
                               </div>
                             </td>
-                            <td className="px-3 sm:px-4 py-2 text-slate-600">{getZoneTypeLabel(zone.type || '')}</td>
-                            <td className="px-3 sm:px-4 py-2 text-slate-600 hidden md:table-cell">{zone.region || '-'}</td>
-                            <td className="px-3 sm:px-4 py-2 text-slate-600 hidden lg:table-cell">{zone.departement || '-'}</td>
-                            <td className="px-3 sm:px-4 py-2 text-slate-600 hidden lg:table-cell">
+                            <td className="px-3 sm:px-4 py-1.5 text-slate-600 truncate" title={getZoneTypeLabel(zone.type || '')}>{getZoneTypeLabel(zone.type || '')}</td>
+                            <td className="px-3 sm:px-4 py-1.5 text-slate-600 hidden md:table-cell truncate">{zone.region || '-'}</td>
+                            <td className="px-3 sm:px-4 py-1.5 text-slate-600 hidden lg:table-cell truncate">{zone.departement || '-'}</td>
+                            <td className="px-3 sm:px-4 py-1.5 text-slate-600 hidden lg:table-cell truncate tabular-nums">
                               {getZoneAreaHa(zone) != null
                                 ? `${getZoneAreaHa(zone)!.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} ha`
                                 : 'N/A'}
                             </td>
-                            <td className="px-3 sm:px-4 py-2">
+                            <td className="px-3 sm:px-4 py-1.5 whitespace-nowrap">
                               <Badge variant={zone.status === 'active' ? 'default' : 'secondary'} className="text-xs">
                                 {getZoneStatusLabel(zone.status || 'active')}
                               </Badge>
                             </td>
-                            <td className="px-3 sm:px-4 py-2">
+                            <td className="px-3 sm:px-4 py-1.5">
                               <div className="flex items-center justify-end gap-2">
                                 <Button variant="outline" size="sm" onClick={() => onShowDetail(zone)} className="rounded-lg border-slate-300 h-7 px-2">
                                   <Eye className="h-3 w-3" />
@@ -3406,6 +3432,11 @@ export default function RegionsZones() {
                             </td>
                           </tr>
                         ))}
+                        {zonesTableWindow.bottomSpacerHeight > 0 && (
+                          <tr aria-hidden="true" className="border-0">
+                            <td colSpan={7} style={{ height: zonesTableWindow.bottomSpacerHeight, padding: 0, border: 0 }} />
+                          </tr>
+                        )}
                       </tbody>
                     </table>
                   </div>

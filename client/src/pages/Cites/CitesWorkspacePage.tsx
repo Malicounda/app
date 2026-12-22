@@ -1,4 +1,5 @@
 import { citesFetch } from '@/lib/citesFetch';
+import { useVirtualTableWindow } from '@/hooks/useVirtualTableWindow';
 import { useAuth } from '@/contexts/AuthContext';
 import { isUserSuperAdmin } from '@/utils/navigation';
 import { isCitesAPK } from '@/utils/environment';
@@ -546,6 +547,15 @@ export default function CitesWorkspacePage() {
       if (!res.ok) throw new Error('Erreur historique CITES');
       return res.json();
     },
+  });
+
+  const historyEventsList = historyData?.events || [];
+  const historyTableWindow = useVirtualTableWindow(historyEventsList, {
+    rowHeight: 48,
+    viewportHeight: 520,
+    overscan: 10,
+    threshold: 60,
+    resetKey: `${historySearch}|${historyEventFilter}|${activeTab}`,
   });
 
   const {
@@ -2553,16 +2563,27 @@ export default function CitesWorkspacePage() {
                   </div>
                 )}
 
-                {/* Vue tablette & ordinateur */}
-                <div className="hidden md:block overflow-x-auto border-t bg-white max-h-[520px] overflow-y-auto">
-                  <table className="w-full text-xs sm:text-sm">
+                {/* Vue tablette & ordinateur (virtualisée avec colonnes verrouillées) */}
+                <div
+                  ref={historyTableWindow.scrollRef}
+                  onScroll={historyTableWindow.onScroll}
+                  className="hidden md:block overflow-x-auto border-t bg-white max-h-[520px] overflow-y-auto"
+                >
+                  <table className="w-full min-w-[780px] table-fixed text-xs sm:text-sm">
+                    <colgroup>
+                      <col className="w-[140px]" />
+                      <col className={isApplicantOnly ? 'w-[42%]' : 'w-[24%]'} />
+                      {!isApplicantOnly && <col className="w-[18%]" />}
+                      <col className={isApplicantOnly ? 'w-[36%]' : 'w-[22%]'} />
+                      {!isApplicantOnly && <col className="w-[24%]" />}
+                    </colgroup>
                     <thead className="bg-slate-100 text-slate-700 sticky top-0 z-10">
                       <tr>
-                        <th className="px-3 py-2 text-left">Date / Heure</th>
-                        <th className="px-3 py-2 text-left">{isApplicantOnly ? 'Étape' : 'Action'}</th>
-                        {!isApplicantOnly && <th className="px-3 py-2 text-left">Acteur</th>}
-                        <th className="px-3 py-2 text-left">Référence dossier / poste</th>
-                        {!isApplicantOnly && <th className="px-3 py-2 text-left">Détails</th>}
+                        <th className="px-3 py-2 text-left truncate">Date / Heure</th>
+                        <th className="px-3 py-2 text-left truncate">{isApplicantOnly ? 'Étape' : 'Action'}</th>
+                        {!isApplicantOnly && <th className="px-3 py-2 text-left truncate">Acteur</th>}
+                        <th className="px-3 py-2 text-left truncate">Référence dossier / poste</th>
+                        {!isApplicantOnly && <th className="px-3 py-2 text-left truncate">Détails</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y">
@@ -2572,55 +2593,75 @@ export default function CitesWorkspacePage() {
                             Chargement...
                           </td>
                         </tr>
-                      ) : (historyData?.events || []).length === 0 ? (
+                      ) : historyEventsList.length === 0 ? (
                         <tr>
                           <td colSpan={isApplicantOnly ? 3 : 5} className="px-4 py-8 text-center text-slate-500">
                             Aucune action enregistrée pour ce filtre.
                           </td>
                         </tr>
                       ) : (
-                        (historyData?.events || []).map((ev: any) => {
-                          const actor = formatCitesHistoryActor(ev, isApplicantOnly, currentUserId);
-                          return (
-                            <tr key={ev.id} className="hover:bg-slate-50/80">
-                              <td className="px-3 py-2 whitespace-nowrap text-xs text-slate-600 tabular-nums">
-                                {formatCitesDateTime(ev.createdAt)}
-                              </td>
-                              <td className="px-3 py-2">
-                                <span className="font-medium text-slate-800">
-                                  {APPLICANT_EVENT_LABELS[ev.eventType] || ev.eventType}
-                                </span>
-                              </td>
-                              {!isApplicantOnly && (
-                                <td className="px-3 py-2">
-                                  <div className="font-medium text-slate-900">{actor.name || 'Système'}</div>
-                                  {actor.roleLabel && (
-                                    <div className="text-[11px] text-slate-500">{actor.roleLabel}</div>
+                        <>
+                          {historyTableWindow.topSpacerHeight > 0 && (
+                            <tr aria-hidden="true" className="border-0">
+                              <td
+                                colSpan={isApplicantOnly ? 3 : 5}
+                                style={{ height: historyTableWindow.topSpacerHeight, padding: 0, border: 0 }}
+                              />
+                            </tr>
+                          )}
+                          {historyTableWindow.visibleItems.map((ev: any) => {
+                            const actor = formatCitesHistoryActor(ev, isApplicantOnly, currentUserId);
+                            return (
+                              <tr key={ev.id} className="h-[48px] hover:bg-slate-50/80">
+                                <td className="px-3 py-1.5 whitespace-nowrap text-xs text-slate-600 tabular-nums truncate">
+                                  {formatCitesDateTime(ev.createdAt)}
+                                </td>
+                                <td className="px-3 py-1.5 truncate" title={APPLICANT_EVENT_LABELS[ev.eventType] || ev.eventType}>
+                                  <span className="font-medium text-slate-800">
+                                    {APPLICANT_EVENT_LABELS[ev.eventType] || ev.eventType}
+                                  </span>
+                                </td>
+                                {!isApplicantOnly && (
+                                  <td className="px-3 py-1.5">
+                                    <div className="font-medium text-slate-900 truncate">{actor.name || 'Système'}</div>
+                                    {actor.roleLabel && (
+                                      <div className="text-[11px] text-slate-500 truncate">{actor.roleLabel}</div>
+                                    )}
+                                  </td>
+                                )}
+                                <td className="px-3 py-1.5 text-xs">
+                                  {ev.permitNumber || ev.requestNumber ? (
+                                    <span className="font-semibold text-teal-800 block truncate">
+                                      {ev.permitNumber || ev.requestNumber}
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400">
+                                      {isApplicantOnly ? 'Mon compte' : 'Système'}
+                                    </span>
+                                  )}
+                                  {ev.borderPostName && (
+                                    <div className="text-[11px] text-slate-500 truncate" title={ev.borderPostName}>
+                                      {ev.borderPostName}
+                                    </div>
                                   )}
                                 </td>
-                              )}
-                              <td className="px-3 py-2 text-xs">
-                                {ev.permitNumber || ev.requestNumber ? (
-                                  <span className="font-semibold text-teal-800">
-                                    {ev.permitNumber || ev.requestNumber}
-                                  </span>
-                                ) : (
-                                  <span className="text-slate-400">
-                                    {isApplicantOnly ? 'Mon compte' : 'Système'}
-                                  </span>
+                                {!isApplicantOnly && (
+                                  <td className="px-3 py-1.5 text-xs text-slate-600 truncate" title={formatCitesHistoryDetails(ev.details)}>
+                                    {formatCitesHistoryDetails(ev.details)}
+                                  </td>
                                 )}
-                                {ev.borderPostName && (
-                                  <div className="text-[11px] text-slate-500">{ev.borderPostName}</div>
-                                )}
-                              </td>
-                              {!isApplicantOnly && (
-                                <td className="px-3 py-2 text-xs text-slate-600 max-w-[320px] truncate" title={formatCitesHistoryDetails(ev.details)}>
-                                  {formatCitesHistoryDetails(ev.details)}
-                                </td>
-                              )}
+                              </tr>
+                            );
+                          })}
+                          {historyTableWindow.bottomSpacerHeight > 0 && (
+                            <tr aria-hidden="true" className="border-0">
+                              <td
+                                colSpan={isApplicantOnly ? 3 : 5}
+                                style={{ height: historyTableWindow.bottomSpacerHeight, padding: 0, border: 0 }}
+                              />
                             </tr>
-                          );
-                        })
+                          )}
+                        </>
                       )}
                     </tbody>
                   </table>

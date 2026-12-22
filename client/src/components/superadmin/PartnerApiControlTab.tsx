@@ -46,6 +46,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { apiRequest } from "@/lib/queryClient";
 import PartnerApiBillingSection from "./PartnerApiBillingSection";
 import PartnerAllowedContactsManager, { MsnBuddyIcon } from "./PartnerAllowedContactsManager";
@@ -737,6 +738,13 @@ export default function PartnerApiControlTab() {
   const modules = catalogQuery.data?.modules ?? [];
   const keys = keysQuery.data?.keys ?? [];
   const logs = logsQuery.data?.logs ?? [];
+  const partnerLogsWindow = useVirtualTableWindow(logs, {
+    rowHeight: 52,
+    viewportHeight: 520,
+    overscan: 10,
+    threshold: 50,
+    resetKey: `${selectedAppIdForLogs}|${logStatusFilter}`,
+  });
   const activePolicy = policyDraft ?? policyQuery.data?.policy ?? overviewQuery.data?.policy;
 
   const selectedPermApp = useMemo(() => {
@@ -2310,57 +2318,81 @@ export default function PartnerApiControlTab() {
               </div>
             </div>
           </CardHeader>
-          <CardContent className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Horodatage</TableHead>
-                  <TableHead>Application / Clé</TableHead>
-                  <TableHead>Domaine / Module</TableHead>
-                  <TableHead>Statut</TableHead>
-                  <TableHead>Champs exposés</TableHead>
-                  <TableHead>Motif / IP</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {logs.map((l) => (
-                  <TableRow key={l.id}>
-                    <TableCell className="text-xs">{formatDateTime(l.createdAt)}</TableCell>
-                    <TableCell className="text-xs">
-                      <div className="font-medium">{l.appName || "Inconnue"}</div>
-                      <div className="font-mono text-[11px] text-muted-foreground">{l.keyPrefix || "-"}</div>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      <div>{l.domain || "-"}</div>
-                      <code className="text-[11px] bg-muted px-1 rounded">{l.moduleKey || "-"}</code>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={l.allowed ? "default" : "destructive"}>
-                        {l.statusCode} {l.allowed ? "OK" : "REFUSÉ"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-xs max-w-[240px]">
-                      {l.exposedFields.length > 0 ? (
-                        <span className="font-mono text-[11px] break-words">{l.exposedFields.join(", ")}</span>
-                      ) : (
-                        "-"
-                      )}
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      <div>{l.denialReason || "Accès conforme"}</div>
-                      <div className="text-[11px] text-muted-foreground">{l.ipAddress || "-"} • {l.durationMs} ms</div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {logs.length === 0 && (
+          <CardContent className="p-0">
+            <div
+              ref={partnerLogsWindow.scrollRef}
+              onScroll={partnerLogsWindow.onScroll}
+              className="overflow-x-auto max-h-[520px] overflow-y-auto border-t"
+            >
+              <table className="w-full min-w-[860px] table-fixed text-sm">
+                <colgroup>
+                  <col className="w-[140px]" />
+                  <col className="w-[170px]" />
+                  <col className="w-[155px]" />
+                  <col className="w-[115px]" />
+                  <col className="w-[24%]" />
+                  <col className="w-[22%]" />
+                </colgroup>
+                <TableHeader className="sticky top-0 z-10 bg-muted/95 backdrop-blur">
                   <TableRow>
-                    <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
-                      Aucun accès partenaire journalisé.
-                    </TableCell>
+                    <TableHead className="truncate">Horodatage</TableHead>
+                    <TableHead className="truncate">Application / Clé</TableHead>
+                    <TableHead className="truncate">Domaine / Module</TableHead>
+                    <TableHead className="truncate">Statut</TableHead>
+                    <TableHead className="truncate">Champs exposés</TableHead>
+                    <TableHead className="truncate">Motif / IP</TableHead>
                   </TableRow>
-                )}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {partnerLogsWindow.topSpacerHeight > 0 && (
+                    <tr aria-hidden="true" className="border-0">
+                      <td colSpan={6} style={{ height: partnerLogsWindow.topSpacerHeight, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                  {partnerLogsWindow.visibleItems.map((l) => (
+                    <TableRow key={l.id} className="h-[52px]">
+                      <TableCell className="py-1.5 text-xs truncate">{formatDateTime(l.createdAt)}</TableCell>
+                      <TableCell className="py-1.5 text-xs">
+                        <div className="font-medium truncate" title={l.appName || "Inconnue"}>{l.appName || "Inconnue"}</div>
+                        <div className="font-mono text-[11px] text-muted-foreground truncate">{l.keyPrefix || "-"}</div>
+                      </TableCell>
+                      <TableCell className="py-1.5 text-xs">
+                        <div className="truncate">{l.domain || "-"}</div>
+                        <code className="text-[11px] bg-muted px-1 rounded truncate inline-block max-w-full">{l.moduleKey || "-"}</code>
+                      </TableCell>
+                      <TableCell className="py-1.5 whitespace-nowrap">
+                        <Badge variant={l.allowed ? "default" : "destructive"}>
+                          {l.statusCode} {l.allowed ? "OK" : "REFUSÉ"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="py-1.5 text-xs truncate" title={l.exposedFields.join(", ")}>
+                        {l.exposedFields.length > 0 ? (
+                          <span className="font-mono text-[11px]">{l.exposedFields.join(", ")}</span>
+                        ) : (
+                          "-"
+                        )}
+                      </TableCell>
+                      <TableCell className="py-1.5 text-xs">
+                        <div className="truncate" title={l.denialReason || "Accès conforme"}>{l.denialReason || "Accès conforme"}</div>
+                        <div className="text-[11px] text-muted-foreground truncate">{l.ipAddress || "-"} • {l.durationMs} ms</div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  {partnerLogsWindow.bottomSpacerHeight > 0 && (
+                    <tr aria-hidden="true" className="border-0">
+                      <td colSpan={6} style={{ height: partnerLogsWindow.bottomSpacerHeight, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                  {logs.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
+                        Aucun accès partenaire journalisé.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </table>
+            </div>
           </CardContent>
         </Card>
       )}

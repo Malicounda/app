@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import {
   Table,
   TableBody,
@@ -433,6 +434,13 @@ export default function SuperAdminAgentsPage() {
   );
 
   const enableListScroll = filteredRows.length > 12;
+  const agentsWindow = useVirtualTableWindow(filteredRows, {
+    rowHeight: 52,
+    viewportHeight: 600,
+    overscan: 10,
+    threshold: 60,
+    resetKey: `${searchMatricule}|${filterRegion}|${filterDepartement}|${filterArrondissement}|${filterCommune}|${filterProfile}|${filteredRows.length}`,
+  });
 
   const [infoRow, setInfoRow] = useState<AgentRow | null>(null);
 
@@ -1375,8 +1383,30 @@ export default function SuperAdminAgentsPage() {
             {isLoading ? (
               <div className="py-6">Chargement...</div>
             ) : (
-              <div className="border rounded-md overflow-hidden min-w-0">
-                <Table wrapperClassName="max-h-[600px] overflow-auto w-full">
+              <div
+                ref={agentsWindow.scrollRef}
+                onScroll={agentsWindow.onScroll}
+                className="border rounded-md max-h-[600px] overflow-auto w-full min-w-0 bg-white"
+              >
+                <table className="w-max min-w-full table-fixed text-sm caption-bottom">
+                  <colgroup>
+                    <col className="w-[46px]" />
+                    <col className="w-[40px]" />
+                    <col className="w-[120px]" />
+                    <col className="w-[130px]" />
+                    <col className="w-[130px]" />
+                    <col className="w-[115px]" />
+                    <col className="w-[155px]" />
+                    <col className="w-[72px]" />
+                    <col className="w-[130px]" />
+                    <col className="w-[130px]" />
+                    <col className="w-[130px]" />
+                    <col className="w-[130px]" />
+                    <col className="w-[130px]" />
+                    <col className="w-[150px]" />
+                    <col className="w-[150px]" />
+                    <col className="w-[130px]" />
+                  </colgroup>
                   <TableHeader className="sticky top-0 bg-background z-10 shadow-sm">
                     <TableRow>
                       <TableHead className="w-[50px]">
@@ -1411,8 +1441,13 @@ export default function SuperAdminAgentsPage() {
                   </TableHeader>
 
                   <TableBody>
-                    {filteredRows.map((r: any) => (
-                      <TableRow key={r.idAgent ?? `u-${r.userId}`}>
+                    {agentsWindow.topSpacerHeight > 0 && (
+                      <tr aria-hidden="true" className="border-0">
+                        <td colSpan={16} style={{ height: agentsWindow.topSpacerHeight, padding: 0, border: 0 }} />
+                      </tr>
+                    )}
+                    {agentsWindow.visibleItems.map((r: any) => (
+                      <TableRow key={r.idAgent ?? `u-${r.userId}`} className="h-[52px]">
                         <TableCell>
                           {r.idAgent ? (
                             <Checkbox
@@ -1569,8 +1604,13 @@ export default function SuperAdminAgentsPage() {
                         </TableCell>
                       </TableRow>
                     ))}
+                    {agentsWindow.bottomSpacerHeight > 0 && (
+                      <tr aria-hidden="true" className="border-0">
+                        <td colSpan={16} style={{ height: agentsWindow.bottomSpacerHeight, padding: 0, border: 0 }} />
+                      </tr>
+                    )}
                   </TableBody>
-                </Table>
+                </table>
               </div>
             )}
           </CardContent>

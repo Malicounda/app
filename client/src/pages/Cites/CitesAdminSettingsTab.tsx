@@ -1,4 +1,5 @@
 import { citesFetch } from '@/lib/citesFetch';
+import { useVirtualTableWindow } from '@/hooks/useVirtualTableWindow';
 import { compressImageFileToDataUrlWebp } from '@/lib/imageCompression';
 import CitesPdfTemplateDesigner from './CitesPdfTemplateDesigner';
 import CitesReferenceItemsManager from './CitesReferenceItemsManager';
@@ -187,12 +188,6 @@ export default function CitesAdminSettingsTab({
 
   // Pré-indexation unique + recherche différée + virtualisation native (60 fps sur 9 000+ espèces)
   const deferredSpFilterText = useDeferredValue(spFilterText);
-  const SPECIES_ROW_HEIGHT = 44;
-  const SPECIES_VIEWPORT_HEIGHT = 460;
-  const SPECIES_OVERSCAN = 10;
-  const speciesScrollRef = useRef<HTMLDivElement | null>(null);
-  const speciesRafRef = useRef<number | null>(null);
-  const [speciesScrollTop, setSpeciesScrollTop] = useState(0);
 
   const indexedSpecies = useMemo(
     () =>
@@ -228,43 +223,13 @@ export default function CitesAdminSettingsTab({
     return out;
   }, [indexedSpecies, deferredSpFilterText, spFilterKingdom, spFilterAppendix, spFilterQuota]);
 
-  useEffect(() => {
-    setSpeciesScrollTop(0);
-    if (speciesScrollRef.current) {
-      speciesScrollRef.current.scrollTop = 0;
-    }
-  }, [deferredSpFilterText, spFilterKingdom, spFilterAppendix, spFilterQuota]);
-
-  useEffect(() => {
-    return () => {
-      if (speciesRafRef.current != null) {
-        cancelAnimationFrame(speciesRafRef.current);
-      }
-    };
-  }, []);
-
-  const handleSpeciesScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    const nextTop = e.currentTarget.scrollTop;
-    if (speciesRafRef.current != null) return;
-    speciesRafRef.current = requestAnimationFrame(() => {
-      speciesRafRef.current = null;
-      setSpeciesScrollTop(nextTop);
-    });
-  };
-
-  const speciesWindow = useMemo(() => {
-    const total = filteredSpecies.length;
-    const startIndex = Math.max(0, Math.floor(speciesScrollTop / SPECIES_ROW_HEIGHT) - SPECIES_OVERSCAN);
-    const visibleCount = Math.ceil(SPECIES_VIEWPORT_HEIGHT / SPECIES_ROW_HEIGHT) + SPECIES_OVERSCAN * 2;
-    const endIndex = Math.min(total, startIndex + visibleCount);
-    return {
-      startIndex,
-      endIndex,
-      topSpacerHeight: startIndex * SPECIES_ROW_HEIGHT,
-      bottomSpacerHeight: Math.max(0, (total - endIndex) * SPECIES_ROW_HEIGHT),
-      items: filteredSpecies.slice(startIndex, endIndex),
-    };
-  }, [filteredSpecies, speciesScrollTop]);
+  const speciesWindow = useVirtualTableWindow(filteredSpecies, {
+    rowHeight: 44,
+    viewportHeight: 460,
+    overscan: 10,
+    threshold: 80,
+    resetKey: `${deferredSpFilterText}|${spFilterKingdom}|${spFilterAppendix}|${spFilterQuota}`,
+  });
 
   const hasSpeciesFilters =
     Boolean(spFilterText.trim()) || spFilterKingdom !== 'ALL' || spFilterAppendix !== 'ALL' || spFilterQuota !== 'ALL';
@@ -1912,20 +1877,29 @@ export default function CitesAdminSettingsTab({
             </CardHeader>
             <CardContent className="p-0">
               <div
-                ref={speciesScrollRef}
-                onScroll={handleSpeciesScroll}
+                ref={speciesWindow.scrollRef}
+                onScroll={speciesWindow.onScroll}
                 className="overflow-x-auto border-t bg-white max-h-[460px] overflow-y-auto"
               >
-                <table className="w-full text-xs sm:text-sm">
+                <table className="w-full min-w-[760px] table-fixed text-xs sm:text-sm">
+                  <colgroup>
+                    <col className="w-[24%]" />
+                    <col className="w-[28%]" />
+                    <col className="w-[15%]" />
+                    <col className="w-[9%]" />
+                    <col className="w-[9%]" />
+                    <col className="w-[7%]" />
+                    <col className="w-[8%]" />
+                  </colgroup>
                   <thead className="bg-slate-100 text-slate-700 sticky top-0 z-10">
                     <tr>
-                      <th className="px-3 py-2 text-left">Nom scientifique</th>
-                      <th className="px-3 py-2 text-left">Nom commun</th>
-                      <th className="px-3 py-2 text-left">Groupe</th>
-                      <th className="px-3 py-2 text-center">Règne</th>
-                      <th className="px-3 py-2 text-center">Annexe</th>
-                      <th className="px-3 py-2 text-right">Quota SN</th>
-                      <th className="px-3 py-2 text-right">Actions</th>
+                      <th className="px-3 py-2 text-left truncate">Nom scientifique</th>
+                      <th className="px-3 py-2 text-left truncate">Nom commun</th>
+                      <th className="px-3 py-2 text-left truncate">Groupe</th>
+                      <th className="px-3 py-2 text-center truncate">Règne</th>
+                      <th className="px-3 py-2 text-center truncate">Annexe</th>
+                      <th className="px-3 py-2 text-right truncate">Quota SN</th>
+                      <th className="px-3 py-2 text-right truncate">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y">
@@ -1942,15 +1916,15 @@ export default function CitesAdminSettingsTab({
                             <td colSpan={7} style={{ height: speciesWindow.topSpacerHeight, padding: 0, border: 0 }} />
                           </tr>
                         )}
-                        {speciesWindow.items.map((sp) => (
+                        {speciesWindow.visibleItems.map((sp) => (
                           <tr key={sp.id} className="h-[44px] hover:bg-slate-50/80">
-                            <td className="px-3 py-1.5 italic font-semibold text-slate-900 max-w-[240px] truncate" title={sp.scientificName}>
+                            <td className="px-3 py-1.5 italic font-semibold text-slate-900 truncate" title={sp.scientificName}>
                               {sp.scientificName}
                             </td>
-                            <td className="px-3 py-1.5 max-w-[260px] truncate" title={sp.commonNameFr || ''}>
+                            <td className="px-3 py-1.5 truncate" title={sp.commonNameFr || ''}>
                               {sp.commonNameFr}
                             </td>
-                            <td className="px-3 py-1.5 text-slate-600 max-w-[160px] truncate" title={sp.taxonomicGroup || ''}>
+                            <td className="px-3 py-1.5 text-slate-600 truncate" title={sp.taxonomicGroup || ''}>
                               {sp.taxonomicGroup || '-'}
                             </td>
                             <td className="px-3 py-1.5 text-center whitespace-nowrap">
