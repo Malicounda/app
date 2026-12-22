@@ -259,33 +259,6 @@ export default function SessionLockOverlay({
         </div>
       </LockBackdrop>
     );
-  } else if (lockState === "expired") {
-    content = (
-      <LockBackdrop>
-        <div className={panelClass}>
-          <div className="mx-auto w-16 h-16 rounded-full bg-red-100 flex items-center justify-center mb-4">
-            <ShieldAlert className="h-8 w-8 text-red-600" />
-          </div>
-          <h2 id="session-lock-title" className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">
-            Session expirée
-          </h2>
-          <p className="text-gray-600 dark:text-gray-400 mb-6">
-            Votre session n&apos;est plus valide. Reconnectez-vous pour continuer.
-          </p>
-          {error && <p className="text-sm text-red-600 mb-4">{error}</p>}
-          <Button
-            type="button"
-            variant="destructive"
-            className="w-full"
-            disabled={isLoggingOut}
-            onClick={handleForceLogout}
-          >
-            <LogOut className="h-4 w-4 mr-2" />
-            {isLoggingOut ? "Redirection…" : "Se reconnecter"}
-          </Button>
-        </div>
-      </LockBackdrop>
-    );
   } else {
     content = (
       <LockBackdrop>

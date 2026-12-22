@@ -117,6 +117,21 @@ export default function CitesLogin() {
     }
   }, [allowRegistration, activeTab]);
 
+  // Afficher le message de session expirée si présent (cohérent avec Login, AlerteLogin et ReboisementLogin)
+  useEffect(() => {
+    try {
+      const expiredMsg = localStorage.getItem('sessionExpiredMessage');
+      if (expiredMsg) {
+        const expiredTitle = localStorage.getItem('sessionExpiredTitle') || 'Session expirée';
+        localStorage.removeItem('sessionExpiredTitle');
+        localStorage.removeItem('sessionExpiredMessage');
+        toast.info(expiredTitle, { description: expiredMsg });
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   // Compte à rebours renvoi OTP
   useEffect(() => {
     if (otpCooldown <= 0) return;
