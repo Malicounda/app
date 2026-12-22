@@ -80,7 +80,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import QRCode from 'qrcode';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 const APPLICANT_EVENT_LABELS: Record<string, string> = {
@@ -572,7 +572,7 @@ export default function CitesWorkspacePage() {
     },
   });
 
-  const { data: detailData, refetch: refetchDetail } = useQuery({
+  const { data: detailData, isLoading: detailLoading, refetch: refetchDetail } = useQuery({
     queryKey: ['cites', 'permit-detail', currentUserId, selectedPermitId],
     enabled: capsMatchCurrentUser && Boolean(selectedPermitId),
     queryFn: async () => {
@@ -910,6 +910,60 @@ export default function CitesWorkspacePage() {
   const ISSUED_STATUSES = new Set(['ISSUED', 'ENDORSED', 'EXPIRED', 'CANCELLED']);
   const requestRows = permits.filter((p: any) => !ISSUED_STATUSES.has(p.status));
   const issuedPermitRows = permits.filter((p: any) => ISSUED_STATUSES.has(p.status));
+  const selectedPermitSummary = selectedPermitId
+    ? permits.find((p: any) => p.id === selectedPermitId) || null
+    : null;
+
+  // Suivi des permis déjà consultés (par utilisateur) pour effacer la pastille dès l'ouverture de l'onglet Permis
+  const seenPermitsStorageKey = `cites_seen_permits_v1_${currentUserId || 'anon'}`;
+  const [seenPermitIds, setSeenPermitIds] = useState<number[]>(() => {
+    try {
+      const raw = localStorage.getItem(seenPermitsStorageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.map(Number).filter((n) => Number.isFinite(n)) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(seenPermitsStorageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setSeenPermitIds(Array.isArray(parsed) ? parsed.map(Number).filter((n) => Number.isFinite(n)) : []);
+    } catch {
+      setSeenPermitIds([]);
+    }
+  }, [seenPermitsStorageKey]);
+
+  const seenPermitIdSet = useMemo(() => new Set(seenPermitIds), [seenPermitIds]);
+  const unseenIssuedPermitsCount = useMemo(
+    () => issuedPermitRows.filter((p: any) => !seenPermitIdSet.has(Number(p.id))).length,
+    [issuedPermitRows, seenPermitIdSet]
+  );
+
+  useEffect(() => {
+    if (activeTab !== 'permits' || issuedPermitRows.length === 0) return;
+    const missingIds = issuedPermitRows
+      .map((p: any) => Number(p.id))
+      .filter((id: number) => Number.isFinite(id) && !seenPermitIdSet.has(id));
+    if (missingIds.length === 0) return;
+    const merged = Array.from(new Set([...seenPermitIds, ...missingIds]));
+    setSeenPermitIds(merged);
+    try {
+      localStorage.setItem(seenPermitsStorageKey, JSON.stringify(merged));
+    } catch {}
+  }, [activeTab, issuedPermitRows, seenPermitIds, seenPermitIdSet, seenPermitsStorageKey]);
+
+  const isPermitIssuedWithin24h = (p: any): boolean => {
+    if (!p || !ISSUED_STATUSES.has(p.status)) return false;
+    const refDate = p.issuedAt || p.createdAt;
+    if (!refDate) return false;
+    const ts = new Date(refDate).getTime();
+    if (!Number.isFinite(ts)) return false;
+    const diffMs = Date.now() - ts;
+    return diffMs >= 0 && diffMs < 24 * 60 * 60 * 1000;
+  };
   const speciesList = speciesData?.species || [];
   const permitTypesList: any[] =
     permitTypesData?.permitTypes?.length > 0
@@ -1088,6 +1142,7 @@ export default function CitesWorkspacePage() {
       rows.map((p: any) => {
         const meta = getStatusMeta(p.status);
         const prog = getMobileProgressStep(p.status);
+        const isRecent24h = isPermitIssuedWithin24h(p);
         const milestones = ['Déposée', 'Instruction', 'Signée', 'Imputée'];
         return (
           <div
@@ -1101,12 +1156,23 @@ export default function CitesWorkspacePage() {
                 setSelectedPermitId(p.id);
               }
             }}
-            className="rounded-2xl bg-white p-4 shadow-[0_2px_12px_rgba(15,23,42,0.05)] border border-slate-200/70 space-y-3 active:scale-[0.99] transition-transform cursor-pointer"
+            className={`rounded-2xl bg-white p-4 shadow-[0_2px_12px_rgba(15,23,42,0.05)] border space-y-3 active:scale-[0.99] transition-transform cursor-pointer ${
+              isRecent24h
+                ? 'border-emerald-300 border-l-4 border-l-emerald-600'
+                : 'border-slate-200/70'
+            }`}
           >
             <div className="flex items-start justify-between gap-2.5">
               <div className="min-w-0">
-                <div className="font-bold text-[15px] text-slate-900 truncate tracking-tight">
-                  {p.permitNumber || p.requestNumber}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="font-bold text-[15px] text-slate-900 truncate tracking-tight">
+                    {p.permitNumber || p.requestNumber}
+                  </span>
+                  {isRecent24h && (
+                    <span className="inline-flex items-center rounded-full bg-emerald-600 px-2 py-0.5 text-[9px] font-bold text-white whitespace-nowrap shrink-0">
+                      Nouveau - 24h
+                    </span>
+                  )}
                 </div>
                 {p.permitNumber && (
                   <div className="text-[11px] text-slate-500 truncate">{p.requestNumber}</div>
@@ -1273,10 +1339,21 @@ export default function CitesWorkspacePage() {
           ) : (
             rows.map((p: any) => {
               const meta = getStatusMeta(p.status);
+              const isRecent24h = isPermitIssuedWithin24h(p);
               return (
-                <tr key={p.id} className="hover:bg-slate-50/80">
+                <tr
+                  key={p.id}
+                  className={isRecent24h ? 'bg-emerald-50/40 hover:bg-emerald-50/70' : 'hover:bg-slate-50/80'}
+                >
                   <td className="px-3 py-2.5">
-                    <div className="font-bold text-slate-900">{p.permitNumber || p.requestNumber}</div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-bold text-slate-900">{p.permitNumber || p.requestNumber}</span>
+                      {isRecent24h && (
+                        <span className="inline-flex items-center rounded-full bg-emerald-600 px-2 py-0.5 text-[9px] font-bold text-white whitespace-nowrap shrink-0">
+                          Nouveau - 24h
+                        </span>
+                      )}
+                    </div>
                     {p.permitNumber && <div className="text-[11px] text-slate-500">{p.requestNumber}</div>}
                     <div className="text-[11px] text-slate-400 tabular-nums">
                       {formatCitesDateTime(p.createdAt)}
@@ -1387,7 +1464,7 @@ export default function CitesWorkspacePage() {
     <div className="grid grid-cols-5 h-16 items-center px-1">
       {[
         { id: 'requests', label: 'Demandes', icon: Inbox, badge: 0, badgeClass: 'bg-blue-600' },
-        { id: 'permits', label: 'Permis', icon: FileCheck2, badge: issuedPermitRows.length, badgeClass: 'bg-emerald-600' },
+        { id: 'permits', label: 'Permis', icon: FileCheck2, badge: unseenIssuedPermitsCount, badgeClass: 'bg-emerald-600' },
         { id: '__new__', label: 'Nouveau', icon: Plus, badge: 0, badgeClass: '' },
         { id: 'sms', label: 'Messages', icon: MessageSquare, badge: unreadSmsCount, badgeClass: 'bg-red-600' },
         { id: 'history', label: 'Suivi', icon: History, badge: 0, badgeClass: '' },
@@ -1776,18 +1853,18 @@ export default function CitesWorkspacePage() {
             }
           >
             {isProfileLockedForRequests && (
-              <div className="shrink-0 rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 md:px-4 md:py-3 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+              <div className="shrink-0 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 md:px-4 md:py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs">
                 <div className="flex items-start gap-2.5 min-w-0 flex-1">
                   <div className="h-9 w-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
                     <CreditCard className="w-5 h-5" />
                   </div>
-                  <div className="min-w-0">
-                    <p className="text-xs sm:text-sm font-bold text-amber-950">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs sm:text-sm font-bold text-amber-950 leading-snug">
                       {applicantIdentityCheck.expired
                         ? "Pièce d'identité expirée - dépôt bloqué"
                         : 'Complétez votre profil pour déposer une demande'}
                     </p>
-                    <p className="text-[11px] text-amber-800">
+                    <p className="text-[11px] text-amber-800 leading-snug mt-0.5">
                       {applicantIdentityCheck.missingReasons[0] ||
                         "Ajoutez votre pièce d'identité valide (CNI / Passeport) dans votre profil."}
                     </p>
@@ -1797,9 +1874,9 @@ export default function CitesWorkspacePage() {
                   type="button"
                   size="sm"
                   onClick={() => setProfileDrawerOpen(true)}
-                  className="h-8 px-3 text-xs bg-teal-800 hover:bg-teal-900 text-white whitespace-nowrap shrink-0"
+                  className="h-9 w-full sm:w-auto px-3.5 text-xs bg-teal-800 hover:bg-teal-900 text-white whitespace-nowrap shrink-0 justify-center"
                 >
-                  <CreditCard className="w-3.5 h-3.5 mr-1.5" />
+                  <CreditCard className="w-3.5 h-3.5 mr-1.5 shrink-0" />
                   Compléter mon profil
                 </Button>
               </div>
@@ -1846,6 +1923,7 @@ export default function CitesWorkspacePage() {
                 </div>
               </div>
             )}
+            {!(isProfileLockedForRequests && isApplicantOnly && !permitsLoading && requestRows.length === 0) && (
             <Card
               className={
                 isApplicantOnly
@@ -1972,6 +2050,7 @@ export default function CitesWorkspacePage() {
                 )}
               </CardContent>
             </Card>
+            )}
           </TabsContent>
 
           {/* ONGLET 2 : REGISTRE DES PERMIS CITES DÉLIVRÉS & IMPUTÉS */}
@@ -2698,6 +2777,68 @@ export default function CitesWorkspacePage() {
           hideClose
           className="left-0 top-0 translate-x-0 translate-y-0 w-full max-w-full h-[100dvh] max-h-[100dvh] rounded-none border-0 md:border md:left-[50%] md:top-[50%] md:translate-x-[-50%] md:translate-y-[-50%] md:w-[calc(100vw-2rem)] md:max-w-5xl md:h-[min(90dvh,860px)] md:max-h-[calc(100dvh-2rem-var(--app-safe-top,env(safe-area-inset-top,0px))-var(--app-safe-bottom,env(safe-area-inset-bottom,0px)))] md:rounded-xl flex flex-col gap-0 p-0 overflow-hidden bg-white"
         >
+          {!detailPermit && (
+            <div className="flex flex-col h-full min-h-0 bg-white">
+              <div
+                className="shrink-0 bg-white border-b border-slate-200/90"
+                style={{
+                  paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))',
+                  paddingLeft: 'var(--app-safe-left, env(safe-area-inset-left, 0px))',
+                  paddingRight: 'var(--app-safe-right, env(safe-area-inset-right, 0px))',
+                }}
+              >
+                <div className="px-3.5 py-2.5 md:px-6 md:py-4 flex items-center justify-between gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPermitId(null)}
+                    aria-label="Retour"
+                    className="md:hidden h-9 w-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                  <DialogHeader className="text-left space-y-1 min-w-0 flex-1">
+                    <DialogTitle className="text-sm sm:text-base md:text-lg flex items-center gap-2 flex-wrap text-slate-900 leading-tight">
+                      <span className="truncate">
+                        {selectedPermitSummary?.permitNumber || selectedPermitSummary?.requestNumber || 'Chargement du dossier...'}
+                      </span>
+                      {selectedPermitSummary?.status && (
+                        <Badge
+                          variant="outline"
+                          className={`${getStatusMeta(selectedPermitSummary.status).badgeClass} rounded-full whitespace-nowrap text-[10px] sm:text-[11px] shrink-0`}
+                        >
+                          {getStatusMeta(selectedPermitSummary.status).label}
+                        </Badge>
+                      )}
+                    </DialogTitle>
+                    <DialogDescription className="text-[11px] sm:text-xs text-slate-500">
+                      {detailLoading ? 'Chargement des détails officiels...' : 'Dossier indisponible pour le moment.'}
+                    </DialogDescription>
+                  </DialogHeader>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPermitId(null)}
+                    aria-label="Fermer"
+                    className="hidden md:flex h-8 w-8 rounded-full items-center justify-center shrink-0 text-slate-500 hover:bg-slate-100 transition-colors"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-4">
+                {detailLoading ? (
+                  <>
+                    <div className="h-24 rounded-2xl bg-slate-100 animate-pulse" />
+                    <div className="h-32 rounded-2xl bg-slate-100 animate-pulse" />
+                    <div className="h-28 rounded-2xl bg-slate-100 animate-pulse" />
+                  </>
+                ) : (
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-600">
+                    Impossible de charger ce dossier. Veuillez réessayer.
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
           {detailPermit && (() => {
             const hasQuickPdf = ['ISSUED', 'ENDORSED', 'EXPIRED', 'CANCELLED'].includes(detailPermit.status);
             const hasQuickXml = !isApplicantOnly;

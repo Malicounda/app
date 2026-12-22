@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import NotFound from "@/pages/not-found";
 import { getHomePage, isUserSuperAdmin } from "@/utils/navigation";
 import { getLoginRoute } from "@/utils/getLoginRoute";
-import { getClientChannel, isChasseAPK, isCitesAPK } from "@/utils/environment";
+import { getClientChannel, isCapacitorNative, isChasseAPK, isCitesAPK } from "@/utils/environment";
 import WebStealthGate from "@/components/auth/WebStealthGate";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Suspense, useEffect, useRef, useState } from "react";
@@ -187,9 +187,13 @@ function Router() {
   const _appDomain = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase();
   const isAlerteDomain = _appDomain === 'ALERTE';
   const isHunterOrGuide = user?.role === 'hunter' || user?.role === 'hunting-guide';
-  // Désactiver l'écran de verrouillage d'inactivité pour le terrain Alerte, Chasseurs/Guides et l'APK mobile SN e-CITES
+  // Désactiver l'écran de verrouillage d'inactivité pour le terrain Alerte, Chasseurs/Guides et toute APK mobile Capacitor (dont SN e-CITES)
   const isPilotageUrl = location === '/pilotage' || location.endsWith('/pilotage');
-  const disableLockScreen = (isAlerteDomain && !isPilotageUrl) || isHunterOrGuide || isCitesAPK();
+  const disableLockScreen =
+    (isAlerteDomain && !isPilotageUrl) ||
+    isHunterOrGuide ||
+    isCitesAPK() ||
+    isCapacitorNative();
 
   // Heartbeat de session + verrouillage d'écran après inactivité (durée dynamique isolée par compte)
   const sessionHeartbeat = useSessionHeartbeat(isAuthenticated, disableLockScreen, user?.id);

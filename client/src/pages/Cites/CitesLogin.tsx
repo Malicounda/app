@@ -37,6 +37,17 @@ interface CitesPortalBranding {
 type PortalViewMode = 'auth' | 'register-otp' | 'forgot-request' | 'forgot-otp' | 'forgot-new-password' | 'forgot-done';
 
 const BRANDING_CACHE_KEY = 'cites_portal_branding_cache_v1';
+const ALLOW_REG_CACHE_KEY = 'cites_portal_allow_reg_cache_v1';
+
+function readCachedAllowRegistration(): boolean {
+  try {
+    const raw = localStorage.getItem(ALLOW_REG_CACHE_KEY);
+    if (raw === '0') return false;
+    if (raw === '1') return true;
+  } catch {}
+  // Évite tout flash visuel au lancement de l'APK si le cache est encore vierge
+  return true;
+}
 
 const DEFAULT_APPLICANT_TYPES: ApplicantTypeOption[] = [
   { code: 'PARTICULIER', label: 'Individuel / Particulier', requiresOrganization: false, organizationFieldMode: 'DISABLED', extraFieldMode: 'NONE' },
@@ -65,7 +76,12 @@ function readCachedBranding(): CitesPortalBranding {
 
 export default function CitesLogin() {
   const { login, isLoading, isAuthenticated, user } = useAuth();
-  const { isDomainRegistrationEnabled, isDomainPasswordResetEnabled } = usePortalDomains();
+  const {
+    isDomainRegistrationEnabled,
+    isDomainPasswordResetEnabled,
+    isLoading: isDomainsLoading,
+    isError: isDomainsError,
+  } = usePortalDomains();
   const [, setLocation] = useLocation();
 
   const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
@@ -108,8 +124,20 @@ export default function CitesLogin() {
   const [showResetPwd, setShowResetPwd] = useState(false);
 
   const [applicantTypes, setApplicantTypes] = useState<ApplicantTypeOption[]>(DEFAULT_APPLICANT_TYPES);
-  const allowRegistration = isDomainRegistrationEnabled('cites');
+  const [cachedAllowRegistration, setCachedAllowRegistration] = useState<boolean>(readCachedAllowRegistration);
+  const allowRegistration = isDomainsLoading || isDomainsError
+    ? cachedAllowRegistration
+    : isDomainRegistrationEnabled('cites');
   const allowPasswordReset = isDomainPasswordResetEnabled('cites');
+
+  useEffect(() => {
+    if (isDomainsLoading || isDomainsError) return;
+    const serverValue = isDomainRegistrationEnabled('cites');
+    setCachedAllowRegistration(serverValue);
+    try {
+      localStorage.setItem(ALLOW_REG_CACHE_KEY, serverValue ? '1' : '0');
+    } catch {}
+  }, [isDomainsLoading, isDomainsError, isDomainRegistrationEnabled]);
 
   useEffect(() => {
     if (!allowRegistration && activeTab === 'register') {

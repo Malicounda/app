@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
+import AuthenticatedImage from "@/components/hunters/AuthenticatedImage";
 import { compressImageFileToWebp } from "@/lib/imageCompression";
 import { apiRequest } from "@/lib/queryClient";
 import { resolveApiUrl } from "@/utils/environment";
@@ -947,11 +948,16 @@ export default function HuntersPrelevementsModal({
                                         className="block h-10 w-10 rounded-md overflow-hidden border border-slate-200 hover:ring-2 hover:ring-emerald-500 transition-all bg-slate-100"
                                         title={row.hasCustomPhoto === false ? "Photo par défaut de l'espèce - Cliquer pour agrandir" : "Agrandir ou télécharger la photo"}
                                       >
-                                        <img
+                                        <AuthenticatedImage
                                           src={resolvedPhoto}
                                           alt={row.speciesName}
                                           className="h-full w-full object-cover"
                                           loading="lazy"
+                                          fallback={
+                                            <div className="h-full w-full flex items-center justify-center bg-slate-100 text-slate-400">
+                                              <Camera className="h-4 w-4" />
+                                            </div>
+                                          }
                                           onError={() =>
                                             setFailedThumbKeys((prev) => ({ ...prev, [rowKey]: true }))
                                           }
@@ -1124,10 +1130,16 @@ export default function HuntersPrelevementsModal({
           </DialogHeader>
           {photoPreview && (
             <div className="flex flex-col items-center gap-2.5">
-              <img
+              <AuthenticatedImage
                 src={photoPreview.url}
                 alt={photoPreview.title}
+                loading="eager"
                 className="block w-auto h-auto max-w-[calc(100vw-3.5rem)] max-h-[74vh] object-contain rounded-xl border border-slate-200"
+                fallback={
+                  <div className="w-60 h-44 flex items-center justify-center bg-slate-50 rounded-xl border border-slate-200 text-slate-400">
+                    <Camera className="h-8 w-8" />
+                  </div>
+                }
               />
               <div className="flex items-center justify-end gap-2 w-full">
                 <Button
@@ -1202,10 +1214,16 @@ export default function HuntersPrelevementsModal({
                         className="rounded-lg overflow-hidden border border-slate-200 bg-white hover:ring-2 hover:ring-emerald-500 transition-all shrink-0"
                         title="Cliquer pour agrandir"
                       >
-                        <img
+                        <AuthenticatedImage
                           src={currentEditPhoto}
                           alt={editForm.speciesName || "Aperçu prélèvement"}
+                          loading="eager"
                           className="block w-auto h-24 max-w-[160px] object-contain"
+                          fallback={
+                            <div className="h-20 w-24 flex items-center justify-center bg-white text-slate-400">
+                              <Camera className="h-6 w-6" />
+                            </div>
+                          }
                         />
                       </button>
                     ) : (

@@ -18,6 +18,7 @@ import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { Calendar, ChevronLeft, ChevronRight, Download, FileText, Image as ImageIcon, MapPin, Target, Trash2 } from "lucide-react";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
+import AuthenticatedImage from "@/components/hunters/AuthenticatedImage";
 import { useEffect, useState } from "react";
 import { useResolvedCarnetDesign } from "@/hooks/useCarnetDesign";
 import { getCarnetCoverPatternCss } from "@shared/carnetDesign";
@@ -484,15 +485,19 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
                             onClick={() => setSelectedPhoto(photoUrl)}
                             title="Cliquer pour agrandir la photo"
                           >
-                            <img
+                            <AuthenticatedImage
                               src={photoUrl}
                               alt={`Photo de ${activity.species_name || 'espèce'}`}
                               loading="lazy"
                               className="w-full h-full object-cover hover:opacity-95 transition-opacity"
-                              onError={(e) => {
-                                const box = e.currentTarget.closest('[data-activity-photo-box]') as HTMLElement | null;
-                                if (box) box.style.display = 'none';
+                              onError={() => {
+                                /* géré proprement via AuthenticatedImage */
                               }}
+                              fallback={
+                                <div className="w-full h-full flex items-center justify-center bg-slate-50 text-slate-300">
+                                  <ImageIcon className="h-6 w-6" />
+                                </div>
+                              }
                             />
                             <div className="absolute inset-0 flex items-center justify-center bg-black/0 hover:bg-black/15 transition-colors">
                               <ImageIcon className="h-5 w-5 text-white opacity-0 hover:opacity-100 transition-opacity" />
@@ -589,10 +594,16 @@ export default function HunterCarnetModal({ hunterId, hunterName, open, onClose 
           >
             <DialogTitle className="sr-only">Photo agrandie</DialogTitle>
             <div className="relative inline-flex flex-col items-center justify-center">
-              <img
+              <AuthenticatedImage
                 src={selectedPhoto}
                 alt="Photo agrandie"
+                loading="eager"
                 className="block w-auto h-auto max-w-[calc(100vw-3.5rem)] max-h-[78vh] object-contain rounded-xl"
+                fallback={
+                  <div className="w-60 h-44 flex items-center justify-center bg-slate-50 rounded-xl text-slate-400">
+                    <ImageIcon className="h-8 w-8" />
+                  </div>
+                }
               />
               <div className="mt-2.5 flex items-center justify-end gap-2 w-full">
                 <Button
