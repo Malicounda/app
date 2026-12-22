@@ -14,6 +14,7 @@ import {
   createCitesReferenceItem,
   createCitesSignatory,
   createCitesSpecies,
+  createExternalImport,
   deleteCitesAgentRole,
   deleteCitesAlertCategory,
   deleteCitesApplicantType,
@@ -110,6 +111,7 @@ router.post('/permits/:id/issue', issueAndSignCitesPermit);
 router.post('/permits/:id/reject', rejectCitesPermit);
 router.post('/permits/:id/cancel', cancelCitesPermit);
 router.post('/permits/:id/endorse', endorseCitesPermitAtBorder);
+router.post('/imports/external', createExternalImport);
 
 // Pièces justificatives
 router.post('/permits/:id/attachments', addCitesAttachment);

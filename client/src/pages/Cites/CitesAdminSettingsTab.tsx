@@ -6,6 +6,9 @@ import CitesReferenceItemsManager from './CitesReferenceItemsManager';
 import {
   CITES_AGENT_ROLES,
   CITES_OTP_ANIMATION_STYLES,
+  DEFAULT_CITES_NUMBER_PATTERN,
+  DEFAULT_NON_CITES_NUMBER_PATTERN,
+  formatPermitNumberFromPattern,
   type CitesAgentRole,
   type CitesOtpAnimationStyle,
   type CitesReferenceItem,
@@ -32,7 +35,7 @@ import { Input } from '@/components/ui/input';
 import InternationalPhoneInput from '@/components/ui/InternationalPhoneInput';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Building2, CheckCircle2, Edit, Eye, EyeOff, FileSpreadsheet, FileText, FileUp, Globe, Image as ImageIcon, LayoutTemplate, Leaf, ListChecks, Lock, Pencil, PenTool, PlaneTakeoff, Plus, QrCode, RefreshCw, RotateCcw, Save, Search, Settings, ShieldAlert, Square, Trash2, Upload, Users, X } from 'lucide-react';
+import { Building2, CheckCircle2, Edit, Eye, EyeOff, FileSpreadsheet, FileText, FileUp, Globe, Image as ImageIcon, Info, LayoutTemplate, Leaf, ListChecks, Lock, Pencil, PenTool, PlaneTakeoff, Plus, QrCode, RefreshCw, RotateCcw, Save, Search, Settings, ShieldAlert, Square, Trash2, Upload, Users, X } from 'lucide-react';
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -250,6 +253,10 @@ export default function CitesAdminSettingsTab({
     speciesPlusApiToken: '',
   });
   const [cfgSaving, setCfgSaving] = useState(false);
+  const [numPatternUnlocked, setNumPatternUnlocked] = useState(false);
+  const [numPatternSaving, setNumPatternSaving] = useState(false);
+  const [citesPatternDraft, setCitesPatternDraft] = useState(DEFAULT_CITES_NUMBER_PATTERN);
+  const [nonCitesPatternDraft, setNonCitesPatternDraft] = useState(DEFAULT_NON_CITES_NUMBER_PATTERN);
 
   useEffect(() => {
     if (!authoritySettings) return;
@@ -267,11 +274,44 @@ export default function CitesAdminSettingsTab({
       countryCode: authoritySettings.countryCode || prev.countryCode,
       defaultIssuePlace: authoritySettings.defaultIssuePlace || prev.defaultIssuePlace,
     }));
+    setCitesPatternDraft(authoritySettings.citesNumberPattern || DEFAULT_CITES_NUMBER_PATTERN);
+    setNonCitesPatternDraft(authoritySettings.nonCitesNumberPattern || DEFAULT_NON_CITES_NUMBER_PATTERN);
     setPortalLogoDraft(authoritySettings.portalLogoData || null);
     setPortalLogoCleared(false);
     setPortalLogoSizeDraft(Math.max(36, Math.min(120, Number(authoritySettings.portalLogoSize || 56))));
     setOtpAnimStyleDraft((authoritySettings.otpAnimationStyle as CitesOtpAnimationStyle) || 'petals');
   }, [authoritySettings]);
+
+  const handleSaveNumberPatterns = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const citesClean = citesPatternDraft.trim();
+    const nonCitesClean = nonCitesPatternDraft.trim();
+    if (citesClean.length < 3 || nonCitesClean.length < 3) {
+      toast.error('Chaque modèle de numérotation doit comporter au moins 3 caractères.');
+      return;
+    }
+    setNumPatternSaving(true);
+    try {
+      const res = await citesFetch('/api/cites/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          citesNumberPattern: citesClean,
+          nonCitesNumberPattern: nonCitesClean,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        toast.error(json?.message || 'Impossible de sauvegarder la normalisation des numéros.');
+        return;
+      }
+      toast.success('Modèles de numérotation CITES et Hors CITES enregistrés.');
+      setNumPatternUnlocked(false);
+      onRefresh();
+    } finally {
+      setNumPatternSaving(false);
+    }
+  };
 
   const handleSaveAgentRole = async (agent: any) => {
     const draft = roleEdits[agent.userId] || {
@@ -1242,6 +1282,186 @@ export default function CitesAdminSettingsTab({
               </Card>
             ))}
           </div>
+
+          {/* NORMALISATION DYNAMIQUE DES NUMÉROS (CITES vs HORS CITES / DIVERS) */}
+          <Card className="border-slate-200">
+            <CardHeader className="pb-3 flex flex-row items-start justify-between gap-3 space-y-0">
+              <div className="min-w-0">
+                <CardTitle className="text-sm sm:text-base">
+                  Normalisation des numéros de permis &amp; autorisations
+                </CardTitle>
+                <CardDescription>
+                  Définissez séparément la règle de numérotation officielle CITES et celle des autorisations Hors CITES / Arts &amp; Divers.
+                </CardDescription>
+              </div>
+              <Button
+                type="button"
+                variant={numPatternUnlocked ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => {
+                  if (numPatternUnlocked) {
+                    setNumPatternUnlocked(false);
+                    setCitesPatternDraft(authoritySettings?.citesNumberPattern || DEFAULT_CITES_NUMBER_PATTERN);
+                    setNonCitesPatternDraft(authoritySettings?.nonCitesNumberPattern || DEFAULT_NON_CITES_NUMBER_PATTERN);
+                  } else {
+                    setNumPatternUnlocked(true);
+                  }
+                }}
+                className={
+                  numPatternUnlocked
+                    ? 'bg-teal-800 hover:bg-teal-900 text-white shrink-0 h-8 px-2.5 text-xs whitespace-nowrap'
+                    : 'text-slate-600 hover:text-slate-900 shrink-0 h-8 px-2.5 text-xs whitespace-nowrap'
+                }
+              >
+                {numPatternUnlocked ? <Lock className="w-3.5 h-3.5 mr-1" /> : <Pencil className="w-3.5 h-3.5 mr-1" />}
+                {numPatternUnlocked ? 'Verrouiller' : 'Modifier'}
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="rounded-lg border border-teal-200 bg-teal-50/70 p-3 flex items-start gap-2.5 text-xs text-teal-950">
+                <Info className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                <div className="space-y-1 min-w-0">
+                  <p className="font-semibold">
+                    Recommandation CITES (Rés. Conf. 12.3 Rév. CoP19)
+                  </p>
+                  <p className="text-teal-900/90">
+                    La Convention recommande un identifiant unique combinant le code ISO du pays sur 2 lettres, l&apos;année d&apos;émission, la nature du permis et un numéro séquentiel annuel unique sans doublon (exemple : <code className="font-mono font-semibold bg-white/80 px-1 rounded">{formatPermitNumberFromPattern(DEFAULT_CITES_NUMBER_PATTERN, { countryCode: cfgForm.countryCode || 'SN', year: new Date().getFullYear(), typePrefix: 'EXP', fluxCategory: 'CITES', seq: 1 })}</code>). Ce format reste réservé exclusivement aux permis CITES officiels.
+                  </p>
+                </div>
+              </div>
+
+              <form onSubmit={handleSaveNumberPatterns} className="space-y-4">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {/* Champ 1 : CITES */}
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 space-y-2.5 min-w-0">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <Label htmlFor="cites-number-pattern" className="text-xs sm:text-sm font-semibold text-slate-900">
+                        Modèle CITES officiel
+                      </Label>
+                      <Badge variant="outline" className="bg-teal-100 text-teal-900 border-teal-300 text-[10px] whitespace-nowrap">
+                        Flux CITES uniquement
+                      </Badge>
+                    </div>
+                    <Input
+                      id="cites-number-pattern"
+                      disabled={!numPatternUnlocked}
+                      maxLength={64}
+                      value={citesPatternDraft}
+                      onChange={(e) => setCitesPatternDraft(e.target.value)}
+                      placeholder={DEFAULT_CITES_NUMBER_PATTERN}
+                      className="font-mono text-xs sm:text-sm bg-white"
+                    />
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                      <span>Aperçu :</span>
+                      {['EXP', 'IMP', 'REX'].map((tp) => (
+                        <code key={tp} className="rounded bg-white border border-slate-200 px-1.5 py-0.5 font-mono text-teal-900 font-semibold">
+                          {formatPermitNumberFromPattern(citesPatternDraft, {
+                            countryCode: cfgForm.countryCode || 'SN',
+                            year: new Date().getFullYear(),
+                            typePrefix: tp,
+                            fluxCategory: 'CITES',
+                            seq: 1,
+                          })}
+                        </code>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Champ 2 : Hors CITES & Arts / Divers */}
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 space-y-2.5 min-w-0">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <Label htmlFor="non-cites-number-pattern" className="text-xs sm:text-sm font-semibold text-slate-900">
+                        Modèle Hors CITES &amp; Arts / Divers
+                      </Label>
+                      <Badge variant="outline" className="bg-sky-100 text-sky-900 border-sky-300 text-[10px] whitespace-nowrap">
+                        Exclu rapport Genève
+                      </Badge>
+                    </div>
+                    <Input
+                      id="non-cites-number-pattern"
+                      disabled={!numPatternUnlocked}
+                      maxLength={64}
+                      value={nonCitesPatternDraft}
+                      onChange={(e) => setNonCitesPatternDraft(e.target.value)}
+                      placeholder={DEFAULT_NON_CITES_NUMBER_PATTERN}
+                      className="font-mono text-xs sm:text-sm bg-white"
+                    />
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                      <span>Aperçu :</span>
+                      {(['HORS_CITES', 'ARTS_DIVERS'] as const).map((cat) => (
+                        <code key={cat} className="rounded bg-white border border-slate-200 px-1.5 py-0.5 font-mono text-sky-900 font-semibold">
+                          {formatPermitNumberFromPattern(nonCitesPatternDraft, {
+                            countryCode: cfgForm.countryCode || 'SN',
+                            year: new Date().getFullYear(),
+                            typePrefix: 'IMP',
+                            fluxCategory: cat,
+                            seq: 1,
+                          })}
+                        </code>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                  <span className="font-medium text-slate-700">Jetons disponibles :</span>
+                  {[
+                    { token: '{CC}', desc: 'Pays ISO' },
+                    { token: '{YYYY}', desc: 'Année' },
+                    { token: '{YY}', desc: 'Année (2 ch.)' },
+                    { token: '{TYPE}', desc: 'EXP / IMP / REX' },
+                    { token: '{CAT}', desc: 'HC / ART' },
+                    { token: '{SEQ:5}', desc: 'Séquence 5 ch.' },
+                  ].map((item) => (
+                    <span key={item.token} className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5">
+                      <code className="font-mono font-semibold text-slate-900">{item.token}</code>
+                      <span className="text-slate-500">{item.desc}</span>
+                    </span>
+                  ))}
+                </div>
+
+                {numPatternUnlocked && (
+                  <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-200">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setCitesPatternDraft(DEFAULT_CITES_NUMBER_PATTERN);
+                        setNonCitesPatternDraft(DEFAULT_NON_CITES_NUMBER_PATTERN);
+                      }}
+                      className="whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+                      Par défaut
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setNumPatternUnlocked(false);
+                        setCitesPatternDraft(authoritySettings?.citesNumberPattern || DEFAULT_CITES_NUMBER_PATTERN);
+                        setNonCitesPatternDraft(authoritySettings?.nonCitesNumberPattern || DEFAULT_NON_CITES_NUMBER_PATTERN);
+                      }}
+                      className="whitespace-nowrap"
+                    >
+                      Annuler
+                    </Button>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={numPatternSaving}
+                      className="bg-teal-800 hover:bg-teal-900 text-white whitespace-nowrap"
+                    >
+                      <Save className="w-3.5 h-3.5 mr-1.5" />
+                      {numPatternSaving ? 'Enregistrement...' : 'Enregistrer'}
+                    </Button>
+                  </div>
+                )}
+              </form>
+            </CardContent>
+          </Card>
         </TabsContent>
 
         {/* ÉQUIPE & RÔLES INTERNES CITES (SÉPARATION DES TÂCHES AUDITABLE) */}

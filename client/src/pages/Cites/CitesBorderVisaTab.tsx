@@ -1,8 +1,17 @@
 import { citesFetch } from '@/lib/citesFetch';
 import { generateCitesOfficialPdf } from '@/lib/citesOfficialPdf';
+import { compressImageFileToDataUrlWebp, readFileAsDataUrl } from '@/lib/imageCompression';
 import CitesSpecimenPhotosGallery from './CitesSpecimenPhotosGallery';
 import CitesMobileScrollArea from './CitesMobileScrollArea';
-import { CITES_PERMIT_TYPES, CITES_STATUS_META, type CitesPermitStatus, type CitesPermitType } from '@shared/cites';
+import {
+  CITES_FLUX_CATEGORIES,
+  CITES_PERMIT_TYPES,
+  CITES_STATUS_META,
+  CITES_UNITS,
+  type CitesFluxCategory,
+  type CitesPermitStatus,
+  type CitesPermitType,
+} from '@shared/cites';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -16,11 +25,12 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { DatePickerInput } from '@/components/ui/date-input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { AlertTriangle, Camera, CheckCircle2, Download, PlaneTakeoff, QrCode, Search, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, Download, FilePlus2, PlaneTakeoff, Plus, QrCode, Search, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import QrScanner from 'qr-scanner';
 import React, { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -65,6 +75,187 @@ export default function CitesBorderVisaTab({
   const [scannerError, setScannerError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const qrScannerRef = useRef<QrScanner | null>(null);
+
+  // Formulaire d'enregistrement d'une importation étrangère (CITES / Hors CITES / Arts & Divers)
+  type ImportLineDraft = {
+    declaredLabel: string;
+    description: string;
+    appendix: '' | 'I' | 'II' | 'III';
+    quantity: string;
+    unit: string;
+  };
+  type ImportPhotoDraft = {
+    docType: string;
+    fileName: string;
+    mimeType: string;
+    fileSize: number;
+    fileData: string;
+  };
+  const emptyImportLine = (): ImportLineDraft => ({
+    declaredLabel: '',
+    description: '',
+    appendix: '',
+    quantity: '',
+    unit: 'kg',
+  });
+  const [importOpen, setImportOpen] = useState(false);
+  const [importSaving, setImportSaving] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importFlux, setImportFlux] = useState<CitesFluxCategory>('CITES');
+  const [importExtPermitNum, setImportExtPermitNum] = useState('');
+  const [importExpCountry, setImportExpCountry] = useState('');
+  const [importExpName, setImportExpName] = useState('');
+  const [importImpName, setImportImpName] = useState('');
+  const [importPostId, setImportPostId] = useState<string>(defaultPost ? String(defaultPost.id) : '');
+  const [importBol, setImportBol] = useState('');
+  const [importIssuedDate, setImportIssuedDate] = useState('');
+  const [importValidUntil, setImportValidUntil] = useState('');
+  const [importNotes, setImportNotes] = useState('');
+  const [importLines, setImportLines] = useState<ImportLineDraft[]>([emptyImportLine()]);
+  const [importAttachments, setImportAttachments] = useState<ImportPhotoDraft[]>([]);
+  const [compressingPhoto, setCompressingPhoto] = useState(false);
+
+  useEffect(() => {
+    if (defaultPost && !importPostId) {
+      setImportPostId(String(defaultPost.id));
+    }
+  }, [defaultPost, importPostId]);
+
+  const resetImportForm = () => {
+    setImportError(null);
+    setImportFlux('CITES');
+    setImportExtPermitNum('');
+    setImportExpCountry('');
+    setImportExpName('');
+    setImportImpName('');
+    setImportPostId(defaultPost ? String(defaultPost.id) : '');
+    setImportBol('');
+    setImportIssuedDate('');
+    setImportValidUntil('');
+    setImportNotes('');
+    setImportLines([emptyImportLine()]);
+    setImportAttachments([]);
+  };
+
+  const handleImportFilesSelected = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const remaining = 8 - importAttachments.length;
+    if (remaining <= 0) {
+      toast.error('Maximum 8 pièces justificatives par importation.');
+      return;
+    }
+    const picked = Array.from(files).slice(0, remaining);
+    setCompressingPhoto(true);
+    try {
+      const next: ImportPhotoDraft[] = [];
+      for (const file of picked) {
+        if (file.type === 'application/pdf') {
+          if (file.size > 5 * 1024 * 1024) {
+            toast.error(`PDF trop volumineux (max 5 Mo) : ${file.name}`);
+            continue;
+          }
+          const dataUrl = await readFileAsDataUrl(file);
+          if (!dataUrl) continue;
+          next.push({
+            docType: 'PHOTO_PERMIS_ETRANGER',
+            fileName: file.name,
+            mimeType: 'application/pdf',
+            fileSize: file.size,
+            fileData: dataUrl,
+          });
+        } else if (/^image\/(jpeg|jpg|png|webp|heic|heif)$/i.test(file.type)) {
+          const { dataUrl, file: optFile, mime } = await compressImageFileToDataUrlWebp(file, {
+            maxDimension: 1280,
+            quality: 0.8,
+          });
+          next.push({
+            docType: 'PHOTO_PERMIS_ETRANGER',
+            fileName: optFile.name || file.name,
+            mimeType: mime || 'image/webp',
+            fileSize: optFile.size || Math.round(dataUrl.length * 0.75),
+            fileData: dataUrl,
+          });
+        } else {
+          toast.error(`Format non pris en charge : ${file.name} (images ou PDF).`);
+        }
+      }
+      if (next.length > 0) {
+        setImportAttachments((prev) => [...prev, ...next]);
+      }
+    } catch {
+      toast.error("Impossible de traiter l'une des pièces jointes.");
+    } finally {
+      setCompressingPhoto(false);
+    }
+  };
+
+  const handleSubmitExternalImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setImportError(null);
+    if (!importExtPermitNum.trim() || !importExpCountry.trim() || !importImpName.trim()) {
+      setImportError("Renseignez le N° du permis étranger, le pays d'origine et l'importateur.");
+      return;
+    }
+    const validLines = importLines
+      .map((l) => ({
+        declaredLabel: l.declaredLabel.trim(),
+        description: l.description.trim(),
+        appendix: importFlux === 'CITES' && l.appendix ? l.appendix : null,
+        quantity: Number(l.quantity),
+        unit: l.unit.trim() || 'kg',
+      }))
+      .filter((l) => l.declaredLabel.length >= 2 && Number.isFinite(l.quantity) && l.quantity > 0);
+    if (validLines.length === 0) {
+      setImportError('Ajoutez au moins une ligne avec libellé (min. 2 car.) et quantité positive.');
+      return;
+    }
+    setImportSaving(true);
+    try {
+      const res = await citesFetch('/api/cites/imports/external', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fluxCategory: importFlux,
+          externalPermitNumber: importExtPermitNum.trim(),
+          exporterCountry: importExpCountry.trim(),
+          exporterName: importExpName.trim() || undefined,
+          importerName: importImpName.trim(),
+          borderPostId: Number(importPostId || defaultPost?.id || 0),
+          billOfLadingNumber: importBol.trim() || null,
+          issuedDate: importIssuedDate || null,
+          validUntil: importValidUntil || null,
+          notes: importNotes.trim() || null,
+          items: validLines,
+          attachments: importAttachments,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        const msg = json?.message || "Impossible d'enregistrer cette importation.";
+        setImportError(msg);
+        toast.error(msg);
+        return;
+      }
+      const created = json?.permit;
+      if (created) {
+        setPermit(created);
+        setBillOfLading(created.billOfLadingNumber || '');
+        setNotes(created.endorsementNotes || '');
+      }
+      toast.success(
+        `Importation enregistrée sous la référence ${created?.permitNumber || created?.requestNumber || ''}.`
+      );
+      setImportOpen(false);
+      resetImportForm();
+      onEndorsed();
+    } catch {
+      const msg = "Erreur réseau lors de l'enregistrement de l'importation.";
+      setImportError(msg);
+      toast.error(msg);
+    } finally {
+      setImportSaving(false);
+    }
+  };
 
   useEffect(() => {
     if (defaultPost && (!borderPostId || (assignedBorderPostId && Number(borderPostId) !== assignedBorderPostId))) {
@@ -206,6 +397,19 @@ export default function CitesBorderVisaTab({
               <CardTitle className="text-sm sm:text-base font-bold text-slate-900 break-all sm:break-normal">
                 {permit.permitNumber || permit.requestNumber}
               </CardTitle>
+              {permit.fluxCategory && permit.fluxCategory !== 'CITES' && (
+                <Badge
+                  variant="outline"
+                  className={`${CITES_FLUX_CATEGORIES[permit.fluxCategory as CitesFluxCategory]?.badgeClass || ''} rounded-full text-[11px] whitespace-nowrap`}
+                >
+                  {CITES_FLUX_CATEGORIES[permit.fluxCategory as CitesFluxCategory]?.shortLabel || permit.fluxCategory}
+                </Badge>
+              )}
+              {permit.isExternalImport && (
+                <Badge variant="outline" className="bg-slate-100 text-slate-800 border-slate-300 rounded-full text-[11px] whitespace-nowrap">
+                  Import ext. {permit.externalPermitNumber || ''}
+                </Badge>
+              )}
               {statusMeta && (
                 <Badge variant="outline" className={`${statusMeta.badgeClass} rounded-full text-[11px] whitespace-nowrap`}>
                   {statusMeta.label}
@@ -216,19 +420,29 @@ export default function CitesBorderVisaTab({
               </Badge>
             </div>
             <p className="text-[11px] sm:text-xs text-slate-600">
-              Valable jusqu'au <strong>{permit.validUntil || '-'}</strong> • Signataire :{' '}
-              <strong>{permit.signatoryName || 'Non signé'}</strong>
+              Valable jusqu'au <strong>{permit.validUntil || '-'}</strong> -{' '}
+              {permit.isExternalImport ? (
+                <>
+                  Permis étranger : <strong>{permit.externalPermitNumber || '-'}</strong> ({permit.exporterCountry || '-'})
+                </>
+              ) : (
+                <>
+                  Signataire : <strong>{permit.signatoryName || 'Non signé'}</strong>
+                </>
+              )}
             </p>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => generateCitesOfficialPdf(permit, 'download', authoritySettings)}
-            className="h-8 text-xs whitespace-nowrap shrink-0 bg-white border-slate-300"
-          >
-            <Download className="w-3.5 h-3.5 mr-1.5" />
-            PDF Officiel
-          </Button>
+          {!permit.isExternalImport && (permit.fluxCategory || 'CITES') === 'CITES' && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => generateCitesOfficialPdf(permit, 'download', authoritySettings)}
+              className="h-8 text-xs whitespace-nowrap shrink-0 bg-white border-slate-300"
+            >
+              <Download className="w-3.5 h-3.5 mr-1.5" />
+              PDF Officiel
+            </Button>
+          )}
         </div>
       </CardHeader>
 
@@ -515,29 +729,57 @@ export default function CitesBorderVisaTab({
               {searching ? '...' : 'Charger'}
             </Button>
           </div>
-          {permit && (
+          <div className="flex items-center gap-2">
             <Button
               type="button"
-              onClick={() => setScannerOpen(true)}
-              className="w-full h-9 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-semibold text-xs whitespace-nowrap"
+              onClick={() => {
+                setImportError(null);
+                setImportOpen(true);
+              }}
+              className="flex-1 h-9 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 font-semibold text-xs whitespace-nowrap"
             >
-              <Camera className="w-4 h-4 mr-1.5 shrink-0" />
-              Scanner un autre QR
+              <FilePlus2 className="w-3.5 h-3.5 mr-1.5 shrink-0" />
+              Importer (ext.)
             </Button>
-          )}
+            {permit && (
+              <Button
+                type="button"
+                onClick={() => setScannerOpen(true)}
+                className="flex-1 h-9 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-semibold text-xs whitespace-nowrap"
+              >
+                <Camera className="w-3.5 h-3.5 mr-1.5 shrink-0" />
+                Scanner QR
+              </Button>
+            )}
+          </div>
         </form>
       </div>
 
       {/* En-tête desktop classique */}
       <Card className="hidden md:block border-teal-200 bg-gradient-to-r from-teal-50/80 to-white">
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base flex items-center gap-2 text-teal-950">
-            <PlaneTakeoff className="w-5 h-5 text-teal-700 shrink-0" />
-            Guichet Contrôle Frontalier DEFCCS - Visa &amp; Imputation (Cases 14 &amp; 15)
-          </CardTitle>
-          <CardDescription>
-            Scannez le QR Code du permis (ou saisissez le numéro ex: <code>SN-2026-EXP-00001</code>) pour contrôler la cargaison à l'AIBD ou au poste frontalier et imputer les quantités réelles.
-          </CardDescription>
+        <CardHeader className="pb-3 flex flex-row items-start justify-between gap-3 space-y-0">
+          <div className="min-w-0">
+            <CardTitle className="text-base flex items-center gap-2 text-teal-950">
+              <PlaneTakeoff className="w-5 h-5 text-teal-700 shrink-0" />
+              Guichet Contrôle Frontalier DEFCCS - Visa &amp; Imputation (Cases 14 &amp; 15)
+            </CardTitle>
+            <CardDescription className="mt-1">
+              Scannez le QR Code du permis (ou saisissez le numéro ex: <code>SN-2026-EXP-00001</code>) pour contrôler la cargaison à l'AIBD ou au poste frontalier et imputer les quantités réelles.
+            </CardDescription>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setImportError(null);
+              setImportOpen(true);
+            }}
+            className="border-teal-300 bg-white text-teal-900 hover:bg-teal-50 whitespace-nowrap shrink-0"
+          >
+            <FilePlus2 className="w-4 h-4 mr-1.5 text-teal-700" />
+            Enregistrer une importation
+          </Button>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleLookup} className="flex flex-col sm:flex-row gap-2">
@@ -611,6 +853,358 @@ export default function CitesBorderVisaTab({
               Fermer
             </Button>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={importOpen}
+        onOpenChange={(open) => {
+          if (!importSaving) {
+            setImportOpen(open);
+            if (!open) setImportError(null);
+          }
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-2xl max-h-[calc(100dvh-2rem-var(--app-safe-top,env(safe-area-inset-top,0px))-var(--app-safe-bottom,env(safe-area-inset-bottom,0px)))] overflow-y-auto overscroll-y-contain p-4 sm:p-6 rounded-2xl">
+          <DialogHeader className="text-left">
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <FilePlus2 className="w-4 h-4 text-teal-700 shrink-0" />
+              Enregistrer une importation étrangère
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Réservé aux permis et autorisations émis par un pays tiers arrivant au Sénégal (les permis nationaux suivent exclusivement le circuit numérique).
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSubmitExternalImport} className="space-y-4 mt-2">
+            {importError && (
+              <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-900 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <span>{importError}</span>
+              </div>
+            )}
+
+            {/* Choix du flux */}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Catégorie du flux *</Label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(['CITES', 'HORS_CITES', 'ARTS_DIVERS'] as CitesFluxCategory[]).map((cat) => {
+                  const meta = CITES_FLUX_CATEGORIES[cat];
+                  const active = importFlux === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setImportFlux(cat)}
+                      className={`text-left rounded-xl border p-2.5 transition-colors ${
+                        active
+                          ? 'border-teal-700 bg-teal-50 ring-1 ring-teal-700'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-bold text-slate-900">{meta.shortLabel}</span>
+                        <Badge variant="outline" className={`${meta.badgeClass} text-[10px] px-1.5 py-0`}>
+                          {meta.code}
+                        </Badge>
+                      </div>
+                      <p className="text-[10px] text-slate-600 mt-1 line-clamp-2">{meta.description}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Identification du permis étranger & anti-doublon */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs">N° du permis / autorisation étranger *</Label>
+                <Input
+                  required
+                  value={importExtPermitNum}
+                  onChange={(e) => setImportExtPermitNum(e.target.value)}
+                  placeholder="Ex: FR-2026-IMP-00412"
+                  className="h-9 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Pays d&apos;origine / exportateur *</Label>
+                <Input
+                  required
+                  value={importExpCountry}
+                  onChange={(e) => setImportExpCountry(e.target.value)}
+                  placeholder="Ex: France, Maroc, Guinée..."
+                  className="h-9 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Importateur au Sénégal *</Label>
+                <Input
+                  required
+                  value={importImpName}
+                  onChange={(e) => setImportImpName(e.target.value)}
+                  placeholder="Nom ou société importatrice"
+                  className="h-9 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Exportateur (optionnel)</Label>
+                <Input
+                  value={importExpName}
+                  onChange={(e) => setImportExpName(e.target.value)}
+                  placeholder="Nom de l'expéditeur étranger"
+                  className="h-9 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Poste frontalier DEFCCS *</Label>
+                <select
+                  required
+                  value={importPostId}
+                  onChange={(e) => setImportPostId(e.target.value)}
+                  className="w-full h-9 rounded-md border border-slate-300 bg-white px-2.5 text-sm"
+                >
+                  {borderPosts.map((bp) => (
+                    <option key={bp.id} value={bp.id}>
+                      [{bp.code}] {bp.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">N° LTA / Connaissement</Label>
+                <Input
+                  value={importBol}
+                  onChange={(e) => setImportBol(e.target.value)}
+                  placeholder="Ex: LTA-057-88912345"
+                  className="h-9 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Date d&apos;émission étrangère</Label>
+                <DatePickerInput value={importIssuedDate} onChange={setImportIssuedDate} className="h-9 text-sm" />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Date d&apos;expiration (optionnel)</Label>
+                <DatePickerInput value={importValidUntil} onChange={setImportValidUntil} className="h-9 text-sm" />
+              </div>
+            </div>
+
+            {/* Lignes de spécimens / produits */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs font-semibold">Spécimens / produits importés *</Label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setImportLines((prev) => [...prev, emptyImportLine()])}
+                  className="h-7 px-2 text-xs whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5 mr-1" />
+                  Ajouter une ligne
+                </Button>
+              </div>
+
+              <div className="space-y-2">
+                {importLines.map((line, idx) => (
+                  <div key={idx} className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                      <div className="sm:col-span-5">
+                        <Input
+                          placeholder="Nom espèce ou produit *"
+                          value={line.declaredLabel}
+                          onChange={(e) =>
+                            setImportLines((prev) =>
+                              prev.map((l, i) => (i === idx ? { ...l, declaredLabel: e.target.value } : l))
+                            )
+                          }
+                          className="h-8 text-xs bg-white"
+                        />
+                      </div>
+                      <div className={importFlux === 'CITES' ? 'sm:col-span-2' : 'sm:col-span-3'}>
+                        <Input
+                          type="number"
+                          inputMode="decimal"
+                          step="0.001"
+                          min="0"
+                          placeholder="Qté *"
+                          value={line.quantity}
+                          onChange={(e) =>
+                            setImportLines((prev) =>
+                              prev.map((l, i) => (i === idx ? { ...l, quantity: e.target.value } : l))
+                            )
+                          }
+                          className="h-8 text-xs bg-white text-right"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <select
+                          value={line.unit}
+                          onChange={(e) =>
+                            setImportLines((prev) =>
+                              prev.map((l, i) => (i === idx ? { ...l, unit: e.target.value } : l))
+                            )
+                          }
+                          className="w-full h-8 rounded-md border border-slate-300 bg-white px-2 text-xs"
+                        >
+                          {CITES_UNITS.map((u) => (
+                            <option key={u} value={u}>
+                              {u}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {importFlux === 'CITES' && (
+                        <div className="sm:col-span-2">
+                          <select
+                            value={line.appendix}
+                            onChange={(e) =>
+                              setImportLines((prev) =>
+                                prev.map((l, i) =>
+                                  i === idx ? { ...l, appendix: e.target.value as '' | 'I' | 'II' | 'III' } : l
+                                )
+                              )
+                            }
+                            className="w-full h-8 rounded-md border border-slate-300 bg-white px-2 text-xs"
+                          >
+                            <option value="">Annexe</option>
+                            <option value="I">Ann. I</option>
+                            <option value="II">Ann. II</option>
+                            <option value="III">Ann. III</option>
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        placeholder="Description / conditionnement (ex. ailerons séchés, colis scellé...)"
+                        value={line.description}
+                        onChange={(e) =>
+                          setImportLines((prev) =>
+                            prev.map((l, i) => (i === idx ? { ...l, description: e.target.value } : l))
+                          )
+                        }
+                        className="h-8 text-xs bg-white flex-1"
+                      />
+                      {importLines.length > 1 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setImportLines((prev) => prev.filter((_, i) => i !== idx))}
+                          className="h-8 w-8 p-0 text-red-600 hover:bg-red-50 shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Photos / pièces justificatives (compression WebP automatique) */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label className="text-xs font-semibold">
+                  Photos du permis &amp; justificatifs ({importAttachments.length}/8)
+                </Label>
+                <div className="flex items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-900 text-xs font-medium cursor-pointer whitespace-nowrap">
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Photo</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleImportFilesSelected(e.target.files);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium cursor-pointer whitespace-nowrap">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Fichier / PDF</span>
+                    <input
+                      type="file"
+                      accept="image/*,application/pdf"
+                      multiple
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleImportFilesSelected(e.target.files);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+              {compressingPhoto && (
+                <p className="text-[11px] text-teal-700">Optimisation des images en WebP en cours...</p>
+              )}
+              {importAttachments.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {importAttachments.map((att, idx) => (
+                    <div key={idx} className="relative rounded-lg border border-slate-200 bg-white p-1.5 flex flex-col gap-1">
+                      {att.mimeType.startsWith('image/') ? (
+                        <img
+                          src={att.fileData}
+                          alt={att.fileName}
+                          className="w-full h-20 object-cover rounded"
+                        />
+                      ) : (
+                        <div className="w-full h-20 rounded bg-slate-100 flex items-center justify-center text-[10px] font-bold text-slate-600">
+                          PDF
+                        </div>
+                      )}
+                      <span className="text-[10px] text-slate-600 truncate">{att.fileName}</span>
+                      <button
+                        type="button"
+                        onClick={() => setImportAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                        className="absolute top-1 right-1 h-5 w-5 rounded-full bg-red-600 text-white flex items-center justify-center shadow"
+                        aria-label="Retirer la pièce"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs">Observations d&apos;inspection (optionnel)</Label>
+              <Textarea
+                rows={2}
+                value={importNotes}
+                onChange={(e) => setImportNotes(e.target.value)}
+                placeholder="Ex: Document original vérifié à l'arrivée fret AIBD, scellés conformes."
+                className="text-sm"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={importSaving}
+                onClick={() => setImportOpen(false)}
+                className="whitespace-nowrap"
+              >
+                Annuler
+              </Button>
+              <Button
+                type="submit"
+                disabled={importSaving || compressingPhoto}
+                className="bg-teal-800 hover:bg-teal-900 text-white whitespace-nowrap"
+              >
+                <CheckCircle2 className="w-4 h-4 mr-1.5" />
+                {importSaving ? 'Enregistrement...' : "Enregistrer l'importation"}
+              </Button>
+            </div>
+          </form>
         </DialogContent>
       </Dialog>
 

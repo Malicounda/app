@@ -36,6 +36,8 @@ import {
   CITES_CORE_STATUS_CODES,
   CITES_OTP_ANIMATION_IDS,
   CITES_REFERENCE_CATEGORIES,
+  DEFAULT_CITES_NUMBER_PATTERN,
+  DEFAULT_NON_CITES_NUMBER_PATTERN,
   countCitesWords,
   evaluateApplicantIdentityCompleteness,
   getLocalIsoDate,
@@ -43,6 +45,7 @@ import {
   normalizeCitesPdfTemplateConfig,
   validateCitesComplianceRules,
   type CitesAgentRole,
+  type CitesFluxCategory,
   type CitesPermitStatus,
   type CitesPermitType,
 } from '../../shared/cites.js';
@@ -411,6 +414,9 @@ function formatPermitRow(row: Record<string, any>) {
     id: Number(row.id),
     requestNumber: row.request_number,
     permitNumber: row.permit_number || null,
+    externalPermitNumber: row.external_permit_number || null,
+    fluxCategory: (row.flux_category || 'CITES') as CitesFluxCategory,
+    isExternalImport: Boolean(row.is_external_import),
     verificationToken: row.verification_token,
     status: row.status as CitesPermitStatus,
     submissionChannel: row.submission_channel,
@@ -678,6 +684,8 @@ async function loadCitesAuthoritySettings() {
       hasCustomPdfTemplate: false,
       countryCode: CITES_AUTHORITY_SENEGAL.countryCode,
       defaultIssuePlace: 'Dakar',
+      citesNumberPattern: DEFAULT_CITES_NUMBER_PATTERN,
+      nonCitesNumberPattern: DEFAULT_NON_CITES_NUMBER_PATTERN,
       hasSpeciesPlusToken: Boolean(envToken),
       speciesPlusTokenMasked: maskApiToken(envToken),
       updatedAt: null as string | null,
@@ -704,6 +712,8 @@ async function loadCitesAuthoritySettings() {
     hasCustomPdfTemplate: Boolean(r.pdf_template_config),
     countryCode: String(r.country_code || CITES_AUTHORITY_SENEGAL.countryCode),
     defaultIssuePlace: String(r.default_issue_place || 'Dakar'),
+    citesNumberPattern: String(r.cites_number_pattern || DEFAULT_CITES_NUMBER_PATTERN),
+    nonCitesNumberPattern: String(r.non_cites_number_pattern || DEFAULT_NON_CITES_NUMBER_PATTERN),
     hasSpeciesPlusToken: Boolean(token),
     speciesPlusTokenMasked: maskApiToken(token),
     updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : null,
@@ -988,6 +998,7 @@ export async function listCitesPermits(req: Request, res: Response) {
       conditions.push(sql`(
         p.request_number ILIKE ${like}
         OR COALESCE(p.permit_number, '') ILIKE ${like}
+        OR COALESCE(p.external_permit_number, '') ILIKE ${like}
         OR p.importer_name ILIKE ${like}
         OR p.exporter_name ILIKE ${like}
         OR p.importer_country ILIKE ${like}
@@ -1906,7 +1917,10 @@ export async function issueAndSignCitesPermit(req: Request, res: Response) {
     const issuePlace = String(req.body?.issuePlace || loaded.permit.issuePlace || 'Dakar').trim();
     const issuedAt = new Date();
     const issuedAtIso = issuedAt.toISOString();
-    const permitTypeRule = await loadPermitTypeRule(loaded.permit.permitType);
+    const [permitTypeRule, authSettings] = await Promise.all([
+      loadPermitTypeRule(loaded.permit.permitType),
+      loadCitesAuthoritySettings(),
+    ]);
     const validUntil = clampValidUntil(
       loaded.permit.permitType,
       req.body?.validUntil || loaded.permit.validUntil,
@@ -1915,7 +1929,13 @@ export async function issueAndSignCitesPermit(req: Request, res: Response) {
     );
     const { permitNumber, securityStampNumber } = await generateNextPermitNumber(
       loaded.permit.permitType,
-      permitTypeRule?.prefix
+      permitTypeRule?.prefix,
+      {
+        fluxCategory: loaded.permit.fluxCategory || 'CITES',
+        countryCode: authSettings.countryCode,
+        citesNumberPattern: authSettings.citesNumberPattern,
+        nonCitesNumberPattern: authSettings.nonCitesNumberPattern,
+      }
     );
 
     // Construire l'objet pour calcul du sceau cryptographique SHA-256 + HMAC
@@ -2665,6 +2685,7 @@ export async function getCitesAnnualReport(req: Request, res: Response) {
         FROM cites_permit_items i
         JOIN cites_permits p ON p.id = i.permit_id
         WHERE p.status IN ('ISSUED', 'ENDORSED', 'EXPIRED')
+          AND COALESCE(p.flux_category, 'CITES') = 'CITES'
           AND EXTRACT(YEAR FROM COALESCE(p.issued_at, p.created_at)) = ${year}
         ORDER BY p.issued_at DESC, p.permit_number ASC, i.block_label ASC
       `),
@@ -4535,6 +4556,8 @@ export async function updateCitesSettings(req: Request, res: Response) {
         resetPdfTemplate: z.boolean().optional(),
         countryCode: z.string().trim().min(2).max(4).optional(),
         defaultIssuePlace: z.string().trim().min(2).max(100).optional(),
+        citesNumberPattern: z.string().trim().min(3).max(64).optional(),
+        nonCitesNumberPattern: z.string().trim().min(3).max(64).optional(),
         speciesPlusApiToken: z.string().trim().max(250).optional(),
         clearSpeciesPlusToken: z.boolean().optional(),
       })
@@ -4586,6 +4609,8 @@ export async function updateCitesSettings(req: Request, res: Response) {
           pdf_template_config = COALESCE(${normalizedPdfTemplateJson}::jsonb, pdf_template_config),
           country_code = COALESCE(${d.countryCode ? d.countryCode.toUpperCase() : null}, country_code),
           default_issue_place = COALESCE(${d.defaultIssuePlace ?? null}, default_issue_place),
+          cites_number_pattern = COALESCE(${d.citesNumberPattern ?? null}, cites_number_pattern),
+          non_cites_number_pattern = COALESCE(${d.nonCitesNumberPattern ?? null}, non_cites_number_pattern),
           species_plus_api_token = COALESCE(${tokenUpdate}, species_plus_api_token),
           updated_by_user_id = ${caps.userId || null},
           updated_at = NOW()
@@ -6601,5 +6626,262 @@ export async function deleteCitesReferenceItem(req: Request, res: Response) {
   } catch (err) {
     console.error('[CITES] deleteCitesReferenceItem failed:', err);
     return res.status(500).json({ message: 'Impossible de supprimer cet élément.' });
+  }
+}
+
+const externalImportSchema = z.object({
+  fluxCategory: z.enum(['CITES', 'HORS_CITES', 'ARTS_DIVERS']).default('CITES'),
+  externalPermitNumber: z.string().trim().min(2, 'Numéro du permis ou autorisation étranger requis.').max(120),
+  exporterCountry: z.string().trim().min(2, "Pays d'origine / exportateur requis.").max(120),
+  exporterName: z.string().trim().max(200).optional(),
+  exporterAddress: z.string().trim().max(400).optional(),
+  importerName: z.string().trim().min(2, "Nom de l'importateur requis.").max(200),
+  importerAddress: z.string().trim().max(400).optional(),
+  borderPostId: z.coerce.number().int().positive('Poste frontalier requis.'),
+  billOfLadingNumber: z.string().trim().max(120).nullable().optional(),
+  issuedDate: z.string().trim().max(20).nullable().optional(),
+  validUntil: z.string().trim().max(20).nullable().optional(),
+  purposeCode: z.string().trim().min(1).max(4).default('T'),
+  notes: z.string().trim().max(1500).nullable().optional(),
+  items: z
+    .array(
+      z.object({
+        declaredLabel: z.string().trim().min(2, "Libellé de l'espèce ou du produit requis.").max(200),
+        description: z.string().trim().max(500).default(''),
+        appendix: z.enum(['I', 'II', 'III']).nullable().optional(),
+        sourceCode: z.enum(['W', 'R', 'D', 'A', 'C', 'F', 'U', 'I', 'O']).nullable().optional(),
+        quantity: z.coerce.number().positive('La quantité doit être supérieure à 0.'),
+        unit: z.string().trim().min(1).max(40).default('kg'),
+      })
+    )
+    .min(1, 'Ajoutez au moins une ligne de spécimen ou de produit.'),
+  attachments: z
+    .array(
+      z.object({
+        docType: z.string().trim().min(2).max(60).default('PHOTO_PERMIS_ETRANGER'),
+        fileName: z.string().trim().min(1).max(220),
+        mimeType: z.string().trim().min(3).max(120),
+        fileSize: z.coerce.number().int().min(0).max(MAX_ATTACHMENT_BYTES),
+        fileData: z
+          .string()
+          .min(20)
+          .max(8_000_000)
+          .refine(
+            (v) => /^data:(image\/(webp|jpeg|jpg|png)|application\/pdf);base64,/i.test(v),
+            'Format de pièce invalide (image WebP, JPG, PNG ou PDF).'
+          ),
+      })
+    )
+    .max(8, 'Maximum 8 pièces justificatives par importation.')
+    .optional(),
+});
+
+/**
+ * Enregistrement d'une importation étrangère (permis émis par un pays tiers, hors circuit national digital)
+ * avec choix du flux (CITES / HORS_CITES / ARTS_DIVERS), anti-doublon strict et photos justificatives.
+ */
+export async function createExternalImport(req: Request, res: Response) {
+  try {
+    await ensureCitesTables();
+    const caps = await resolveCitesCapabilities(getCurrentUser(req));
+    if (!caps.isBorderOfficer && !caps.isInstructor && !caps.isAdmin) {
+      return res.status(403).json({ message: 'Accès réservé aux agents de contrôle frontalier et administrateurs.' });
+    }
+
+    const parsed = externalImportSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        message: parsed.error.issues[0]?.message || "Données d'importation invalides.",
+        issues: parsed.error.issues,
+      });
+    }
+    const d = parsed.data;
+
+    // Détection stricte anti-doublon sur (numéro externe, pays exportateur)
+    const dupRes = await db.execute(sql`
+      SELECT id, request_number, permit_number, external_permit_number, exporter_country
+      FROM cites_permits
+      WHERE is_external_import = true
+        AND UPPER(TRIM(COALESCE(external_permit_number, ''))) = UPPER(TRIM(${d.externalPermitNumber}))
+        AND UPPER(TRIM(exporter_country)) = UPPER(TRIM(${d.exporterCountry}))
+      LIMIT 1
+    `);
+    const dup = extractSqlRows(dupRes)[0];
+    if (dup) {
+      const ref = dup.permit_number || dup.request_number;
+      return res.status(409).json({
+        code: 'DUPLICATE_EXTERNAL_PERMIT',
+        message: `Doublon détecté : le permis étranger « ${d.externalPermitNumber} » (${d.exporterCountry}) est déjà enregistré sous la référence interne ${ref}.`,
+      });
+    }
+
+    const postRes = await db.execute(sql`
+      SELECT id, name FROM cites_border_posts WHERE id = ${d.borderPostId} LIMIT 1
+    `);
+    const postRow = extractSqlRows(postRes)[0];
+    if (!postRow) {
+      return res.status(400).json({ message: 'Poste frontalier introuvable.' });
+    }
+
+    const [authSettings, permitTypeRule, requestNumber] = await Promise.all([
+      loadCitesAuthoritySettings(),
+      loadPermitTypeRule('IMPORT'),
+      generateNextRequestNumber(),
+    ]);
+
+    const { permitNumber, securityStampNumber } = await generateNextPermitNumber(
+      'IMPORT',
+      permitTypeRule?.prefix || 'IMP',
+      {
+        fluxCategory: d.fluxCategory,
+        countryCode: authSettings.countryCode,
+        citesNumberPattern: authSettings.citesNumberPattern,
+        nonCitesNumberPattern: authSettings.nonCitesNumberPattern,
+      }
+    );
+
+    const verificationToken = generateVerificationToken();
+    const issuedAtIso =
+      d.issuedDate && /^\d{4}-\d{2}-\d{2}$/.test(d.issuedDate)
+        ? `${d.issuedDate}T12:00:00.000Z`
+        : new Date().toISOString();
+    const validUntil = d.validUntil && /^\d{4}-\d{2}-\d{2}$/.test(d.validUntil) ? d.validUntil : null;
+
+    const ins = await db.execute(sql`
+      INSERT INTO cites_permits (
+        request_number,
+        permit_number,
+        external_permit_number,
+        flux_category,
+        is_external_import,
+        verification_token,
+        status,
+        submission_channel,
+        permit_type,
+        valid_until,
+        importer_name,
+        importer_address,
+        importer_country,
+        exporter_name,
+        exporter_address,
+        exporter_country,
+        purpose_code,
+        security_stamp_number,
+        management_authority_name,
+        management_authority_address,
+        scientific_opinion,
+        issue_place,
+        issued_at,
+        endorsed_at,
+        endorsed_by_user_id,
+        endorsed_by_name,
+        border_post_id,
+        border_post_name_snapshot,
+        endorsement_notes,
+        bill_of_lading_number,
+        created_by_user_id
+      ) VALUES (
+        ${requestNumber},
+        ${permitNumber},
+        ${d.externalPermitNumber},
+        ${d.fluxCategory},
+        true,
+        ${verificationToken},
+        'ENDORSED',
+        'COUNTER',
+        'IMPORT',
+        ${validUntil},
+        ${d.importerName},
+        ${d.importerAddress?.trim() || 'Sénégal'},
+        'Sénégal',
+        ${d.exporterName?.trim() || 'Non précisé'},
+        ${d.exporterAddress?.trim() || '-'},
+        ${d.exporterCountry},
+        ${d.purposeCode.toUpperCase()},
+        ${securityStampNumber},
+        ${authSettings.authorityName},
+        ${authSettings.address},
+        'NOT_REQUIRED',
+        ${String(postRow.name)},
+        ${issuedAtIso}::timestamp,
+        NOW(),
+        ${caps.userId},
+        ${caps.actorName},
+        ${Number(postRow.id)},
+        ${String(postRow.name)},
+        ${d.notes || null},
+        ${d.billOfLadingNumber || null},
+        ${caps.userId}
+      )
+      RETURNING id
+    `);
+    const newPermitId = Number(extractSqlRows(ins)[0]?.id);
+    if (!newPermitId) {
+      return res.status(500).json({ message: "Impossible de créer l'enregistrement d'importation." });
+    }
+
+    for (let i = 0; i < d.items.length; i++) {
+      const it = d.items[i];
+      const blockLabel = i < 26 ? String.fromCharCode(65 + i) : String(i + 1);
+      await db.execute(sql`
+        INSERT INTO cites_permit_items (
+          permit_id,
+          block_label,
+          declared_label,
+          scientific_name,
+          description,
+          appendix,
+          source_code,
+          quantity_authorized,
+          quantity_endorsed,
+          unit
+        ) VALUES (
+          ${newPermitId},
+          ${blockLabel},
+          ${it.declaredLabel},
+          ${d.fluxCategory === 'CITES' ? it.declaredLabel : null},
+          ${it.description || it.declaredLabel},
+          ${it.appendix || null},
+          ${it.sourceCode || null},
+          ${it.quantity},
+          ${it.quantity},
+          ${it.unit}
+        )
+      `);
+    }
+
+    const atts = d.attachments || [];
+    for (const att of atts) {
+      await db.execute(sql`
+        INSERT INTO cites_attachments (
+          permit_id, doc_type, file_name, mime_type, file_size, file_data, uploaded_by_user_id, uploaded_by_name
+        ) VALUES (
+          ${newPermitId}, ${att.docType}, ${att.fileName}, ${att.mimeType}, ${att.fileSize}, ${att.fileData}, ${caps.userId}, ${caps.actorName}
+        )
+      `);
+    }
+
+    await logCitesEvent({
+      permitId: newPermitId,
+      eventType: 'EXTERNAL_IMPORT_RECORDED',
+      actorUserId: caps.userId,
+      actorName: caps.actorName,
+      actorRole: caps.actorRole,
+      borderPostName: String(postRow.name),
+      details: {
+        fluxCategory: d.fluxCategory,
+        externalPermitNumber: d.externalPermitNumber,
+        exporterCountry: d.exporterCountry,
+        internalNumber: permitNumber,
+        itemsCount: d.items.length,
+        attachmentsCount: atts.length,
+      },
+    });
+
+    const loaded = await loadPermitWithChildren(newPermitId);
+    return res.status(201).json({ permit: loaded?.permit || null });
+  } catch (err) {
+    console.error('[CITES] createExternalImport failed:', err);
+    return res.status(500).json({ message: "Erreur lors de l'enregistrement de l'importation." });
   }
 }

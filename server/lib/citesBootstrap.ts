@@ -8,10 +8,15 @@ import {
   CITES_DECLARED_ORIGINS,
   CITES_DESCRIPTION_TERMS,
   CITES_DOC_TYPES,
+  CITES_FLUX_CATEGORIES,
   CITES_IDENTITY_DOC_TYPES,
   CITES_PERMIT_TYPES,
   CITES_STATUS_META,
   CITES_UNITS,
+  DEFAULT_CITES_NUMBER_PATTERN,
+  DEFAULT_NON_CITES_NUMBER_PATTERN,
+  formatPermitNumberFromPattern,
+  type CitesFluxCategory,
 } from '../../shared/cites.js';
 
 const CITES_INITIAL_COUNTRIES: ReadonlyArray<{ code: string; label: string; dialCode: string }> = [
@@ -339,6 +344,14 @@ export async function ensureCitesTables(): Promise<void> {
         ALTER TABLE cites_settings
         ADD COLUMN IF NOT EXISTS pdf_template_config JSONB
       `);
+      await db.execute(sql`
+        ALTER TABLE cites_settings
+        ADD COLUMN IF NOT EXISTS cites_number_pattern TEXT NOT NULL DEFAULT '{CC}-{YYYY}-{TYPE}-{SEQ:5}'
+      `);
+      await db.execute(sql`
+        ALTER TABLE cites_settings
+        ADD COLUMN IF NOT EXISTS non_cites_number_pattern TEXT NOT NULL DEFAULT '{CC}-{CAT}-{YYYY}-{SEQ:5}'
+      `);
 
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS cites_email_otps (
@@ -574,6 +587,18 @@ export async function ensureCitesTables(): Promise<void> {
           created_at TIMESTAMP NOT NULL DEFAULT NOW(),
           updated_at TIMESTAMP NOT NULL DEFAULT NOW()
         )
+      `);
+      await db.execute(sql`
+        ALTER TABLE cites_permits
+        ADD COLUMN IF NOT EXISTS flux_category TEXT NOT NULL DEFAULT 'CITES'
+      `);
+      await db.execute(sql`
+        ALTER TABLE cites_permits
+        ADD COLUMN IF NOT EXISTS external_permit_number TEXT
+      `);
+      await db.execute(sql`
+        ALTER TABLE cites_permits
+        ADD COLUMN IF NOT EXISTS is_external_import BOOLEAN NOT NULL DEFAULT false
       `);
 
       await db.execute(sql`
@@ -923,29 +948,66 @@ export async function generateNextRequestNumber(): Promise<string> {
 
 export async function generateNextPermitNumber(
   permitType: string,
-  customPrefix?: string | null
+  customPrefix?: string | null,
+  options?: {
+    fluxCategory?: CitesFluxCategory;
+    countryCode?: string | null;
+    citesNumberPattern?: string | null;
+    nonCitesNumberPattern?: string | null;
+  }
 ): Promise<{
   permitNumber: string;
   securityStampNumber: string;
 }> {
   const year = new Date().getFullYear();
+  const fluxCategory: CitesFluxCategory = options?.fluxCategory || 'CITES';
+  const isCitesFlux = fluxCategory === 'CITES';
   const knownPrefix = (CITES_PERMIT_TYPES as Record<string, { prefix: string }>)[permitType]?.prefix;
   const prefix = (customPrefix || knownPrefix || permitType.slice(0, 3) || 'CRT')
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '')
     .slice(0, 4) || 'CRT';
-  const res = await db.execute(sql`
-    SELECT COUNT(*)::int AS cnt
-    FROM cites_permits
-    WHERE permit_number IS NOT NULL
-      AND EXTRACT(YEAR FROM issued_at) = ${year}
-  `);
+
+  const res = isCitesFlux
+    ? await db.execute(sql`
+        SELECT COUNT(*)::int AS cnt
+        FROM cites_permits
+        WHERE permit_number IS NOT NULL
+          AND COALESCE(flux_category, 'CITES') = 'CITES'
+          AND EXTRACT(YEAR FROM issued_at) = ${year}
+      `)
+    : await db.execute(sql`
+        SELECT COUNT(*)::int AS cnt
+        FROM cites_permits
+        WHERE permit_number IS NOT NULL
+          AND COALESCE(flux_category, 'CITES') <> 'CITES'
+          AND EXTRACT(YEAR FROM issued_at) = ${year}
+      `);
   const rows = extractSqlRows(res);
   const nextSeq = Number(rows[0]?.cnt || 0) + 1;
   const seqStr = String(nextSeq).padStart(5, '0');
+  const cc =
+    String(options?.countryCode || 'SN')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 4) || 'SN';
+
+  const pattern = isCitesFlux
+    ? options?.citesNumberPattern || DEFAULT_CITES_NUMBER_PATTERN
+    : options?.nonCitesNumberPattern || DEFAULT_NON_CITES_NUMBER_PATTERN;
+
+  const permitNumber = formatPermitNumberFromPattern(pattern, {
+    countryCode: cc,
+    year,
+    typePrefix: prefix,
+    fluxCategory,
+    seq: nextSeq,
+  });
+
+  const stampPrefix = isCitesFlux ? 'TS' : CITES_FLUX_CATEGORIES[fluxCategory]?.code || 'HC';
   return {
-    permitNumber: `SN-${year}-${prefix}-${seqStr}`,
-    securityStampNumber: `SN-TS-${year}-${seqStr}`,
+    permitNumber,
+    securityStampNumber: `${cc}-${stampPrefix}-${year}-${seqStr}`,
   };
 }
 

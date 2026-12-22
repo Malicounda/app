@@ -1055,4 +1055,94 @@ export function normalizeCitesPdfTemplateConfig(raw: unknown): CitesPdfTemplateC
   };
 }
 
+/**
+ * Catégories de flux prises en charge au niveau du guichet frontalier / base.
+ * Seul le flux 'CITES' utilise le modèle PDF officiel CITES et entre dans le Rapport Annuel Genève.
+ */
+export type CitesFluxCategory = 'CITES' | 'HORS_CITES' | 'ARTS_DIVERS';
+
+export const CITES_FLUX_CATEGORIES: Record<
+  CitesFluxCategory,
+  { code: string; label: string; shortLabel: string; description: string; badgeClass: string }
+> = {
+  CITES: {
+    code: 'CITES',
+    label: 'Permis / Certificat CITES (Annexes I, II, III)',
+    shortLabel: 'CITES',
+    description: 'Inclus dans le Rapport Annuel officiel CITES (format officiel réservé exclusivement à ce flux).',
+    badgeClass: 'bg-teal-100 text-teal-900 border-teal-300',
+  },
+  HORS_CITES: {
+    code: 'HC',
+    label: 'Hors CITES (Autorisation / espèces non inscrites)',
+    shortLabel: 'Hors CITES',
+    description: 'Ex. concombres de mer séchés, oiseaux hors annexe. Registre distinct, exclu du rapport Genève.',
+    badgeClass: 'bg-sky-100 text-sky-900 border-sky-300',
+  },
+  ARTS_DIVERS: {
+    code: 'ART',
+    label: "Objets d'art en bois & Produits divers",
+    shortLabel: 'Arts & Divers',
+    description: 'Ex. artisanat bois, vannerie, poudres et huiles végétales (moringa, hibiscus, baobab, soump).',
+    badgeClass: 'bg-amber-100 text-amber-900 border-amber-300',
+  },
+};
+
+export const DEFAULT_CITES_NUMBER_PATTERN = '{CC}-{YYYY}-{TYPE}-{SEQ:5}';
+export const DEFAULT_NON_CITES_NUMBER_PATTERN = '{CC}-{CAT}-{YYYY}-{SEQ:5}';
+
+/**
+ * Formate un numéro de permis ou d'autorisation selon un gabarit dynamique.
+ * Jetons supportés : {CC}, {YYYY}, {YY}, {TYPE}, {CAT}, {SEQ:N} (ou {SEQ}).
+ */
+export function formatPermitNumberFromPattern(
+  rawPattern: string | null | undefined,
+  params: {
+    countryCode?: string | null;
+    year?: number;
+    typePrefix?: string | null;
+    fluxCategory?: CitesFluxCategory;
+    seq: number;
+  }
+): string {
+  const fluxCategory: CitesFluxCategory = params.fluxCategory || 'CITES';
+  const fallback =
+    fluxCategory === 'CITES' ? DEFAULT_CITES_NUMBER_PATTERN : DEFAULT_NON_CITES_NUMBER_PATTERN;
+  const cleanedPattern = String(rawPattern || '')
+    .trim()
+    .slice(0, 64) || fallback;
+  const cc =
+    String(params.countryCode || 'SN')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 4) || 'SN';
+  const year = Number.isFinite(params.year) ? Number(params.year) : new Date().getFullYear();
+  const yy = String(year).slice(-2);
+  const type =
+    String(params.typePrefix || 'EXP')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 6) || 'EXP';
+  const cat = CITES_FLUX_CATEGORIES[fluxCategory]?.code || 'HC';
+
+  let out = cleanedPattern
+    .replace(/\{CC\}/gi, cc)
+    .replace(/\{YYYY\}/gi, String(year))
+    .replace(/\{YY\}/gi, yy)
+    .replace(/\{TYPE\}/gi, type)
+    .replace(/\{CAT\}/gi, cat)
+    .replace(/\{SEQ(?::(\d+))?\}/gi, (_m, widthRaw) => {
+      const width = Math.max(1, Math.min(10, Number(widthRaw || 5)));
+      return String(Math.max(1, params.seq)).padStart(width, '0');
+    });
+
+  // Assainissement conservant uniquement lettres, chiffres, tirets et slash
+  out = out.replace(/[^A-Za-z0-9\-/]/g, '').replace(/--+/g, '-');
+  if (!out) {
+    return `${cc}-${year}-${type}-${String(Math.max(1, params.seq)).padStart(5, '0')}`;
+  }
+  return out.toUpperCase();
+}
+
+
 
