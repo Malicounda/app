@@ -1780,7 +1780,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         layersRef.current.alerts.clearLayers();
       }
 
-      if (!show || !data.length) return;
+      if (!show || !Array.isArray(data) || !data.length) return;
 
       type AlertKind = 'feux_de_brousse' | 'braconnage' | 'trafic-bois' | 'other';
       const classifyAlertKind = (nature?: string | null, title?: string | null): AlertKind => {
@@ -2109,7 +2109,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       }
       layersRef.current.nurseries = undefined as any;
 
-      if (!props.showNurseries || !props.nurseries || !props.nurseries.length) return;
+      if (!props.showNurseries || !Array.isArray(props.nurseries) || !props.nurseries.length) return;
 
       const group = L.layerGroup();
 
@@ -2178,7 +2178,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       }
       layersRef.current.reforestationZones = undefined as any;
 
-      if (!props.showReforestationZones || !props.reforestationZones || !props.reforestationZones.length) return;
+      if (!props.showReforestationZones || !Array.isArray(props.reforestationZones) || !props.reforestationZones.length) return;
 
       const group = L.layerGroup();
 
@@ -2620,7 +2620,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           map.removeLayer(layersRef.current.regions);
           layersRef.current.regions = undefined;
         }
-        if (showRegions) {
+        if (showRegions && Array.isArray(regionsGeoJSON?.features)) {
           // Filtrer les features strictement valides
           const validFeatures = regionsGeoJSON.features.filter((f: any) => f.geometry && typeof f.geometry === 'object' && f.geometry.type
           );
@@ -3842,7 +3842,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         layersRef.current.regionalAgents = undefined;
       }
 
-      if (!showRegionalAgents || !agents || agents.length === 0) return;
+      if (!showRegionalAgents || !Array.isArray(agents) || agents.length === 0) return;
 
       // Ensure pane exists (created during init, but safe-check)
       if (!map.getPane('regionalAgentsPane')) {
@@ -3913,7 +3913,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
 
       // Fonction helper pour ajouter les centroïdes d'un GeoJSON
       const addCentroidsFromGeoJSON = (geoJson: GeoJSON.FeatureCollection | null, show: boolean) => {
-        if (!geoJson || !show) return;
+        if (!geoJson || !show || !Array.isArray(geoJson.features)) return;
 
         geoJson.features.forEach((feature: any) => {
           const props = feature.properties;
