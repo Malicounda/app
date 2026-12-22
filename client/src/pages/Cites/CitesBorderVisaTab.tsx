@@ -496,33 +496,35 @@ export default function CitesBorderVisaTab({
         </div>
 
         <form onSubmit={handleLookup} className="space-y-2">
-          <div className="relative">
-            <QrCode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <Input
-              value={searchCode}
-              onChange={(e) => setSearchCode(e.target.value)}
-              placeholder="N° permis (SN-2026-...) ou jeton QR"
-              className="pl-9 h-10 rounded-xl bg-white text-slate-900 border-0 text-sm"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <Button
-              type="button"
-              onClick={() => setScannerOpen(true)}
-              className="h-10 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-semibold text-xs whitespace-nowrap"
-            >
-              <Camera className="w-4 h-4 mr-1.5 shrink-0" />
-              Scanner QR
-            </Button>
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1 min-w-0">
+              <QrCode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Input
+                value={searchCode}
+                onChange={(e) => setSearchCode(e.target.value)}
+                placeholder="N° permis (SN-2026-...) ou jeton QR"
+                className="pl-9 h-10 rounded-xl bg-white text-slate-900 border-0 text-sm"
+              />
+            </div>
             <Button
               type="submit"
               disabled={searching || !searchCode.trim()}
-              className="h-10 rounded-xl bg-white hover:bg-teal-50 text-teal-950 font-semibold text-xs whitespace-nowrap"
+              className="h-10 px-3.5 rounded-xl bg-white hover:bg-teal-50 text-teal-950 font-semibold text-xs whitespace-nowrap shrink-0"
             >
               <Search className="w-4 h-4 mr-1.5 shrink-0" />
-              {searching ? 'Recherche...' : 'Charger'}
+              {searching ? '...' : 'Charger'}
             </Button>
           </div>
+          {permit && (
+            <Button
+              type="button"
+              onClick={() => setScannerOpen(true)}
+              className="w-full h-9 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-semibold text-xs whitespace-nowrap"
+            >
+              <Camera className="w-4 h-4 mr-1.5 shrink-0" />
+              Scanner un autre QR
+            </Button>
+          )}
         </form>
       </div>
 

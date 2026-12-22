@@ -151,7 +151,13 @@ const resetDataTypes: Record<string, { value: string; label: string; tables: { t
     tables: [
       { tableName: 'cites_permits', display: 'Permis et demandes CITES' },
       { tableName: 'cites_permit_items', display: 'Spécimens déclarés CITES' },
-      { tableName: 'cites_events', display: 'Journal des événements CITES' },
+      { tableName: 'cites_attachments', display: 'Pièces justificatives & photos CITES' },
+      { tableName: 'cites_alerts', display: 'Alertes fraude & anomalies CITES' },
+      { tableName: 'cites_events', display: 'Historique complet CITES (tous les événements)' },
+      { tableName: 'cites_events_controls', display: 'Historique contrôles frontaliers & scans QR CITES' },
+      { tableName: 'cites_events_applicant', display: 'Historique suivi des demandes CITES' },
+      { tableName: 'cites_messages', display: 'Historique messagerie SMS CITES' },
+      { tableName: 'history', display: 'Historique des opérations (global)' },
     ],
   },
 };
@@ -780,8 +786,57 @@ export const resetDomaineStats = async (req: Request, res: Response) => {
       notifications: ['notifications'],
     };
 
-    const tablesToDelete = deleteOrder[tableName] || [tableName];
     const deletedCounts: Record<string, number> = {};
+
+    // Traitements ciblés CITES (suppressions filtrées sans jamais toucher les autres domaines)
+    if (tableName === 'cites_events_controls') {
+      const delRes: any = await db.execute(sql`
+        WITH deleted AS (
+          DELETE FROM cites_events
+          WHERE event_type IN ('BORDER_ENDORSED_CASE_14', 'PUBLIC_QR_VERIFIED')
+          RETURNING 1
+        )
+        SELECT COUNT(*)::int AS cnt FROM deleted
+      `);
+      const row = Array.isArray(delRes) ? delRes[0] : (delRes?.rows?.[0] ?? delRes?.[0]);
+      deletedCounts[tableName] = row?.cnt ?? 0;
+      console.log(`[reset-stats] Domaine=${domaine}, table=${tableName}, deleted=`, deletedCounts);
+      return res.json({ ok: true, domaine, tableName, deleted: deletedCounts });
+    }
+
+    if (tableName === 'cites_events_applicant') {
+      const delRes: any = await db.execute(sql`
+        WITH deleted AS (
+          DELETE FROM cites_events
+          WHERE event_type NOT IN ('BORDER_ENDORSED_CASE_14', 'PUBLIC_QR_VERIFIED', 'SETTINGS_UPDATED', 'PDF_TEMPLATE_UPDATED', 'PDF_TEMPLATE_RESTORED')
+          RETURNING 1
+        )
+        SELECT COUNT(*)::int AS cnt FROM deleted
+      `);
+      const row = Array.isArray(delRes) ? delRes[0] : (delRes?.rows?.[0] ?? delRes?.[0]);
+      deletedCounts[tableName] = row?.cnt ?? 0;
+      console.log(`[reset-stats] Domaine=${domaine}, table=${tableName}, deleted=`, deletedCounts);
+      return res.json({ ok: true, domaine, tableName, deleted: deletedCounts });
+    }
+
+    if (tableName === 'cites_messages') {
+      const delRes: any = await db.execute(sql`
+        WITH deleted AS (
+          DELETE FROM messages
+          WHERE domaine_id IN (
+            SELECT id FROM domaines WHERE UPPER(code_slug) = 'CITES' OR UPPER(nom_domaine) = 'CITES'
+          )
+          RETURNING 1
+        )
+        SELECT COUNT(*)::int AS cnt FROM deleted
+      `);
+      const row = Array.isArray(delRes) ? delRes[0] : (delRes?.rows?.[0] ?? delRes?.[0]);
+      deletedCounts[tableName] = row?.cnt ?? 0;
+      console.log(`[reset-stats] Domaine=${domaine}, table=${tableName}, deleted=`, deletedCounts);
+      return res.json({ ok: true, domaine, tableName, deleted: deletedCounts });
+    }
+
+    const tablesToDelete = deleteOrder[tableName] || [tableName];
 
     for (const tbl of tablesToDelete) {
       try {

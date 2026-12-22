@@ -187,9 +187,9 @@ function Router() {
   const _appDomain = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase();
   const isAlerteDomain = _appDomain === 'ALERTE';
   const isHunterOrGuide = user?.role === 'hunter' || user?.role === 'hunting-guide';
-  // Désactiver l'écran de verrouillage uniquement pour le terrain Alerte, les Chasseurs et les Guides
+  // Désactiver l'écran de verrouillage d'inactivité pour le terrain Alerte, Chasseurs/Guides et l'APK mobile SN e-CITES
   const isPilotageUrl = location === '/pilotage' || location.endsWith('/pilotage');
-  const disableLockScreen = (isAlerteDomain && !isPilotageUrl) || isHunterOrGuide;
+  const disableLockScreen = (isAlerteDomain && !isPilotageUrl) || isHunterOrGuide || isCitesAPK();
 
   // Heartbeat de session + verrouillage d'écran après inactivité (durée dynamique isolée par compte)
   const sessionHeartbeat = useSessionHeartbeat(isAuthenticated, disableLockScreen, user?.id);

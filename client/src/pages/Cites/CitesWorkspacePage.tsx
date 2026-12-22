@@ -84,6 +84,7 @@ import { toast } from 'sonner';
 
 const APPLICANT_EVENT_LABELS: Record<string, string> = {
   APPLICANT_ACCOUNT_CREATED: 'Compte demandeur créé',
+  APPLICANT_KYC_UPDATED: "Pièce d'identité mise à jour",
   REQUEST_CREATED: 'Brouillon de demande créé',
   REQUEST_CREATED_AND_SUBMITTED: 'Demande déposée à la DEFCCS',
   REQUEST_SUBMITTED: 'Demande soumise à la DEFCCS',
@@ -91,14 +92,64 @@ const APPLICANT_EVENT_LABELS: Record<string, string> = {
   ATTACHMENT_ADDED: 'Pièce justificative ajoutée',
   REVIEW_STARTED: 'Dossier pris en charge par la DEFCCS',
   COMPLEMENT_REQUESTED: 'Complément de dossier demandé',
+  SCIENTIFIC_OPINION_RECORDED: 'Avis scientifique enregistré',
+  PERMIT_READY_FOR_SIGNATURE: 'Dossier prêt pour signature',
   REQUEST_REJECTED: 'Demande refusée',
   PERMIT_ISSUED_AND_SIGNED: 'Permis officiel délivré',
   BORDER_ENDORSED_CASE_14: 'Visa frontalier enregistré',
+  PUBLIC_QR_VERIFIED: 'Vérification QR publique',
   PERMIT_CANCELLED: 'Permis annulé',
   PROFILE_PHOTO_SUBMITTED: 'Photo de profil envoyée',
   PROFILE_PHOTO_APPROVED: 'Photo de profil validée',
   PROFILE_PHOTO_REJECTED: 'Photo de profil refusée',
+  SETTINGS_UPDATED: 'Paramètres CITES mis à jour',
+  PDF_TEMPLATE_UPDATED: 'Modèle de permis PDF mis à jour',
+  PDF_TEMPLATE_RESTORED: "Modèle de permis PDF d'origine restauré",
+  ALERT_CREATED: 'Alerte fraude signalée',
+  ALERT_UPDATED: 'Alerte mise à jour',
+  ALERT_RESOLVED: 'Alerte clôturée',
 };
+
+function formatCitesActorRoleLabel(rawRole?: string | null): string | null {
+  const role = String(rawRole || '').trim().toLowerCase();
+  if (!role) return null;
+  if (role === 'superadmin') return 'Système';
+  if (role === 'admin') return 'Administration CITES';
+  if (role === 'cites-applicant') return 'Demandeur';
+  if (role === 'public') return 'Contrôle public';
+  if (role === 'agent' || role === 'sub-agent') return 'Agent DEFCCS';
+  return rawRole || null;
+}
+
+function formatCitesHistoryActor(
+  ev: { actorName?: string | null; actorRole?: string | null; actorUserId?: number | null },
+  isApplicantOnly: boolean,
+  currentUserId?: number | null
+): { name: string | null; roleLabel: string | null } {
+  const roleLower = String(ev.actorRole || '').trim().toLowerCase();
+  const rawName = String(ev.actorName || '').trim();
+  const isGenericUser = !rawName || rawName.toLowerCase() === 'utilisateur';
+
+  if (isApplicantOnly) {
+    // Pour le demandeur : ne pas répéter "Utilisateur" sur ses propres actions
+    const isSelf =
+      roleLower === 'cites-applicant' ||
+      (currentUserId != null && ev.actorUserId != null && Number(ev.actorUserId) === Number(currentUserId)) ||
+      isGenericUser;
+    if (isSelf) return { name: null, roleLabel: null };
+    if (roleLower === 'superadmin') return { name: 'Système', roleLabel: null };
+    return { name: 'DEFCCS', roleLabel: null };
+  }
+
+  // Pour les agents / admins : ne jamais afficher "superadmin" (remplacé par "Système")
+  if (roleLower === 'superadmin') {
+    return { name: 'Système', roleLabel: null };
+  }
+  const roleLabel = formatCitesActorRoleLabel(ev.actorRole);
+  const displayName = isGenericUser ? roleLabel || 'Système' : rawName;
+  const dedupRole = roleLabel && displayName.toLowerCase() === roleLabel.toLowerCase() ? null : roleLabel;
+  return { name: displayName, roleLabel: dedupRole };
+}
 
 const APPLICANT_ALLOWED_TABS = new Set(['requests', 'permits', 'history', 'sms']);
 
@@ -2281,34 +2332,41 @@ export default function CitesWorkspacePage() {
                         Aucune étape enregistrée pour ce filtre.
                       </div>
                     ) : (
-                      (historyData?.events || []).map((ev: any) => (
-                        <div
-                          key={ev.id}
-                          className="rounded-2xl bg-white border border-slate-200/70 p-3.5 shadow-[0_1px_8px_rgba(15,23,42,0.04)] space-y-1"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <span className="text-xs font-semibold text-slate-900">
-                              {APPLICANT_EVENT_LABELS[ev.eventType] || ev.eventType}
-                            </span>
-                            <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
-                              {formatCitesDateTime(ev.createdAt)}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-600">
-                            {ev.permitNumber || ev.requestNumber ? (
-                              <span className="font-semibold text-teal-800">
-                                {ev.permitNumber || ev.requestNumber}
+                      (historyData?.events || []).map((ev: any) => {
+                        const actor = formatCitesHistoryActor(ev, isApplicantOnly, currentUserId);
+                        return (
+                          <div
+                            key={ev.id}
+                            className="rounded-2xl bg-white border border-slate-200/70 p-3.5 shadow-[0_1px_8px_rgba(15,23,42,0.04)] space-y-1"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="text-xs font-semibold text-slate-900">
+                                {APPLICANT_EVENT_LABELS[ev.eventType] || ev.eventType}
                               </span>
-                            ) : (
-                              <span className="text-slate-400">{isApplicantOnly ? 'Mon compte' : 'Système'}</span>
-                            )}
-                            <span>
-                              • {isApplicantOnly ? ev.actorName || 'DEFCCS' : `${ev.actorName || 'Système'}${ev.actorRole ? ` (${ev.actorRole})` : ''}`}
-                            </span>
-                            {ev.borderPostName && <span className="text-slate-500">• {ev.borderPostName}</span>}
+                              <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
+                                {formatCitesDateTime(ev.createdAt)}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-600">
+                              {ev.permitNumber || ev.requestNumber ? (
+                                <span className="font-semibold text-teal-800">
+                                  {ev.permitNumber || ev.requestNumber}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">{isApplicantOnly ? 'Mon compte' : 'Système'}</span>
+                              )}
+                              {actor.name &&
+                                !(!ev.permitNumber && !ev.requestNumber && !isApplicantOnly && actor.name === 'Système' && !actor.roleLabel) && (
+                                  <span>
+                                    • {actor.name}
+                                    {actor.roleLabel ? ` (${actor.roleLabel})` : ''}
+                                  </span>
+                                )}
+                              {ev.borderPostName && <span className="text-slate-500">• {ev.borderPostName}</span>}
+                            </div>
                           </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </CitesMobileScrollArea>
                 ) : (
@@ -2320,29 +2378,38 @@ export default function CitesWorkspacePage() {
                         Aucune étape enregistrée pour ce filtre.
                       </div>
                     ) : (
-                      (historyData?.events || []).map((ev: any) => (
-                        <div key={ev.id} className="p-3.5 space-y-1">
-                          <div className="flex items-start justify-between gap-2">
-                            <span className="text-xs font-semibold text-slate-900">
-                              {ev.eventType}
-                            </span>
-                            <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
-                              {formatCitesDateTime(ev.createdAt)}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-600">
-                            {ev.permitNumber || ev.requestNumber ? (
-                              <span className="font-semibold text-teal-800">
-                                {ev.permitNumber || ev.requestNumber}
+                      (historyData?.events || []).map((ev: any) => {
+                        const actor = formatCitesHistoryActor(ev, isApplicantOnly, currentUserId);
+                        return (
+                          <div key={ev.id} className="p-3.5 space-y-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="text-xs font-semibold text-slate-900">
+                                {APPLICANT_EVENT_LABELS[ev.eventType] || ev.eventType}
                               </span>
-                            ) : (
-                              <span className="text-slate-400">Mon compte</span>
-                            )}
-                            <span>• {`${ev.actorName || 'Système'}${ev.actorRole ? ` (${ev.actorRole})` : ''}`}</span>
-                            {ev.borderPostName && <span className="text-slate-500">• {ev.borderPostName}</span>}
+                              <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
+                                {formatCitesDateTime(ev.createdAt)}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-600">
+                              {ev.permitNumber || ev.requestNumber ? (
+                                <span className="font-semibold text-teal-800">
+                                  {ev.permitNumber || ev.requestNumber}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">{isApplicantOnly ? 'Mon compte' : 'Système'}</span>
+                              )}
+                              {actor.name &&
+                                !(!ev.permitNumber && !ev.requestNumber && !isApplicantOnly && actor.name === 'Système' && !actor.roleLabel) && (
+                                  <span>
+                                    • {actor.name}
+                                    {actor.roleLabel ? ` (${actor.roleLabel})` : ''}
+                                  </span>
+                                )}
+                              {ev.borderPostName && <span className="text-slate-500">• {ev.borderPostName}</span>}
+                            </div>
                           </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 )}
@@ -2354,7 +2421,7 @@ export default function CitesWorkspacePage() {
                       <tr>
                         <th className="px-3 py-2 text-left">Date / Heure</th>
                         <th className="px-3 py-2 text-left">{isApplicantOnly ? 'Étape' : 'Action'}</th>
-                        <th className="px-3 py-2 text-left">{isApplicantOnly ? 'Par' : 'Acteur'}</th>
+                        {!isApplicantOnly && <th className="px-3 py-2 text-left">Acteur</th>}
                         <th className="px-3 py-2 text-left">Référence dossier / poste</th>
                         {!isApplicantOnly && <th className="px-3 py-2 text-left">Détails</th>}
                       </tr>
@@ -2362,68 +2429,65 @@ export default function CitesWorkspacePage() {
                     <tbody className="divide-y">
                       {historyLoading ? (
                         <tr>
-                          <td colSpan={isApplicantOnly ? 4 : 5} className="px-4 py-8 text-center text-slate-500">
+                          <td colSpan={isApplicantOnly ? 3 : 5} className="px-4 py-8 text-center text-slate-500">
                             Chargement...
                           </td>
                         </tr>
                       ) : (historyData?.events || []).length === 0 ? (
                         <tr>
-                          <td colSpan={isApplicantOnly ? 4 : 5} className="px-4 py-8 text-center text-slate-500">
+                          <td colSpan={isApplicantOnly ? 3 : 5} className="px-4 py-8 text-center text-slate-500">
                             Aucune action enregistrée pour ce filtre.
                           </td>
                         </tr>
                       ) : (
-                        (historyData?.events || []).map((ev: any) => (
-                          <tr key={ev.id} className="hover:bg-slate-50/80">
-                            <td className="px-3 py-2 whitespace-nowrap text-xs text-slate-600 tabular-nums">
-                              {formatCitesDateTime(ev.createdAt)}
-                            </td>
-                            <td className="px-3 py-2">
-                              {isApplicantOnly ? (
+                        (historyData?.events || []).map((ev: any) => {
+                          const actor = formatCitesHistoryActor(ev, isApplicantOnly, currentUserId);
+                          return (
+                            <tr key={ev.id} className="hover:bg-slate-50/80">
+                              <td className="px-3 py-2 whitespace-nowrap text-xs text-slate-600 tabular-nums">
+                                {formatCitesDateTime(ev.createdAt)}
+                              </td>
+                              <td className="px-3 py-2">
                                 <span className="font-medium text-slate-800">
                                   {APPLICANT_EVENT_LABELS[ev.eventType] || ev.eventType}
                                 </span>
-                              ) : (
-                                <Badge variant="outline" className="text-[11px] font-mono whitespace-nowrap">
-                                  {ev.eventType}
-                                </Badge>
-                              )}
-                            </td>
-                            <td className="px-3 py-2">
-                              <div className="font-medium text-slate-900">
-                                {isApplicantOnly ? ev.actorName || 'DEFCCS' : ev.actorName || 'Système'}
-                              </div>
-                              {!isApplicantOnly && ev.actorRole && (
-                                <div className="text-[11px] text-slate-500">{ev.actorRole}</div>
-                              )}
-                            </td>
-                            <td className="px-3 py-2 text-xs">
-                              {ev.permitNumber || ev.requestNumber ? (
-                                <span className="font-semibold text-teal-800">
-                                  {ev.permitNumber || ev.requestNumber}
-                                </span>
-                              ) : (
-                                <span className="text-slate-400">
-                                  {isApplicantOnly ? 'Mon compte' : 'Administration / Compte'}
-                                </span>
-                              )}
-                              {ev.borderPostName && (
-                                <div className="text-[11px] text-slate-500">{ev.borderPostName}</div>
-                              )}
-                            </td>
-                            {!isApplicantOnly && (
-                              <td className="px-3 py-2 text-xs text-slate-600 max-w-[300px] truncate">
-                                {ev.details && Object.keys(ev.details).length > 0
-                                  ? Object.entries(ev.details)
-                                      .filter(([, v]) => v != null && v !== '')
-                                      .slice(0, 3)
-                                      .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
-                                      .join(' • ')
-                                  : '-'}
                               </td>
-                            )}
-                          </tr>
-                        ))
+                              {!isApplicantOnly && (
+                                <td className="px-3 py-2">
+                                  <div className="font-medium text-slate-900">{actor.name || 'Système'}</div>
+                                  {actor.roleLabel && (
+                                    <div className="text-[11px] text-slate-500">{actor.roleLabel}</div>
+                                  )}
+                                </td>
+                              )}
+                              <td className="px-3 py-2 text-xs">
+                                {ev.permitNumber || ev.requestNumber ? (
+                                  <span className="font-semibold text-teal-800">
+                                    {ev.permitNumber || ev.requestNumber}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">
+                                    {isApplicantOnly ? 'Mon compte' : 'Système'}
+                                  </span>
+                                )}
+                                {ev.borderPostName && (
+                                  <div className="text-[11px] text-slate-500">{ev.borderPostName}</div>
+                                )}
+                              </td>
+                              {!isApplicantOnly && (
+                                <td className="px-3 py-2 text-xs text-slate-600 max-w-[300px] truncate">
+                                  {ev.details && Object.keys(ev.details).length > 0
+                                    ? Object.entries(ev.details)
+                                        .filter(([, v]) => v != null && v !== '')
+                                        .slice(0, 3)
+                                        .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+                                        .join(' • ')
+                                    : '-'}
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
