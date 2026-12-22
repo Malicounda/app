@@ -1,9 +1,9 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { MdError } from 'react-icons/md';
+import { toast } from 'sonner';
 import { isChunkLoadError, tryReloadOnceForStaleChunk } from '@/utils/lazyWithRetry';
 import { reportApkCrash } from '@/lib/apkCrashReporter';
 import { getHomePage, isUserSuperAdmin } from '@/utils/navigation';
-import { isElectronDesktop } from '@/utils/environment';
 
 interface Props {
   children: ReactNode;
@@ -21,6 +21,38 @@ export class ErrorBoundary extends Component<Props, State> {
     hasError: false
   };
 
+  private lastOfflineRecoveryAt = 0;
+
+  private tryRecoverOfflineChunkToHome(): boolean {
+    const now = Date.now();
+    // Anti-boucle : maximum 1 retour automatique toutes les 5 secondes
+    if (now - this.lastOfflineRecoveryAt < 5000) return false;
+    this.lastOfflineRecoveryAt = now;
+    try {
+      const raw = localStorage.getItem('scodi_session');
+      const u = raw ? JSON.parse(raw) : null;
+      if (u && u.role) {
+        const target = getHomePage(
+          u.role,
+          u.type,
+          isUserSuperAdmin(u),
+          Boolean(u.isDefaultRole),
+          Boolean(u.isSupervisorRole),
+          u
+        );
+        toast.warning('Écran indisponible hors-ligne', {
+          description: 'Reconnectez-vous pour charger cette page.',
+        });
+        window.dispatchEvent(new CustomEvent('scodi:navigate', { detail: target }));
+        this.setState({ hasError: false, error: undefined, errorInfo: undefined });
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+    return false;
+  }
+
   public static getDerivedStateFromError(error: Error): State {
     return { hasError: true, error };
   }
@@ -28,6 +60,8 @@ export class ErrorBoundary extends Component<Props, State> {
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('ErrorBoundary caught an error:', error, errorInfo);
     const isChunk = isChunkLoadError(error);
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
     void reportApkCrash({
       errorType: isChunk ? 'chunk_load_error' : 'react_crash',
       severity: isChunk ? 'warning' : 'fatal',
@@ -37,9 +71,17 @@ export class ErrorBoundary extends Component<Props, State> {
       stackTrace: error?.stack || null,
       componentStack: errorInfo?.componentStack || null,
     });
-    if (isChunk && !isElectronDesktop() && tryReloadOnceForStaleChunk()) {
+
+    // Hors-ligne réel : retour fluide vers l'accueil + toast discret (sans écran bloquant redondant)
+    if (isChunk && isOffline && this.tryRecoverOfflineChunkToHome()) {
       return;
     }
+
+    // En ligne : tentative unique de rechargement propre si un chunk a expiré après déploiement
+    if (isChunk && !isOffline && tryReloadOnceForStaleChunk()) {
+      return;
+    }
+
     this.setState({
       error,
       errorInfo
@@ -53,70 +95,12 @@ export class ErrorBoundary extends Component<Props, State> {
       }
 
       const isChunkError = isChunkLoadError(this.state.error);
-      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-      const isDesktopOrOfflineChunk = isChunkError && (isOffline || isElectronDesktop());
-
-      if (isDesktopOrOfflineChunk) {
-        const goHomeSafely = () => {
-          this.setState({ hasError: false, error: undefined, errorInfo: undefined });
-          try {
-            const raw = localStorage.getItem('scodi_session');
-            const u = raw ? JSON.parse(raw) : null;
-            if (u && u.role) {
-              const target = getHomePage(
-                u.role,
-                u.type,
-                isUserSuperAdmin(u),
-                Boolean(u.isDefaultRole),
-                Boolean(u.isSupervisorRole),
-                u
-              );
-              window.dispatchEvent(new CustomEvent('scodi:navigate', { detail: target }));
-              return;
-            }
-          } catch {
-            // ignore
-          }
-        };
-
-        return (
-          <div className="min-h-screen flex items-center justify-center bg-slate-100 px-4">
-            <div className="max-w-sm w-full max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-lg border border-slate-200 p-5 text-center">
-              <div className="flex items-center justify-center mb-2.5 gap-2">
-                <MdError className="text-amber-500 text-xl shrink-0" />
-                <h2 className="text-base font-semibold text-slate-900">
-                  Mode hors-ligne
-                </h2>
-              </div>
-              <p className="text-xs text-slate-600 mb-4">
-                Écran indisponible hors-ligne.
-              </p>
-              <div className="flex justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={goHomeSafely}
-                  className="bg-emerald-700 text-white px-4 py-1.5 rounded-lg text-xs font-medium hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0"
-                >
-                  Accueil
-                </button>
-                <button
-                  type="button"
-                  onClick={() => this.setState({ hasError: false, error: undefined, errorInfo: undefined })}
-                  className="bg-slate-600 text-white px-4 py-1.5 rounded-lg text-xs font-medium hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
-                >
-                  Réessayer
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      }
 
       return (
         <div className="min-h-screen flex items-center justify-center bg-gray-100 px-4">
-          <div className="max-w-md w-full bg-white rounded-lg shadow-lg p-6">
+          <div className="max-w-md w-full max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-lg p-6">
             <div className="flex items-center mb-4">
-              <MdError className="text-red-500 text-2xl mr-2" />
+              <MdError className="text-red-500 text-2xl mr-2 shrink-0" />
               <h2 className="text-xl font-semibold text-gray-900">
                 {isChunkError ? "Mise à jour de l'application" : "Une erreur s'est produite"}
               </h2>
@@ -156,17 +140,19 @@ export class ErrorBoundary extends Component<Props, State> {
                 </details>
               )}
             </div>
-            
-            <div className="flex space-x-3">
+
+            <div className="flex flex-wrap gap-3">
               <button
+                type="button"
                 onClick={() => window.location.reload()}
-                className="flex-1 bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 transition-colors"
+                className="flex-1 bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 transition-colors whitespace-nowrap"
               >
                 Recharger la page
               </button>
               <button
+                type="button"
                 onClick={() => this.setState({ hasError: false, error: undefined, errorInfo: undefined })}
-                className="flex-1 bg-gray-600 text-white px-4 py-2 rounded-md hover:bg-gray-700 transition-colors"
+                className="flex-1 bg-gray-600 text-white px-4 py-2 rounded-md hover:bg-gray-700 transition-colors whitespace-nowrap"
               >
                 Réessayer
               </button>
