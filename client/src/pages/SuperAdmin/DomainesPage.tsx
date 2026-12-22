@@ -13,6 +13,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -21,7 +27,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Globe, Monitor, RotateCcw, Smartphone, Trash2 } from "lucide-react";
+import { Globe, Monitor, MoreVertical, Pencil, RotateCcw, Smartphone, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 
 type Domaine = {
@@ -82,6 +88,7 @@ export default function DomainesPage() {
   const domaines = useMemo(() => (Array.isArray(data) ? data : []), [data]);
 
   const [searchNom, setSearchNom] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<Domaine | null>(null);
 
   const filteredDomaines = useMemo(() => {
     const q = searchNom.trim().toLowerCase();
@@ -512,17 +519,16 @@ export default function DomainesPage() {
                 {isLoading ? (
                   <div className="py-6">Chargement...</div>
                 ) : (
-                  <div className="w-full overflow-x-auto rounded-md border">
-                    <Table className="min-w-[1040px]">
+                  <>
+                  <div className="w-full overflow-x-auto rounded-lg border bg-white">
+                    <Table className="w-full">
                       <TableHeader>
-                        <TableRow>
-                          <TableHead>Nom du Domaine</TableHead>
-                          <TableHead className="w-[155px]">Statut</TableHead>
-                          <TableHead className="w-[165px]">Affichage</TableHead>
-                          <TableHead className="w-[180px]">Auto-inscription</TableHead>
-                          <TableHead className="w-[190px]">Mot de passe oublié</TableHead>
-                          <TableHead className="w-[230px]">Canaux autorisés</TableHead>
-                          <TableHead className="text-right">Actions</TableHead>
+                        <TableRow className="bg-slate-50/70">
+                          <TableHead className="min-w-[140px]">Domaine</TableHead>
+                          <TableHead className="w-[120px]">Statut</TableHead>
+                          <TableHead className="min-w-[215px]">Visibilité &amp; Accès</TableHead>
+                          <TableHead className="min-w-[195px]">Canaux autorisés</TableHead>
+                          <TableHead className="w-[68px] text-right">Actions</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -534,221 +540,263 @@ export default function DomainesPage() {
                           const allowsDesktop = d.isActive && d.allowDesktop !== false;
                           const allowsApk = d.isActive && d.allowApk !== false;
                           return (
-                          <TableRow key={d.id}>
-                            <TableCell>
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-medium">{d.nomDomaine}</span>
-                                {String(d.codeSlug || '').toLowerCase() === 'cites' && (
-                                  <Badge variant="outline" className="text-[10px] bg-teal-50 text-teal-800 border-teal-200 whitespace-nowrap">
-                                    e-CITES
-                                  </Badge>
-                                )}
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <div className="flex items-center gap-2">
-                                <Badge
-                                  variant={d.isActive ? "secondary" : "outline"}
-                                  className={d.isActive ? "bg-green-100 text-green-800 border-green-200" : "bg-red-50 text-red-700 border-red-200"}
-                                >
-                                  {d.isActive ? "Actif" : "Inactif"}
-                                </Badge>
-                                <Switch
-                                  checked={d.isActive}
-                                  disabled={toggleMutation.isPending}
-                                  onCheckedChange={(checked) => toggleMutation.mutate({ id: d.id, isActive: checked })}
-                                />
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <div className="flex items-center gap-2">
-                                <Badge
-                                  variant={effectivelyVisible ? "secondary" : "outline"}
-                                  className={
-                                    effectivelyVisible
-                                      ? "bg-blue-50 text-blue-700 border-blue-200"
-                                      : "bg-slate-100 text-slate-600 border-slate-200"
-                                  }
-                                >
-                                  {effectivelyVisible ? "Visible" : "Masqué"}
-                                </Badge>
-                                <Switch
-                                  checked={effectivelyVisible}
-                                  disabled={!d.isActive || toggleVisibleMutation.isPending}
-                                  title={
-                                    !d.isActive
-                                      ? "Activez d'abord le statut du domaine pour le rendre visible à la connexion"
-                                      : "Afficher ou masquer ce domaine sur l'écran de connexion"
-                                  }
-                                  onCheckedChange={(checked) =>
-                                    toggleVisibleMutation.mutate({ id: d.id, isVisible: checked })
-                                  }
-                                />
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <div className="flex items-center gap-2">
-                                <Badge
-                                  variant={effectivelyAllowsRegistration ? "secondary" : "outline"}
-                                  className={
-                                    effectivelyAllowsRegistration
-                                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                      : "bg-amber-50 text-amber-700 border-amber-200"
-                                  }
-                                >
-                                  {effectivelyAllowsRegistration ? "Autorisée" : "Désactivée"}
-                                </Badge>
-                                <Switch
-                                  checked={effectivelyAllowsRegistration}
-                                  disabled={!d.isActive || toggleRegistrationMutation.isPending}
-                                  title={
-                                    !d.isActive
-                                      ? "Activez d'abord le statut du domaine pour gérer l'auto-inscription"
-                                      : "Autoriser ou bloquer l'auto-inscription publique pour ce domaine (les agents restent habilités)"
-                                  }
-                                  onCheckedChange={(checked) =>
-                                    toggleRegistrationMutation.mutate({ id: d.id, allowSelfRegistration: checked })
-                                  }
-                                />
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <div className="flex items-center gap-2">
-                                <Badge
-                                  variant={effectivelyAllowsPasswordReset ? "secondary" : "outline"}
-                                  className={
-                                    effectivelyAllowsPasswordReset
-                                      ? "bg-sky-50 text-sky-700 border-sky-200"
-                                      : "bg-slate-100 text-slate-600 border-slate-200"
-                                  }
-                                >
-                                  {effectivelyAllowsPasswordReset ? "Affiché" : "Masqué"}
-                                </Badge>
-                                <Switch
-                                  checked={effectivelyAllowsPasswordReset}
-                                  disabled={!d.isActive || togglePasswordResetMutation.isPending}
-                                  title={
-                                    !d.isActive
-                                      ? "Activez d'abord le statut du domaine pour gérer la réinitialisation"
-                                      : "Afficher ou masquer « Mot de passe oublié ? » sur la page de connexion de ce domaine"
-                                  }
-                                  onCheckedChange={(checked) =>
-                                    togglePasswordResetMutation.mutate({ id: d.id, allowPasswordReset: checked })
-                                  }
-                                />
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={!d.isActive || pendingChannelKey === `${d.id}:web` || updateAllChannelsMutation.isPending}
-                                  onClick={() =>
-                                    updateChannelsMutation.mutate({
-                                      id: d.id,
-                                      nomDomaine: d.nomDomaine,
-                                      allowWeb: !allowsWeb,
-                                    })
-                                  }
-                                  title={
-                                    allowsWeb
-                                      ? `Web autorisé pour ${d.nomDomaine} - cliquer pour bloquer uniquement ce domaine`
-                                      : `Web bloqué pour ${d.nomDomaine} - cliquer pour réautoriser uniquement ce domaine`
-                                  }
-                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
-                                    allowsWeb
-                                      ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
-                                      : "bg-red-50 text-red-700 border-red-200 line-through hover:bg-red-100"
-                                  }`}
-                                >
-                                  <Globe className="h-3 w-3 shrink-0" />
-                                  Web
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={!d.isActive || pendingChannelKey === `${d.id}:desktop` || updateAllChannelsMutation.isPending}
-                                  onClick={() =>
-                                    updateChannelsMutation.mutate({
-                                      id: d.id,
-                                      nomDomaine: d.nomDomaine,
-                                      allowDesktop: !allowsDesktop,
-                                    })
-                                  }
-                                  title={
-                                    allowsDesktop
-                                      ? `Desktop autorisé pour ${d.nomDomaine} - cliquer pour bloquer uniquement ce domaine`
-                                      : `Desktop bloqué pour ${d.nomDomaine} - cliquer pour réautoriser uniquement ce domaine`
-                                  }
-                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
-                                    allowsDesktop
-                                      ? "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100"
-                                      : "bg-red-50 text-red-700 border-red-200 line-through hover:bg-red-100"
-                                  }`}
-                                >
-                                  <Monitor className="h-3 w-3 shrink-0" />
-                                  Desktop
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={!d.isActive || pendingChannelKey === `${d.id}:apk` || updateAllChannelsMutation.isPending}
-                                  onClick={() =>
-                                    updateChannelsMutation.mutate({
-                                      id: d.id,
-                                      nomDomaine: d.nomDomaine,
-                                      allowApk: !allowsApk,
-                                    })
-                                  }
-                                  title={
-                                    allowsApk
-                                      ? `APK autorisé pour ${d.nomDomaine} - cliquer pour bloquer uniquement ce domaine`
-                                      : `APK bloqué pour ${d.nomDomaine} - cliquer pour réautoriser uniquement ce domaine`
-                                  }
-                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
-                                    allowsApk
-                                      ? "bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100"
-                                      : "bg-red-50 text-red-700 border-red-200 line-through hover:bg-red-100"
-                                  }`}
-                                >
-                                  <Smartphone className="h-3 w-3 shrink-0" />
-                                  APK
-                                </button>
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <div className="flex justify-end flex-wrap gap-2">
-                                <Button variant="outline" size="sm" onClick={() => openEdit(d)}>
-                                  Modifier
-                                </Button>
-
-                                <AlertDialog>
-                                  <AlertDialogTrigger asChild>
-                                    <Button variant="outline" size="sm" disabled={deleteMutation.isPending}>
-                                      <Trash2 className="h-4 w-4 text-red-600" />
+                            <TableRow key={d.id} className="align-middle hover:bg-slate-50/50">
+                              <TableCell className="py-3.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-semibold text-sm text-slate-900">{d.nomDomaine}</span>
+                                  {String(d.codeSlug || "").toLowerCase() === "cites" && (
+                                    <Badge
+                                      variant="outline"
+                                      className="text-[10px] bg-teal-50 text-teal-800 border-teal-200 whitespace-nowrap"
+                                    >
+                                      e-CITES
+                                    </Badge>
+                                  )}
+                                </div>
+                                <div className="text-xs text-slate-400 mt-0.5 font-mono">{d.codeSlug}</div>
+                              </TableCell>
+                              <TableCell className="py-3.5">
+                                <div className="flex items-center gap-2">
+                                  <Switch
+                                    checked={d.isActive}
+                                    disabled={toggleMutation.isPending}
+                                    className="data-[state=checked]:bg-emerald-600"
+                                    onCheckedChange={(checked) =>
+                                      toggleMutation.mutate({ id: d.id, isActive: checked })
+                                    }
+                                  />
+                                  <span
+                                    className={`text-xs font-medium whitespace-nowrap ${
+                                      d.isActive ? "text-emerald-700" : "text-slate-400"
+                                    }`}
+                                  >
+                                    {d.isActive ? "Actif" : "Inactif"}
+                                  </span>
+                                </div>
+                              </TableCell>
+                              <TableCell className="py-3">
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center gap-2">
+                                    <Switch
+                                      checked={effectivelyVisible}
+                                      disabled={!d.isActive || toggleVisibleMutation.isPending}
+                                      className="scale-90 origin-left data-[state=checked]:bg-emerald-600"
+                                      title={
+                                        !d.isActive
+                                          ? "Activez d'abord le statut du domaine pour le rendre visible à la connexion"
+                                          : "Afficher ou masquer ce domaine sur l'écran de connexion"
+                                      }
+                                      onCheckedChange={(checked) =>
+                                        toggleVisibleMutation.mutate({ id: d.id, isVisible: checked })
+                                      }
+                                    />
+                                    <span className="text-xs text-slate-600 whitespace-nowrap">
+                                      Affichage :{" "}
+                                      <strong className={effectivelyVisible ? "text-slate-900" : "text-slate-500 font-normal"}>
+                                        {effectivelyVisible ? "Visible" : "Masqué"}
+                                      </strong>
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <Switch
+                                      checked={effectivelyAllowsRegistration}
+                                      disabled={!d.isActive || toggleRegistrationMutation.isPending}
+                                      className="scale-90 origin-left data-[state=checked]:bg-emerald-600"
+                                      title={
+                                        !d.isActive
+                                          ? "Activez d'abord le statut du domaine pour gérer l'auto-inscription"
+                                          : "Autoriser ou bloquer l'auto-inscription publique pour ce domaine (les agents restent habilités)"
+                                      }
+                                      onCheckedChange={(checked) =>
+                                        toggleRegistrationMutation.mutate({ id: d.id, allowSelfRegistration: checked })
+                                      }
+                                    />
+                                    <span className="text-xs text-slate-600 whitespace-nowrap">
+                                      Auto-inscription :{" "}
+                                      <strong
+                                        className={
+                                          effectivelyAllowsRegistration ? "text-slate-900" : "text-slate-500 font-normal"
+                                        }
+                                      >
+                                        {effectivelyAllowsRegistration ? "Autorisée" : "Désactivée"}
+                                      </strong>
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <Switch
+                                      checked={effectivelyAllowsPasswordReset}
+                                      disabled={!d.isActive || togglePasswordResetMutation.isPending}
+                                      className="scale-90 origin-left data-[state=checked]:bg-emerald-600"
+                                      title={
+                                        !d.isActive
+                                          ? "Activez d'abord le statut du domaine pour gérer la réinitialisation"
+                                          : "Afficher ou masquer « Mot de passe oublié ? » sur la page de connexion de ce domaine"
+                                      }
+                                      onCheckedChange={(checked) =>
+                                        togglePasswordResetMutation.mutate({ id: d.id, allowPasswordReset: checked })
+                                      }
+                                    />
+                                    <span className="text-xs text-slate-600 whitespace-nowrap">
+                                      Mot de passe oublié :{" "}
+                                      <strong
+                                        className={
+                                          effectivelyAllowsPasswordReset ? "text-slate-900" : "text-slate-500 font-normal"
+                                        }
+                                      >
+                                        {effectivelyAllowsPasswordReset ? "Affiché" : "Masqué"}
+                                      </strong>
+                                    </span>
+                                  </div>
+                                </div>
+                              </TableCell>
+                              <TableCell className="py-3.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      !d.isActive ||
+                                      pendingChannelKey === `${d.id}:web` ||
+                                      updateAllChannelsMutation.isPending
+                                    }
+                                    onClick={() =>
+                                      updateChannelsMutation.mutate({
+                                        id: d.id,
+                                        nomDomaine: d.nomDomaine,
+                                        allowWeb: !allowsWeb,
+                                      })
+                                    }
+                                    title={
+                                      allowsWeb
+                                        ? `Web autorisé pour ${d.nomDomaine} - cliquer pour bloquer uniquement ce domaine`
+                                        : `Web bloqué pour ${d.nomDomaine} - cliquer pour réautoriser uniquement ce domaine`
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-45 ${
+                                      allowsWeb
+                                        ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
+                                        : "bg-red-50/80 text-red-600 border-red-200 hover:bg-red-100"
+                                    }`}
+                                  >
+                                    <Globe className="h-3 w-3 shrink-0" />
+                                    Web
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      !d.isActive ||
+                                      pendingChannelKey === `${d.id}:desktop` ||
+                                      updateAllChannelsMutation.isPending
+                                    }
+                                    onClick={() =>
+                                      updateChannelsMutation.mutate({
+                                        id: d.id,
+                                        nomDomaine: d.nomDomaine,
+                                        allowDesktop: !allowsDesktop,
+                                      })
+                                    }
+                                    title={
+                                      allowsDesktop
+                                        ? `Desktop autorisé pour ${d.nomDomaine} - cliquer pour bloquer uniquement ce domaine`
+                                        : `Desktop bloqué pour ${d.nomDomaine} - cliquer pour réautoriser uniquement ce domaine`
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-45 ${
+                                      allowsDesktop
+                                        ? "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100"
+                                        : "bg-red-50/80 text-red-600 border-red-200 hover:bg-red-100"
+                                    }`}
+                                  >
+                                    <Monitor className="h-3 w-3 shrink-0" />
+                                    Desktop
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      !d.isActive ||
+                                      pendingChannelKey === `${d.id}:apk` ||
+                                      updateAllChannelsMutation.isPending
+                                    }
+                                    onClick={() =>
+                                      updateChannelsMutation.mutate({
+                                        id: d.id,
+                                        nomDomaine: d.nomDomaine,
+                                        allowApk: !allowsApk,
+                                      })
+                                    }
+                                    title={
+                                      allowsApk
+                                        ? `APK autorisé pour ${d.nomDomaine} - cliquer pour bloquer uniquement ce domaine`
+                                        : `APK bloqué pour ${d.nomDomaine} - cliquer pour réautoriser uniquement ce domaine`
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-45 ${
+                                      allowsApk
+                                        ? "bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100"
+                                        : "bg-red-50/80 text-red-600 border-red-200 hover:bg-red-100"
+                                    }`}
+                                  >
+                                    <Smartphone className="h-3 w-3 shrink-0" />
+                                    APK
+                                  </button>
+                                </div>
+                              </TableCell>
+                              <TableCell className="py-3.5 text-right">
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="icon"
+                                      className="h-8 w-8 rounded-lg"
+                                      aria-label={`Actions pour ${d.nomDomaine}`}
+                                    >
+                                      <MoreVertical className="h-4 w-4 text-slate-600" />
                                     </Button>
-                                  </AlertDialogTrigger>
-                                  <AlertDialogContent>
-                                    <AlertDialogHeader>
-                                      <AlertDialogTitle>Confirmer la suppression</AlertDialogTitle>
-                                      <AlertDialogDescription>
-                                        Voulez-vous vraiment supprimer le domaine "{d.nomDomaine}" ?
-                                      </AlertDialogDescription>
-                                    </AlertDialogHeader>
-                                    <AlertDialogFooter>
-                                      <AlertDialogCancel>Annuler</AlertDialogCancel>
-                                      <AlertDialogAction onClick={() => deleteMutation.mutate(d.id)}>
-                                        Supprimer
-                                      </AlertDialogAction>
-                                    </AlertDialogFooter>
-                                  </AlertDialogContent>
-                                </AlertDialog>
-                              </div>
-                            </TableCell>
-                          </TableRow>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end" className="w-40">
+                                    <DropdownMenuItem onClick={() => openEdit(d)} className="cursor-pointer gap-2">
+                                      <Pencil className="h-3.5 w-3.5 text-slate-600" />
+                                      <span>Modifier</span>
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                      onClick={() => setDeleteTarget(d)}
+                                      disabled={deleteMutation.isPending}
+                                      className="cursor-pointer gap-2 text-red-600 focus:text-red-600 focus:bg-red-50"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                      <span>Supprimer</span>
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </TableCell>
+                            </TableRow>
                           );
                         })}
                       </TableBody>
                     </Table>
                   </div>
+
+                  <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+                    <AlertDialogContent className="max-w-[calc(100vw-2rem)]">
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>Confirmer la suppression</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          Voulez-vous vraiment supprimer le domaine "{deleteTarget?.nomDomaine}" ?
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>Annuler</AlertDialogCancel>
+                        <AlertDialogAction
+                          onClick={() => {
+                            if (deleteTarget) {
+                              deleteMutation.mutate(deleteTarget.id);
+                              setDeleteTarget(null);
+                            }
+                          }}
+                        >
+                          Supprimer
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                  </>
                 )}
               </CardContent>
             </Card>

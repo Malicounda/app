@@ -7,6 +7,8 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Copy,
   CreditCard,
@@ -19,11 +21,14 @@ import {
   Lock,
   Paperclip,
   Plus,
+  RefreshCw,
   ScrollText,
+  Search,
   Settings2,
   Shield,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   TabletSmartphone,
   Trash2,
@@ -67,6 +72,9 @@ interface DomainDef {
   code: string;
   label: string;
   description: string;
+  isActive?: boolean;
+  codeSlug?: string;
+  source?: "db" | "system";
 }
 
 interface FieldDef {
@@ -86,6 +94,43 @@ interface ModuleDef {
   description: string;
   operations: string[];
   fields: FieldDef[];
+  isDynamicTable?: boolean;
+  source?: "builtin" | "custom";
+}
+
+interface DbSchemaColumnInfo {
+  column: string;
+  key: string;
+  label: string;
+  dataType: string;
+  fieldType: string;
+  likelySensitive: boolean;
+}
+
+interface DbSchemaTableInfo {
+  tableName: string;
+  label: string;
+  suggestedDomain: string;
+  builtinModuleKey?: string;
+  columns: DbSchemaColumnInfo[];
+}
+
+interface DynamicCatalogFieldDraft {
+  column: string;
+  key: string;
+  label: string;
+  fieldType: string;
+  sensitive: boolean;
+  enabled: boolean;
+}
+
+interface DynamicCatalogTableDraft {
+  tableName: string;
+  moduleKey?: string;
+  label: string;
+  suggestedDomain: string;
+  enabled: boolean;
+  fields: DynamicCatalogFieldDraft[];
 }
 
 interface PartnerApp {
@@ -480,6 +525,186 @@ export default function PartnerApiControlTab() {
     queryKey: ["/api/superadmin/api-center/partners/catalog"],
     queryFn: () => apiRequest({ url: "/api/superadmin/api-center/partners/catalog", method: "GET" }),
   });
+
+  // Accordéon du catalogue par domaine & grande modale de configuration Tables / Champs
+  const [expandedCatalogDomains, setExpandedCatalogDomains] = useState<Record<string, boolean>>({});
+  const [catalogModalDomain, setCatalogModalDomain] = useState<DomainDef | null>(null);
+  const [catalogTableSearch, setCatalogTableSearch] = useState("");
+  const [catalogShowAllDbTables, setCatalogShowAllDbTables] = useState(false);
+  const [catalogModalDraft, setCatalogModalDraft] = useState<Record<string, DynamicCatalogTableDraft>>({});
+  const [expandedModalTables, setExpandedModalTables] = useState<Record<string, boolean>>({});
+
+  const dbSchemaQuery = useQuery<{
+    domains: DomainDef[];
+    modules: ModuleDef[];
+    tables: DbSchemaTableInfo[];
+  }>({
+    queryKey: ["/api/superadmin/api-center/partners/catalog/db-schema"],
+    queryFn: () => apiRequest({ url: "/api/superadmin/api-center/partners/catalog/db-schema", method: "GET" }),
+    enabled: Boolean(catalogModalDomain),
+  });
+
+  const saveDomainCatalogMutation = useMutation({
+    mutationFn: (payload: {
+      domainCode: string;
+      tables: {
+        tableName: string;
+        domain: string;
+        moduleKey?: string;
+        label?: string;
+        enabled: boolean;
+        fields: { column: string; key?: string; label?: string; sensitive: boolean; enabled: boolean }[];
+      }[];
+    }) =>
+      apiRequest({
+        url: `/api/superadmin/api-center/partners/catalog/domains/${encodeURIComponent(payload.domainCode)}`,
+        method: "PUT",
+        data: { tables: payload.tables },
+      }),
+    onSuccess: async () => {
+      toast({
+        title: "Catalogue mis à jour",
+        description: `Les tables et champs gouvernés du domaine ${catalogModalDomain?.code || ""} ont été enregistrés.`,
+      });
+      setCatalogModalDomain(null);
+      setCatalogModalDraft({});
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["/api/superadmin/api-center/partners/catalog"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/superadmin/api-center/partners/catalog/db-schema"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/superadmin/api-center/partners/overview"] }),
+      ]);
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Erreur",
+        description: err?.message || "Impossible d'enregistrer le catalogue de ce domaine",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const openDomainCatalogConfigurator = (dom: DomainDef) => {
+    setCatalogModalDomain(dom);
+    setCatalogTableSearch("");
+    setCatalogShowAllDbTables(false);
+    setCatalogModalDraft({});
+    setExpandedModalTables({});
+  };
+
+  // Calcul réactif de l'état courant des tables pour le domaine ouvert dans la modale
+  const effectiveModalTables = useMemo<DynamicCatalogTableDraft[]>(() => {
+    if (!catalogModalDomain) return [];
+    const schemaTables = dbSchemaQuery.data?.tables ?? [];
+    const currentModules = dbSchemaQuery.data?.modules ?? catalogQuery.data?.modules ?? [];
+    const domainCode = catalogModalDomain.code;
+
+    const activeModByTable = new Map<string, ModuleDef>();
+    for (const m of currentModules) {
+      const primaryTbl = m.tableName.split("/")[0].trim().toLowerCase();
+      if (primaryTbl) activeModByTable.set(primaryTbl, m);
+    }
+
+    return schemaTables.map((st) => {
+      const tblLower = st.tableName.toLowerCase();
+      const draftOverride = catalogModalDraft[tblLower];
+      if (draftOverride) return draftOverride;
+
+      const existingMod = activeModByTable.get(tblLower);
+      const belongsToDomain = Boolean(existingMod && existingMod.domain === domainCode);
+      const activeFieldByCol = new Map<string, FieldDef>();
+      if (existingMod) {
+        for (const f of existingMod.fields) {
+          activeFieldByCol.set(f.column.toLowerCase(), f);
+        }
+      }
+
+      return {
+        tableName: st.tableName,
+        moduleKey: existingMod?.key || st.builtinModuleKey,
+        label: existingMod?.label || st.label,
+        suggestedDomain: st.suggestedDomain,
+        enabled: belongsToDomain,
+        fields: st.columns.map((col) => {
+          const existingField = activeFieldByCol.get(col.column.toLowerCase());
+          return {
+            column: col.column,
+            key: existingField?.key || col.key,
+            label: existingField?.label || col.label,
+            fieldType: col.fieldType,
+            sensitive: existingField ? Boolean(existingField.sensitive) : col.likelySensitive,
+            enabled: belongsToDomain ? Boolean(existingField) : !col.likelySensitive,
+          };
+        }),
+      };
+    });
+  }, [catalogModalDomain, dbSchemaQuery.data, catalogQuery.data?.modules, catalogModalDraft]);
+
+  const filteredModalTables = useMemo(() => {
+    if (!catalogModalDomain) return [];
+    const domainCode = catalogModalDomain.code;
+    const q = catalogTableSearch.trim().toLowerCase();
+    const base = effectiveModalTables.filter((t) => {
+      if (catalogShowAllDbTables) return true;
+      return t.enabled || t.suggestedDomain === domainCode;
+    });
+    const list = base.length > 0 || catalogShowAllDbTables ? base : effectiveModalTables;
+    return list
+      .filter((t) => {
+        if (!q) return true;
+        return (
+          t.tableName.toLowerCase().includes(q) ||
+          t.label.toLowerCase().includes(q) ||
+          t.fields.some((f) => f.column.toLowerCase().includes(q) || f.label.toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => {
+        if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+        const aMatch = a.suggestedDomain === domainCode ? 1 : 0;
+        const bMatch = b.suggestedDomain === domainCode ? 1 : 0;
+        if (aMatch !== bMatch) return bMatch - aMatch;
+        return a.tableName.localeCompare(b.tableName);
+      });
+  }, [catalogModalDomain, effectiveModalTables, catalogShowAllDbTables, catalogTableSearch]);
+
+  const updateModalTableDraft = (tableName: string, updater: (cur: DynamicCatalogTableDraft) => DynamicCatalogTableDraft) => {
+    const tblLower = tableName.toLowerCase();
+    const current = effectiveModalTables.find((t) => t.tableName.toLowerCase() === tblLower);
+    if (!current) return;
+    setCatalogModalDraft((prev) => ({
+      ...prev,
+      [tblLower]: updater(prev[tblLower] || current),
+    }));
+  };
+
+  const handleSaveCatalogModal = () => {
+    if (!catalogModalDomain) return;
+    const domainCode = catalogModalDomain.code;
+    const currentModules = dbSchemaQuery.data?.modules ?? catalogQuery.data?.modules ?? [];
+    const previouslyInDomain = new Set(
+      currentModules
+        .filter((m) => m.domain === domainCode)
+        .map((m) => m.tableName.split("/")[0].trim().toLowerCase())
+    );
+
+    const payloadTables = effectiveModalTables
+      .filter((t) => t.enabled || previouslyInDomain.has(t.tableName.toLowerCase()))
+      .map((t) => ({
+        tableName: t.tableName,
+        domain: domainCode,
+        moduleKey: t.moduleKey,
+        label: t.label,
+        enabled: t.enabled,
+        fields: t.fields.map((f) => ({
+          column: f.column,
+          key: f.key,
+          label: f.label,
+          sensitive: f.sensitive,
+          enabled: f.enabled,
+        })),
+      }));
+
+    saveDomainCatalogMutation.mutate({ domainCode, tables: payloadTables });
+  };
 
   const appsQuery = useQuery<{ apps: PartnerApp[] }>({
     queryKey: ["/api/superadmin/api-center/partners/apps"],
@@ -1090,11 +1315,6 @@ export default function PartnerApiControlTab() {
     return <Shield className="h-4 w-4 text-indigo-600" />;
   };
 
-  const filteredCatalogModules = useMemo(() => {
-    if (catalogDomainFilter === "ALL") return modules;
-    return modules.filter((m) => m.domain === catalogDomainFilter);
-  }, [modules, catalogDomainFilter]);
-
   const stats = overviewQuery.data?.stats;
 
   return (
@@ -1290,7 +1510,7 @@ export default function PartnerApiControlTab() {
         </div>
       )}
 
-      {/* 2. CATALOGUE DES DONNÉES */}
+      {/* 2. CATALOGUE DES DONNÉES (ACCORDÉON DYNAMIQUE PAR DOMAINE) */}
       {section === "catalog" && (
         <Card>
           <CardHeader>
@@ -1298,59 +1518,172 @@ export default function PartnerApiControlTab() {
               <div>
                 <CardTitle className="text-base">Catalogue des données gouvernées</CardTitle>
                 <CardDescription>
-                  Domaines, modules, tables PostgreSQL et classification des champs sensibles.
+                  Tous les domaines actifs et personnalisés. Dépliez un domaine pour voir ses tables et cliquez sur « Configurer tables &amp; champs » pour piloter le catalogue.
                 </CardDescription>
               </div>
-              <Select value={catalogDomainFilter} onValueChange={setCatalogDomainFilter}>
-                <SelectTrigger className="w-full sm:w-[200px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="ALL">Tous les domaines</SelectItem>
-                  {domains.map((d) => (
-                    <SelectItem key={d.code} value={d.code}>{d.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <Select value={catalogDomainFilter} onValueChange={setCatalogDomainFilter}>
+                  <SelectTrigger className="w-full sm:w-[220px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">Tous les domaines ({domains.length})</SelectItem>
+                    {domains.map((d) => (
+                      <SelectItem key={d.code} value={d.code}>
+                        {d.code} - {d.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => catalogQuery.refetch()}
+                  disabled={catalogQuery.isFetching}
+                  className="whitespace-nowrap shrink-0"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${catalogQuery.isFetching ? "animate-spin" : ""}`} />
+                  Actualiser
+                </Button>
+              </div>
             </div>
           </CardHeader>
-          <CardContent className="space-y-4">
-            {filteredCatalogModules.map((mod) => (
-              <div key={mod.key} className="rounded-xl border p-4 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="outline">{mod.domain}</Badge>
-                      <span className="font-semibold text-sm sm:text-base">{mod.label}</span>
-                      <code className="text-xs bg-muted px-2 py-0.5 rounded">{mod.tableName}</code>
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-1">{mod.description}</p>
-                  </div>
-                  <Badge variant="secondary" className="self-start sm:self-center">
-                    {mod.fields.length} champs
-                  </Badge>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {mod.fields.map((f) => (
+          <CardContent className="space-y-3">
+            {domains
+              .filter((dom) => catalogDomainFilter === "ALL" || dom.code === catalogDomainFilter)
+              .map((dom) => {
+                const domModules = modules.filter((m) => m.domain === dom.code);
+                const totalFields = domModules.reduce((acc, m) => acc + m.fields.length, 0);
+                const isExpanded =
+                  catalogDomainFilter !== "ALL"
+                    ? true
+                    : Boolean(expandedCatalogDomains[dom.code]);
+
+                return (
+                  <div key={dom.code} className="rounded-xl border bg-white overflow-hidden">
                     <div
-                      key={f.key}
-                      className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-md border ${
-                        f.sensitive
-                          ? "bg-red-50 border-red-200 text-red-800"
-                          : f.type === "attachment"
-                          ? "bg-blue-50 border-blue-200 text-blue-800"
-                          : "bg-slate-50 border-slate-200 text-slate-700"
-                      }`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() =>
+                        setExpandedCatalogDomains((prev) => ({ ...prev, [dom.code]: !isExpanded }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setExpandedCatalogDomains((prev) => ({ ...prev, [dom.code]: !isExpanded }));
+                        }
+                      }}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 hover:bg-slate-50/70 transition-colors cursor-pointer"
                     >
-                      {f.type === "attachment" && <Paperclip className="h-3 w-3 text-blue-600 shrink-0" />}
-                      <span className="font-mono font-medium">{f.key}</span>
-                      <span className="text-[10px] opacity-75">({f.label})</span>
-                      {f.sensitive && <Lock className="h-3 w-3 text-red-600 shrink-0" />}
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <span className="mt-0.5 text-slate-500 shrink-0">
+                          {isExpanded ? (
+                            <ChevronDown className="h-4 w-4" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4" />
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge variant="outline" className="font-mono text-xs bg-emerald-50 text-emerald-800 border-emerald-200">
+                              {dom.code}
+                            </Badge>
+                            <span className="font-semibold text-sm sm:text-base text-slate-900">
+                              {dom.label}
+                            </span>
+                            {dom.isActive === false && (
+                              <Badge variant="outline" className="text-[10px] bg-slate-100 text-slate-500 border-slate-200">
+                                Domaine inactif
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="text-xs text-muted-foreground mt-1">{dom.description}</p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0 pl-6 sm:pl-0">
+                        <Badge variant="secondary" className="text-xs whitespace-nowrap">
+                          {domModules.length} table{domModules.length > 1 ? "s" : ""} • {totalFields} champs
+                        </Badge>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openDomainCatalogConfigurator(dom);
+                          }}
+                          className="h-8 text-xs whitespace-nowrap shrink-0 border-emerald-200 text-emerald-800 hover:bg-emerald-50"
+                        >
+                          <SlidersHorizontal className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                          Configurer tables &amp; champs
+                        </Button>
+                      </div>
                     </div>
-                  ))}
-                </div>
-              </div>
-            ))}
+
+                    {isExpanded && (
+                      <div className="border-t bg-slate-50/40 p-4 space-y-3">
+                        {domModules.length === 0 ? (
+                          <div className="rounded-lg border border-dashed bg-white p-5 text-center space-y-2">
+                            <p className="text-xs text-muted-foreground">
+                              Aucune table n&apos;est encore rattachée au catalogue pour le domaine <strong>{dom.label}</strong>.
+                            </p>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => openDomainCatalogConfigurator(dom)}
+                              className="bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap"
+                            >
+                              <Database className="h-3.5 w-3.5 mr-1.5" />
+                              Sélectionner des tables PostgreSQL
+                            </Button>
+                          </div>
+                        ) : (
+                          domModules.map((mod) => (
+                            <div key={mod.key} className="rounded-xl border bg-white p-4 space-y-3">
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-semibold text-sm">{mod.label}</span>
+                                    <code className="text-xs bg-muted px-2 py-0.5 rounded">{mod.tableName}</code>
+                                    <code className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                      /data/{mod.key}
+                                    </code>
+                                  </div>
+                                  <p className="text-xs text-muted-foreground mt-1">{mod.description}</p>
+                                </div>
+                                <Badge variant="secondary" className="self-start sm:self-center whitespace-nowrap shrink-0">
+                                  {mod.fields.length} champs
+                                </Badge>
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {mod.fields.map((f) => (
+                                  <div
+                                    key={f.key}
+                                    className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-md border ${
+                                      f.sensitive
+                                        ? "bg-red-50 border-red-200 text-red-800"
+                                        : f.type === "attachment"
+                                        ? "bg-blue-50 border-blue-200 text-blue-800"
+                                        : "bg-slate-50 border-slate-200 text-slate-700"
+                                    }`}
+                                  >
+                                    {f.type === "attachment" && <Paperclip className="h-3 w-3 text-blue-600 shrink-0" />}
+                                    <span className="font-mono font-medium">{f.key}</span>
+                                    <span className="text-[10px] opacity-75">({f.label})</span>
+                                    {f.sensitive && <Lock className="h-3 w-3 text-red-600 shrink-0" />}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
           </CardContent>
         </Card>
       )}
@@ -1533,19 +1866,37 @@ export default function PartnerApiControlTab() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {domains.map((dom) => {
                       const checked = effectiveDraftDomains.includes(dom.code);
+                      const modCount = modules.filter((m) => m.domain === dom.code).length;
                       return (
-                        <label
+                        <div
                           key={dom.code}
-                          className={`flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors ${
+                          className={`flex flex-col justify-between gap-2 p-3 rounded-lg border transition-colors ${
                             checked ? "bg-emerald-50/70 border-emerald-300" : "bg-background hover:bg-muted/30"
                           }`}
                         >
-                          <Checkbox checked={checked} onCheckedChange={() => toggleDomainInDraft(dom.code)} className="mt-0.5" />
-                          <div>
-                            <div className="font-medium text-xs sm:text-sm">{dom.code} - {dom.label}</div>
-                            <div className="text-[11px] text-muted-foreground">{dom.description}</div>
+                          <label className="flex items-start gap-2.5 cursor-pointer">
+                            <Checkbox checked={checked} onCheckedChange={() => toggleDomainInDraft(dom.code)} className="mt-0.5" />
+                            <div className="min-w-0">
+                              <div className="font-medium text-xs sm:text-sm flex flex-wrap items-center gap-1.5">
+                                <span>{dom.code} - {dom.label}</span>
+                                <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
+                                  {modCount} table{modCount > 1 ? "s" : ""}
+                                </Badge>
+                              </div>
+                              <div className="text-[11px] text-muted-foreground mt-0.5">{dom.description}</div>
+                            </div>
+                          </label>
+                          <div className="flex justify-end pt-1 border-t border-slate-200/60">
+                            <button
+                              type="button"
+                              onClick={() => openDomainCatalogConfigurator(dom)}
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:text-emerald-900 whitespace-nowrap"
+                            >
+                              <SlidersHorizontal className="h-3 w-3 shrink-0" />
+                              Tables &amp; champs du domaine
+                            </button>
                           </div>
-                        </label>
+                        </div>
                       );
                     })}
                   </div>
@@ -2809,6 +3160,273 @@ curl -s -X POST -H "X-API-Key: scodi_live_VOTRE_CLE" \\
             >
               Supprimer définitivement
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Grande fenêtre modale : Configuration dynamique des Tables & Champs d'un domaine */}
+      <Dialog open={Boolean(catalogModalDomain)} onOpenChange={(o) => !o && setCatalogModalDomain(null)}>
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-5xl max-h-[88vh] flex flex-col p-0 overflow-hidden rounded-2xl">
+          <DialogHeader className="p-4 sm:p-5 border-b bg-slate-50/70 shrink-0">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pr-6">
+              <div className="min-w-0">
+                <DialogTitle className="flex flex-wrap items-center gap-2 text-base">
+                  <Database className="h-4 w-4 text-emerald-700 shrink-0" />
+                  <span>Gouvernance du catalogue - {catalogModalDomain?.label}</span>
+                  <Badge variant="outline" className="font-mono text-xs bg-emerald-50 text-emerald-800 border-emerald-200">
+                    {catalogModalDomain?.code}
+                  </Badge>
+                </DialogTitle>
+                <DialogDescription className="text-xs mt-1">
+                  Cochez les tables PostgreSQL à exposer dans le catalogue de ce domaine, choisissez les colonnes exactes et verrouillez les champs sensibles (cadenas rouge).
+                </DialogDescription>
+              </div>
+              <Badge variant="secondary" className="self-start sm:self-center whitespace-nowrap shrink-0">
+                {effectiveModalTables.filter((t) => t.enabled).length} table(s) active(s)
+              </Badge>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-3">
+              <div className="relative flex-1 min-w-0">
+                <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Input
+                  value={catalogTableSearch}
+                  onChange={(e) => setCatalogTableSearch(e.target.value)}
+                  placeholder="Rechercher une table ou une colonne..."
+                  className="pl-9 h-9 bg-white text-sm"
+                />
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={!catalogShowAllDbTables ? "default" : "outline"}
+                  onClick={() => setCatalogShowAllDbTables(false)}
+                  className="h-9 text-xs whitespace-nowrap shrink-0"
+                >
+                  Tables du domaine
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={catalogShowAllDbTables ? "default" : "outline"}
+                  onClick={() => setCatalogShowAllDbTables(true)}
+                  className="h-9 text-xs whitespace-nowrap shrink-0"
+                >
+                  Toutes les tables ({effectiveModalTables.length})
+                </Button>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3 bg-white">
+            {dbSchemaQuery.isLoading ? (
+              <div className="py-12 text-center text-sm text-muted-foreground">
+                Inspection du schéma PostgreSQL en cours...
+              </div>
+            ) : filteredModalTables.length === 0 ? (
+              <div className="py-10 text-center space-y-2">
+                <p className="text-sm text-muted-foreground">
+                  Aucune table ne correspond à ce filtre.
+                </p>
+                {!catalogShowAllDbTables && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setCatalogShowAllDbTables(true)}
+                  >
+                    Afficher toutes les tables PostgreSQL
+                  </Button>
+                )}
+              </div>
+            ) : (
+              filteredModalTables.map((tbl) => {
+                const enabledFieldsCount = tbl.fields.filter((f) => f.enabled).length;
+                const sensitiveFieldsCount = tbl.fields.filter((f) => f.enabled && f.sensitive).length;
+                const colsExpanded =
+                  expandedModalTables[tbl.tableName] !== undefined
+                    ? expandedModalTables[tbl.tableName]
+                    : tbl.enabled;
+
+                return (
+                  <div
+                    key={tbl.tableName}
+                    className={`rounded-xl border transition-colors ${
+                      tbl.enabled ? "border-emerald-300 bg-emerald-50/20" : "border-slate-200 bg-white"
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <Checkbox
+                          checked={tbl.enabled}
+                          onCheckedChange={(checked) => {
+                            const nextEnabled = Boolean(checked);
+                            updateModalTableDraft(tbl.tableName, (cur) => ({
+                              ...cur,
+                              enabled: nextEnabled,
+                              fields: nextEnabled && cur.fields.every((f) => !f.enabled)
+                                ? cur.fields.map((f) => ({ ...f, enabled: !f.sensitive }))
+                                : cur.fields,
+                            }));
+                            if (nextEnabled) {
+                              setExpandedModalTables((prev) => ({ ...prev, [tbl.tableName]: true }));
+                            }
+                          }}
+                          className="mt-1"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold text-sm text-slate-900">{tbl.label}</span>
+                            <code className="text-xs bg-slate-100 px-2 py-0.5 rounded font-mono text-slate-700">
+                              {tbl.tableName}
+                            </code>
+                            <Badge variant="outline" className="text-[10px]">
+                              {tbl.suggestedDomain}
+                            </Badge>
+                          </div>
+                          <div className="text-[11px] text-muted-foreground mt-0.5">
+                            {tbl.enabled
+                              ? `${enabledFieldsCount} / ${tbl.fields.length} colonne(s) exposée(s)${sensitiveFieldsCount > 0 ? ` • ${sensitiveFieldsCount} sensible(s)` : ""}`
+                              : `${tbl.fields.length} colonne(s) disponible(s) - non incluse dans le catalogue`}
+                          </div>
+                        </div>
+                      </div>
+
+                      {tbl.enabled && (
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0 pl-6 sm:pl-0">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              updateModalTableDraft(tbl.tableName, (cur) => ({
+                                ...cur,
+                                fields: cur.fields.map((f) => ({ ...f, enabled: true })),
+                              }))
+                            }
+                            className="h-7 px-2 text-[11px] whitespace-nowrap"
+                          >
+                            Tout cocher
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              updateModalTableDraft(tbl.tableName, (cur) => ({
+                                ...cur,
+                                fields: cur.fields.map((f) => ({ ...f, enabled: !f.sensitive })),
+                              }))
+                            }
+                            className="h-7 px-2 text-[11px] whitespace-nowrap"
+                          >
+                            Non sensibles
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              setExpandedModalTables((prev) => ({ ...prev, [tbl.tableName]: !colsExpanded }))
+                            }
+                            className="h-7 px-2 text-[11px] whitespace-nowrap"
+                          >
+                            {colsExpanded ? (
+                              <>
+                                <ChevronDown className="h-3.5 w-3.5 mr-1" /> Masquer colonnes
+                              </>
+                            ) : (
+                              <>
+                                <ChevronRight className="h-3.5 w-3.5 mr-1" /> Colonnes ({tbl.fields.length})
+                              </>
+                            )}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+
+                    {tbl.enabled && colsExpanded && (
+                      <div className="border-t bg-white p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        {tbl.fields.map((field) => (
+                          <div
+                            key={field.column}
+                            className={`flex items-center justify-between gap-2 p-2 rounded-lg border text-xs ${
+                              !field.enabled
+                                ? "bg-slate-50/50 border-slate-200/70 opacity-65"
+                                : field.sensitive
+                                ? "bg-red-50/70 border-red-200 text-red-900"
+                                : "bg-emerald-50/40 border-emerald-200 text-slate-800"
+                            }`}
+                          >
+                            <label className="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
+                              <Checkbox
+                                checked={field.enabled}
+                                onCheckedChange={(checked) =>
+                                  updateModalTableDraft(tbl.tableName, (cur) => ({
+                                    ...cur,
+                                    fields: cur.fields.map((f) =>
+                                      f.column === field.column ? { ...f, enabled: Boolean(checked) } : f
+                                    ),
+                                  }))
+                                }
+                              />
+                              <span className="truncate">
+                                <span className="font-mono font-medium">{field.column}</span>{" "}
+                                <span className="text-[10px] text-muted-foreground">({field.label})</span>
+                              </span>
+                            </label>
+                            <button
+                              type="button"
+                              title={
+                                field.sensitive
+                                  ? "Champ marqué sensible (bloqué par défaut) - cliquer pour le rendre standard"
+                                  : "Marquer ce champ comme sensible (protégé par cadenas)"
+                              }
+                              onClick={() =>
+                                updateModalTableDraft(tbl.tableName, (cur) => ({
+                                  ...cur,
+                                  fields: cur.fields.map((f) =>
+                                    f.column === field.column ? { ...f, sensitive: !f.sensitive } : f
+                                  ),
+                                }))
+                              }
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium border shrink-0 transition-colors ${
+                                field.sensitive
+                                  ? "bg-red-100 text-red-700 border-red-300 hover:bg-red-200"
+                                  : "bg-white text-slate-500 border-slate-200 hover:bg-slate-100"
+                              }`}
+                            >
+                              <Lock className="h-3 w-3 shrink-0" />
+                              {field.sensitive ? "Sensible" : "Standard"}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <DialogFooter className="p-4 border-t bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shrink-0">
+            <p className="text-[11px] text-muted-foreground">
+              Sécurité : les tables système (utilisateurs, sessions, clés API, OTP) et colonnes secrètes sont exclues automatiquement côté serveur.
+            </p>
+            <div className="flex items-center justify-end gap-2 shrink-0">
+              <Button type="button" variant="outline" onClick={() => setCatalogModalDomain(null)}>
+                Annuler
+              </Button>
+              <Button
+                type="button"
+                disabled={saveDomainCatalogMutation.isPending || dbSchemaQuery.isLoading}
+                onClick={handleSaveCatalogModal}
+                className="bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap"
+              >
+                {saveDomainCatalogMutation.isPending ? "Enregistrement..." : "Enregistrer le catalogue"}
+              </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -2,15 +2,16 @@ import { Router, Request, Response } from 'express';
 import { sql } from 'drizzle-orm';
 import { db } from '../db.js';
 import {
-  DATA_CATALOG,
-  PARTNER_DOMAINS,
   decryptPartnerSecretFromVault,
   encryptPartnerSecretForVault,
   ensurePartnerApiTables,
   generatePartnerApiKey,
+  getDynamicPartnerCatalog,
   getPartnerSecurityPolicy,
+  inspectGovernableDbSchema,
   normalizePermissionsInput,
   parseJsonValue,
+  saveDomainCatalogSelection,
   savePartnerSecurityPolicy,
   slugifyAppName,
 } from '../lib/partnerApiControl.js';
@@ -139,6 +140,8 @@ router.get('/overview', async (req: Request, res: Response) => {
     const l = extractRows(logsAgg)[0] || {};
     const b = extractRows(billingAgg)[0] || {};
 
+    const dynamicCatalog = await getDynamicPartnerCatalog();
+
     res.json({
       stats: {
         totalApps: Number(a.total_apps || 0),
@@ -156,8 +159,8 @@ router.get('/overview', async (req: Request, res: Response) => {
         allowed24h: Number(l.allowed_24h || 0),
         denied24h: Number(l.denied_24h || 0),
         totalCalls: Number(l.total_calls || 0),
-        catalogDomainsCount: PARTNER_DOMAINS.length,
-        catalogModulesCount: DATA_CATALOG.length,
+        catalogDomainsCount: dynamicCatalog.domains.length,
+        catalogModulesCount: dynamicCatalog.modules.length,
       },
       topModules: extractRows(recentBlocked).map((r) => ({
         moduleKey: r.module_key || 'catalog',
@@ -171,12 +174,59 @@ router.get('/overview', async (req: Request, res: Response) => {
   }
 });
 
-// 2. Catalogue des données (Domaines -> Modules -> Champs)
+// 2. Catalogue des données dynamique (Domaines -> Modules/Tables -> Champs)
 router.get('/catalog', async (_req: Request, res: Response) => {
-  res.json({
-    domains: PARTNER_DOMAINS,
-    modules: DATA_CATALOG,
-  });
+  try {
+    const catalog = await getDynamicPartnerCatalog();
+    res.json({
+      domains: catalog.domains,
+      modules: catalog.modules,
+      config: catalog.config,
+    });
+  } catch (error) {
+    console.error('[Partner API Center] catalog error:', error);
+    res.status(500).json({ message: 'Erreur lors du chargement du catalogue de données' });
+  }
+});
+
+// 2b. Introspection sécurisée des tables & colonnes PostgreSQL gouvernables
+router.get('/catalog/db-schema', async (_req: Request, res: Response) => {
+  try {
+    const [catalog, tables] = await Promise.all([
+      getDynamicPartnerCatalog(),
+      inspectGovernableDbSchema(),
+    ]);
+    res.json({
+      domains: catalog.domains,
+      modules: catalog.modules,
+      config: catalog.config,
+      tables,
+    });
+  } catch (error) {
+    console.error('[Partner API Center] catalog db-schema error:', error);
+    res.status(500).json({ message: 'Erreur lors de la lecture du schéma de la base de données' });
+  }
+});
+
+// 2c. Sauvegarde de la gouvernance Catalogue (tables, colonnes, sensibilité) pour un domaine
+router.put('/catalog/domains/:domainCode', async (req: Request, res: Response) => {
+  try {
+    const domainCode = String(req.params.domainCode || '').trim();
+    if (!domainCode) {
+      return res.status(400).json({ message: 'Code domaine requis' });
+    }
+    const tablesInput = Array.isArray(req.body?.tables) ? req.body.tables : [];
+    const updatedCatalog = await saveDomainCatalogSelection(domainCode, tablesInput);
+    res.json({
+      ok: true,
+      domains: updatedCatalog.domains,
+      modules: updatedCatalog.modules,
+      config: updatedCatalog.config,
+    });
+  } catch (error) {
+    console.error('[Partner API Center] save catalog domain error:', error);
+    res.status(500).json({ message: 'Erreur lors de la sauvegarde du catalogue du domaine' });
+  }
 });
 
 // 3. Liste des applications clientes
@@ -230,12 +280,13 @@ router.post('/apps', async (req: Request, res: Response) => {
 
     const validClientTypes = new Set(['web', 'android', 'ios', 'partner']);
     const cleanType = validClientTypes.has(String(clientType)) ? String(clientType) : 'partner';
-    const validDomainCodes = new Set(PARTNER_DOMAINS.map((d) => d.code));
+    const dynamicCatalog = await getDynamicPartnerCatalog();
+    const validDomainCodes = new Set(dynamicCatalog.domains.map((d) => d.code));
     const cleanDomains: string[] = Array.isArray(allowedDomains)
       ? Array.from(new Set<string>(allowedDomains.map((d: any) => String(d).trim().toUpperCase()).filter((d: string) => validDomainCodes.has(d))))
       : [];
 
-    const cleanPerms = normalizePermissionsInput(permissions);
+    const cleanPerms = normalizePermissionsInput(permissions, dynamicCatalog.modules);
     const cleanRestrictions = {
       blockedFields: Array.isArray(superadminRestrictions?.blockedFields)
         ? Array.from(new Set<string>(superadminRestrictions.blockedFields.map((f: any) => String(f).trim()).filter(Boolean)))
@@ -307,13 +358,14 @@ router.put('/apps/:id', async (req: Request, res: Response) => {
       ? String(body.clientType)
       : String(cur.client_type || 'partner');
 
-    const validDomainCodes = new Set(PARTNER_DOMAINS.map((d) => d.code));
+    const dynamicCatalog = await getDynamicPartnerCatalog();
+    const validDomainCodes = new Set(dynamicCatalog.domains.map((d) => d.code));
     const cleanDomains: string[] = Array.isArray(body.allowedDomains)
       ? Array.from(new Set<string>(body.allowedDomains.map((d: any) => String(d).trim().toUpperCase()).filter((d: string) => validDomainCodes.has(d))))
       : parseJsonValue<string[]>(cur.allowed_domains, []);
 
     const cleanPerms = body.permissions !== undefined
-      ? normalizePermissionsInput(body.permissions)
+      ? normalizePermissionsInput(body.permissions, dynamicCatalog.modules)
       : parseJsonValue<Record<string, any>>(cur.permissions, {});
 
     const curRestrictions = parseJsonValue<any>(cur.superadmin_restrictions, {});

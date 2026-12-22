@@ -10,10 +10,14 @@ import { resolveStoredBinary } from '../lib/objectStorage.js';
 import { resolveSpeciesDefaultPhoto } from '../lib/speciesPhotoFallback.js';
 import {
   DATA_CATALOG,
+  FORBIDDEN_CATALOG_COLUMNS,
+  FORBIDDEN_CATALOG_TABLES,
   checkUserEffectiveDomainAccess,
   ensurePartnerApiTables,
+  getDynamicPartnerCatalog,
   getPartnerSecurityPolicy,
   hashPartnerApiKey,
+  inspectGovernableDbSchema,
   parseJsonValue,
   resolveEffectiveFields,
   type SuperAdminAppRestrictions,
@@ -846,8 +850,9 @@ router.get('/catalog', async (req: Request, res: Response) => {
     });
   }
 
+  const dynamicCatalog = await getDynamicPartnerCatalog();
   const exposedModules = [];
-  for (const mod of DATA_CATALOG) {
+  for (const mod of dynamicCatalog.modules) {
     if (!ctx.allowedDomains.includes(mod.domain)) continue;
     const perm = ctx.permissions[mod.key];
     if (!perm?.read) continue;
@@ -926,7 +931,8 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
   if (!ctx) return;
 
   const moduleKey = String(req.params.moduleKey || '').trim();
-  const mod = DATA_CATALOG.find((m) => m.key === moduleKey);
+  const dynamicCatalog = await getDynamicPartnerCatalog();
+  const mod = dynamicCatalog.modules.find((m) => m.key === moduleKey);
   if (!mod) {
     await logPartnerAccess({
       appId: ctx.appId,
@@ -1365,6 +1371,42 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
           statut_chasse AS status
         FROM regions
         ORDER BY nom ASC
+        LIMIT ${limit} OFFSET ${offset}
+      `));
+    } else {
+      // Moteur SQL générique sécurisé pour toute table dynamique gouvernée (CITES, Produits Forestiers, nouveaux domaines)
+      const targetTable = String(mod.tableName || '').split('/')[0].trim();
+      const tblLower = targetTable.toLowerCase();
+      if (!targetTable || FORBIDDEN_CATALOG_TABLES.has(tblLower)) {
+        return res.status(403).json({ code: 'TABLE_FORBIDDEN', message: 'Table non autorisée par la politique de sécurité' });
+      }
+      const schemaTables = await inspectGovernableDbSchema();
+      const verifiedTable = schemaTables.find((t) => t.tableName.toLowerCase() === tblLower);
+      if (!verifiedTable) {
+        return res.status(404).json({ code: 'TABLE_NOT_FOUND', message: `Table '${targetTable}' introuvable ou non exposable` });
+      }
+      const verifiedCols = new Map(verifiedTable.columns.map((c) => [c.column.toLowerCase(), c.column]));
+      const selectParts = [];
+      for (const fieldKey of allowedFields) {
+        const fieldDef = mod.fields.find((f) => f.key === fieldKey);
+        if (!fieldDef) continue;
+        const colLower = String(fieldDef.column || '').toLowerCase();
+        if (FORBIDDEN_CATALOG_COLUMNS.has(colLower)) continue;
+        const exactCol = verifiedCols.get(colLower);
+        if (!exactCol) continue;
+        selectParts.push(sql`${sql.identifier(exactCol)} AS ${sql.identifier(fieldDef.key)}`);
+      }
+      if (selectParts.length === 0) {
+        return res.status(403).json({ code: 'NO_ALLOWED_FIELDS', message: 'Aucune colonne valide exposable pour cette ressource' });
+      }
+      const hasIdCol = verifiedCols.has('id');
+      const orderExpr = hasIdCol ? sql`ORDER BY ${sql.identifier('id')} DESC` : sql``;
+      const cntRows = extractRows(await db.execute(sql`SELECT COUNT(*)::int AS total FROM ${sql.identifier(verifiedTable.tableName)}`));
+      totalCount = Number(cntRows[0]?.total || 0);
+      rawRows = extractRows(await db.execute(sql`
+        SELECT ${sql.join(selectParts, sql`, `)}
+        FROM ${sql.identifier(verifiedTable.tableName)}
+        ${orderExpr}
         LIMIT ${limit} OFFSET ${offset}
       `));
     }

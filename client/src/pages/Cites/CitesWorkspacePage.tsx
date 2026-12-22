@@ -155,6 +155,118 @@ function formatCitesHistoryActor(
   return { name: displayName, roleLabel: dedupRole };
 }
 
+const CITES_SENSITIVE_DETAIL_KEYS = new Set([
+  'ip',
+  'ipaddress',
+  'useragent',
+  'documenthash',
+  'hash',
+  'seal',
+  'issuedseal',
+  'endorsedseal',
+  'tokenupdated',
+  'token',
+  'verificationtoken',
+  'password',
+  'codehash',
+  'channel',
+  'permitnumber',
+]);
+
+const CITES_VERDICT_LABELS: Record<string, string> = {
+  VALID: 'Permis valide',
+  VALID_ISSUED: 'Permis signé valide',
+  VALID_ENDORSED: 'Permis valide et imputé',
+  EXPIRED: 'Permis expiré',
+  CANCELLED: 'Permis annulé',
+  REVOKED: 'Permis révoqué',
+  INVALID: 'Anomalie détectée',
+  TAMPERED: 'Intégrité compromise',
+};
+
+const CITES_DOC_TYPE_LABELS: Record<string, string> = {
+  PHOTO_SPECIMEN: 'Photo spécimen',
+  PHOTO_MARKING: 'Photo marquage',
+  IDENTITY: "Pièce d'identité",
+  CERTIFICATE_ORIGIN: "Certificat d'origine",
+  VETERINARY: 'Certificat sanitaire',
+  INVOICE: 'Facture / Justificatif',
+  OTHER: 'Pièce justificative',
+};
+
+function formatCitesHistoryDetails(details?: Record<string, any> | null): string {
+  if (!details || typeof details !== 'object') return '-';
+  const parts: string[] = [];
+
+  if (details.pdfPreset) {
+    const preset = String(details.pdfPreset).toLowerCase();
+    parts.push(preset === 'morocco_anef' ? 'Modèle : Maroc (ANEF)' : 'Modèle : Sénégal (Défaut)');
+  }
+  if (details.verdict) {
+    const code = String(details.verdict).toUpperCase();
+    parts.push(`Contrôle : ${CITES_VERDICT_LABELS[code] || code}`);
+  }
+  if (Array.isArray(details.items) && details.items.length > 0) {
+    const totalEndorsed = details.items.reduce((acc: number, it: any) => acc + Number(it?.endorsed ?? 0), 0);
+    const totalAuthorized = details.items.reduce((acc: number, it: any) => acc + Number(it?.authorized ?? 0), 0);
+    if (totalAuthorized > 0) {
+      parts.push(`${details.items.length} lot(s) imputé(s) (${totalEndorsed}/${totalAuthorized})`);
+    } else {
+      parts.push(`${details.items.length} spécimen(s)`);
+    }
+  } else if (details.itemsCount != null && Number.isFinite(Number(details.itemsCount))) {
+    const n = Number(details.itemsCount);
+    parts.push(`${n} spécimen${n > 1 ? 's' : ''}`);
+  }
+  if (details.validUntil) {
+    const rawDate = String(details.validUntil).slice(0, 10);
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rawDate);
+    parts.push(`Valide jusqu'au ${m ? `${m[3]}/${m[2]}/${m[1]}` : rawDate}`);
+  }
+  if (details.docType || details.fileName) {
+    const docCode = String(details.docType || '').toUpperCase();
+    const docLabel = CITES_DOC_TYPE_LABELS[docCode] || (docCode ? docCode : 'Pièce jointe');
+    const safeFile = details.fileName ? String(details.fileName).trim() : '';
+    parts.push(safeFile ? `${docLabel} (${safeFile})` : docLabel);
+  }
+  if (details.sessionsRevoked === true) {
+    parts.push('Sessions actives révoquées');
+  }
+  if (details.remainingAttempts != null && Number.isFinite(Number(details.remainingAttempts))) {
+    parts.push(`Essais restants : ${Number(details.remainingAttempts)}`);
+  }
+  if (details.reason || details.rejectionReason) {
+    parts.push(String(details.reason || details.rejectionReason).trim());
+  }
+  if (details.applicantType) {
+    parts.push(`Profil : ${String(details.applicantType)}`);
+  }
+  if (details.emailVerified === true) {
+    parts.push('E-mail vérifié');
+  }
+
+  if (parts.length > 0) {
+    return parts.join(' • ');
+  }
+
+  // Repli sécurisé : aucune donnée sensible/technique ni JSON brut
+  const safeFallback = Object.entries(details)
+    .filter(([k, v]) => {
+      if (v == null || v === '' || typeof v === 'object') return false;
+      const lower = k.toLowerCase();
+      if (CITES_SENSITIVE_DETAIL_KEYS.has(lower)) return false;
+      if (lower.includes('hash') || lower.includes('token') || lower.includes('secret') || lower.includes('password') || lower.includes('ip')) {
+        return false;
+      }
+      return true;
+    })
+    .slice(0, 2)
+    .map(([, v]) => String(v).trim())
+    .filter(Boolean);
+
+  return safeFallback.length > 0 ? safeFallback.join(' • ') : '-';
+}
+
 const APPLICANT_ALLOWED_TABS = new Set(['requests', 'permits', 'history', 'sms']);
 
 export default function CitesWorkspacePage() {
@@ -1505,12 +1617,12 @@ export default function CitesWorkspacePage() {
           <div
             className={`${
               isLockedMobileMode ? 'hidden md:flex' : 'flex'
-            } flex-wrap items-center justify-between gap-3 shrink-0`}
+            } flex-wrap md:flex-nowrap items-center justify-between gap-2.5 shrink-0 min-w-0`}
           >
             <TabsList
               className={`${
                 isApplicantOnly ? 'hidden md:flex' : 'flex'
-              } flex-wrap h-auto gap-1 bg-white border p-1`}
+              } flex-wrap md:flex-nowrap min-w-0 overflow-x-auto no-scrollbar h-auto gap-1 bg-white border p-1`}
             >
               <TabsTrigger value="requests" className="text-xs sm:text-sm whitespace-nowrap">
                 <Inbox className="w-4 h-4 mr-1.5" />
@@ -1574,8 +1686,8 @@ export default function CitesWorkspacePage() {
               )}
             </TabsList>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0 w-full md:w-auto justify-end">
-              {!isApplicantOnly && (
+            {!isApplicantOnly && (
+              <div className="flex items-center gap-2 shrink-0 ml-auto">
                 <Button
                   type="button"
                   variant="outline"
@@ -1585,31 +1697,8 @@ export default function CitesWorkspacePage() {
                   <BarChart3 className="w-4 h-4 mr-1.5 text-teal-700" />
                   Synthèse
                 </Button>
-              )}
-
-              {(activeTab === 'requests' || activeTab === 'permits') && (
-                <Button
-                  onClick={handleRequestNewPermit}
-                  title={
-                    isProfileLockedForRequests
-                      ? "Complétez votre pièce d'identité dans votre profil pour débloquer les demandes"
-                      : undefined
-                  }
-                  className={`whitespace-nowrap shrink-0 ${
-                    isProfileLockedForRequests
-                      ? 'bg-slate-400 hover:bg-slate-500 text-white'
-                      : 'bg-black hover:bg-slate-800 text-white'
-                  } ${isApplicantOnly ? 'hidden md:inline-flex h-9' : ''}`}
-                >
-                  {isProfileLockedForRequests ? (
-                    <Lock className="w-4 h-4 mr-1.5" />
-                  ) : (
-                    <Plus className="w-4 h-4 mr-1.5" />
-                  )}
-                  Nouvelle demande CITES
-                </Button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
           {/* Tableau de bord synthétique mobile demandeur (fixe en haut, ne défile pas) */}
@@ -1753,15 +1842,37 @@ export default function CitesWorkspacePage() {
               }
             >
               <CardHeader className="shrink-0 p-0 pb-2.5 md:p-6 md:pb-3 space-y-2 md:space-y-1.5">
-                <div className={isApplicantOnly ? 'hidden md:block' : ''}>
-                  <CardTitle className="text-base">
-                    {isApplicantOnly ? 'Mes demandes de permis CITES' : 'File des demandes de permis CITES'}
-                  </CardTitle>
-                  <CardDescription>
-                    {caps?.isApplicantOnly
-                      ? 'Vos brouillons, demandes en cours d’instruction et éventuels compléments requis.'
-                      : 'Demandes soumises, compléments requis et instructions en cours.'}
-                  </CardDescription>
+                <div className={isApplicantOnly ? 'hidden md:flex md:items-start md:justify-between md:gap-3' : 'flex flex-wrap items-start justify-between gap-3'}>
+                  <div className="min-w-0">
+                    <CardTitle className="text-base">
+                      {isApplicantOnly ? 'Mes demandes de permis CITES' : 'File des demandes de permis CITES'}
+                    </CardTitle>
+                    <CardDescription>
+                      {caps?.isApplicantOnly
+                        ? 'Vos brouillons, demandes en cours d’instruction et éventuels compléments requis.'
+                        : 'Demandes soumises, compléments requis et instructions en cours.'}
+                    </CardDescription>
+                  </div>
+                  <Button
+                    onClick={handleRequestNewPermit}
+                    title={
+                      isProfileLockedForRequests
+                        ? "Complétez votre pièce d'identité dans votre profil pour débloquer les demandes"
+                        : undefined
+                    }
+                    className={`whitespace-nowrap shrink-0 ${
+                      isProfileLockedForRequests
+                        ? 'bg-slate-400 hover:bg-slate-500 text-white'
+                        : 'bg-black hover:bg-slate-800 text-white'
+                    } ${isApplicantOnly ? 'hidden md:inline-flex h-9' : ''}`}
+                  >
+                    {isProfileLockedForRequests ? (
+                      <Lock className="w-4 h-4 mr-1.5" />
+                    ) : (
+                      <Plus className="w-4 h-4 mr-1.5" />
+                    )}
+                    Nouvelle demande CITES
+                  </Button>
                 </div>
 
                 {/* Recherche + pastilles tactiles sur mobile */}
@@ -1868,13 +1979,35 @@ export default function CitesWorkspacePage() {
               }
             >
               <CardHeader className="shrink-0 p-0 pb-2.5 md:p-6 md:pb-3 space-y-2 md:space-y-1.5">
-                <div className={isApplicantOnly ? 'hidden md:block' : ''}>
-                  <CardTitle className="text-base">
-                    {isApplicantOnly ? 'Mes permis CITES délivrés' : 'Registre officiel des Permis CITES délivrés'}
-                  </CardTitle>
-                  <CardDescription>
-                    Permis signés numériquement (SN-...), imputés à la frontière (AIBD+), expirés ou annulés.
-                  </CardDescription>
+                <div className={isApplicantOnly ? 'hidden md:flex md:items-start md:justify-between md:gap-3' : 'flex flex-wrap items-start justify-between gap-3'}>
+                  <div className="min-w-0">
+                    <CardTitle className="text-base">
+                      {isApplicantOnly ? 'Mes permis CITES délivrés' : 'Registre officiel des Permis CITES délivrés'}
+                    </CardTitle>
+                    <CardDescription>
+                      Permis signés numériquement (SN-...), imputés à la frontière (AIBD+), expirés ou annulés.
+                    </CardDescription>
+                  </div>
+                  <Button
+                    onClick={handleRequestNewPermit}
+                    title={
+                      isProfileLockedForRequests
+                        ? "Complétez votre pièce d'identité dans votre profil pour débloquer les demandes"
+                        : undefined
+                    }
+                    className={`whitespace-nowrap shrink-0 ${
+                      isProfileLockedForRequests
+                        ? 'bg-slate-400 hover:bg-slate-500 text-white'
+                        : 'bg-black hover:bg-slate-800 text-white'
+                    } ${isApplicantOnly ? 'hidden md:inline-flex h-9' : ''}`}
+                  >
+                    {isProfileLockedForRequests ? (
+                      <Lock className="w-4 h-4 mr-1.5" />
+                    ) : (
+                      <Plus className="w-4 h-4 mr-1.5" />
+                    )}
+                    Nouvelle demande CITES
+                  </Button>
                 </div>
 
                 {/* Recherche + pastilles tactiles sur mobile */}
@@ -2479,14 +2612,8 @@ export default function CitesWorkspacePage() {
                                 )}
                               </td>
                               {!isApplicantOnly && (
-                                <td className="px-3 py-2 text-xs text-slate-600 max-w-[300px] truncate">
-                                  {ev.details && Object.keys(ev.details).length > 0
-                                    ? Object.entries(ev.details)
-                                        .filter(([, v]) => v != null && v !== '')
-                                        .slice(0, 3)
-                                        .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
-                                        .join(' • ')
-                                    : '-'}
+                                <td className="px-3 py-2 text-xs text-slate-600 max-w-[320px] truncate" title={formatCitesHistoryDetails(ev.details)}>
+                                  {formatCitesHistoryDetails(ev.details)}
                                 </td>
                               )}
                             </tr>
