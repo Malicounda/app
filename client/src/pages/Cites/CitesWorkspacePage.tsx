@@ -1486,7 +1486,7 @@ export default function CitesWorkspacePage() {
               )}
               {caps?.isAdmin && (
                 <TabsTrigger value="admin" className="text-xs sm:text-sm whitespace-nowrap">
-                  <Settings className="w-4 h-4 mr-1.5" />
+                  <PenTool className="w-4 h-4 mr-1.5" />
                   Signataires &amp; Référentiels
                 </TabsTrigger>
               )}
@@ -1511,6 +1511,12 @@ export default function CitesWorkspacePage() {
                 <History className="w-4 h-4 mr-1.5" />
                 {isApplicantOnly ? 'Mon suivi' : 'Historique'}
               </TabsTrigger>
+              {caps?.isAdmin && (
+                <TabsTrigger value="params" className="text-xs sm:text-sm whitespace-nowrap">
+                  <Settings className="w-4 h-4 mr-1.5" />
+                  Paramètres
+                </TabsTrigger>
+              )}
             </TabsList>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0 w-full md:w-auto justify-end">
@@ -2070,37 +2076,45 @@ export default function CitesWorkspacePage() {
             </TabsContent>
           )}
 
-          {/* ONGLET 4 : ADMINISTRATION RÉFÉRENTIELS & SIGNATAIRES */}
-          {caps?.isAdmin && (
-            <TabsContent value="admin" className="mt-4">
-              <CitesAdminSettingsTab
-                signatories={signatoriesData?.signatories || []}
-                borderPosts={allPostsData?.borderPosts || borderPosts}
-                species={speciesList}
-                agentRoles={agentRolesData?.agents || []}
-                applicantTypes={applicantTypesData?.types || []}
-                permitTypes={permitTypesList}
-                purposeCodes={purposeCodesList}
-                referenceItems={refItemsAdminData?.items || referenceItemsList}
-                pendingProfilePhotos={pendingPhotosData?.pendingPhotos || []}
-                alertCategories={alertCategoriesList}
-                authoritySettings={authoritySettings}
-                onRefresh={() => {
-                  void refetchSignatories();
-                  void refetchPosts();
-                  void refetchSpecies();
-                  void refetchAgentRoles();
-                  void refetchApplicantTypes();
-                  void refetchPermitTypes();
-                  void refetchPurposeCodes();
-                  void refetchRefItems();
-                  void refetchPendingPhotos();
-                  void refetchAlertCategories();
-                  void refetchCaps();
-                }}
-              />
-            </TabsContent>
-          )}
+          {/* ONGLET 4 : SIGNATAIRES & RÉFÉRENTIELS + ONGLET PARAMÈTRES (DÉPLACÉ APRÈS HISTORIQUE) */}
+          {caps?.isAdmin && (() => {
+            const sharedAdminProps = {
+              signatories: signatoriesData?.signatories || [],
+              borderPosts: allPostsData?.borderPosts || borderPosts,
+              species: speciesList,
+              agentRoles: agentRolesData?.agents || [],
+              applicantTypes: applicantTypesData?.types || [],
+              permitTypes: permitTypesList,
+              purposeCodes: purposeCodesList,
+              referenceItems: refItemsAdminData?.items || referenceItemsList,
+              pendingProfilePhotos: pendingPhotosData?.pendingPhotos || [],
+              alertCategories: alertCategoriesList,
+              authoritySettings,
+              onRefresh: () => {
+                void refetchSignatories();
+                void refetchPosts();
+                void refetchSpecies();
+                void refetchAgentRoles();
+                void refetchApplicantTypes();
+                void refetchPermitTypes();
+                void refetchPurposeCodes();
+                void refetchRefItems();
+                void refetchPendingPhotos();
+                void refetchAlertCategories();
+                void refetchCaps();
+              },
+            };
+            return (
+              <>
+                <TabsContent value="admin" className="mt-4">
+                  <CitesAdminSettingsTab mode="admin" {...sharedAdminProps} />
+                </TabsContent>
+                <TabsContent value="params" className="mt-4">
+                  <CitesAdminSettingsTab mode="params" {...sharedAdminProps} />
+                </TabsContent>
+              </>
+            );
+          })()}
 
           {/* ONGLET VÉRIFIER QR (INLINE, RÉSERVÉ AUX AGENTS) */}
           {!isApplicantOnly && (

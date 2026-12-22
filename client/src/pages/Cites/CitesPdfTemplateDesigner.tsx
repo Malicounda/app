@@ -399,6 +399,24 @@ export default function CitesPdfTemplateDesigner({
     });
   };
 
+  const handleUploadPreviewImage = async (
+    file: File | undefined,
+    field: 'signatureImage' | 'stampImage'
+  ) => {
+    if (!file) return;
+    try {
+      const pngDataUrl = await normalizeImageToPngDataUrl(file, 360, 1);
+      setPreviewFields((prev) => ({ ...prev, [field]: pngDataUrl }));
+      toast.success(
+        field === 'signatureImage'
+          ? 'Signature Case 13 chargée dans l’aperçu.'
+          : 'Cachet Case 13 chargé dans l’aperçu.'
+      );
+    } catch (err: any) {
+      toast.error(err?.message || "Impossible d'importer cette image.");
+    }
+  };
+
   const handleUploadImage = async (
     file: File | undefined,
     field: 'citesLogoData' | 'authorityLogoData' | 'watermarkImageData',
@@ -1530,7 +1548,11 @@ export default function CitesPdfTemplateDesigner({
                   <span className="text-slate-600 font-medium">
                     Données simulées (Case 13 &amp; 14) :{' '}
                     <strong className="text-slate-900">
-                      {previewFields.signatoryName || previewFields.borderPostName || previewFields.endorsedByName
+                      {previewFields.signatoryName ||
+                      previewFields.signatureImage ||
+                      previewFields.stampImage ||
+                      previewFields.borderPostName ||
+                      previewFields.endorsedByName
                         ? 'Personnalisées'
                         : 'Neutres'}
                     </strong>
@@ -1566,31 +1588,119 @@ export default function CitesPdfTemplateDesigner({
                   </div>
                 </div>
                 {previewFieldsOpen && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-slate-100">
-                    <Input
-                      value={previewFields.signatoryName}
-                      onChange={(e) => setPreviewFields((p) => ({ ...p, signatoryName: e.target.value }))}
-                      placeholder="Signataire Case 13 (laisser vide = neutre)"
-                      className="h-7 text-xs"
-                    />
-                    <Input
-                      value={previewFields.signatoryTitle}
-                      onChange={(e) => setPreviewFields((p) => ({ ...p, signatoryTitle: e.target.value }))}
-                      placeholder="Fonction signataire Case 13"
-                      className="h-7 text-xs"
-                    />
-                    <Input
-                      value={previewFields.borderPostName}
-                      onChange={(e) => setPreviewFields((p) => ({ ...p, borderPostName: e.target.value }))}
-                      placeholder="Poste frontalier Case 14 (vide = neutre)"
-                      className="h-7 text-xs"
-                    />
-                    <Input
-                      value={previewFields.endorsedByName}
-                      onChange={(e) => setPreviewFields((p) => ({ ...p, endorsedByName: e.target.value }))}
-                      placeholder="Grade Prénom NOM agent Case 14"
-                      className="h-7 text-xs"
-                    />
+                  <div className="space-y-2 pt-1.5 border-t border-slate-100">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {/* Champ téléversement Signature Case 13 (cohérent avec la case Signature & Cachet) */}
+                      <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50/70 px-2 py-1">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {previewFields.signatureImage ? (
+                            <img
+                              src={previewFields.signatureImage}
+                              alt="Signature Case 13"
+                              className="h-6 max-w-[64px] object-contain rounded border bg-white p-0.5 shrink-0"
+                            />
+                          ) : (
+                            <span className="text-[11px] text-slate-600 truncate">Signature Case 13</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <label className="inline-flex items-center gap-1 h-6 px-2 rounded bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-medium cursor-pointer whitespace-nowrap">
+                            <Upload className="w-3 h-3" />
+                            <span>{previewFields.signatureImage ? 'Changer' : 'Téléverser'}</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              className="hidden"
+                              onChange={(e) => {
+                                void handleUploadPreviewImage(e.target.files?.[0], 'signatureImage');
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          {previewFields.signatureImage && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setPreviewFields((p) => ({ ...p, signatureImage: null }))}
+                              className="h-6 w-6 p-0 text-red-600 hover:bg-red-50"
+                              title="Retirer la signature"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Champ téléversement Cachet Case 13 */}
+                      <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50/70 px-2 py-1">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {previewFields.stampImage ? (
+                            <img
+                              src={previewFields.stampImage}
+                              alt="Cachet Case 13"
+                              className="h-6 max-w-[64px] object-contain rounded border bg-white p-0.5 shrink-0"
+                            />
+                          ) : (
+                            <span className="text-[11px] text-slate-600 truncate">Cachet Case 13</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <label className="inline-flex items-center gap-1 h-6 px-2 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-[11px] font-medium cursor-pointer whitespace-nowrap">
+                            <Upload className="w-3 h-3" />
+                            <span>{previewFields.stampImage ? 'Changer' : 'Téléverser'}</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              className="hidden"
+                              onChange={(e) => {
+                                void handleUploadPreviewImage(e.target.files?.[0], 'stampImage');
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          {previewFields.stampImage && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setPreviewFields((p) => ({ ...p, stampImage: null }))}
+                              className="h-6 w-6 p-0 text-red-600 hover:bg-red-50"
+                              title="Retirer le cachet"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <Input
+                        value={previewFields.signatoryName}
+                        onChange={(e) => setPreviewFields((p) => ({ ...p, signatoryName: e.target.value }))}
+                        placeholder="Nom du signataire Case 13 (vide = neutre)"
+                        className="h-7 text-xs"
+                      />
+                      <Input
+                        value={previewFields.signatoryTitle}
+                        onChange={(e) => setPreviewFields((p) => ({ ...p, signatoryTitle: e.target.value }))}
+                        placeholder="Fonction signataire Case 13"
+                        className="h-7 text-xs"
+                      />
+                      <Input
+                        value={previewFields.borderPostName}
+                        onChange={(e) => setPreviewFields((p) => ({ ...p, borderPostName: e.target.value }))}
+                        placeholder="Poste frontalier Case 14 (vide = neutre)"
+                        className="h-7 text-xs"
+                      />
+                      <Input
+                        value={previewFields.endorsedByName}
+                        onChange={(e) => setPreviewFields((p) => ({ ...p, endorsedByName: e.target.value }))}
+                        placeholder="Grade Prénom NOM agent Case 14"
+                        className="h-7 text-xs"
+                      />
+                    </div>
                   </div>
                 )}
               </div>

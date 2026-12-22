@@ -330,40 +330,39 @@ export default function CitesProfileDrawer({
     }
   };
 
-  const handlePhotoUpload = (file: File) => {
+  const handlePhotoUpload = async (file: File) => {
     if (!file.type.startsWith('image/')) {
       toast.error('Veuillez choisir une image (JPG, PNG ou WEBP).');
       return;
     }
-    if (file.size > 1 * 1024 * 1024) {
-      toast.error('Image trop volumineuse (max 1 Mo).');
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('Image trop volumineuse (max 5 Mo).');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = async () => {
-      if (typeof reader.result !== 'string') return;
-      setPhotoBusy(true);
-      try {
-        const res = await citesFetch('/api/cites/me/profile-photo', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ photoData: reader.result }),
-        });
-        const json = await res.json();
-        if (!res.ok) {
-          toast.error(json?.message || "Impossible d'envoyer la photo.");
-          return;
-        }
-        toast.success(json?.message || 'Photo enregistrée.');
-        await queryClient.invalidateQueries({ queryKey: ['cites', 'capabilities'] });
-        onProfileUpdated?.();
-      } catch {
-        toast.error('Erreur réseau.');
-      } finally {
-        setPhotoBusy(false);
+    setPhotoBusy(true);
+    try {
+      const { dataUrl } = await compressImageFileToDataUrlWebp(file, {
+        maxDimension: 512,
+        quality: 0.84,
+      });
+      const res = await citesFetch('/api/cites/me/profile-photo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ photoData: dataUrl }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        toast.error(json?.message || "Impossible d'envoyer la photo.");
+        return;
       }
-    };
-    reader.readAsDataURL(file);
+      toast.success(json?.message || 'Photo enregistrée.');
+      await queryClient.invalidateQueries({ queryKey: ['cites', 'capabilities'] });
+      onProfileUpdated?.();
+    } catch {
+      toast.error("Impossible d'optimiser ou d'envoyer la photo.");
+    } finally {
+      setPhotoBusy(false);
+    }
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {

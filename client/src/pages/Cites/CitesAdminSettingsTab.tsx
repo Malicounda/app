@@ -1,4 +1,5 @@
 import { citesFetch } from '@/lib/citesFetch';
+import { compressImageFileToDataUrlWebp } from '@/lib/imageCompression';
 import CitesPdfTemplateDesigner from './CitesPdfTemplateDesigner';
 import CitesReferenceItemsManager from './CitesReferenceItemsManager';
 import {
@@ -35,6 +36,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 interface CitesAdminSettingsTabProps {
+  mode?: 'admin' | 'params';
   signatories: any[];
   borderPosts: any[];
   species: any[];
@@ -50,6 +52,7 @@ interface CitesAdminSettingsTabProps {
 }
 
 export default function CitesAdminSettingsTab({
+  mode = 'admin',
   signatories,
   borderPosts,
   species,
@@ -64,7 +67,7 @@ export default function CitesAdminSettingsTab({
   onRefresh,
 }: CitesAdminSettingsTabProps) {
   const [deleteTarget, setDeleteTarget] = useState<{ kind: 'signatory' | 'post' | 'species' | 'applicantType' | 'permitType' | 'purposeCode' | 'alertCategory'; id: number; label: string } | null>(null);
-  const [adminSection, setAdminSection] = useState<'signatories' | 'team' | 'posts' | 'authority' | 'params'>('signatories');
+  const [adminSection, setAdminSection] = useState<'signatories' | 'team' | 'posts' | 'authority'>('signatories');
   const [paramSubTab, setParamSubTab] = useState<'species' | 'applicant-types' | 'permit-types' | 'purpose-codes' | 'alert-categories' | 'reference-lists' | 'qr-link' | 'branding' | 'permit-pdf'>('species');
   const [qrEditUnlocked, setQrEditUnlocked] = useState(false);
   const [logoPreviewOpen, setLogoPreviewOpen] = useState(true);
@@ -379,16 +382,9 @@ export default function CitesAdminSettingsTab({
   // État sauvegarde Espèce CITES (modale tableur)
   const [spSaving, setSpSaving] = useState(false);
 
+  // Normalisation PNG compacte (max 420px) compatible jsPDF client et Node.js serveur (scan QR)
   const readImageFile = (file: File, cb: (dataUrl: string) => void) => {
-    if (file.size > 1_000_000) {
-      toast.error('Image trop volumineuse (max 1 Mo).');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') cb(reader.result);
-    };
-    reader.readAsDataURL(file);
+    normalizeAgentImagePng(file, cb);
   };
 
   const handleAddSignatory = async (e: React.FormEvent) => {
@@ -713,24 +709,41 @@ export default function CitesAdminSettingsTab({
     }
   };
 
-  const handleLogoFileChange = (file?: File | null) => {
+  const handleLogoFileChange = async (file?: File | null) => {
     if (!file) return;
     if (!/^image\/(png|jpeg|jpg|webp|svg\+xml)$/i.test(file.type)) {
       toast.error('Format accepté : PNG, SVG, JPG ou WEBP.');
       return;
     }
-    if (file.size > 1.4 * 1024 * 1024) {
-      toast.error('Image trop volumineuse (max 1,4 Mo).');
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('Image trop volumineuse (max 5 Mo).');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setPortalLogoDraft(reader.result);
-        setPortalLogoCleared(false);
+    if (file.type === 'image/svg+xml') {
+      if (file.size > 1.4 * 1024 * 1024) {
+        toast.error('Fichier SVG trop volumineux (max 1,4 Mo).');
+        return;
       }
-    };
-    reader.readAsDataURL(file);
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          setPortalLogoDraft(reader.result);
+          setPortalLogoCleared(false);
+        }
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+    try {
+      const { dataUrl } = await compressImageFileToDataUrlWebp(file, {
+        maxDimension: 512,
+        quality: 0.85,
+      });
+      setPortalLogoDraft(dataUrl);
+      setPortalLogoCleared(false);
+    } catch {
+      toast.error("Impossible d'optimiser ce logo en WebP.");
+    }
   };
 
   const handleSaveBranding = async (e: React.FormEvent) => {
@@ -936,55 +949,44 @@ export default function CitesAdminSettingsTab({
     setDeleteTarget(null);
   };
 
-  const activeTabsValue = adminSection === 'params' ? paramSubTab : adminSection;
+  const activeTabsValue = mode === 'params' ? paramSubTab : adminSection;
 
   return (
     <div className="space-y-4">
       <Tabs
         value={activeTabsValue}
         onValueChange={(val) => {
-          if (['signatories', 'team', 'posts', 'authority'].includes(val)) {
-            setAdminSection(val as 'signatories' | 'team' | 'posts' | 'authority');
-          } else {
-            setAdminSection('params');
+          if (mode === 'params') {
             setParamSubTab(val as typeof paramSubTab);
+          } else if (['signatories', 'team', 'posts', 'authority'].includes(val)) {
+            setAdminSection(val as 'signatories' | 'team' | 'posts' | 'authority');
           }
         }}
         className="w-full"
       >
-        <TabsList className="flex flex-wrap h-auto gap-1 bg-slate-100 p-1">
-          <TabsTrigger value="signatories" className="text-xs sm:text-sm whitespace-nowrap">
-            <PenTool className="w-3.5 h-3.5 mr-1.5" />
-            Signataires DEFCCS ({signatories.length})
-          </TabsTrigger>
-          <TabsTrigger value="team" className="text-xs sm:text-sm whitespace-nowrap">
-            <Users className="w-3.5 h-3.5 mr-1.5" />
-            Équipe & Rôles ({agentRoles.length})
-          </TabsTrigger>
-          <TabsTrigger value="posts" className="text-xs sm:text-sm whitespace-nowrap">
-            <PlaneTakeoff className="w-3.5 h-3.5 mr-1.5" />
-            Postes frontaliers ({borderPosts.length})
-          </TabsTrigger>
-          <TabsTrigger value="authority" className="text-xs sm:text-sm whitespace-nowrap">
-            <Building2 className="w-3.5 h-3.5 mr-1.5" />
-            Organe CITES (Case 6)
-          </TabsTrigger>
-          <button
-            type="button"
-            onClick={() => setAdminSection('params')}
-            className={`inline-flex items-center justify-center rounded-sm px-3 py-1.5 text-xs sm:text-sm font-medium whitespace-nowrap transition-all ${
-              adminSection === 'params'
-                ? 'bg-white text-slate-950 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Settings className="w-3.5 h-3.5 mr-1.5" />
-            Paramètres
-          </button>
-        </TabsList>
+        {mode !== 'params' && (
+          <TabsList className="flex flex-wrap h-auto gap-1 bg-slate-100 p-1">
+            <TabsTrigger value="signatories" className="text-xs sm:text-sm whitespace-nowrap">
+              <PenTool className="w-3.5 h-3.5 mr-1.5" />
+              Signataires DEFCCS ({signatories.length})
+            </TabsTrigger>
+            <TabsTrigger value="team" className="text-xs sm:text-sm whitespace-nowrap">
+              <Users className="w-3.5 h-3.5 mr-1.5" />
+              Équipe & Rôles ({agentRoles.length})
+            </TabsTrigger>
+            <TabsTrigger value="posts" className="text-xs sm:text-sm whitespace-nowrap">
+              <PlaneTakeoff className="w-3.5 h-3.5 mr-1.5" />
+              Postes frontaliers ({borderPosts.length})
+            </TabsTrigger>
+            <TabsTrigger value="authority" className="text-xs sm:text-sm whitespace-nowrap">
+              <Building2 className="w-3.5 h-3.5 mr-1.5" />
+              Organe CITES (Case 6)
+            </TabsTrigger>
+          </TabsList>
+        )}
 
-        {adminSection === 'params' && (
-          <div className="mt-2.5 flex flex-wrap gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-1.5">
+        {mode === 'params' && (
+          <div className="flex flex-wrap gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-1.5">
             {[
               { id: 'species' as const, label: `Catalogue espèces (${species.length})`, icon: Leaf },
               { id: 'applicant-types' as const, label: `Types demandeurs (${applicantTypes.length})`, icon: ListChecks },
