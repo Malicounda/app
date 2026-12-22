@@ -381,6 +381,25 @@ app.use(['/api/auth/reset-password', '/api/v1/auth/reset-password'], authLimiter
 app.use(['/api/auth/check-email', '/api/v1/auth/check-email'], authLimiter);
 app.use(['/api/auth/check-username', '/api/v1/auth/check-username'], authLimiter);
 app.use(['/api/users/register', '/api/v1/users/register'], authLimiter);
+app.use(
+  [
+    '/api/public/cites/password-reset/request-otp',
+    '/api/v1/public/cites/password-reset/request-otp',
+    '/api/public/cites/password-reset/verify-otp',
+    '/api/v1/public/cites/password-reset/verify-otp',
+    '/api/public/cites/password-reset/confirm',
+    '/api/v1/public/cites/password-reset/confirm',
+    '/api/public/cites/register',
+    '/api/v1/public/cites/register',
+    '/api/public/cites/register/request-otp',
+    '/api/v1/public/cites/register/request-otp',
+    '/api/public/cites/register/verify-otp',
+    '/api/v1/public/cites/register/verify-otp',
+    '/api/public/cites/otp/resend',
+    '/api/v1/public/cites/otp/resend',
+  ],
+  authLimiter,
+);
 app.use('/api', apiLimiter);
 
 // Middleware pour vérifier et gérer la session

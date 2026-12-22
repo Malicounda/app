@@ -108,6 +108,10 @@ const APPLICANT_EVENT_LABELS: Record<string, string> = {
   ALERT_CREATED: 'Alerte fraude signalée',
   ALERT_UPDATED: 'Alerte mise à jour',
   ALERT_RESOLVED: 'Alerte clôturée',
+  PASSWORD_RESET_REQUESTED: 'Demande de réinitialisation de mot de passe',
+  PASSWORD_RESET_OTP_FAILED: 'Code OTP de réinitialisation incorrect',
+  PASSWORD_RESET_OTP_LOCKED: 'Code OTP bloqué après trop de tentatives',
+  PASSWORD_RESET_COMPLETED: 'Mot de passe réinitialisé avec succès',
 };
 
 function formatCitesActorRoleLabel(rawRole?: string | null): string | null {

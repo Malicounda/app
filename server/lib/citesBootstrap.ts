@@ -352,10 +352,14 @@ export async function ensureCitesTables(): Promise<void> {
           attempts INTEGER NOT NULL DEFAULT 0,
           verified_at TIMESTAMP,
           consumed_at TIMESTAMP,
+          ip_address TEXT,
           last_sent_at TIMESTAMP NOT NULL DEFAULT NOW(),
           expires_at TIMESTAMP NOT NULL,
           created_at TIMESTAMP NOT NULL DEFAULT NOW()
         )
+      `);
+      await db.execute(sql`
+        ALTER TABLE cites_email_otps ADD COLUMN IF NOT EXISTS ip_address TEXT
       `);
       await db.execute(sql`
         CREATE INDEX IF NOT EXISTS idx_cites_email_otps_token ON cites_email_otps(challenge_token)

@@ -17,8 +17,19 @@ import {
   verifyCitesSeal,
 } from '../lib/citesBootstrap.js';
 import { generateCitesOfficialPdfBuffer, type ServerCitesPdfVersion } from '../lib/citesOfficialPdfServer.js';
-import { resolvePasswordResetSmtpConfig, resolveSmtpConfig } from '../utils/mailer.js';
+import { extractClientIp } from '../lib/clientIp.js';
+import { checkDistributedRateLimit } from '../lib/redisClient.js';
+import { getJwtSecret } from '../lib/securitySecrets.js';
+import { revokeUserActiveSession } from '../lib/singleSession.js';
+import { disconnectReplacedUserSockets } from '../lib/socketAuth.js';
+import {
+  isPasswordResetSmtpConfigured,
+  resolvePasswordResetSmtpConfig,
+  resolveSmtpConfig,
+  sendPasswordChangedConfirmEmail,
+} from '../utils/mailer.js';
 import { isDomainPasswordResetAllowed, isDomainSelfRegistrationAllowed } from './domaines.controller.js';
+import { ensureNavMenuAndPasswordAuditSchema } from './navMenuRules.controller.js';
 import {
   CITES_AGENT_ROLES,
   CITES_AUTHORITY_SENEGAL,
@@ -3081,11 +3092,33 @@ function maskEmailAddress(email: string): string {
   return `${visible}${'*'.repeat(Math.max(2, local.length - visible.length))}${domain}`;
 }
 
+function escapeEmailHtml(value: string): string {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function hashCitesOtpCode(challengeToken: string, code: string): string {
   return crypto
-    .createHash('sha256')
+    .createHmac('sha256', getJwtSecret())
     .update(`cites-otp:${challengeToken}:${code.trim()}`)
     .digest('hex');
+}
+
+function verifyCitesOtpCodeHash(challengeToken: string, candidateCode: string, expectedHash: string): boolean {
+  if (!expectedHash) return false;
+  const computed = hashCitesOtpCode(challengeToken, candidateCode);
+  const a = Buffer.from(computed, 'hex');
+  const b = Buffer.from(String(expectedHash).trim(), 'hex');
+  if (a.length === 0 || a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function extractRequestUserAgent(req: Request): string {
+  return String(req.headers['user-agent'] || '').trim().slice(0, 180);
 }
 
 function generateSixDigitOtp(): string {
@@ -3101,6 +3134,7 @@ async function sendCitesOtpEmail(email: string, code: string, purpose: 'REGISTER
     purpose === 'REGISTER'
       ? 'Pour finaliser la création de votre compte demandeur sur le portail officiel <strong>e-CITES Sénégal</strong>, saisissez le code à 6 chiffres ci-dessous :'
       : 'Vous avez demandé la réinitialisation de votre mot de passe sur le portail <strong>e-CITES Sénégal</strong>. Saisissez le code à 6 chiffres ci-dessous :';
+  const safeName = fullName ? escapeEmailHtml(fullName) : '';
   return sendCitesEmailNonBlocking(
     email,
     `[e-CITES Sénégal] ${code} - ${title}`,
@@ -3110,12 +3144,12 @@ async function sendCitesOtpEmail(email: string, code: string, purpose: 'REGISTER
           <h2 style="margin:0;font-size:17px;">Portail e-CITES Sénégal - DEFCCS</h2>
         </div>
         <div style="padding:24px;font-size:14px;line-height:1.6;">
-          <p>Bonjour${fullName ? ` <strong>${fullName}</strong>` : ''},</p>
+          <p>Bonjour${safeName ? ` <strong>${safeName}</strong>` : ''},</p>
           <p>${intro}</p>
           <div style="margin:20px 0;padding:16px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:12px;text-align:center;">
-            <span style="font-size:30px;font-weight:800;letter-spacing:8px;color:#115e59;font-family:monospace;">${code}</span>
+            <span style="font-size:30px;font-weight:800;letter-spacing:8px;color:#115e59;font-family:monospace;">${escapeEmailHtml(code)}</span>
           </div>
-          <p style="font-size:12px;color:#64748b;">Ce code est valable pendant 10 minutes. Si vous n'êtes pas à l'origine de cette demande, vous pouvez ignorer cet e-mail.</p>
+          <p style="font-size:12px;color:#64748b;">Ce code est valable pendant 10 minutes et ne contient aucun lien cliquable. Si vous n'êtes pas à l'origine de cette demande, vous pouvez ignorer cet e-mail en toute sécurité.</p>
         </div>
       </div>
     </body></html>`
@@ -3137,6 +3171,16 @@ export async function publicRequestCitesRegisterOtp(req: Request, res: Response)
       return res.status(400).json({ message: parsed.error.issues[0]?.message || 'Données invalides.' });
     }
     const d = parsed.data;
+    const clientIp = extractClientIp(req);
+    const [ipLimit, emailLimit] = await Promise.all([
+      checkDistributedRateLimit(`cites-reg-otp:ip:${clientIp}`, 10, 15 * 60),
+      checkDistributedRateLimit(`cites-reg-otp:email:${d.email.toLowerCase()}`, 4, 15 * 60),
+    ]);
+    if (!ipLimit.allowed || !emailLimit.allowed) {
+      return res.status(429).json({
+        message: 'Trop de demandes de vérification. Veuillez patienter quelques minutes avant de réessayer.',
+      });
+    }
 
     const applicantTypeCode = String(d.applicantType || 'PARTICULIER').trim().toUpperCase();
     const typeRes = await db.execute(sql`
@@ -3187,8 +3231,14 @@ export async function publicRequestCitesRegisterOtp(req: Request, res: Response)
     };
 
     await db.execute(sql`
-      INSERT INTO cites_email_otps (challenge_token, purpose, email, code_hash, payload, expires_at)
-      VALUES (${challengeToken}, 'REGISTER', ${d.email}, ${codeHash}, ${JSON.stringify(pendingPayload)}::jsonb, ${expiresAt}::timestamp)
+      UPDATE cites_email_otps
+      SET consumed_at = NOW()
+      WHERE LOWER(email) = LOWER(${d.email}) AND purpose = 'REGISTER' AND consumed_at IS NULL
+    `);
+
+    await db.execute(sql`
+      INSERT INTO cites_email_otps (challenge_token, purpose, email, code_hash, payload, ip_address, expires_at)
+      VALUES (${challengeToken}, 'REGISTER', ${d.email}, ${codeHash}, ${JSON.stringify(pendingPayload)}::jsonb, ${clientIp.slice(0, 128)}, ${expiresAt}::timestamp)
     `);
 
     const emailSent = await sendCitesOtpEmail(d.email, otpCode, 'REGISTER', `${d.firstName} ${d.lastName}`.trim());
@@ -3225,6 +3275,18 @@ export async function publicVerifyCitesRegisterOtp(req: Request, res: Response) 
       return res.status(400).json({ code: 'INVALID_CODE', message: 'Code à 6 chiffres invalide.' });
     }
 
+    const clientIp = extractClientIp(req);
+    const [ipLimit, tokenLimit] = await Promise.all([
+      checkDistributedRateLimit(`cites-reg-verify:ip:${clientIp}`, 15, 15 * 60),
+      checkDistributedRateLimit(`cites-reg-verify:tok:${parsed.data.challengeToken}`, 10, 15 * 60),
+    ]);
+    if (!ipLimit.allowed || !tokenLimit.allowed) {
+      return res.status(429).json({
+        code: 'TOO_MANY_ATTEMPTS',
+        message: 'Trop de tentatives. Veuillez patienter avant de réessayer.',
+      });
+    }
+
     const rowRes = await db.execute(sql`
       SELECT * FROM cites_email_otps
       WHERE challenge_token = ${parsed.data.challengeToken}
@@ -3245,9 +3307,18 @@ export async function publicVerifyCitesRegisterOtp(req: Request, res: Response) 
       });
     }
 
-    const expectedHash = hashCitesOtpCode(parsed.data.challengeToken, parsed.data.code);
-    if (expectedHash !== String(otpRow.code_hash)) {
+    if (!verifyCitesOtpCodeHash(parsed.data.challengeToken, parsed.data.code, String(otpRow.code_hash))) {
       const nextAttempts = Number(otpRow.attempts || 0) + 1;
+      if (nextAttempts >= 5) {
+        await db.execute(sql`
+          UPDATE cites_email_otps SET attempts = ${nextAttempts}, consumed_at = NOW() WHERE id = ${Number(otpRow.id)}
+        `);
+        return res.status(429).json({
+          code: 'TOO_MANY_ATTEMPTS',
+          message: 'Trop de tentatives incorrectes. Veuillez demander un nouveau code.',
+          remainingAttempts: 0,
+        });
+      }
       await db.execute(sql`
         UPDATE cites_email_otps SET attempts = ${nextAttempts} WHERE id = ${Number(otpRow.id)}
       `);
@@ -3337,6 +3408,7 @@ export async function publicVerifyCitesRegisterOtp(req: Request, res: Response) 
 }
 
 export async function publicRequestCitesPasswordResetOtp(req: Request, res: Response) {
+  const startedAt = Date.now();
   try {
     await ensureCitesTables();
     const resetPolicy = await isDomainPasswordResetAllowed('CITES');
@@ -3347,50 +3419,110 @@ export async function publicRequestCitesPasswordResetOtp(req: Request, res: Resp
     }
 
     const identifier = String(req.body?.identifier || '').trim();
-    if (identifier.length < 3) {
+    if (identifier.length < 3 || identifier.length > 254) {
       return res.status(400).json({ message: 'Veuillez saisir votre identifiant ou votre adresse e-mail.' });
+    }
+
+    const clientIp = extractClientIp(req);
+    const userAgent = extractRequestUserAgent(req);
+    const normalizedIdentifier = identifier.toLowerCase();
+    const [ipLimit, idLimit] = await Promise.all([
+      checkDistributedRateLimit(`cites-pwd-reset-req:ip:${clientIp}`, 10, 15 * 60),
+      checkDistributedRateLimit(`cites-pwd-reset-req:id:${normalizedIdentifier}`, 3, 15 * 60),
+    ]);
+    if (!ipLimit.allowed || !idLimit.allowed) {
+      return res.status(429).json({
+        message: 'Trop de demandes de réinitialisation. Veuillez patienter quelques minutes avant de réessayer.',
+      });
+    }
+
+    const isProd = process.env.NODE_ENV === 'production';
+    const hasSmtp = Boolean(resolvePasswordResetSmtpConfig() || resolveSmtpConfig());
+    if (isProd && !hasSmtp) {
+      return res.status(503).json({
+        message: "Impossible d'envoyer le code de réinitialisation par e-mail pour le moment.",
+      });
     }
 
     const userRes = await db.execute(sql`
       SELECT u.id, u.username, u.email, u.first_name, u.last_name
       FROM users u
       WHERE COALESCE(u.is_active, true) = true
+        AND COALESCE(u.is_suspended, false) = false
         AND (LOWER(u.email) = LOWER(${identifier}) OR LOWER(u.username) = LOWER(${identifier}))
       LIMIT 1
     `);
     const uRow = extractSqlRows(userRes)[0];
-    if (!uRow || !uRow.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(uRow.email))) {
-      return res.status(404).json({
-        message: 'Aucun compte actif avec une adresse e-mail valide ne correspond à cet identifiant.',
-      });
-    }
+    const hasValidEmail = Boolean(uRow && uRow.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(uRow.email)));
 
     const challengeToken = crypto.randomBytes(24).toString('hex');
-    const otpCode = generateSixDigitOtp();
-    const codeHash = hashCitesOtpCode(challengeToken, otpCode);
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-    const email = String(uRow.email).trim();
+    let devOtpCode: string | undefined;
+    let emailSent = hasSmtp;
 
-    await db.execute(sql`
-      INSERT INTO cites_email_otps (challenge_token, purpose, email, user_id, code_hash, expires_at)
-      VALUES (${challengeToken}, 'PASSWORD_RESET', ${email}, ${Number(uRow.id)}, ${codeHash}, ${expiresAt}::timestamp)
-    `);
+    if (hasValidEmail && uRow) {
+      const otpCode = generateSixDigitOtp();
+      const codeHash = hashCitesOtpCode(challengeToken, otpCode);
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      const email = String(uRow.email).trim();
 
-    const fullName = [uRow.first_name, uRow.last_name].filter(Boolean).join(' ').trim();
-    const emailSent = await sendCitesOtpEmail(email, otpCode, 'PASSWORD_RESET', fullName);
-    const isProd = process.env.NODE_ENV === 'production';
-    if (isProd && !emailSent) {
-      return res.status(503).json({
-        message: "Impossible d'envoyer le code de réinitialisation par e-mail pour le moment.",
+      // Invalider les anciens OTP de réinitialisation non consommés de cet utilisateur
+      await db.execute(sql`
+        UPDATE cites_email_otps
+        SET consumed_at = NOW()
+        WHERE user_id = ${Number(uRow.id)}
+          AND purpose = 'PASSWORD_RESET'
+          AND consumed_at IS NULL
+      `);
+
+      await db.execute(sql`
+        INSERT INTO cites_email_otps (challenge_token, purpose, email, user_id, code_hash, ip_address, expires_at)
+        VALUES (${challengeToken}, 'PASSWORD_RESET', ${email}, ${Number(uRow.id)}, ${codeHash}, ${clientIp.slice(0, 128)}, ${expiresAt}::timestamp)
+      `);
+
+      const fullName = [uRow.first_name, uRow.last_name].filter(Boolean).join(' ').trim();
+      if (isProd) {
+        // Envoi SMTP découplé en production (anti-énumération par temps de réponse OWASP)
+        void sendCitesOtpEmail(email, otpCode, 'PASSWORD_RESET', fullName).catch((mailErr) => {
+          console.error('[CITES] Échec envoi e-mail OTP mot de passe oublié:', mailErr);
+        });
+      } else {
+        emailSent = await sendCitesOtpEmail(email, otpCode, 'PASSWORD_RESET', fullName);
+        if (!emailSent) devOtpCode = otpCode;
+      }
+
+      await logCitesEvent({
+        permitId: null,
+        eventType: 'PASSWORD_RESET_REQUESTED',
+        actorUserId: Number(uRow.id),
+        actorName: fullName || String(uRow.username || email),
+        actorRole: 'cites-applicant',
+        details: {
+          ip: clientIp,
+          userAgent,
+          channel: 'cites-otp',
+        },
       });
+    } else {
+      console.warn(`[CITES-SECURITY] Demande reset mot de passe sur identifiant introuvable/inactif ip=${clientIp}`);
     }
+
+    // Temps de réponse plancher uniforme (anti-énumération temporelle)
+    const elapsedMs = Date.now() - startedAt;
+    if (elapsedMs < 180) {
+      await new Promise((resolve) => setTimeout(resolve, 180 - elapsedMs));
+    }
+
+    // Ne jamais divulguer si un compte existe ni l'e-mail réel d'un identifiant inconnu
+    const safeMaskedEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier)
+      ? maskEmailAddress(identifier)
+      : "l'adresse e-mail associée à votre compte";
 
     return res.status(200).json({
       challengeToken,
-      maskedEmail: maskEmailAddress(email),
+      maskedEmail: safeMaskedEmail,
       resendCooldownSeconds: 30,
       emailSent,
-      ...(!isProd && !emailSent ? { devOtpCode: otpCode } : {}),
+      ...(!isProd && devOtpCode ? { devOtpCode } : {}),
     });
   } catch (err) {
     console.error('[CITES] publicRequestCitesPasswordResetOtp failed:', err);
@@ -3411,6 +3543,19 @@ export async function publicVerifyCitesPasswordResetOtp(req: Request, res: Respo
       return res.status(400).json({ code: 'INVALID_CODE', message: 'Code à 6 chiffres invalide.' });
     }
 
+    const clientIp = extractClientIp(req);
+    const userAgent = extractRequestUserAgent(req);
+    const [ipLimit, tokenLimit] = await Promise.all([
+      checkDistributedRateLimit(`cites-pwd-reset-verify:ip:${clientIp}`, 15, 15 * 60),
+      checkDistributedRateLimit(`cites-pwd-reset-verify:tok:${parsed.data.challengeToken}`, 10, 15 * 60),
+    ]);
+    if (!ipLimit.allowed || !tokenLimit.allowed) {
+      return res.status(429).json({
+        code: 'TOO_MANY_ATTEMPTS',
+        message: 'Trop de tentatives. Veuillez patienter avant de réessayer.',
+      });
+    }
+
     const rowRes = await db.execute(sql`
       SELECT * FROM cites_email_otps
       WHERE challenge_token = ${parsed.data.challengeToken}
@@ -3419,24 +3564,56 @@ export async function publicVerifyCitesPasswordResetOtp(req: Request, res: Respo
     `);
     const otpRow = extractSqlRows(rowRes)[0];
     if (!otpRow || otpRow.consumed_at) {
-      return res.status(400).json({ code: 'EXPIRED', message: 'Session expirée. Veuillez recommencer.' });
+      return res.status(400).json({
+        code: 'INVALID_CODE',
+        message: 'Code invalide ou expiré. Vérifiez le code reçu ou demandez-en un nouveau.',
+      });
     }
     if (new Date(otpRow.expires_at).getTime() < Date.now()) {
+      await db.execute(sql`
+        UPDATE cites_email_otps SET consumed_at = NOW() WHERE id = ${Number(otpRow.id)}
+      `);
       return res.status(400).json({ code: 'EXPIRED', message: 'Ce code a expiré. Demandez un nouveau code.' });
     }
     if (Number(otpRow.attempts || 0) >= 5) {
+      await db.execute(sql`
+        UPDATE cites_email_otps SET consumed_at = NOW() WHERE id = ${Number(otpRow.id)}
+      `);
       return res.status(429).json({
         code: 'TOO_MANY_ATTEMPTS',
         message: 'Trop de tentatives incorrectes. Veuillez demander un nouveau code.',
       });
     }
 
-    const expectedHash = hashCitesOtpCode(parsed.data.challengeToken, parsed.data.code);
-    if (expectedHash !== String(otpRow.code_hash)) {
+    if (!verifyCitesOtpCodeHash(parsed.data.challengeToken, parsed.data.code, String(otpRow.code_hash))) {
       const nextAttempts = Number(otpRow.attempts || 0) + 1;
+      const locked = nextAttempts >= 5;
       await db.execute(sql`
-        UPDATE cites_email_otps SET attempts = ${nextAttempts} WHERE id = ${Number(otpRow.id)}
+        UPDATE cites_email_otps
+        SET attempts = ${nextAttempts},
+            consumed_at = ${locked ? sql`NOW()` : sql`consumed_at`}
+        WHERE id = ${Number(otpRow.id)}
       `);
+      await logCitesEvent({
+        permitId: null,
+        eventType: locked ? 'PASSWORD_RESET_OTP_LOCKED' : 'PASSWORD_RESET_OTP_FAILED',
+        actorUserId: otpRow.user_id ? Number(otpRow.user_id) : null,
+        actorName: String(otpRow.email || 'Utilisateur'),
+        actorRole: 'cites-applicant',
+        details: {
+          ip: clientIp,
+          userAgent,
+          attempts: nextAttempts,
+          remainingAttempts: Math.max(0, 5 - nextAttempts),
+        },
+      });
+      if (locked) {
+        return res.status(429).json({
+          code: 'TOO_MANY_ATTEMPTS',
+          message: 'Trop de tentatives incorrectes. Veuillez demander un nouveau code.',
+          remainingAttempts: 0,
+        });
+      }
       return res.status(400).json({
         code: 'INVALID_CODE',
         message: 'Ce code est incorrect.',
@@ -3467,6 +3644,16 @@ export async function publicConfirmCitesPasswordReset(req: Request, res: Respons
       return res.status(400).json({ message: parsed.error.issues[0]?.message || 'Mot de passe invalide.' });
     }
 
+    const clientIp = extractClientIp(req);
+    const userAgent = extractRequestUserAgent(req);
+    const [ipLimit, tokenLimit] = await Promise.all([
+      checkDistributedRateLimit(`cites-pwd-reset-confirm:ip:${clientIp}`, 15, 15 * 60),
+      checkDistributedRateLimit(`cites-pwd-reset-confirm:tok:${parsed.data.challengeToken}`, 5, 15 * 60),
+    ]);
+    if (!ipLimit.allowed || !tokenLimit.allowed) {
+      return res.status(429).json({ message: 'Trop de tentatives. Veuillez patienter avant de réessayer.' });
+    }
+
     const rowRes = await db.execute(sql`
       SELECT * FROM cites_email_otps
       WHERE challenge_token = ${parsed.data.challengeToken}
@@ -3478,23 +3665,78 @@ export async function publicConfirmCitesPasswordReset(req: Request, res: Respons
       return res.status(400).json({ message: 'Vérification expirée ou non confirmée. Veuillez recommencer.' });
     }
     if (new Date(otpRow.expires_at).getTime() < Date.now()) {
+      await db.execute(sql`
+        UPDATE cites_email_otps SET consumed_at = NOW() WHERE id = ${Number(otpRow.id)}
+      `);
       return res.status(400).json({ message: 'Le délai de réinitialisation a expiré. Veuillez recommencer.' });
     }
 
+    // Consommation atomique (empêche toute réutilisation concurrente du même jeton)
+    const consumeRes = await db.execute(sql`
+      UPDATE cites_email_otps
+      SET consumed_at = NOW()
+      WHERE id = ${Number(otpRow.id)}
+        AND consumed_at IS NULL
+        AND verified_at IS NOT NULL
+      RETURNING id
+    `);
+    if (extractSqlRows(consumeRes).length === 0) {
+      return res.status(400).json({ message: 'Cette session de réinitialisation a déjà été utilisée.' });
+    }
+
+    const resetUserId = Number(otpRow.user_id);
     const nextHash = await bcrypt.hash(parsed.data.newPassword, 10);
-    await db.execute(sql`
-      UPDATE users SET password = ${nextHash}, updated_at = NOW() WHERE id = ${Number(otpRow.user_id)}
+    await ensureNavMenuAndPasswordAuditSchema();
+    const updatedUserRes = await db.execute(sql`
+      UPDATE users
+      SET password = ${nextHash},
+          password_reset_count = COALESCE(password_reset_count, 0) + 1,
+          updated_at = NOW()
+      WHERE id = ${resetUserId}
+      RETURNING username, email, first_name, last_name, matricule
     `);
-    await db.execute(sql`
-      UPDATE cites_email_otps SET consumed_at = NOW() WHERE id = ${Number(otpRow.id)}
-    `);
+    const updatedAccount = extractSqlRows(updatedUserRes)[0];
+
+    // Révoquer toutes les sessions actives et WebSockets après changement de mot de passe
+    await revokeUserActiveSession(resetUserId).catch((err) => {
+      console.warn('[CITES] Révocation session post-reset échouée:', err);
+    });
+    disconnectReplacedUserSockets(
+      (req.app as any)?.io,
+      (req.app as any)?.userSockets,
+      resetUserId,
+      '__password_reset_revoked__',
+      {
+        code: 'SESSION_REVOKED',
+        reason: 'password_reset',
+        message: "Votre mot de passe vient d'être réinitialisé. Veuillez vous reconnecter.",
+      },
+    );
+
+    // Envoyer un e-mail de confirmation sécurité (sans mot de passe en clair)
+    if (updatedAccount?.email && updatedAccount?.username && isPasswordResetSmtpConfigured()) {
+      const recipientName = [updatedAccount.first_name, updatedAccount.last_name].filter(Boolean).join(' ').trim();
+      void sendPasswordChangedConfirmEmail({
+        toEmail: String(updatedAccount.email),
+        recipientName: recipientName || undefined,
+        username: String(updatedAccount.username),
+        matricule: updatedAccount.matricule ? String(updatedAccount.matricule) : null,
+      }).catch((mailErr) => {
+        console.error('[CITES] Échec envoi confirmation mot de passe modifié:', mailErr);
+      });
+    }
 
     await logCitesEvent({
       permitId: null,
       eventType: 'PASSWORD_RESET_COMPLETED',
-      actorUserId: Number(otpRow.user_id),
-      actorName: String(otpRow.email),
-      actorRole: 'user',
+      actorUserId: resetUserId,
+      actorName: [updatedAccount?.first_name, updatedAccount?.last_name].filter(Boolean).join(' ').trim() || String(otpRow.email),
+      actorRole: 'cites-applicant',
+      details: {
+        ip: clientIp,
+        userAgent,
+        sessionsRevoked: true,
+      },
     });
 
     return res.json({ success: true, message: 'Votre mot de passe a été réinitialisé avec succès.' });
@@ -3508,8 +3750,19 @@ export async function publicResendCitesOtp(req: Request, res: Response) {
   try {
     await ensureCitesTables();
     const challengeToken = String(req.body?.challengeToken || '').trim();
-    if (challengeToken.length < 10) {
+    if (challengeToken.length < 10 || challengeToken.length > 120) {
       return res.status(400).json({ message: 'Session de vérification invalide.' });
+    }
+
+    const clientIp = extractClientIp(req);
+    const [ipLimit, tokenLimit] = await Promise.all([
+      checkDistributedRateLimit(`cites-otp-resend:ip:${clientIp}`, 10, 15 * 60),
+      checkDistributedRateLimit(`cites-otp-resend:tok:${challengeToken}`, 4, 15 * 60),
+    ]);
+    if (!ipLimit.allowed || !tokenLimit.allowed) {
+      return res.status(429).json({
+        message: 'Trop de demandes de renvoi. Veuillez patienter quelques minutes.',
+      });
     }
 
     const rowRes = await db.execute(sql`
@@ -3517,7 +3770,11 @@ export async function publicResendCitesOtp(req: Request, res: Response) {
     `);
     const otpRow = extractSqlRows(rowRes)[0];
     if (!otpRow || otpRow.consumed_at) {
-      return res.status(400).json({ message: 'Cette session a expiré. Veuillez recommencer.' });
+      // Réponse neutre en cas de jeton inconnu (anti-énumération)
+      return res.json({
+        resendCooldownSeconds: 30,
+        emailSent: true,
+      });
     }
 
     const elapsedSec = Math.floor((Date.now() - new Date(otpRow.last_sent_at).getTime()) / 1000);
@@ -3534,21 +3791,30 @@ export async function publicResendCitesOtp(req: Request, res: Response) {
 
     await db.execute(sql`
       UPDATE cites_email_otps
-      SET code_hash = ${codeHash}, attempts = 0, last_sent_at = NOW(), expires_at = ${expiresAt}::timestamp
+      SET code_hash = ${codeHash}, attempts = 0, ip_address = ${clientIp.slice(0, 128)}, last_sent_at = NOW(), expires_at = ${expiresAt}::timestamp
       WHERE id = ${Number(otpRow.id)}
     `);
 
     const p = (otpRow.payload && typeof otpRow.payload === 'object' ? otpRow.payload : {}) as Record<string, any>;
     const fullName = [p.firstName, p.lastName].filter(Boolean).join(' ').trim();
-    const emailSent = await sendCitesOtpEmail(
-      String(otpRow.email),
-      otpCode,
-      otpRow.purpose === 'PASSWORD_RESET' ? 'PASSWORD_RESET' : 'REGISTER',
-      fullName
-    );
     const isProd = process.env.NODE_ENV === 'production';
-    if (isProd && !emailSent) {
-      return res.status(503).json({ message: "Impossible de renvoyer l'e-mail pour le moment." });
+    let emailSent = true;
+    if (isProd) {
+      void sendCitesOtpEmail(
+        String(otpRow.email),
+        otpCode,
+        otpRow.purpose === 'PASSWORD_RESET' ? 'PASSWORD_RESET' : 'REGISTER',
+        fullName
+      ).catch((mailErr) => {
+        console.error('[CITES] Échec renvoi OTP e-mail:', mailErr);
+      });
+    } else {
+      emailSent = await sendCitesOtpEmail(
+        String(otpRow.email),
+        otpCode,
+        otpRow.purpose === 'PASSWORD_RESET' ? 'PASSWORD_RESET' : 'REGISTER',
+        fullName
+      );
     }
 
     return res.json({
@@ -3577,6 +3843,16 @@ export async function publicRegisterCitesApplicant(req: Request, res: Response) 
       return res.status(400).json({ message: parsed.error.issues[0]?.message || 'Données invalides.' });
     }
     const d = parsed.data;
+    const clientIp = extractClientIp(req);
+    const [ipLimit, emailLimit] = await Promise.all([
+      checkDistributedRateLimit(`cites-reg-otp:ip:${clientIp}`, 10, 15 * 60),
+      checkDistributedRateLimit(`cites-reg-otp:email:${d.email.toLowerCase()}`, 4, 15 * 60),
+    ]);
+    if (!ipLimit.allowed || !emailLimit.allowed) {
+      return res.status(429).json({
+        message: 'Trop de demandes de vérification. Veuillez patienter quelques minutes avant de réessayer.',
+      });
+    }
 
     const applicantTypeCode = String(d.applicantType || 'PARTICULIER').trim().toUpperCase();
     const typeRes = await db.execute(sql`
