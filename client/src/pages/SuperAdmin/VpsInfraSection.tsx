@@ -175,11 +175,11 @@ interface CommandCatalogItem {
 
 const CMD_CAT_LABELS: Record<string, string> = {
   all: "Toutes",
-  disk: "Disque & Go",
-  system: "Système & RAM",
-  services: "Services & Logs",
+  disk: "Disque et Go",
+  system: "Système et RAM",
+  services: "Services et Logs",
   database: "PostgreSQL",
-  network: "Réseau & SSL",
+  network: "Réseau et SSL",
   security: "Sécurité",
   ssh_guide: "Accès SSH",
 };
@@ -384,7 +384,7 @@ export default function VpsInfraSection() {
         <div>
           <CardTitle className="text-base flex items-center gap-2">
             <Server className="h-4 w-4 text-emerald-700" />
-            Infrastructure VPS, Domaine, Stockage &amp; Console
+            Infrastructure VPS, Domaine, Stockage et Console
           </CardTitle>
           <CardDescription className="text-xs mt-0.5">
             {cfg
@@ -421,14 +421,14 @@ export default function VpsInfraSection() {
         {overviewQuery.isLoading ? (
           <div className="py-10 flex items-center justify-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
-            Collecte des caractéristiques VPS &amp; DNS en cours...
+            Collecte des caractéristiques VPS ET DNS en cours...
           </div>
         ) : (
           <Tabs value={subTab} onValueChange={setSubTab} className="space-y-3.5">
             <TabsList className="flex flex-wrap h-auto justify-start gap-1">
               <TabsTrigger value="vps" className="text-xs gap-1.5">
                 <Server className="h-3.5 w-3.5" />
-                VPS &amp; RAM
+                VPS ET RAM
               </TabsTrigger>
               <TabsTrigger value="storage" className="text-xs gap-1.5">
                 <TrendingUp className="h-3.5 w-3.5" />
@@ -436,7 +436,7 @@ export default function VpsInfraSection() {
               </TabsTrigger>
               <TabsTrigger value="domain" className="text-xs gap-1.5">
                 <Globe className="h-3.5 w-3.5" />
-                Domaine &amp; Paiements
+                Domaine et Paiements
               </TabsTrigger>
               <TabsTrigger value="console" className="text-xs gap-1.5">
                 <Terminal className="h-3.5 w-3.5" />
@@ -451,7 +451,7 @@ export default function VpsInfraSection() {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold uppercase tracking-wide text-slate-600 flex items-center gap-1.5">
                     <KeyRound className="h-3.5 w-3.5 text-amber-600" />
-                    Accès &amp; Coffre-fort VPS (AES-256)
+                    Accès et Coffre-fort VPS (AES-256)
                   </span>
                   <Badge variant="outline" className="text-[10px] font-mono">
                     {cfg?.provider} - {cfg?.vpsPlan}
@@ -461,7 +461,7 @@ export default function VpsInfraSection() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                   <div className="flex items-center justify-between gap-2 p-2 rounded border bg-background">
                     <div className="min-w-0">
-                      <div className="text-[10px] text-muted-foreground">IP &amp; Port SSH</div>
+                      <div className="text-[10px] text-muted-foreground">IP et Port SSH</div>
                       <div className="font-mono font-semibold truncate">
                         {cfg?.vpsIp}:{cfg?.sshPort}
                       </div>
@@ -858,7 +858,7 @@ export default function VpsInfraSection() {
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold uppercase tracking-wide text-slate-600 flex items-center gap-1.5">
                     <CreditCard className="h-3.5 w-3.5 text-emerald-700" />
-                    Abonnements, Paiements &amp; Échéances
+                    Abonnements, Paiements et Échéances
                   </span>
                   <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={openEditModal}>
                     Modifier les échéances
@@ -1093,7 +1093,7 @@ export default function VpsInfraSection() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               <Lock className="h-4 w-4 text-emerald-700" />
-              Configurer le VPS, le Domaine &amp; les Paiements
+              Configurer le VPS, le Domaine et les Paiements
             </DialogTitle>
             <DialogDescription className="text-xs">
               Les mots de passe saisis sont chiffrés en AES-256-GCM avant enregistrement en base de données. Laissez un champ mot de passe vide pour conserver l&apos;existant.
@@ -1211,7 +1211,7 @@ export default function VpsInfraSection() {
             {/* Gestion dynamique des abonnements & paiements */}
             <div className="border-t pt-3 space-y-2.5">
               <div className="flex items-center justify-between">
-                <Label className="text-xs font-semibold">Abonnements, Paiements &amp; Dates d&apos;expiration</Label>
+                <Label className="text-xs font-semibold">Abonnements, Paiements et Dates d&apos;expiration</Label>
                 <Button
                   type="button"
                   variant="outline"

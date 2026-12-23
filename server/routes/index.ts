@@ -51,6 +51,7 @@ import agentGradesRoutes from './agentGrades.routes.js';
 import settingRoutes from './settings.routes.js';
 import layerTablesRoutes from './layerTables.routes.js';
 import shapefileRoutes from './shapefile.routes.js';
+import sigWorkbenchRoutes from './sigWorkbench.routes.js';
 import speciesRoutes from './species.routes.js';
 import statsRoutes from './stats.routes.js';
 import archivesRoutes from './archives.routes.js';
@@ -203,6 +204,7 @@ export function createApiRouter(): Router {
   api.use('/zones', zonesRoutes);
   api.use('/amodiataires', amodiatairesRoutes);
   api.use('/shapefile', shapefileRoutes);
+  api.use('/sig-workbench', sigWorkbenchRoutes);
 
   // Routes pour les infractions, contrevenants, PV et fichiers associés
   api.use('/infractions', infractionsRoutes);

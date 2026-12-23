@@ -1,4 +1,5 @@
 import zlib from 'zlib';
+import { decodeTextBufferSmart, normalizeOriginalFilename } from './filenameEncoding.js';
 
 export interface ParsedSheet {
   name: string;
@@ -71,7 +72,7 @@ function colLettersToIndex(letters: string): number {
 /**
  * Lecteur ZIP minimal sans dépendance (supporte méthodes 0 STORE et 8 DEFLATE via zlib natif Node.js).
  */
-function unzipEntries(buffer: Buffer): Map<string, Buffer> {
+export function unzipEntries(buffer: Buffer): Map<string, Buffer> {
   const entries = new Map<string, Buffer>();
   if (buffer.length < 22) {
     throw new Error('Fichier XLSX invalide ou tronqué');
@@ -104,7 +105,8 @@ function unzipEntries(buffer: Buffer): Map<string, Buffer> {
     const extraLen = buffer.readUInt16LE(pos + 30);
     const commentLen = buffer.readUInt16LE(pos + 32);
     const localHeaderOffset = buffer.readUInt32LE(pos + 42);
-    const fileName = buffer.subarray(pos + 46, pos + 46 + fileNameLen).toString('utf8');
+    const rawNameBuf = buffer.subarray(pos + 46, pos + 46 + fileNameLen);
+    const fileName = normalizeOriginalFilename(decodeTextBufferSmart(rawNameBuf));
 
     pos += 46 + fileNameLen + extraLen + commentLen;
 
@@ -263,12 +265,7 @@ export function parseXlsxBuffer(buffer: Buffer): ParsedSheet[] {
 }
 
 export function parseCsvBuffer(buffer: Buffer): ParsedSheet[] {
-  let text = buffer.toString('utf8');
-  // Fallback Windows-1252 / Latin-1 si caractères de remplacement détectés
-  if (text.includes('\uFFFD')) {
-    text = buffer.toString('latin1');
-  }
-  text = text.replace(/^\uFEFF/, '');
+  const text = decodeTextBufferSmart(buffer);
 
   const firstNonEmptyLine = text.split(/\r?\n/).find((l) => l.trim().length > 0) || '';
   const semiCount = (firstNonEmptyLine.match(/;/g) || []).length;

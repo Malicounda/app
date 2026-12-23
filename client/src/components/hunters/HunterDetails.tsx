@@ -925,7 +925,7 @@ const handleDocumentSubmit = () => {
               <div className="overflow-x-auto">
                 <TabsList className="inline-grid grid-cols-3 min-w-[560px] w-full">
                   <TabsTrigger value="details">Informations</TabsTrigger>
-                  <TabsTrigger value="weapons">Armes & Documents</TabsTrigger>
+                  <TabsTrigger value="weapons">Armes et Documents</TabsTrigger>
                   <TabsTrigger value="permits">Permis ({Array.isArray(permits) ? permits.length : 0})</TabsTrigger>
                 </TabsList>
               </div>

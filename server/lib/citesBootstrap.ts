@@ -726,6 +726,52 @@ export async function ensureCitesTables(): Promise<void> {
       await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_cites_permit_items_permit ON cites_permit_items(permit_id)`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_cites_events_permit ON cites_events(permit_id, created_at DESC)`);
 
+      // Catalogue normalisé des produits Hors CITES & Arts/Divers (jamais mélangé avec cites_species ni rapport Genève)
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS cites_products (
+          id SERIAL PRIMARY KEY,
+          flux_category TEXT NOT NULL CHECK (flux_category IN ('HORS_CITES', 'ARTS_DIVERS')),
+          code TEXT NOT NULL UNIQUE,
+          label TEXT NOT NULL,
+          scientific_name TEXT,
+          default_unit TEXT NOT NULL DEFAULT 'kg',
+          category_group TEXT,
+          notes TEXT,
+          is_active BOOLEAN NOT NULL DEFAULT true,
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )
+      `);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_cites_products_flux ON cites_products(flux_category, is_active)`);
+
+      const initialProducts: ReadonlyArray<{
+        flux: 'HORS_CITES' | 'ARTS_DIVERS';
+        code: string;
+        label: string;
+        scientificName: string | null;
+        unit: string;
+        group: string;
+      }> = [
+        { flux: 'HORS_CITES', code: 'HC_CONCOMBRE_MER', label: 'Concombre de mer séché', scientificName: 'Holothuria spp.', unit: 'kg', group: 'Produits marins' },
+        { flux: 'HORS_CITES', code: 'HC_OISEAUX_NON_CITES', label: 'Oiseaux vivants hors annexe CITES', scientificName: 'Lamprotornis chalybaeus', unit: 'pièces', group: 'Faune hors annexe' },
+        { flux: 'HORS_CITES', code: 'HC_POISSON_SECHE', label: 'Poissons / produits halieutiques séchés hors CITES', scientificName: null, unit: 'kg', group: 'Produits marins' },
+        { flux: 'ARTS_DIVERS', code: 'ART_BOIS_SCULPTE', label: "Objets d'art en bois sculpté", scientificName: null, unit: 'pièces', group: 'Artisanat bois' },
+        { flux: 'ARTS_DIVERS', code: 'ART_VANNERIE', label: 'Vannerie et paniers artisanaux', scientificName: null, unit: 'pièces', group: 'Artisanat végétal' },
+        { flux: 'ARTS_DIVERS', code: 'ART_INSTRUMENTS', label: 'Instruments de musique traditionnels', scientificName: null, unit: 'pièces', group: 'Artisanat bois' },
+        { flux: 'ARTS_DIVERS', code: 'ART_POUDRE_MORINGA', label: 'Poudre de feuilles de Moringa', scientificName: 'Moringa oleifera', unit: 'kg', group: 'PFNL / Poudres' },
+        { flux: 'ARTS_DIVERS', code: 'ART_HIBISCUS_BISSAP', label: "Fleurs séchées d'Hibiscus (Bissap)", scientificName: 'Hibiscus sabdariffa', unit: 'kg', group: 'PFNL / Poudres' },
+        { flux: 'ARTS_DIVERS', code: 'ART_POUDRE_BAOBAB', label: 'Poudre de fruit de Baobab', scientificName: 'Adansonia digitata', unit: 'kg', group: 'PFNL / Poudres' },
+        { flux: 'ARTS_DIVERS', code: 'ART_HUILE_SOUMP', label: 'Huile de Soump (dattier du désert)', scientificName: 'Balanites aegyptiaca', unit: 'litres', group: 'PFNL / Huiles' },
+        { flux: 'ARTS_DIVERS', code: 'ART_HUILE_BAOBAB', label: 'Huile végétale de Baobab', scientificName: 'Adansonia digitata', unit: 'litres', group: 'PFNL / Huiles' },
+      ];
+      for (const prod of initialProducts) {
+        await db.execute(sql`
+          INSERT INTO cites_products (flux_category, code, label, scientific_name, default_unit, category_group)
+          VALUES (${prod.flux}, ${prod.code}, ${prod.label}, ${prod.scientificName}, ${prod.unit}, ${prod.group})
+          ON CONFLICT (code) DO NOTHING
+        `);
+      }
+
       // Seed postes frontaliers Sénégal (AIBD par défaut + administrables)
       await db.execute(sql`
         INSERT INTO cites_border_posts (code, name, post_type, region, address, is_default, is_active)

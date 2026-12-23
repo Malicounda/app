@@ -5,6 +5,8 @@ import { RadiusControl } from '@/components/RadiusControl';
 import '@/components/RadiusControl.css';
 import '@/styles/markers.css';
 import { resolveApiUrl } from '@/utils/environment';
+import { MAP_BASEMAP_OPTIONS, type MapBasemapId } from '../../../shared/mapMenuConfig';
+import { repairMojibakeText } from '../../../shared/textEncoding';
 // Ajouter le style CSS pour le motif de croix des zones inactives
 if (typeof window !== 'undefined' && !document.getElementById('inactive-zone-pattern-style')) {
   const style = document.createElement('style');
@@ -116,6 +118,7 @@ export interface MapComponentHandles {
   getMapCenter: () => L.LatLng | null;
   fitHuntingReportsBounds: () => void;
   fitRadiusKm: (km: number) => void;
+  focusLocation?: (lat: number, lon: number, label?: string, zoom?: number) => void;
 }
 
 import { DepartementProperties } from '@/lib/geoData';
@@ -188,6 +191,27 @@ export interface MapComponentProps {
   showLocalites?: boolean;
   showArrondissements?: boolean;
   useSatellite?: boolean;
+  basemap?: MapBasemapId;
+  sigWorkLayers?: Array<{
+    id: number;
+    name: string;
+    color: string;
+    fillOpacity: number;
+    fillPattern?: 'solid' | 'outline' | 'hatch' | 'cross' | 'dots' | 'vegetation';
+    pointSymbol?: 'dot' | 'pin' | 'target' | 'diamond' | 'triangle' | 'star';
+    pointSize?: number;
+    labelField: string | null;
+    showLabels: boolean;
+    isVisible: boolean;
+    surfaceHa: number;
+    perimeterKm: number;
+    geojson: GeoJSON.FeatureCollection;
+  }>;
+  sigHighlight?: { layerId: number; featureIndices: number[]; shouldZoom?: boolean } | null;
+  sigSelectMode?: boolean;
+  sigActiveLayerId?: number | null;
+  onSigFeatureClick?: (layerId: number, featureIndex: number, multiSelect: boolean) => void;
+  sigAvoidRect?: { left: number; top: number; width: number; height: number } | null;
   colorizeRegionsByStatus?: boolean;
   showAlerts?: boolean;
   alerts?: Array<{ id: number; title: string | null; message: string | null; nature: string | null; region: string | null; departement?: string | null; lat: number; lon: number; created_at: string; sender?: { first_name: string | null; last_name: string | null; phone: string | null; role?: string | null; region?: string | null; departement?: string | null; grade?: string | null; roleMetier?: string | null } }>;
@@ -295,6 +319,10 @@ interface LayersRef {
   protectedZonesVectorTiles?: any;
   baseOsm?: L.TileLayer;
   baseSatellite?: L.TileLayer;
+  baseGoogleHybrid?: L.TileLayer;
+  baseGoogleSatellite?: L.TileLayer;
+  baseGooglePlan?: L.TileLayer;
+  baseTopo?: L.TileLayer;
   baseOfflineOsm?: L.TileLayer;
   baseOfflineSatellite?: L.TileLayer;
 }
@@ -332,6 +360,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       showLocalites = false,
       showArrondissements = false,
       useSatellite = false,
+      basemap,
       showZics,
       showAmodiees,
       showParcVisite,
@@ -658,44 +687,54 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       };
     }, []);
 
-    // Basemap switcher when toggle changes OR connectivity changes
+    // Basemap switcher when toggle/basemap changes OR connectivity changes
+    const effectiveBasemap: MapBasemapId = basemap || (useSatellite ? 'satellite' : 'osm');
     useEffect(() => {
       const map = mapRef.current;
-      const baseOsm = layersRef.current.baseOsm;
-      const baseSatellite = layersRef.current.baseSatellite;
-      const baseOfflineOsm = layersRef.current.baseOfflineOsm;
-      const baseOfflineSatellite = layersRef.current.baseOfflineSatellite;
-      if (!map || !baseOsm || !baseSatellite) return;
+      const lr = layersRef.current;
+      if (!map || !lr.baseOsm || !lr.baseSatellite) return;
 
-      // Retirer toutes les couches de fond existantes
-      if (map.hasLayer(baseOsm)) map.removeLayer(baseOsm);
-      if (map.hasLayer(baseSatellite)) map.removeLayer(baseSatellite);
-      if (baseOfflineOsm && map.hasLayer(baseOfflineOsm)) map.removeLayer(baseOfflineOsm);
-      if (baseOfflineSatellite && map.hasLayer(baseOfflineSatellite)) map.removeLayer(baseOfflineSatellite);
-
-      // Toujours charger la couche hors ligne en arrière-plan (instantané et infaillible)
-      if (useSatellite && baseOfflineSatellite) {
-        baseOfflineSatellite.addTo(map);
-      } else if (baseOfflineOsm) {
-        baseOfflineOsm.addTo(map);
+      const allBaseLayers = [
+        lr.baseOsm,
+        lr.baseSatellite,
+        lr.baseGoogleHybrid,
+        lr.baseGoogleSatellite,
+        lr.baseGooglePlan,
+        lr.baseTopo,
+        lr.baseOfflineOsm,
+        lr.baseOfflineSatellite,
+      ];
+      for (const layer of allBaseLayers) {
+        if (layer && map.hasLayer(layer)) map.removeLayer(layer);
       }
 
-      // Si nous sommes connectés, charger la vraie carte par-dessus
+      const meta = MAP_BASEMAP_OPTIONS.find((o) => o.id === effectiveBasemap) || MAP_BASEMAP_OPTIONS[4];
+      // Couche hors ligne instantanée en arrière-plan
+      if (meta.isSatelliteLike && lr.baseOfflineSatellite) {
+        lr.baseOfflineSatellite.addTo(map);
+      } else if (lr.baseOfflineOsm) {
+        lr.baseOfflineOsm.addTo(map);
+      }
+
+      // Couche en ligne sélectionnée
       if (isOnlineMap) {
-        if (useSatellite) {
-          baseSatellite.addTo(map);
-        } else {
-          baseOsm.addTo(map);
-        }
+        const layerById: Record<MapBasemapId, L.TileLayer | undefined> = {
+          osm: lr.baseOsm,
+          satellite: lr.baseSatellite,
+          google_hybrid: lr.baseGoogleHybrid,
+          google_satellite: lr.baseGoogleSatellite,
+          google_plan: lr.baseGooglePlan,
+          topo: lr.baseTopo,
+        };
+        (layerById[effectiveBasemap] || lr.baseOsm).addTo(map);
       }
 
-      // Satellite toujours limité à 100m (zoom 17) ; OSM jusqu'à 5m (zoom 22) en ligne, 50m (zoom 18) hors ligne.
-      const targetMaxZoom = useSatellite ? 17 : (isOnlineMap ? 22 : 18);
+      const targetMaxZoom = isOnlineMap ? meta.maxZoom : (meta.isSatelliteLike ? 17 : 18);
       map.setMaxZoom(targetMaxZoom);
       if (map.getZoom() > targetMaxZoom) {
         map.setZoom(targetMaxZoom);
       }
-    }, [useSatellite, isOnlineMap]);
+    }, [effectiveBasemap, isOnlineMap]);
 
     useImperativeHandle(ref, () => ({
       getMapCenter: () => {
@@ -703,6 +742,11 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           return mapRef.current.getCenter();
         }
         return null;
+      },
+      getMapView: () => {
+        if (!mapRef.current) return null;
+        const c = mapRef.current.getCenter();
+        return { center: [c.lat, c.lng] as [number, number], zoom: mapRef.current.getZoom() };
       },
       fitHuntingReportsBounds: () => {
         const map = mapRef.current;
@@ -740,8 +784,377 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         } catch (e) {
           console.warn('[MapComponent] fitRadiusKm failed:', e);
         }
-      }
+      },
+      focusLocation: (lat: number, lon: number, label?: string, zoom = 13) => {
+        const map = mapRef.current;
+        if (!map || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
+        try {
+          map.setView([lat, lon], Math.min(zoom, map.getMaxZoom() || 18), { animate: true });
+          const prevPin = (map as any).__sigSearchPin as L.CircleMarker | undefined;
+          if (prevPin && map.hasLayer(prevPin)) map.removeLayer(prevPin);
+          const pin = L.circleMarker([lat, lon], {
+            radius: 8,
+            color: '#0b3d2e',
+            weight: 3,
+            fillColor: '#10b981',
+            fillOpacity: 0.9,
+          }).addTo(map);
+          pin.bindPopup(`<strong>Point GPS</strong><br/>${lat.toFixed(5)}, ${lon.toFixed(5)}`).openPopup();
+          (map as any).__sigSearchPin = pin;
+        } catch (e) {
+          console.warn('[MapComponent] focusLocation failed:', e);
+        }
+      },
+      zoomToGeoJson: (geojson: GeoJSON.FeatureCollection) => {
+        const map = mapRef.current;
+        if (!map || !geojson?.features?.length) return;
+        try {
+          const temp = L.geoJSON(geojson as any);
+          const bounds = temp.getBounds();
+          if (bounds && bounds.isValid()) {
+            map.fitBounds(bounds, { padding: [55, 55], maxZoom: 16, animate: true });
+          }
+        } catch (e) {
+          console.warn('[MapComponent] zoomToGeoJson failed:', e);
+        }
+      },
     }));
+
+    // Rendu dynamique des couches de travail SIG (SHP / KML / KMZ / Résultats + surbrillance jaune QGIS + sélection directe)
+    const sigWorkGroupRef = useRef<L.LayerGroup | null>(null);
+    const sigSvgRendererRef = useRef<L.SVG | null>(null);
+    const sigSelectModeRef = useRef<boolean>(false);
+    const onSigFeatureClickRef = useRef<MapComponentProps['onSigFeatureClick']>(undefined);
+    const lastZoomedSigHighlightRef = useRef<string>('');
+
+    useEffect(() => {
+      sigSelectModeRef.current = Boolean((props as any).sigSelectMode);
+      onSigFeatureClickRef.current = (props as any).onSigFeatureClick;
+      const mapEl = mapRef.current?.getContainer();
+      if (mapEl) {
+        mapEl.style.cursor = sigSelectModeRef.current ? 'crosshair' : '';
+      }
+      return () => {
+        if (mapEl && sigSelectModeRef.current) {
+          mapEl.style.cursor = '';
+        }
+      };
+    }, [(props as any).sigSelectMode, (props as any).onSigFeatureClick, mapReady]);
+
+    useEffect(() => {
+      const map = mapRef.current;
+      if (!map) return;
+      if (!map.getPane('sigWorkPane')) {
+        map.createPane('sigWorkPane');
+      }
+      const sigPaneEl = map.getPane('sigWorkPane');
+      if (sigPaneEl) {
+        sigPaneEl.style.zIndex = '695';
+        sigPaneEl.style.pointerEvents = 'auto';
+      }
+      if (!sigSvgRendererRef.current) {
+        sigSvgRendererRef.current = L.svg({ pane: 'sigWorkPane' });
+      }
+      if (!map.hasLayer(sigSvgRendererRef.current)) {
+        sigSvgRendererRef.current.addTo(map);
+      }
+      if (sigWorkGroupRef.current && map.hasLayer(sigWorkGroupRef.current)) {
+        map.removeLayer(sigWorkGroupRef.current);
+      }
+      const list = (props as any).sigWorkLayers as MapComponentProps['sigWorkLayers'];
+      const highlight = (props as any).sigHighlight as MapComponentProps['sigHighlight'];
+      const selectMode = Boolean((props as any).sigSelectMode);
+      const activeLayerId = (props as any).sigActiveLayerId as number | null | undefined;
+      if (!Array.isArray(list) || list.length === 0) {
+        sigWorkGroupRef.current = null;
+        return;
+      }
+
+      // Injecter/mettre à jour les motifs vectoriels SVG (hachures, croix, points, verdure) dans le SVG de sigWorkPane
+      const svgEl = (sigSvgRendererRef.current as any)?._container as SVGSVGElement | undefined;
+      const patternUrlByLayer = new Map<number, string>();
+      if (svgEl) {
+        const SVG_NS = 'http://www.w3.org/2000/svg';
+        let defs = svgEl.querySelector('defs[data-sig-patterns="1"]') as SVGDefsElement | null;
+        if (!defs) {
+          defs = document.createElementNS(SVG_NS, 'defs');
+          defs.setAttribute('data-sig-patterns', '1');
+          svgEl.insertBefore(defs, svgEl.firstChild);
+        }
+        defs.innerHTML = '';
+        for (const wl of list) {
+          const pat = wl.fillPattern || 'solid';
+          if (pat === 'solid' || pat === 'outline') continue;
+          const color = wl.color || '#dc2626';
+          const safeId = `sig-pat-${String(wl.id).replace(/[^a-zA-Z0-9_-]/g, 'm')}-${pat}`;
+          const patternEl = document.createElementNS(SVG_NS, 'pattern');
+          patternEl.setAttribute('id', safeId);
+          patternEl.setAttribute('patternUnits', 'userSpaceOnUse');
+
+          if (pat === 'hatch') {
+            patternEl.setAttribute('width', '8');
+            patternEl.setAttribute('height', '8');
+            patternEl.setAttribute('patternTransform', 'rotate(45)');
+            const bg = document.createElementNS(SVG_NS, 'rect');
+            bg.setAttribute('width', '8');
+            bg.setAttribute('height', '8');
+            bg.setAttribute('fill', color);
+            bg.setAttribute('fill-opacity', '0.12');
+            const line = document.createElementNS(SVG_NS, 'line');
+            line.setAttribute('x1', '0');
+            line.setAttribute('y1', '0');
+            line.setAttribute('x2', '0');
+            line.setAttribute('y2', '8');
+            line.setAttribute('stroke', color);
+            line.setAttribute('stroke-width', '2.2');
+            patternEl.appendChild(bg);
+            patternEl.appendChild(line);
+          } else if (pat === 'cross') {
+            patternEl.setAttribute('width', '10');
+            patternEl.setAttribute('height', '10');
+            const bg = document.createElementNS(SVG_NS, 'rect');
+            bg.setAttribute('width', '10');
+            bg.setAttribute('height', '10');
+            bg.setAttribute('fill', color);
+            bg.setAttribute('fill-opacity', '0.10');
+            const path = document.createElementNS(SVG_NS, 'path');
+            path.setAttribute('d', 'M2.5 5H7.5M5 2.5V7.5');
+            path.setAttribute('stroke', color);
+            path.setAttribute('stroke-width', '1.5');
+            path.setAttribute('stroke-linecap', 'round');
+            patternEl.appendChild(bg);
+            patternEl.appendChild(path);
+          } else if (pat === 'dots') {
+            patternEl.setAttribute('width', '9');
+            patternEl.setAttribute('height', '9');
+            const bg = document.createElementNS(SVG_NS, 'rect');
+            bg.setAttribute('width', '9');
+            bg.setAttribute('height', '9');
+            bg.setAttribute('fill', color);
+            bg.setAttribute('fill-opacity', '0.10');
+            const dot = document.createElementNS(SVG_NS, 'circle');
+            dot.setAttribute('cx', '4.5');
+            dot.setAttribute('cy', '4.5');
+            dot.setAttribute('r', '1.8');
+            dot.setAttribute('fill', color);
+            patternEl.appendChild(bg);
+            patternEl.appendChild(dot);
+          } else if (pat === 'vegetation') {
+            patternEl.setAttribute('width', '16');
+            patternEl.setAttribute('height', '16');
+            const bg = document.createElementNS(SVG_NS, 'rect');
+            bg.setAttribute('width', '16');
+            bg.setAttribute('height', '16');
+            bg.setAttribute('fill', color);
+            bg.setAttribute('fill-opacity', '0.18');
+            const tuft = document.createElementNS(SVG_NS, 'path');
+            tuft.setAttribute('d', 'M5 12L7 7.5M8 12V6M11 12L9 7.5M4.5 12.2H11.5');
+            tuft.setAttribute('stroke', color);
+            tuft.setAttribute('stroke-width', '1.35');
+            tuft.setAttribute('stroke-linecap', 'round');
+            patternEl.appendChild(bg);
+            patternEl.appendChild(tuft);
+          }
+          defs.appendChild(patternEl);
+          patternUrlByLayer.set(wl.id, `url(#${safeId})`);
+        }
+      }
+
+      const group = L.layerGroup();
+      const highlightBounds: L.LatLngBounds[] = [];
+
+      // Ordre d'empilement QGIS : la couche du haut de la liste (index 0) est dessinée AU-DESSUS.
+      // En mode sélection, la couche active est toujours placée tout au-dessus et seule interactive.
+      const ordered = [...list].reverse();
+      if (selectMode && activeLayerId != null) {
+        ordered.sort((a, b) => (a.id === activeLayerId ? 1 : b.id === activeLayerId ? -1 : 0));
+      }
+      const hasVisibleActiveLayer =
+        activeLayerId != null && list.some((l) => l.id === activeLayerId && l.isVisible && (l.geojson?.features?.length || 0) > 0);
+
+      for (const wl of ordered) {
+        if (!wl.isVisible || !wl.geojson?.features?.length) continue;
+        const isTargetForSelect = !selectMode || !hasVisibleActiveLayer || wl.id === activeLayerId;
+        const hlSet =
+          highlight && highlight.layerId === wl.id && Array.isArray(highlight.featureIndices)
+            ? new Set(highlight.featureIndices)
+            : null;
+        const indexedGeo = {
+          type: 'FeatureCollection',
+          features: wl.geojson.features.map((f, idx) => ({
+            ...f,
+            properties: { ...(f.properties || {}), __sigIdx: idx },
+          })),
+        };
+        const pat = wl.fillPattern || 'solid';
+        const patUrl = patternUrlByLayer.get(wl.id);
+        const layer = L.geoJSON(indexedGeo as any, {
+          pane: 'sigWorkPane',
+          interactive: isTargetForSelect,
+          bubblingMouseEvents: !selectMode,
+          style: (feature) => {
+            const idx = Number((feature?.properties as any)?.__sigIdx ?? -1);
+            const isHl = Boolean(hlSet && hlSet.has(idx));
+            if (isHl) {
+              return {
+                renderer: sigSvgRendererRef.current || undefined,
+                pane: 'sigWorkPane',
+                interactive: isTargetForSelect,
+                bubblingMouseEvents: !selectMode,
+                color: '#ca8a04',
+                weight: 4,
+                fillColor: '#facc15',
+                fillOpacity: 0.68,
+              };
+            }
+            if (pat === 'outline') {
+              return {
+                renderer: sigSvgRendererRef.current || undefined,
+                pane: 'sigWorkPane',
+                interactive: isTargetForSelect,
+                bubblingMouseEvents: !selectMode,
+                color: wl.color || '#dc2626',
+                weight: 2.8,
+                fill: true,
+                fillColor: wl.color || '#dc2626',
+                fillOpacity: 0.01,
+              };
+            }
+            if (patUrl) {
+              return {
+                renderer: sigSvgRendererRef.current || undefined,
+                pane: 'sigWorkPane',
+                interactive: isTargetForSelect,
+                bubblingMouseEvents: !selectMode,
+                color: wl.color || '#dc2626',
+                weight: 2.5,
+                fillColor: patUrl,
+                fillOpacity: 0.92,
+              };
+            }
+            return {
+              renderer: sigSvgRendererRef.current || undefined,
+              pane: 'sigWorkPane',
+              interactive: isTargetForSelect,
+              bubblingMouseEvents: !selectMode,
+              color: wl.color || '#dc2626',
+              weight: 2.5,
+              fillColor: wl.color || '#dc2626',
+              fillOpacity: Number.isFinite(wl.fillOpacity) ? wl.fillOpacity : 0.32,
+            };
+          },
+          pointToLayer: (feature, latlng) => {
+            const idx = Number((feature?.properties as any)?.__sigIdx ?? -1);
+            const isHl = Boolean(hlSet && hlSet.has(idx));
+            const sym = wl.pointSymbol || 'dot';
+            const fill = isHl ? '#facc15' : (wl.color || '#dc2626');
+            const stroke = isHl ? '#ca8a04' : '#ffffff';
+            const baseSize = Number.isFinite(wl.pointSize) ? Number(wl.pointSize) : 14;
+
+            // Utiliser un L.marker SVG plein pour TOUS les symboles de point (y compris 'dot')
+            // afin que L.geoJSON.style() (destiné aux polygones) ne puisse jamais écraser fillOpacity par 0.32
+            const sz = (sym === 'pin' ? baseSize + 10 : sym === 'dot' ? baseSize + 2 : baseSize + 4) + (isHl ? 5 : 0);
+            let innerSvg = '';
+            if (sym === 'dot') {
+              innerSvg = `<circle cx="12" cy="12" r="8.2" fill="${fill}" stroke="${stroke}" stroke-width="2.4"/>`;
+            } else if (sym === 'pin') {
+              innerSvg = `<path d="M12 2C7.86 2 4.5 5.36 4.5 9.5C4.5 14.9 12 22.5 12 22.5C12 22.5 19.5 14.9 19.5 9.5C19.5 5.36 16.14 2 12 2Z" fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="9.5" r="3" fill="${stroke}"/>`;
+            } else if (sym === 'target') {
+              innerSvg = `<circle cx="12" cy="12" r="7.5" fill="${fill}" fill-opacity="0.22" stroke="${fill}" stroke-width="2"/><path d="M12 2.5V6.5M12 17.5V21.5M2.5 12H6.5M17.5 12H21.5" stroke="${fill}" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="3.4" fill="${fill}" stroke="${stroke}" stroke-width="1.4"/>`;
+            } else if (sym === 'diamond') {
+              innerSvg = `<polygon points="12,2.5 21.5,12 12,21.5 2.5,12" fill="${fill}" stroke="${stroke}" stroke-width="1.9" stroke-linejoin="round"/>`;
+            } else if (sym === 'triangle') {
+              innerSvg = `<polygon points="12,3 21.5,20 2.5,20" fill="${fill}" stroke="${stroke}" stroke-width="1.9" stroke-linejoin="round"/>`;
+            } else {
+              innerSvg = `<polygon points="12,2.2 14.9,8.4 21.6,9.2 16.6,13.9 17.9,20.6 12,17.3 6.1,20.6 7.4,13.9 2.4,9.2 9.1,8.4" fill="${fill}" stroke="${stroke}" stroke-width="1.6" stroke-linejoin="round"/>`;
+            }
+            const html = `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" style="display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.45));">${innerSvg}</svg>`;
+            return L.marker(latlng, {
+              pane: 'sigWorkPane',
+              interactive: isTargetForSelect,
+              bubblingMouseEvents: !selectMode,
+              icon: L.divIcon({
+                className: '',
+                html,
+                iconSize: [sz, sz],
+                iconAnchor: sym === 'pin' ? [sz / 2, sz] : [sz / 2, sz / 2],
+              }),
+            });
+          },
+          onEachFeature: (feature, leafletLayer) => {
+            const rawProps = (feature?.properties || {}) as Record<string, any>;
+            const idx = Number(rawProps.__sigIdx ?? -1);
+            if (hlSet && hlSet.has(idx) && typeof (leafletLayer as any).getBounds === 'function') {
+              try {
+                const b = (leafletLayer as any).getBounds();
+                if (b && b.isValid()) highlightBounds.push(b);
+              } catch {}
+            } else if (hlSet && hlSet.has(idx) && typeof (leafletLayer as any).getLatLng === 'function') {
+              try {
+                const ll = (leafletLayer as any).getLatLng();
+                if (ll) highlightBounds.push(L.latLngBounds([ll, ll]));
+              } catch {}
+            }
+            const cleanEntries = Object.entries(rawProps).filter(([k]) => k !== '__sigIdx');
+            const lblKey = wl.labelField && rawProps[wl.labelField] !== undefined ? wl.labelField : cleanEntries[0]?.[0];
+            const cleanLayerName = repairMojibakeText(wl.name);
+            const lblVal = repairMojibakeText(lblKey ? String(rawProps[lblKey] ?? '') : cleanLayerName);
+            if (wl.showLabels && lblVal) {
+              leafletLayer.bindTooltip(lblVal, { permanent: true, direction: 'center', className: 'text-[11px] font-bold' });
+            }
+            if (selectMode) {
+              if (isTargetForSelect) {
+                leafletLayer.on('click', (ev: any) => {
+                  if (ev?.originalEvent) {
+                    L.DomEvent.stop(ev.originalEvent);
+                  }
+                  L.DomEvent.stopPropagation(ev);
+                  const multi = Boolean(ev?.originalEvent?.shiftKey || ev?.originalEvent?.ctrlKey || ev?.originalEvent?.metaKey);
+                  onSigFeatureClickRef.current?.(wl.id, idx, multi);
+                });
+              }
+            } else {
+              const rows = cleanEntries
+                .slice(0, 8)
+                .map(([k, v]) => `<div><strong>${repairMojibakeText(k)}:</strong> ${repairMojibakeText(String(v ?? '-'))}</div>`)
+                .join('');
+              leafletLayer.bindPopup(
+                `<div style="font-size:12px;max-width:240px;">
+                  <div style="font-weight:700;color:${wl.color || '#dc2626'};margin-bottom:4px;">${cleanLayerName}</div>
+                  <div style="font-size:11px;color:#475569;margin-bottom:4px;">${wl.surfaceHa.toLocaleString('fr-FR')} ha - ${wl.perimeterKm.toLocaleString('fr-FR')} km</div>
+                  ${rows}
+                </div>`
+              );
+            }
+          },
+        });
+        layer.addTo(group);
+      }
+      group.addTo(map);
+      sigWorkGroupRef.current = group;
+
+      const hlKey = highlight ? `${highlight.layerId}:${[...highlight.featureIndices].sort((a, b) => a - b).join(',')}` : '';
+      if (!hlKey) {
+        lastZoomedSigHighlightRef.current = '';
+      } else if (highlight?.shouldZoom !== false && highlightBounds.length > 0 && lastZoomedSigHighlightRef.current !== hlKey) {
+        lastZoomedSigHighlightRef.current = hlKey;
+        try {
+          const combined = highlightBounds.reduce(
+            (acc, b) => acc.extend(b),
+            L.latLngBounds(highlightBounds[0].getSouthWest(), highlightBounds[0].getNorthEast())
+          );
+          if (combined.isValid()) {
+            map.fitBounds(combined, { padding: [60, 60], maxZoom: 15, animate: true });
+          }
+        } catch {}
+      }
+
+      return () => {
+        if (sigWorkGroupRef.current && map.hasLayer(sigWorkGroupRef.current)) {
+          map.removeLayer(sigWorkGroupRef.current);
+        }
+      };
+    }, [(props as any).sigWorkLayers, (props as any).sigHighlight, (props as any).sigSelectMode, (props as any).sigActiveLayerId, mapReady]);
 
     useEffect(() => {
       const existingMap = mapRef.current;
@@ -824,6 +1237,52 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
 
       layersRef.current.baseOsm = osmLayer;
       layersRef.current.baseSatellite = satelliteLayer;
+
+      // Fonds Google & Topographique (sélecteur Fond de carte)
+      layersRef.current.baseGoogleHybrid = L.tileLayer(
+        'https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+        {
+          minZoom: 5,
+          maxZoom: 20,
+          subdomains: ['0', '1', '2', '3'],
+          attribution: '© Google',
+          zIndex: 2,
+          crossOrigin: true,
+        }
+      );
+      layersRef.current.baseGoogleSatellite = L.tileLayer(
+        'https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
+        {
+          minZoom: 5,
+          maxZoom: 20,
+          subdomains: ['0', '1', '2', '3'],
+          attribution: '© Google',
+          zIndex: 2,
+          crossOrigin: true,
+        }
+      );
+      layersRef.current.baseGooglePlan = L.tileLayer(
+        'https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+        {
+          minZoom: 5,
+          maxZoom: 20,
+          subdomains: ['0', '1', '2', '3'],
+          attribution: '© Google',
+          zIndex: 2,
+          crossOrigin: true,
+        }
+      );
+      layersRef.current.baseTopo = L.tileLayer(
+        'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+        {
+          minZoom: 5,
+          maxNativeZoom: 17,
+          maxZoom: 17,
+          attribution: '© OpenTopoMap',
+          zIndex: 2,
+          crossOrigin: true,
+        }
+      );
 
       // Couche hors ligne : Tuiles OSM
       const offlineOsmLayer = L.tileLayer('/tiles/osm/{z}/{x}/{y}.png', {
@@ -1230,6 +1689,14 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         if (layersRef.current.baseSatellite && map.hasLayer(layersRef.current.baseSatellite)) {
           map.removeLayer(layersRef.current.baseSatellite);
         }
+        [
+          layersRef.current.baseGoogleHybrid,
+          layersRef.current.baseGoogleSatellite,
+          layersRef.current.baseGooglePlan,
+          layersRef.current.baseTopo,
+        ].forEach((bl) => {
+          if (bl && map.hasLayer(bl)) map.removeLayer(bl);
+        });
         map.remove();
         mapRef.current = null;
         mapInitializedRef.current = false;
@@ -4475,27 +4942,60 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         {(showLegendStatuses ||
           (Array.isArray(props.dynamicLegendItems)
             ? props.dynamicLegendItems.length > 0
-            : (showLegendZics || showLegendAmodiees || showLegendParcVisite || showLegendRegulation))) && (
-          <div style={{ position: 'absolute', zIndex: 1200, ...(legendPos ? { left: legendPos.left, top: legendPos.top } : { left: 16, bottom: (typeof window !== 'undefined' && window.innerWidth < 768) ? 80 : 20 }) }}>
-            <Legend
-              showStatuses={showLegendStatuses}
-              showZics={showLegendZics}
-              showAmodiees={showLegendAmodiees}
-              showParcVisite={showLegendParcVisite}
-              showRegulation={showLegendRegulation}
-              statusColors={{ open: '#34D399', partial: '#FBBF24', closed: '#EF4444' }}
-              zicsColor={props.zoneTypeColors?.zic || "#3B82F6"}
-              amodieesColor={props.zoneTypeColors?.amodiee || "#F472B6"}
-              parcVisiteColor={props.zoneTypeColors?.parc_visite || "#f59e0b"}
-              regulationColor={props.zoneTypeColors?.regulation || "#dc2626"}
-              dynamicItems={
-                Array.isArray(props.dynamicLegendItems) && !props.minimal && !props.hideLegendForHunterGuide
-                  ? props.dynamicLegendItems
-                  : undefined
-              }
-            />
-          </div>
-        )}
+            : (showLegendZics || showLegendAmodiees || showLegendParcVisite || showLegendRegulation))) && (() => {
+          const avoid = (props as any).sigAvoidRect as { left: number; top: number; width: number; height: number } | null | undefined;
+          const mapEl = mapRef.current?.getContainer();
+          const containerW = mapEl?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1200);
+          const containerH = mapEl?.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 720);
+          const legW = 210;
+          const legH = 140;
+          let posStyle: React.CSSProperties = legendPos
+            ? { left: legendPos.left, top: legendPos.top }
+            : { left: 16, bottom: (typeof window !== 'undefined' && window.innerWidth < 768) ? 80 : 20 };
+
+          if (avoid && avoid.width > 0 && avoid.height > 0) {
+            const curLeft = legendPos ? legendPos.left : 16;
+            const curTop = legendPos ? legendPos.top : Math.max(12, containerH - legH - 20);
+            const overlaps =
+              curLeft < avoid.left + avoid.width + 10 &&
+              curLeft + legW > avoid.left - 10 &&
+              curTop < avoid.top + avoid.height + 10 &&
+              curTop + legH > avoid.top - 10;
+            if (overlaps) {
+              const rightCandidate = avoid.left + avoid.width + 14;
+              const leftCandidate = avoid.left - legW - 14;
+              const nextLeft =
+                rightCandidate + legW < containerW - 70
+                  ? rightCandidate
+                  : leftCandidate >= 12
+                    ? leftCandidate
+                    : Math.max(12, containerW - legW - 84);
+              posStyle = { left: nextLeft, top: Math.min(Math.max(16, curTop), Math.max(16, containerH - legH - 64)) };
+            }
+          }
+
+          return (
+            <div style={{ position: 'absolute', zIndex: 1030, transition: 'left 160ms ease, top 160ms ease', ...posStyle }}>
+              <Legend
+                showStatuses={showLegendStatuses}
+                showZics={showLegendZics}
+                showAmodiees={showLegendAmodiees}
+                showParcVisite={showLegendParcVisite}
+                showRegulation={showLegendRegulation}
+                statusColors={{ open: '#34D399', partial: '#FBBF24', closed: '#EF4444' }}
+                zicsColor={props.zoneTypeColors?.zic || "#3B82F6"}
+                amodieesColor={props.zoneTypeColors?.amodiee || "#F472B6"}
+                parcVisiteColor={props.zoneTypeColors?.parc_visite || "#f59e0b"}
+                regulationColor={props.zoneTypeColors?.regulation || "#dc2626"}
+                dynamicItems={
+                  Array.isArray(props.dynamicLegendItems) && !props.minimal && !props.hideLegendForHunterGuide
+                    ? props.dynamicLegendItems
+                    : undefined
+                }
+              />
+            </div>
+          );
+        })()}
       </div>
     );
   }

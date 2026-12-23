@@ -50,7 +50,7 @@ export default function AlertesPublicPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
           <article className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
             <MapPinned className="w-8 h-8 text-amber-700" />
-            <h2 className="mt-4 text-lg font-semibold text-slate-900">Feux de brousse & braconnage</h2>
+            <h2 className="mt-4 text-lg font-semibold text-slate-900">Feux de brousse et braconnage</h2>
             <p className="mt-2 text-sm text-slate-600 leading-relaxed">
               Remontée géolocalisée des feux de brousse, incidents de braconnage et atteintes aux ressources forestières
               pour orienter l&apos;intervention rapide.
@@ -59,7 +59,7 @@ export default function AlertesPublicPage() {
 
           <article className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
             <Camera className="w-8 h-8 text-amber-700" />
-            <h2 className="mt-4 text-lg font-semibold text-slate-900">Zoonoses & pièces jointes</h2>
+            <h2 className="mt-4 text-lg font-semibold text-slate-900">Zoonoses et pièces jointes</h2>
             <p className="mt-2 text-sm text-slate-600 leading-relaxed">
               Documentation par photographies et fiches de terrain des événements sanitaires, dont la veille sur les
               maladies par zoonose touchant la faune.
@@ -77,7 +77,7 @@ export default function AlertesPublicPage() {
 
           <article className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
             <Radio className="w-8 h-8 text-amber-700" />
-            <h2 className="mt-4 text-lg font-semibold text-slate-900">Cartographie sanitaire & FDS</h2>
+            <h2 className="mt-4 text-lg font-semibold text-slate-900">Cartographie sanitaire et FDS</h2>
             <p className="mt-2 text-sm text-slate-600 leading-relaxed">
               Cartographie sanitaire et suivi territorial facilitant la coordination entre agents Eaux et Forêts et
               Forces de défense et de sécurité (FDS).
@@ -101,7 +101,7 @@ export default function AlertesPublicPage() {
             href="/reboisement-pepinieres"
             className="inline-flex items-center gap-2 text-sm font-semibold text-amber-800 hover:text-amber-900 shrink-0"
           >
-            <span>Découvrir Reboisement & Pépinières</span>
+            <span>Découvrir Reboisement et Pépinières</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
         </div>

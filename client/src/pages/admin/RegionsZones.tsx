@@ -4026,7 +4026,7 @@ export default function RegionsZones() {
               {/* Bloc 4 : Ressources Humaines & Notes */}
               <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                  Ressources Humaines &amp; Notes
+                  Ressources Humaines et Notes
                 </p>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>

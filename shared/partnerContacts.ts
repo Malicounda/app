@@ -276,19 +276,19 @@ export function formatPartnerModuleLabelFr(moduleKey?: string | null): string {
     guides: 'Guides de chasse',
     amodiataires: 'Amodiataires',
     alerts: 'Alertes terrain',
-    infractions: 'Infractions & PV',
+    infractions: 'Infractions et PV',
     species: 'Espèces fauniques',
-    zones: 'Zones & Parcs',
+    zones: 'Zones et Parcs',
     protected_zones: 'Zones protégées',
     hunting_zones: 'Zones de chasse',
     reforestation: 'Reboisement',
     reforestation_reports: 'Rapports Reboisement',
-    territories: 'Régions & Territoires',
+    territories: 'Régions et Territoires',
     regions: 'Régions',
     departements: 'Départements',
     localites: 'Localités',
     session: 'Connexion Portail',
-    billing: 'Abonnement & Facturation',
+    billing: 'Abonnement et Facturation',
   };
   return map[key] || key.replace(/[_-]+/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase());
 }

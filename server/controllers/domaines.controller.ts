@@ -151,10 +151,10 @@ const resetDataTypes: Record<string, { value: string; label: string; tables: { t
     tables: [
       { tableName: 'cites_permits', display: 'Permis et demandes CITES' },
       { tableName: 'cites_permit_items', display: 'Spécimens déclarés CITES' },
-      { tableName: 'cites_attachments', display: 'Pièces justificatives & photos CITES' },
-      { tableName: 'cites_alerts', display: 'Alertes fraude & anomalies CITES' },
+      { tableName: 'cites_attachments', display: 'Pièces justificatives et photos CITES' },
+      { tableName: 'cites_alerts', display: 'Alertes fraude et anomalies CITES' },
       { tableName: 'cites_events', display: 'Historique complet CITES (tous les événements)' },
-      { tableName: 'cites_events_controls', display: 'Historique contrôles frontaliers & scans QR CITES' },
+      { tableName: 'cites_events_controls', display: 'Historique contrôles frontaliers et scans QR CITES' },
       { tableName: 'cites_events_applicant', display: 'Historique suivi des demandes CITES' },
       { tableName: 'cites_messages', display: 'Historique messagerie SMS CITES' },
       { tableName: 'history', display: 'Historique des opérations (global)' },

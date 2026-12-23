@@ -143,7 +143,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   auth_security: "Sécurité Auth",
   access_control: "Contrôle d'accès",
   rate_limit: "Rate-Limit (429)",
-  overload: "Surcharge & Perf",
+  overload: "Surcharge et Perf",
   system_error: "Erreurs Système",
   database_security: "Sécurité Base DB",
 };
@@ -390,7 +390,7 @@ export default function SecurityEventsJournal({
       ],
       `journal_securite_soc_${format(new Date(), "yyyy-MM-dd")}.xls`
     );
-    toast({ title: "Export SOC généré", description: "Journal sécurité & IPs suspectes exporté." });
+    toast({ title: "Export SOC généré", description: "Journal sécurité et IPs suspectes exporté." });
   };
 
   const vitals = overview?.vitals;
@@ -488,7 +488,7 @@ export default function SecurityEventsJournal({
                 size="sm"
                 className="h-8 gap-1.5 text-xs"
                 onClick={() => setSummaryModalOpen(true)}
-                title="Voir la synthèse des indicateurs sécurité & surcharge"
+                title="Voir la synthèse des indicateurs sécurité et surcharge"
               >
                 <BarChart3 className="h-3.5 w-3.5 text-teal-600" />
                 Synthèse SOC
@@ -574,7 +574,7 @@ export default function SecurityEventsJournal({
           <div>
             <CardTitle className="text-base sm:text-lg flex items-center gap-2">
               <ShieldCheck className="h-5 w-5 text-emerald-700" />
-              Journal Sécurité, Surcharge &amp; Événements Système
+              Journal Sécurité, Surcharge et Événements Système
             </CardTitle>
             <CardDescription>
               Détection WAF (SQLi, XSS, Traversal, Scans), force brute, surcharges serveur et actions critiques DB ({total} incident(s))
@@ -786,11 +786,11 @@ export default function SecurityEventsJournal({
                     />
                   </th>
                   <th className="py-2.5 px-3 text-left font-semibold">Date / Freq.</th>
-                  <th className="py-2.5 px-3 text-left font-semibold whitespace-nowrap">Origine &amp; Domaine</th>
-                  <th className="py-2.5 px-3 text-left font-semibold">Gravité &amp; Risque</th>
+                  <th className="py-2.5 px-3 text-left font-semibold whitespace-nowrap">Origine et Domaine</th>
+                  <th className="py-2.5 px-3 text-left font-semibold">Gravité et Risque</th>
                   <th className="py-2.5 px-3 text-left font-semibold">Catégorie / Règle</th>
                   <th className="py-2.5 px-3 text-left font-semibold">Source (IP / Compte)</th>
-                  <th className="py-2.5 px-3 text-left font-semibold">Événement &amp; Cible</th>
+                  <th className="py-2.5 px-3 text-left font-semibold">Événement et Cible</th>
                   <th className="py-2.5 px-3 text-left font-semibold">Statut</th>
                   <th className="py-2.5 px-3 text-right font-semibold">Actions</th>
                 </tr>
@@ -1150,7 +1150,7 @@ export default function SecurityEventsJournal({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               <BarChart3 className="h-4 w-4 text-teal-600" />
-              Synthèse Sécurité, Surcharge &amp; Système
+              Synthèse Sécurité, Surcharge et Système
             </DialogTitle>
             <DialogDescription className="text-xs">
               Indicateurs consolidés sur la période sélectionnée ({timeframe === "all" ? "Tout" : timeframe}).
@@ -1181,7 +1181,7 @@ export default function SecurityEventsJournal({
               <CardContent className="p-4 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-                    Intrusions &amp; Force brute
+                    Intrusions et Force brute
                   </p>
                   <p className="text-2xl font-bold text-slate-900 mt-1">{kpis?.securityThreats ?? 0}</p>
                   <p className="text-xs text-slate-500 mt-0.5">
@@ -1198,7 +1198,7 @@ export default function SecurityEventsJournal({
               <CardContent className="p-4 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-slate-500 uppercase tracking-wide">
-                    Surcharges &amp; Erreurs 5xx
+                    Surcharges et Erreurs 5xx
                   </p>
                   <p className="text-2xl font-bold text-slate-900 mt-1">{kpis?.overloadAndErrors ?? 0}</p>
                   <p className="text-xs text-slate-500 mt-0.5">

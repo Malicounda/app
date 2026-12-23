@@ -180,7 +180,7 @@ export default function ChasseExecutiveSection({
     { name: "Gibier d'eau", value: rev?.gibierEau ?? 0 },
     { name: "Grande chasse", value: rev?.grandeChasse ?? 0 },
     { name: "Taxe d'amodiation", value: rev?.taxeAmodiation ?? 0 },
-    { name: "Licences & Guides", value: (rev?.licencesGuides ?? 0) + (rev?.attestationsPisteurs ?? 0) },
+    { name: "Licences et Guides", value: (rev?.licencesGuides ?? 0) + (rev?.attestationsPisteurs ?? 0) },
     { name: "Taxes d'abattage", value: rev?.taxesAbattage ?? 0 },
     { name: "Contentieux", value: rev?.contentieux ?? 0 },
   ].filter((item) => item.value > 0);
@@ -302,7 +302,7 @@ export default function ChasseExecutiveSection({
           <div className="h-10 w-10 rounded-xl bg-[#f0e4ff] text-[#7e22ce] flex items-center justify-center">
             <FaDrawPolygon className="h-[18px] w-[18px]" />
           </div>
-          <div className="text-[13px] font-medium text-slate-800 mt-0.5">Amodiation &amp; Licences</div>
+          <div className="text-[13px] font-medium text-slate-800 mt-0.5">Amodiation et Licences</div>
           <div className="text-[26px] sm:text-[28px] font-bold text-slate-950 tracking-tight tabular-nums leading-tight">
             {fmtFcfa(amodieesFinance.totalAmodieesRevenue)}
           </div>

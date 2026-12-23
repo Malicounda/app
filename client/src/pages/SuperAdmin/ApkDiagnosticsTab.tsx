@@ -381,10 +381,10 @@ export default function ApkDiagnosticsTab() {
             <div>
               <CardTitle className="text-lg font-semibold flex items-center gap-2">
                 <Bug className="h-5 w-5 text-red-600" />
-                Suivi des Crashs &amp; Diagnostics APK
+                Suivi des Crashs et Diagnostics APK
               </CardTitle>
               <CardDescription className="mt-1">
-                Remontée automatique (en ligne &amp; hors-ligne) des plantages APK, Desktop et Web : modèle d&apos;appareil, version OTA, domaine, utilisateur et stack trace ({total} rapport(s)).
+                Remontée automatique (en ligne et hors-ligne) des plantages APK, Desktop et Web : modèle d&apos;appareil, version OTA, domaine, utilisateur et stack trace ({total} rapport(s)).
               </CardDescription>
             </div>
 
@@ -395,7 +395,7 @@ export default function ApkDiagnosticsTab() {
                 size="sm"
                 className="h-8 gap-1.5 text-xs"
                 onClick={() => setSummaryModalOpen(true)}
-                title="Voir la synthèse des crashs APK & appareils impactés"
+                title="Voir la synthèse des crashs APK et appareils impactés"
               >
                 <BarChart3 className="h-3.5 w-3.5 text-teal-600" />
                 Synthèse APK
@@ -606,10 +606,10 @@ export default function ApkDiagnosticsTab() {
                   />
                 </th>
                 <th className="py-2.5 px-3 text-left font-semibold">Date / Freq.</th>
-                <th className="py-2.5 px-3 text-left font-semibold">Application &amp; Version</th>
-                <th className="py-2.5 px-3 text-left font-semibold">Téléphone &amp; Système</th>
+                <th className="py-2.5 px-3 text-left font-semibold">Application et Version</th>
+                <th className="py-2.5 px-3 text-left font-semibold">Téléphone et Système</th>
                 <th className="py-2.5 px-3 text-left font-semibold">Utilisateur</th>
-                <th className="py-2.5 px-3 text-left font-semibold">Erreur &amp; Écran</th>
+                <th className="py-2.5 px-3 text-left font-semibold">Erreur et Écran</th>
                 <th className="py-2.5 px-3 text-left font-semibold">Statut</th>
                 <th className="py-2.5 px-3 text-right font-semibold">Actions</th>
               </tr>
@@ -841,7 +841,7 @@ export default function ApkDiagnosticsTab() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div className="p-3 rounded-lg border bg-slate-50 space-y-1.5">
                     <p className="font-semibold text-slate-700 uppercase tracking-wide text-[11px] mb-1">
-                      Téléphone &amp; Application
+                      Téléphone et Application
                     </p>
                     <div><span className="text-slate-500">Modèle :</span> <strong>{formatDeviceTitle(inspectRow)}</strong></div>
                     <div><span className="text-slate-500">Système :</span> <strong>{inspectRow.osName || "-"} {inspectRow.osVersion || ""}</strong> ({inspectRow.platform})</div>
@@ -862,7 +862,7 @@ export default function ApkDiagnosticsTab() {
 
                   <div className="p-3 rounded-lg border bg-slate-50 space-y-1.5">
                     <p className="font-semibold text-slate-700 uppercase tracking-wide text-[11px] mb-1">
-                      Utilisateur &amp; Contexte
+                      Utilisateur et Contexte
                     </p>
                     <div><span className="text-slate-500">Nom :</span> <strong>{inspectRow.userFullName || "-"}</strong></div>
                     <div><span className="text-slate-500">Identifiant :</span> <strong className="font-mono">{inspectRow.username || "-"}</strong></div>
@@ -889,7 +889,7 @@ export default function ApkDiagnosticsTab() {
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <p className="font-semibold text-slate-700 uppercase tracking-wide text-[11px]">
-                      Erreur &amp; Pile d&apos;appel (Stack Trace)
+                      Erreur et Pile d&apos;appel (Stack Trace)
                     </p>
                     <Button
                       type="button"
@@ -1008,7 +1008,7 @@ export default function ApkDiagnosticsTab() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               <BarChart3 className="h-4 w-4 text-teal-600" />
-              Synthèse Diagnostics &amp; Crashs APK
+              Synthèse Diagnostics et Crashs APK
             </DialogTitle>
             <DialogDescription className="text-xs">
               Vue globale des incidents mobiles et web sur la période ({timeframe === "all" ? "Tout" : timeframe}).

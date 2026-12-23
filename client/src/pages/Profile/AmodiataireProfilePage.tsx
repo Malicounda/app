@@ -183,7 +183,7 @@ export default function AmodiataireProfilePage() {
           <CardHeader className="p-0 mt-3.5 space-y-1 items-center">
             <CardTitle className="text-lg sm:text-xl font-bold text-slate-900 flex items-center justify-center gap-2">
               <UserIcon className="h-4 w-4 text-emerald-700 shrink-0" />
-              <span>Informations personnelles &amp; coordonnées</span>
+              <span>Informations personnelles et coordonnées</span>
             </CardTitle>
             <CardDescription className="text-xs sm:text-sm text-slate-500">
               Domaine Chasse - Compte directement rattaché à vos zones amodiées.

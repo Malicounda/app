@@ -658,7 +658,7 @@ export default function DbSessionsHealthTab() {
               </span>
               <Badge variant="outline">active_sessions</Badge>
             </CardTitle>
-            <CardDescription>Suivi métier des connexions & sessions uniques</CardDescription>
+            <CardDescription>Suivi métier des connexions et sessions uniques</CardDescription>
           </CardHeader>
           <CardContent className="space-y-2 text-sm">
             <div className="flex justify-between">

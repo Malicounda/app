@@ -650,7 +650,7 @@ export default function CarnetDesignerPanel({ permitCategories: propCategories }
           <div className="min-w-0">
             <CardTitle className="text-lg sm:text-xl font-bold flex items-center gap-2">
               <BookOpen className="h-5 w-5 text-emerald-700 shrink-0" />
-              <span className="truncate">Studio Carnet de Chasse &amp; Carte Permis PDF</span>
+              <span className="truncate">Studio Carnet de Chasse et Carte Permis PDF</span>
             </CardTitle>
             <CardDescription className="mt-1 text-xs sm:text-sm">
               Personnalisez le carnet et la carte PDF globalement, par type de permis dynamique, pour les guides ou pour des utilisateurs spécifiques.
@@ -808,7 +808,7 @@ export default function CarnetDesignerPanel({ permitCategories: propCategories }
               <TabsList className="w-full flex flex-wrap h-auto justify-start gap-1 p-1 bg-slate-100 rounded-xl">
                 <TabsTrigger value="design" className="text-xs px-3 py-1.5 whitespace-nowrap">
                   <Palette className="h-3.5 w-3.5 mr-1.5 shrink-0" />
-                  Couleurs &amp; Couverture
+                  Couleurs et Couverture
                 </TabsTrigger>
                 <TabsTrigger value="sections" className="text-xs px-3 py-1.5 whitespace-nowrap">
                   <FileText className="h-3.5 w-3.5 mr-1.5 shrink-0" />

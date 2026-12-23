@@ -5,6 +5,24 @@
 
 export type MapIconType = 'builtin' | 'custom' | 'initials';
 export type ProtectedZonePlacement = 'submenu' | 'main';
+export type MapBasemapId = 'osm' | 'google_hybrid' | 'google_satellite' | 'google_plan' | 'topo' | 'satellite';
+
+export const MAP_BASEMAP_OPTIONS: ReadonlyArray<{
+  id: MapBasemapId;
+  label: string;
+  shortLabel: string;
+  isSatelliteLike: boolean;
+  maxZoom: number;
+  accentGradient: string;
+  previewTileUrl: string;
+}> = [
+  { id: 'google_hybrid', label: 'Google Hybride', shortLabel: 'Hybride', isSatelliteLike: true, maxZoom: 20, accentGradient: 'linear-gradient(135deg,#0f172a 0%,#1d4ed8 55%,#22c55e 100%)', previewTileUrl: '/basemaps/google-hybrid.webp' },
+  { id: 'google_satellite', label: 'Google Satellite', shortLabel: 'G. Satellite', isSatelliteLike: true, maxZoom: 20, accentGradient: 'linear-gradient(135deg,#0c2340 0%,#166534 100%)', previewTileUrl: '/basemaps/google-satellite.webp' },
+  { id: 'google_plan', label: 'Google Plan', shortLabel: 'G. Plan', isSatelliteLike: false, maxZoom: 20, accentGradient: 'linear-gradient(135deg,#bae6fd 0%,#bbf7d0 55%,#fef08a 100%)', previewTileUrl: '/basemaps/google-plan.webp' },
+  { id: 'topo', label: 'Topographique', shortLabel: 'Topo', isSatelliteLike: false, maxZoom: 17, accentGradient: 'linear-gradient(135deg,#0ea5e9 0%,#22c55e 50%,#a16207 100%)', previewTileUrl: '/basemaps/topo.webp' },
+  { id: 'osm', label: 'OpenStreetMap', shortLabel: 'OSM Plan', isSatelliteLike: false, maxZoom: 22, accentGradient: 'linear-gradient(135deg,#e2e8f0 0%,#86efac 55%,#fde68a 100%)', previewTileUrl: '/basemaps/osm.webp' },
+  { id: 'satellite', label: 'Esri Satellite', shortLabel: 'Esri Sat.', isSatelliteLike: true, maxZoom: 17, accentGradient: 'linear-gradient(135deg,#0f291e 0%,#1e3a5f 100%)', previewTileUrl: '/basemaps/esri-satellite.webp' },
+];
 
 export interface MapMenuSystemItem {
   key: string;
@@ -14,6 +32,7 @@ export interface MapMenuSystemItem {
   iconValue: string;
   color: string;
   sortOrder: number;
+  parentKey?: 'regions' | 'departements';
 }
 
 export interface DefaultProtectedZoneTypeSpec {
@@ -30,11 +49,15 @@ export const DEFAULT_MAP_SYSTEM_MENU_ITEMS: MapMenuSystemItem[] = [
   { key: 'alerts', label: 'Alertes', visible: true, iconType: 'builtin', iconValue: 'warning', color: '#dc2626', sortOrder: 1 },
   { key: 'infractions', label: 'Infractions', visible: true, iconType: 'builtin', iconValue: 'warning', color: '#d97706', sortOrder: 2 },
   { key: 'regions', label: 'Régions', visible: true, iconType: 'builtin', iconValue: 'map', color: '#111827', sortOrder: 3 },
-  { key: 'statuses', label: 'Statuts', visible: true, iconType: 'builtin', iconValue: 'palette', color: '#059669', sortOrder: 4 },
-  { key: 'departements', label: 'Départements', visible: true, iconType: 'builtin', iconValue: 'layers', color: '#1e293b', sortOrder: 5 },
-  { key: 'protected_zones', label: 'Zones protégées', visible: true, iconType: 'builtin', iconValue: 'polygon', color: '#000000', sortOrder: 6 },
+  { key: 'eco_zones', label: 'Zones Éco.', visible: true, iconType: 'builtin', iconValue: 'leaf', color: '#15803d', sortOrder: 4, parentKey: 'regions' },
+  { key: 'statuses', label: 'Statuts', visible: true, iconType: 'builtin', iconValue: 'palette', color: '#059669', sortOrder: 5 },
+  { key: 'departements', label: 'Départements', visible: true, iconType: 'builtin', iconValue: 'layers', color: '#1e293b', sortOrder: 6 },
+  { key: 'communes', label: 'Communes', visible: true, iconType: 'builtin', iconValue: 'layers', color: '#0f766e', sortOrder: 7, parentKey: 'departements' },
+  { key: 'localites', label: 'Localités', visible: true, iconType: 'builtin', iconValue: 'marker', color: '#0284c7', sortOrder: 8, parentKey: 'departements' },
+  { key: 'arrondissements', label: 'Arrondissements', visible: true, iconType: 'builtin', iconValue: 'map', color: '#475569', sortOrder: 9, parentKey: 'departements' },
+  { key: 'protected_zones', label: 'Zones protégées', visible: true, iconType: 'builtin', iconValue: 'polygon', color: '#000000', sortOrder: 10 },
   { key: 'abattage', label: 'Abattage', visible: true, iconType: 'builtin', iconValue: 'rifle', color: '#be123c', sortOrder: 20 },
-  { key: 'satellite', label: 'Satellite', visible: true, iconType: 'builtin', iconValue: 'satellite', color: '#334155', sortOrder: 21 },
+  { key: 'satellite', label: 'Fond de carte', visible: true, iconType: 'builtin', iconValue: 'satellite', color: '#334155', sortOrder: 21 },
 ];
 
 export const DEFAULT_PROTECTED_ZONE_TYPES: DefaultProtectedZoneTypeSpec[] = [
@@ -106,6 +129,7 @@ export function mergeMapSystemMenuItems(raw: unknown): MapMenuSystemItem[] {
       iconValue: sanitizeIconValue(iconType, ov.iconValue, def.iconValue),
       color: sanitizeHexColor(ov.color, def.color),
       sortOrder,
+      ...(def.parentKey ? { parentKey: def.parentKey } : {}),
     };
   });
 

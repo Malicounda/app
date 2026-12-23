@@ -105,10 +105,10 @@ export const DEFAULT_SECURITY_POLICY: PartnerSecurityPolicy = {
 };
 
 export const PARTNER_DOMAINS: PartnerDomainDef[] = [
-  { code: 'CHASSE', label: 'Chasse & Faune', description: 'Permis, déclarations, espèces chassables, taxes et chasseurs', source: 'system' },
+  { code: 'CHASSE', label: 'Chasse et Faune', description: 'Permis, déclarations, espèces chassables, taxes et chasseurs', source: 'system' },
   { code: 'CITES', label: 'Permis CITES (e-CITES)', description: 'Permis internationaux CITES, spécimens, espèces et postes frontaliers', source: 'system' },
-  { code: 'ALERTE', label: 'Alertes & Surveillance', description: 'Signalements feux de brousse, braconnage et incidents', source: 'system' },
-  { code: 'INFRACTIONS', label: 'Contentieux & Infractions', description: 'Procès-verbaux et suivi des infractions forestières/fauniques', source: 'system' },
+  { code: 'ALERTE', label: 'Alertes et Surveillance', description: 'Signalements feux de brousse, braconnage et incidents', source: 'system' },
+  { code: 'INFRACTIONS', label: 'Contentieux et Infractions', description: 'Procès-verbaux et suivi des infractions forestières/fauniques', source: 'system' },
   { code: 'REBOISEMENT', label: 'Reboisement', description: 'Campagnes et bilans de plantation et restauration', source: 'system' },
   { code: 'PRODUITS_FORESTIERS', label: 'Produits Forestiers', description: 'Exploitation, suivi et circulation des produits forestiers', source: 'system' },
   { code: 'TERRITOIRE', label: 'Référentiel Territorial', description: 'Régions, départements et statuts territoriaux', source: 'system' },
@@ -167,7 +167,7 @@ export const CITES_DEFAULT_CATALOG: CatalogModuleDef[] = [
   {
     key: 'cites_permits',
     domain: 'CITES',
-    label: 'Permis & Demandes CITES',
+    label: 'Permis et Demandes CITES',
     tableName: 'cites_permits',
     description: 'Permis officiels CITES (exportation, importation, réexportation), statuts et validité',
     operations: ['read'],
@@ -285,7 +285,7 @@ export const DATA_CATALOG: CatalogModuleDef[] = [
   {
     key: 'declarations',
     domain: 'CHASSE',
-    label: 'Déclarations & Prélèvements',
+    label: 'Déclarations et Prélèvements',
     tableName: 'hunting_activities / declaration_especes',
     description: 'Prélèvements fauniques validés ou déclarés (espèce, quantité, date, localisation agrégée)',
     operations: ['read'],
@@ -329,7 +329,7 @@ export const DATA_CATALOG: CatalogModuleDef[] = [
   {
     key: 'species',
     domain: 'CHASSE',
-    label: 'Espèces fauniques & Quotas',
+    label: 'Espèces fauniques et Quotas',
     tableName: 'especes',
     description: 'Référentiel des espèces, statuts de protection, annexes CITES et quotas',
     operations: ['read'],
@@ -366,7 +366,7 @@ export const DATA_CATALOG: CatalogModuleDef[] = [
   {
     key: 'alerts',
     domain: 'ALERTE',
-    label: 'Alertes & Signalements',
+    label: 'Alertes et Signalements',
     tableName: 'alerts',
     description: 'Signalements opérationnels (feux, braconnage, environnement)',
     operations: ['read'],
@@ -388,7 +388,7 @@ export const DATA_CATALOG: CatalogModuleDef[] = [
   {
     key: 'infractions',
     domain: 'INFRACTIONS',
-    label: 'Infractions & PV',
+    label: 'Infractions et PV',
     tableName: 'infractions',
     description: 'Données statistiques et suivi des infractions sans divulguer l’identité des contrevenants par défaut',
     operations: ['read'],
@@ -426,7 +426,7 @@ export const DATA_CATALOG: CatalogModuleDef[] = [
   {
     key: 'territories',
     domain: 'TERRITOIRE',
-    label: 'Régions & Statuts territoriaux',
+    label: 'Régions et Statuts territoriaux',
     tableName: 'regions',
     description: 'Découpage administratif et statut d’ouverture / fermeture par région',
     operations: ['read'],

@@ -893,7 +893,7 @@ export default function ThemePage() {
 
               <div className="grid gap-4 md:grid-cols-2 md:col-span-2 mt-4">
                 <div className="space-y-2">
-                  <div className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-4">Médias & Fond (Logo)</div>
+                  <div className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-4">Médias et Fond (Logo)</div>
                   <Label>Téléverser un logo / icône</Label>
                 <input
                   type="file"

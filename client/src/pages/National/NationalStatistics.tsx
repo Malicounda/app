@@ -4605,7 +4605,7 @@ export default function NationalStatistics({
                       }
                       onClick={() => setRevenueView('structure')}
                     >
-                      Structure & Lignes (DEFCCS)
+                      Structure et Lignes (DEFCCS)
                     </Button>
                   </div>
                 </CardHeader>
@@ -4613,7 +4613,7 @@ export default function NationalStatistics({
                   {revenueView === 'structure' ? (
                     <RevenueHierarchyBreakdown
                       campaigns={revenueStructureCampaigns}
-                      title="Recettes par grand titre, sous-titre & lignes dynamiques"
+                      title="Recettes par grand titre, sous-titre et lignes dynamiques"
                     />
                   ) : revenueView === 'chart' ? (
                     revenueByMonthLoading ? (
@@ -5040,7 +5040,7 @@ export default function NationalStatistics({
                         <Card>
                           <CardHeader className="pb-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                             <div>
-                              <CardTitle>Flux mensuel des Chasseurs enregistrés &amp; Permis délivrés</CardTitle>
+                              <CardTitle>Flux mensuel des Chasseurs enregistrés et Permis délivrés</CardTitle>
                               <p className="text-xs text-muted-foreground mt-0.5">
                                 {isSubZoneMode
                                   ? `Suivi mensuel par catégorie de chasseur et comparaison avec les permis délivrés par ${geoUnitLower}`
@@ -5199,7 +5199,7 @@ export default function NationalStatistics({
                             <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
                               <div className="xl:col-span-8 rounded-xl border border-slate-200 bg-white p-4">
                                 <h4 className="text-sm font-semibold text-slate-800 mb-3">
-                                  Évolution mensuelle : Chasseurs enregistrés (barres) &amp; Permis délivrés (courbe)
+                                  Évolution mensuelle : Chasseurs enregistrés (barres) et Permis délivrés (courbe)
                                 </h4>
                                 <div className="h-[360px]">
                                   <ResponsiveContainer width="100%" height="100%">

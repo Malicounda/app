@@ -482,13 +482,13 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
   const axisSubtitle = (() => {
     if (axis === "revenues") {
       if (revenueMode === "streams") {
-        return "Grands titres des recettes : Amodiation & Redevances, Permis de chasse, Taxes d'abattage et Contentieux (cliquer sur la légende pour isoler)";
+        return "Grands titres des recettes : Amodiation et Redevances, Permis de chasse, Taxes d'abattage et Contentieux (cliquer sur la légende pour isoler)";
       }
       if (revenueMode === "permits_detail") {
         return "Sous-titres Permis de chasse : Petite chasse, Gibier d'eau et Grande chasse (FCFA)";
       }
       if (revenueMode === "amodiation_detail") {
-        return "Sous-titres Amodiation & Redevances : Taxe d'amodiation, Licence d'amodiation et Autres redevances (FCFA)";
+        return "Sous-titres Amodiation et Redevances : Taxe d'amodiation, Licence d'amodiation et Autres redevances (FCFA)";
       }
       return "Recettes annuelles encaissées (FCFA / XOF) avec ligne de moyenne historique";
     }
@@ -1744,7 +1744,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold uppercase tracking-wide text-slate-900 flex items-center gap-1.5">
                   <MapPin className="h-4 w-4 text-amber-800 shrink-0" />
-                  Recette Totale & Suivi
+                  Recette Totale et Suivi
                 </span>
               </div>
               <div className="space-y-0.5">

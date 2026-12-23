@@ -558,7 +558,7 @@ export default function DemandePermisChasse() {
                           <Bird className="h-5 w-5" />
                         </div>
                         <div>
-                          <span className="block font-bold text-slate-800 text-sm">Autres Permis & Certificats</span>
+                          <span className="block font-bold text-slate-800 text-sm">Autres Permis et Certificats</span>
                           <span className="block text-[11px] font-medium text-slate-500 mt-1">
                             Capture commerciale, Oisellier, Scientifique, Exportation, Détention.
                           </span>

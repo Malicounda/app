@@ -265,7 +265,7 @@ export function MonthlyEvolutionCard({
               {trendMetric === "revenues" &&
                 `Recettes encaissées (Permis, Taxes d'abattage, Licences/Amodiation de ${scopeNoun}, Infractions)`}
               {trendMetric === "permits" &&
-                "Permis par catégorie et type de chasse (Résident & Touriste PC/GC/GE, Coutumier)"}
+                "Permis par catégorie et type de chasse (Résident et Touriste PC/GC/GE, Coutumier)"}
               {trendMetric === "prelevements" && "Prélèvements déclarés et taxes d'abattage par mois"}
               {trendMetric === "infractions" && `Infractions constatées dans ${scopeNoun}`}
             </p>
@@ -296,7 +296,7 @@ export function MonthlyEvolutionCard({
             [
               { id: "revenues", label: "Recettes (XOF)" },
               { id: "permits", label: "Permis par catégorie" },
-              { id: "prelevements", label: "Prélèvements & Taxes" },
+              { id: "prelevements", label: "Prélèvements et Taxes" },
               { id: "infractions", label: "Infractions" },
             ] as Array<{ id: TrendMetric; label: string }>
           ).map((m) => (
@@ -547,7 +547,7 @@ export function TerritoryDashboardView({
             <div className="flex items-center gap-2 min-w-0">
               <Users className="h-4 w-4 text-emerald-800 shrink-0" />
               <CardTitle className="text-xs font-bold text-slate-950 uppercase tracking-wide truncate">
-                Résidents &amp; Coutumiers
+                Résidents et Coutumiers
               </CardTitle>
             </div>
             <span
@@ -668,7 +668,7 @@ export function TerritoryDashboardView({
             <div className="flex items-center gap-2 min-w-0">
               <Crosshair className="h-4 w-4 text-amber-800 shrink-0" />
               <CardTitle className="text-xs font-bold text-slate-950 uppercase tracking-wide truncate">
-                Activité &amp; Contrôle
+                Activité et Contrôle
               </CardTitle>
             </div>
             <span className="text-xs font-semibold text-slate-900 tabular-nums shrink-0">
@@ -736,7 +736,7 @@ export function TerritoryDashboardView({
               </div>
               <div
                 className="flex justify-between gap-1"
-                title="Licences & taxes d'amodiation des amodiataires enregistrés dans ce périmètre (sans double comptage)"
+                title="Licences et taxes d'amodiation des amodiataires enregistrés dans ce périmètre (sans double comptage)"
               >
                 <span className="font-medium text-slate-800">Amodiation</span>
                 <span className="font-bold text-violet-800 tabular-nums">

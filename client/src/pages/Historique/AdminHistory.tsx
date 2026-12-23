@@ -156,7 +156,10 @@ function InfractionsJournal() {
                 const lieu = [inf.region, inf.departement, inf.commune].filter(Boolean).join(" / ") || "-";
                 const dateInf = inf.date_infraction ? format(new Date(inf.date_infraction), "dd/MM/yyyy", { locale: fr }) : "-";
                 const montant = inf.montant_chiffre ? Number(inf.montant_chiffre).toLocaleString("fr-FR") + " FCFA" : "-";
-                const agentVerb = [inf.agent_prenom, inf.agent_nom].filter(Boolean).join(" ") || inf.created_by_prenom && inf.created_by_nom ? `${inf.created_by_prenom} ${inf.created_by_nom}` : "-";
+                const agentVerb =
+                  [inf.agent_prenom, inf.agent_nom].filter(Boolean).join(" ").trim() ||
+                  [inf.created_by_prenom, inf.created_by_nom].filter(Boolean).join(" ").trim() ||
+                  "-";
                 const nature = inf.item_nature || inf.code || "-";
                 return (
                   <tr key={inf.id} className="h-[48px] hover:bg-gray-50">
@@ -769,8 +772,8 @@ export default function AdminHistory() {
     exportMultiSheetExcel(
       [
         { name: "Historique Global", headers, rows: toRows(systemHistory) },
-        { name: "Connexions & Audit", headers, rows: toRows(authEvents) },
-        { name: "Chasseurs & Permis", headers, rows: toRows(hunterEvents) },
+        { name: "Connexions et Audit", headers, rows: toRows(authEvents) },
+        { name: "Chasseurs et Permis", headers, rows: toRows(hunterEvents) },
         { name: "Recettes", headers, rows: toRows(revenueEvents) },
         { name: "Reboisement", headers, rows: toRows(reboisementEvents) },
       ],
@@ -807,7 +810,7 @@ export default function AdminHistory() {
               }`}
             >
               <ShieldCheck className="h-4 w-4 text-emerald-700" />
-              Journal Sécurité, Surcharge &amp; Système
+              Journal Sécurité, Surcharge et Système
               {openSecurityAlertsCount > 0 && (
                 <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-red-600 text-white font-bold">
                   {openSecurityAlertsCount}
@@ -967,24 +970,25 @@ export default function AdminHistory() {
             onValueChange={setCurrentTab}
             className="mb-4"
           >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <TabsList className="flex-wrap h-auto justify-start">
-                <TabsTrigger value="all">Tout ({tabCounts.all ?? 0})</TabsTrigger>
-                <TabsTrigger value="errors">Connexions &amp; Audit ({tabCounts.errors ?? 0})</TabsTrigger>
-                <TabsTrigger value="hunter">Chasseurs &amp; Permis ({tabCounts.hunter ?? 0})</TabsTrigger>
-                <TabsTrigger value="cites">e-CITES ({tabCounts.cites ?? 0})</TabsTrigger>
-                <TabsTrigger value="alert">Alertes ({tabCounts.alert ?? 0})</TabsTrigger>
-                <TabsTrigger value="reboisement">Reboisement ({tabCounts.reboisement ?? 0})</TabsTrigger>
-                <TabsTrigger value="user">Utilisateurs ({tabCounts.user ?? 0})</TabsTrigger>
-                <TabsTrigger value="agent">Agents ({tabCounts.agent ?? 0})</TabsTrigger>
-                <TabsTrigger value="recettes">Recettes ({tabCounts.recettes ?? 0})</TabsTrigger>
-                <TabsTrigger value="domain">Domaines &amp; Config ({tabCounts.domain ?? 0})</TabsTrigger>
-                <TabsTrigger value="infractions">Infractions</TabsTrigger>
-              </TabsList>
-
+            <div className="space-y-2">
+              <div className="w-full overflow-x-auto pb-1">
+                <TabsList className="inline-flex flex-nowrap w-max min-w-full justify-start h-auto gap-0.5">
+                  <TabsTrigger value="all" className="whitespace-nowrap shrink-0 px-2.5 text-xs">Tout ({tabCounts.all ?? 0})</TabsTrigger>
+                  <TabsTrigger value="errors" className="whitespace-nowrap shrink-0 px-2.5 text-xs">Connexions et Audit ({tabCounts.errors ?? 0})</TabsTrigger>
+                  <TabsTrigger value="hunter" className="whitespace-nowrap shrink-0 px-2.5 text-xs">Chasseurs et Permis ({tabCounts.hunter ?? 0})</TabsTrigger>
+                  <TabsTrigger value="cites" className="whitespace-nowrap shrink-0 px-2.5 text-xs">e-CITES ({tabCounts.cites ?? 0})</TabsTrigger>
+                  <TabsTrigger value="alert" className="whitespace-nowrap shrink-0 px-2.5 text-xs">Alertes ({tabCounts.alert ?? 0})</TabsTrigger>
+                  <TabsTrigger value="reboisement" className="whitespace-nowrap shrink-0 px-2.5 text-xs">Reboisement ({tabCounts.reboisement ?? 0})</TabsTrigger>
+                  <TabsTrigger value="user" className="whitespace-nowrap shrink-0 px-2.5 text-xs">Utilisateurs ({tabCounts.user ?? 0})</TabsTrigger>
+                  <TabsTrigger value="agent" className="whitespace-nowrap shrink-0 px-2.5 text-xs">Agents ({tabCounts.agent ?? 0})</TabsTrigger>
+                  <TabsTrigger value="recettes" className="whitespace-nowrap shrink-0 px-2.5 text-xs">Recettes ({tabCounts.recettes ?? 0})</TabsTrigger>
+                  <TabsTrigger value="domain" className="whitespace-nowrap shrink-0 px-2.5 text-xs">Domaines et Config ({tabCounts.domain ?? 0})</TabsTrigger>
+                  <TabsTrigger value="infractions" className="whitespace-nowrap shrink-0 px-2.5 text-xs">Infractions</TabsTrigger>
+                </TabsList>
+              </div>
               {currentTab !== 'infractions' && (
-                <div className="text-xs text-gray-600 whitespace-nowrap">
-                  Total : <strong className="text-slate-900">{sortedHistory.length}</strong> événement(s)
+                <div className="flex justify-end text-xs text-gray-600 whitespace-nowrap">
+                  Total : <strong className="text-slate-900 ml-1 mr-1">{sortedHistory.length}</strong> événement(s)
                 </div>
               )}
             </div>

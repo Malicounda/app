@@ -3798,7 +3798,7 @@ export default function Settings() {
                   className={`px-4 py-2 font-bold text-sm border-b-2 transition-all duration-200 ${activeSubTab === 'autre' ? 'border-green-600 text-green-800 bg-green-100/70 rounded-t-md shadow-sm' : 'border-transparent text-gray-600 hover:text-gray-900 bg-transparent rounded-t-md'}`}
                   onClick={() => setActiveSubTab('autre')}
                 >
-                  Autres Permis & Certificats
+                  Autres Permis et Certificats
                 </button>
               </div>
 
@@ -3806,7 +3806,7 @@ export default function Settings() {
               <div className="flex flex-col gap-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="font-semibold text-base">
-                    {activeSubTab === 'cynegetique' ? 'Permis Cynégétiques' : 'Autres Permis & Certificats'} - Saison {seasonYear || computeSeason()}
+                    {activeSubTab === 'cynegetique' ? 'Permis Cynégétiques' : 'Autres Permis et Certificats'} - Saison {seasonYear || computeSeason()}
                   </div>
                   <div className="flex flex-wrap items-center gap-3">
                     <div className="flex items-center gap-2">
@@ -4490,7 +4490,7 @@ export default function Settings() {
                 <div className="space-y-1">
                   <CardTitle className="text-xl flex items-center gap-2">
                     <MapPin className="h-5 w-5 text-emerald-700 shrink-0" />
-                    Types & Paramètres des Zones
+                    Types et Paramètres des Zones
                   </CardTitle>
                   <CardDescription>
                     Configurez en priorité les catégories et statuts des zones de chasse (utilisés sur la carte et lors des imports), puis les types et la visibilité des zones protégées.
@@ -4514,7 +4514,7 @@ export default function Settings() {
                     className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg whitespace-normal text-center data-[state=active]:bg-white data-[state=active]:text-emerald-900 data-[state=active]:shadow-sm"
                   >
                     <FaPaw className="h-4 w-4 shrink-0 text-emerald-700" />
-                    <span className="font-medium">Zones de Chasse & d'Exploitation</span>
+                    <span className="font-medium">Zones de Chasse et d'Exploitation</span>
                     <Badge variant="secondary" className="text-[10px] ml-1">Principal</Badge>
                   </TabsTrigger>
                   <TabsTrigger
@@ -4522,7 +4522,7 @@ export default function Settings() {
                     className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg whitespace-normal text-center data-[state=active]:bg-white data-[state=active]:text-blue-900 data-[state=active]:shadow-sm"
                   >
                     <FaDrawPolygon className="h-4 w-4 shrink-0 text-blue-700" />
-                    <span className="font-medium">Zones Protégées & Visibilité</span>
+                    <span className="font-medium">Zones Protégées et Visibilité</span>
                   </TabsTrigger>
                   <TabsTrigger
                     value="menu-carte"
@@ -5382,10 +5382,10 @@ export default function Settings() {
                                 />
                               </th>
                               <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                Ordre / Icône & Nom
+                                Ordre / Icône et Nom
                               </th>
                               <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                Clé & Menu
+                                Clé et Menu
                               </th>
                               <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                                 Statut
@@ -7327,7 +7327,7 @@ export default function Settings() {
                       }}
                       className="whitespace-nowrap shrink-0"
                     >
-                      Réaffecter & Suppr.
+                      Réaffecter et Suppr.
                     </Button>
                   </div>
                 </div>

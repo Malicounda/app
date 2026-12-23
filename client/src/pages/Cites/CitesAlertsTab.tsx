@@ -156,7 +156,7 @@ export default function CitesAlertsTab({
             <div className="min-w-0">
               <CardTitle className="text-base flex items-center gap-2">
                 <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
-                Alertes fraude &amp; documents falsifiés CITES
+                Alertes fraude et documents falsifiés CITES
               </CardTitle>
               <CardDescription>
                 Signalements dynamiques (faux permis, spécimens frauduleux, anomalies QR ou dépassements de quota).
@@ -224,8 +224,8 @@ export default function CitesAlertsTab({
             <table className="w-full text-xs sm:text-sm">
               <thead className="bg-slate-100 text-slate-700 border-b">
                 <tr>
-                  <th className="px-3 py-2 text-left">Date &amp; heure</th>
-                  <th className="px-3 py-2 text-left">Rubrique &amp; gravité</th>
+                  <th className="px-3 py-2 text-left">Date et heure</th>
+                  <th className="px-3 py-2 text-left">Rubrique et gravité</th>
                   <th className="px-3 py-2 text-left">Signalement</th>
                   <th className="px-3 py-2 text-left">Référence / Poste</th>
                   <th className="px-3 py-2 text-left">Statut</th>

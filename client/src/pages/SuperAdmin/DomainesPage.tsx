@@ -526,7 +526,7 @@ export default function DomainesPage() {
                         <TableRow className="bg-slate-50/70">
                           <TableHead className="min-w-[140px]">Domaine</TableHead>
                           <TableHead className="w-[120px]">Statut</TableHead>
-                          <TableHead className="min-w-[215px]">Visibilité &amp; Accès</TableHead>
+                          <TableHead className="min-w-[215px]">Visibilité et Accès</TableHead>
                           <TableHead className="min-w-[195px]">Canaux autorisés</TableHead>
                           <TableHead className="w-[68px] text-right">Actions</TableHead>
                         </TableRow>

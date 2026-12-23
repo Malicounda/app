@@ -1033,7 +1033,7 @@ export default function DatabaseExplorerPage() {
                       </TabsTrigger>
                       <TabsTrigger value="structure" className="text-xs gap-1.5">
                         <KeyRound className="h-3.5 w-3.5" />
-                        Structure &amp; Index ({detail?.columns.length ?? 0})
+                        Structure et Index ({detail?.columns.length ?? 0})
                       </TabsTrigger>
                     </TabsList>
 
@@ -1306,7 +1306,7 @@ export default function DatabaseExplorerPage() {
                                               })
                                             }
                                             className="h-6 w-6 p-0 text-teal-700 hover:text-teal-800 hover:bg-teal-500/10"
-                                            title="Mode View (photos, documents, géométries & détails)"
+                                            title="Mode View (photos, documents, géométries et détails)"
                                             aria-label={`Voir la ligne ${pkStr}`}
                                           >
                                             <Eye className="h-3.5 w-3.5" />

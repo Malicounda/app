@@ -1871,7 +1871,7 @@ export default function HunterDashboard() {
                 {/* Détails du Quitus & Administratif */}
                 <div className="bg-white p-4 sm:p-5 rounded-2xl border border-emerald-100 shadow-sm">
                   <h3 className="text-sm sm:text-base font-bold text-emerald-900 pb-2.5 mb-3.5 border-b border-emerald-100">
-                    Détails du Quitus &amp; Administration
+                    Détails du Quitus et Administration
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                     <div className="rounded-lg bg-emerald-50/60 px-3 py-2">

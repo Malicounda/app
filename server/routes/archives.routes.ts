@@ -429,7 +429,7 @@ export const OFFICIAL_DEFCCS_ARCHIVES: ChasseArchiveRecord[] = [
       { id: 'defccs_2026_grande_chasse', group: 'taxes_abattage', label: 'Taxe grande chasse', amount: 100_000 },
     ],
     recettesFcfa: 184_811_850,
-    source: 'DEFCCS (Section VII & Tableau 11 - Rapport 2025-2026)',
+    source: 'DEFCCS (Section VII et Tableau 11 - Rapport 2025-2026)',
     notes: null,
   },
 ];

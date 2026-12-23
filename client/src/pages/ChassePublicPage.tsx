@@ -51,7 +51,7 @@ export default function ChassePublicPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
           <article className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
             <FileCheck2 className="w-8 h-8 text-emerald-700" />
-            <h2 className="mt-4 text-lg font-semibold text-slate-900">Permis & carnet de chasse</h2>
+            <h2 className="mt-4 text-lg font-semibold text-slate-900">Permis et carnet de chasse</h2>
             <p className="mt-2 text-sm text-slate-600 leading-relaxed">
               Structuration des demandes de permis de chasse, tenue du carnet de chasse et suivi des validations par les
               agents et ingénieurs des travaux.
@@ -60,7 +60,7 @@ export default function ChassePublicPage() {
 
           <article className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
             <ShieldCheck className="w-8 h-8 text-emerald-700" />
-            <h2 className="mt-4 text-lg font-semibold text-slate-900">CITES, biodiversité & taxes</h2>
+            <h2 className="mt-4 text-lg font-semibold text-slate-900">CITES, biodiversité et taxes</h2>
             <p className="mt-2 text-sm text-slate-600 leading-relaxed">
               Suivi des taxes d&apos;abattage et quittances, contrôle des espèces en cohérence avec les référentiels
               CITES et la Convention sur la biodiversité.
@@ -69,7 +69,7 @@ export default function ChassePublicPage() {
 
           <article className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
             <MapPin className="w-8 h-8 text-emerald-700" />
-            <h2 className="mt-4 text-lg font-semibold text-slate-900">Zones de chasse & anti-braconnage</h2>
+            <h2 className="mt-4 text-lg font-semibold text-slate-900">Zones de chasse et anti-braconnage</h2>
             <p className="mt-2 text-sm text-slate-600 leading-relaxed">
               Suivi territorial des zones de chasse et zones amodiées, co-conservation et lutte contre le braconnage en
               lien avec les campagnes.
@@ -78,7 +78,7 @@ export default function ChassePublicPage() {
 
           <article className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
             <Smartphone className="w-8 h-8 text-emerald-700" />
-            <h2 className="mt-4 text-lg font-semibold text-slate-900">Web PWA & SN Chasse</h2>
+            <h2 className="mt-4 text-lg font-semibold text-slate-900">Web PWA ET SN Chasse</h2>
             <p className="mt-2 text-sm text-slate-600 leading-relaxed">
               Accessible sur navigateur HTTPS et via l&apos;application mobile compagnon SN Chasse, avec reprise en cas
               de connexion intermittente.

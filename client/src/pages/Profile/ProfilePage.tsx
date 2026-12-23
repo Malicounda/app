@@ -40,7 +40,7 @@ const AmodiataireProfilePage = lazy(() => import("./AmodiataireProfilePage"));
 
 const DOMAIN_DISPLAY: Record<string, string> = {
   CHASSE: "Gestion de la Faune (Chasse)",
-  REBOISEMENT: "Reboisement & Pépinières",
+  REBOISEMENT: "Reboisement et Pépinières",
   "PRODUITS FORESTIERS": "Produits Forestiers",
   ALERTE: "Alerte Terrain",
 };

@@ -914,7 +914,7 @@ export default function HuntersPrelevementsModal({
                               <th className="py-2 px-2 text-center border-r border-slate-200/80">Qté</th>
                               <th className="py-2 px-2 text-left border-r border-slate-200/80">Sexe</th>
                               <th className="py-2 px-2 text-left border-r border-slate-200/80">Date</th>
-                              <th className="py-2 px-2 text-left border-r border-slate-200/80">Lieu &amp; Zone</th>
+                              <th className="py-2 px-2 text-left border-r border-slate-200/80">Lieu et Zone</th>
                               <th className="py-2 px-2 text-left border-r border-slate-200/80">GPS</th>
                               <th className="py-2 px-2 text-left border-r border-slate-200/80 whitespace-nowrap">Statut</th>
                               <th className="py-2 px-2 text-right whitespace-nowrap">Actions</th>
@@ -1359,7 +1359,7 @@ export default function HuntersPrelevementsModal({
                 />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">Date &amp; heure</Label>
+                <Label className="text-xs">Date et heure</Label>
                 <Input
                   type="datetime-local"
                   value={editForm.huntingDate}
@@ -1448,7 +1448,7 @@ export default function HuntersPrelevementsModal({
                     <SelectItem value="guide">Guide ({messagingItem.declaredByName})</SelectItem>
                   )}
                   {messagingItem?.hunterUserId && messagingItem?.guideUserId && (
-                    <SelectItem value="both">Chasseur &amp; Guide</SelectItem>
+                    <SelectItem value="both">Chasseur et Guide</SelectItem>
                   )}
                 </SelectContent>
               </Select>

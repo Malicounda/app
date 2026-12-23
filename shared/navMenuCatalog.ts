@@ -90,7 +90,7 @@ export const NAV_MENU_CATALOG: NavMenuCatalogItem[] = [
   },
   {
     key: 'agents',
-    label: 'Agents & Sous-comptes',
+    label: 'Agents et Sous-comptes',
     category: 'Gestion',
     paths: ['/agents', '/agents-secteur', '/subaccounts', '/sector-agents', '/sector-subagents'],
     roles: ['admin', 'agent', 'sub-agent'],
@@ -154,7 +154,7 @@ export const NAV_MENU_CATALOG: NavMenuCatalogItem[] = [
   },
   {
     key: 'hunting-activities',
-    label: 'Activités & Prélèvements',
+    label: 'Activités et Prélèvements',
     category: 'Opérations',
     paths: [
       '/hunting-activities',
@@ -195,6 +195,13 @@ export const NAV_MENU_CATALOG: NavMenuCatalogItem[] = [
     category: 'Suivi',
     paths: ['/map', '/carte', '/sous-secteur/carte'],
     roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire', 'kpi-observer'],
+  },
+  {
+    key: 'sig-workbench',
+    label: 'Outil SIG (Atelier et vérification spatiale)',
+    category: 'Suivi',
+    paths: [],
+    roles: ['admin', 'agent', 'sub-agent', 'amodiataire', 'kpi-observer'],
   },
   {
     key: 'zones',
@@ -239,7 +246,7 @@ export const NAV_MENU_CATALOG: NavMenuCatalogItem[] = [
   },
   {
     key: 'reboisement',
-    label: 'Reboisement & Pépinières',
+    label: 'Reboisement et Pépinières',
     category: 'Opérations',
     paths: ['/reboisement', '/reforestation'],
     roles: ['admin', 'agent', 'sub-agent'],

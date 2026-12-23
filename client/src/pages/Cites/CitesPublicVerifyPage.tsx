@@ -216,9 +216,9 @@ export default function CitesPublicVerifyPage({ embedded = false }: CitesPublicV
               <div className="min-w-0">
                 <p className="font-bold text-sm sm:text-base">
                   {result.verdict === 'VALID_ENDORSED' &&
-                    'PERMIS AUTHENTIQUE - VISÉ & IMPUTÉ À LA FRONTIÈRE (CASE 14) / AUTHENTIC & ENDORSED'}
+                    'PERMIS AUTHENTIQUE - VISÉ ET IMPUTÉ À LA FRONTIÈRE (CASE 14) / AUTHENTIC ET ENDORSED'}
                   {result.verdict === 'VALID_ISSUED' &&
-                    'PERMIS CITES AUTHENTIQUE ET VALIDE / AUTHENTIC & VALID CITES PERMIT'}
+                    'PERMIS CITES AUTHENTIQUE ET VALIDE / AUTHENTIC ET VALID CITES PERMIT'}
                   {result.verdict === 'IN_PROGRESS' &&
                     `DOSSIER EN COURS - STATUT : ${CITES_STATUS_META[permit?.status as CitesPermitStatus]?.label?.toUpperCase() || permit?.status || 'EN INSTRUCTION'}`}
                   {result.verdict === 'EXPIRED' && 'PERMIS EXPIRÉ / EXPIRED PERMIT'}
@@ -275,7 +275,7 @@ export default function CitesPublicVerifyPage({ embedded = false }: CitesPublicV
                         <span>Permis électronique officiel (PDF vérifié) / Official Electronic Permit</span>
                       </h3>
                       <p className="text-[11px] text-teal-800">
-                        Document généré en direct depuis le registre cryptographique DEFCCS Sénégal (numéro, validité, quantités autorisées &amp; réelles, signature habilitée).
+                        Document généré en direct depuis le registre cryptographique DEFCCS Sénégal (numéro, validité, quantités autorisées et réelles, signature habilitée).
                       </p>
                     </div>
 
@@ -330,7 +330,7 @@ export default function CitesPublicVerifyPage({ embedded = false }: CitesPublicV
                         }`}
                       >
                         <PlaneTakeoff className="w-3.5 h-3.5 mr-1.5" />
-                        Version mise à jour après imputation (Cases 14 &amp; 15)
+                        Version mise à jour après imputation (Cases 14 et 15)
                       </Button>
                       <Button
                         type="button"
@@ -361,7 +361,7 @@ export default function CitesPublicVerifyPage({ embedded = false }: CitesPublicV
                         </p>
                         <p className="text-[11px] text-slate-600">
                           {hasEndorsement && pdfVersion === 'endorsed'
-                            ? 'Version à jour après imputation frontalière (Cases 14 & 15).'
+                            ? 'Version à jour après imputation frontalière (Cases 14 et 15).'
                             : 'Version officielle signée électroniquement (Case 13).'}
                         </p>
                       </div>
@@ -423,7 +423,7 @@ export default function CitesPublicVerifyPage({ embedded = false }: CitesPublicV
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
                 <div className="rounded-lg border bg-white p-3 space-y-1">
                   <p className="text-xs font-semibold text-slate-500 uppercase">
-                    Case 1 &amp; 2 - Type, Émission &amp; Validité
+                    Case 1 et 2 - Type, Émission et Validité
                   </p>
                   <p className="font-bold text-slate-900">
                     {CITES_PERMIT_TYPES[permit.permitType as CitesPermitType]?.label || permit.permitType}
@@ -509,7 +509,7 @@ export default function CitesPublicVerifyPage({ embedded = false }: CitesPublicV
               {/* Tableau des spécimens : Quantités autorisées vs Quantités réellement exportées/importées (Case 14) */}
               <div className="space-y-2">
                 <h3 className="text-sm font-bold text-slate-900">
-                  Spécimens autorisés &amp; Quantités réellement exportées / réexportées / importées (Cases 7-11 &amp; 14)
+                  Spécimens autorisés et Quantités réellement exportées / réexportées / importées (Cases 7-11 et 14)
                 </h3>
                 <div className="overflow-x-auto rounded-lg border bg-white">
                   <table className="w-full text-xs sm:text-sm">
@@ -569,14 +569,14 @@ export default function CitesPublicVerifyPage({ embedded = false }: CitesPublicV
                 <div className="rounded-lg border border-teal-300 bg-teal-50/70 p-4 space-y-1.5">
                   <div className="flex items-center gap-2 font-bold text-teal-900 text-sm">
                     <PlaneTakeoff className="w-4 h-4 shrink-0" />
-                    <span>Visa &amp; Imputation Frontalière (Cases 14 &amp; 15)</span>
+                    <span>Visa et Imputation Frontalière (Cases 14 et 15)</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-teal-950">
                     <div>
                       <span className="text-teal-700">Poste DEFCCS :</span> <strong>{permit.borderPostName}</strong>
                     </div>
                     <div>
-                      <span className="text-teal-700">Date &amp; Agent :</span>{' '}
+                      <span className="text-teal-700">Date et Agent :</span>{' '}
                       <strong>
                         {new Date(permit.endorsedAt).toLocaleString('fr-FR')} ({permit.endorsedByName})
                       </strong>

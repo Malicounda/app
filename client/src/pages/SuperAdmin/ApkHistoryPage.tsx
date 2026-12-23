@@ -361,7 +361,7 @@ function SessionsTab({ sessions, isLoading, error }: { sessions: any[]; isLoadin
                 />
               </TableHead>
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Utilisateur</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 whitespace-nowrap">Application &amp; Domaine</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 whitespace-nowrap">Application et Domaine</TableHead>
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Appareil</TableHead>
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Position GPS</TableHead>
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Statut</TableHead>
@@ -1032,7 +1032,7 @@ export default function ApkHistoryPage() {
     { key: "sessions", label: "Sessions Clients", count: sessionsList.length, icon: <Activity className="h-4 w-4" /> },
     { key: "alertes", label: "Alertes", count: alertsList.length, icon: <Bell className="h-4 w-4" /> },
     { key: "messages", label: "Messages", count: messagesList.length, icon: <MessageSquare className="h-4 w-4" /> },
-    { key: "diagnostics", label: "Crashs & Diagnostics", count: crashSummaryData?.total ?? crashList.length, alertCount: unresolvedCrashCount, icon: <Bug className="h-4 w-4 text-red-600" /> },
+    { key: "diagnostics", label: "Crashs et Diagnostics", count: crashSummaryData?.total ?? crashList.length, alertCount: unresolvedCrashCount, icon: <Bug className="h-4 w-4 text-red-600" /> },
   ];
 
   return (

@@ -2,12 +2,16 @@ import { loadEcoZones } from '@/components/data/data';
 import { AbattageIcon, FeuxBrousseIcon } from '@/components/icons/CustomIcons';
 import AmodiataireMapView from '@/components/map/AmodiataireMapView';
 import { MapMenuIcon } from '@/components/map/MapMenuIcon';
+import { SigWorkbenchBar, type SigWorkLayer } from '@/components/map/SigWorkbenchBar';
 import MapComponent from '@/components/MapComponent';
 import { useAuth } from '@/contexts/AuthContext';
+import { useNavMenuPolicy } from '@/hooks/useNavMenuPolicy';
 import {
   DEFAULT_MAP_SYSTEM_MENU_ITEMS,
   DEFAULT_PROTECTED_ZONE_TYPES,
+  MAP_BASEMAP_OPTIONS,
   mergeMapSystemMenuItems,
+  type MapBasemapId,
   type MapIconType,
   type MapMenuSystemItem,
   type ProtectedZonePlacement,
@@ -63,7 +67,20 @@ const FullMapPage: React.FC = () => {
   const [showParcVisite, setShowParcVisite] = useState(false);
   const [showRegulation, setShowRegulation] = useState(false);
   const [useSatellite, setUseSatellite] = useState(false);
+  const [basemap, setBasemap] = useState<MapBasemapId>('osm');
+  const [basemapExpanded, setBasemapExpanded] = useState(false);
+  const [sigWorkLayers, setSigWorkLayers] = useState<SigWorkLayer[]>([]);
+  const [sigHighlight, setSigHighlight] = useState<{ layerId: number; featureIndices: number[]; shouldZoom?: boolean } | null>(null);
+  const [sigSelectMode, setSigSelectMode] = useState(false);
+  const [sigActiveLayerId, setSigActiveLayerId] = useState<number | null>(null);
+  const [sigAvoidRect, setSigAvoidRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const { user } = useAuth();
+  const { isMenuPageVisible } = useNavMenuPolicy();
+  const canUseSigWorkbench =
+    !isAlerteMapMode &&
+    user?.role !== 'hunter' &&
+    user?.role !== 'hunting-guide' &&
+    isMenuPageVisible('sig-workbench');
   
   const { data: unreadData } = useUnreadNotificationsCount();
   const unreadAlertsCount = unreadData?.count ?? 0;
@@ -363,19 +380,29 @@ const FullMapPage: React.FC = () => {
   };
 
   // Accordéon strict : un seul sous-volet déplié à la fois (évite tout chevauchement)
-  const toggleFlyout = (panel: 'regions' | 'departements' | 'protected') => {
+  const toggleFlyout = (panel: 'regions' | 'departements' | 'protected' | 'basemap') => {
     if (panel === 'regions') {
       const next = !regionsExpanded;
       setRegionsExpanded(next);
       if (next) {
         setDepartementsExpanded(false);
         setProtectedZonesExpanded(false);
+        setBasemapExpanded(false);
       }
     } else if (panel === 'departements') {
       const next = !departementsExpanded;
       setDepartementsExpanded(next);
       if (next) {
         setRegionsExpanded(false);
+        setProtectedZonesExpanded(false);
+        setBasemapExpanded(false);
+      }
+    } else if (panel === 'basemap') {
+      const next = !basemapExpanded;
+      setBasemapExpanded(next);
+      if (next) {
+        setRegionsExpanded(false);
+        setDepartementsExpanded(false);
         setProtectedZonesExpanded(false);
       }
     } else {
@@ -384,6 +411,7 @@ const FullMapPage: React.FC = () => {
       if (next) {
         setRegionsExpanded(false);
         setDepartementsExpanded(false);
+        setBasemapExpanded(false);
       }
     }
   };
@@ -824,6 +852,13 @@ const FullMapPage: React.FC = () => {
         if (typeof t.showParcVisite === 'boolean') setShowParcVisite(t.showParcVisite);
         if (!isAlerteMapMode && typeof t.showRegulation === 'boolean') setShowRegulation(t.showRegulation);
         if (typeof t.useSatellite === 'boolean') setUseSatellite(t.useSatellite);
+        if (typeof t.basemap === 'string' && MAP_BASEMAP_OPTIONS.some((o) => o.id === t.basemap)) {
+          const id = t.basemap as MapBasemapId;
+          setBasemap(id);
+          setUseSatellite(MAP_BASEMAP_OPTIONS.find((o) => o.id === id)?.isSatelliteLike ?? false);
+        } else if (typeof t.useSatellite === 'boolean' && t.useSatellite) {
+          setBasemap('satellite');
+        }
         if (!isAlerteMapMode && typeof t.showEcoZones === 'boolean') setShowEcoZones(t.showEcoZones);
         if (typeof t.showProtectedZones === 'boolean') setShowProtectedZones(t.showProtectedZones);
         if (!isAlerteMapMode && typeof t.showAgents === 'boolean') setShowAgents(t.showAgents);
@@ -861,9 +896,10 @@ const FullMapPage: React.FC = () => {
       showInfractions,
       showExploitationForestiere,
       useSatellite,
+      basemap,
     };
     try { localStorage.setItem(storageKey, JSON.stringify(t)); } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-  }, [isAlerteMapMode, showRegions, showDepartements, showCommunes, showLocalites, showArrondissements, showZics, showAmodiees, showParcVisite, showRegulation, showEcoZones, showProtectedZones, showAgents, colorizeRegionsByStatus, showInfractions, showExploitationForestiere, useSatellite]);
+  }, [isAlerteMapMode, showRegions, showDepartements, showCommunes, showLocalites, showArrondissements, showZics, showAmodiees, showParcVisite, showRegulation, showEcoZones, showProtectedZones, showAgents, colorizeRegionsByStatus, showInfractions, showExploitationForestiere, useSatellite, basemap]);
 
   useEffect(() => {
     if (controlsCollapsed) {
@@ -2068,7 +2104,7 @@ const FullMapPage: React.FC = () => {
                   {/* Option B sub-dropdown: Month/Year classification if "all" is selected */}
                   {alertPeriodFilter === 'all' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.3px' }}>Mois & Année</span>
+                      <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.3px' }}>Mois et Année</span>
                       <select
                         value={selectedMonthYear}
                         onChange={(e) => setSelectedMonthYear(e.target.value)}
@@ -2221,19 +2257,30 @@ const FullMapPage: React.FC = () => {
                     minWidth: (typeof window !== 'undefined' && window.innerWidth < 768) ? '100%' : '200px'
                   }}
                 >
-                  <button
-                    className={`map-control-button ${showEcoZones ? 'active' : ''}`}
-                    onClick={() => setShowEcoZones(!showEcoZones)}
-                    style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '6px', minWidth: 'auto', justifyContent: 'space-between' }}
-                    title="Afficher/Masquer les zones écogéographiques"
-                  >
-                    <span>Zones Éco.</span>
-                    {(() => {
-                      const count = Array.isArray(currentEcoZonesGeoJson?.features) ? currentEcoZonesGeoJson!.features.length : 0;
-                      if (!count) return null;
-                      return <span className="protected-badge" style={{ marginLeft: 'auto' }}>{count}</span>;
-                    })()}
-                  </button>
+                  {getSysItem('eco_zones').visible && (
+                    <button
+                      className={`map-control-button ${showEcoZones ? 'active' : ''}`}
+                      onClick={() => setShowEcoZones(!showEcoZones)}
+                      style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '6px', minWidth: 'auto', justifyContent: 'space-between', order: getMenuOrder('eco_zones', 4) }}
+                      title={`Afficher/Masquer ${getSysItem('eco_zones').label}`}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <MapMenuIcon
+                          iconType={getSysItem('eco_zones').iconType}
+                          iconValue={getSysItem('eco_zones').iconValue}
+                          color={getSysItem('eco_zones').color}
+                          size={13}
+                          fallbackIcon="leaf"
+                        />
+                        <span>{getSysItem('eco_zones').label}</span>
+                      </span>
+                      {(() => {
+                        const count = Array.isArray(currentEcoZonesGeoJson?.features) ? currentEcoZonesGeoJson!.features.length : 0;
+                        if (!count) return null;
+                        return <span className="protected-badge" style={{ marginLeft: 'auto' }}>{count}</span>;
+                      })()}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -2337,46 +2384,79 @@ const FullMapPage: React.FC = () => {
                     minWidth: (typeof window !== 'undefined' && window.innerWidth < 768) ? '100%' : '200px'
                   }}
                 >
-                  <button
-                    className={`map-control-button ${showCommunes ? 'active' : ''}`}
-                    onClick={() => setShowCommunes(!showCommunes)}
-                    style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '6px', minWidth: 'auto', justifyContent: 'space-between' }}
-                    title="Afficher/Masquer les communes"
-                  >
-                    <span>Communes</span>
-                    {(() => {
-                      const count = Array.isArray(currentCommunesGeoJson?.features) ? currentCommunesGeoJson!.features.length : 0;
-                      if (!count) return null;
-                      return <span className="protected-badge">{count}</span>;
-                    })()}
-                  </button>
-                  <button
-                    className={`map-control-button ${showLocalites ? 'active' : ''}`}
-                    onClick={() => setShowLocalites(!showLocalites)}
-                    style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '6px', minWidth: 'auto', justifyContent: 'space-between' }}
-                    title="Afficher/Masquer les localités de votre périmètre"
-                  >
-                    <span>Localités</span>
-                    {(() => {
-                      if (loadingLocalites) return <span className="protected-badge">...</span>;
-                      const count = Array.isArray(currentLocalitesGeoJson?.features) ? currentLocalitesGeoJson!.features.length : 0;
-                      if (!count) return null;
-                      return <span className="protected-badge">{count}</span>;
-                    })()}
-                  </button>
-                  <button
-                    className={`map-control-button ${showArrondissements ? 'active' : ''}`}
-                    onClick={() => setShowArrondissements(!showArrondissements)}
-                    style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '6px', minWidth: 'auto', justifyContent: 'space-between' }}
-                    title="Afficher/Masquer les arrondissements"
-                  >
-                    <span>Arrondissements</span>
-                    {(() => {
-                      const count = Array.isArray(currentArrondissementsGeoJson?.features) ? currentArrondissementsGeoJson!.features.length : 0;
-                      if (!count) return null;
-                      return <span className="protected-badge">{count}</span>;
-                    })()}
-                  </button>
+                  {getSysItem('communes').visible && (
+                    <button
+                      className={`map-control-button ${showCommunes ? 'active' : ''}`}
+                      onClick={() => setShowCommunes(!showCommunes)}
+                      style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '6px', minWidth: 'auto', justifyContent: 'space-between', order: getMenuOrder('communes', 7) }}
+                      title={`Afficher/Masquer ${getSysItem('communes').label}`}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <MapMenuIcon
+                          iconType={getSysItem('communes').iconType}
+                          iconValue={getSysItem('communes').iconValue}
+                          color={getSysItem('communes').color}
+                          size={13}
+                          fallbackIcon="layers"
+                        />
+                        <span>{getSysItem('communes').label}</span>
+                      </span>
+                      {(() => {
+                        const count = Array.isArray(currentCommunesGeoJson?.features) ? currentCommunesGeoJson!.features.length : 0;
+                        if (!count) return null;
+                        return <span className="protected-badge">{count}</span>;
+                      })()}
+                    </button>
+                  )}
+                  {getSysItem('localites').visible && (
+                    <button
+                      className={`map-control-button ${showLocalites ? 'active' : ''}`}
+                      onClick={() => setShowLocalites(!showLocalites)}
+                      style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '6px', minWidth: 'auto', justifyContent: 'space-between', order: getMenuOrder('localites', 8) }}
+                      title={`Afficher/Masquer ${getSysItem('localites').label}`}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <MapMenuIcon
+                          iconType={getSysItem('localites').iconType}
+                          iconValue={getSysItem('localites').iconValue}
+                          color={getSysItem('localites').color}
+                          size={13}
+                          fallbackIcon="marker"
+                        />
+                        <span>{getSysItem('localites').label}</span>
+                      </span>
+                      {(() => {
+                        if (loadingLocalites) return <span className="protected-badge">...</span>;
+                        const count = Array.isArray(currentLocalitesGeoJson?.features) ? currentLocalitesGeoJson!.features.length : 0;
+                        if (!count) return null;
+                        return <span className="protected-badge">{count}</span>;
+                      })()}
+                    </button>
+                  )}
+                  {getSysItem('arrondissements').visible && (
+                    <button
+                      className={`map-control-button ${showArrondissements ? 'active' : ''}`}
+                      onClick={() => setShowArrondissements(!showArrondissements)}
+                      style={{ fontSize: '13px', padding: '5px 8px', display: 'flex', alignItems: 'center', gap: '6px', minWidth: 'auto', justifyContent: 'space-between', order: getMenuOrder('arrondissements', 9) }}
+                      title={`Afficher/Masquer ${getSysItem('arrondissements').label}`}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <MapMenuIcon
+                          iconType={getSysItem('arrondissements').iconType}
+                          iconValue={getSysItem('arrondissements').iconValue}
+                          color={getSysItem('arrondissements').color}
+                          size={13}
+                          fallbackIcon="map"
+                        />
+                        <span>{getSysItem('arrondissements').label}</span>
+                      </span>
+                      {(() => {
+                        const count = Array.isArray(currentArrondissementsGeoJson?.features) ? currentArrondissementsGeoJson!.features.length : 0;
+                        if (!count) return null;
+                        return <span className="protected-badge">{count}</span>;
+                      })()}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -2688,21 +2768,111 @@ const FullMapPage: React.FC = () => {
             </button>
           )}
           {getSysItem('satellite').visible && (
-            <button
-              className={`map-control-button ${useSatellite ? 'active' : ''}`}
-              onClick={() => setUseSatellite(!useSatellite)}
-              title="Activer/Désactiver le fond satellite"
-              style={{ order: getMenuOrder('satellite', 21) }}
-            >
-              <MapMenuIcon
-                iconType={getSysItem('satellite').iconType}
-                iconValue={getSysItem('satellite').iconValue}
-                color={getSysItem('satellite').color}
-                size={16}
-                fallbackIcon="satellite"
-              />
-              <span>{getSysItem('satellite').label}</span>
-            </button>
+            <div style={{ width: '100%', position: 'relative', order: getMenuOrder('satellite', 21) }}>
+              <button
+                className={`map-control-button ${basemap !== 'osm' || basemapExpanded ? 'active' : ''}`}
+                onClick={() => toggleFlyout('basemap')}
+                title="Choisir le fond de carte (Google Hybride, Satellite, Plan, Topo, OSM)"
+                aria-expanded={basemapExpanded}
+                style={{ display: 'flex', alignItems: 'center', justifyContent: controlsCollapsed ? 'center' : 'space-between', gap: controlsCollapsed ? 0 : '8px' }}
+              >
+                <span className="map-icon-slot" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  <MapMenuIcon
+                    iconType={getSysItem('satellite').iconType}
+                    iconValue={getSysItem('satellite').iconValue}
+                    color={getSysItem('satellite').color}
+                    size={16}
+                    fallbackIcon="satellite"
+                  />
+                  <span>{getSysItem('satellite').label}</span>
+                </span>
+                {!controlsCollapsed && (
+                  <span style={{ marginLeft: 'auto', fontSize: 11, color: '#64748b' }}>
+                    {basemapExpanded ? '◀' : '◁'}
+                  </span>
+                )}
+              </button>
+              {basemapExpanded && (
+                <div
+                  className="basemap-flyout-panel"
+                  style={{
+                    position: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'relative' : 'absolute',
+                    right: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'auto' : '100%',
+                    bottom: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'auto' : 0,
+                    marginRight: (typeof window !== 'undefined' && window.innerWidth < 768) ? 0 : '8px',
+                    marginTop: (typeof window !== 'undefined' && window.innerWidth < 768) ? '6px' : 0,
+                    width: (typeof window !== 'undefined' && window.innerWidth < 768) ? '100%' : '232px',
+                    backgroundColor: 'rgba(255,255,255,0.97)',
+                    backdropFilter: 'blur(8px)',
+                    color: '#0f172a',
+                    borderRadius: '14px',
+                    padding: '10px',
+                    boxShadow: '0 10px 28px rgba(15,23,42,0.20)',
+                    border: '1px solid #cbd5e1',
+                    zIndex: 1100,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '6px',
+                  }}
+                >
+                  <div style={{ fontSize: '10px', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#475569', padding: '0 4px 2px' }}>
+                    Fond de carte
+                  </div>
+                  {MAP_BASEMAP_OPTIONS.map((opt) => {
+                    const isActive = basemap === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setBasemap(opt.id);
+                          setUseSatellite(opt.isSatelliteLike);
+                          setBasemapExpanded(false);
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '10px',
+                          width: '100%',
+                          padding: '6px 8px',
+                          borderRadius: '10px',
+                          border: isActive ? '1.5px solid #059669' : '1px solid #e2e8f0',
+                          backgroundColor: isActive ? '#ecfdf5' : '#ffffff',
+                          color: isActive ? '#065f46' : '#1e293b',
+                          fontSize: '13px',
+                          fontWeight: isActive ? 700 : 500,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          transition: 'all 140ms ease',
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: '44px',
+                            height: '30px',
+                            borderRadius: '6px',
+                            background: opt.accentGradient,
+                            border: '1px solid rgba(15,23,42,0.22)',
+                            overflow: 'hidden',
+                            flexShrink: 0,
+                            display: 'block',
+                          }}
+                        >
+                          <img
+                            src={opt.previewTileUrl}
+                            alt={opt.label}
+                            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                          />
+                        </span>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline' }}>
+                          {opt.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           )}
           </div>
         </div>
@@ -2776,11 +2946,88 @@ const FullMapPage: React.FC = () => {
           userRegion={(user as any)?.region ?? null}
           userDepartement={(user as any)?.departement ?? (user as any)?.zone ?? null}
           useSatellite={useSatellite}
+          basemap={basemap}
+          sigWorkLayers={canUseSigWorkbench ? sigWorkLayers : []}
+          sigHighlight={sigHighlight}
+          sigSelectMode={sigSelectMode}
+          sigActiveLayerId={sigActiveLayerId}
+          onSigFeatureClick={(layerId, featureIndex, multiSelect) => {
+            setSigHighlight((prev) => {
+              if (prev && prev.layerId === layerId) {
+                if (multiSelect) {
+                  const exists = prev.featureIndices.includes(featureIndex);
+                  const next = exists
+                    ? prev.featureIndices.filter((i) => i !== featureIndex)
+                    : [...prev.featureIndices, featureIndex];
+                  return next.length > 0 ? { layerId, featureIndices: next, shouldZoom: false } : null;
+                }
+                if (prev.featureIndices.length === 1 && prev.featureIndices[0] === featureIndex) {
+                  return null;
+                }
+                return { layerId, featureIndices: [featureIndex], shouldZoom: false };
+              }
+              return { layerId, featureIndices: [featureIndex], shouldZoom: false };
+            });
+          }}
+          sigAvoidRect={sigAvoidRect}
           colorizeRegionsByStatus={colorizeRegionsByStatus}
           loadProgress={loadProgress}
           initialCenter={initialCenter}
           initialZoom={initialZoom}
         />
+
+        {canUseSigWorkbench && (
+          <SigWorkbenchBar
+            workLayers={sigWorkLayers}
+            onWorkLayersChange={setSigWorkLayers}
+            onFocusLocation={(lat, lon, label, zoom) => {
+              (mapRef.current as any)?.focusLocation?.(lat, lon, label, zoom);
+            }}
+            onZoomToLayer={(layer) => {
+              (mapRef.current as any)?.zoomToGeoJson?.(layer.geojson);
+            }}
+            getMapView={() => (mapRef.current as any)?.getMapView?.() || null}
+            activeBasemap={basemap}
+            sigHighlight={sigHighlight}
+            onHighlightChange={setSigHighlight}
+            sigSelectMode={sigSelectMode}
+            onSigSelectModeChange={setSigSelectMode}
+            onActiveLayerIdChange={setSigActiveLayerId}
+            onAvoidRectChange={setSigAvoidRect}
+            activeMapTargets={[
+              ...activeProtectedTypes
+                .filter((pt) => Boolean(activeDynamicProtected[normZoneKey(pt.key)]))
+                .map((pt) => ({
+                  key: `protected_type:${normZoneKey(pt.key)}`,
+                  label: pt.label,
+                  group: 'Zones protégées actives',
+                })),
+              ...activeHuntingTypes
+                .filter((ht) => isHuntingKeyActive(ht.key))
+                .map((ht) => ({
+                  key: `hunting_type:${normZoneKey(ht.key)}`,
+                  label: ht.label,
+                  group: 'Zones de chasse actives',
+                })),
+              ...(showRegions ? [{ key: 'regions', label: getSysItem('regions').label, group: 'Limites actives' }] : []),
+              ...(showDepartements ? [{ key: 'departements', label: getSysItem('departements').label, group: 'Limites actives' }] : []),
+              ...(showCommunes ? [{ key: 'communes', label: getSysItem('communes').label, group: 'Limites actives' }] : []),
+              ...(showArrondissements ? [{ key: 'arrondissements', label: getSysItem('arrondissements').label, group: 'Limites actives' }] : []),
+              ...(showEcoZones ? [{ key: 'eco_zones', label: getSysItem('eco_zones').label, group: 'Limites actives' }] : []),
+            ]}
+            defaultAuthor={[user?.firstName, user?.lastName].filter(Boolean).join(' ') || user?.username || ''}
+            legendEntries={[
+              ...(showRegions ? [{ label: 'Régions', color: '#111827' }] : []),
+              ...(showDepartements ? [{ label: 'Départements', color: '#1e293b' }] : []),
+              ...(showCommunes ? [{ label: 'Communes', color: '#0f766e' }] : []),
+              ...(showEcoZones ? [{ label: 'Zones écogéographiques', color: '#15803d' }] : []),
+              ...dynamicLegendItems.map((d) => ({ label: d.label, color: d.color })),
+              ...sigWorkLayers
+                .filter((l) => l.isVisible)
+                .map((l) => ({ label: l.name, color: l.color })),
+            ]}
+          />
+        )}
 
         {infractionsPanel && (
           <div style={{ position: 'absolute', left: 16, bottom: (typeof window !== 'undefined' && window.innerWidth < 768) ? 80 : 16, zIndex: 9999, maxWidth: 'calc(100% - 32px)' }}>

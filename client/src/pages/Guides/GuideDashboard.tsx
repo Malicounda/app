@@ -460,7 +460,7 @@ export default function GuideDashboard() {
                   <div className="min-w-0">
                     <h2 className="text-base sm:text-xl font-bold text-slate-900 flex items-center gap-2 truncate">
                       <ClipboardList className="w-5 h-5 text-emerald-600 shrink-0" />
-                      <span className="truncate">Déclarations & Taxes</span>
+                      <span className="truncate">Déclarations et Taxes</span>
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5 truncate">
                       Taxes d&apos;abattage payées par vos chasseurs associés

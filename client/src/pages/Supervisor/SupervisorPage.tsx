@@ -705,7 +705,7 @@ export default function SupervisorPage() {
     if (timePeriod === "week") parts.push("Semaine");
     else if (timePeriod === "month") parts.push("Mois");
     else if (timePeriod === "year") parts.push("Année");
-    return parts.join(" & ");
+    return parts.join(" et ");
   }, [monthFilter, timePeriod]);
 
   const subEntityTitle = useMemo(() => {
@@ -713,7 +713,7 @@ export default function SupervisorPage() {
       case "region":
         return "Alertes par Département";
       case "departement":
-        return "Alertes par Arrondissement & Commune";
+        return "Alertes par Arrondissement et Commune";
       case "arrondissement":
         return "Alertes par Commune";
       case "commune":

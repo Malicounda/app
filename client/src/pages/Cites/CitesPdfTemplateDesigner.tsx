@@ -143,8 +143,8 @@ const ALIGNMENT_FIELDS: ReadonlyArray<{ key: keyof CitesPdfFieldAlignments; labe
 ];
 
 const CASE13_SLOT_LABELS: Record<CitesPdfCase13Slot, string> = {
-  authority: 'Autorité & Signataire',
-  signature: 'Signature & Cachet',
+  authority: 'Autorité et Signataire',
+  signature: 'Signature et Cachet',
   qr: 'QR Code',
 };
 
@@ -519,7 +519,7 @@ export default function CitesPdfTemplateDesigner({
             <div className="flex flex-wrap items-center gap-2">
               <CardTitle className="text-sm sm:text-base flex items-center gap-2">
                 <LayoutTemplate className="w-4 h-4 text-teal-700 shrink-0" />
-                Modélisation dynamique du Permis PDF (Recto &amp; Verso)
+                Modélisation dynamique du Permis PDF (Recto et Verso)
               </CardTitle>
               <Badge
                 variant="outline"
@@ -588,8 +588,8 @@ export default function CitesPdfTemplateDesigner({
           <div className="flex flex-wrap gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-1.5">
             {(
               [
-                { id: 'style', label: 'Modèles, Bandeau & Logos', icon: Palette },
-                { id: 'layout', label: 'Sections & Positions', icon: LayoutTemplate },
+                { id: 'style', label: 'Modèles, Bandeau et Logos', icon: Palette },
+                { id: 'layout', label: 'Sections et Positions', icon: LayoutTemplate },
                 { id: 'labels', label: 'Textes par Case (1-15)', icon: Type },
                 { id: 'verso', label: 'Page 2 (Verso)', icon: FileText },
               ] as const
@@ -686,7 +686,7 @@ export default function CitesPdfTemplateDesigner({
               {/* Bandeau tricolore, Étoile du Sénégal et Couleurs */}
               <Card>
                 <CardHeader className="pb-2.5">
-                  <CardTitle className="text-xs sm:text-sm">Bandeau supérieur, Étoile du Sénégal &amp; Couleurs</CardTitle>
+                  <CardTitle className="text-xs sm:text-sm">Bandeau supérieur, Étoile du Sénégal et Couleurs</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3 text-xs">
                   <div className="flex flex-wrap items-center gap-4">
@@ -787,7 +787,7 @@ export default function CitesPdfTemplateDesigner({
                 <CardHeader className="pb-2.5">
                   <CardTitle className="text-xs sm:text-sm flex items-center gap-1.5">
                     <ImageIcon className="w-4 h-4 text-teal-700" />
-                    Logos officiels &amp; Filigrane de sécurité
+                    Logos officiels et Filigrane de sécurité
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3 text-xs">
@@ -1082,7 +1082,7 @@ export default function CitesPdfTemplateDesigner({
                 <CardHeader className="pb-2.5">
                   <CardTitle className="text-xs sm:text-sm flex items-center gap-1.5">
                     <ArrowLeftRight className="w-4 h-4 text-teal-700" />
-                    Permutations gauche / droite &amp; Zones Case 13
+                    Permutations gauche / droite et Zones Case 13
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3 text-xs">
@@ -1266,7 +1266,7 @@ export default function CitesPdfTemplateDesigner({
           {editorTab === 'labels' && (
             <Card>
               <CardHeader className="pb-2.5">
-                <CardTitle className="text-xs sm:text-sm">Libellés &amp; titres par Case du Recto (Cases 1 à 15)</CardTitle>
+                <CardTitle className="text-xs sm:text-sm">Libellés et titres par Case du Recto (Cases 1 à 15)</CardTitle>
                 <CardDescription className="text-[11px]">
                   Modifiez librement l&apos;intitulé de chaque case imprimée sur le permis PDF.
                 </CardDescription>
@@ -1274,7 +1274,7 @@ export default function CitesPdfTemplateDesigner({
               <CardContent className="space-y-4 max-h-[620px] overflow-y-auto pr-1 text-xs">
                 {/* En-tête & Case 1-2 */}
                 <div className="space-y-2 border-b pb-3">
-                  <p className="font-semibold text-teal-900">En-tête &amp; Cases 1 / 2</p>
+                  <p className="font-semibold text-teal-900">En-tête et Cases 1 / 2</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div className="space-y-1">
                       <Label className="text-[11px]">Sigle CITES (si pas de logo)</Label>
@@ -1309,7 +1309,7 @@ export default function CitesPdfTemplateDesigner({
 
                 {/* Cases 3, 3a, 4, 5, 5a, 5b, 6 */}
                 <div className="space-y-2 border-b pb-3">
-                  <p className="font-semibold text-teal-900">Cases 3 à 6 (Parties, Conditions &amp; Organe)</p>
+                  <p className="font-semibold text-teal-900">Cases 3 à 6 (Parties, Conditions et Organe)</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div className="space-y-1">
                       <Label className="text-[11px]">Case 3 (Importateur)</Label>
@@ -1379,7 +1379,7 @@ export default function CitesPdfTemplateDesigner({
 
                 {/* Cases 13, 14, 15 & Pied */}
                 <div className="space-y-2">
-                  <p className="font-semibold text-teal-900">Cases 13, 14, 15 &amp; Pied de page</p>
+                  <p className="font-semibold text-teal-900">Cases 13, 14, 15 et Pied de page</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div className="sm:col-span-2 space-y-1">
                       <Label className="text-[11px]">Case 13 (Délivrance)</Label>
@@ -1546,7 +1546,7 @@ export default function CitesPdfTemplateDesigner({
               <div className="bg-white border-b border-slate-200 px-3 py-2 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                   <span className="text-slate-600 font-medium">
-                    Données simulées (Case 13 &amp; 14) :{' '}
+                    Données simulées (Case 13 et 14) :{' '}
                     <strong className="text-slate-900">
                       {previewFields.signatoryName ||
                       previewFields.signatureImage ||

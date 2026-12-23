@@ -3697,7 +3697,7 @@ const contrevenantTableWindow = useVirtualTableWindow(filteredContrevenantsWithA
                   <div className="text-xl sm:text-2xl font-bold text-emerald-950 tabular-nums leading-tight mt-0.5 break-words">
                     {Math.round(Number(filteredStats?.montant_total || 0)).toLocaleString('fr-FR')} FCFA
                   </div>
-                  <p className="text-xs text-slate-600 mt-0.5">Transactions &amp; amendes</p>
+                  <p className="text-xs text-slate-600 mt-0.5">Transactions et amendes</p>
                 </div>
               </CardContent>
             </Card>
@@ -4171,7 +4171,7 @@ const contrevenantTableWindow = useVirtualTableWindow(filteredContrevenantsWithA
                       <FileText className="w-10 h-10 mx-auto text-slate-300" />
                       <p className="text-sm font-semibold text-slate-800">Aucun code d&apos;infraction configuré</p>
                       <p className="text-xs text-slate-500 max-w-md mx-auto">
-                        Les codes d&apos;infraction sont configurés depuis Paramètres &gt; Infractions &amp; Codes.
+                        Les codes d&apos;infraction sont configurés depuis Paramètres &gt; Infractions et Codes.
                       </p>
                     </div>
                   ) : filteredCodes.length === 0 ? (
@@ -4249,7 +4249,7 @@ const contrevenantTableWindow = useVirtualTableWindow(filteredContrevenantsWithA
                           </div>
 
                           <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                            <span className="text-[11px] text-slate-500">Textes &amp; pièces jointes</span>
+                            <span className="text-[11px] text-slate-500">Textes et pièces jointes</span>
                             <button
                               type="button"
                               onClick={async () => {
@@ -4934,7 +4934,7 @@ const contrevenantTableWindow = useVirtualTableWindow(filteredContrevenantsWithA
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
                       <FileText className="w-5 h-5 text-emerald-700" />
-                      Génération &amp; suivi des Procès-Verbaux
+                      Génération et suivi des Procès-Verbaux
                     </h3>
                     <div className="flex items-center gap-3 flex-wrap ml-auto">
                       <div className="flex items-center gap-2">

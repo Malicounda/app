@@ -129,8 +129,8 @@ export const CITES_STATUS_META: Record<
     description: 'Dossier vérifié, en attente de signature électronique habilitée DEFCCS.',
   },
   ISSUED: {
-    label: 'Délivré & Signé',
-    enLabel: 'Issued & Signed',
+    label: 'Délivré et Signé',
+    enLabel: 'Issued and Signed',
     badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-300',
     description: 'Permis CITES délivré, signé numériquement et prêt pour le passage frontalier.',
   },
@@ -195,7 +195,7 @@ export const CITES_AGENT_ROLES: Record<
   },
   SCIENTIFIC_AUTHORITY: {
     label: 'Autorité Scientifique',
-    description: 'Émission des avis de non-préjudice (NDF) sur les espèces Annexe I & II.',
+    description: 'Émission des avis de non-préjudice (NDF) sur les espèces Annexe I et II.',
     badgeClass: 'bg-purple-50 text-purple-800 border-purple-200',
   },
   SIGNATORY: {
@@ -477,8 +477,8 @@ export const CITES_REFERENCE_CATEGORY_META: Record<
     labelPlaceholder: 'Ex: Facture proforma / Contrat',
   },
   COUNTRY: {
-    label: 'Pays & indicatifs téléphoniques',
-    shortLabel: 'Pays & Indicatifs',
+    label: 'Pays et indicatifs téléphoniques',
+    shortLabel: 'Pays et Indicatifs',
     description: "Liste dynamique des pays (Cases 3a, 4, 12, 12a) et de leurs indicatifs téléphoniques.",
     codePlaceholder: 'Ex: SN',
     labelPlaceholder: 'Ex: Sénégal',
@@ -500,10 +500,10 @@ export const CITES_REFERENCE_CATEGORY_META: Record<
     labelPlaceholder: "Ex: Carte Nationale d'Identité (CNI)",
   },
   AGENT_ROLE: {
-    label: 'Fonctions internes CITES (Équipe & Rôles)',
+    label: 'Fonctions internes CITES (Équipe et Rôles)',
     shortLabel: 'Fonctions CITES',
     description:
-      "Libellés dynamiques des fonctions attribuées aux agents dans l'onglet Équipe & Rôles (codes système protégés pour préserver les habilitations).",
+      "Libellés dynamiques des fonctions attribuées aux agents dans l'onglet Équipe et Rôles (codes système protégés pour préserver les habilitations).",
     codePlaceholder: 'Ex: BORDER_OFFICER',
     labelPlaceholder: 'Ex: Contrôleur frontalier (Case 14)',
   },
@@ -563,7 +563,7 @@ export function validateCitesComplianceRules(input: CitesComplianceInput): strin
   const hasUnknownSource = items.some((it) => String(it.sourceCode || '').toUpperCase() === 'U');
   if (hasUnknownSource && String(input.specialConditions || '').trim().length < 5) {
     errors.push(
-      'Case 5 & 10 : le code source « U » (source inconnue) doit obligatoirement être justifié dans les Conditions particulières (Case 5).'
+      'Case 5 et 10 : le code source « U » (source inconnue) doit obligatoirement être justifié dans les Conditions particulières (Case 5).'
     );
   }
 
@@ -648,15 +648,15 @@ export const CITES_PDF_SECTION_META: Record<
   { label: string; description: string }
 > = {
   header_1_2: {
-    label: 'En-tête CITES & Cases 1 / 2',
+    label: 'En-tête CITES et Cases 1 / 2',
     description: 'Logo CITES, titre officiel, cases à cocher du type, numéro et date de validité.',
   },
   parties_3_4: {
-    label: 'Cases 3 / 3a (Importateur) & 4 (Exportateur)',
+    label: 'Cases 3 / 3a (Importateur) et 4 (Exportateur)',
     description: "Identité, adresse et pays de l'importateur et de l'exportateur.",
   },
   conditions_5_6: {
-    label: 'Cases 5 / 5a / 5b & 6 (Organe de gestion)',
+    label: 'Cases 5 / 5a / 5b et 6 (Organe de gestion)',
     description: "Conditions particulières, but, timbre de sécurité et coordonnées de l'organe CITES.",
   },
   specimens_7_12: {
@@ -664,11 +664,11 @@ export const CITES_PDF_SECTION_META: Record<
     description: "Espèces, descriptions, Annexes/Sources, quantités, quotas et origines.",
   },
   issuance_13: {
-    label: 'Case 13 (Délivrance, Signature & QR Code)',
+    label: 'Case 13 (Délivrance, Signature et QR Code)',
     description: 'Autorité émettrice, lieu/date, signature habilitée, cachet et QR Code.',
   },
   border_14_15: {
-    label: 'Cases 14 & 15 (Imputation frontalière & LTA)',
+    label: 'Cases 14 et 15 (Imputation frontalière et LTA)',
     description: 'Tableau des quantités imputées à la frontière, visa douanier/DEFCCS et LTA.',
   },
 };
@@ -781,9 +781,9 @@ export const DEFAULT_CITES_PDF_LABELS_SENEGAL: CitesPdfCustomLabels = {
   checkboxOriginCert: "CERTIFICAT D'ORIGINE",
   permitNumberLabel: 'N° UNIQUE DU PERMIS :',
   case2Title: "2. Valable jusqu'au / Valid until :",
-  case3Title: '3. IMPORTATEUR (Nom et Adresse / Name & Address)',
+  case3Title: '3. IMPORTATEUR (Nom et Adresse / Name and Address)',
   case3aTitle: "3a. PAYS D'IMPORTATION :",
-  case4Title: '4. EXPORTATEUR (Nom, Adresse et Pays / Name, Address & Country)',
+  case4Title: '4. EXPORTATEUR (Nom, Adresse et Pays / Name, Address and Country)',
   case5Title: '5. CONDITIONS PARTICULIÈRES / Special conditions',
   case5aTitle: '5a. But de la transaction',
   case5bTitle: '5b. Timbre de sécurité N°',
@@ -805,7 +805,7 @@ export const DEFAULT_CITES_PDF_LABELS_SENEGAL: CitesPdfCustomLabels = {
     '* Pays dans lequel les spécimens ont été prélevés dans la nature, sont nés et ont été élevés en captivité ou reproduits artificiellement (seulement en cas de réexportation).',
   case13Title: "13. Ce permis est délivré par l'autorité suivante / Issued by :",
   case13SignatoryHeading: 'Signataire habilité (notifié au Secrétariat CITES) :',
-  case13StampHeading: 'Signature & Cachet officiel',
+  case13StampHeading: 'Signature et Cachet officiel',
   case13QrHeading: 'Vérification QR CITES',
   case13QrScanHint: 'Scanner pour vérifier',
   case14Title: '14. Réservé au contrôle frontalier (DEFCCS AIBD / Poste frontalier)',
@@ -1081,8 +1081,8 @@ export const CITES_FLUX_CATEGORIES: Record<
   },
   ARTS_DIVERS: {
     code: 'ART',
-    label: "Objets d'art en bois & Produits divers",
-    shortLabel: 'Arts & Divers',
+    label: "Objets d'art en bois et Produits divers",
+    shortLabel: 'Arts et Divers',
     description: 'Ex. artisanat bois, vannerie, poudres et huiles végétales (moringa, hibiscus, baobab, soump).',
     badgeClass: 'bg-amber-100 text-amber-900 border-amber-300',
   },

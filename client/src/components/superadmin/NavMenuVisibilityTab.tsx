@@ -145,7 +145,7 @@ export default function NavMenuVisibilityTab({ users }: NavMenuVisibilityTabProp
           <div>
             <CardTitle className="flex items-center gap-2">
               <LayoutGrid className="h-5 w-5 text-emerald-700" />
-              Menus &amp; Visibilité des pages
+              Menus et Visibilité des pages
             </CardTitle>
             <CardDescription className="mt-1">
               Activez ou masquez les pages du volet de navigation par profil (rôle) ou de manière individuelle pour un compte précis. Les pages désactivées disparaissent du menu et leur accès direct est bloqué.
@@ -223,7 +223,7 @@ export default function NavMenuVisibilityTab({ users }: NavMenuVisibilityTabProp
                 <SelectContent>
                   {filteredUsers.map((u) => (
                     <SelectItem key={u.id} value={String(u.id)}>
-                      {u.username} — {[u.firstName, u.lastName].filter(Boolean).join(" ") || u.email || u.role}
+                      {u.username} - {[u.firstName, u.lastName].filter(Boolean).join(" ") || u.email || u.role}
                     </SelectItem>
                   ))}
                 </SelectContent>

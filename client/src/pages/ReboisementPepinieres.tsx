@@ -26,7 +26,7 @@ export default function ReboisementPepinieres() {
             <Sprout className="w-11 h-11 shrink-0" />
             <div>
               <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
-                Reboisement, Pépinières &amp; Suivi de la Conservation
+                Reboisement, Pépinières et Suivi de la Conservation
               </h1>
               <p className="mt-2 text-green-100 text-lg">
                 Gestion des pépinières, suivi d&apos;activités, biodiversité, environnement et co-conservation
@@ -100,7 +100,7 @@ export default function ReboisementPepinieres() {
             <div className="w-12 h-12 bg-green-50 rounded-xl flex items-center justify-center mb-4">
               <Users className="w-6 h-6 text-green-700" />
             </div>
-            <h3 className="text-lg font-semibold text-slate-900 mb-2">Co-conservation &amp; biodiversité</h3>
+            <h3 className="text-lg font-semibold text-slate-900 mb-2">Co-conservation et biodiversité</h3>
             <p className="text-sm text-slate-600 leading-relaxed">
               Coordination des campagnes de plantation avec les groupements, ingénieurs des travaux et partenaires pour
               la conservation durable.

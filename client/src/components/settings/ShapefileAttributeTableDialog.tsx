@@ -455,7 +455,7 @@ export default function ShapefileAttributeTableDialog({
                   }
                 >
                   <Calculator className="h-3.5 w-3.5 mr-1.5" />
-                  Recalculer tout (Ha &amp; m)
+                  Recalculer tout (Ha et m)
                 </Button>
               )}
             </div>

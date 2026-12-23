@@ -219,12 +219,12 @@ const SUB_SECTIONS: { id: SubSection; label: string; icon: any }[] = [
   { id: "overview", label: "Vue d'ensemble", icon: Activity },
   { id: "catalog", label: "Catalogue des données", icon: Database },
   { id: "apps", label: "Applications clientes", icon: AppWindow },
-  { id: "permissions", label: "Autorisations & permissions", icon: Layers },
+  { id: "permissions", label: "Autorisations et permissions", icon: Layers },
   { id: "keys", label: "Clés et authentification", icon: KeyRound },
-  { id: "billing", label: "Abonnements & Paiements", icon: CreditCard },
+  { id: "billing", label: "Abonnements et Paiements", icon: CreditCard },
   { id: "logs", label: "Journal des accès", icon: ScrollText },
   { id: "docs", label: "Documentation API", icon: BookOpen },
-  { id: "security", label: "Configuration & sécurité", icon: Settings2 },
+  { id: "security", label: "Configuration et sécurité", icon: Settings2 },
 ];
 
 const CLIENT_TYPE_LABELS: Record<string, string> = {
@@ -1334,7 +1334,7 @@ export default function PartnerApiControlTab() {
             <div>
               <h2 className="text-base sm:text-lg font-semibold flex items-center gap-2">
                 <KeyRound className="h-5 w-5 text-emerald-600" />
-                Centre de Contrôle des API Partenaires & Accès aux Données
+                Centre de Contrôle des API Partenaires et Accès aux Données
               </h2>
               <p className="text-xs sm:text-sm text-muted-foreground">
                 Contrôle granulaire à 3 niveaux (Domaine → Module → Champs) avec intersection{" "}
@@ -1397,7 +1397,7 @@ export default function PartnerApiControlTab() {
                 <CardTitle className="text-2xl">{stats?.activeApps ?? 0} / {stats?.totalApps ?? 0}</CardTitle>
               </CardHeader>
               <CardContent className="text-xs text-muted-foreground">
-                Web, Android, iOS & partenaires actifs
+                Web, Android, iOS et partenaires actifs
               </CardContent>
             </Card>
             <Card>
@@ -1458,13 +1458,13 @@ export default function PartnerApiControlTab() {
                   </p>
                 </div>
                 <div className="p-3 rounded-lg border bg-blue-50/40">
-                  <div className="font-semibold text-blue-900">Niveau 2 - Module & ressources</div>
+                  <div className="font-semibold text-blue-900">Niveau 2 - Module et ressources</div>
                   <p className="text-muted-foreground mt-0.5">
                     Ex: ouvrir <code className="px-1 bg-muted rounded">permits</code> et <code className="px-1 bg-muted rounded">declarations</code> en lecture tout en verrouillant les autres tables.
                   </p>
                 </div>
                 <div className="p-3 rounded-lg border bg-amber-50/40">
-                  <div className="font-semibold text-amber-900">Niveau 3 - Champs exacts & opérations</div>
+                  <div className="font-semibold text-amber-900">Niveau 3 - Champs exacts et opérations</div>
                   <p className="text-muted-foreground mt-0.5">
                     Ex: exposer <code className="px-1 bg-muted rounded">permitNumber</code> et <code className="px-1 bg-muted rounded">status</code> sans divulguer <code className="px-1 bg-muted rounded">idNumber</code>, <code className="px-1 bg-muted rounded">phone</code> ni <code className="px-1 bg-muted rounded">address</code>.
                   </p>
@@ -1474,7 +1474,7 @@ export default function PartnerApiControlTab() {
 
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">État de sécurité & activité récente</CardTitle>
+                <CardTitle className="text-base">État de sécurité et activité récente</CardTitle>
                 <CardDescription>Synthèse de la passerelle <code className="text-xs">/api/partner/v1/*</code></CardDescription>
               </CardHeader>
               <CardContent className="space-y-3 text-sm">
@@ -1526,7 +1526,7 @@ export default function PartnerApiControlTab() {
               <div>
                 <CardTitle className="text-base">Catalogue des données gouvernées</CardTitle>
                 <CardDescription>
-                  Tous les domaines actifs et personnalisés. Dépliez un domaine pour voir ses tables et cliquez sur « Configurer tables &amp; champs » pour piloter le catalogue.
+                  Tous les domaines actifs et personnalisés. Dépliez un domaine pour voir ses tables et cliquez sur « Configurer tables et champs » pour piloter le catalogue.
                 </CardDescription>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1625,7 +1625,7 @@ export default function PartnerApiControlTab() {
                           className="h-8 text-xs whitespace-nowrap shrink-0 border-emerald-200 text-emerald-800 hover:bg-emerald-50"
                         >
                           <SlidersHorizontal className="h-3.5 w-3.5 mr-1.5 shrink-0" />
-                          Configurer tables &amp; champs
+                          Configurer tables et champs
                         </Button>
                       </div>
                     </div>
@@ -1901,7 +1901,7 @@ export default function PartnerApiControlTab() {
                               className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:text-emerald-900 whitespace-nowrap"
                             >
                               <SlidersHorizontal className="h-3 w-3 shrink-0" />
-                              Tables &amp; champs du domaine
+                              Tables et champs du domaine
                             </button>
                           </div>
                         </div>
@@ -1914,7 +1914,7 @@ export default function PartnerApiControlTab() {
                 <div className="rounded-xl border p-4 space-y-3">
                   <div>
                     <h3 className="font-semibold text-sm flex items-center gap-2">
-                      <Badge className="bg-blue-600">Niveau 2 & 3</Badge>
+                      <Badge className="bg-blue-600">Niveau 2 et 3</Badge>
                       Modules, ressources et champs autorisés
                     </h3>
                     <p className="text-xs text-muted-foreground">
@@ -2401,7 +2401,7 @@ export default function PartnerApiControlTab() {
       {section === "docs" && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Documentation & Contrats de la passerelle Partenaire</CardTitle>
+            <CardTitle className="text-base">Documentation et Contrats de la passerelle Partenaire</CardTitle>
             <CardDescription>
               Endpoints sécurisés destinés aux partenaires et applications tierces (<code className="text-xs">/api/partner/v1</code>).
             </CardDescription>
@@ -2437,7 +2437,7 @@ export default function PartnerApiControlTab() {
               </p>
             </div>
             <div className="rounded-lg border border-emerald-200 bg-emerald-50/35 p-3.5 space-y-2">
-              <div className="font-semibold text-emerald-900">4. Abonnement & renouvellement (Wave / PI-SPI) sur la même clé</div>
+              <div className="font-semibold text-emerald-900">4. Abonnement et renouvellement (Wave / PI-SPI) sur la même clé</div>
               <p className="text-muted-foreground text-xs">
                 Si une clé payante est expirée ou en attente de règlement, les appels <code className="bg-muted px-1 rounded">/data/*</code> retournent{" "}
                 <code className="bg-muted px-1 rounded">HTTP 402</code> (<code className="bg-muted px-1 rounded">SUBSCRIPTION_EXPIRED</code>,{" "}
@@ -2466,7 +2466,7 @@ curl -s -X POST -H "X-API-Key: scodi_live_VOTRE_CLE" \\
       {section === "security" && activePolicy && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Politiques globales & limites de sécurité SuperAdmin</CardTitle>
+            <CardTitle className="text-base">Politiques globales et limites de sécurité SuperAdmin</CardTitle>
             <CardDescription>
               Garde-fous globaux appliqués à toutes les clés et applications clientes.
             </CardDescription>
@@ -2818,7 +2818,7 @@ curl -s -X POST -H "X-API-Key: scodi_live_VOTRE_CLE" \\
             <div className="rounded-xl border p-3.5 space-y-3">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
                 <Clock className="h-3.5 w-3.5 text-emerald-600" />
-                <span>1. Durée & date d'expiration</span>
+                <span>1. Durée et date d'expiration</span>
               </div>
               <div className="space-y-2">
                 <Select value={expiryMode} onValueChange={(v: any) => setExpiryMode(v)}>
@@ -2954,7 +2954,7 @@ curl -s -X POST -H "X-API-Key: scodi_live_VOTRE_CLE" \\
                   })
                 }
               >
-                Enregistrer les contacts &amp; règles d&apos;accès
+                Enregistrer les contacts et règles d&apos;accès
               </Button>
 
               {(keyDevicesQuery.data?.sessions?.length ?? 0) > 0 && (

@@ -386,7 +386,7 @@ export default function PartnerAllowedContactsManager({
                 <span className="inline-flex items-center gap-1.5 truncate">
                   <MsnBuddyIcon className="h-4 w-4 shrink-0" />
                   <span>
-                    Liste des contacts autorisés ({contacts.length}) - Téléphone, E-mail &amp; Pays
+                    Liste des contacts autorisés ({contacts.length}) - Téléphone, E-mail et Pays
                   </span>
                 </span>
                 <ChevronDown
@@ -524,7 +524,7 @@ export default function PartnerAllowedContactsManager({
 
             {/* Sélecteur de pays international avec recherche */}
             <div className="space-y-1">
-              <Label className="text-xs">Pays &amp; Indicatif international</Label>
+              <Label className="text-xs">Pays et Indicatif international</Label>
               <div className="relative">
                 <button
                   type="button"

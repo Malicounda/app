@@ -54,7 +54,7 @@ export function LogoutPendingGuardDialog() {
               setOpen(false);
             }}
           >
-            Rester connecté & synchroniser
+            Rester connecté et synchroniser
           </AlertDialogCancel>
           <AlertDialogAction
             className="bg-red-600 hover:bg-red-700"

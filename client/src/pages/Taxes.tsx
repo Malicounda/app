@@ -335,7 +335,7 @@ export default function Taxes() {
                           Quittance
                         </th>
                         <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase truncate">
-                          Chasseur &amp; Permis
+                          Chasseur et Permis
                         </th>
                         <th scope="col" className="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase truncate">
                           Montant

@@ -348,7 +348,7 @@ export function PressureCrossAnalysisTab({
                   <tr className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
                     <th className="py-2.5 px-3 text-center w-14">Rang</th>
                     <th className="py-2.5 px-3 text-left">Région</th>
-                    <th className="py-2.5 px-3 text-right w-36">Pièces & Part</th>
+                    <th className="py-2.5 px-3 text-right w-36">Pièces et Part</th>
                     <th className="py-2.5 px-3 text-left w-32">Catégorie dom.</th>
                     <th className="py-2.5 px-3 text-left">
                       Top {topDepth} espèces les plus touchées dans la région

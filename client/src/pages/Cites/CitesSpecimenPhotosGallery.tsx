@@ -181,7 +181,7 @@ export default function CitesSpecimenPhotosGallery({
             variant="outline"
             onClick={onExpand}
             aria-label="Afficher en plein écran"
-            title="Plein écran (photos & pièces)"
+            title="Plein écran (photos et pièces)"
             className="h-7 w-7 p-0 shrink-0 bg-white border-slate-300 text-slate-700 hover:bg-slate-100"
           >
             <Maximize2 className="w-3.5 h-3.5" />

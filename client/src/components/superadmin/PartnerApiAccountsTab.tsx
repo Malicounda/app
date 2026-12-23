@@ -325,12 +325,12 @@ export default function PartnerApiAccountsTab({
           <Table className="min-w-[980px]">
             <TableHeader className="bg-slate-50/80">
               <TableRow>
-                <TableHead>Partenaire &amp; Contact</TableHead>
+                <TableHead>Partenaire et Contact</TableHead>
                 <TableHead>Pays</TableHead>
-                <TableHead>Clé &amp; Abonnement</TableHead>
-                <TableHead>Présence, Heure &amp; Appareil</TableHead>
+                <TableHead>Clé et Abonnement</TableHead>
+                <TableHead>Présence, Heure et Appareil</TableHead>
                 <TableHead className="text-center">Connexions</TableHead>
-                <TableHead>Tables consultées &amp; Téléchargements</TableHead>
+                <TableHead>Tables consultées et Téléchargements</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -582,7 +582,7 @@ export default function PartnerApiAccountsTab({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border bg-slate-50/70 p-3.5 text-xs">
                   <div className="space-y-1">
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      Identité &amp; Pays
+                      Identité et Pays
                     </div>
                     <div className="font-semibold text-slate-900">
                       {getDisplayName(detailItem)}
@@ -600,7 +600,7 @@ export default function PartnerApiAccountsTab({
                   </div>
                   <div className="space-y-1">
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      Abonnement &amp; Poste
+                      Abonnement et Poste
                     </div>
                     <div>
                       <span

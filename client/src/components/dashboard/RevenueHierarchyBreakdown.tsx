@@ -39,7 +39,7 @@ export function RevenueHierarchyBreakdown({
   campaigns,
   selectedKey,
   onSelectKey,
-  title = "Structure des recettes par grand titre & sous-titre",
+  title = "Structure des recettes par grand titre et sous-titre",
 }: {
   campaigns: RevenueBreakdownCampaign[];
   selectedKey?: string;
@@ -192,7 +192,7 @@ export function RevenueHierarchyBreakdown({
 
             {/* 2. Amodiation & Redevances */}
             <tr className="bg-slate-50/80 font-bold text-slate-950">
-              <td className="py-2 px-3.5">2. Amodiation & Redevances</td>
+              <td className="py-2 px-3.5">2. Amodiation et Redevances</td>
               <td className="py-2 px-3.5 text-right tabular-nums">{formatXof(active.amodiationRevenue)}</td>
               <td className="py-2 px-3.5 text-right tabular-nums">100%</td>
               <td className="py-2 px-3.5 text-right tabular-nums">{pctOf(active.amodiationRevenue, totalStreams)}</td>
@@ -242,7 +242,7 @@ export function RevenueHierarchyBreakdown({
                   ))
                 ) : (active.autresRedevancesRevenue ?? 0) > 0 ? (
                   <tr className="hover:bg-slate-50">
-                    <td className="py-1.5 pl-8 pr-3.5 text-slate-800">Autres redevances & attestations</td>
+                    <td className="py-1.5 pl-8 pr-3.5 text-slate-800">Autres redevances et attestations</td>
                     <td className="py-1.5 px-3.5 text-right tabular-nums">
                       {formatXof(active.autresRedevancesRevenue ?? 0)}
                     </td>
@@ -279,7 +279,7 @@ export function RevenueHierarchyBreakdown({
 
             {/* 4. Contentieux */}
             <tr className="bg-slate-50/80 font-bold text-slate-950">
-              <td className="py-2 px-3.5">4. Contentieux (Infractions & transactions)</td>
+              <td className="py-2 px-3.5">4. Contentieux (Infractions et transactions)</td>
               <td className="py-2 px-3.5 text-right tabular-nums">{formatXof(active.infractionRevenue)}</td>
               <td className="py-2 px-3.5 text-right tabular-nums">100%</td>
               <td className="py-2 px-3.5 text-right tabular-nums">{pctOf(active.infractionRevenue, totalStreams)}</td>

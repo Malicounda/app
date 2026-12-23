@@ -10,6 +10,7 @@ import {
   createCitesBorderPost,
   createCitesPermit,
   createCitesPermitType,
+  createCitesProduct,
   createCitesPurposeCode,
   createCitesReferenceItem,
   createCitesSignatory,
@@ -24,6 +25,7 @@ import {
   deleteCitesDraftPermit,
   deleteCitesMessage,
   deleteCitesPermitType,
+  deleteCitesProduct,
   deleteCitesPurposeCode,
   deleteCitesReferenceItem,
   deleteCitesSignatory,
@@ -50,6 +52,7 @@ import {
   listCitesMessagesThread,
   listCitesPermits,
   listCitesPermitTypes,
+  listCitesProducts,
   listCitesPurposeCodes,
   listCitesReferenceItems,
   listPendingCitesProfilePhotos,
@@ -71,6 +74,7 @@ import {
   updateCitesBorderPost,
   updateCitesPermit,
   updateCitesPermitType,
+  updateCitesProduct,
   updateCitesPurposeCode,
   updateCitesReferenceItem,
   updateCitesSettings,
@@ -125,6 +129,12 @@ router.post('/species/import', importCitesSpeciesBulk);
 router.post('/species/sync-speciesplus', syncCitesSpeciesFromSpeciesPlus);
 router.put('/species/:id', updateCitesSpecies);
 router.delete('/species/:id', deleteCitesSpecies);
+
+// Catalogue produits normalisé (Hors CITES & Arts / Divers)
+router.get('/products', listCitesProducts);
+router.post('/products', createCitesProduct);
+router.put('/products/:id', updateCitesProduct);
+router.delete('/products/:id', deleteCitesProduct);
 
 // Paramètres dynamiques de l'Organe de gestion (Case 6 + API Species+)
 router.get('/settings', getCitesSettings);

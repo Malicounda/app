@@ -1,0 +1,1275 @@
+import { Router, type Request, type Response } from 'express';
+import { sql } from 'drizzle-orm';
+import multer from 'multer';
+import { z } from 'zod';
+import { db } from '../db.js';
+import { normalizeOriginalFilename } from '../lib/filenameEncoding.js';
+import { repairMojibakeString } from '../lib/shapefileUtils.js';
+import { parseSigUpload, type SigCrsChoice } from '../lib/sigFileParser.js';
+import { resolveDisabledNavKeysForUser } from '../controllers/navMenuRules.controller.js';
+import { isAuthenticated } from './middlewares/auth.middleware.js';
+
+const router = Router();
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 35 * 1024 * 1024 },
+});
+
+const BLOCKED_ROLES = new Set(['hunter', 'hunting-guide', 'cites-applicant']);
+
+function extractRows(result: unknown): Record<string, any>[] {
+  if (Array.isArray(result)) return result as Record<string, any>[];
+  if (result && typeof result === 'object' && Array.isArray((result as any).rows)) {
+    return (result as any).rows as Record<string, any>[];
+  }
+  return [];
+}
+
+function getSessionUser(req: Request): { id: number; role: string } | null {
+  const u = (req as any).user;
+  if (!u || !u.id) return null;
+  return { id: Number(u.id), role: String(u.role || '').toLowerCase() };
+}
+
+function requireSigAccess(req: Request, res: Response): { id: number; role: string } | null {
+  const u = getSessionUser(req);
+  if (!u) {
+    res.status(401).json({ message: 'Authentification requise.' });
+    return null;
+  }
+  if (BLOCKED_ROLES.has(u.role)) {
+    res.status(403).json({ message: 'Accès aux outils SIG réservé aux agents et administrateurs.' });
+    return null;
+  }
+  return u;
+}
+
+let sigTablePromise: Promise<void> | null = null;
+async function ensureSigWorkLayersTable(): Promise<void> {
+  if (!sigTablePromise) {
+    sigTablePromise = (async () => {
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS sig_work_layers (
+          id SERIAL PRIMARY KEY,
+          owner_user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          source_format TEXT NOT NULL DEFAULT 'GEOJSON',
+          operation_type TEXT,
+          reference_layer_key TEXT,
+          color TEXT NOT NULL DEFAULT '#dc2626',
+          fill_opacity NUMERIC(4,2) NOT NULL DEFAULT 0.32,
+          label_field TEXT,
+          show_labels BOOLEAN NOT NULL DEFAULT false,
+          is_visible BOOLEAN NOT NULL DEFAULT true,
+          surface_ha NUMERIC(14,4) NOT NULL DEFAULT 0,
+          perimeter_km NUMERIC(14,4) NOT NULL DEFAULT 0,
+          feature_count INTEGER NOT NULL DEFAULT 0,
+          geojson JSONB NOT NULL,
+          geom geometry(Geometry, 4326),
+          created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )
+      `);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_sig_work_layers_owner ON sig_work_layers(owner_user_id)`);
+    })().catch((err) => {
+      sigTablePromise = null;
+      throw err;
+    });
+  }
+  return sigTablePromise;
+}
+
+// Registre strict des couches officielles interrogables via PostGIS (anti-injection SQL)
+const OFFICIAL_TARGET_LAYERS: Record<
+  string,
+  { label: string; table: string; geomCandidates: string[]; labelExpr: string }
+> = {
+  protected_zones: {
+    label: 'Zones protégées / Forêts',
+    table: 'protected_zones',
+    geomCandidates: ['geom_4326', 'geom'],
+    labelExpr: `COALESCE(name, "type", 'Zone protégée')`,
+  },
+  regions: {
+    label: 'Régions',
+    table: 'regions',
+    geomCandidates: ['geom', 'geometry'],
+    labelExpr: `COALESCE(nom, 'Région')`,
+  },
+  departements: {
+    label: 'Départements',
+    table: 'departements',
+    geomCandidates: ['geom', 'geometry'],
+    labelExpr: `COALESCE(nom, 'Département')`,
+  },
+  communes: {
+    label: 'Communes',
+    table: 'communes',
+    geomCandidates: ['geom', 'geometry'],
+    labelExpr: `COALESCE(nom, 'Commune')`,
+  },
+  arrondissements: {
+    label: 'Arrondissements',
+    table: 'arrondissements',
+    geomCandidates: ['geom', 'geometry'],
+    labelExpr: `COALESCE(nom, 'Arrondissement')`,
+  },
+  eco_zones: {
+    label: 'Zones écogéographiques',
+    table: 'eco_geographie_zones',
+    geomCandidates: ['geometry', 'geom'],
+    labelExpr: `COALESCE(nom, 'Zone éco.')`,
+  },
+  hunting_zones: {
+    label: 'Zones de chasse (ZIC / Amodiées)',
+    table: 'zones',
+    geomCandidates: ['geometry', 'geom'],
+    labelExpr: `COALESCE(name, "type", 'Zone de chasse')`,
+  },
+};
+
+const tableColsCache = new Map<string, Set<string>>();
+async function getTableColumns(tableName: string): Promise<Set<string>> {
+  const hit = tableColsCache.get(tableName);
+  if (hit) return hit;
+  const res = await db.execute(sql`
+    SELECT column_name FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = ${tableName}
+  `);
+  const cols = new Set(extractRows(res).map((r) => String(r.column_name)));
+  tableColsCache.set(tableName, cols);
+  return cols;
+}
+
+function buildNormalizedGeomExpr(geomExpr: string): string {
+  // Gère proprement 3D->2D, SRID=4326, SRID=32628 et SRID=0 (WGS84 ou UTM28N détecté par XMax > 180)
+  return `ST_MakeValid(
+    ST_Force2D(
+      CASE
+        WHEN ST_SRID(${geomExpr}) = 4326 THEN ${geomExpr}
+        WHEN ST_SRID(${geomExpr}) = 32628 THEN ST_Transform(${geomExpr}, 4326)
+        WHEN ST_XMax(${geomExpr}) > 180 THEN ST_Transform(ST_SetSRID(${geomExpr}, 32628), 4326)
+        ELSE ST_SetSRID(${geomExpr}, 4326)
+      END
+    )
+  )`;
+}
+
+function buildAreaHaExpr(alias: string): string {
+  return `COALESCE(
+    CASE
+      WHEN GeometryType(${alias}) IN ('POLYGON', 'MULTIPOLYGON') THEN ST_Area(${alias}::geography) / 10000.0
+      WHEN GeometryType(${alias}) = 'GEOMETRYCOLLECTION' THEN COALESCE(ST_Area(ST_CollectionExtract(${alias}, 3)::geography) / 10000.0, 0)
+      ELSE 0
+    END, 0
+  )::float8`;
+}
+
+function buildPerimKmExpr(alias: string): string {
+  return `COALESCE(
+    CASE
+      WHEN GeometryType(${alias}) IN ('POLYGON', 'MULTIPOLYGON') THEN ST_Perimeter(${alias}::geography) / 1000.0
+      WHEN GeometryType(${alias}) IN ('LINESTRING', 'MULTILINESTRING') THEN ST_Length(${alias}::geography) / 1000.0
+      WHEN GeometryType(${alias}) = 'GEOMETRYCOLLECTION' THEN
+        COALESCE(ST_Perimeter(ST_CollectionExtract(${alias}, 3)::geography) / 1000.0, 0) +
+        COALESCE(ST_Length(ST_CollectionExtract(${alias}, 2)::geography) / 1000.0, 0)
+      ELSE 0
+    END, 0
+  )::float8`;
+}
+
+async function computeMetricsFromGeoJson(geojsonStr: string): Promise<{
+  surfaceHa: number;
+  perimeterKm: number;
+  featureCount: number;
+}> {
+  const res = await db.execute(sql`
+    WITH feats AS (
+      SELECT jsonb_array_elements((${geojsonStr}::jsonb)->'features') AS f
+    ),
+    geoms AS (
+      SELECT ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326))) AS g
+      FROM feats
+      WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+    )
+    SELECT
+      COUNT(*)::int AS cnt,
+      COALESCE(SUM(${sql.raw(buildAreaHaExpr('g'))}), 0)::float8 AS surface_ha,
+      COALESCE(SUM(${sql.raw(buildPerimKmExpr('g'))}), 0)::float8 AS perimeter_km
+    FROM geoms
+  `);
+  const row = extractRows(res)[0];
+  return {
+    featureCount: Number(row?.cnt || 0),
+    surfaceHa: Number(Number(row?.surface_ha || 0).toFixed(4)),
+    perimeterKm: Number(Number(row?.perimeter_km || 0).toFixed(4)),
+  };
+}
+
+function stripSyntheticCsvNom(geojson: any) {
+  if (!geojson || !Array.isArray(geojson.features) || geojson.features.length === 0) {
+    return geojson || { type: 'FeatureCollection', features: [] };
+  }
+  const hasOnlySyntheticNom = geojson.features.every((f: any) => {
+    const p = f?.properties || {};
+    const keys = Object.keys(p);
+    return keys.length > 1 && typeof p.nom === 'string' && /^Point CSV \d+$/i.test(p.nom.trim());
+  });
+  if (!hasOnlySyntheticNom) return geojson;
+  return {
+    ...geojson,
+    features: geojson.features.map((f: any) => {
+      const p = { ...(f?.properties || {}) };
+      delete p.nom;
+      return { ...f, properties: p };
+    }),
+  };
+}
+
+function repairFeaturePropertiesMojibake(geojson: any) {
+  if (!geojson || !Array.isArray(geojson.features)) return geojson;
+  return {
+    ...geojson,
+    features: geojson.features.map((f: any) => {
+      if (!f || typeof f !== 'object' || !f.properties || typeof f.properties !== 'object') return f;
+      const repairedProps: Record<string, any> = {};
+      for (const [k, v] of Object.entries(f.properties)) {
+        const cleanKey = repairMojibakeString(k);
+        repairedProps[cleanKey] = typeof v === 'string' ? repairMojibakeString(v) : v;
+      }
+      return { ...f, properties: repairedProps };
+    }),
+  };
+}
+
+function formatWorkLayerRow(r: Record<string, any>) {
+  const cleanGeo = repairFeaturePropertiesMojibake(
+    stripSyntheticCsvNom(r.geojson || { type: 'FeatureCollection', features: [] })
+  );
+  return {
+    id: Number(r.id),
+    ownerUserId: r.owner_user_id ? Number(r.owner_user_id) : null,
+    name: normalizeOriginalFilename(String(r.name)),
+    sourceFormat: String(r.source_format || 'GEOJSON'),
+    operationType: r.operation_type ? String(r.operation_type) : null,
+    referenceLayerKey: r.reference_layer_key ? String(r.reference_layer_key) : null,
+    color: String(r.color || '#dc2626'),
+    fillOpacity: Number(r.fill_opacity ?? 0.32),
+    labelField: r.label_field ? repairMojibakeString(String(r.label_field)) : null,
+    showLabels: Boolean(r.show_labels),
+    isVisible: r.is_visible !== false,
+    surfaceHa: Number(r.surface_ha || 0),
+    perimeterKm: Number(r.perimeter_km || 0),
+    featureCount: Number(r.feature_count || 0),
+    geojson: cleanGeo,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+router.use(isAuthenticated);
+
+// Contrôle dynamique d'accès à l'outil SIG (configuré dans Super-Admin > Menus et Visibilité des pages)
+router.use(async (req: Request, res: Response, next) => {
+  try {
+    const rawUser: any = (req as any).user || (req.session as any)?.user;
+    if (!rawUser?.id) return next();
+    const policy = await resolveDisabledNavKeysForUser({
+      id: Number(rawUser.id),
+      role: rawUser.role,
+      isSuperAdmin: Boolean(rawUser.isSuperAdmin || rawUser.is_super_admin),
+      territorialScope: rawUser.territorialScope || rawUser.territorial_scope || null,
+    });
+    if (policy.disabledKeys.includes('sig-workbench')) {
+      return res.status(403).json({
+        message: "L'accès à l'outil SIG n'est pas activé pour votre compte.",
+      });
+    }
+    return next();
+  } catch (err) {
+    console.error('[SIG-WORKBENCH] nav policy check failed:', err);
+    return next();
+  }
+});
+
+// 1. Recherche de localité dans la base pour cibler une zone sur la carte
+router.get('/search-localities', async (req: Request, res: Response) => {
+  const user = requireSigAccess(req, res);
+  if (!user) return;
+  try {
+    const q = String(req.query.q || '').trim();
+    if (q.length < 2) return res.json({ localities: [] });
+    const like = `%${q}%`;
+    const rows = extractRows(
+      await db.execute(sql`
+        SELECT
+          id,
+          nom,
+          commune,
+          departement,
+          region,
+          ST_Y(ST_Centroid(
+            CASE
+              WHEN ST_SRID(geom) = 4326 THEN geom
+              WHEN ST_SRID(geom) = 32628 THEN ST_Transform(geom, 4326)
+              WHEN ST_XMax(geom) > 180 THEN ST_Transform(ST_SetSRID(geom, 32628), 4326)
+              ELSE ST_SetSRID(geom, 4326)
+            END
+          ))::float8 AS lat,
+          ST_X(ST_Centroid(
+            CASE
+              WHEN ST_SRID(geom) = 4326 THEN geom
+              WHEN ST_SRID(geom) = 32628 THEN ST_Transform(geom, 4326)
+              WHEN ST_XMax(geom) > 180 THEN ST_Transform(ST_SetSRID(geom, 32628), 4326)
+              ELSE ST_SetSRID(geom, 4326)
+            END
+          ))::float8 AS lon
+        FROM localites
+        WHERE geom IS NOT NULL
+          AND (nom ILIKE ${like} OR COALESCE(commune, '') ILIKE ${like} OR COALESCE(departement, '') ILIKE ${like})
+        ORDER BY nom ASC
+        LIMIT 20
+      `)
+    );
+    return res.json({
+      localities: rows
+        .filter((r) => Number.isFinite(Number(r.lat)) && Number.isFinite(Number(r.lon)))
+        .map((r) => ({
+          id: Number(r.id),
+          nom: String(r.nom || ''),
+          commune: r.commune ? String(r.commune) : null,
+          departement: r.departement ? String(r.departement) : null,
+          region: r.region ? String(r.region) : null,
+          lat: Number(r.lat),
+          lon: Number(r.lon),
+        })),
+    });
+  } catch (err) {
+    console.error('[SIG-WORKBENCH] search-localities failed:', err);
+    return res.status(500).json({ message: 'Erreur lors de la recherche de localités.' });
+  }
+});
+
+// 2. Liste des couches de référence officielles disponibles pour les analyses
+router.get('/reference-layers', async (req: Request, res: Response) => {
+  const user = requireSigAccess(req, res);
+  if (!user) return;
+  return res.json({
+    layers: Object.entries(OFFICIAL_TARGET_LAYERS).map(([key, cfg]) => ({
+      key,
+      label: cfg.label,
+    })),
+  });
+});
+
+// 3. Liste des couches de travail sauvegardées
+router.get('/layers', async (req: Request, res: Response) => {
+  const user = requireSigAccess(req, res);
+  if (!user) return;
+  try {
+    await ensureSigWorkLayersTable();
+    const isAdminUser = ['admin', 'superadmin', 'super-admin'].includes(user.role);
+    const resRows = isAdminUser
+      ? await db.execute(sql`SELECT * FROM sig_work_layers ORDER BY created_at DESC LIMIT 60`)
+      : await db.execute(sql`SELECT * FROM sig_work_layers WHERE owner_user_id = ${user.id} ORDER BY created_at DESC LIMIT 60`);
+    return res.json({ layers: extractRows(resRows).map(formatWorkLayerRow) });
+  } catch (err) {
+    console.error('[SIG-WORKBENCH] list layers failed:', err);
+    return res.status(500).json({ message: 'Erreur lors du chargement des couches de travail.' });
+  }
+});
+
+// 4. Import .zip (SHP), .shp/.dbf/.prj/.cpg, .kml, .kmz ou .geojson
+const sigUploadFields = upload.fields([
+  { name: 'file', maxCount: 1 },
+  { name: 'shp', maxCount: 1 },
+  { name: 'dbf', maxCount: 1 },
+  { name: 'prj', maxCount: 1 },
+  { name: 'cpg', maxCount: 1 },
+]);
+
+function normalizeCrsChoice(raw: unknown): SigCrsChoice {
+  const v = String(raw || '').trim().toUpperCase();
+  if (v === 'EPSG:4326') return 'EPSG:4326';
+  if (v === 'EPSG:32628') return 'EPSG:32628';
+  return 'auto';
+}
+
+function extractCsvOptions(body: any) {
+  const xColumn = typeof body?.xColumn === 'string' && body.xColumn.trim() ? body.xColumn.trim() : undefined;
+  const yColumn = typeof body?.yColumn === 'string' && body.yColumn.trim() ? body.yColumn.trim() : undefined;
+  const geometryMode = body?.geometryMode === 'polygon' ? ('polygon' as const) : ('points' as const);
+  return { xColumn, yColumn, geometryMode };
+}
+
+router.post('/preview', sigUploadFields, async (req: Request, res: Response) => {
+  const user = requireSigAccess(req, res);
+  if (!user) return;
+  try {
+    const filesMap = (req.files || {}) as Record<string, Express.Multer.File[]>;
+    const crsChoice = normalizeCrsChoice(req.body?.crs);
+    const csvOptions = extractCsvOptions(req.body);
+    const parsed = await parseSigUpload(
+      {
+        file: filesMap.file?.[0],
+        shp: filesMap.shp?.[0],
+        dbf: filesMap.dbf?.[0],
+        prj: filesMap.prj?.[0],
+        cpg: filesMap.cpg?.[0],
+      },
+      crsChoice,
+      csvOptions
+    );
+    return res.json({ meta: parsed.meta });
+  } catch (err: any) {
+    return res.status(400).json({ message: err?.message || "Impossible d'analyser ce fichier SIG." });
+  }
+});
+
+router.post('/import', sigUploadFields, async (req: Request, res: Response) => {
+  const user = requireSigAccess(req, res);
+  if (!user) return;
+  try {
+    await ensureSigWorkLayersTable();
+    const filesMap = (req.files || {}) as Record<string, Express.Multer.File[]>;
+    const crsChoice = normalizeCrsChoice(req.body?.crs);
+    const csvOptions = extractCsvOptions(req.body);
+    const parsed = await parseSigUpload(
+      {
+        file: filesMap.file?.[0],
+        shp: filesMap.shp?.[0],
+        dbf: filesMap.dbf?.[0],
+        prj: filesMap.prj?.[0],
+        cpg: filesMap.cpg?.[0],
+      },
+      crsChoice,
+      csvOptions
+    );
+    if (parsed.meta?.needsColumnMapping || parsed.collection.features.length === 0) {
+      return res.status(400).json({ message: 'Sélectionnez les colonnes Champ X et Champ Y valides avant importation.' });
+    }
+
+    const customName = req.body?.name ? normalizeOriginalFilename(String(req.body.name)) : '';
+    const color = /^#[0-9a-fA-F]{6}$/.test(String(req.body?.color || '')) ? String(req.body.color) : '#dc2626';
+    const layerName = (customName || normalizeOriginalFilename(parsed.baseName)).slice(0, 120);
+    const geojsonStr = JSON.stringify(parsed.collection);
+    const metrics = await computeMetricsFromGeoJson(geojsonStr);
+
+    const firstProps = parsed.collection.features[0]?.properties || {};
+    const defaultLabelField =
+      ['Points', 'Point', 'Matricules', 'Borne', 'nom', 'name', 'NOM', 'NAME', 'libelle', 'label'].find((k) => k in firstProps) ||
+      Object.keys(firstProps)[0] ||
+      null;
+
+    const ins = await db.execute(sql`
+      INSERT INTO sig_work_layers (
+        owner_user_id, name, source_format, color, fill_opacity, label_field, show_labels, is_visible,
+        surface_ha, perimeter_km, feature_count, geojson, geom
+      )
+      SELECT
+        ${user.id},
+        ${layerName},
+        ${parsed.format},
+        ${color},
+        0.32,
+        ${defaultLabelField},
+        false,
+        true,
+        ${metrics.surfaceHa},
+        ${metrics.perimeterKm},
+        ${metrics.featureCount},
+        ${geojsonStr}::jsonb,
+        (
+          SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))
+          FROM jsonb_array_elements((${geojsonStr}::jsonb)->'features') AS f
+          WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+        )
+      RETURNING *
+    `);
+    return res.status(201).json({ layer: formatWorkLayerRow(extractRows(ins)[0]), meta: parsed.meta });
+  } catch (err: any) {
+    console.error('[SIG-WORKBENCH] import failed:', err);
+    return res.status(400).json({ message: err?.message || "Impossible d'importer ce fichier SIG." });
+  }
+});
+
+// 4b. Enregistrer directement un GeoJSON (ex: promouvoir une couche temporaire en travail persistant)
+router.post('/layers', async (req: Request, res: Response) => {
+  const user = requireSigAccess(req, res);
+  if (!user) return;
+  try {
+    await ensureSigWorkLayersTable();
+    const body = req.body || {};
+    const name = normalizeOriginalFilename(String(body.name || 'Couche de travail')).slice(0, 120);
+    const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? String(body.color) : '#f59e0b';
+    const geojson = body.geojson;
+    if (!geojson || geojson.type !== 'FeatureCollection' || !Array.isArray(geojson.features) || geojson.features.length === 0) {
+      return res.status(400).json({ message: 'GeoJSON valide requis.' });
+    }
+    const geojsonStr = JSON.stringify(geojson);
+    const metrics = await computeMetricsFromGeoJson(geojsonStr);
+    const ins = await db.execute(sql`
+      INSERT INTO sig_work_layers (
+        owner_user_id, name, source_format, operation_type, color, fill_opacity,
+        label_field, show_labels, is_visible, surface_ha, perimeter_km, feature_count, geojson, geom
+      )
+      SELECT
+        ${user.id}, ${name}, 'RESULT', ${body.operationType ? String(body.operationType) : null},
+        ${color}, 0.42, 'nom', false, true, ${metrics.surfaceHa}, ${metrics.perimeterKm}, ${metrics.featureCount},
+        ${geojsonStr}::jsonb,
+        (
+          SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))
+          FROM jsonb_array_elements((${geojsonStr}::jsonb)->'features') AS f
+          WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+        )
+      RETURNING *
+    `);
+    return res.status(201).json({ layer: formatWorkLayerRow(extractRows(ins)[0]) });
+  } catch (err) {
+    console.error('[SIG-WORKBENCH] save layer failed:', err);
+    return res.status(500).json({ message: "Impossible d'enregistrer ce travail." });
+  }
+});
+
+// 5. Modifier style / nom / visibilité / étiquettes / table attributaire (geojson) d'une couche de travail
+const updateSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  fillOpacity: z.coerce.number().min(0).max(1).optional(),
+  labelField: z.string().trim().max(80).nullable().optional(),
+  showLabels: z.boolean().optional(),
+  isVisible: z.boolean().optional(),
+  geojson: z
+    .object({
+      type: z.literal('FeatureCollection'),
+      features: z.array(z.any()),
+    })
+    .optional(),
+});
+
+router.patch('/layers/:id', async (req: Request, res: Response) => {
+  const user = requireSigAccess(req, res);
+  if (!user) return;
+  try {
+    await ensureSigWorkLayersTable();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: 'Identifiant invalide.' });
+    const parsed = updateSchema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ message: 'Paramètres invalides.' });
+    const d = parsed.data;
+    const isAdminUser = ['admin', 'superadmin', 'super-admin'].includes(user.role);
+
+    if (d.geojson) {
+      const geojsonStr = JSON.stringify(d.geojson);
+      const metrics = await computeMetricsFromGeoJson(geojsonStr);
+      const updWithGeom = await db.execute(sql`
+        UPDATE sig_work_layers
+        SET name = COALESCE(${d.name ?? null}, name),
+            color = COALESCE(${d.color ?? null}, color),
+            fill_opacity = COALESCE(${d.fillOpacity ?? null}, fill_opacity),
+            label_field = CASE WHEN ${Object.prototype.hasOwnProperty.call(req.body || {}, 'labelField')} THEN ${d.labelField ?? null} ELSE label_field END,
+            show_labels = COALESCE(${typeof d.showLabels === 'boolean' ? d.showLabels : null}, show_labels),
+            is_visible = COALESCE(${typeof d.isVisible === 'boolean' ? d.isVisible : null}, is_visible),
+            geojson = ${geojsonStr}::jsonb,
+            surface_ha = ${metrics.surfaceHa},
+            perimeter_km = ${metrics.perimeterKm},
+            feature_count = ${metrics.featureCount},
+            geom = (
+              SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326))))))
+              FROM jsonb_array_elements((${geojsonStr}::jsonb)->'features') AS f
+              WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+            ),
+            updated_at = NOW()
+        WHERE id = ${id}
+          AND (${isAdminUser} OR owner_user_id = ${user.id})
+        RETURNING *
+      `);
+      const row = extractRows(updWithGeom)[0];
+      if (!row) return res.status(404).json({ message: 'Couche de travail introuvable.' });
+      return res.json({ layer: formatWorkLayerRow(row), geojsonUpdated: true });
+    }
+
+    const upd = await db.execute(sql`
+      UPDATE sig_work_layers
+      SET name = COALESCE(${d.name ?? null}, name),
+          color = COALESCE(${d.color ?? null}, color),
+          fill_opacity = COALESCE(${d.fillOpacity ?? null}, fill_opacity),
+          label_field = CASE WHEN ${Object.prototype.hasOwnProperty.call(req.body || {}, 'labelField')} THEN ${d.labelField ?? null} ELSE label_field END,
+          show_labels = COALESCE(${typeof d.showLabels === 'boolean' ? d.showLabels : null}, show_labels),
+          is_visible = COALESCE(${typeof d.isVisible === 'boolean' ? d.isVisible : null}, is_visible),
+          updated_at = NOW()
+      WHERE id = ${id}
+        AND (${isAdminUser} OR owner_user_id = ${user.id})
+      RETURNING *
+    `);
+    const row = extractRows(upd)[0];
+    if (!row) return res.status(404).json({ message: 'Couche de travail introuvable.' });
+    return res.json({ layer: formatWorkLayerRow(row) });
+  } catch (err) {
+    console.error('[SIG-WORKBENCH] update layer failed:', err);
+    return res.status(500).json({ message: 'Erreur lors de la mise à jour.' });
+  }
+});
+
+// 6. Supprimer une couche de travail
+router.delete('/layers/:id', async (req: Request, res: Response) => {
+  const user = requireSigAccess(req, res);
+  if (!user) return;
+  try {
+    await ensureSigWorkLayersTable();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: 'Identifiant invalide.' });
+    const isAdminUser = ['admin', 'superadmin', 'super-admin'].includes(user.role);
+    await db.execute(sql`
+      DELETE FROM sig_work_layers
+      WHERE id = ${id} AND (${isAdminUser} OR owner_user_id = ${user.id})
+    `);
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('[SIG-WORKBENCH] delete layer failed:', err);
+    return res.status(500).json({ message: 'Impossible de supprimer cette couche.' });
+  }
+});
+
+// 7. Recalcul exact PostGIS surface (ha) et périmètre (km) par entité et global
+router.post('/layers/:id/recalculate', async (req: Request, res: Response) => {
+  const user = requireSigAccess(req, res);
+  if (!user) return;
+  try {
+    await ensureSigWorkLayersTable();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: 'Identifiant invalide.' });
+    const found = extractRows(await db.execute(sql`SELECT * FROM sig_work_layers WHERE id = ${id} LIMIT 1`))[0];
+    if (!found) return res.status(404).json({ message: 'Couche introuvable.' });
+
+    const rawGeo = found.geojson || { type: 'FeatureCollection', features: [] };
+    const geojsonStr = JSON.stringify(rawGeo);
+    const perFeatRes = extractRows(
+      await db.execute(sql`
+        WITH feats AS (
+          SELECT ordinality::int - 1 AS idx, value AS f
+          FROM jsonb_array_elements((${geojsonStr}::jsonb)->'features') WITH ORDINALITY
+        ),
+        geoms AS (
+          SELECT idx, ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)) AS g
+          FROM feats
+          WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+        )
+        SELECT
+          idx,
+          COALESCE(CASE WHEN GeometryType(g) IN ('POLYGON', 'MULTIPOLYGON') THEN ST_Area(g::geography) / 10000.0 ELSE 0 END, 0)::float8 AS area_ha,
+          COALESCE(
+            CASE
+              WHEN GeometryType(g) IN ('POLYGON', 'MULTIPOLYGON') THEN ST_Perimeter(g::geography) / 1000.0
+              WHEN GeometryType(g) IN ('LINESTRING', 'MULTILINESTRING') THEN ST_Length(g::geography) / 1000.0
+              ELSE 0
+            END, 0
+          )::float8 AS perim_km
+        FROM geoms
+        ORDER BY idx ASC
+      `)
+    );
+    const metricByIdx = new Map<number, { areaHa: number; perimKm: number }>();
+    let totalHa = 0;
+    let totalKm = 0;
+    for (const row of perFeatRes) {
+      const a = Number(Number(row.area_ha || 0).toFixed(4));
+      const p = Number(Number(row.perim_km || 0).toFixed(4));
+      metricByIdx.set(Number(row.idx), { areaHa: a, perimKm: p });
+      totalHa += a;
+      totalKm += p;
+    }
+    const updatedGeo = {
+      type: 'FeatureCollection',
+      features: (Array.isArray(rawGeo.features) ? rawGeo.features : []).map((f: any, idx: number) => {
+        const m = metricByIdx.get(idx);
+        return {
+          ...f,
+          properties: {
+            ...(f?.properties || {}),
+            ...(m ? { surface_ha: m.areaHa, perimetre_km: m.perimKm } : {}),
+          },
+        };
+      }),
+    };
+    const updatedStr = JSON.stringify(updatedGeo);
+    const metrics = {
+      surfaceHa: Number(totalHa.toFixed(4)),
+      perimeterKm: Number(totalKm.toFixed(4)),
+      featureCount: updatedGeo.features.length,
+    };
+
+    const upd = await db.execute(sql`
+      UPDATE sig_work_layers
+      SET geojson = ${updatedStr}::jsonb,
+          surface_ha = ${metrics.surfaceHa},
+          perimeter_km = ${metrics.perimeterKm},
+          feature_count = ${metrics.featureCount},
+          updated_at = NOW()
+      WHERE id = ${id}
+      RETURNING *
+    `);
+    return res.json({ layer: formatWorkLayerRow(extractRows(upd)[0]), metrics });
+  } catch (err) {
+    console.error('[SIG-WORKBENCH] recalculate failed:', err);
+    return res.status(500).json({ message: 'Erreur lors du recalcul PostGIS.' });
+  }
+});
+
+// 7b. Recalcul exact PostGIS surface (ha) et périmètre (km) sur un GeoJSON en mémoire (couche Temp)
+router.post('/recalculate-geojson', async (req: Request, res: Response) => {
+  const user = requireSigAccess(req, res);
+  if (!user) return;
+  try {
+    const rawGeo = req.body?.geojson;
+    if (!rawGeo || rawGeo.type !== 'FeatureCollection' || !Array.isArray(rawGeo.features)) {
+      return res.status(400).json({ message: 'GeoJSON FeatureCollection valide requis.' });
+    }
+    const geojsonStr = JSON.stringify(rawGeo);
+    const perFeatRes = extractRows(
+      await db.execute(sql`
+        WITH feats AS (
+          SELECT ordinality::int - 1 AS idx, value AS f
+          FROM jsonb_array_elements((${geojsonStr}::jsonb)->'features') WITH ORDINALITY
+        ),
+        geoms AS (
+          SELECT idx, ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)) AS g
+          FROM feats
+          WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+        )
+        SELECT
+          idx,
+          COALESCE(CASE WHEN GeometryType(g) IN ('POLYGON', 'MULTIPOLYGON') THEN ST_Area(g::geography) / 10000.0 ELSE 0 END, 0)::float8 AS area_ha,
+          COALESCE(
+            CASE
+              WHEN GeometryType(g) IN ('POLYGON', 'MULTIPOLYGON') THEN ST_Perimeter(g::geography) / 1000.0
+              WHEN GeometryType(g) IN ('LINESTRING', 'MULTILINESTRING') THEN ST_Length(g::geography) / 1000.0
+              ELSE 0
+            END, 0
+          )::float8 AS perim_km
+        FROM geoms
+        ORDER BY idx ASC
+      `)
+    );
+    const metricByIdx = new Map<number, { areaHa: number; perimKm: number }>();
+    let totalHa = 0;
+    let totalKm = 0;
+    for (const row of perFeatRes) {
+      const a = Number(Number(row.area_ha || 0).toFixed(4));
+      const p = Number(Number(row.perim_km || 0).toFixed(4));
+      metricByIdx.set(Number(row.idx), { areaHa: a, perimKm: p });
+      totalHa += a;
+      totalKm += p;
+    }
+    const updatedGeo = {
+      type: 'FeatureCollection',
+      features: rawGeo.features.map((f: any, idx: number) => {
+        const m = metricByIdx.get(idx);
+        return {
+          ...f,
+          properties: {
+            ...(f?.properties || {}),
+            ...(m ? { surface_ha: m.areaHa, perimetre_km: m.perimKm } : {}),
+          },
+        };
+      }),
+    };
+    return res.json({
+      geojson: updatedGeo,
+      metrics: {
+        surfaceHa: Number(totalHa.toFixed(4)),
+        perimeterKm: Number(totalKm.toFixed(4)),
+        featureCount: updatedGeo.features.length,
+      },
+    });
+  } catch (err) {
+    console.error('[SIG-WORKBENCH] recalculate-geojson failed:', err);
+    return res.status(500).json({ message: 'Erreur lors du recalcul PostGIS.' });
+  }
+});
+
+// 8. Analyse spatiale multi-couches (couches actives carte + couches travail DB ou Temp)
+const geoJsonFcSchema = z.object({
+  type: z.literal('FeatureCollection'),
+  features: z.array(z.any()),
+});
+
+const analyzeSchema = z.object({
+  workLayerId: z.coerce.number().int().optional(),
+  sourceGeoJson: geoJsonFcSchema.optional(),
+  sourceName: z.string().trim().max(120).optional(),
+  targetLayers: z.array(z.string()).min(1, 'Sélectionnez au moins une couche cible active ou téléversée.'),
+  targetLabels: z.record(z.string()).optional(),
+  inlineTargets: z.record(geoJsonFcSchema).optional(),
+  operation: z.enum(['encroachment', 'intersection', 'clip']).default('encroachment'),
+  outputColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  saveResult: z.boolean().optional(),
+  resultName: z.string().trim().max(120).optional(),
+});
+
+function sanitizeTypeSlug(input: string): string {
+  return String(input || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+}
+
+router.post('/analyze', async (req: Request, res: Response) => {
+  const user = requireSigAccess(req, res);
+  if (!user) return;
+  try {
+    await ensureSigWorkLayersTable();
+    const parsed = analyzeSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ message: parsed.error.issues[0]?.message || "Requête d'analyse invalide." });
+    }
+    const {
+      workLayerId,
+      sourceGeoJson,
+      sourceName,
+      targetLayers,
+      targetLabels = {},
+      inlineTargets = {},
+      operation,
+      outputColor = '#f59e0b',
+      saveResult = false,
+      resultName,
+    } = parsed.data;
+
+    let baseLayerName = sourceName || 'Couche source';
+    let baseAreaHa = 0;
+    let sourceGeoStr: string | null = null;
+
+    if (sourceGeoJson && sourceGeoJson.features.length > 0) {
+      sourceGeoStr = JSON.stringify(sourceGeoJson);
+      const metrics = await computeMetricsFromGeoJson(sourceGeoStr);
+      baseAreaHa = metrics.surfaceHa;
+    } else if (workLayerId && workLayerId > 0) {
+      const baseLayer = extractRows(await db.execute(sql`SELECT * FROM sig_work_layers WHERE id = ${workLayerId} LIMIT 1`))[0];
+      if (!baseLayer) return res.status(404).json({ message: 'Couche de travail introuvable.' });
+      baseLayerName = String(baseLayer.name || baseLayerName);
+      baseAreaHa = Number(baseLayer.surface_ha || 0);
+      sourceGeoStr = JSON.stringify(baseLayer.geojson || { type: 'FeatureCollection', features: [] });
+    } else {
+      return res.status(400).json({ message: 'Couche source requise pour cette analyse.' });
+    }
+
+    const overlaps: Array<{
+      layerKey: string;
+      layerLabel: string;
+      featureName: string;
+      overlapHa: number;
+      overlapPercent: number;
+      perimeterKm: number;
+    }> = [];
+    const resultFeatures: any[] = [];
+
+    for (const rawKey of targetLayers) {
+      const inlineTargetFc = inlineTargets[rawKey];
+      if (inlineTargetFc && Array.isArray(inlineTargetFc.features) && inlineTargetFc.features.length > 0) {
+        const displayLabel = targetLabels[rawKey] || rawKey;
+        const targetGeoStr = JSON.stringify(inlineTargetFc);
+        if (operation === 'clip') {
+          const clipRes = extractRows(
+            await db.execute(sql`
+              WITH work AS (
+                SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))) AS g
+                FROM jsonb_array_elements((${sourceGeoStr}::jsonb)->'features') AS f
+                WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+              ),
+              refs AS (
+                SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))) AS g
+                FROM jsonb_array_elements((${targetGeoStr}::jsonb)->'features') AS f
+                WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+              ),
+              diff AS (
+                SELECT ST_MakeValid(CASE WHEN r.g IS NULL THEN w.g ELSE ST_Difference(w.g, r.g) END) AS g
+                FROM work w LEFT JOIN refs r ON true
+                WHERE w.g IS NOT NULL
+              )
+              SELECT
+                ST_AsGeoJSON(g) AS geojson,
+                ${sql.raw(buildAreaHaExpr('g'))} AS area_ha,
+                ${sql.raw(buildPerimKmExpr('g'))} AS perim_km
+              FROM diff
+              WHERE g IS NOT NULL AND NOT ST_IsEmpty(g)
+            `)
+          );
+          for (const r of clipRes) {
+            if (!r.geojson) continue;
+            const areaHa = Number(Number(r.area_ha || 0).toFixed(4));
+            const perimKm = Number(Number(r.perim_km || 0).toFixed(4));
+            resultFeatures.push({
+              type: 'Feature',
+              geometry: JSON.parse(String(r.geojson)),
+              properties: {
+                nom: `Découpe - ${displayLabel}`,
+                couche_cible: displayLabel,
+                surface_ha: areaHa,
+                perimetre_km: perimKm,
+              },
+            });
+            overlaps.push({
+              layerKey: rawKey,
+              layerLabel: displayLabel,
+              featureName: `Reliquat hors ${displayLabel}`,
+              overlapHa: areaHa,
+              overlapPercent: baseAreaHa > 0 ? Number(((areaHa / baseAreaHa) * 100).toFixed(2)) : 0,
+              perimeterKm: perimKm,
+            });
+          }
+        } else {
+          const interRes = extractRows(
+            await db.execute(sql`
+              WITH work AS (
+                SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))) AS g
+                FROM jsonb_array_elements((${sourceGeoStr}::jsonb)->'features') AS f
+                WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+              ),
+              tfeats AS (
+                SELECT
+                  COALESCE(f->'properties'->>'nom', f->'properties'->>'name', f->'properties'->>'NOM', f->'properties'->>'NAME', ${displayLabel}) AS feat_name,
+                  ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326))) AS g
+                FROM jsonb_array_elements((${targetGeoStr}::jsonb)->'features') AS f
+                WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+              ),
+              inters AS (
+                SELECT
+                  t.feat_name,
+                  ST_MakeValid(ST_Intersection(w.g, t.g)) AS ig
+                FROM tfeats t, work w
+                WHERE w.g IS NOT NULL AND t.g IS NOT NULL AND ST_Intersects(w.g, t.g)
+              )
+              SELECT
+                feat_name,
+                ST_AsGeoJSON(ig) AS geojson,
+                ${sql.raw(buildAreaHaExpr('ig'))} AS area_ha,
+                ${sql.raw(buildPerimKmExpr('ig'))} AS perim_km
+              FROM inters
+              WHERE ig IS NOT NULL AND NOT ST_IsEmpty(ig)
+              ORDER BY area_ha DESC
+              LIMIT 100
+            `)
+          );
+          for (const r of interRes) {
+            const areaHa = Number(Number(r.area_ha || 0).toFixed(4));
+            const perimKm = Number(Number(r.perim_km || 0).toFixed(4));
+            if (areaHa <= 0.0001 && !r.geojson) continue;
+            const pct = baseAreaHa > 0 ? Number(((areaHa / baseAreaHa) * 100).toFixed(2)) : 0;
+            overlaps.push({
+              layerKey: rawKey,
+              layerLabel: displayLabel,
+              featureName: String(r.feat_name || displayLabel),
+              overlapHa: areaHa,
+              overlapPercent: pct,
+              perimeterKm: perimKm,
+            });
+            if (r.geojson) {
+              resultFeatures.push({
+                type: 'Feature',
+                geometry: JSON.parse(String(r.geojson)),
+                properties: {
+                  nom: String(r.feat_name || displayLabel),
+                  couche_cible: displayLabel,
+                  surface_ha: areaHa,
+                  ratio_pct: pct,
+                  perimetre_km: perimKm,
+                },
+              });
+            }
+          }
+        }
+        continue;
+      }
+
+      let tableName = '';
+      let geomExpr = '';
+      let notNullExpr = '';
+      let labelExpr = '';
+      let extraWhere = '1=1';
+      let displayLabel = targetLabels[rawKey] || rawKey;
+
+      if (rawKey.startsWith('work_layer:')) {
+        const otherId = Number(rawKey.slice('work_layer:'.length));
+        if (!Number.isInteger(otherId) || otherId <= 0 || otherId === workLayerId) continue;
+        const otherRow = extractRows(await db.execute(sql`SELECT id, name FROM sig_work_layers WHERE id = ${otherId} LIMIT 1`))[0];
+        if (!otherRow) continue;
+        tableName = 'sig_work_layers';
+        geomExpr = 't.geom';
+        notNullExpr = 't.geom IS NOT NULL';
+        labelExpr = `COALESCE(t.name, 'Couche #${otherId}')`;
+        extraWhere = `t.id = ${otherId}`;
+        displayLabel = targetLabels[rawKey] || String(otherRow.name);
+      } else if (rawKey.startsWith('protected_type:')) {
+        const typeSlug = sanitizeTypeSlug(rawKey.slice('protected_type:'.length));
+        if (!typeSlug) continue;
+        const cols = await getTableColumns('protected_zones');
+        const has4326 = cols.has('geom_4326');
+        const hasGeom = cols.has('geom');
+        if (!has4326 && !hasGeom) continue;
+        tableName = 'protected_zones';
+        geomExpr = has4326 && hasGeom ? 'COALESCE(t.geom_4326, t.geom)' : has4326 ? 't.geom_4326' : 't.geom';
+        notNullExpr = has4326 && hasGeom ? '(t.geom_4326 IS NOT NULL OR t.geom IS NOT NULL)' : `${geomExpr} IS NOT NULL`;
+        labelExpr = `COALESCE(t.name, t."type", 'Zone protégée')`;
+        extraWhere = `trim(both '_' from regexp_replace(lower(translate(COALESCE(t."type", ''), 'éèêëàâäîïôöùûüçÉÈÊËÀÂÄÎÏÔÖÙÛÜÇ', 'eeeeaaaiioouuucEEEEAAAIIOOUUUC')), '[^a-z0-9]+', '_', 'g')) = '${typeSlug}'`;
+        displayLabel = targetLabels[rawKey] || typeSlug;
+      } else if (rawKey.startsWith('hunting_type:')) {
+        const typeSlug = sanitizeTypeSlug(rawKey.slice('hunting_type:'.length));
+        if (!typeSlug) continue;
+        const cols = await getTableColumns('zones');
+        const geomCol = ['geometry', 'geom'].find((c) => cols.has(c)) || '';
+        if (!geomCol) continue;
+        tableName = 'zones';
+        geomExpr = `t.${geomCol}`;
+        notNullExpr = `t.${geomCol} IS NOT NULL`;
+        labelExpr = `COALESCE(t.name, t."type", 'Zone de chasse')`;
+        extraWhere = `trim(both '_' from regexp_replace(lower(translate(COALESCE(t."type", ''), 'éèêëàâäîïôöùûüçÉÈÊËÀÂÄÎÏÔÖÙÛÜÇ', 'eeeeaaaiioouuucEEEEAAAIIOOUUUC')), '[^a-z0-9]+', '_', 'g')) = '${typeSlug}'`;
+        displayLabel = targetLabels[rawKey] || typeSlug;
+      } else {
+        const cfg = OFFICIAL_TARGET_LAYERS[rawKey];
+        if (!cfg) continue;
+        const cols = await getTableColumns(cfg.table);
+        const geomCol = cfg.geomCandidates.find((c) => cols.has(c)) || '';
+        if (!geomCol) continue;
+        tableName = cfg.table;
+        if (cfg.table === 'protected_zones' && cols.has('geom_4326') && cols.has('geom')) {
+          geomExpr = 'COALESCE(t.geom_4326, t.geom)';
+          notNullExpr = '(t.geom_4326 IS NOT NULL OR t.geom IS NOT NULL)';
+        } else {
+          geomExpr = `t.${geomCol}`;
+          notNullExpr = `t.${geomCol} IS NOT NULL`;
+        }
+        labelExpr = cfg.labelExpr.replace(/\b(name|nom|"type")\b/g, 't.$1');
+        displayLabel = targetLabels[rawKey] || cfg.label;
+      }
+
+      const normGeom = buildNormalizedGeomExpr(geomExpr);
+
+      if (operation === 'clip') {
+        const clipRes = extractRows(
+          await db.execute(sql`
+            WITH work AS (
+              SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))) AS g
+              FROM jsonb_array_elements((${sourceGeoStr}::jsonb)->'features') AS f
+              WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+            ),
+            refs AS (
+              SELECT ST_UnaryUnion(ST_Collect(${sql.raw(normGeom)})) AS g
+              FROM ${sql.raw(tableName)} t, work w
+              WHERE ${sql.raw(notNullExpr)} AND (${sql.raw(extraWhere)}) AND w.g IS NOT NULL AND ST_Intersects(${sql.raw(normGeom)}, w.g)
+            ),
+            diff AS (
+              SELECT ST_MakeValid(CASE WHEN r.g IS NULL THEN w.g ELSE ST_Difference(w.g, r.g) END) AS g
+              FROM work w LEFT JOIN refs r ON true
+              WHERE w.g IS NOT NULL
+            )
+            SELECT
+              ST_AsGeoJSON(g) AS geojson,
+              ${sql.raw(buildAreaHaExpr('g'))} AS area_ha,
+              ${sql.raw(buildPerimKmExpr('g'))} AS perim_km
+            FROM diff
+            WHERE g IS NOT NULL AND NOT ST_IsEmpty(g)
+          `)
+        );
+        for (const r of clipRes) {
+          if (!r.geojson) continue;
+          const areaHa = Number(Number(r.area_ha || 0).toFixed(4));
+          const perimKm = Number(Number(r.perim_km || 0).toFixed(4));
+          resultFeatures.push({
+            type: 'Feature',
+            geometry: JSON.parse(String(r.geojson)),
+            properties: {
+              nom: `Découpe - ${displayLabel}`,
+              couche_cible: displayLabel,
+              surface_ha: areaHa,
+              perimetre_km: perimKm,
+            },
+          });
+          overlaps.push({
+            layerKey: rawKey,
+            layerLabel: displayLabel,
+            featureName: `Reliquat hors ${displayLabel}`,
+            overlapHa: areaHa,
+            overlapPercent: baseAreaHa > 0 ? Number(((areaHa / baseAreaHa) * 100).toFixed(2)) : 0,
+            perimeterKm: perimKm,
+          });
+        }
+      } else {
+        const interRes = extractRows(
+          await db.execute(sql`
+            WITH work AS (
+              SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))) AS g
+              FROM jsonb_array_elements((${sourceGeoStr}::jsonb)->'features') AS f
+              WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+            ),
+            inters AS (
+              SELECT
+                ${sql.raw(labelExpr)} AS feat_name,
+                ST_MakeValid(ST_Intersection(w.g, ${sql.raw(normGeom)})) AS ig
+              FROM ${sql.raw(tableName)} t, work w
+              WHERE ${sql.raw(notNullExpr)}
+                AND w.g IS NOT NULL
+                AND (${sql.raw(extraWhere)})
+                AND ST_Intersects(w.g, ${sql.raw(normGeom)})
+            )
+            SELECT
+              feat_name,
+              ST_AsGeoJSON(ig) AS geojson,
+              ${sql.raw(buildAreaHaExpr('ig'))} AS area_ha,
+              ${sql.raw(buildPerimKmExpr('ig'))} AS perim_km
+            FROM inters
+            WHERE ig IS NOT NULL AND NOT ST_IsEmpty(ig)
+            ORDER BY area_ha DESC
+            LIMIT 100
+          `)
+        );
+        for (const r of interRes) {
+          const areaHa = Number(Number(r.area_ha || 0).toFixed(4));
+          const perimKm = Number(Number(r.perim_km || 0).toFixed(4));
+          if (areaHa <= 0.0001 && !r.geojson) continue;
+          const pct = baseAreaHa > 0 ? Number(((areaHa / baseAreaHa) * 100).toFixed(2)) : 0;
+          overlaps.push({
+            layerKey: rawKey,
+            layerLabel: displayLabel,
+            featureName: String(r.feat_name || displayLabel),
+            overlapHa: areaHa,
+            overlapPercent: pct,
+            perimeterKm: perimKm,
+          });
+          if (r.geojson) {
+            resultFeatures.push({
+              type: 'Feature',
+              geometry: JSON.parse(String(r.geojson)),
+              properties: {
+                nom: String(r.feat_name || displayLabel),
+                couche_cible: displayLabel,
+                surface_ha: areaHa,
+                ratio_pct: pct,
+                perimetre_km: perimKm,
+              },
+            });
+          }
+        }
+      }
+    }
+
+    let savedLayer: Record<string, any> | null = null;
+    if (saveResult && resultFeatures.length > 0) {
+      const resultCollection = { type: 'FeatureCollection', features: resultFeatures };
+      const geojsonStr = JSON.stringify(resultCollection);
+      const metrics = await computeMetricsFromGeoJson(geojsonStr);
+      const opLabel = operation === 'clip' ? 'Découpe' : operation === 'intersection' ? 'Intersection' : 'Empiètement';
+      const finalName = (resultName?.trim() || `${opLabel} - ${baseLayerName}`).slice(0, 120);
+
+      const ins = await db.execute(sql`
+        INSERT INTO sig_work_layers (
+          owner_user_id, name, source_format, operation_type, reference_layer_key, color, fill_opacity,
+          label_field, show_labels, is_visible, surface_ha, perimeter_km, feature_count, geojson, geom
+        )
+        SELECT
+          ${user.id},
+          ${finalName},
+          'RESULT',
+          ${operation.toUpperCase()},
+          ${targetLayers.join(',')},
+          ${outputColor},
+          0.45,
+          'nom',
+          true,
+          true,
+          ${metrics.surfaceHa},
+          ${metrics.perimeterKm},
+          ${metrics.featureCount},
+          ${geojsonStr}::jsonb,
+          (
+            SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))
+            FROM jsonb_array_elements((${geojsonStr}::jsonb)->'features') AS f
+            WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+          )
+        RETURNING *
+      `);
+      savedLayer = formatWorkLayerRow(extractRows(ins)[0]);
+    }
+
+    const totalOverlapHa = Number(overlaps.reduce((acc, o) => acc + o.overlapHa, 0).toFixed(4));
+    const totalPerimKm = Number(overlaps.reduce((acc, o) => acc + o.perimeterKm, 0).toFixed(4));
+    return res.json({
+      operation,
+      baseLayerName,
+      baseAreaHa,
+      totalOverlapHa,
+      totalPerimKm,
+      overlaps,
+      resultGeoJson: { type: 'FeatureCollection', features: resultFeatures },
+      savedLayer,
+    });
+  } catch (err: any) {
+    console.error('[SIG-WORKBENCH] analyze failed:', err);
+    return res.status(500).json({ message: err?.message || "Erreur lors de l'analyse spatiale PostGIS." });
+  }
+});
+
+// 9. Proxy de tuiles cartographiques strictement whitelisté (évite le blocage CORS lors de l'export PNG/PDF)
+router.get('/tile-proxy', async (req: Request, res: Response) => {
+  const user = requireSigAccess(req, res);
+  if (!user) return;
+  try {
+    const basemap = String(req.query.basemap || 'osm').trim();
+    const z = Number(req.query.z);
+    const x = Number(req.query.x);
+    const y = Number(req.query.y);
+    if (
+      !Number.isInteger(z) ||
+      !Number.isInteger(x) ||
+      !Number.isInteger(y) ||
+      z < 0 ||
+      z > 20 ||
+      x < 0 ||
+      y < 0 ||
+      x >= Math.pow(2, z) ||
+      y >= Math.pow(2, z)
+    ) {
+      return res.status(400).json({ message: 'Coordonnées de tuile invalides.' });
+    }
+
+    const sub = String((x + y) % 4);
+    const osmSub = ['a', 'b', 'c'][(x + y) % 3];
+    let tileUrl = '';
+    if (basemap === 'google_hybrid' || basemap === 'google-hybrid') {
+      tileUrl = `https://mt${sub}.google.com/vt/lyrs=y&x=${x}&y=${y}&z=${z}`;
+    } else if (basemap === 'google_satellite' || basemap === 'google-satellite') {
+      tileUrl = `https://mt${sub}.google.com/vt/lyrs=s&x=${x}&y=${y}&z=${z}`;
+    } else if (basemap === 'google_plan' || basemap === 'google-plan') {
+      tileUrl = `https://mt${sub}.google.com/vt/lyrs=m&x=${x}&y=${y}&z=${z}`;
+    } else if (basemap === 'satellite' || basemap === 'esri_satellite' || basemap === 'esri-satellite') {
+      tileUrl = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+    } else if (basemap === 'topo') {
+      tileUrl = `https://${osmSub}.tile.opentopomap.org/${z}/${x}/${y}.png`;
+    } else if (basemap === 'osm') {
+      tileUrl = `https://${osmSub}.tile.openstreetmap.org/${z}/${x}/${y}.png`;
+    } else {
+      return res.status(400).json({ message: 'Fond de carte non autorisé.' });
+    }
+
+    const upstream = await fetch(tileUrl, {
+      headers: {
+        'User-Agent': 'SYSCoDi-MapComposer/1.0 (+https://syscodi.org)',
+        Accept: 'image/png,image/jpeg,image/webp,*/*',
+      },
+    });
+    if (!upstream.ok) {
+      return res.status(502).end();
+    }
+    const contentType = upstream.headers.get('content-type') || 'image/png';
+    const arrBuf = await upstream.arrayBuffer();
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    return res.send(Buffer.from(arrBuf));
+  } catch {
+    return res.status(502).end();
+  }
+});
+
+export default router;

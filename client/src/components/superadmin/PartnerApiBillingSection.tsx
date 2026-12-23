@@ -117,7 +117,7 @@ function getProviderUiMeta(provider: string) {
     case "orange_money":
       return {
         shortLabel: "Orange Money",
-        cardTitle: "Orange Money (Code marchand, Lien & Carte QR)",
+        cardTitle: "Orange Money (Code marchand, Lien et Carte QR)",
         cardDescription: "Configurez votre numéro/code marchand Orange Money, un lien éventuel et la carte QR Orange Money.",
         badgeClass: "bg-orange-50 text-orange-800 border-orange-200",
         cardBorderClass: "border-orange-200/80",
@@ -135,7 +135,7 @@ function getProviderUiMeta(provider: string) {
     case "tigo":
       return {
         shortLabel: "Tigo / Yas",
-        cardTitle: "Tigo / Free Money - Mixx by Yas (Numéro, Lien & Carte QR)",
+        cardTitle: "Tigo / Free Money - Mixx by Yas (Numéro, Lien et Carte QR)",
         cardDescription: "Configurez votre numéro/code marchand Tigo / Free Money (Yas), un lien éventuel et votre carte QR.",
         badgeClass: "bg-blue-50 text-blue-800 border-blue-200",
         cardBorderClass: "border-blue-200/80",
@@ -171,7 +171,7 @@ function getProviderUiMeta(provider: string) {
     default:
       return {
         shortLabel: "Wave",
-        cardTitle: "Wave (Lien marchand & Carte QR)",
+        cardTitle: "Wave (Lien marchand et Carte QR)",
         cardDescription: "Configurez votre lien marchand générique Wave, des liens par formule (optionnel) et la photo de votre carte QR Wave.",
         badgeClass: "bg-sky-50 text-sky-800 border-sky-200",
         cardBorderClass: "border-sky-200/80",
@@ -584,7 +584,7 @@ export default function PartnerApiBillingSection(props: {
         setPaymentStatusFilter("pending_review");
       } else {
         toast({
-          title: "Paiement enregistré & clé prolongée",
+          title: "Paiement enregistré et clé prolongée",
           description: `Même clé API conservée - valide jusqu'au ${formatDateTime(res.appliedExpiresTo)}`,
         });
       }
@@ -779,10 +779,10 @@ export default function PartnerApiBillingSection(props: {
               <TableRow>
                 <TableHead>Date</TableHead>
                 <TableHead>Application / Clé API</TableHead>
-                <TableHead>Formule & Montant</TableHead>
+                <TableHead>Formule et Montant</TableHead>
                 <TableHead>Moyen</TableHead>
                 <TableHead>Référence / Preuve</TableHead>
-                <TableHead>Statut & Prolongation</TableHead>
+                <TableHead>Statut et Prolongation</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -872,7 +872,7 @@ export default function PartnerApiBillingSection(props: {
                           onClick={() => approvePaymentMutation.mutate(p.id)}
                         >
                           <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
-                          Valider & prolonger
+                          Valider et prolonger
                         </Button>
                         <Button
                           size="sm"
@@ -1296,7 +1296,7 @@ export default function PartnerApiBillingSection(props: {
             <div>
               <CardTitle className="text-base flex items-center gap-2">
                 <Send className="h-4 w-4 text-sky-600" />
-                Télécommande privée Telegram (Validation paiements &amp; appareils)
+                Télécommande privée Telegram (Validation paiements et appareils)
               </CardTitle>
               <CardDescription>
                 100 % invisible côté partenaire : recevez chaque paiement et chaque nouvel appareil sur votre Telegram privé avec des boutons Valider / Rejeter en 1 clic.
@@ -1372,7 +1372,7 @@ export default function PartnerApiBillingSection(props: {
               onClick={() => saveTelegramMutation.mutate()}
             >
               <Save className="h-3.5 w-3.5 mr-1.5" />
-              {saveTelegramMutation.isPending ? "Enregistrement..." : "Enregistrer & activer le webhook"}
+              {saveTelegramMutation.isPending ? "Enregistrement..." : "Enregistrer et activer le webhook"}
             </Button>
           </div>
         </CardContent>
@@ -1473,7 +1473,7 @@ export default function PartnerApiBillingSection(props: {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="pending_review">En attente de validation (bloque le repaiement)</SelectItem>
-                  <SelectItem value="approve_now">Valider immédiatement & prolonger la clé</SelectItem>
+                  <SelectItem value="approve_now">Valider immédiatement et prolonger la clé</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -1547,7 +1547,7 @@ export default function PartnerApiBillingSection(props: {
             >
               {manualMode === "pending_review"
                 ? "Mettre en attente de validation"
-                : "Valider & prolonger la clé"}
+                : "Valider et prolonger la clé"}
             </Button>
           </DialogFooter>
         </DialogContent>

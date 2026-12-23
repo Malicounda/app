@@ -416,7 +416,7 @@ export default function TerritorialDashboardPage() {
       summaryRows.push(
         [`CITES (${cites.year}) - Total dossiers`, cites.totalRequests],
         [`CITES (${cites.year}) - En instruction`, cites.pendingCount],
-        [`CITES (${cites.year}) - Permis délivrés & signés`, cites.issuedCount],
+        [`CITES (${cites.year}) - Permis délivrés et signés`, cites.issuedCount],
         [`CITES (${cites.year}) - Imputés frontière (AIBD+)`, cites.endorsedCount],
         [`CITES (${cites.year}) - Taux d'imputation (%)`, cites.endorsementRate],
         [`CITES (${cites.year}) - Délai moyen instruction (h)`, cites.avgProcessingHours]
@@ -1158,7 +1158,7 @@ export default function TerritorialDashboardPage() {
             </Card>
             <Card className="border-emerald-200 bg-emerald-50/30">
               <CardContent className="p-4 flex flex-col items-center justify-center text-center gap-1">
-                <span className="text-xs font-medium text-emerald-800">Délivrés &amp; signés</span>
+                <span className="text-xs font-medium text-emerald-800">Délivrés et signés</span>
                 <span className="text-2xl sm:text-3xl font-bold text-emerald-950 tabular-nums">{fmtNum(cites.issuedCount)}</span>
               </CardContent>
             </Card>

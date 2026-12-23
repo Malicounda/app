@@ -400,7 +400,7 @@ export async function resolveUserAmodiataireRooms(
         subtitle:
           zoneNames.length > 0
             ? `${zoneNames.slice(0, 2).join(', ')}${zoneNames.length > 2 ? ` +${zoneNames.length - 2}` : ''} • ${guideCount} guide(s)`
-            : `Équipe & guides de votre zone • ${guideCount} guide(s)`,
+            : `Équipe et guides de votre zone • ${guideCount} guide(s)`,
         memberIds: Array.from(zoneMembersMap.keys()),
         members: Array.from(zoneMembersMap.values()),
       });
@@ -516,7 +516,7 @@ export async function resolveUserAmodiataireRooms(
         roomKey: `zone:${amoId}`,
         roomType: 'zone',
         title: `Groupe Zone - ${amo.name}`,
-        subtitle: `Amodiataire & guides • ${membersMap.size} membre(s)`,
+        subtitle: `Amodiataire et guides • ${membersMap.size} membre(s)`,
         memberIds: Array.from(membersMap.keys()),
         members: Array.from(membersMap.values()),
       });

@@ -8,19 +8,43 @@ import { normalizeOriginalFilename } from '../../lib/filenameEncoding.js';
  * Utilise normalizeOriginalFilename afin de ne JAMAIS corrompre un nom déjà en UTF-8 valide
  * (un décodage latin1->utf8 aveugle transformait les accents valides en caractère ).
  */
+const normalizeFileEntry = (f: any) => {
+  if (f && typeof f === 'object' && typeof f.originalname === 'string') {
+    try {
+      f.originalname = normalizeOriginalFilename(f.originalname);
+    } catch {
+      /* ignore */
+    }
+  }
+};
+
+const normalizeFilesContainer = (value: any) => {
+  if (!value) return;
+  if (Array.isArray(value)) {
+    value.forEach(normalizeFileEntry);
+  } else if (typeof value === 'object') {
+    Object.values(value).forEach((arr: any) => {
+      if (Array.isArray(arr)) {
+        arr.forEach(normalizeFileEntry);
+      } else {
+        normalizeFileEntry(arr);
+      }
+    });
+  }
+};
+
 export const globalEncodingFixer = (req: Request, res: Response, next: NextFunction) => {
-  // 1. FIX DES UPLOADS (MULTER)
+  // 1. FIX DES UPLOADS (MULTER : single, array ET fields qui remplit req.files après son affectation initiale)
   let _file: any = undefined;
   let _files: any = undefined;
 
   Object.defineProperty(req, 'file', {
-    get() { return _file; },
+    get() {
+      normalizeFileEntry(_file);
+      return _file;
+    },
     set(value) {
-      if (value && value.originalname) {
-        try {
-          value.originalname = normalizeOriginalFilename(value.originalname);
-        } catch (e) { /* ignore */ }
-      }
+      normalizeFileEntry(value);
       _file = value;
     },
     enumerable: true,
@@ -28,29 +52,12 @@ export const globalEncodingFixer = (req: Request, res: Response, next: NextFunct
   });
 
   Object.defineProperty(req, 'files', {
-    get() { return _files; },
+    get() {
+      normalizeFilesContainer(_files);
+      return _files;
+    },
     set(value) {
-      if (Array.isArray(value)) {
-        value.forEach(f => {
-          if (f && f.originalname) {
-            try {
-              f.originalname = normalizeOriginalFilename(f.originalname);
-            } catch (e) { /* ignore */ }
-          }
-        });
-      } else if (value && typeof value === 'object') {
-        Object.values(value).forEach((arr: any) => {
-          if (Array.isArray(arr)) {
-            arr.forEach(f => {
-              if (f && f.originalname) {
-                try {
-                  f.originalname = normalizeOriginalFilename(f.originalname);
-                } catch (e) { /* ignore */ }
-              }
-            });
-          }
-        });
-      }
+      normalizeFilesContainer(value);
       _files = value;
     },
     enumerable: true,

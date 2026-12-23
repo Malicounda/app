@@ -1110,7 +1110,7 @@ export default function HuntingActivities() {
                   {(activity.hunterName || activity.permitNumber || activity.activityNumber) && (
                     <div className="bg-white px-3.5 py-2.5 rounded-xl border border-stone-200/90 shadow-xs space-y-1.5 text-xs sm:text-sm">
                       <h4 className="font-semibold text-amber-900 flex items-center gap-1.5 text-xs uppercase tracking-wide">
-                        <span>👤</span> Acteur & Permis
+                        <span>👤</span> Acteur et Permis
                       </h4>
                       {activity.hunterName && (
                         <div className="flex justify-between items-center gap-2 border-t border-stone-100 pt-1.5">

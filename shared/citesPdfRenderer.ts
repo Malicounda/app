@@ -1126,7 +1126,7 @@ export function renderCitesOfficialPdf(opts: RenderCitesPdfOptions): void {
       doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.4);
-      doc.text('VISÉ & IMPUTÉ NUMÉRIQUEMENT', x15 + w15 / 2, y + 28, { align: 'center' });
+      doc.text('VISÉ ET IMPUTÉ NUMÉRIQUEMENT', x15 + w15 / 2, y + 28, { align: 'center' });
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(6.2);
       doc.text(`Le ${formatDateFR(permit.endorsedAt)}`, x15 + w15 / 2, y + 32.2, { align: 'center' });

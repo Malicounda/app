@@ -145,7 +145,7 @@ export default function ExportActionPoliciesCard() {
         <div className="flex flex-col gap-1">
           <CardTitle className="flex items-center gap-2">
             <ShieldCheck className="h-5 w-5 text-emerald-600 shrink-0" />
-            Contrôle des Exports (CSV / Excel) &amp; Impressions
+            Contrôle des Exports (CSV / Excel) et Impressions
           </CardTitle>
           <p className="text-sm text-muted-foreground">
             Affichez, désactivez ou masquez et désactivez les boutons d&apos;export et d&apos;impression par domaine, par page et par profil ou utilisateur ciblé.

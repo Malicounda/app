@@ -60,11 +60,12 @@ export const MapMenuConfigPanel: React.FC = () => {
 
       const unified: UnifiedRow[] = [];
 
-      // 1. Boutons système
+      // 1. Boutons système & sous-menus administratifs / écogéographiques
       for (const def of DEFAULT_MAP_SYSTEM_MENU_ITEMS) {
         const saved = orderMap.get(def.key);
         unified.push({
           ...(saved || def),
+          ...(def.parentKey ? { parentKey: def.parentKey } : {}),
           source: "system",
         });
       }
@@ -207,7 +208,7 @@ export const MapMenuConfigPanel: React.FC = () => {
           <div>
             <CardTitle className="text-base sm:text-lg flex items-center gap-2 text-slate-900">
               <SlidersHorizontal className="h-4 w-4 text-emerald-700 shrink-0" />
-              Ordre d&apos;empilement & Menu modulaire de la Carte
+              Ordre d&apos;empilement et Menu modulaire de la Carte
             </CardTitle>
             <CardDescription className="text-xs mt-0.5">
               Déplacez n&apos;importe quel bouton (Système, Zone de chasse ou Zone protégée principale) avec les flèches ↑ / ↓ pour définir son ordre exact d&apos;empilement sur la carte.
@@ -286,14 +287,20 @@ export const MapMenuConfigPanel: React.FC = () => {
                             ? "border-emerald-200 text-emerald-700 bg-emerald-50/50"
                             : item.source === "protected"
                               ? "border-blue-200 text-blue-700 bg-blue-50/50"
-                              : "border-slate-200 text-slate-600"
+                              : item.parentKey
+                                ? "border-teal-200 text-teal-800 bg-teal-50/60"
+                                : "border-slate-200 text-slate-600"
                         }`}
                       >
                         {item.source === "hunting"
                           ? "Zone de chasse"
                           : item.source === "protected"
                             ? "Zone protégée"
-                            : "Système"}
+                            : item.parentKey === "regions"
+                              ? "Sous-menu Régions"
+                              : item.parentKey === "departements"
+                                ? "Sous-menu Départ."
+                                : "Système"}
                       </Badge>
                     </div>
                     <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">

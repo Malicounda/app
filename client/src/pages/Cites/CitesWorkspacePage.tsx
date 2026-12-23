@@ -15,15 +15,18 @@ import CitesSmsPanel from './CitesSmsPanel';
 import CitesPublicVerifyPage from './CitesPublicVerifyPage';
 import CitesMobileScrollArea from './CitesMobileScrollArea';
 import { DatePickerInput } from '@/components/ui/date-input';
+import { exportMultiSheetExcel } from '@/lib/excelWorkbook';
 import {
   CITES_DECLARED_ORIGINS,
   CITES_DOC_TYPES,
+  CITES_FLUX_CATEGORIES,
   CITES_ISSUED_STATUS_CODES,
   CITES_PERMIT_TYPES,
   CITES_PURPOSE_CODES,
   CITES_REQUEST_STATUS_CODES,
   CITES_STATUS_META,
   evaluateApplicantIdentityCompleteness,
+  type CitesFluxCategory,
   type CitesPermitStatus,
   type CitesPermitType,
   type CitesPurposeCode,
@@ -281,6 +284,8 @@ export default function CitesWorkspacePage() {
   const [profileDrawerOpen, setProfileDrawerOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [typeFilter, setTypeFilter] = useState('ALL');
+  const [fluxFilter, setFluxFilter] = useState<'ALL' | CitesFluxCategory>('ALL');
+  const [reportPeriodMode, setReportPeriodMode] = useState<'monthly' | 'quarterly'>('monthly');
   const [searchTerm, setSearchTerm] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   const [historyEventFilter, setHistoryEventFilter] = useState('ALL');
@@ -410,18 +415,31 @@ export default function CitesWorkspacePage() {
   });
 
   const { data: permitsData, isLoading: permitsLoading, refetch: refetchPermits } = useQuery({
-    queryKey: ['cites', 'permits', currentUserId, statusFilter, typeFilter, searchTerm],
+    queryKey: ['cites', 'permits', currentUserId, statusFilter, typeFilter, fluxFilter, searchTerm],
     enabled: capsMatchCurrentUser,
     queryFn: async () => {
       const qs = new URLSearchParams();
       if (statusFilter !== 'ALL') qs.set('status', statusFilter);
       if (typeFilter !== 'ALL') qs.set('permitType', typeFilter);
+      if (fluxFilter !== 'ALL') qs.set('fluxCategory', fluxFilter);
       if (searchTerm.trim()) qs.set('search', searchTerm.trim());
       const res = await citesFetch(`/api/cites/permits?${qs.toString()}`);
       if (!res.ok) throw new Error('Erreur chargement permis');
       return res.json();
     },
   });
+
+  const { data: productsData, refetch: refetchProducts } = useQuery({
+    queryKey: ['cites', 'products', currentUserId],
+    enabled: capsMatchCurrentUser && !Boolean(caps?.isApplicantOnly),
+    staleTime: 5 * 60 * 1000,
+    queryFn: async () => {
+      const res = await citesFetch('/api/cites/products?includeInactive=true');
+      if (!res.ok) return { products: [] };
+      return res.json();
+    },
+  });
+  const productsList = productsData?.products || [];
 
   const { data: speciesData, refetch: refetchSpecies } = useQuery({
     queryKey: ['cites', 'species', currentUserId],
@@ -891,6 +909,98 @@ export default function CitesWorkspacePage() {
     URL.revokeObjectURL(url);
   };
 
+  const handleDownloadAnnualExcel = () => {
+    if (!annualReportData) {
+      toast.error('Données du rapport non encore chargées.');
+      return;
+    }
+    const citesRecs = annualReportData.records || [];
+    const nonCitesRecs = annualReportData.nonCitesRecords || [];
+    const horsCitesRecs = nonCitesRecs.filter((r: any) => r.fluxCategory === 'HORS_CITES');
+    const artsRecs = nonCitesRecs.filter((r: any) => r.fluxCategory === 'ARTS_DIVERS');
+    const rejected = annualReportData.rejectedPermits || [];
+    const alerts = annualReportData.alerts || [];
+    const totalsByUnit = annualReportData.totalsByUnit || [];
+    const topSpecies = annualReportData.topSpecies || [];
+    const topCountries = annualReportData.topCountries || [];
+
+    const synthRows: Array<Array<string | number | null>> = [
+      ['Année', Number(reportYear), '', ''],
+      ['Permis CITES autorisés', annualReportData.summary?.authorizedPermits ?? 0, '', ''],
+      ['Permis CITES imputés (Case 14)', annualReportData.summary?.endorsedPermits ?? 0, '', ''],
+      ['Dossiers Hors CITES', annualReportData.summary?.horsCitesPermits ?? 0, '', ''],
+      ['Dossiers Arts et Divers', annualReportData.summary?.artsDiversPermits ?? 0, '', ''],
+      ['Rejets', annualReportData.summary?.rejectedCount ?? 0, '', ''],
+      ['Alertes', annualReportData.summary?.alertsCount ?? 0, '', ''],
+      ['', '', '', ''],
+      ['--- TOTAUX PAR UNITÉ (SÉPARATION STRICTE) ---', '', '', ''],
+      ...totalsByUnit.map((u: any) => [
+        `${CITES_FLUX_CATEGORIES[u.fluxCategory as CitesFluxCategory]?.shortLabel || u.fluxCategory} (${u.unit})`,
+        u.lines,
+        u.quantityAuthorized,
+        u.quantityEndorsed,
+      ]),
+      ['', '', '', ''],
+      ['--- TOP ESPÈCES / PRODUITS ---', '', '', ''],
+      ...topSpecies.map((s: any) => [
+        `${s.label} [${s.unit}]`,
+        CITES_FLUX_CATEGORIES[s.fluxCategory as CitesFluxCategory]?.shortLabel || s.fluxCategory,
+        s.lines,
+        s.quantityAuthorized,
+      ]),
+      ['', '', '', ''],
+      ['--- TOP PAYS ---', '', '', ''],
+      ...topCountries.map((c: any) => [c.country, c.permitsCount, c.linesCount, (c.fluxCategories || []).join(', ')]),
+    ];
+
+    exportMultiSheetExcel(
+      [
+        { name: 'Synthèse', headers: ['Indicateur / Libellé', 'Valeur 1', 'Valeur 2', 'Valeur 3'], rows: synthRows },
+        {
+          name: 'CITES Officiel',
+          headers: ['Année', 'N° Permis', 'N° Externe', 'Type', 'Annexe', 'Taxon', 'But', 'Source', 'Pays Export', 'Pays Import', 'Qté Autorisée', 'Qté Imputée', 'Unité', 'Statut', 'Poste', 'LTA', 'Date Émission'],
+          rows: citesRecs.map((r: any) => [
+            r.year, r.permitNumber, r.externalPermitNumber || '', r.permitType, r.appendix || '', r.taxon,
+            r.purposeCode || '', r.sourceCode || '', r.exporterCountry, r.importerCountry,
+            r.quantityAuthorized, r.quantityEndorsed ?? '', r.unit, r.status, r.borderPost || '', r.billOfLadingNumber || '', r.issuedAt || '',
+          ]),
+        },
+        {
+          name: 'Hors CITES',
+          headers: ['Année', 'N° Interne', 'N° Externe', 'Produit', 'Pays Export', 'Importateur', 'Qté Autorisée', 'Qté Imputée', 'Unité', 'Poste', 'LTA', 'Date'],
+          rows: horsCitesRecs.map((r: any) => [
+            r.year, r.permitNumber, r.externalPermitNumber || '', r.label, r.exporterCountry, r.importerName,
+            r.quantityAuthorized, r.quantityEndorsed ?? '', r.unit, r.borderPost || '', r.billOfLadingNumber || '', r.issuedAt || '',
+          ]),
+        },
+        {
+          name: 'Arts et Divers',
+          headers: ['Année', 'N° Interne', 'N° Externe', 'Produit', 'Pays Export', 'Importateur', 'Qté Autorisée', 'Qté Imputée', 'Unité', 'Poste', 'LTA', 'Date'],
+          rows: artsRecs.map((r: any) => [
+            r.year, r.permitNumber, r.externalPermitNumber || '', r.label, r.exporterCountry, r.importerName,
+            r.quantityAuthorized, r.quantityEndorsed ?? '', r.unit, r.borderPost || '', r.billOfLadingNumber || '', r.issuedAt || '',
+          ]),
+        },
+        {
+          name: 'Rejets',
+          headers: ['N° Demande', 'Type', 'Exportateur', 'Pays Export', 'Importateur', 'Pays Import', 'Motif'],
+          rows: rejected.map((r: any) => [
+            r.requestNumber, r.permitType, r.exporterName, r.exporterCountry, r.importerName, r.importerCountry, r.rejectionReason,
+          ]),
+        },
+        {
+          name: 'Alertes',
+          headers: ['Catégorie', 'Gravité', 'Titre', 'Référence', 'Poste', 'Statut', 'Date'],
+          rows: alerts.map((a: any) => [
+            a.categoryCode, a.severity, a.title, a.permitReference || '', a.borderPostName || '', a.status, a.createdAt ? String(a.createdAt).slice(0, 10) : '',
+          ]),
+        },
+      ],
+      `DEFCCS_CITES_Synthese_${reportYear}`
+    );
+    toast.success('Classeur Excel multi-onglets généré.');
+  };
+
   const handleDownloadPermitXml = async (permitId: number, refName: string) => {
     const res = await citesFetch(`/api/cites/permits/${permitId}/xml`);
     if (!res.ok) {
@@ -1168,6 +1278,11 @@ export default function CitesWorkspacePage() {
                   <span className="font-bold text-[15px] text-slate-900 truncate tracking-tight">
                     {p.permitNumber || p.requestNumber}
                   </span>
+                  {p.fluxCategory && p.fluxCategory !== 'CITES' && (
+                    <Badge variant="outline" className={`${CITES_FLUX_CATEGORIES[p.fluxCategory as CitesFluxCategory]?.badgeClass || ''} text-[9px] px-1.5 py-0 whitespace-nowrap shrink-0`}>
+                      {CITES_FLUX_CATEGORIES[p.fluxCategory as CitesFluxCategory]?.shortLabel || p.fluxCategory}
+                    </Badge>
+                  )}
                   {isRecent24h && (
                     <span className="inline-flex items-center rounded-full bg-emerald-600 px-2 py-0.5 text-[9px] font-bold text-white whitespace-nowrap shrink-0">
                       Nouveau - 24h
@@ -1316,7 +1431,7 @@ export default function CitesWorkspacePage() {
         <thead className="bg-slate-100 text-slate-700 border-y sticky top-0 z-10">
           <tr>
             <th className="px-3 py-2.5 text-left">N° Dossier / Permis</th>
-            <th className="px-3 py-2.5 text-left">Type &amp; But</th>
+            <th className="px-3 py-2.5 text-left">Type et But</th>
             <th className="px-3 py-2.5 text-left">Exportateur / Importateur</th>
             <th className="px-3 py-2.5 text-left">Espèces (Annexes)</th>
             <th className="px-3 py-2.5 text-left">Statut</th>
@@ -1348,6 +1463,16 @@ export default function CitesWorkspacePage() {
                   <td className="px-3 py-2.5">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="font-bold text-slate-900">{p.permitNumber || p.requestNumber}</span>
+                      {p.fluxCategory && p.fluxCategory !== 'CITES' && (
+                        <Badge variant="outline" className={`${CITES_FLUX_CATEGORIES[p.fluxCategory as CitesFluxCategory]?.badgeClass || ''} text-[9px] px-1.5 py-0 whitespace-nowrap shrink-0`}>
+                          {CITES_FLUX_CATEGORIES[p.fluxCategory as CitesFluxCategory]?.shortLabel || p.fluxCategory}
+                        </Badge>
+                      )}
+                      {p.isExternalImport && (
+                        <Badge variant="outline" className="bg-slate-100 text-slate-700 border-slate-300 text-[9px] px-1.5 py-0 whitespace-nowrap shrink-0">
+                          Import ext.
+                        </Badge>
+                      )}
                       {isRecent24h && (
                         <span className="inline-flex items-center rounded-full bg-emerald-600 px-2 py-0.5 text-[9px] font-bold text-white whitespace-nowrap shrink-0">
                           Nouveau - 24h
@@ -1673,7 +1798,7 @@ export default function CitesWorkspacePage() {
                   <div className="h-11 w-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
                     <FileCheck2 className="h-5 w-5" />
                   </div>
-                  <div className="text-xs font-medium text-emerald-900/80">Permis délivrés &amp; signés</div>
+                  <div className="text-xs font-medium text-emerald-900/80">Permis délivrés et signés</div>
                   <div className="text-2xl sm:text-3xl font-bold text-emerald-950 tabular-nums leading-tight">
                     {byStatus.ISSUED || 0}
                   </div>
@@ -1743,7 +1868,7 @@ export default function CitesWorkspacePage() {
               {caps?.isAdmin && (
                 <TabsTrigger value="admin" className="text-xs sm:text-sm whitespace-nowrap">
                   <PenTool className="w-4 h-4 mr-1.5" />
-                  Signataires &amp; Référentiels
+                  Signataires et Référentiels
                 </TabsTrigger>
               )}
               {!isApplicantOnly && (
@@ -2001,7 +2126,7 @@ export default function CitesWorkspacePage() {
                 </div>
 
                 {/* Filtres complets sur tablette / ordinateur */}
-                <div className="hidden md:grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2">
+                <div className="hidden md:grid grid-cols-1 sm:grid-cols-4 gap-2 pt-2">
                   <div className="relative">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <Input
@@ -2035,6 +2160,17 @@ export default function CitesWorkspacePage() {
                           {pt.label}
                         </SelectItem>
                       ))}
+                    </SelectContent>
+                  </Select>
+                  <Select value={fluxFilter} onValueChange={(v) => setFluxFilter(v as 'ALL' | CitesFluxCategory)}>
+                    <SelectTrigger className="w-full h-9 bg-white border-slate-300 text-sm">
+                      <SelectValue placeholder="Catégorie de flux" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-72 w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-2rem)]">
+                      <SelectItem value="ALL">Tous les flux</SelectItem>
+                      <SelectItem value="CITES">CITES officiel</SelectItem>
+                      <SelectItem value="HORS_CITES">Hors CITES</SelectItem>
+                      <SelectItem value="ARTS_DIVERS">Arts et Divers</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -2136,7 +2272,7 @@ export default function CitesWorkspacePage() {
                   </div>
                 </div>
 
-                <div className="hidden md:grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2">
+                <div className="hidden md:grid grid-cols-1 sm:grid-cols-4 gap-2 pt-2">
                   <div className="relative">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <Input
@@ -2172,6 +2308,17 @@ export default function CitesWorkspacePage() {
                       ))}
                     </SelectContent>
                   </Select>
+                  <Select value={fluxFilter} onValueChange={(v) => setFluxFilter(v as 'ALL' | CitesFluxCategory)}>
+                    <SelectTrigger className="w-full h-9 bg-white border-slate-300 text-sm">
+                      <SelectValue placeholder="Catégorie de flux" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-72 w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-2rem)]">
+                      <SelectItem value="ALL">Tous les flux</SelectItem>
+                      <SelectItem value="CITES">CITES officiel</SelectItem>
+                      <SelectItem value="HORS_CITES">Hors CITES</SelectItem>
+                      <SelectItem value="ARTS_DIVERS">Arts et Divers</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
               </CardHeader>
               <CardContent className={isApplicantOnly ? 'p-0 flex-1 min-h-0 flex flex-col md:block' : 'p-0'}>
@@ -2197,6 +2344,7 @@ export default function CitesWorkspacePage() {
             >
               <CitesBorderVisaTab
                 borderPosts={borderPosts}
+                products={productsList}
                 assignedBorderPostId={caps?.assignedBorderPostId ?? null}
                 authoritySettings={authoritySettings}
                 mobileLocked={isAgentApkBorderMode}
@@ -2217,13 +2365,21 @@ export default function CitesWorkspacePage() {
                         Synthèse des permis délivrés et des quantités réellement exportées / imputées à la frontière.
                       </CardDescription>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Input
                         type="number"
                         value={reportYear}
                         onChange={(e) => setReportYear(e.target.value)}
                         className="w-24 h-9"
                       />
+                      <Button
+                        variant="outline"
+                        onClick={handleDownloadAnnualExcel}
+                        className="border-teal-300 bg-white text-teal-900 hover:bg-teal-50 whitespace-nowrap shrink-0"
+                      >
+                        <FileSpreadsheet className="w-4 h-4 mr-1.5 text-teal-700" />
+                        Excel multi-onglets
+                      </Button>
                       <Button
                         onClick={handleDownloadAnnualCsv}
                         className="bg-teal-800 hover:bg-teal-900 text-white whitespace-nowrap shrink-0"
@@ -2291,6 +2447,164 @@ export default function CitesWorkspacePage() {
                       </span>
                       <span className="text-[11px] underline text-amber-800">Détails</span>
                     </button>
+                  </div>
+
+                  {/* Synthèse Direction : Hors CITES / Arts, Séparation stricte par unité, Mensuel/Trimestriel, Top Espèces & Top Pays */}
+                  <div className="space-y-3 pt-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <Badge variant="outline" className="bg-sky-50 text-sky-900 border-sky-200 px-2.5 py-1 whitespace-nowrap">
+                        Hors CITES : <strong className="ml-1">{annualReportData?.summary?.horsCitesPermits ?? 0}</strong>
+                      </Badge>
+                      <Badge variant="outline" className="bg-amber-50 text-amber-900 border-amber-200 px-2.5 py-1 whitespace-nowrap">
+                        Arts et Divers : <strong className="ml-1">{annualReportData?.summary?.artsDiversPermits ?? 0}</strong>
+                      </Badge>
+                      {(annualReportData?.totalsByUnit || []).map((u: any, idx: number) => (
+                        <div key={idx} className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px]">
+                          <span className="font-semibold text-slate-700">
+                            {CITES_FLUX_CATEGORIES[u.fluxCategory as CitesFluxCategory]?.shortLabel || u.fluxCategory}
+                          </span>
+                          <span className="text-slate-400">-</span>
+                          <span className="font-bold text-slate-900 tabular-nums">
+                            {Number(u.quantityAuthorized || 0).toLocaleString('fr-FR')} {u.unit}
+                          </span>
+                          <span className="text-teal-700 tabular-nums">
+                            (imp. {Number(u.quantityEndorsed || 0).toLocaleString('fr-FR')})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-bold text-slate-800">
+                          Volume de dossiers par période ({reportYear})
+                        </p>
+                        <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => setReportPeriodMode('monthly')}
+                            className={`px-2.5 py-1 rounded font-medium whitespace-nowrap ${
+                              reportPeriodMode === 'monthly' ? 'bg-teal-800 text-white' : 'text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            Mensuel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setReportPeriodMode('quarterly')}
+                            className={`px-2.5 py-1 rounded font-medium whitespace-nowrap ${
+                              reportPeriodMode === 'quarterly' ? 'bg-teal-800 text-white' : 'text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            Trimestriel
+                          </button>
+                        </div>
+                      </div>
+                      <div className={`grid gap-1.5 ${reportPeriodMode === 'monthly' ? 'grid-cols-3 sm:grid-cols-6 lg:grid-cols-12' : 'grid-cols-2 sm:grid-cols-4'}`}>
+                        {(reportPeriodMode === 'monthly' ? (annualReportData?.monthly || []) : (annualReportData?.quarterly || [])).map((p: any) => {
+                          const total = (p.citesPermits || 0) + (p.horsCitesPermits || 0) + (p.artsDiversPermits || 0);
+                          return (
+                            <div key={p.label} className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-center">
+                              <div className="text-[10px] font-bold text-slate-500">{p.label}</div>
+                              <div className="text-sm font-bold text-slate-900 tabular-nums">{total}</div>
+                              <div className="text-[9px] text-slate-500 tabular-nums leading-tight">
+                                C:{p.citesPermits || 0} H:{p.horsCitesPermits || 0} A:{p.artsDiversPermits || 0}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                      <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+                        <div className="px-3 py-2 bg-slate-50 border-b text-xs font-bold text-slate-800">
+                          Top Espèces et Produits (séparés par unité)
+                        </div>
+                        <div className="overflow-x-auto max-h-56 overflow-y-auto">
+                          <table className="w-full text-[11px] table-fixed min-w-[360px]">
+                            <colgroup>
+                              <col className="w-[46%]" />
+                              <col className="w-[20%]" />
+                              <col className="w-[12%]" />
+                              <col className="w-[22%]" />
+                            </colgroup>
+                            <thead className="bg-slate-50/70 text-slate-600 sticky top-0">
+                              <tr>
+                                <th className="px-2.5 py-1.5 text-left">Espèce / Produit</th>
+                                <th className="px-2 py-1.5 text-left">Flux</th>
+                                <th className="px-2 py-1.5 text-right">Lig.</th>
+                                <th className="px-2.5 py-1.5 text-right">Volume</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y">
+                              {(annualReportData?.topSpecies || []).length === 0 ? (
+                                <tr>
+                                  <td colSpan={4} className="px-3 py-4 text-center text-slate-400">Aucune donnée.</td>
+                                </tr>
+                              ) : (
+                                (annualReportData?.topSpecies || []).map((s: any, i: number) => (
+                                  <tr key={i}>
+                                    <td className="px-2.5 py-1.5 font-medium text-slate-900 truncate">{s.label}</td>
+                                    <td className="px-2 py-1.5 truncate text-slate-600">
+                                      {CITES_FLUX_CATEGORIES[s.fluxCategory as CitesFluxCategory]?.shortLabel || s.fluxCategory}
+                                    </td>
+                                    <td className="px-2 py-1.5 text-right tabular-nums">{s.lines}</td>
+                                    <td className="px-2.5 py-1.5 text-right font-semibold tabular-nums whitespace-nowrap">
+                                      {Number(s.quantityAuthorized || 0).toLocaleString('fr-FR')} {s.unit}
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+                        <div className="px-3 py-2 bg-slate-50 border-b text-xs font-bold text-slate-800">
+                          Top Pays partenaires
+                        </div>
+                        <div className="overflow-x-auto max-h-56 overflow-y-auto">
+                          <table className="w-full text-[11px] table-fixed min-w-[320px]">
+                            <colgroup>
+                              <col className="w-[44%]" />
+                              <col className="w-[18%]" />
+                              <col className="w-[18%]" />
+                              <col className="w-[20%]" />
+                            </colgroup>
+                            <thead className="bg-slate-50/70 text-slate-600 sticky top-0">
+                              <tr>
+                                <th className="px-2.5 py-1.5 text-left">Pays</th>
+                                <th className="px-2 py-1.5 text-right">Dossiers</th>
+                                <th className="px-2 py-1.5 text-right">Lignes</th>
+                                <th className="px-2.5 py-1.5 text-left">Flux</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y">
+                              {(annualReportData?.topCountries || []).length === 0 ? (
+                                <tr>
+                                  <td colSpan={4} className="px-3 py-4 text-center text-slate-400">Aucune donnée.</td>
+                                </tr>
+                              ) : (
+                                (annualReportData?.topCountries || []).map((c: any, i: number) => (
+                                  <tr key={i}>
+                                    <td className="px-2.5 py-1.5 font-medium text-slate-900 truncate">{c.country}</td>
+                                    <td className="px-2 py-1.5 text-right font-semibold tabular-nums">{c.permitsCount}</td>
+                                    <td className="px-2 py-1.5 text-right tabular-nums">{c.linesCount}</td>
+                                    <td className="px-2.5 py-1.5 truncate text-slate-500">
+                                      {(c.fluxCategories || [])
+                                        .map((f: string) => CITES_FLUX_CATEGORIES[f as CitesFluxCategory]?.code || f)
+                                        .join(', ')}
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    </div>
                   </div>
 
                   <div className="overflow-x-auto rounded-lg border">
@@ -2361,6 +2675,7 @@ export default function CitesWorkspacePage() {
               signatories: signatoriesData?.signatories || [],
               borderPosts: allPostsData?.borderPosts || borderPosts,
               species: speciesList,
+              products: productsList,
               agentRoles: agentRolesData?.agents || [],
               applicantTypes: applicantTypesData?.types || [],
               permitTypes: permitTypesList,
@@ -2373,6 +2688,7 @@ export default function CitesWorkspacePage() {
                 void refetchSignatories();
                 void refetchPosts();
                 void refetchSpecies();
+                void refetchProducts();
                 void refetchAgentRoles();
                 void refetchApplicantTypes();
                 void refetchPermitTypes();
@@ -2521,8 +2837,8 @@ export default function CitesWorkspacePage() {
                           <SelectItem value="REVIEW_STARTED">Prise en instruction</SelectItem>
                           <SelectItem value="COMPLEMENT_REQUESTED">Complément requis</SelectItem>
                           <SelectItem value="SCIENTIFIC_OPINION_RECORDED">Avis scientifique</SelectItem>
-                          <SelectItem value="PERMIT_ISSUED_AND_SIGNED">Permis signé &amp; délivré</SelectItem>
-                          <SelectItem value="BORDER_ENDORSED_CASE_14">Visa &amp; imputation (Case 14)</SelectItem>
+                          <SelectItem value="PERMIT_ISSUED_AND_SIGNED">Permis signé et délivré</SelectItem>
+                          <SelectItem value="BORDER_ENDORSED_CASE_14">Visa et imputation (Case 14)</SelectItem>
                           <SelectItem value="PERMIT_CANCELLED">Permis annulé</SelectItem>
                           <SelectItem value="PUBLIC_QR_VERIFIED">Vérification QR publique</SelectItem>
                           <SelectItem value="APPLICANT_ACCOUNT_CREATED">Création compte demandeur</SelectItem>
@@ -3119,7 +3435,7 @@ export default function CitesWorkspacePage() {
                             className="bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap"
                           >
                             <PenTool className="w-3.5 h-3.5 mr-1.5" />
-                            Signer & Délivrer (Case 13)
+                            Signer et Délivrer (Case 13)
                           </Button>
                         )}
 
@@ -3364,7 +3680,7 @@ export default function CitesWorkspacePage() {
                               variant="outline"
                               onClick={() => setMediaFullscreenOpen(true)}
                               aria-label="Afficher photos et pièces en plein écran"
-                              title="Plein écran (photos & pièces)"
+                              title="Plein écran (photos et pièces)"
                               className="h-8 w-8 p-0 shrink-0 bg-white border-slate-300 text-slate-700 hover:bg-slate-100"
                             >
                               <Maximize2 className="w-3.5 h-3.5" />
@@ -3614,7 +3930,7 @@ export default function CitesWorkspacePage() {
                       <div className="flex items-start gap-2 min-w-0">
                         <CheckCircle2 className="w-5 h-5 text-teal-700 shrink-0 mt-0.5" />
                         <span className="break-words">
-                          <strong>Visé & imputé en Case 14</strong> au poste{' '}
+                          <strong>Visé et imputé en Case 14</strong> au poste{' '}
                           <strong>{detailPermit.borderPostName}</strong> le{' '}
                           <span className="tabular-nums">{formatCitesDateTime(detailPermit.endorsedAt)}</span>
                           {!isApplicantOnly && detailPermit.endorsedByName && (
@@ -3824,7 +4140,7 @@ export default function CitesWorkspacePage() {
       <Dialog open={signOpen} onOpenChange={setSignOpen}>
         <DialogContent className="w-[calc(100vw-2rem)] max-w-md max-h-[calc(100dvh-2rem-var(--app-safe-top,env(safe-area-inset-top,0px))-var(--app-safe-bottom,env(safe-area-inset-bottom,0px)))] overflow-y-auto overscroll-y-contain">
           <DialogHeader>
-            <DialogTitle>Signer & Délivrer le permis CITES (Case 13)</DialogTitle>
+            <DialogTitle>Signer et Délivrer le permis CITES (Case 13)</DialogTitle>
             <DialogDescription>
               Attribue le numéro officiel unique <code>SN-...</code>, appose la signature habilitée DEFCCS et scelle cryptographiquement le permis.
             </DialogDescription>
@@ -3883,7 +4199,7 @@ export default function CitesWorkspacePage() {
               className="bg-emerald-700 hover:bg-emerald-800 text-white"
             >
               <PenTool className="w-4 h-4 mr-1.5" />
-              Signer & Délivrer
+              Signer et Délivrer
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -3974,7 +4290,7 @@ export default function CitesWorkspacePage() {
           <DialogHeader className="px-4 py-3 border-b bg-amber-50/70 shrink-0 text-left">
             <DialogTitle className="text-sm sm:text-base flex items-center gap-2 text-amber-950">
               <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0" />
-              Alertes &amp; signalements CITES ({reportYear}) - {(annualReportData?.alerts || []).length}
+              Alertes et signalements CITES ({reportYear}) - {(annualReportData?.alerts || []).length}
             </DialogTitle>
             <DialogDescription className="text-xs text-amber-900/80">
               Anomalies de contrôle, documents suspects et signalements enregistrés sur l&apos;année.
@@ -3990,7 +4306,7 @@ export default function CitesWorkspacePage() {
                     <tr>
                       <th className="px-2.5 py-2 text-left">Date</th>
                       <th className="px-2.5 py-2 text-left">Gravité</th>
-                      <th className="px-2.5 py-2 text-left">Titre &amp; motif</th>
+                      <th className="px-2.5 py-2 text-left">Titre et motif</th>
                       <th className="px-2.5 py-2 text-left">Référence / Poste</th>
                       <th className="px-2.5 py-2 text-left">Statut</th>
                     </tr>
@@ -4055,7 +4371,7 @@ export default function CitesWorkspacePage() {
             <DialogTitle className="text-sm sm:text-base flex items-center gap-2 min-w-0">
               <Maximize2 className="w-4 h-4 text-teal-700 shrink-0" />
               <span className="truncate">
-                Photos &amp; Pièces justificatives - {detailPermit?.permitNumber || detailPermit?.requestNumber}
+                Photos et Pièces justificatives - {detailPermit?.permitNumber || detailPermit?.requestNumber}
               </span>
             </DialogTitle>
           </DialogHeader>
@@ -4064,7 +4380,7 @@ export default function CitesWorkspacePage() {
               <CitesSpecimenPhotosGallery
                 permitId={detailPermit.id}
                 attachments={detailPermit.attachments || []}
-                title="Photos du spécimen & marquages"
+                title="Photos du spécimen et marquages"
                 canDelete={!['ISSUED', 'ENDORSED', 'CANCELLED'].includes(detailPermit.status)}
                 onDelete={handleDeleteAttachment}
                 hideWhenEmpty={['ISSUED', 'ENDORSED', 'EXPIRED', 'CANCELLED'].includes(detailPermit.status)}

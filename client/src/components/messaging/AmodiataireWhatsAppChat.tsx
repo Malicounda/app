@@ -808,7 +808,7 @@ export default function AmodiataireWhatsAppChat({
           {showOfficialsSection && filteredOfficials.length > 0 && (
             <div>
               <div className="px-3.5 py-1.5 bg-slate-50/90 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                Support &amp; Autorités territoriales
+                Support et Autorités territoriales
               </div>
               {filteredOfficials.map((contact) => {
                 const conv = directByPeerId.get(contact.id);

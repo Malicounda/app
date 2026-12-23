@@ -545,7 +545,7 @@ export default function AmodiatairesPage() {
   useEffect(() => {
     document.title = isAmodiataireUser
       ? "Mon Espace Amodiataire | SCoDiPP"
-      : "Amodiataires & Zones Amodiées | SCoDiPP";
+      : "Amodiataires et Zones Amodiées | SCoDiPP";
   }, [isAmodiataireUser]);
 
   // Si amodiataire connecté, charger son profil
@@ -1445,10 +1445,10 @@ export default function AmodiatairesPage() {
     if (!dashboard || !selectedAmo) return null;
 
     const sheetTabs = [
-      { id: "profil", label: "Profil & Zones", icon: FaDrawPolygon },
-      { id: "droits", label: "Droits & Quittances", icon: FileCheck2 },
-      { id: "equipe", label: "Guides, Pisteurs & Chasseurs", icon: Users },
-      { id: "kpi", label: "KPI Zone & Prélèvements", icon: BarChart3 },
+      { id: "profil", label: "Profil et Zones", icon: FaDrawPolygon },
+      { id: "droits", label: "Droits et Quittances", icon: FileCheck2 },
+      { id: "equipe", label: "Guides, Pisteurs et Chasseurs", icon: Users },
+      { id: "kpi", label: "KPI Zone et Prélèvements", icon: BarChart3 },
       { id: "habitat", label: "Habitat de la Faune", icon: Trees },
       { id: "socio", label: "Investissements Socio-Éco", icon: HeartHandshake },
     ];
@@ -1660,7 +1660,7 @@ export default function AmodiatairesPage() {
                     <Table>
                       <TableHeader>
                         <TableRow>
-                          <TableHead>N° Licence & Date</TableHead>
+                          <TableHead>N° Licence et Date</TableHead>
                           <TableHead>N° Quittance</TableHead>
                           <TableHead>Montant</TableHead>
                           <TableHead>Pièces jointes</TableHead>
@@ -2240,7 +2240,7 @@ export default function AmodiatairesPage() {
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead>Domaine & Réalisation</TableHead>
+                        <TableHead>Domaine et Réalisation</TableHead>
                         <TableHead>Commune / Village</TableHead>
                         <TableHead>Valeur CFA</TableHead>
                         <TableHead>Preuves (pièces jointes)</TableHead>
@@ -2452,7 +2452,7 @@ export default function AmodiatairesPage() {
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={() => openDetailsForAmodiataire(amo.id, "droits")}>
-                    Voir droits &amp; quittances
+                    Voir droits et quittances
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => {
@@ -2756,7 +2756,7 @@ export default function AmodiatairesPage() {
                                       <th className="p-3 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Numéro de licence</th>
                                       <th className="p-3 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Prix de la licence</th>
                                       <th className="p-3 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Taxes d&apos;amodiation</th>
-                                      <th className="hidden md:table-cell p-3 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Zones &amp; Ressources</th>
+                                      <th className="hidden md:table-cell p-3 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Zones et Ressources</th>
                                       <th className="hidden sm:table-cell p-3 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Statut / Compte</th>
                                       <th className="p-3 text-right text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Actions</th>
                                     </tr>
@@ -2798,7 +2798,7 @@ export default function AmodiatairesPage() {
                         <th className="p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">Numéro de licence</th>
                         <th className="p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">Prix de la licence</th>
                         <th className="p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">Taxes d&apos;amodiation</th>
-                        <th className="hidden md:table-cell p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">Zones &amp; Ressources</th>
+                        <th className="hidden md:table-cell p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">Zones et Ressources</th>
                         <th className="hidden sm:table-cell p-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">Statut / Compte</th>
                         <th className="p-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider truncate">Actions</th>
                       </tr>
@@ -2902,7 +2902,7 @@ export default function AmodiatairesPage() {
             {/* Section 1 : Identité & Contact */}
             <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                Identité &amp; Contact
+                Identité et Contact
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
@@ -2966,7 +2966,7 @@ export default function AmodiatairesPage() {
             {/* Section 2 : Localisation & Zones */}
             <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                Localisation &amp; Zones amodiées
+                Localisation et Zones amodiées
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
@@ -3138,7 +3138,7 @@ export default function AmodiatairesPage() {
       <Dialog open={showLicenceModal} onOpenChange={setShowLicenceModal}>
         <DialogContent className="w-[95vw] max-w-[520px] max-h-[88vh] overflow-y-auto p-5 rounded-xl">
           <DialogHeader className="pb-1">
-            <DialogTitle className="text-lg">Enregistrer &amp; Confirmer une Licence</DialogTitle>
+            <DialogTitle className="text-lg">Enregistrer et Confirmer une Licence</DialogTitle>
             <DialogDescription className="text-xs">
               Le numéro de licence et les pièces jointes apparaîtront immédiatement sur le dossier de l&apos;amodiataire.
             </DialogDescription>
@@ -3271,7 +3271,7 @@ export default function AmodiatairesPage() {
             {/* Section 1 : Affectation & Identité */}
             <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                Affectation &amp; Identité
+                Affectation et Identité
               </p>
               <div>
                 <Label className="text-xs">Zone amodiée *</Label>
@@ -3309,7 +3309,7 @@ export default function AmodiatairesPage() {
             {/* Section 2 : Contact & Justificatifs */}
             <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                Contact &amp; Justificatifs
+                Contact et Justificatifs
               </p>
               <div>
                 <Label className="text-xs">Téléphone (9 chiffres)</Label>
@@ -3540,7 +3540,7 @@ export default function AmodiatairesPage() {
           <div className="space-y-3 py-1">
             <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                Identité &amp; Contact
+                Identité et Contact
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
@@ -3595,7 +3595,7 @@ export default function AmodiatairesPage() {
 
             <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                Localisation (Région &amp; Département)
+                Localisation (Région et Département)
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>

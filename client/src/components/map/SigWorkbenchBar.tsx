@@ -1,0 +1,2867 @@
+import proj4 from 'proj4';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Calculator,
+  Check,
+  ChevronDown,
+  Clock,
+  Compass,
+  Crosshair,
+  Download,
+  FileUp,
+  GripHorizontal,
+  Layers,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  Paintbrush,
+  Pencil,
+  Plus,
+  PlusCircle,
+  Save,
+  ScanSearch,
+  Table2,
+  Tag,
+  Trash2,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { useToast } from '@/hooks/use-toast';
+import { saveSigLayerToDisk, type SigExportFormat } from '@/lib/sigExport';
+import { resolveApiUrl } from '@/utils/environment';
+import { repairMojibakeText } from '../../../../shared/textEncoding';
+import { MapComposerDialog, type ComposerBasemapId, type ComposerLegendEntry } from './MapComposerDialog';
+
+export type SigFillPattern = 'solid' | 'outline' | 'hatch' | 'cross' | 'dots' | 'vegetation';
+export type SigPointSymbol = 'dot' | 'pin' | 'target' | 'diamond' | 'triangle' | 'star';
+
+export interface SigWorkLayer {
+  id: number;
+  name: string;
+  sourceFormat: string;
+  operationType: string | null;
+  referenceLayerKey: string | null;
+  color: string;
+  fillOpacity: number;
+  fillPattern?: SigFillPattern;
+  pointSymbol?: SigPointSymbol;
+  pointSize?: number;
+  labelField: string | null;
+  showLabels: boolean;
+  isVisible: boolean;
+  surfaceHa: number;
+  perimeterKm: number;
+  featureCount: number;
+  geojson: GeoJSON.FeatureCollection;
+  isTemporary?: boolean;
+}
+
+export interface ActiveMapTarget {
+  key: string;
+  label: string;
+  group: string;
+}
+
+export interface SigHighlightState {
+  layerId: number;
+  featureIndices: number[];
+  shouldZoom?: boolean;
+}
+
+type SpatialOp = 'intersection' | 'clip';
+
+interface SigWorkbenchBarProps {
+  workLayers: SigWorkLayer[];
+  onWorkLayersChange: (layers: SigWorkLayer[]) => void;
+  onFocusLocation: (lat: number, lon: number, label: string, zoom?: number) => void;
+  onZoomToLayer?: (layer: SigWorkLayer) => void;
+  sigHighlight?: SigHighlightState | null;
+  onHighlightChange?: (hl: SigHighlightState | null) => void;
+  sigSelectMode?: boolean;
+  onSigSelectModeChange?: (active: boolean) => void;
+  onActiveLayerIdChange?: (layerId: number | null) => void;
+  onAvoidRectChange?: (rect: { left: number; top: number; width: number; height: number } | null) => void;
+  activeMapTargets?: ActiveMapTarget[];
+  legendEntries: ComposerLegendEntry[];
+  defaultAuthor?: string;
+  activeBasemap?: ComposerBasemapId;
+  getMapView?: () => { center: [number, number]; zoom: number } | null;
+}
+
+const OP_LABELS: Record<SpatialOp, string> = {
+  intersection: 'Intersection',
+  clip: 'Découpe',
+};
+
+const FILL_PATTERNS: Array<{ id: SigFillPattern; label: string }> = [
+  { id: 'solid', label: 'Simple' },
+  { id: 'outline', label: 'Bordure' },
+  { id: 'hatch', label: 'Hachures' },
+  { id: 'cross', label: 'Croix' },
+  { id: 'dots', label: 'Points' },
+  { id: 'vegetation', label: 'Verdure' },
+];
+
+const POINT_SYMBOLS: Array<{ id: SigPointSymbol; label: string }> = [
+  { id: 'dot', label: 'Point' },
+  { id: 'pin', label: 'Repère GPS' },
+  { id: 'target', label: 'Borne' },
+  { id: 'diamond', label: 'Losange' },
+  { id: 'triangle', label: 'Triangle' },
+  { id: 'star', label: 'Étoile' },
+];
+
+const QUICK_FILL_COLORS = [
+  '#0b5d3f',
+  '#16a34a',
+  '#84cc16',
+  '#eab308',
+  '#f97316',
+  '#dc2626',
+  '#e11d48',
+  '#d946ef',
+  '#7c3aed',
+  '#2563eb',
+  '#0891b2',
+  '#334155',
+];
+
+const PATTERN_STORAGE_KEY = 'scodi_sig_layer_patterns_v1';
+const POINT_STYLE_STORAGE_KEY = 'scodi_sig_layer_point_styles_v1';
+
+function loadSavedPatterns(): Record<string, SigFillPattern> {
+  try {
+    const raw = localStorage.getItem(PATTERN_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLayerPatternLocal(layerId: number, pattern: SigFillPattern) {
+  try {
+    const current = loadSavedPatterns();
+    current[String(layerId)] = pattern;
+    localStorage.setItem(PATTERN_STORAGE_KEY, JSON.stringify(current));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function loadSavedPointStyles(): Record<string, { pointSymbol?: SigPointSymbol; pointSize?: number }> {
+  try {
+    const raw = localStorage.getItem(POINT_STYLE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLayerPointStyleLocal(layerId: number, patch: { pointSymbol?: SigPointSymbol; pointSize?: number }) {
+  try {
+    const current = loadSavedPointStyles();
+    current[String(layerId)] = { ...(current[String(layerId)] || {}), ...patch };
+    localStorage.setItem(POINT_STYLE_STORAGE_KEY, JSON.stringify(current));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+const PointSymbolSwatch: React.FC<{ symbol: SigPointSymbol; color: string; size?: number }> = ({
+  symbol,
+  color,
+  size = 18,
+}) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" className="shrink-0" aria-hidden="true">
+    {symbol === 'dot' && <circle cx="12" cy="12" r="7.5" fill={color} stroke="#ffffff" strokeWidth="2" />}
+    {symbol === 'pin' && (
+      <>
+        <path
+          d="M12 2C7.86 2 4.5 5.36 4.5 9.5C4.5 14.9 12 22.5 12 22.5C12 22.5 19.5 14.9 19.5 9.5C19.5 5.36 16.14 2 12 2Z"
+          fill={color}
+        />
+        <circle cx="12" cy="9.5" r="3" fill="#ffffff" />
+      </>
+    )}
+    {symbol === 'target' && (
+      <>
+        <circle cx="12" cy="12" r="7" fill={color} fillOpacity="0.2" stroke={color} strokeWidth="2" />
+        <path d="M12 2.5V6.5M12 17.5V21.5M2.5 12H6.5M17.5 12H21.5" stroke={color} strokeWidth="2" strokeLinecap="round" />
+        <circle cx="12" cy="12" r="3.2" fill={color} />
+      </>
+    )}
+    {symbol === 'diamond' && <polygon points="12,3 21,12 12,21 3,12" fill={color} />}
+    {symbol === 'triangle' && <polygon points="12,3.5 21,20 3,20" fill={color} />}
+    {symbol === 'star' && (
+      <polygon points="12,2.5 14.9,8.5 21.5,9.3 16.6,13.9 17.9,20.5 12,17.2 6.1,20.5 7.4,13.9 2.5,9.3 9.1,8.5" fill={color} />
+    )}
+  </svg>
+);
+
+const EARTH_RADIUS_M = 6378137;
+const DEG_TO_RAD = Math.PI / 180;
+
+function haversineMeters(a: number[], b: number[]): number {
+  const lat1 = a[1] * DEG_TO_RAD;
+  const lat2 = b[1] * DEG_TO_RAD;
+  const dLat = lat2 - lat1;
+  const dLon = (b[0] - a[0]) * DEG_TO_RAD;
+  const sinLat = Math.sin(dLat / 2);
+  const sinLon = Math.sin(dLon / 2);
+  const h = sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLon * sinLon;
+  return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function computeRingLengthKm(coords: number[][]): number {
+  let meters = 0;
+  for (let i = 0; i + 1 < coords.length; i++) {
+    if (coords[i]?.length >= 2 && coords[i + 1]?.length >= 2) {
+      meters += haversineMeters(coords[i], coords[i + 1]);
+    }
+  }
+  return meters / 1000;
+}
+
+function computeRingAreaHa(ring: number[][]): number {
+  if (!Array.isArray(ring) || ring.length < 3) return 0;
+  let total = 0;
+  const len = ring.length;
+  for (let i = 0; i < len; i++) {
+    const p1 = ring[i];
+    const p2 = ring[(i + 1) % len];
+    if (!p1 || !p2 || p1.length < 2 || p2.length < 2) continue;
+    total += (p2[0] - p1[0]) * DEG_TO_RAD * (2 + Math.sin(p1[1] * DEG_TO_RAD) + Math.sin(p2[1] * DEG_TO_RAD));
+  }
+  const areaM2 = Math.abs((total * EARTH_RADIUS_M * EARTH_RADIUS_M) / 2);
+  return areaM2 / 10000;
+}
+
+function computePolygonMetrics(rings: number[][][]): { areaHa: number; perimKm: number } {
+  if (!Array.isArray(rings) || rings.length === 0) return { areaHa: 0, perimKm: 0 };
+  let areaHa = computeRingAreaHa(rings[0]);
+  let perimKm = computeRingLengthKm(rings[0]);
+  for (let i = 1; i < rings.length; i++) {
+    areaHa = Math.max(0, areaHa - computeRingAreaHa(rings[i]));
+    perimKm += computeRingLengthKm(rings[i]);
+  }
+  return { areaHa, perimKm };
+}
+
+function computeGeometryMetrics(geom: GeoJSON.Geometry | null | undefined): { areaHa: number; perimKm: number; kindLabel: string } {
+  if (!geom) return { areaHa: 0, perimKm: 0, kindLabel: 'Géométrie' };
+  switch (geom.type) {
+    case 'Polygon': {
+      const m = computePolygonMetrics(geom.coordinates);
+      return { ...m, kindLabel: 'Polygone' };
+    }
+    case 'MultiPolygon': {
+      let areaHa = 0;
+      let perimKm = 0;
+      for (const poly of geom.coordinates) {
+        const m = computePolygonMetrics(poly);
+        areaHa += m.areaHa;
+        perimKm += m.perimKm;
+      }
+      return { areaHa, perimKm, kindLabel: 'Multipolygone' };
+    }
+    case 'LineString':
+      return { areaHa: 0, perimKm: computeRingLengthKm(geom.coordinates), kindLabel: 'Ligne' };
+    case 'MultiLineString':
+      return {
+        areaHa: 0,
+        perimKm: geom.coordinates.reduce((sum, line) => sum + computeRingLengthKm(line), 0),
+        kindLabel: 'Multiligne',
+      };
+    case 'Point':
+      return { areaHa: 0, perimKm: 0, kindLabel: 'Point' };
+    case 'MultiPoint':
+      return { areaHa: 0, perimKm: 0, kindLabel: 'Multipoint' };
+    case 'GeometryCollection': {
+      let areaHa = 0;
+      let perimKm = 0;
+      for (const g of geom.geometries) {
+        const m = computeGeometryMetrics(g);
+        areaHa += m.areaHa;
+        perimKm += m.perimKm;
+      }
+      return { areaHa, perimKm, kindLabel: 'Collection' };
+    }
+    default:
+      return { areaHa: 0, perimKm: 0, kindLabel: 'Entité' };
+  }
+}
+
+function getFeatureDisplayMetrics(f: GeoJSON.Feature, idx: number) {
+  const props = (f?.properties || {}) as Record<string, any>;
+  const cleanNom =
+    typeof props.nom === 'string' && /^Point CSV \d+$/i.test(props.nom.trim()) ? undefined : props.nom;
+  const nameRaw =
+    props.Points ||
+    props.Point ||
+    props.points ||
+    props.point ||
+    props.Matricules ||
+    props.matricule ||
+    props.Borne ||
+    props.borne ||
+    cleanNom ||
+    props.name ||
+    props.NOM ||
+    props.NAME ||
+    props.LIBELLE ||
+    props.libelle ||
+    `Entité ${idx + 1}`;
+  const computed = computeGeometryMetrics(f?.geometry);
+  const propArea = Number(props.surface_ha ?? props.empietement_ha);
+  const propPerim = Number(props.perimetre_km);
+  const areaHa = Number.isFinite(propArea) && propArea > 0 ? propArea : computed.areaHa;
+  const perimKm = Number.isFinite(propPerim) && propPerim > 0 ? propPerim : computed.perimKm;
+  return {
+    idx,
+    name: String(nameRaw),
+    kindLabel: computed.kindLabel,
+    subtitle: props.couche_cible ? String(props.couche_cible) : computed.kindLabel,
+    areaHa: Number(areaHa.toFixed(3)),
+    perimKm: Number(perimKm.toFixed(3)),
+  };
+}
+
+const PatternSwatch: React.FC<{ pattern: SigFillPattern; color: string; size?: number }> = ({ pattern, color, size = 16 }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" className="rounded-[3px] shrink-0" aria-hidden="true">
+    {pattern === 'solid' && (
+      <rect x="1" y="1" width="14" height="14" rx="2" fill={color} fillOpacity="0.35" stroke={color} strokeWidth="1.6" />
+    )}
+    {pattern === 'outline' && (
+      <rect x="1" y="1" width="14" height="14" rx="2" fill="none" stroke={color} strokeWidth="1.8" />
+    )}
+    {pattern === 'hatch' && (
+      <>
+        <rect x="1" y="1" width="14" height="14" rx="2" fill={color} fillOpacity="0.12" stroke={color} strokeWidth="1.5" />
+        <path d="M2 10L10 2M2 14L14 2M6 14L14 6" stroke={color} strokeWidth="1.4" />
+      </>
+    )}
+    {pattern === 'cross' && (
+      <>
+        <rect x="1" y="1" width="14" height="14" rx="2" fill={color} fillOpacity="0.1" stroke={color} strokeWidth="1.5" />
+        <path d="M3.5 5.5H7.5M5.5 3.5V7.5M8.5 10.5H12.5M10.5 8.5V12.5" stroke={color} strokeWidth="1.35" strokeLinecap="round" />
+      </>
+    )}
+    {pattern === 'dots' && (
+      <>
+        <rect x="1" y="1" width="14" height="14" rx="2" fill={color} fillOpacity="0.1" stroke={color} strokeWidth="1.5" />
+        <circle cx="5" cy="5" r="1.4" fill={color} />
+        <circle cx="11" cy="5" r="1.4" fill={color} />
+        <circle cx="5" cy="11" r="1.4" fill={color} />
+        <circle cx="11" cy="11" r="1.4" fill={color} />
+      </>
+    )}
+    {pattern === 'vegetation' && (
+      <>
+        <rect x="1" y="1" width="14" height="14" rx="2" fill={color} fillOpacity="0.18" stroke={color} strokeWidth="1.5" />
+        <path d="M4.5 11.5L6.5 6.5M8 11.5V5M11.5 11.5L9.5 6.5M4 11.8H12" stroke={color} strokeWidth="1.3" strokeLinecap="round" />
+      </>
+    )}
+  </svg>
+);
+
+function getAuthHeaders(): Record<string, string> {
+  try {
+    const token = localStorage.getItem('scodi_token') || localStorage.getItem('token') || '';
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
+const PROJ_UTM28N = '+proj=utm +zone=28 +datum=WGS84 +units=m +no_defs';
+const PROJ_WGS84 = 'EPSG:4326';
+
+/**
+ * Parse intuitivement une paire de coordonnées GPS en :
+ * - DMS : 14°44'17.6"N 16°59'48.2"W (ou O/E/S, virgule ou point)
+ * - Degrés Décimaux (DD) : 14.7167, -17.4677
+ * - UTM Zone 28N (mètres) : 234567 1628450
+ */
+function parseSmartCoordinates(raw: string): { lat: number; lon: number; crsLabel: 'DMS' | 'DD' | 'UTM 28N' } | null {
+  const cleaned = raw.trim();
+  if (!cleaned) return null;
+
+  const dmsRegex = /(\d{1,3})\s*°\s*(\d{1,2})\s*['′’]\s*(\d{1,2}(?:[.,]\d+)?)\s*(?:["″”]|'')?\s*([NSEWO])/gi;
+  const dmsMatches = Array.from(cleaned.matchAll(dmsRegex));
+  if (dmsMatches.length >= 2) {
+    let lat: number | null = null;
+    let lon: number | null = null;
+    for (const m of dmsMatches.slice(0, 2)) {
+      const deg = Number(m[1]);
+      const min = Number(m[2]);
+      const sec = Number(m[3].replace(',', '.'));
+      const hemi = m[4].toUpperCase();
+      if (![deg, min, sec].every(Number.isFinite)) continue;
+      let dd = deg + min / 60 + sec / 3600;
+      if (hemi === 'S' || hemi === 'W' || hemi === 'O') dd = -dd;
+      if (hemi === 'N' || hemi === 'S') lat = dd;
+      else lon = dd;
+    }
+    if (lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+      return { lat, lon, crsLabel: 'DMS' };
+    }
+  }
+
+  if (/[a-zA-Z]/.test(cleaned)) return null;
+
+  let tokens: string[] = [];
+  if (cleaned.includes(';') || /\s+/.test(cleaned)) {
+    tokens = cleaned
+      .split(/[;\s]+/)
+      .map((t) => t.replace(/,$/, '').trim())
+      .filter(Boolean);
+  } else {
+    tokens = cleaned.split(',').map((t) => t.trim()).filter(Boolean);
+  }
+  if (tokens.length !== 2) return null;
+  const a = Number(tokens[0].replace(',', '.'));
+  const b = Number(tokens[1].replace(',', '.'));
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+
+  const isUtmDirect = a >= 100_000 && a <= 950_000 && b >= 1_200_000 && b <= 2_000_000;
+  const isUtmSwapped = b >= 100_000 && b <= 950_000 && a >= 1_200_000 && a <= 2_000_000;
+  if (isUtmDirect || isUtmSwapped) {
+    const easting = isUtmDirect ? a : b;
+    const northing = isUtmDirect ? b : a;
+    try {
+      const [lon, lat] = proj4(PROJ_UTM28N, PROJ_WGS84, [easting, northing]);
+      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        return { lat, lon, crsLabel: 'UTM 28N' };
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  if (Math.abs(a) <= 90 && Math.abs(b) <= 180) {
+    if (a < 0 && b > 0 && Math.abs(b) <= 90) {
+      return { lat: b, lon: a, crsLabel: 'DD' };
+    }
+    return { lat: a, lon: b, crsLabel: 'DD' };
+  }
+  if (Math.abs(b) <= 90 && Math.abs(a) <= 180) {
+    return { lat: b, lon: a, crsLabel: 'DD' };
+  }
+  return null;
+}
+
+function getLayerGeometryKind(layer: SigWorkLayer): 'point' | 'line' | 'polygon' {
+  const firstType = layer.geojson?.features?.find((f) => f?.geometry?.type)?.geometry?.type || '';
+  if (firstType === 'Point' || firstType === 'MultiPoint') return 'point';
+  if (firstType === 'LineString' || firstType === 'MultiLineString') return 'line';
+  return 'polygon';
+}
+
+/** Icône QGIS "Sélectionner des entités" (capture 1 vert) : carré jaune dans cadre pointillé + flèche blanche */
+const QgisSelectIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
+    <rect x="2.2" y="2.2" width="12.5" height="12.5" rx="1" stroke="#334155" strokeWidth="1.2" strokeDasharray="2.2 1.6" />
+    <rect x="3.4" y="3.4" width="7.2" height="7.2" fill="#facc15" stroke="#a16207" strokeWidth="1.1" />
+    <path d="M9.8 8.8L17.4 12.2L14 13.6L12.6 17.4L9.8 8.8Z" fill="#ffffff" stroke="#1e293b" strokeWidth="1.25" strokeLinejoin="round" />
+  </svg>
+);
+
+/** Icône QGIS "Désélectionner toutes les entités" (capture 1 bleu) : deux carrés jaunes + badge rouge interdit */
+const QgisDeselectIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
+    <rect x="2.2" y="2.6" width="8.5" height="8.5" rx="0.8" fill="#facc15" stroke="#a16207" strokeWidth="1.15" />
+    <rect x="5.4" y="5.6" width="8.5" height="8.5" rx="0.8" fill="#fde047" stroke="#a16207" strokeWidth="1.15" />
+    <rect x="11" y="10.8" width="7" height="7" rx="1.6" fill="#dc2626" />
+    <circle cx="14.5" cy="14.3" r="2.2" stroke="#ffffff" strokeWidth="1.2" />
+    <path d="M13 15.8L16 12.8" stroke="#ffffff" strokeWidth="1.2" strokeLinecap="round" />
+  </svg>
+);
+
+/** Icône QGIS style "Retirer la couche" : pile de couches avec pastille rouge signe moins */
+const QgisRemoveLayerIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
+    <path d="M9.5 3L2.5 6.8L9.5 10.6L16.5 6.8L9.5 3Z" stroke="#334155" strokeWidth="1.4" strokeLinejoin="round" fill="#f8fafc" />
+    <path d="M2.5 10.3L9.5 14.1L12.5 12.5" stroke="#475569" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M2.5 13.6L9.5 17.4L11.2 16.5" stroke="#64748b" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    <circle cx="15" cy="14.5" r="4" fill="#dc2626" />
+    <path d="M13.1 14.5H16.9" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" />
+  </svg>
+);
+
+export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
+  workLayers,
+  onWorkLayersChange,
+  onFocusLocation,
+  onZoomToLayer,
+  sigHighlight = null,
+  onHighlightChange,
+  sigSelectMode = false,
+  onSigSelectModeChange,
+  onActiveLayerIdChange,
+  onAvoidRectChange,
+  activeMapTargets = [],
+  legendEntries,
+  defaultAuthor,
+  activeBasemap,
+  getMapView,
+}) => {
+  const { toast } = useToast();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [detectedCoordMode, setDetectedCoordMode] = useState<'DMS' | 'DD' | 'UTM 28N' | null>(null);
+  const lastFocusedRef = useRef<string>('');
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerPos, setDrawerPos] = useState<{ left: number; top: number } | null>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{ startX: number; startY: number; origLeft: number; origTop: number } | null>(null);
+
+  // Couche active dans l'arbre QGIS
+  const [selectedLayerId, setSelectedLayerId] = useState<number | null>(null);
+
+  // Menu déroulant Outils spatiaux + modale flottante déplaçable Style & Remplissage + modale dédiée
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const [styleMenuOpen, setStyleMenuOpen] = useState(false);
+  const [styleModalPos, setStyleModalPos] = useState<{ left: number; top: number } | null>(null);
+  const styleModalRef = useRef<HTMLDivElement | null>(null);
+  const styleDragStateRef = useRef<{ startX: number; startY: number; origLeft: number; origTop: number } | null>(null);
+  const [spatialModalOp, setSpatialModalOp] = useState<SpatialOp | null>(null);
+  const [modalSourceId, setModalSourceId] = useState<string>('');
+  const [modalTargetKey, setModalTargetKey] = useState<string>('');
+  const [modalResultName, setModalResultName] = useState('');
+  const [modalOutputColor, setModalOutputColor] = useState('#e11d48');
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysisResult, setAnalysisResult] = useState<any | null>(null);
+
+  // Import modal state
+  const [importOpen, setImportOpen] = useState(false);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [importCrs, setImportCrs] = useState<'auto' | 'EPSG:4326' | 'EPSG:32628'>('auto');
+  const [importCustomName, setImportCustomName] = useState('');
+  const [importColor, setImportColor] = useState('#0b5d3f');
+  const [importXCol, setImportXCol] = useState('');
+  const [importYCol, setImportYCol] = useState('');
+  const [importCsvGeomMode, setImportCsvGeomMode] = useState<'points' | 'polygon'>('points');
+  const [importPreviewMeta, setImportPreviewMeta] = useState<any | null>(null);
+  const [importPreviewError, setImportPreviewError] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [uploading, setUploading] = useState(false);
+
+  // Modale "Enregistrer la couche sous..."
+  const [saveAsOpen, setSaveAsOpen] = useState(false);
+  const [saveAsName, setSaveAsName] = useState('');
+  const [saveAsFormat, setSaveAsFormat] = useState<SigExportFormat>('geojson');
+  const [saveAsAlsoDb, setSaveAsAlsoDb] = useState(false);
+  const [savingDisk, setSavingDisk] = useState(false);
+
+  // Table attributaire interactive façon QGIS (plein écran par défaut, persistante + synchronisée avec la carte)
+  const [attrLayerId, setAttrLayerId] = useState<number | null>(null);
+  const [attrFullscreen, setAttrFullscreen] = useState(true);
+  const [attrEditMode, setAttrEditMode] = useState(false);
+  const [attrRenamingCol, setAttrRenamingCol] = useState<{ oldName: string; newName: string } | null>(null);
+  const [attrAddingCol, setAttrAddingCol] = useState<string | null>(null);
+  const [attrSyncing, setAttrSyncing] = useState(false);
+  const [attrRecalcBusy, setAttrRecalcBusy] = useState(false);
+
+  const pendingPatchTimerRef = useRef<number | null>(null);
+  const pendingPatchPayloadRef = useRef<{ layerId: number; geojson: GeoJSON.FeatureCollection; seq: number } | null>(null);
+  const patchSeqByLayerRef = useRef<Record<number, number>>({});
+
+  const [composerOpen, setComposerOpen] = useState(false);
+
+  const workLayersRef = useRef<SigWorkLayer[]>(workLayers);
+  workLayersRef.current = workLayers;
+
+  const selectedLayer = useMemo(
+    () => (selectedLayerId != null ? workLayers.find((l) => l.id === selectedLayerId) || null : null),
+    [selectedLayerId, workLayers]
+  );
+
+  const attrLayer = useMemo(
+    () => (attrLayerId != null ? workLayers.find((l) => l.id === attrLayerId) || null : null),
+    [attrLayerId, workLayers]
+  );
+
+  const attrFeatures = useMemo(() => attrLayer?.geojson?.features || [], [attrLayer]);
+
+  // Synchronisation bidirectionnelle : la sélection de la table lit directement sigHighlight
+  const attrSelectedRows = useMemo(
+    () => (attrLayerId != null && sigHighlight && sigHighlight.layerId === attrLayerId ? sigHighlight.featureIndices : []),
+    [attrLayerId, sigHighlight]
+  );
+
+  // Synchroniser la couche active avec MapComponent (prioritaire pour la sélection directe sur carte)
+  useEffect(() => {
+    onActiveLayerIdChange?.(selectedLayerId);
+  }, [selectedLayerId, onActiveLayerIdChange]);
+
+  // Quand on clique une entité sur la carte en mode sélection directe, activer sa couche dans la liste
+  useEffect(() => {
+    if (sigHighlight && sigHighlight.featureIndices.length > 0) {
+      setSelectedLayerId(sigHighlight.layerId);
+    }
+  }, [sigHighlight]);
+
+  // Fermer le menu déroulant Outils spatiaux au clic extérieur
+  useEffect(() => {
+    if (!toolsMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (toolsMenuRef.current && !toolsMenuRef.current.contains(e.target as Node)) {
+        setToolsMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [toolsMenuOpen]);
+
+  const handleStyleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    const panel = styleModalRef.current;
+    const parent = panel?.offsetParent as HTMLElement | null;
+    if (!panel || !parent) return;
+    e.preventDefault();
+    const origLeft = panel.offsetLeft;
+    const origTop = panel.offsetTop;
+    styleDragStateRef.current = { startX: e.clientX, startY: e.clientY, origLeft, origTop };
+    const onMove = (ev: PointerEvent) => {
+      const ds = styleDragStateRef.current;
+      if (!ds) return;
+      const maxLeft = Math.max(8, parent.clientWidth - panel.offsetWidth - 8);
+      const maxTop = Math.max(8, parent.clientHeight - panel.offsetHeight - 8);
+      const nextLeft = Math.min(maxLeft, Math.max(8, ds.origLeft + (ev.clientX - ds.startX)));
+      const nextTop = Math.min(maxTop, Math.max(8, ds.origTop + (ev.clientY - ds.startY)));
+      setStyleModalPos({ left: nextLeft, top: nextTop });
+    };
+    const onUp = () => {
+      styleDragStateRef.current = null;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  // Désactiver le curseur de sélection directe à la fermeture du panneau
+  useEffect(() => {
+    if (!drawerOpen && sigSelectMode) {
+      onSigSelectModeChange?.(false);
+    }
+  }, [drawerOpen, sigSelectMode, onSigSelectModeChange]);
+
+  const refreshLayers = async () => {
+    try {
+      const layersRes = await fetch(resolveApiUrl('/api/sig-workbench/layers'), {
+        headers: getAuthHeaders(),
+        credentials: 'include',
+      });
+      if (layersRes.ok) {
+        const json = await layersRes.json();
+        const savedPatterns = loadSavedPatterns();
+        const savedPointStyles = loadSavedPointStyles();
+        const list: SigWorkLayer[] = (json.layers || []).map((l: SigWorkLayer) => {
+          const ps = savedPointStyles[String(l.id)] || {};
+          const cleanFeatures = (l.geojson?.features || []).map((f) => {
+            if (!f?.properties || typeof f.properties !== 'object') return f;
+            const nextProps: Record<string, any> = {};
+            for (const [k, v] of Object.entries(f.properties)) {
+              nextProps[repairMojibakeText(k)] = typeof v === 'string' ? repairMojibakeText(v) : v;
+            }
+            return { ...f, properties: nextProps };
+          });
+          return {
+            ...l,
+            name: repairMojibakeText(l.name),
+            labelField: l.labelField ? repairMojibakeText(l.labelField) : l.labelField,
+            geojson: { type: 'FeatureCollection', features: cleanFeatures },
+            fillPattern: savedPatterns[String(l.id)] || l.fillPattern || 'solid',
+            pointSymbol: ps.pointSymbol || l.pointSymbol || 'dot',
+            pointSize: ps.pointSize || l.pointSize || 14,
+          };
+        });
+        onWorkLayersChange(list);
+        if (list.length > 0 && !selectedLayerId) {
+          setSelectedLayerId(list[0].id);
+        }
+      }
+    } catch {
+      // silencieux hors-ligne
+    }
+  };
+
+  useEffect(() => {
+    void refreshLayers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Notifier MapComponent de la zone occupée par le panneau Atelier SIG pour écarter la Légende
+  useEffect(() => {
+    if (!onAvoidRectChange) return;
+    if (!drawerOpen) {
+      onAvoidRectChange(null);
+      return;
+    }
+    const updateRect = () => {
+      const el = drawerRef.current;
+      if (!el) return;
+      onAvoidRectChange({
+        left: el.offsetLeft,
+        top: el.offsetTop,
+        width: el.offsetWidth,
+        height: el.offsetHeight,
+      });
+    };
+    const raf = window.requestAnimationFrame(updateRect);
+    window.addEventListener('resize', updateRect);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', updateRect);
+    };
+  }, [drawerOpen, drawerPos, workLayers.length, analysisResult, onAvoidRectChange]);
+
+  // Ciblage GPS intuitif en temps réel (DMS, DD ou UTM 28N)
+  useEffect(() => {
+    if (!searchOpen) {
+      setDetectedCoordMode(null);
+      return;
+    }
+    const parsed = parseSmartCoordinates(searchQuery);
+    setDetectedCoordMode(parsed ? parsed.crsLabel : null);
+    if (!parsed) return;
+    const key = `${parsed.lat.toFixed(5)},${parsed.lon.toFixed(5)}`;
+    if (key === lastFocusedRef.current) return;
+    const timer = window.setTimeout(() => {
+      lastFocusedRef.current = key;
+      onFocusLocation(parsed.lat, parsed.lon, 'Point GPS', 14);
+    }, 420);
+    return () => window.clearTimeout(timer);
+  }, [searchOpen, searchQuery, onFocusLocation]);
+
+  const handleSmartSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseSmartCoordinates(searchQuery);
+    if (!parsed) return;
+    lastFocusedRef.current = `${parsed.lat.toFixed(5)},${parsed.lon.toFixed(5)}`;
+    onFocusLocation(parsed.lat, parsed.lon, 'Point GPS', 14);
+  };
+
+  const handleDrawerDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    const panel = drawerRef.current;
+    const parent = panel?.offsetParent as HTMLElement | null;
+    if (!panel || !parent) return;
+    e.preventDefault();
+    const origLeft = panel.offsetLeft;
+    const origTop = panel.offsetTop;
+    dragStateRef.current = { startX: e.clientX, startY: e.clientY, origLeft, origTop };
+    const onMove = (ev: PointerEvent) => {
+      const ds = dragStateRef.current;
+      if (!ds) return;
+      const maxLeft = Math.max(8, parent.clientWidth - panel.offsetWidth - 8);
+      const maxTop = Math.max(8, parent.clientHeight - panel.offsetHeight - 8);
+      const nextLeft = Math.min(maxLeft, Math.max(8, ds.origLeft + (ev.clientX - ds.startX)));
+      const nextTop = Math.min(maxTop, Math.max(8, ds.origTop + (ev.clientY - ds.startY)));
+      setDrawerPos({ left: nextLeft, top: nextTop });
+    };
+    const onUp = () => {
+      dragStateRef.current = null;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const buildSigFormData = (
+    files: File[],
+    crs: string,
+    opts?: { customName?: string; color?: string; xColumn?: string; yColumn?: string; geometryMode?: 'points' | 'polygon' }
+  ) => {
+    const fd = new FormData();
+    if (files.length === 1) {
+      const ext = (files[0].name.split('.').pop() || '').toLowerCase();
+      if (ext === 'shp') fd.append('shp', files[0]);
+      else fd.append('file', files[0]);
+    } else {
+      for (const f of files) {
+        const ext = (f.name.split('.').pop() || '').toLowerCase();
+        if (['shp', 'dbf', 'prj', 'cpg'].includes(ext)) fd.append(ext, f);
+        else fd.append('file', f);
+      }
+    }
+    fd.append('crs', crs);
+    if (opts?.customName?.trim()) fd.append('name', opts.customName.trim());
+    if (opts?.color) fd.append('color', opts.color);
+    if (opts?.xColumn) fd.append('xColumn', opts.xColumn);
+    if (opts?.yColumn) fd.append('yColumn', opts.yColumn);
+    if (opts?.geometryMode) fd.append('geometryMode', opts.geometryMode);
+    return fd;
+  };
+
+  const previewSigFiles = async (
+    files: File[],
+    crs: 'auto' | 'EPSG:4326' | 'EPSG:32628',
+    csvOpts?: { xColumn?: string; yColumn?: string; geometryMode?: 'points' | 'polygon' }
+  ) => {
+    if (files.length === 0) return;
+    setPreviewing(true);
+    setImportPreviewError(null);
+    try {
+      const res = await fetch(resolveApiUrl('/api/sig-workbench/preview'), {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        credentials: 'include',
+        body: buildSigFormData(files, crs, csvOpts),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        setImportPreviewMeta(null);
+        setImportPreviewError(json?.message || 'Fichier SIG non reconnu.');
+        return;
+      }
+      const meta = json.meta || null;
+      const localMainFile = files.find((f) => /\.shp$/i.test(f.name)) || files[0];
+      const localBaseName = localMainFile ? localMainFile.name.replace(/\.[^.]+$/, '').normalize('NFC') : '';
+      const cleanBaseName = localBaseName || (meta?.baseName ? repairMojibakeText(meta.baseName) : '');
+      setImportPreviewMeta(meta ? { ...meta, baseName: cleanBaseName } : null);
+      setImportCustomName((prev) => prev || cleanBaseName);
+      if (meta?.format === 'CSV') {
+        if (!csvOpts?.xColumn && meta.csvXColumn) setImportXCol(meta.csvXColumn);
+        if (!csvOpts?.yColumn && meta.csvYColumn) setImportYCol(meta.csvYColumn);
+      }
+    } catch {
+      setImportPreviewMeta(null);
+      setImportPreviewError("Impossible d'analyser ce fichier.");
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    if (pendingFiles.length === 0) return;
+    setUploading(true);
+    try {
+      const res = await fetch(resolveApiUrl('/api/sig-workbench/import'), {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        credentials: 'include',
+        body: buildSigFormData(pendingFiles, importCrs, {
+          customName: importCustomName,
+          color: importColor,
+          xColumn: importXCol || undefined,
+          yColumn: importYCol || undefined,
+          geometryMode: importCsvGeomMode,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        setImportPreviewError(json?.message || 'Import SIG échoué.');
+        toast({ title: 'Import SIG échoué', description: json?.message || 'Fichier non reconnu.', variant: 'destructive' });
+        return;
+      }
+      const createdRaw: SigWorkLayer = json.layer;
+      const created: SigWorkLayer = {
+        ...createdRaw,
+        name: repairMojibakeText(createdRaw.name),
+      };
+      const nextList = [created, ...workLayersRef.current];
+      workLayersRef.current = nextList;
+      onWorkLayersChange(nextList);
+      setSelectedLayerId(created.id);
+      setImportOpen(false);
+      setPendingFiles([]);
+      setImportPreviewMeta(null);
+      setImportCustomName('');
+      setImportXCol('');
+      setImportYCol('');
+      setImportCsvGeomMode('points');
+      setDrawerOpen(true);
+      toast({
+        title: json.meta?.outsideSenegal ? 'Couche importée (hors emprise Sénégal)' : 'Couche importée',
+        description: `${created.name} (${created.surfaceHa.toLocaleString('fr-FR')} ha - ${created.perimeterKm.toLocaleString('fr-FR')} km)`,
+      });
+    } catch {
+      toast({ title: 'Erreur réseau', description: "Impossible d'importer ce fichier.", variant: 'destructive' });
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const patchLayer = async (layer: SigWorkLayer, patch: Partial<SigWorkLayer>) => {
+    if (patch.fillPattern) {
+      saveLayerPatternLocal(layer.id, patch.fillPattern);
+    }
+    if (patch.pointSymbol !== undefined || patch.pointSize !== undefined) {
+      saveLayerPointStyleLocal(layer.id, {
+        ...(patch.pointSymbol !== undefined ? { pointSymbol: patch.pointSymbol } : {}),
+        ...(patch.pointSize !== undefined ? { pointSize: patch.pointSize } : {}),
+      });
+    }
+    // Mise à jour optimiste en mémoire immédiate
+    const nextList = workLayersRef.current.map((l) => (l.id === layer.id ? { ...l, ...patch } : l));
+    workLayersRef.current = nextList;
+    onWorkLayersChange(nextList);
+    if (layer.isTemporary) return;
+
+    // Si seul un style vectoriel local a changé, pas besoin d'appel serveur
+    const serverPatch: Record<string, any> = { ...patch };
+    delete serverPatch.fillPattern;
+    delete serverPatch.pointSymbol;
+    delete serverPatch.pointSize;
+    if (Object.keys(serverPatch).length === 0) return;
+
+    try {
+      const res = await fetch(resolveApiUrl(`/api/sig-workbench/layers/${layer.id}`), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        credentials: 'include',
+        body: JSON.stringify(serverPatch),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const savedPatterns = loadSavedPatterns();
+        const savedPointStyles = loadSavedPointStyles();
+        const ps = savedPointStyles[String(layer.id)] || {};
+        const merged: SigWorkLayer = {
+          ...json.layer,
+          fillPattern: savedPatterns[String(layer.id)] || patch.fillPattern || layer.fillPattern || 'solid',
+          pointSymbol: ps.pointSymbol || patch.pointSymbol || layer.pointSymbol || 'dot',
+          pointSize: ps.pointSize || patch.pointSize || layer.pointSize || 14,
+        };
+        const updated = workLayersRef.current.map((l) => (l.id === layer.id ? merged : l));
+        workLayersRef.current = updated;
+        onWorkLayersChange(updated);
+      }
+    } catch {
+      // reste en mémoire si hors-ligne
+    }
+  };
+
+  const flushPendingGeoJsonPatch = async () => {
+    if (pendingPatchTimerRef.current !== null) {
+      window.clearTimeout(pendingPatchTimerRef.current);
+      pendingPatchTimerRef.current = null;
+    }
+    const pending = pendingPatchPayloadRef.current;
+    if (!pending) return;
+    pendingPatchPayloadRef.current = null;
+    const targetLayer = workLayersRef.current.find((l) => l.id === pending.layerId);
+    if (!targetLayer || targetLayer.isTemporary) return;
+    setAttrSyncing(true);
+    try {
+      const res = await fetch(resolveApiUrl(`/api/sig-workbench/layers/${pending.layerId}`), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        credentials: 'include',
+        body: JSON.stringify({ geojson: pending.geojson }),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const serverCount = Array.isArray(json?.layer?.geojson?.features) ? json.layer.geojson.features.length : -1;
+        const expectedCount = pending.geojson.features.length;
+        // Vérifier que le serveur a bien appliqué le GeoJSON (évite qu'un serveur local non redémarré n'écrase la suppression)
+        if (!json?.geojsonUpdated && serverCount !== expectedCount) {
+          toast({
+            title: 'Serveur local non à jour',
+            description: 'Modification conservée localement. Redémarrez le serveur backend pour persister les suppressions en base.',
+            variant: 'destructive',
+          });
+          return;
+        }
+        // N'appliquer la réponse serveur que si aucune édition plus récente n'a eu lieu sur cette couche
+        if ((patchSeqByLayerRef.current[pending.layerId] || 0) === pending.seq && json?.layer) {
+          const updatedList = workLayersRef.current.map((l) => (l.id === pending.layerId ? json.layer : l));
+          workLayersRef.current = updatedList;
+          onWorkLayersChange(updatedList);
+        }
+      } else {
+        const errJson = await res.json().catch(() => null);
+        toast({
+          title: 'Sauvegarde table échouée',
+          description: errJson?.message || `Erreur serveur (${res.status}).`,
+          variant: 'destructive',
+        });
+      }
+    } catch {
+      toast({
+        title: 'Sauvegarde hors ligne',
+        description: 'Modifications conservées en mémoire locale uniquement.',
+        variant: 'destructive',
+      });
+    } finally {
+      setAttrSyncing(false);
+    }
+  };
+
+  /**
+   * Persiste immédiatement toute modification de la table attributaire en mémoire sur la couche
+   * (et synchronise avec la base pour les couches enregistrées), sans jamais perdre les éditions ni suppressions.
+   */
+  const commitLayerFeatures = (
+    layer: SigWorkLayer,
+    nextFeatures: GeoJSON.Feature[],
+    options?: { immediateSync?: boolean; metrics?: { surfaceHa: number; perimeterKm: number } }
+  ) => {
+    const nextGeo: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features: nextFeatures,
+    };
+    const nextSeq = (patchSeqByLayerRef.current[layer.id] || 0) + 1;
+    patchSeqByLayerRef.current[layer.id] = nextSeq;
+
+    const updatedList = workLayersRef.current.map((l) =>
+      l.id === layer.id
+        ? {
+            ...l,
+            geojson: nextGeo,
+            featureCount: nextFeatures.length,
+            ...(nextFeatures.length === 0
+              ? { surfaceHa: 0, perimeterKm: 0 }
+              : options?.metrics
+                ? { surfaceHa: options.metrics.surfaceHa, perimeterKm: options.metrics.perimeterKm }
+                : {}),
+          }
+        : l
+    );
+    // Mise à jour synchrone du ref avant React pour que des suppressions enchaînées ne se marchent jamais dessus
+    workLayersRef.current = updatedList;
+    onWorkLayersChange(updatedList);
+
+    if (layer.isTemporary) return;
+    pendingPatchPayloadRef.current = { layerId: layer.id, geojson: nextGeo, seq: nextSeq };
+    if (pendingPatchTimerRef.current !== null) {
+      window.clearTimeout(pendingPatchTimerRef.current);
+      pendingPatchTimerRef.current = null;
+    }
+    if (options?.immediateSync) {
+      void flushPendingGeoJsonPatch();
+    } else {
+      pendingPatchTimerRef.current = window.setTimeout(() => {
+        void flushPendingGeoJsonPatch();
+      }, 650);
+    }
+  };
+
+  const deleteLayer = async (layer: SigWorkLayer) => {
+    if (!layer.isTemporary) {
+      const res = await fetch(resolveApiUrl(`/api/sig-workbench/layers/${layer.id}`), {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        toast({ title: 'Suppression impossible', variant: 'destructive' });
+        return;
+      }
+    }
+    const next = workLayersRef.current.filter((l) => l.id !== layer.id);
+    workLayersRef.current = next;
+    onWorkLayersChange(next);
+    if (selectedLayerId === layer.id) setSelectedLayerId(next[0]?.id ?? null);
+    if (attrLayerId === layer.id) setAttrLayerId(null);
+    if (sigHighlight?.layerId === layer.id) onHighlightChange?.(null);
+    toast({ title: 'Couche retirée', description: layer.name });
+  };
+
+  const openAttributeTable = (layer: SigWorkLayer) => {
+    setAttrLayerId(layer.id);
+    setAttrFullscreen(true);
+    setAttrEditMode(false);
+    setAttrRenamingCol(null);
+    setAttrAddingCol(null);
+  };
+
+  const toggleAttrRowSelect = (rowIndex: number) => {
+    if (attrLayerId == null) return;
+    const prev = attrSelectedRows;
+    const next = prev.includes(rowIndex) ? prev.filter((i) => i !== rowIndex) : [...prev, rowIndex];
+    onHighlightChange?.(next.length > 0 ? { layerId: attrLayerId, featureIndices: next, shouldZoom: true } : null);
+  };
+
+  const handleAttrRecalculate = async () => {
+    if (!attrLayer) return;
+    setAttrRecalcBusy(true);
+    try {
+      await flushPendingGeoJsonPatch();
+      if (attrLayer.isTemporary) {
+        const res = await fetch(resolveApiUrl('/api/sig-workbench/recalculate-geojson'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+          credentials: 'include',
+          body: JSON.stringify({ geojson: attrLayer.geojson }),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          commitLayerFeatures(attrLayer, json.geojson?.features || [], {
+            metrics: {
+              surfaceHa: Number(json.metrics?.surfaceHa || 0),
+              perimeterKm: Number(json.metrics?.perimeterKm || 0),
+            },
+          });
+          toast({
+            title: 'Calculatrice PostGIS exécutée',
+            description: `Total : ${Number(json.metrics?.surfaceHa || 0).toLocaleString('fr-FR')} ha - ${Number(json.metrics?.perimeterKm || 0).toLocaleString('fr-FR')} km`,
+          });
+        }
+      } else {
+        const res = await fetch(resolveApiUrl(`/api/sig-workbench/layers/${attrLayer.id}/recalculate`), {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          credentials: 'include',
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const updated: SigWorkLayer = json.layer;
+          onWorkLayersChange(workLayersRef.current.map((l) => (l.id === updated.id ? updated : l)));
+          toast({
+            title: 'Calculatrice PostGIS exécutée',
+            description: `Total : ${json.metrics.surfaceHa.toLocaleString('fr-FR')} ha - ${json.metrics.perimeterKm.toLocaleString('fr-FR')} km`,
+          });
+        }
+      }
+    } finally {
+      setAttrRecalcBusy(false);
+    }
+  };
+
+  // Liste des cibles disponibles pour la modale Outil d'analyse (exclut la source choisie)
+  const modalTargetOptions = useMemo(() => {
+    const srcNum = Number(modalSourceId);
+    const otherWork = workLayers
+      .filter((l) => l.id !== srcNum)
+      .map((l) => ({
+        key: l.isTemporary ? `temp_layer:${l.id}` : `work_layer:${l.id}`,
+        label: l.isTemporary ? `${l.name} (Temp)` : l.name,
+        group: 'Couches de travail',
+        layer: l,
+      }));
+    const mapActives = activeMapTargets.map((t) => ({
+      key: t.key,
+      label: t.label,
+      group: t.group,
+      layer: null as SigWorkLayer | null,
+    }));
+    return { otherWork, mapActives, all: [...otherWork, ...mapActives] };
+  }, [workLayers, activeMapTargets, modalSourceId]);
+
+  const openSpatialToolModal = (op: SpatialOp) => {
+    setToolsMenuOpen(false);
+    if (workLayers.length === 0) {
+      toast({
+        title: 'Aucune couche disponible',
+        description: 'Importez d’abord un fichier SIG pour exécuter une analyse spatiale.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    const defaultSrc = selectedLayer || workLayers[0];
+    const defaultSrcId = String(defaultSrc.id);
+    setModalSourceId(defaultSrcId);
+
+    const otherLayer = workLayers.find((l) => l.id !== defaultSrc.id);
+    const defaultTarget = otherLayer
+      ? otherLayer.isTemporary
+        ? `temp_layer:${otherLayer.id}`
+        : `work_layer:${otherLayer.id}`
+      : activeMapTargets[0]?.key || '';
+    setModalTargetKey(defaultTarget);
+
+    const targetLabel =
+      otherLayer?.name || activeMapTargets[0]?.label || 'cible';
+    const cleanSlug = (s: string) =>
+      s
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_|_$/g, '')
+        .slice(0, 26);
+    const prefix = op === 'clip' ? 'decoupe' : 'intersection';
+    setModalResultName(`${prefix}_${cleanSlug(defaultSrc.name)}_${cleanSlug(targetLabel)}`);
+    setSpatialModalOp(op);
+  };
+
+  const handleRunSpatialModal = async () => {
+    if (!spatialModalOp) return;
+    const srcLayer = workLayers.find((l) => String(l.id) === modalSourceId);
+    if (!srcLayer) {
+      toast({ title: 'Couche source requise', variant: 'destructive' });
+      return;
+    }
+    if (!modalTargetKey) {
+      toast({
+        title: 'Couche cible requise',
+        description: 'Importez une 2e couche ou activez une couche polygone dans le panneau droit de la carte.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    setAnalyzing(true);
+    try {
+      await flushPendingGeoJsonPatch();
+      const targetOption = modalTargetOptions.all.find((t) => t.key === modalTargetKey);
+      const targetLabels: Record<string, string> = {};
+      if (targetOption) targetLabels[targetOption.key] = targetOption.label.replace(/\s*\(Temp\)$/, '');
+
+      const inlineTargets: Record<string, GeoJSON.FeatureCollection> = {};
+      if (targetOption?.layer) {
+        // Toujours envoyer le GeoJSON courant en mémoire pour refléter d'éventuelles éditions locales / Temp
+        inlineTargets[targetOption.key] = targetOption.layer.geojson;
+      }
+
+      const chosenName = modalResultName.trim() || `${OP_LABELS[spatialModalOp]} - ${srcLayer.name}`;
+
+      const res = await fetch(resolveApiUrl('/api/sig-workbench/analyze'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        credentials: 'include',
+        body: JSON.stringify({
+          workLayerId: srcLayer.isTemporary ? undefined : srcLayer.id,
+          sourceGeoJson: srcLayer.geojson,
+          sourceName: srcLayer.name,
+          targetLayers: [modalTargetKey],
+          targetLabels,
+          inlineTargets,
+          operation: spatialModalOp,
+          outputColor: modalOutputColor,
+          saveResult: false,
+          resultName: chosenName,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        toast({ title: 'Analyse échouée', description: json?.message || 'Erreur PostGIS.', variant: 'destructive' });
+        return;
+      }
+      setAnalysisResult(json);
+      setSpatialModalOp(null);
+
+      const feats = json.resultGeoJson?.features || [];
+      if (feats.length > 0) {
+        const totalHa = Number(json.totalOverlapHa || 0);
+        const totalKm = Number(json.totalPerimKm || 0);
+        const tempLayer: SigWorkLayer = {
+          id: -Date.now(),
+          name: chosenName,
+          sourceFormat: 'GEOJSON',
+          operationType: spatialModalOp.toUpperCase(),
+          referenceLayerKey: modalTargetKey,
+          color: modalOutputColor,
+          fillOpacity: 0.45,
+          labelField: 'nom',
+          showLabels: false,
+          isVisible: true,
+          surfaceHa: totalHa,
+          perimeterKm: totalKm,
+          featureCount: feats.length,
+          geojson: json.resultGeoJson,
+          isTemporary: true,
+        };
+        const nextList = [tempLayer, ...workLayersRef.current];
+        workLayersRef.current = nextList;
+        onWorkLayersChange(nextList);
+        setSelectedLayerId(tempLayer.id);
+        toast({
+          title: `Couche générée : ${chosenName}`,
+          description: `${feats.length} entité(s) - ${totalHa.toLocaleString('fr-FR')} ha - ${totalKm.toLocaleString('fr-FR')} km`,
+        });
+      } else {
+        toast({
+          title: 'Résultat vide',
+          description: 'Aucune géométrie résultante entre les deux couches sélectionnées.',
+        });
+      }
+    } catch {
+      toast({ title: 'Erreur réseau', description: "Impossible d'exécuter l'analyse spatiale.", variant: 'destructive' });
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const openSaveLayerAsModal = () => {
+    const target = selectedLayer || workLayers[0];
+    if (!target) {
+      toast({ title: 'Aucune couche sélectionnée', description: 'Sélectionnez une couche dans la liste à enregistrer.' });
+      return;
+    }
+    setSelectedLayerId(target.id);
+    setSaveAsName(target.name);
+    setSaveAsFormat('geojson');
+    setSaveAsAlsoDb(false);
+    setSaveAsOpen(true);
+  };
+
+  const handleConfirmSaveAs = async () => {
+    const target = selectedLayer || workLayers[0];
+    if (!target) return;
+    setSavingDisk(true);
+    try {
+      await flushPendingGeoJsonPatch();
+      const finalName = saveAsName.trim() || target.name;
+      const { saved, suggestedName } = await saveSigLayerToDisk(finalName, saveAsFormat, target.geojson);
+      if (!saved) {
+        setSavingDisk(false);
+        return;
+      }
+
+      if (saveAsAlsoDb && target.isTemporary) {
+        const res = await fetch(resolveApiUrl('/api/sig-workbench/layers'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+          credentials: 'include',
+          body: JSON.stringify({
+            name: finalName,
+            color: target.color,
+            operationType: target.operationType,
+            geojson: target.geojson,
+          }),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const persisted: SigWorkLayer = json.layer;
+          onWorkLayersChange(workLayersRef.current.map((l) => (l.id === target.id ? persisted : l)));
+          if (selectedLayerId === target.id) setSelectedLayerId(persisted.id);
+          if (sigHighlight?.layerId === target.id) {
+            onHighlightChange?.({ ...sigHighlight, layerId: persisted.id });
+          }
+        }
+      }
+
+      setSaveAsOpen(false);
+      toast({
+        title: 'Couche enregistrée',
+        description: `Fichier "${suggestedName}" exporté avec succès.`,
+      });
+    } catch {
+      toast({ title: 'Export impossible', description: "Erreur lors de l'enregistrement du fichier.", variant: 'destructive' });
+    } finally {
+      setSavingDisk(false);
+    }
+  };
+
+  const attrCols = useMemo(() => {
+    const cols = Array.from(new Set(attrFeatures.flatMap((f) => Object.keys((f?.properties || {}) as Record<string, any>))));
+    // Masquer la colonne synthétique "nom" ("Point CSV 1", "Point CSV 2"...) des anciens imports CSV
+    if (
+      cols.length > 1 &&
+      cols.includes('nom') &&
+      attrFeatures.length > 0 &&
+      attrFeatures.every((f) => typeof (f?.properties as any)?.nom === 'string' && /^Point CSV \d+$/i.test(String((f?.properties as any)?.nom).trim()))
+    ) {
+      return cols.filter((c) => c !== 'nom');
+    }
+    return cols;
+  }, [attrFeatures]);
+
+  const selectedSamplePropKeys = useMemo(() => {
+    if (!selectedLayer) return [];
+    const sample = (selectedLayer.geojson?.features || []).slice(0, 10);
+    const cols = Array.from(new Set(sample.flatMap((f) => Object.keys((f?.properties || {}) as Record<string, any>))));
+    if (
+      cols.length > 1 &&
+      cols.includes('nom') &&
+      sample.length > 0 &&
+      sample.every((f) => typeof (f?.properties as any)?.nom === 'string' && /^Point CSV \d+$/i.test(String((f?.properties as any)?.nom).trim()))
+    ) {
+      return cols.filter((c) => c !== 'nom');
+    }
+    return cols;
+  }, [selectedLayer]);
+
+  const hasActiveSelection = Boolean(sigHighlight && sigHighlight.featureIndices.length > 0);
+
+  // Métriques dynamiques de la couche sélectionnée (ou des entités sélectionnées sur cette couche) - Surface + Périmètre
+  const dynamicLayerSummary = useMemo(() => {
+    const target = selectedLayer || workLayers[0] || null;
+    if (!target) return null;
+    const allFeatures = target.geojson?.features || [];
+    const hlIndices =
+      sigHighlight && sigHighlight.layerId === target.id && sigHighlight.featureIndices.length > 0
+        ? sigHighlight.featureIndices.filter((i) => i >= 0 && i < allFeatures.length)
+        : null;
+
+    const items = (hlIndices ? hlIndices.map((idx) => getFeatureDisplayMetrics(allFeatures[idx], idx)) : allFeatures.slice(0, 120).map((f, idx) => getFeatureDisplayMetrics(f, idx)));
+    const computedTotalHa = items.reduce((s, it) => s + it.areaHa, 0);
+    const computedTotalKm = items.reduce((s, it) => s + it.perimKm, 0);
+
+    const totalHa = hlIndices ? Number(computedTotalHa.toFixed(3)) : Number((target.surfaceHa > 0 ? target.surfaceHa : computedTotalHa).toFixed(3));
+    const totalKm = hlIndices ? Number(computedTotalKm.toFixed(3)) : Number((target.perimeterKm > 0 ? target.perimeterKm : computedTotalKm).toFixed(3));
+    const layerBaseHa = target.surfaceHa > 0 ? target.surfaceHa : computedTotalHa;
+
+    return {
+      layer: target,
+      isSubset: Boolean(hlIndices),
+      selectedCount: hlIndices ? hlIndices.length : allFeatures.length,
+      totalCount: allFeatures.length,
+      totalHa,
+      totalKm,
+      layerBaseHa,
+      items,
+    };
+  }, [selectedLayer, workLayers, sigHighlight]);
+
+  return (
+    <>
+      {/* Barre basse compacte SIG CENTRÉE dans le conteneur carte */}
+      <div
+        className="hidden sm:flex items-center gap-1 rounded-xl border border-slate-300/90 bg-white/95 backdrop-blur px-1.5 py-1 shadow-md"
+        style={{
+          position: 'absolute',
+          bottom: 10,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          zIndex: 980,
+          maxWidth: 'calc(100% - 280px)',
+        }}
+      >
+        {searchOpen ? (
+          <form onSubmit={handleSmartSearchSubmit} className="flex items-center gap-1.5">
+            <Crosshair className="w-3.5 h-3.5 text-[#0b5d3f] ml-1 shrink-0" />
+            <Input
+              autoFocus
+              placeholder={`DD, DMS (14°44'17.6"N 16°59'48.2"W) ou UTM 28N`}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="h-7 w-[255px] md:w-[320px] border-0 bg-slate-100/90 text-xs font-mono focus-visible:ring-1"
+            />
+            {detectedCoordMode && (
+              <Badge variant="outline" className="h-5 px-1.5 text-[10px] bg-emerald-50 text-[#0b5d3f] border-emerald-300 whitespace-nowrap shrink-0">
+                {detectedCoordMode}
+              </Badge>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setSearchOpen(false);
+                setSearchQuery('');
+                setDetectedCoordMode(null);
+              }}
+              className="p-1 text-slate-400 hover:text-slate-700 shrink-0"
+              aria-label="Fermer les coordonnées"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </form>
+        ) : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setSearchOpen(true)}
+            className="h-7 px-2 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+            title="Cibler un point GPS en DD, DMS ou UTM Zone 28N"
+          >
+            <Crosshair className="w-3.5 h-3.5 mr-1 text-[#0b5d3f]" />
+            GPS (DD / DMS / UTM)
+          </Button>
+        )}
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            setImportOpen(true);
+            setImportPreviewError(null);
+          }}
+          className="h-7 px-2 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+          title="Importer .geojson, .kml, .kmz, .zip (SHP), .csv, .gpx, .gml ou .dxf"
+        >
+          <FileUp className="w-3.5 h-3.5 mr-1 text-[#0b5d3f]" />
+          Importer SIG
+        </Button>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => setDrawerOpen((v) => !v)}
+          className={`h-7 px-2 text-xs font-medium whitespace-nowrap ${drawerOpen ? 'bg-[#0b5d3f]/10 text-[#0b5d3f]' : 'text-slate-800 hover:bg-slate-100'}`}
+          title="Ouvrir l'atelier SIG et vérification spatiale"
+        >
+          <Layers className="w-3.5 h-3.5 mr-1 text-[#0b5d3f]" />
+          Outils SIG
+          {workLayers.length > 0 && (
+            <Badge className="ml-1 h-4 px-1 text-[10px] bg-[#0b5d3f] text-white">{workLayers.length}</Badge>
+          )}
+        </Button>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => setComposerOpen(true)}
+          className="h-7 px-2 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+          title="Exporter la carte (titre, légende, Nord, échelle, auteur, source)"
+        >
+          <Compass className="w-3.5 h-3.5 mr-1 text-[#0b5d3f]" />
+          Exporter
+        </Button>
+      </div>
+
+      {/* Panneau latéral Atelier SIG & Vérification spatiale (déplaçable, plein déploiement jusqu'à la limite basse verte) */}
+      {drawerOpen && (
+        <div
+          ref={drawerRef}
+          className="w-[388px] max-w-[calc(100%-24px)] max-h-[calc(100%-24px)] flex flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+          style={
+            drawerPos
+              ? { position: 'absolute', left: drawerPos.left, top: drawerPos.top, height: 'calc(100% - 24px)', zIndex: 1050 }
+              : { position: 'absolute', top: 12, left: 12, bottom: 12, zIndex: 1050 }
+          }
+        >
+          {/* En-tête déplaçable bleu nuit / ardoise foncé */}
+          <div
+            onPointerDown={handleDrawerDragStart}
+            title="Glisser pour déplacer le panneau"
+            className="flex items-center justify-between px-3.5 py-2.5 bg-slate-900 text-white cursor-move select-none shrink-0"
+          >
+            <div className="text-xs font-bold flex items-center gap-1.5 min-w-0">
+              <GripHorizontal className="w-4 h-4 text-slate-400 shrink-0" />
+              <Layers className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="truncate">Atelier SIG et Vérification spatiale</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(false)}
+              className="text-slate-300 hover:text-white shrink-0"
+              aria-label="Fermer l'atelier SIG"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 min-h-0 flex flex-col p-2.5 gap-2 overflow-hidden text-xs bg-slate-50/40">
+            {/* 1. BARRE D'OUTILS COMPACTE STYLE QGIS */}
+            <div className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 space-y-1.5 shrink-0">
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="font-bold tracking-wide text-slate-600 uppercase">Analyse spatiale PostGIS</span>
+                <span className="text-slate-400 font-medium">Outils et couches</span>
+              </div>
+
+              <div className="flex items-center justify-between gap-1">
+                <div className="flex items-center gap-1">
+                  {/* Icône 1 - Outils spatiaux (Clé à molette + flèche déroulante) */}
+                  <div className="relative" ref={toolsMenuRef}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStyleMenuOpen(false);
+                        setToolsMenuOpen((v) => !v);
+                      }}
+                      title="Outils spatiaux (Intersection, Découpe)"
+                      className={`h-8 px-1.5 rounded-lg border flex items-center gap-0.5 transition-colors shrink-0 ${
+                        toolsMenuOpen || spatialModalOp
+                          ? 'bg-[#0b5d3f] border-[#0b5d3f] text-white shadow-sm'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'
+                      }`}
+                    >
+                      <Wrench className="w-3.5 h-3.5" />
+                      <ChevronDown className="w-3 h-3 opacity-80" />
+                    </button>
+
+                    {toolsMenuOpen && (
+                      <div className="absolute left-0 top-9 z-40 w-44 rounded-xl border border-slate-200 bg-white shadow-xl py-1 overflow-hidden">
+                        {(['intersection', 'clip'] as SpatialOp[]).map((op) => (
+                          <button
+                            key={op}
+                            type="button"
+                            onClick={() => openSpatialToolModal(op)}
+                            className="w-full px-3 py-1.5 text-left text-xs font-medium text-slate-800 hover:bg-[#0b5d3f]/10 hover:text-[#0b5d3f] flex items-center justify-between transition-colors"
+                          >
+                            <span>{OP_LABELS[op]}</span>
+                            {analysisResult?.operation === op && <Check className="w-3.5 h-3.5 text-[#0b5d3f]" />}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Icône 2 - Table attributaire */}
+                  <button
+                    type="button"
+                    disabled={!selectedLayer}
+                    onClick={() => selectedLayer && openAttributeTable(selectedLayer)}
+                    title={selectedLayer ? `Table attributaire : ${selectedLayer.name}` : 'Sélectionnez une couche'}
+                    className="h-8 w-[30px] rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors shrink-0"
+                  >
+                    <Table2 className="w-4 h-4" />
+                  </button>
+
+                  {/* Icône 3 - Sélectionner des entités de la couche active */}
+                  <button
+                    type="button"
+                    disabled={workLayers.length === 0}
+                    onClick={() => {
+                      if (!selectedLayer && workLayers.length > 0) {
+                        setSelectedLayerId(workLayers[0].id);
+                      }
+                      onSigSelectModeChange?.(!sigSelectMode);
+                    }}
+                    title={
+                      sigSelectMode
+                        ? `Sélection active sur "${selectedLayer?.name || 'couche active'}" (cliquez une entité, Maj+clic pour multiple)`
+                        : `Sélectionner sur la carte (${selectedLayer?.name || 'couche active'})`
+                    }
+                    className={`h-8 w-[30px] rounded-lg border flex items-center justify-center transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
+                      sigSelectMode
+                        ? 'bg-emerald-50 border-[#0b5d3f] ring-2 ring-[#0b5d3f]/30 shadow-sm'
+                        : 'bg-white border-slate-200 hover:bg-slate-50 hover:border-slate-300'
+                    }`}
+                  >
+                    <QgisSelectIcon className="w-4 h-4" />
+                  </button>
+
+                  {/* Icône 4 - Désélectionner toutes les entités */}
+                  <button
+                    type="button"
+                    onClick={() => onHighlightChange?.(null)}
+                    title={
+                      hasActiveSelection
+                        ? `Désélectionner tout (${sigHighlight?.featureIndices.length} entité(s) sélectionnée(s))`
+                        : 'Désélectionner toutes les entités'
+                    }
+                    className={`relative h-8 w-[30px] rounded-lg border flex items-center justify-center transition-colors shrink-0 ${
+                      hasActiveSelection
+                        ? 'bg-amber-50 border-amber-400 hover:bg-amber-100'
+                        : 'bg-white border-slate-200 hover:bg-slate-50 hover:border-slate-300'
+                    }`}
+                  >
+                    <QgisDeselectIcon className="w-4 h-4" />
+                    {hasActiveSelection && (
+                      <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center leading-none">
+                        {sigHighlight?.featureIndices.length}
+                      </span>
+                    )}
+                  </button>
+
+                  {/* Icône 5 - Zoomer sur la couche sélectionnée */}
+                  <button
+                    type="button"
+                    disabled={!selectedLayer}
+                    onClick={() => {
+                      if (!selectedLayer) return;
+                      if (!selectedLayer.isVisible) {
+                        void patchLayer(selectedLayer, { isVisible: true });
+                      }
+                      onZoomToLayer?.(selectedLayer);
+                    }}
+                    title={selectedLayer ? `Zoomer sur la couche "${selectedLayer.name}"` : 'Sélectionnez une couche à centrer'}
+                    className="h-8 w-[30px] rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-emerald-50 hover:text-[#0b5d3f] hover:border-emerald-300 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors shrink-0"
+                  >
+                    <ScanSearch className="w-4 h-4" />
+                  </button>
+
+                  {/* Icône 6 - Modale déplaçable Style & Remplissage */}
+                  <button
+                    type="button"
+                    disabled={!selectedLayer}
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setStyleMenuOpen((v) => !v);
+                    }}
+                    title={selectedLayer ? `Style et remplissage : ${selectedLayer.name}` : 'Sélectionnez une couche'}
+                    className={`h-8 w-[30px] rounded-lg border flex items-center justify-center transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
+                      styleMenuOpen
+                        ? 'bg-[#0b5d3f] border-[#0b5d3f] text-white shadow-sm'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'
+                    }`}
+                  >
+                    <Paintbrush className="w-3.5 h-3.5" />
+                  </button>
+
+                  {/* Icône 7 - Retirer la couche (pile de couches + moins rouge, style QGIS) */}
+                  <button
+                    type="button"
+                    disabled={!selectedLayer}
+                    onClick={() => selectedLayer && void deleteLayer(selectedLayer)}
+                    title={selectedLayer ? `Retirer la couche "${selectedLayer.name}"` : 'Sélectionnez une couche à retirer'}
+                    className="h-8 w-[30px] rounded-lg border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors shrink-0"
+                  >
+                    <QgisRemoveLayerIcon className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Utilitaires discrets à droite (Étiquettes / Importer couche) */}
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={!selectedLayer}
+                    onClick={() => selectedLayer && void patchLayer(selectedLayer, { showLabels: !selectedLayer.showLabels })}
+                    title={selectedLayer?.showLabels ? 'Masquer les étiquettes' : 'Afficher les étiquettes de la couche'}
+                    className={`h-7 w-7 rounded-md border flex items-center justify-center transition-colors disabled:opacity-35 ${
+                      selectedLayer?.showLabels
+                        ? 'bg-[#0b5d3f]/10 border-[#0b5d3f]/40 text-[#0b5d3f]'
+                        : 'border-transparent text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                    }`}
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImportOpen(true);
+                      setImportPreviewError(null);
+                    }}
+                    title="Importer une nouvelle couche SIG"
+                    className="h-7 w-7 rounded-md border border-transparent text-slate-500 hover:bg-slate-100 hover:text-[#0b5d3f] flex items-center justify-center transition-colors"
+                  >
+                    <PlusCircle className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {sigSelectMode && (
+                <div className="rounded-md bg-[#0b5d3f]/10 border border-[#0b5d3f]/25 px-2 py-1 text-[10px] text-[#0b5d3f] font-medium flex items-center justify-between gap-2">
+                  <span className="truncate">
+                    Sélection : <strong>{selectedLayer?.name || 'couche active'}</strong> (Maj+clic : multiple)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onSigSelectModeChange?.(false)}
+                    className="underline font-semibold shrink-0"
+                  >
+                    Quitter
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* 2. LISTE DES COUCHES STYLE ARBRE QGIS (déployée par défaut, défilement interne au-delà de la limite basse) */}
+            <div className="flex-1 min-h-[120px] rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col">
+              <div className="px-2.5 py-1.5 border-b border-slate-100 flex items-center justify-between shrink-0">
+                <span className="font-bold text-slate-600 uppercase text-[10px] tracking-wide">
+                  Couches de travail ({workLayers.length})
+                </span>
+                {selectedLayer && (
+                  <span className="text-[10px] text-slate-500 tabular-nums truncate max-w-[195px]">
+                    {selectedLayer.featureCount} ent. - {selectedLayer.surfaceHa.toLocaleString('fr-FR')} ha
+                  </span>
+                )}
+              </div>
+
+              {workLayers.length === 0 ? (
+                <div className="flex-1 flex items-center justify-center p-4 text-center text-slate-500 text-[11px]">
+                  Importez un fichier SIG (.zip, .kml, .kmz, .csv, .geojson, .gpx, .dxf) pour démarrer.
+                </div>
+              ) : (
+                <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100/80">
+                  {workLayers.map((layer) => {
+                    const isSelected = selectedLayerId === layer.id;
+                    const geomKind = getLayerGeometryKind(layer);
+                    const layerSelCount = sigHighlight?.layerId === layer.id ? sigHighlight.featureIndices.length : 0;
+                    const pat = layer.fillPattern || 'solid';
+
+                    return (
+                      <div
+                        key={layer.id}
+                        onClick={() => {
+                          setSelectedLayerId(layer.id);
+                          if (hasActiveSelection && sigHighlight?.layerId !== layer.id) {
+                            onHighlightChange?.(null);
+                          }
+                        }}
+                        className={`group flex items-center gap-2 px-2.5 py-1.5 cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-[#0b5d3f]/10 border-l-2 border-l-[#0b5d3f]'
+                            : 'hover:bg-slate-50 border-l-2 border-l-transparent'
+                        }`}
+                      >
+                        {/* Case à cocher visibilité à gauche */}
+                        <input
+                          type="checkbox"
+                          checked={layer.isVisible}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => void patchLayer(layer, { isVisible: e.target.checked })}
+                          className="h-3.5 w-3.5 rounded accent-[#0b5d3f] cursor-pointer shrink-0"
+                          title={layer.isVisible ? 'Masquer la couche' : 'Afficher la couche'}
+                        />
+
+                        {/* Pastille de couleur typée selon géométrie et motif de remplissage */}
+                        <label
+                          onClick={(e) => e.stopPropagation()}
+                          title="Changer la couleur de la couche"
+                          className="relative flex items-center justify-center w-4 h-4 cursor-pointer shrink-0"
+                        >
+                          {geomKind === 'point' ? (
+                            <PointSymbolSwatch symbol={layer.pointSymbol || 'dot'} color={layer.color} size={15} />
+                          ) : geomKind === 'line' ? (
+                            <span
+                              className="w-3.5 h-1 rounded-full block"
+                              style={{ backgroundColor: layer.color }}
+                            />
+                          ) : (
+                            <PatternSwatch pattern={pat} color={layer.color} size={15} />
+                          )}
+                          <input
+                            type="color"
+                            value={layer.color}
+                            onChange={(e) => void patchLayer(layer, { color: e.target.value })}
+                            className="sr-only"
+                          />
+                        </label>
+
+                        {/* Nom de la couche + Badge jaune pastel Temp */}
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                          <span
+                            className={`truncate text-[11.5px] ${
+                              isSelected || layer.isTemporary ? 'font-semibold text-slate-900' : 'font-medium text-slate-700'
+                            }`}
+                            title={layer.name}
+                          >
+                            {layer.name}
+                          </span>
+                          {layer.isTemporary && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100/90 border border-amber-300/90 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-900 whitespace-nowrap shrink-0">
+                              <Clock className="w-2.5 h-2.5" />
+                              Temp
+                            </span>
+                          )}
+                          {layerSelCount > 0 && (
+                            <span className="inline-flex items-center rounded-full bg-yellow-200 border border-yellow-400 px-1.5 py-0 text-[9px] font-bold text-yellow-950 whitespace-nowrap shrink-0">
+                              {layerSelCount} sél.
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Badge de format à droite */}
+                        <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-slate-600 whitespace-nowrap shrink-0">
+                          {layer.sourceFormat === 'RESULT' ? 'GEOJSON' : layer.sourceFormat}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Sélecteur de champ d'étiquette discret si étiquettes activées sur la couche sélectionnée */}
+              {selectedLayer?.showLabels && selectedSamplePropKeys.length > 0 && (
+                <div className="px-2.5 py-1.5 border-t border-slate-100 bg-slate-50/70 flex items-center gap-2 shrink-0">
+                  <span className="text-[10px] font-semibold text-slate-600 whitespace-nowrap">Étiquette :</span>
+                  <select
+                    value={selectedLayer.labelField || selectedSamplePropKeys[0]}
+                    onChange={(e) => void patchLayer(selectedLayer, { labelField: e.target.value })}
+                    className="flex-1 h-6 rounded border border-slate-200 bg-white px-1.5 text-[10.5px] min-w-0"
+                  >
+                    {selectedSamplePropKeys.map((k) => (
+                      <option key={k} value={k}>
+                        {k}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {/* 3. FICHE DYNAMIQUE DE LA COUCHE SÉLECTIONNÉE (Surface + Périmètre en temps réel) */}
+            {dynamicLayerSummary && (
+              <div className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 space-y-1.5 shrink-0">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-slate-900 truncate flex items-center gap-1.5">
+                      <span className="truncate">{dynamicLayerSummary.layer.name}</span>
+                      {dynamicLayerSummary.isSubset && (
+                        <span className="rounded-full bg-yellow-200 border border-yellow-400 px-1.5 py-0 text-[9px] font-bold text-yellow-950 whitespace-nowrap shrink-0">
+                          {dynamicLayerSummary.selectedCount}/{dynamicLayerSummary.totalCount} sél.
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[10.5px] font-semibold text-[#0b5d3f] tabular-nums">
+                      Surface : {dynamicLayerSummary.totalHa.toLocaleString('fr-FR')} ha - Périmètre :{' '}
+                      {dynamicLayerSummary.totalKm.toLocaleString('fr-FR')} km
+                    </div>
+                  </div>
+                  <span className="text-[10px] text-slate-400 tabular-nums whitespace-nowrap shrink-0">
+                    {dynamicLayerSummary.selectedCount} ent.
+                  </span>
+                </div>
+
+                {dynamicLayerSummary.items.length > 0 && (
+                  <div className="max-h-[108px] overflow-y-auto divide-y divide-slate-100 border-t border-slate-100 pt-1">
+                    {dynamicLayerSummary.items.map((item) => {
+                      const pct =
+                        dynamicLayerSummary.layerBaseHa > 0 && item.areaHa > 0
+                          ? Number(((item.areaHa / dynamicLayerSummary.layerBaseHa) * 100).toFixed(1))
+                          : null;
+                      return (
+                        <div
+                          key={item.idx}
+                          onClick={() =>
+                            onHighlightChange?.({
+                              layerId: dynamicLayerSummary.layer.id,
+                              featureIndices: [item.idx],
+                              shouldZoom: true,
+                            })
+                          }
+                          title="Cliquer pour centrer et sélectionner cette entité sur la carte"
+                          className="py-1 flex items-center justify-between gap-2 text-[10px] hover:bg-slate-50 rounded px-1 cursor-pointer transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900 truncate">{item.name}</div>
+                            <div className="text-slate-500 truncate">{item.subtitle}</div>
+                          </div>
+                          <div className="text-right font-semibold tabular-nums shrink-0 leading-tight">
+                            <div className="text-[#0b5d3f]">
+                              {item.areaHa.toLocaleString('fr-FR')} ha{pct !== null ? ` (${pct}%)` : ''}
+                            </div>
+                            <div className="text-[9.5px] text-slate-500 font-medium">
+                              {item.perimKm.toLocaleString('fr-FR')} km
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 4. BOUTON ENREGISTRER EN BAS DU PANNEAU (icône disquette, actif dès qu'il y a au moins une couche) */}
+          <div className="p-2.5 pt-2 border-t border-slate-200 bg-white shrink-0">
+            <Button
+              type="button"
+              disabled={workLayers.length === 0}
+              onClick={openSaveLayerAsModal}
+              className="w-full h-9 bg-[#0b5d3f] hover:bg-[#094c33] text-white font-semibold text-xs rounded-xl shadow-sm flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-45"
+            >
+              <Save className="w-4 h-4 shrink-0" />
+              <span>Enregistrer la couche sous...</span>
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Modale flottante déplaçable : Style adapté au type de géométrie (Point -> Icône & Taille, Polygone -> Motif & Opacité) */}
+      {drawerOpen && styleMenuOpen && selectedLayer && (() => {
+        const selKind = getLayerGeometryKind(selectedLayer);
+        const isPointLayer = selKind === 'point';
+        return (
+          <div
+            ref={styleModalRef}
+            className="w-[300px] max-w-[calc(100%-24px)] rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden text-xs"
+            style={
+              styleModalPos
+                ? { position: 'absolute', left: styleModalPos.left, top: styleModalPos.top, zIndex: 1065 }
+                : {
+                    position: 'absolute',
+                    left: Math.min((drawerPos?.left ?? 12) + 400, typeof window !== 'undefined' ? Math.max(12, window.innerWidth - 330) : 412),
+                    top: (drawerPos?.top ?? 12) + 44,
+                    zIndex: 1065,
+                  }
+            }
+          >
+            <div
+              onPointerDown={handleStyleDragStart}
+              title="Glisser pour déplacer la fenêtre de style"
+              className="flex items-center justify-between px-3 py-2 bg-slate-900 text-white cursor-move select-none"
+            >
+              <div className="flex items-center gap-1.5 font-bold min-w-0">
+                <GripHorizontal className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <Paintbrush className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="truncate">Style - {selectedLayer.name}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStyleMenuOpen(false)}
+                className="text-slate-300 hover:text-white shrink-0"
+                aria-label="Fermer la fenêtre de style"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 space-y-3">
+              {isPointLayer ? (
+                /* Choix de l'icône de point (Point plein, Repère GPS Google, Borne, Losange, Triangle, Étoile) */
+                <div className="space-y-1.5">
+                  <div className="text-[10.5px] font-bold uppercase tracking-wide text-slate-600">
+                    Icône de représentation du point
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {POINT_SYMBOLS.map((ps) => {
+                      const activeSym = (selectedLayer.pointSymbol || 'dot') === ps.id;
+                      return (
+                        <button
+                          key={ps.id}
+                          type="button"
+                          onClick={() => void patchLayer(selectedLayer, { pointSymbol: ps.id })}
+                          className={`flex flex-col items-center justify-center gap-1 rounded-lg border px-2 py-2 text-[10.5px] font-medium transition-colors ${
+                            activeSym
+                              ? 'border-[#0b5d3f] bg-[#0b5d3f]/10 text-[#0b5d3f] font-semibold shadow-xs'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <PointSymbolSwatch symbol={ps.id} color={selectedLayer.color} size={20} />
+                          <span className="whitespace-nowrap">{ps.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                /* Choix du motif de remplissage (Polygones) */
+                <div className="space-y-1.5">
+                  <div className="text-[10.5px] font-bold uppercase tracking-wide text-slate-600">
+                    Motif de remplissage
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {FILL_PATTERNS.map((fp) => {
+                      const activePat = (selectedLayer.fillPattern || 'solid') === fp.id;
+                      return (
+                        <button
+                          key={fp.id}
+                          type="button"
+                          onClick={() => void patchLayer(selectedLayer, { fillPattern: fp.id })}
+                          className={`flex flex-col items-center justify-center gap-1 rounded-lg border px-2 py-2 text-[10.5px] font-medium transition-colors ${
+                            activePat
+                              ? 'border-[#0b5d3f] bg-[#0b5d3f]/10 text-[#0b5d3f] font-semibold shadow-xs'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <PatternSwatch pattern={fp.id} color={selectedLayer.color} size={20} />
+                          <span className="whitespace-nowrap">{fp.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Choix de la couleur */}
+              <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-600">
+                    {isPointLayer ? 'Couleur du point' : 'Couleur de remplissage'}
+                  </span>
+                  <label className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 cursor-pointer hover:bg-slate-100">
+                    <input
+                      type="color"
+                      value={selectedLayer.color}
+                      onChange={(e) => void patchLayer(selectedLayer, { color: e.target.value })}
+                      className="w-4 h-4 rounded border-0 cursor-pointer p-0 bg-transparent"
+                    />
+                    <span className="font-mono text-[10px] text-slate-700 uppercase">{selectedLayer.color}</span>
+                  </label>
+                </div>
+                <div className="grid grid-cols-6 gap-1.5">
+                  {QUICK_FILL_COLORS.map((hex) => {
+                    const isCur = selectedLayer.color.toLowerCase() === hex.toLowerCase();
+                    return (
+                      <button
+                        key={hex}
+                        type="button"
+                        onClick={() => void patchLayer(selectedLayer, { color: hex })}
+                        title={hex}
+                        className={`h-6 w-full rounded-md border transition-transform ${
+                          isCur ? 'ring-2 ring-offset-1 ring-slate-900 scale-105 border-white' : 'border-slate-300/80 hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: hex }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              {isPointLayer ? (
+                /* Taille du symbole de point */
+                <div className="space-y-1 pt-2 border-t border-slate-100">
+                  <div className="flex items-center justify-between text-[10.5px] text-slate-600">
+                    <span className="font-semibold">Taille du symbole</span>
+                    <span className="font-bold text-[#0b5d3f] tabular-nums">
+                      {selectedLayer.pointSize ?? 14} px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={24}
+                    step={2}
+                    value={selectedLayer.pointSize ?? 14}
+                    onChange={(e) => void patchLayer(selectedLayer, { pointSize: Number(e.target.value) })}
+                    className="w-full accent-[#0b5d3f] cursor-pointer h-1.5"
+                  />
+                </div>
+              ) : (
+                /* Opacité du remplissage (Polygones) */
+                <div className="space-y-1 pt-2 border-t border-slate-100">
+                  <div className="flex items-center justify-between text-[10.5px] text-slate-600">
+                    <span className="font-semibold">Opacité du remplissage</span>
+                    <span className="font-bold text-[#0b5d3f] tabular-nums">
+                      {Math.round((selectedLayer.fillOpacity ?? 0.32) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.05}
+                    max={0.9}
+                    step={0.05}
+                    value={selectedLayer.fillOpacity ?? 0.32}
+                    onChange={(e) => void patchLayer(selectedLayer, { fillOpacity: Number(e.target.value) })}
+                    className="w-full accent-[#0b5d3f] cursor-pointer h-1.5"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modale dédiée Outil d'analyse (Empiètement / Intersection / Découpe) */}
+      <Dialog open={Boolean(spatialModalOp)} onOpenChange={(o) => !o && !analyzing && setSpatialModalOp(null)}>
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md rounded-2xl border border-slate-200 bg-white p-5">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">
+              Outil d&apos;analyse : {spatialModalOp ? OP_LABELS[spatialModalOp] : ''}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Le résultat sera ajouté automatiquement en couche temporaire en haut de la liste.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 text-xs">
+            <div className="space-y-1">
+              <Label className="text-xs font-medium text-slate-700">Couche source / entité 1</Label>
+              <select
+                value={modalSourceId}
+                onChange={(e) => {
+                  const nextSrc = e.target.value;
+                  setModalSourceId(nextSrc);
+                  if (modalTargetKey === `work_layer:${nextSrc}` || modalTargetKey === `temp_layer:${nextSrc}`) {
+                    setModalTargetKey('');
+                  }
+                }}
+                className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0b5d3f]/30 focus:border-[#0b5d3f]"
+              >
+                {workLayers.map((l) => (
+                  <option key={l.id} value={String(l.id)}>
+                    {l.name} {l.isTemporary ? '(Temp)' : `(${l.sourceFormat})`}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs font-medium text-slate-700">Couche cible / entité 2</Label>
+              <select
+                value={modalTargetKey}
+                onChange={(e) => setModalTargetKey(e.target.value)}
+                className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0b5d3f]/30 focus:border-[#0b5d3f]"
+              >
+                <option value="">Sélectionner une couche cible...</option>
+                {modalTargetOptions.otherWork.length > 0 && (
+                  <optgroup label="Couches de travail">
+                    {modalTargetOptions.otherWork.map((t) => (
+                      <option key={t.key} value={t.key}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {modalTargetOptions.mapActives.length > 0 && (
+                  <optgroup label="Couches actives de la carte">
+                    {modalTargetOptions.mapActives.map((t) => (
+                      <option key={t.key} value={t.key}>
+                        {t.label} ({t.group})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+              {modalTargetOptions.all.length === 0 && (
+                <p className="text-[11px] text-amber-700">
+                  Importez une 2e couche ou activez une couche polygone dans le panneau droit (ex. Forêt classée).
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs font-medium text-slate-700">Nom de la couche résultat...</Label>
+              <div className="flex items-center gap-2">
+                <Input
+                  value={modalResultName}
+                  onChange={(e) => setModalResultName(e.target.value)}
+                  placeholder="Nom de la couche résultat..."
+                  className="h-9 text-xs flex-1 rounded-lg border-slate-300"
+                />
+                <input
+                  type="color"
+                  value={modalOutputColor}
+                  onChange={(e) => setModalOutputColor(e.target.value)}
+                  className="w-9 h-9 rounded-lg border border-slate-300 cursor-pointer shrink-0 p-0.5 bg-white"
+                  title="Couleur de la couche résultat"
+                />
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={analyzing}
+              onClick={() => setSpatialModalOp(null)}
+              className="rounded-lg whitespace-nowrap"
+            >
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              disabled={analyzing || !modalSourceId || !modalTargetKey}
+              onClick={() => void handleRunSpatialModal()}
+              className="bg-[#0b5d3f] hover:bg-[#094c33] text-white rounded-lg whitespace-nowrap"
+            >
+              {analyzing && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
+              {analyzing ? 'Calcul PostGIS...' : 'Exécuter'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale "Enregistrer la couche sous..." (choix nom + format + emplacement sur l'ordinateur) */}
+      <Dialog open={saveAsOpen} onOpenChange={(o) => !savingDisk && setSaveAsOpen(o)}>
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md rounded-2xl border border-slate-200 bg-white p-5">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Download className="w-4 h-4 text-[#0b5d3f]" />
+              Enregistrer la couche sous...
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Exportez la couche sélectionnée vers votre ordinateur avec choix de l&apos;emplacement et du format SIG.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 text-xs">
+            <div className="space-y-1">
+              <Label className="text-xs font-medium text-slate-700">Nom du fichier</Label>
+              <Input
+                value={saveAsName}
+                onChange={(e) => setSaveAsName(e.target.value)}
+                placeholder="Nom de la couche"
+                className="h-9 text-xs rounded-lg"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs font-medium text-slate-700">Format d&apos;export</Label>
+              <select
+                value={saveAsFormat}
+                onChange={(e) => setSaveAsFormat(e.target.value as SigExportFormat)}
+                className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+              >
+                <option value="geojson">GeoJSON (.geojson) - Standard SIG / QGIS</option>
+                <option value="shp">Shapefile ESRI (.zip : .shp, .shx, .dbf, .prj)</option>
+                <option value="kml">Google Earth (.kml)</option>
+                <option value="csv">Tableau Excel / CSV avec WKT (.csv)</option>
+              </select>
+            </div>
+
+            {selectedLayer?.isTemporary && (
+              <label className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/50 px-2.5 py-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={saveAsAlsoDb}
+                  onChange={(e) => setSaveAsAlsoDb(e.target.checked)}
+                  className="accent-[#0b5d3f] h-3.5 w-3.5"
+                />
+                <span className="text-[11px] text-slate-700">
+                  Conserver aussi dans mon espace de travail SYSCoDi (supprime le statut Temp)
+                </span>
+              </label>
+            )}
+          </div>
+
+          <DialogFooter className="gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={savingDisk}
+              onClick={() => setSaveAsOpen(false)}
+              className="rounded-lg whitespace-nowrap"
+            >
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              disabled={savingDisk || !selectedLayer}
+              onClick={() => void handleConfirmSaveAs()}
+              className="bg-[#0b5d3f] hover:bg-[#094c33] text-white rounded-lg whitespace-nowrap"
+            >
+              <Save className="w-3.5 h-3.5 mr-1.5" />
+              {savingDisk ? 'Export...' : 'Enregistrer'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale Table attributaire façon QGIS (modifications persistantes + sélection synchronisée avec la carte) */}
+      <Dialog
+        open={Boolean(attrLayer)}
+        onOpenChange={(o) => {
+          if (!o) {
+            void flushPendingGeoJsonPatch();
+            setAttrLayerId(null);
+            setAttrRenamingCol(null);
+            setAttrAddingCol(null);
+            // NE PAS effacer sigHighlight à la fermeture : la sélection reste synchronisée sur la carte et à la réouverture
+          }
+        }}
+      >
+        <DialogContent
+          className={
+            attrFullscreen
+              ? 'w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] h-[calc(100dvh-1rem)] max-h-[calc(100dvh-1rem)] flex flex-col rounded-xl p-4'
+              : 'w-[calc(100vw-1.5rem)] max-w-5xl max-h-[88dvh] flex flex-col rounded-2xl p-4 sm:p-5'
+          }
+        >
+          <DialogHeader className="shrink-0">
+            <div className="flex flex-wrap items-start justify-between gap-2 pr-6">
+              <div>
+                <DialogTitle className="text-base flex items-center gap-2">
+                  <Table2 className="w-4 h-4 text-[#0b5d3f]" />
+                  <span>Table attributaire - {attrLayer?.name}</span>
+                  {attrLayer?.isTemporary && (
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                      <Clock className="w-3 h-3" />
+                      Temp
+                    </span>
+                  )}
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  {attrFeatures.length} entité(s) - {attrLayer?.surfaceHa.toLocaleString('fr-FR')} ha - {attrLayer?.perimeterKm.toLocaleString('fr-FR')} km
+                  {attrSelectedRows.length > 0 && ` - ${attrSelectedRows.length} sélectionnée(s) en jaune sur la carte`}
+                  {attrSyncing && ' - Sauvegarde...'}
+                </DialogDescription>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={attrRecalcBusy}
+                  onClick={() => void handleAttrRecalculate()}
+                  className="h-8 px-2.5 text-xs whitespace-nowrap"
+                  title="Calculatrice PostGIS : recalculer surface (ha) et périmètre (km) par entité"
+                >
+                  <Calculator className="w-3.5 h-3.5 mr-1 text-[#0b5d3f]" />
+                  {attrRecalcBusy ? 'Calcul...' : 'Calculatrice ha/km'}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={attrEditMode ? 'default' : 'outline'}
+                  onClick={() => setAttrEditMode((v) => !v)}
+                  className={`h-8 px-2.5 text-xs whitespace-nowrap ${attrEditMode ? 'bg-[#0b5d3f] hover:bg-[#094c33] text-white' : ''}`}
+                >
+                  <Pencil className="w-3.5 h-3.5 mr-1" />
+                  {attrEditMode ? 'Édition active' : 'Modifier'}
+                </Button>
+                {attrEditMode && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setAttrAddingCol('')}
+                    className="h-8 px-2.5 text-xs whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5 mr-1 text-[#0b5d3f]" />
+                    Colonne
+                  </Button>
+                )}
+                {attrSelectedRows.length > 0 && (
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onHighlightChange?.(null)}
+                      className="h-8 px-2.5 text-xs whitespace-nowrap"
+                      title="Désélectionner tout"
+                    >
+                      <QgisDeselectIcon className="w-3.5 h-3.5 mr-1" />
+                      Désélectionner
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        if (!attrLayer) return;
+                        const sel = new Set(attrSelectedRows);
+                        const remaining = attrFeatures.filter((_, i) => !sel.has(i));
+                        commitLayerFeatures(attrLayer, remaining, { immediateSync: true });
+                        onHighlightChange?.(null);
+                        toast({ title: `${sel.size} entité(s) supprimée(s)` });
+                      }}
+                      className="h-8 px-2.5 text-xs text-red-700 border-red-200 hover:bg-red-50 whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 mr-1" />
+                      Suppr. ({attrSelectedRows.length})
+                    </Button>
+                  </>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setAttrFullscreen((v) => !v)}
+                  className="h-8 w-8 p-0 shrink-0"
+                  title={attrFullscreen ? 'Réduire' : 'Plein écran'}
+                >
+                  {attrFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                </Button>
+              </div>
+            </div>
+          </DialogHeader>
+
+          {attrAddingCol !== null && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-2 text-xs shrink-0">
+              <span>Nouvelle colonne :</span>
+              <Input
+                autoFocus
+                value={attrAddingCol}
+                onChange={(e) => setAttrAddingCol(e.target.value)}
+                placeholder="ex: observation"
+                className="h-7 w-44 bg-white text-xs"
+              />
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  if (!attrLayer) return;
+                  const colName = attrAddingCol.trim();
+                  if (!colName) return;
+                  const next = attrFeatures.map((f) => ({
+                    ...f,
+                    properties: { ...(f.properties || {}), [colName]: '' },
+                  }));
+                  commitLayerFeatures(attrLayer, next, { immediateSync: true });
+                  setAttrAddingCol(null);
+                }}
+                className="h-7 px-2.5 text-xs bg-[#0b5d3f] text-white"
+              >
+                Ajouter
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setAttrAddingCol(null)} className="h-7 px-2 text-xs">
+                Annuler
+              </Button>
+            </div>
+          )}
+
+          {attrRenamingCol && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-2 text-xs shrink-0">
+              <span>
+                Renommer colonne <strong>{attrRenamingCol.oldName}</strong> en :
+              </span>
+              <Input
+                value={attrRenamingCol.newName}
+                onChange={(e) => setAttrRenamingCol((p) => (p ? { ...p, newName: e.target.value } : null))}
+                className="h-7 w-44 bg-white text-xs"
+              />
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  if (!attrLayer) return;
+                  const nextName = attrRenamingCol.newName.trim();
+                  if (!nextName || nextName === attrRenamingCol.oldName) {
+                    setAttrRenamingCol(null);
+                    return;
+                  }
+                  const next = attrFeatures.map((f) => {
+                    const p = { ...((f.properties || {}) as Record<string, any>) };
+                    p[nextName] = p[attrRenamingCol.oldName];
+                    delete p[attrRenamingCol.oldName];
+                    return { ...f, properties: p };
+                  });
+                  commitLayerFeatures(attrLayer, next, { immediateSync: true });
+                  setAttrRenamingCol(null);
+                }}
+                className="h-7 px-2.5 text-xs bg-[#0b5d3f] text-white"
+              >
+                Appliquer
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setAttrRenamingCol(null)} className="h-7 px-2 text-xs">
+                Annuler
+              </Button>
+            </div>
+          )}
+
+          <div className="flex-1 min-h-0 overflow-auto border rounded-lg">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-100 sticky top-0 z-10">
+                <tr>
+                  <th className="px-2 py-2 w-10 text-center">
+                    <input
+                      type="checkbox"
+                      checked={attrFeatures.length > 0 && attrSelectedRows.length === attrFeatures.length}
+                      onChange={(e) => {
+                        if (attrLayerId == null) return;
+                        const next = e.target.checked ? attrFeatures.map((_, i) => i) : [];
+                        onHighlightChange?.(next.length > 0 ? { layerId: attrLayerId, featureIndices: next, shouldZoom: true } : null);
+                      }}
+                    />
+                  </th>
+                  <th className="px-2 py-2 text-left font-bold w-10">#</th>
+                  {attrCols.map((c) => (
+                    <th key={c} className="px-2.5 py-2 text-left font-bold whitespace-nowrap">
+                      <div className="flex items-center gap-1">
+                        <span>{c}</span>
+                        {attrEditMode && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setAttrRenamingCol({ oldName: c, newName: c })}
+                              className="p-0.5 text-slate-500 hover:text-[#0b5d3f]"
+                              title={`Renommer ${c}`}
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!attrLayer) return;
+                                const next = attrFeatures.map((f) => {
+                                  const p = { ...((f.properties || {}) as Record<string, any>) };
+                                  delete p[c];
+                                  return { ...f, properties: p };
+                                });
+                                commitLayerFeatures(attrLayer, next, { immediateSync: true });
+                                toast({ title: `Colonne "${c}" supprimée` });
+                              }}
+                              className="p-0.5 text-red-500 hover:text-red-700"
+                              title={`Supprimer définitivement la colonne ${c}`}
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y bg-white">
+                {attrFeatures.length === 0 ? (
+                  <tr>
+                    <td colSpan={attrCols.length + 2} className="px-4 py-8 text-center text-slate-400">
+                      Aucune entité restante dans cette couche.
+                    </td>
+                  </tr>
+                ) : (
+                  attrFeatures.slice(0, 300).map((f, idx) => {
+                    const isSel = attrSelectedRows.includes(idx);
+                    return (
+                      <tr
+                        key={idx}
+                        onClick={() => !attrEditMode && toggleAttrRowSelect(idx)}
+                        className={
+                          isSel
+                            ? 'bg-yellow-200/80 hover:bg-yellow-200 cursor-pointer'
+                            : 'hover:bg-slate-50 cursor-pointer'
+                        }
+                      >
+                        <td className="px-2 py-1.5 text-center" onClick={(e) => e.stopPropagation()}>
+                          <input type="checkbox" checked={isSel} onChange={() => toggleAttrRowSelect(idx)} />
+                        </td>
+                        <td className="px-2 py-1.5 text-slate-500 tabular-nums">{idx + 1}</td>
+                        {attrCols.map((c) => (
+                          <td key={c} className="px-2.5 py-1.5 max-w-[220px]">
+                            {attrEditMode ? (
+                              <Input
+                                value={String((f?.properties as any)?.[c] ?? '')}
+                                onChange={(e) => {
+                                  if (!attrLayer) return;
+                                  const val = e.target.value;
+                                  const next = attrFeatures.map((row, rIdx) =>
+                                    rIdx === idx ? { ...row, properties: { ...(row.properties || {}), [c]: val } } : row
+                                  );
+                                  commitLayerFeatures(attrLayer, next);
+                                }}
+                                onBlur={() => void flushPendingGeoJsonPatch()}
+                                className="h-7 text-xs bg-white min-w-[100px]"
+                              />
+                            ) : (
+                              <span className="block truncate">{String((f?.properties as any)?.[c] ?? '-')}</span>
+                            )}
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <DialogFooter className="shrink-0 gap-2 pt-2 items-center sm:justify-between">
+            <span className="text-[11px] text-slate-500">
+              Les modifications et sélections restent conservées sur la couche après fermeture.
+            </span>
+            <Button
+              type="button"
+              onClick={() => {
+                void flushPendingGeoJsonPatch();
+                setAttrLayerId(null);
+              }}
+              className="bg-[#0b5d3f] hover:bg-[#094c33] text-white whitespace-nowrap"
+            >
+              Fermer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale d'import SIG avec sélecteur CRS & validation emprise Sénégal */}
+      <Dialog open={importOpen} onOpenChange={(o) => !uploading && setImportOpen(o)}>
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <FileUp className="w-4 h-4 text-[#0b5d3f]" />
+              Importer un fichier SIG
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Formats supportés : .geojson, .kml, .kmz, .zip (Shapefile), .shp/.dbf/.prj, .csv (coordonnées ou WKT, virgule française), .gpx, .gml et .dxf (ASCII).
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-xs">
+            <label className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50/40 p-4 cursor-pointer hover:bg-emerald-50 text-center gap-1">
+              <FileUp className="w-5 h-5 text-[#0b5d3f]" />
+              <span className="font-semibold text-emerald-950">
+                {pendingFiles.length > 0 ? pendingFiles.map((f) => f.name).join(', ') : 'Sélectionner un ou plusieurs fichiers SIG'}
+              </span>
+              <span className="text-[10px] text-slate-500">
+                Vous pouvez aussi rouvrir ici un fichier .geojson, .shp (.zip) ou .kml exporté précédemment.
+              </span>
+              <input
+                type="file"
+                multiple
+                accept=".zip,.shp,.dbf,.prj,.cpg,.kml,.kmz,.geojson,.json,.csv,.txt,.gpx,.gml,.dxf,.dwg,.gpkg,.fgb"
+                className="hidden"
+                onChange={(e) => {
+                  const arr = Array.from(e.target.files || []);
+                  e.target.value = '';
+                  if (arr.length === 0) return;
+                  setPendingFiles(arr);
+                  setImportCrs('auto');
+                  setImportCustomName('');
+                  setImportXCol('');
+                  setImportYCol('');
+                  setImportCsvGeomMode('points');
+                  void previewSigFiles(arr, 'auto');
+                }}
+              />
+            </label>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs">Système de coordonnées (CRS)</Label>
+                <select
+                  value={importCrs}
+                  onChange={(e) => {
+                    const next = e.target.value as 'auto' | 'EPSG:4326' | 'EPSG:32628';
+                    setImportCrs(next);
+                    if (pendingFiles.length > 0) {
+                      void previewSigFiles(pendingFiles, next, {
+                        xColumn: importXCol || undefined,
+                        yColumn: importYCol || undefined,
+                        geometryMode: importCsvGeomMode,
+                      });
+                    }
+                  }}
+                  className="w-full h-9 rounded-md border border-slate-300 bg-white px-2 text-xs"
+                >
+                  <option value="auto">Détection automatique</option>
+                  <option value="EPSG:4326">WGS 84 / DD (EPSG:4326)</option>
+                  <option value="EPSG:32628">WGS 84 / UTM Zone 28N (EPSG:32628)</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Nom et couleur d&apos;affichage</Label>
+                <div className="flex gap-1.5">
+                  <Input
+                    value={importCustomName}
+                    onChange={(e) => setImportCustomName(e.target.value)}
+                    placeholder="Nom de la couche"
+                    className="h-9 text-xs flex-1"
+                  />
+                  <input
+                    type="color"
+                    value={importColor}
+                    onChange={(e) => setImportColor(e.target.value)}
+                    className="w-9 h-9 rounded border cursor-pointer shrink-0"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Correspondance manuelle Champ X / Champ Y + mode Points/Polygone pour les fichiers CSV */}
+            {importPreviewMeta?.format === 'CSV' &&
+              Array.isArray(importPreviewMeta.csvColumns) &&
+              importPreviewMeta.csvColumns.length > 0 &&
+              !importPreviewMeta.csvWktColumn && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-800 text-[11px]">
+                      Correspondance des colonnes CSV (X / Y)
+                    </span>
+                    <span className="text-[10px] text-slate-500">Modifiable manuellement</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-slate-700">Champ X (Est / Longitude)</Label>
+                      <select
+                        value={importXCol}
+                        onChange={(e) => {
+                          const nextX = e.target.value;
+                          setImportXCol(nextX);
+                          if (pendingFiles.length > 0) {
+                            void previewSigFiles(pendingFiles, importCrs, {
+                              xColumn: nextX || undefined,
+                              yColumn: importYCol || undefined,
+                              geometryMode: importCsvGeomMode,
+                            });
+                          }
+                        }}
+                        className="w-full h-8 rounded-md border border-slate-300 bg-white px-2 text-xs"
+                      >
+                        <option value="">Sélectionner Champ X...</option>
+                        {importPreviewMeta.csvColumns.map((col: string) => (
+                          <option key={col} value={col}>
+                            {col}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-slate-700">Champ Y (Nord / Latitude)</Label>
+                      <select
+                        value={importYCol}
+                        onChange={(e) => {
+                          const nextY = e.target.value;
+                          setImportYCol(nextY);
+                          if (pendingFiles.length > 0) {
+                            void previewSigFiles(pendingFiles, importCrs, {
+                              xColumn: importXCol || undefined,
+                              yColumn: nextY || undefined,
+                              geometryMode: importCsvGeomMode,
+                            });
+                          }
+                        }}
+                        className="w-full h-8 rounded-md border border-slate-300 bg-white px-2 text-xs"
+                      >
+                        <option value="">Sélectionner Champ Y...</option>
+                        {importPreviewMeta.csvColumns.map((col: string) => (
+                          <option key={col} value={col}>
+                            {col}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[11px] text-slate-700">Type de géométrie générée</Label>
+                    <select
+                      value={importCsvGeomMode}
+                      onChange={(e) => {
+                        const nextMode = e.target.value === 'polygon' ? 'polygon' : 'points';
+                        setImportCsvGeomMode(nextMode);
+                        if (pendingFiles.length > 0) {
+                          void previewSigFiles(pendingFiles, importCrs, {
+                            xColumn: importXCol || undefined,
+                            yColumn: importYCol || undefined,
+                            geometryMode: nextMode,
+                          });
+                        }
+                      }}
+                      className="w-full h-8 rounded-md border border-slate-300 bg-white px-2 text-xs"
+                    >
+                      <option value="points">Points individuels (bornes / relevés)</option>
+                      <option value="polygon">Polygone fermé (relier les bornes dans l&apos;ordre du fichier)</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+            {previewing && (
+              <div className="flex items-center gap-2 text-slate-600">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Analyse de la projection et des géométries...
+              </div>
+            )}
+
+            {importPreviewError && (
+              <div className="rounded-lg border border-red-300 bg-red-50 p-2.5 text-red-900">
+                {importPreviewError}
+              </div>
+            )}
+
+            {importPreviewMeta && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant="outline" className="bg-white text-[10px]">Format : {importPreviewMeta.format}</Badge>
+                  <Badge variant="outline" className="bg-emerald-50 text-[#0b5d3f] border-emerald-300 text-[10px]">
+                    CRS : {importPreviewMeta.appliedCrs}
+                  </Badge>
+                  <Badge variant="outline" className="bg-white text-[10px]">
+                    {importPreviewMeta.featureCount} entité(s)
+                  </Badge>
+                  {importPreviewMeta.geometryTypes?.length > 0 && (
+                    <Badge variant="outline" className="bg-white text-[10px]">
+                      {importPreviewMeta.geometryTypes.join(', ')}
+                    </Badge>
+                  )}
+                </div>
+                {(importPreviewMeta.warnings || []).map((w: string, i: number) => (
+                  <div
+                    key={i}
+                    className={`rounded px-2 py-1 text-[11px] ${
+                      importPreviewMeta.outsideSenegal && i === importPreviewMeta.warnings.length - 1
+                        ? 'bg-amber-100 text-amber-950 border border-amber-300 font-medium'
+                        : 'bg-sky-50 text-sky-900 border border-sky-200'
+                    }`}
+                  >
+                    {w}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setImportOpen(false)} className="whitespace-nowrap">
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              disabled={!importPreviewMeta || importPreviewMeta.needsColumnMapping || importPreviewMeta.featureCount === 0 || uploading || previewing}
+              onClick={() => void handleConfirmImport()}
+              className="bg-[#0b5d3f] hover:bg-[#094c33] text-white whitespace-nowrap"
+            >
+              {uploading ? 'Import...' : 'Importer et projeter'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <MapComposerDialog
+        open={composerOpen}
+        onOpenChange={setComposerOpen}
+        defaultAuthor={defaultAuthor}
+        legendEntries={legendEntries}
+        workLayers={workLayers}
+        activeBasemap={activeBasemap}
+        getMapView={getMapView}
+      />
+    </>
+  );
+};

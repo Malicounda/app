@@ -175,7 +175,7 @@ export const CARNET_PALETTE_PRESETS: CarnetPalettePreset[] = [
   },
   {
     id: 'terre-coutumier',
-    label: 'Terre & Ocre (Coutumier)',
+    label: 'Terre et Ocre (Coutumier)',
     coverFrom: '#5c2d0c',
     coverTo: '#92400e',
     spineFrom: '#451a03',
@@ -229,7 +229,7 @@ export const CARNET_PALETTE_PRESETS: CarnetPalettePreset[] = [
   },
   {
     id: 'ardoise-guide',
-    label: 'Ardoise & Or (Guide de Chasse)',
+    label: 'Ardoise et Or (Guide de Chasse)',
     coverFrom: '#0f172a',
     coverTo: '#334155',
     spineFrom: '#020617',
@@ -256,7 +256,7 @@ export const CARNET_PALETTE_PRESETS: CarnetPalettePreset[] = [
   },
   {
     id: 'teal-gibier-eau',
-    label: 'Lagon & Marais (Gibier d’eau)',
+    label: 'Lagon et Marais (Gibier d’eau)',
     coverFrom: '#134e4a',
     coverTo: '#0f766e',
     spineFrom: '#042f2e',

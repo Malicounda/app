@@ -502,14 +502,14 @@ export default function ApiCenterPage() {
         <TabsList className="flex flex-wrap h-auto gap-1 justify-start">
           <TabsTrigger value="overview">Vue générale</TabsTrigger>
           <TabsTrigger value="endpoints">Catalogue API</TabsTrigger>
-          <TabsTrigger value="versions">Versions & Perf</TabsTrigger>
-          <TabsTrigger value="auth">Auth & Domaines</TabsTrigger>
-          <TabsTrigger value="db-sessions">Sessions & Santé DB</TabsTrigger>
+          <TabsTrigger value="versions">Versions et Perf</TabsTrigger>
+          <TabsTrigger value="auth">Auth et Domaines</TabsTrigger>
+          <TabsTrigger value="db-sessions">Sessions et Santé DB</TabsTrigger>
           <TabsTrigger value="idempotency">Idempotence</TabsTrigger>
           <TabsTrigger value="conflicts">Conflits 409</TabsTrigger>
           <TabsTrigger value="sync">Sync offline</TabsTrigger>
-          <TabsTrigger value="events">Journal & OpenAPI</TabsTrigger>
-          <TabsTrigger value="partners">Partenaires & Clés API</TabsTrigger>
+          <TabsTrigger value="events">Journal et OpenAPI</TabsTrigger>
+          <TabsTrigger value="partners">Partenaires et Clés API</TabsTrigger>
         </TabsList>
 
         {/* 1. Vue générale */}
@@ -764,7 +764,7 @@ export default function ApiCenterPage() {
 
             <Card className="lg:col-span-2">
               <CardHeader>
-                <CardTitle className="text-base">Volume & Erreurs horaires</CardTitle>
+                <CardTitle className="text-base">Volume et Erreurs horaires</CardTitle>
                 <CardDescription>Évolution sur les {windowHours} dernières heures</CardDescription>
               </CardHeader>
               <CardContent className="h-[260px]">
@@ -854,7 +854,7 @@ export default function ApiCenterPage() {
               <CardHeader>
                 <CardTitle className="text-base flex items-center gap-2">
                   <ShieldCheck className="h-4 w-4" />
-                  Rejets d'accès & Sessions actives
+                  Rejets d'accès et Sessions actives
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
@@ -1387,7 +1387,7 @@ export default function ApiCenterPage() {
             <Card className="shadow-none">
               <CardHeader className="pb-1.5 pt-3.5 px-4 flex flex-row items-center justify-between space-y-0">
                 <CardTitle className="text-xs font-medium text-muted-foreground">
-                  Disponibilité &amp; Base
+                  Disponibilité et Base
                 </CardTitle>
                 {overview?.health?.dbHealthy ? (
                   <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
@@ -1413,7 +1413,7 @@ export default function ApiCenterPage() {
             <Card className="shadow-none">
               <CardHeader className="pb-1.5 pt-3.5 px-4 flex flex-row items-center justify-between space-y-0">
                 <CardTitle className="text-xs font-medium text-muted-foreground">
-                  Volume &amp; Taux d&apos;erreur
+                  Volume et Taux d&apos;erreur
                 </CardTitle>
                 <Activity className="h-4 w-4 text-sky-500 shrink-0" />
               </CardHeader>
@@ -1448,7 +1448,7 @@ export default function ApiCenterPage() {
             <Card className="shadow-none">
               <CardHeader className="pb-1.5 pt-3.5 px-4 flex flex-row items-center justify-between space-y-0">
                 <CardTitle className="text-xs font-medium text-muted-foreground">
-                  Conflits 409 &amp; Runtime
+                  Conflits 409 et Runtime
                 </CardTitle>
                 <Cpu className="h-4 w-4 text-purple-500 shrink-0" />
               </CardHeader>

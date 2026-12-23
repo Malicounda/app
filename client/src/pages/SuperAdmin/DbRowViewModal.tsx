@@ -199,7 +199,7 @@ export default function DbRowViewModal({
             <TabsList className="flex flex-wrap h-auto justify-start">
               <TabsTrigger value="media" className="text-xs gap-1.5">
                 <ImageIcon className="h-3.5 w-3.5" />
-                Médias, Docs &amp; Géométries ({mediaItems.length})
+                Médias, Docs et Géométries ({mediaItems.length})
               </TabsTrigger>
               {jsonItems.length > 0 && (
                 <TabsTrigger value="json" className="text-xs gap-1.5">

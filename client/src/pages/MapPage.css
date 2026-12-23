@@ -698,7 +698,7 @@ html, body, #root {
 }
 
 /* Sous-panneau zones protégées en mode réduit */
-.map-controls-container.collapsed [style*="right: 100%"],
+.map-controls-container.collapsed [style*="right: 100%"]:not(.basemap-flyout-panel),
 .map-controls-container.collapsed .protected-zones-subpanel {
   width: auto !important;
   min-width: auto !important;
@@ -706,6 +706,13 @@ html, body, #root {
   padding: 6px !important;
   gap: 3px !important;
   align-items: center;
+}
+
+.map-controls-container.collapsed .basemap-flyout-panel {
+  width: 232px !important;
+  padding: 10px !important;
+  gap: 6px !important;
+  align-items: stretch !important;
 }
 
 .map-controls-container.collapsed [style*="right: 100%"] .map-control-button,

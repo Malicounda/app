@@ -766,7 +766,7 @@ export default function History() {
               <thead className="bg-gray-50 text-left text-gray-600 sticky top-0 z-10 shadow-[0_1px_0_0_rgba(229,231,235,1)]">
                 <tr>
                   <th className="py-3 px-4 font-medium truncate">Date et Heure</th>
-                  <th className="py-3 px-4 font-medium truncate">Espèce &amp; Prélèvement</th>
+                  <th className="py-3 px-4 font-medium truncate">Espèce et Prélèvement</th>
                   <th className="py-3 px-4 font-medium truncate">Chasseur / Statut</th>
                   <th className="py-3 px-4 font-medium truncate">Guide / Déclarant</th>
                   <th className="py-3 px-4 font-medium truncate">Permis</th>

@@ -66,7 +66,7 @@ const CITES_FIELD_LABELS: Record<string, string> = {
   exporterEmail: "Case 4 - Email de l'exportateur",
   exporterPhone: "Case 4 - Téléphone de l'exportateur",
   specialConditions: 'Case 5 - Conditions particulières',
-  items: 'Spécimens (Cases 9 & 11)',
+  items: 'Spécimens (Cases 9 et 11)',
   declaredLabel: 'Appellation libre',
   declaredOrigin: 'Provenance estimée',
   scientificName: 'Cases 7/8 - Nom scientifique',
@@ -975,6 +975,7 @@ export async function listCitesPermits(req: Request, res: Response) {
     const caps = await resolveCitesCapabilities(getCurrentUser(req));
     const status = typeof req.query.status === 'string' ? req.query.status.trim().toUpperCase() : '';
     const permitType = typeof req.query.permitType === 'string' ? req.query.permitType.trim().toUpperCase() : '';
+    const fluxCategory = typeof req.query.fluxCategory === 'string' ? req.query.fluxCategory.trim().toUpperCase() : '';
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
 
     const conditions = [sql`1 = 1`];
@@ -992,6 +993,9 @@ export async function listCitesPermits(req: Request, res: Response) {
     }
     if (permitType && permitType !== 'ALL') {
       conditions.push(sql`p.permit_type = ${permitType}`);
+    }
+    if (fluxCategory && fluxCategory !== 'ALL' && ['CITES', 'HORS_CITES', 'ARTS_DIVERS'].includes(fluxCategory)) {
+      conditions.push(sql`COALESCE(p.flux_category, 'CITES') = ${fluxCategory}`);
     }
     if (search) {
       const like = `%${search}%`;
@@ -2071,7 +2075,7 @@ export async function endorseCitesPermitAtBorder(req: Request, res: Response) {
         message:
           loaded.permit.status === 'ENDORSED'
             ? 'Ce permis CITES a déjà été visé et imputé en Case 14 (usage unique conformément à la CITES).'
-            : 'Seul un permis au statut « Délivré & Signé » peut être visé et imputé à la frontière.',
+            : 'Seul un permis au statut « Délivré et Signé » peut être visé et imputé à la frontière.',
       });
     }
 
@@ -2656,11 +2660,14 @@ export async function getCitesAnnualReport(req: Request, res: Response) {
     const year = Number(req.query.year) || new Date().getFullYear();
     const format = String(req.query.format || 'json').toLowerCase();
 
-    const [rowsRes, rejectedRes, alertsRes] = await Promise.all([
+    const [rowsRes, nonCitesRes, rejectedRes, alertsRes] = await Promise.all([
       db.execute(sql`
         SELECT
-          EXTRACT(YEAR FROM p.issued_at)::int AS report_year,
+          EXTRACT(YEAR FROM COALESCE(p.issued_at, p.created_at))::int AS report_year,
+          EXTRACT(MONTH FROM COALESCE(p.issued_at, p.created_at))::int AS report_month,
           p.permit_number,
+          p.external_permit_number,
+          p.is_external_import,
           p.permit_type,
           p.status,
           p.issued_at,
@@ -2674,6 +2681,7 @@ export async function getCitesAnnualReport(req: Request, res: Response) {
           i.block_label,
           i.appendix,
           i.scientific_name,
+          i.declared_label,
           i.common_name,
           i.description,
           i.source_code,
@@ -2689,6 +2697,39 @@ export async function getCitesAnnualReport(req: Request, res: Response) {
           AND EXTRACT(YEAR FROM COALESCE(p.issued_at, p.created_at)) = ${year}
         ORDER BY p.issued_at DESC, p.permit_number ASC, i.block_label ASC
       `),
+      format === 'csv'
+        ? Promise.resolve([])
+        : db.execute(sql`
+            SELECT
+              EXTRACT(YEAR FROM COALESCE(p.issued_at, p.created_at))::int AS report_year,
+              EXTRACT(MONTH FROM COALESCE(p.issued_at, p.created_at))::int AS report_month,
+              p.flux_category,
+              p.permit_number,
+              p.external_permit_number,
+              p.is_external_import,
+              p.permit_type,
+              p.status,
+              p.issued_at,
+              p.importer_name,
+              p.importer_country,
+              p.exporter_name,
+              p.exporter_country,
+              p.border_post_name_snapshot,
+              p.endorsed_at,
+              p.bill_of_lading_number,
+              i.declared_label,
+              i.scientific_name,
+              i.description,
+              i.quantity_authorized,
+              i.quantity_endorsed,
+              i.unit
+            FROM cites_permit_items i
+            JOIN cites_permits p ON p.id = i.permit_id
+            WHERE p.status IN ('ISSUED', 'ENDORSED', 'EXPIRED')
+              AND COALESCE(p.flux_category, 'CITES') <> 'CITES'
+              AND EXTRACT(YEAR FROM COALESCE(p.issued_at, p.created_at)) = ${year}
+            ORDER BY p.issued_at DESC, p.permit_number ASC
+          `),
       format === 'csv'
         ? Promise.resolve([])
         : db.execute(sql`
@@ -2742,18 +2783,22 @@ export async function getCitesAnnualReport(req: Request, res: Response) {
           `),
     ]);
 
-    const records = extractSqlRows(rowsRes).map((r) => ({
+    const rawCitesRows = extractSqlRows(rowsRes);
+    const records = rawCitesRows.map((r) => ({
       year: Number(r.report_year || year),
+      month: Math.max(1, Math.min(12, Number(r.report_month || 1))),
       permitNumber: r.permit_number,
+      externalPermitNumber: r.external_permit_number || '',
+      isExternalImport: Boolean(r.is_external_import),
       permitType: r.permit_type,
       status: r.status,
       appendix: r.appendix,
-      taxon: r.scientific_name,
-      commonName: r.common_name,
+      taxon: r.scientific_name || r.declared_label || '',
+      commonName: r.common_name || '',
       termDescription: r.description,
       quantityAuthorized: Number(r.quantity_authorized || 0),
       quantityEndorsed: r.quantity_endorsed !== null && r.quantity_endorsed !== undefined ? Number(r.quantity_endorsed) : null,
-      unit: r.unit,
+      unit: r.unit || 'spécimens',
       importerCountry: r.importer_country,
       exporterCountry: r.exporter_country,
       originCountry: r.origin_country || r.exporter_country,
@@ -2765,6 +2810,34 @@ export async function getCitesAnnualReport(req: Request, res: Response) {
       issuedAt: r.issued_at ? String(r.issued_at).slice(0, 10) : '',
       endorsedAt: r.endorsed_at ? String(r.endorsed_at).slice(0, 10) : '',
     }));
+
+    const nonCitesRecords =
+      format === 'csv'
+        ? []
+        : extractSqlRows(nonCitesRes).map((r) => ({
+            year: Number(r.report_year || year),
+            month: Math.max(1, Math.min(12, Number(r.report_month || 1))),
+            fluxCategory: String(r.flux_category || 'HORS_CITES') as CitesFluxCategory,
+            permitNumber: r.permit_number || '',
+            externalPermitNumber: r.external_permit_number || '',
+            isExternalImport: Boolean(r.is_external_import),
+            permitType: r.permit_type,
+            status: r.status,
+            label: r.declared_label || r.scientific_name || r.description || '',
+            description: r.description || '',
+            quantityAuthorized: Number(r.quantity_authorized || 0),
+            quantityEndorsed:
+              r.quantity_endorsed !== null && r.quantity_endorsed !== undefined ? Number(r.quantity_endorsed) : null,
+            unit: r.unit || 'kg',
+            importerName: r.importer_name || '',
+            importerCountry: r.importer_country || '',
+            exporterName: r.exporter_name || '',
+            exporterCountry: r.exporter_country || '',
+            borderPost: r.border_post_name_snapshot || '',
+            billOfLadingNumber: r.bill_of_lading_number || '',
+            issuedAt: r.issued_at ? String(r.issued_at).slice(0, 10) : '',
+            endorsedAt: r.endorsed_at ? String(r.endorsed_at).slice(0, 10) : '',
+          }));
 
     if (format === 'csv') {
       const headers = [
@@ -2847,6 +2920,181 @@ export async function getCitesAnnualReport(req: Request, res: Response) {
       (a, b) => (orderRank[a.appendix] || 99) - (orderRank[b.appendix] || 99)
     );
 
+    // Synthèse Direction : séparation stricte par (flux, unité) - zéro somme hétérogène
+    const unitTotalsMap = new Map<
+      string,
+      { fluxCategory: CitesFluxCategory; unit: string; lines: number; quantityAuthorized: number; quantityEndorsed: number }
+    >();
+    const topSpeciesMap = new Map<
+      string,
+      { fluxCategory: CitesFluxCategory; label: string; unit: string; lines: number; quantityAuthorized: number; quantityEndorsed: number }
+    >();
+    const topCountriesMap = new Map<
+      string,
+      { country: string; permits: Set<string>; lines: number; fluxCategories: Set<string> }
+    >();
+    const monthLabels = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
+    const monthlyAcc = Array.from({ length: 12 }, (_, idx) => ({
+      month: idx + 1,
+      label: monthLabels[idx],
+      citesPermitSet: new Set<string>(),
+      horsCitesPermitSet: new Set<string>(),
+      artsDiversPermitSet: new Set<string>(),
+      citesLines: 0,
+      nonCitesLines: 0,
+    }));
+
+    const horsCitesPermitsSet = new Set<string>();
+    const artsDiversPermitsSet = new Set<string>();
+
+    const pushAgg = (
+      flux: CitesFluxCategory,
+      permitNum: string,
+      month: number,
+      label: string,
+      unit: string,
+      qtyAuth: number,
+      qtyEnd: number,
+      country: string
+    ) => {
+      const cleanUnit = String(unit || 'spécimens').trim().toLowerCase();
+      const uKey = `${flux}||${cleanUnit}`;
+      const uCur = unitTotalsMap.get(uKey) || {
+        fluxCategory: flux,
+        unit: unit || 'spécimens',
+        lines: 0,
+        quantityAuthorized: 0,
+        quantityEndorsed: 0,
+      };
+      uCur.lines += 1;
+      uCur.quantityAuthorized += qtyAuth;
+      uCur.quantityEndorsed += qtyEnd;
+      unitTotalsMap.set(uKey, uCur);
+
+      const cleanLabel = String(label || 'Non précisé').trim();
+      const spKey = `${flux}||${cleanLabel.toUpperCase()}||${cleanUnit}`;
+      const spCur = topSpeciesMap.get(spKey) || {
+        fluxCategory: flux,
+        label: cleanLabel,
+        unit: unit || 'spécimens',
+        lines: 0,
+        quantityAuthorized: 0,
+        quantityEndorsed: 0,
+      };
+      spCur.lines += 1;
+      spCur.quantityAuthorized += qtyAuth;
+      spCur.quantityEndorsed += qtyEnd;
+      topSpeciesMap.set(spKey, spCur);
+
+      const cleanCountry = String(country || 'Inconnu').trim();
+      const cKey = cleanCountry.toUpperCase();
+      const cCur = topCountriesMap.get(cKey) || {
+        country: cleanCountry,
+        permits: new Set<string>(),
+        lines: 0,
+        fluxCategories: new Set<string>(),
+      };
+      if (permitNum) cCur.permits.add(permitNum);
+      cCur.lines += 1;
+      cCur.fluxCategories.add(flux);
+      topCountriesMap.set(cKey, cCur);
+
+      const mEntry = monthlyAcc[Math.max(0, Math.min(11, month - 1))];
+      if (flux === 'CITES') {
+        if (permitNum) mEntry.citesPermitSet.add(permitNum);
+        mEntry.citesLines += 1;
+      } else if (flux === 'HORS_CITES') {
+        if (permitNum) {
+          mEntry.horsCitesPermitSet.add(permitNum);
+          horsCitesPermitsSet.add(permitNum);
+        }
+        mEntry.nonCitesLines += 1;
+      } else {
+        if (permitNum) {
+          mEntry.artsDiversPermitSet.add(permitNum);
+          artsDiversPermitsSet.add(permitNum);
+        }
+        mEntry.nonCitesLines += 1;
+      }
+    };
+
+    for (const r of records) {
+      const partnerCountry = r.permitType === 'IMPORT' ? r.exporterCountry : r.importerCountry;
+      pushAgg(
+        'CITES',
+        String(r.permitNumber || ''),
+        r.month,
+        r.taxon || r.commonName || r.termDescription,
+        r.unit,
+        Number(r.quantityAuthorized || 0),
+        Number(r.quantityEndorsed ?? 0),
+        partnerCountry
+      );
+    }
+    for (const r of nonCitesRecords) {
+      const partnerCountry = r.permitType === 'IMPORT' ? r.exporterCountry : r.importerCountry;
+      pushAgg(
+        r.fluxCategory,
+        String(r.permitNumber || ''),
+        r.month,
+        r.label,
+        r.unit,
+        Number(r.quantityAuthorized || 0),
+        Number(r.quantityEndorsed ?? 0),
+        partnerCountry
+      );
+    }
+
+    const totalsByUnit = Array.from(unitTotalsMap.values()).sort((a, b) =>
+      a.fluxCategory === b.fluxCategory ? b.lines - a.lines : a.fluxCategory.localeCompare(b.fluxCategory)
+    );
+    const topSpecies = Array.from(topSpeciesMap.values())
+      .sort((a, b) => (b.lines !== a.lines ? b.lines - a.lines : b.quantityAuthorized - a.quantityAuthorized))
+      .slice(0, 12);
+    const topCountries = Array.from(topCountriesMap.values())
+      .map((c) => ({
+        country: c.country,
+        permitsCount: c.permits.size,
+        linesCount: c.lines,
+        fluxCategories: Array.from(c.fluxCategories),
+      }))
+      .sort((a, b) => (b.permitsCount !== a.permitsCount ? b.permitsCount - a.permitsCount : b.linesCount - a.linesCount))
+      .slice(0, 12);
+
+    const monthly = monthlyAcc.map((m) => ({
+      month: m.month,
+      label: m.label,
+      citesPermits: m.citesPermitSet.size,
+      horsCitesPermits: m.horsCitesPermitSet.size,
+      artsDiversPermits: m.artsDiversPermitSet.size,
+      citesLines: m.citesLines,
+      nonCitesLines: m.nonCitesLines,
+    }));
+    const quarterly = [0, 1, 2, 3].map((qIdx) => {
+      const slice = monthlyAcc.slice(qIdx * 3, qIdx * 3 + 3);
+      const cSet = new Set<string>();
+      const hSet = new Set<string>();
+      const aSet = new Set<string>();
+      let cLines = 0;
+      let ncLines = 0;
+      for (const m of slice) {
+        m.citesPermitSet.forEach((v) => cSet.add(v));
+        m.horsCitesPermitSet.forEach((v) => hSet.add(v));
+        m.artsDiversPermitSet.forEach((v) => aSet.add(v));
+        cLines += m.citesLines;
+        ncLines += m.nonCitesLines;
+      }
+      return {
+        quarter: qIdx + 1,
+        label: `T${qIdx + 1}`,
+        citesPermits: cSet.size,
+        horsCitesPermits: hSet.size,
+        artsDiversPermits: aSet.size,
+        citesLines: cLines,
+        nonCitesLines: ncLines,
+      };
+    });
+
     const rejectedPermits = extractSqlRows(rejectedRes).map((r) => ({
       id: Number(r.id),
       requestNumber: String(r.request_number || ''),
@@ -2881,12 +3129,20 @@ export async function getCitesAnnualReport(req: Request, res: Response) {
         authorizedPermits: permitNums.size,
         endorsedPermits: endorsedPermitNums.size,
         authorizedLines: records.length,
+        horsCitesPermits: horsCitesPermitsSet.size,
+        artsDiversPermits: artsDiversPermitsSet.size,
         rejectedCount: rejectedPermits.length,
         alertsCount: alerts.length,
         openAlertsCount: alerts.filter((a) => a.status === 'OPEN' || a.status === 'INVESTIGATING').length,
       },
       byAppendix,
+      totalsByUnit,
+      topSpecies,
+      topCountries,
+      monthly,
+      quarterly,
       records,
+      nonCitesRecords,
       rejectedPermits,
       alerts,
     });
@@ -6883,5 +7139,137 @@ export async function createExternalImport(req: Request, res: Response) {
   } catch (err) {
     console.error('[CITES] createExternalImport failed:', err);
     return res.status(500).json({ message: "Erreur lors de l'enregistrement de l'importation." });
+  }
+}
+
+// ============================================================================
+// CATALOGUE PRODUITS NORMALISÉ (HORS CITES & ARTS / DIVERS)
+// ============================================================================
+
+const citesProductSchema = z.object({
+  fluxCategory: z.enum(['HORS_CITES', 'ARTS_DIVERS']),
+  label: z.string().trim().min(2, 'Libellé du produit requis.').max(200),
+  scientificName: z.string().trim().max(200).nullable().optional(),
+  defaultUnit: z.string().trim().min(1).max(40).default('kg'),
+  categoryGroup: z.string().trim().max(120).nullable().optional(),
+  notes: z.string().trim().max(600).nullable().optional(),
+  isActive: z.boolean().optional(),
+});
+
+function formatProductRow(r: Record<string, any>) {
+  return {
+    id: Number(r.id),
+    fluxCategory: String(r.flux_category) as 'HORS_CITES' | 'ARTS_DIVERS',
+    code: String(r.code),
+    label: String(r.label),
+    scientificName: r.scientific_name ? String(r.scientific_name) : null,
+    defaultUnit: String(r.default_unit || 'kg'),
+    categoryGroup: r.category_group ? String(r.category_group) : null,
+    notes: r.notes ? String(r.notes) : null,
+    isActive: r.is_active !== false,
+    createdAt: r.created_at,
+  };
+}
+
+export async function listCitesProducts(req: Request, res: Response) {
+  try {
+    await ensureCitesTables();
+    const flux = typeof req.query.fluxCategory === 'string' ? req.query.fluxCategory.trim().toUpperCase() : '';
+    const includeInactive = String(req.query.includeInactive || '') === 'true';
+    const conds = [sql`1 = 1`];
+    if (flux === 'HORS_CITES' || flux === 'ARTS_DIVERS') {
+      conds.push(sql`flux_category = ${flux}`);
+    }
+    if (!includeInactive) {
+      conds.push(sql`is_active = true`);
+    }
+    const whereSql = sql.join(conds, sql` AND `);
+    const resRows = await db.execute(sql`
+      SELECT * FROM cites_products WHERE ${whereSql} ORDER BY flux_category ASC, category_group ASC, label ASC
+    `);
+    return res.json({ products: extractSqlRows(resRows).map(formatProductRow) });
+  } catch (err) {
+    console.error('[CITES] listCitesProducts failed:', err);
+    return res.status(500).json({ message: 'Erreur lors du chargement du catalogue produits.' });
+  }
+}
+
+export async function createCitesProduct(req: Request, res: Response) {
+  try {
+    await ensureCitesTables();
+    const caps = await resolveCitesCapabilities(getCurrentUser(req));
+    if (!caps.isAdmin) return res.status(403).json({ message: 'Réservé aux administrateurs CITES.' });
+    const parsed = citesProductSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ message: parsed.error.issues[0]?.message || 'Produit invalide.' });
+    }
+    const d = parsed.data;
+    const prefix = d.fluxCategory === 'HORS_CITES' ? 'HC' : 'ART';
+    const slug = d.label
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_|_$/g, '')
+      .slice(0, 32);
+    const code = `${prefix}_${slug || 'PROD'}_${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const ins = await db.execute(sql`
+      INSERT INTO cites_products (flux_category, code, label, scientific_name, default_unit, category_group, notes, is_active)
+      VALUES (${d.fluxCategory}, ${code}, ${d.label}, ${d.scientificName || null}, ${d.defaultUnit}, ${d.categoryGroup || null}, ${d.notes || null}, ${d.isActive !== false})
+      RETURNING *
+    `);
+    return res.status(201).json({ product: formatProductRow(extractSqlRows(ins)[0]) });
+  } catch (err) {
+    console.error('[CITES] createCitesProduct failed:', err);
+    return res.status(500).json({ message: "Impossible d'ajouter ce produit." });
+  }
+}
+
+export async function updateCitesProduct(req: Request, res: Response) {
+  try {
+    await ensureCitesTables();
+    const caps = await resolveCitesCapabilities(getCurrentUser(req));
+    if (!caps.isAdmin) return res.status(403).json({ message: 'Réservé aux administrateurs CITES.' });
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: 'Identifiant invalide.' });
+    const parsed = citesProductSchema.partial().safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ message: parsed.error.issues[0]?.message || 'Mise à jour invalide.' });
+    }
+    const d = parsed.data;
+    const upd = await db.execute(sql`
+      UPDATE cites_products
+      SET flux_category = COALESCE(${d.fluxCategory ?? null}, flux_category),
+          label = COALESCE(${d.label ?? null}, label),
+          scientific_name = CASE WHEN ${Object.prototype.hasOwnProperty.call(req.body || {}, 'scientificName')} THEN ${d.scientificName ?? null} ELSE scientific_name END,
+          default_unit = COALESCE(${d.defaultUnit ?? null}, default_unit),
+          category_group = CASE WHEN ${Object.prototype.hasOwnProperty.call(req.body || {}, 'categoryGroup')} THEN ${d.categoryGroup ?? null} ELSE category_group END,
+          notes = CASE WHEN ${Object.prototype.hasOwnProperty.call(req.body || {}, 'notes')} THEN ${d.notes ?? null} ELSE notes END,
+          is_active = COALESCE(${typeof d.isActive === 'boolean' ? d.isActive : null}, is_active),
+          updated_at = NOW()
+      WHERE id = ${id}
+      RETURNING *
+    `);
+    const row = extractSqlRows(upd)[0];
+    if (!row) return res.status(404).json({ message: 'Produit introuvable.' });
+    return res.json({ product: formatProductRow(row) });
+  } catch (err) {
+    console.error('[CITES] updateCitesProduct failed:', err);
+    return res.status(500).json({ message: 'Impossible de modifier ce produit.' });
+  }
+}
+
+export async function deleteCitesProduct(req: Request, res: Response) {
+  try {
+    await ensureCitesTables();
+    const caps = await resolveCitesCapabilities(getCurrentUser(req));
+    if (!caps.isAdmin) return res.status(403).json({ message: 'Réservé aux administrateurs CITES.' });
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: 'Identifiant invalide.' });
+    await db.execute(sql`DELETE FROM cites_products WHERE id = ${id}`);
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('[CITES] deleteCitesProduct failed:', err);
+    return res.status(500).json({ message: 'Impossible de supprimer ce produit.' });
   }
 }

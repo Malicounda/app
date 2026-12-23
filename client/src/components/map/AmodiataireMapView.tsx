@@ -174,7 +174,7 @@ export default function AmodiataireMapView() {
         >
           {!panelCollapsed && (
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-              Couches &amp; Filtres
+              Couches et Filtres
             </span>
           )}
           <button

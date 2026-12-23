@@ -36,7 +36,7 @@ import type {
 
 const REVENUE_GROUP_LABELS: Record<RevenueLineGroup, string> = {
   permis: "Permis de chasse",
-  amodiation: "Amodiation & Redevances",
+  amodiation: "Amodiation et Redevances",
   taxes_abattage: "Taxes d'abattage",
   contentieux: "Contentieux (Infractions)",
   autre: "Autres recettes personnalisées",
@@ -610,7 +610,7 @@ export default function ArchivesPage() {
       "Licence d'amodiation (FCFA)",
       "Taxe d'amodiation (FCFA)",
       "Autres redevances (FCFA)",
-      "Amodiation & Redevances Total (FCFA)",
+      "Amodiation et Redevances Total (FCFA)",
       "Contentieux (FCFA)",
       "Recettes (FCFA)",
       "Source",
@@ -697,7 +697,7 @@ export default function ArchivesPage() {
       { key: "recettesLicenceAmodiationFcfa", label: "Licence d'amodiation (FCFA)" },
       { key: "recettesTaxeAmodiationFcfa", label: "Taxe d'amodiation (FCFA)" },
       { key: "recettesAutresRedevancesFcfa", label: "Autres redevances (FCFA)" },
-      { key: "recettesAmodiationFcfa", label: "Amodiation & Redevances Total (FCFA)" },
+      { key: "recettesAmodiationFcfa", label: "Amodiation et Redevances Total (FCFA)" },
       { key: "recettesContentieuxFcfa", label: "Contentieux (FCFA)" },
       { key: "recettesFcfa", label: "Recettes (FCFA)" },
       { key: "source", label: "Source" },
@@ -968,7 +968,7 @@ export default function ArchivesPage() {
               value="hunters-permits"
               className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
             >
-              Chasseurs & Permis
+              Chasseurs et Permis
             </TabsTrigger>
             <TabsTrigger
               value="prelevements"
@@ -1248,7 +1248,7 @@ export default function ArchivesPage() {
                           Permis de chasse (FCFA)
                         </th>
                         <th colSpan={4} className="py-1.5 px-2.5 text-center border-l border-slate-300 bg-violet-50/70 text-violet-950">
-                          Amodiation & Redevances (FCFA)
+                          Amodiation et Redevances (FCFA)
                         </th>
                         <th rowSpan={2} className="py-2 px-2.5 text-right align-bottom border-l border-slate-300 whitespace-nowrap">
                           Taxes abatt.
@@ -1381,10 +1381,10 @@ export default function ArchivesPage() {
                 <CardHeader className="py-3 px-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <CardTitle className="text-sm font-bold text-slate-950">
-                      Lignes détaillées & recettes dynamiques ({activeRow?.campaignLabel || "-"})
+                      Lignes détaillées et recettes dynamiques ({activeRow?.campaignLabel || "-"})
                     </CardTitle>
                     <p className="text-xs text-slate-700 mt-0.5">
-                      Alimente dynamiquement Statistiques Nationales -&gt; Vue d'ensemble et Onglet Recettes (Structure & Lignes).
+                      Alimente dynamiquement Statistiques Nationales -&gt; Vue d'ensemble et Onglet Recettes (Structure et Lignes).
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1970,7 +1970,7 @@ export default function ArchivesPage() {
 
             <div className="border-t border-slate-200 pt-3 space-y-3">
               <div className="font-bold text-slate-900">
-                Décomposition des recettes par grand titre & sous-titre (FCFA - optionnel)
+                Décomposition des recettes par grand titre et sous-titre (FCFA - optionnel)
               </div>
 
               <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2">
@@ -2032,7 +2032,7 @@ export default function ArchivesPage() {
 
               <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2">
                 <div className="text-[11px] font-bold uppercase tracking-wide text-violet-950">
-                  2. Amodiation & Redevances
+                  2. Amodiation et Redevances
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
@@ -2089,7 +2089,7 @@ export default function ArchivesPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <Label className="text-xs font-semibold">3. Taxes d'abattage (Phacochère & Grande chasse)</Label>
+                  <Label className="text-xs font-semibold">3. Taxes d'abattage (Phacochère et Grande chasse)</Label>
                   <Input
                     type="number"
                     value={form.recettesTaxesAbattageFcfa}
@@ -2098,7 +2098,7 @@ export default function ArchivesPage() {
                   />
                 </div>
                 <div>
-                  <Label className="text-xs font-semibold">4. Contentieux (Infractions & transactions)</Label>
+                  <Label className="text-xs font-semibold">4. Contentieux (Infractions et transactions)</Label>
                   <Input
                     type="number"
                     value={form.recettesContentieuxFcfa}
@@ -2117,7 +2117,7 @@ export default function ArchivesPage() {
                   <Input type="number" value={form.huntersTouristes} onChange={(e) => setForm((f) => ({ ...f, huntersTouristes: e.target.value }))} />
                 </div>
                 <div>
-                  <Label className="text-xs">Résidents & Coutumiers</Label>
+                  <Label className="text-xs">Résidents et Coutumiers</Label>
                   <Input type="number" value={form.huntersResidentsCoutumiers} onChange={(e) => setForm((f) => ({ ...f, huntersResidentsCoutumiers: e.target.value }))} />
                 </div>
                 <div>
@@ -2205,7 +2205,7 @@ export default function ArchivesPage() {
             </div>
 
             <div className="border-t border-slate-200 pt-3">
-              <div className="font-bold text-slate-900 mb-2">Plan de tir ZIC de la Falémé & Notes</div>
+              <div className="font-bold text-slate-900 mb-2">Plan de tir ZIC de la Falémé et Notes</div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <Label className="text-xs">Quota attribué</Label>

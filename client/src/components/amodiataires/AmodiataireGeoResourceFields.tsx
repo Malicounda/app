@@ -324,7 +324,7 @@ export default function AmodiataireGeoResourceFields({
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
-                <Label className="text-[11px] text-slate-600">Nom &amp; Prénom</Label>
+                <Label className="text-[11px] text-slate-600">Nom et Prénom</Label>
                 <Input
                   value={value.resourcePersonName}
                   onChange={(e) => onChange({ resourcePersonName: e.target.value })}

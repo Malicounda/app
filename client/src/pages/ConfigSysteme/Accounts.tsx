@@ -929,7 +929,7 @@ export default function Accounts() {
               <th className="hidden md:table-cell w-[185px] h-11 px-3 text-left font-medium truncate">Email</th>
               <th className="w-[120px] h-11 px-3 text-left font-medium truncate">Téléphone</th>
               <th className="hidden sm:table-cell w-[105px] h-11 px-3 text-left font-medium truncate">Région</th>
-              <th className="hidden lg:table-cell w-[175px] h-11 px-3 text-left font-medium truncate">Présence &amp; Appareil</th>
+              <th className="hidden lg:table-cell w-[175px] h-11 px-3 text-left font-medium truncate">Présence et Appareil</th>
               <th className="hidden xl:table-cell w-[125px] h-11 px-3 text-left font-medium truncate">Sécurité MDP</th>
               <th className="text-right w-[105px] h-11 px-3 font-medium truncate">Actions</th>
             </tr>
@@ -1239,7 +1239,7 @@ export default function Accounts() {
               <th className="w-[120px] h-11 px-3 text-left font-medium truncate">Zone/Lieu</th>
               <th className="w-[105px] h-11 px-3 text-left font-medium truncate">Région</th>
               <th className="w-[135px] h-11 px-3 text-left font-medium truncate">N° Pièce d&apos;identité</th>
-              <th className="hidden lg:table-cell w-[170px] h-11 px-3 text-left font-medium truncate">Présence &amp; Appareil</th>
+              <th className="hidden lg:table-cell w-[170px] h-11 px-3 text-left font-medium truncate">Présence et Appareil</th>
               <th className="text-right w-[105px] h-11 px-3 font-medium truncate">Actions</th>
             </tr>
           </thead>
@@ -1422,7 +1422,7 @@ export default function Accounts() {
             </TabsTrigger>
             <TabsTrigger value="menus" className="gap-2 px-4 py-2 rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm">
               <LayoutGrid className="h-4 w-4" />
-              <span>Menus &amp; Visibilité des pages</span>
+              <span>Menus et Visibilité des pages</span>
             </TabsTrigger>
           </TabsList>
         </div>

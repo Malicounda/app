@@ -18,7 +18,7 @@ export default function ProduitsForestiers() {
             <Trees className="w-11 h-11 shrink-0" />
             <div>
               <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
-                Produits Forestiers - Circulation, Traçabilité &amp; Économie Forestière
+                Produits Forestiers - Circulation, Traçabilité et Économie Forestière
               </h1>
               <p className="mt-2 text-teal-100 text-lg">
                 Circulation des produits forestiers, économie circulaire, CITES et gestion durable
@@ -67,7 +67,7 @@ export default function ProduitsForestiers() {
             <div className="w-12 h-12 bg-teal-50 rounded-xl flex items-center justify-center mb-4">
               <Package className="w-6 h-6 text-teal-700" />
             </div>
-            <h3 className="text-lg font-semibold text-slate-900 mb-2">Inventaire, CITES &amp; économie circulaire</h3>
+            <h3 className="text-lg font-semibold text-slate-900 mb-2">Inventaire, CITES et économie circulaire</h3>
             <p className="text-sm text-slate-600 leading-relaxed">
               Consolidation des stocks, appui aux ingénieurs des travaux et indicateurs pour la gestion durable,
               l&apos;économie forestière et l&apos;économie circulaire.
@@ -86,7 +86,7 @@ export default function ProduitsForestiers() {
             href="/reboisement-pepinieres"
             className="inline-flex items-center gap-2 bg-white text-teal-800 px-5 py-2.5 rounded-lg font-semibold text-sm hover:bg-teal-50 transition-colors shrink-0"
           >
-            <span>Voir Reboisement & Pépinières</span>
+            <span>Voir Reboisement et Pépinières</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
         </div>

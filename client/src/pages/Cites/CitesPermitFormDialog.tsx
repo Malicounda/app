@@ -1379,7 +1379,7 @@ export default function CitesPermitFormDialog({
                 isEditingAsAgent ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200 bg-white'
               }`}
             >
-              <p className="text-xs font-bold uppercase text-teal-800">Case 3 & 3a - Importateur (Destinataire)</p>
+              <p className="text-xs font-bold uppercase text-teal-800">Case 3 et 3a - Importateur (Destinataire)</p>
               <div className="space-y-1">
                 <Label>Nom complet / Raison sociale *</Label>
                 <Input
@@ -1514,7 +1514,7 @@ export default function CitesPermitFormDialog({
                 <p className="text-sm font-bold text-slate-900">
                   {isCounterMode
                     ? `Spécimens déclarés - Cases 7/8 à 12a (${items.length} bloc${items.length > 1 ? 's' : ''})`
-                    : `Description des spécimens - Cases 9 & 11 (${items.length} bloc${items.length > 1 ? 's' : ''})`}
+                    : `Description des spécimens - Cases 9 et 11 (${items.length} bloc${items.length > 1 ? 's' : ''})`}
                 </p>
                 {!isCounterMode && (
                   <p className="text-[11px] text-slate-500">
@@ -1597,7 +1597,7 @@ export default function CitesPermitFormDialog({
                       {/* Zone jaune clair : champs officiels à remplir par l'agent DEFCCS (Cases 7/8, 10, 11a) */}
                       <div className="sm:col-span-3 rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2.5">
                         <p className="text-[11px] font-bold uppercase tracking-wide text-amber-900">
-                          À compléter par l&apos;agent DEFCCS (Cases 7/8, 10 &amp; 11a)
+                          À compléter par l&apos;agent DEFCCS (Cases 7/8, 10 et 11a)
                         </p>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                           <div className="sm:col-span-3 space-y-1.5">
@@ -1769,7 +1769,7 @@ export default function CitesPermitFormDialog({
                   >
                     {isEditingAsAgent && (
                       <p className="text-[11px] font-bold uppercase tracking-wide text-emerald-900">
-                        Saisie du demandeur (Cases 9, 11, 12{permitType === 'REEXPORT' ? ' & 12a' : ''})
+                        Saisie du demandeur (Cases 9, 11, 12{permitType === 'REEXPORT' ? ' et 12a' : ''})
                       </p>
                     )}
 
@@ -1960,7 +1960,7 @@ export default function CitesPermitFormDialog({
                   <p className="text-xs sm:text-sm font-bold text-teal-950 flex items-center gap-1.5">
                     <Camera className="w-4 h-4 text-teal-700 shrink-0" />
                     <span>
-                      Photos claires du spécimen &amp; marquages {!isCounterMode && '*'} ({totalSpecimenPhotosCount})
+                      Photos claires du spécimen et marquages {!isCounterMode && '*'} ({totalSpecimenPhotosCount})
                     </span>
                   </p>
                   <p className="text-[11px] text-slate-600">

@@ -45,6 +45,7 @@ interface BorderPostOption {
 
 interface CitesBorderVisaTabProps {
   borderPosts: BorderPostOption[];
+  products?: Array<{ id: number; fluxCategory: string; label: string; defaultUnit: string; scientificName?: string | null }>;
   assignedBorderPostId?: number | null;
   authoritySettings?: any | null;
   mobileLocked?: boolean;
@@ -53,6 +54,7 @@ interface CitesBorderVisaTabProps {
 
 export default function CitesBorderVisaTab({
   borderPosts,
+  products = [],
   assignedBorderPostId,
   authoritySettings,
   mobileLocked = false,
@@ -472,7 +474,7 @@ export default function CitesBorderVisaTab({
           <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 flex items-start sm:items-center gap-2.5 text-xs sm:text-sm text-amber-900">
             <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
             <span>
-              Ce dossier n'est pas au statut « Délivré &amp; Signé » et ne peut pas être visé à la frontière.
+              Ce dossier n'est pas au statut « Délivré et Signé » et ne peut pas être visé à la frontière.
             </span>
           </div>
         )}
@@ -533,7 +535,7 @@ export default function CitesBorderVisaTab({
 
         {/* Quantités inspectées par bloc */}
         <div className="space-y-2">
-          <Label className="text-xs sm:text-sm font-bold">Quantités réellement constatées &amp; imputées (Case 14)</Label>
+          <Label className="text-xs sm:text-sm font-bold">Quantités réellement constatées et imputées (Case 14)</Label>
 
           {/* Cartes tactiles mobiles (zéro débordement horizontal sur téléphone) */}
           <div className="md:hidden space-y-2.5">
@@ -590,7 +592,7 @@ export default function CitesBorderVisaTab({
               <thead className="bg-slate-100 text-slate-700">
                 <tr>
                   <th className="px-3 py-2 text-left">Bloc</th>
-                  <th className="px-3 py-2 text-left">Espèce &amp; Description</th>
+                  <th className="px-3 py-2 text-left">Espèce et Description</th>
                   <th className="px-3 py-2 text-center">Ann. / Src</th>
                   <th className="px-3 py-2 text-right">Quantité autorisée</th>
                   <th className="px-3 py-2 text-right w-44">Quantité imputée (Case 14)</th>
@@ -701,7 +703,7 @@ export default function CitesBorderVisaTab({
             </p>
             <p className="text-sm font-bold truncate flex items-center gap-1.5">
               <PlaneTakeoff className="w-4 h-4 text-emerald-300 shrink-0" />
-              Guichet Visa (Cases 14 &amp; 15)
+              Guichet Visa (Cases 14 et 15)
             </p>
           </div>
           <Badge className="bg-white/15 text-white border-white/20 text-[10px] whitespace-nowrap shrink-0">
@@ -761,7 +763,7 @@ export default function CitesBorderVisaTab({
           <div className="min-w-0">
             <CardTitle className="text-base flex items-center gap-2 text-teal-950">
               <PlaneTakeoff className="w-5 h-5 text-teal-700 shrink-0" />
-              Guichet Contrôle Frontalier DEFCCS - Visa &amp; Imputation (Cases 14 &amp; 15)
+              Guichet Contrôle Frontalier DEFCCS - Visa et Imputation (Cases 14 et 15)
             </CardTitle>
             <CardDescription className="mt-1">
               Scannez le QR Code du permis (ou saisissez le numéro ex: <code>SN-2026-EXP-00001</code>) pour contrôler la cargaison à l'AIBD ou au poste frontalier et imputer les quantités réelles.
@@ -1007,8 +1009,35 @@ export default function CitesBorderVisaTab({
               </div>
 
               <div className="space-y-2">
-                {importLines.map((line, idx) => (
+                {importLines.map((line, idx) => {
+                  const catalogForFlux =
+                    importFlux === 'CITES' ? [] : products.filter((p) => p.fluxCategory === importFlux);
+                  return (
                   <div key={idx} className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-2">
+                    {catalogForFlux.length > 0 && (
+                      <select
+                        defaultValue=""
+                        onChange={(e) => {
+                          const picked = catalogForFlux.find((p) => String(p.id) === e.target.value);
+                          if (!picked) return;
+                          setImportLines((prev) =>
+                            prev.map((l, i) =>
+                              i === idx
+                                ? { ...l, declaredLabel: picked.label, unit: picked.defaultUnit || l.unit }
+                                : l
+                            )
+                          );
+                        }}
+                        className="w-full h-8 rounded-md border border-teal-200 bg-teal-50/50 px-2 text-xs text-teal-950"
+                      >
+                        <option value="">Sélection rapide depuis le catalogue normalisé...</option>
+                        {catalogForFlux.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.label} ({p.defaultUnit})
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                       <div className="sm:col-span-5">
                         <Input
@@ -1100,7 +1129,8 @@ export default function CitesBorderVisaTab({
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
@@ -1108,7 +1138,7 @@ export default function CitesBorderVisaTab({
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label className="text-xs font-semibold">
-                  Photos du permis &amp; justificatifs ({importAttachments.length}/8)
+                  Photos du permis et justificatifs ({importAttachments.length}/8)
                 </Label>
                 <div className="flex items-center gap-2">
                   <label className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-900 text-xs font-medium cursor-pointer whitespace-nowrap">

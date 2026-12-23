@@ -1583,10 +1583,10 @@ export default function SuperAdminAgentsPage() {
                                   ? "text-violet-600 hover:text-violet-700 hover:bg-violet-50 border-violet-200"
                                   : "text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 border-emerald-200";
                               const btnTitle = isAdmin
-                                ? "Voir domaine administré & accès"
+                                ? "Voir domaine administré et accès"
                                 : isSup
-                                  ? "Superviseur KPI : voir accès KPI & affectations domaine"
-                                  : "Terrain : voir affectations domaine & rôle";
+                                  ? "Superviseur KPI : voir accès KPI et affectations domaine"
+                                  : "Terrain : voir affectations domaine et rôle";
                               return (
                                 <Button
                                   type="button"
@@ -1619,7 +1619,7 @@ export default function SuperAdminAgentsPage() {
         <Dialog open={!!infoRow} onOpenChange={(open) => !open && setInfoRow(null)}>
           <DialogContent className="max-w-lg">
             <DialogHeader>
-              <DialogTitle>Profil d'accès & Affectations</DialogTitle>
+              <DialogTitle>Profil d'accès et Affectations</DialogTitle>
             </DialogHeader>
             {infoRow && (() => {
               const isAdmin = String(infoRow?.userRole || "").toLowerCase() === "admin";

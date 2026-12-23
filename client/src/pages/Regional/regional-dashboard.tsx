@@ -295,7 +295,7 @@ export default function RegionalDashboard() {
           ],
         },
         {
-          name: "Espèces & Abattages",
+          name: "Espèces et Abattages",
           headers: ["Espèce", "Pièces prélevées", "Taxes abattage", "Montant (XOF)"],
           rows: speciesRows.map((s) => [s.species, s.prelevementsCount, s.taxesCount, Math.round(s.taxAmount)]),
         },
@@ -315,8 +315,8 @@ export default function RegionalDashboard() {
           {(
             [
               { id: "sectors", label: "Par Secteur" },
-              { id: "permits", label: "Détail Permis & Recettes" },
-              { id: "species", label: "Abattages & Contentieux" },
+              { id: "permits", label: "Détail Permis et Recettes" },
+              { id: "species", label: "Abattages et Contentieux" },
             ] as Array<{ id: StatsTab; label: string }>
           ).map((tab) => (
             <button

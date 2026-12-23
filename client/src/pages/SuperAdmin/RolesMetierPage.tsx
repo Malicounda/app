@@ -449,7 +449,7 @@ export default function RolesMetierPage() {
       {/* En-tête + Onglets principaux */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold tracking-tight">Rôles métier &amp; Grades</h2>
+          <h2 className="text-2xl font-bold tracking-tight">Rôles métier et Grades</h2>
           <p className="text-sm text-muted-foreground">
             Gérez les fonctions des agents, le mode superviseur Alerte, la portée KPI et les grades en un seul endroit.
           </p>
@@ -624,7 +624,7 @@ export default function RolesMetierPage() {
                     <TableHeader className="sticky top-0 z-10 bg-muted/60 backdrop-blur-xs">
                       <TableRow>
                         <TableHead>Rôle métier</TableHead>
-                        <TableHead className="w-[260px]">Portée KPI &amp; Domaines</TableHead>
+                        <TableHead className="w-[260px]">Portée KPI et Domaines</TableHead>
                         <TableHead className="w-[210px]">Mode Alerte</TableHead>
                         <TableHead className="text-right w-[150px]">Actions</TableHead>
                       </TableRow>
@@ -1121,7 +1121,7 @@ export default function RolesMetierPage() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               <BarChart3 className="h-4 w-4 text-teal-600" />
-              Synthèse Rôles métier &amp; Grades
+              Synthèse Rôles métier et Grades
             </DialogTitle>
             <DialogDescription className="text-xs">
               Répartition globale des rôles métier, portées KPI, accès Alerte et grades configurés ({grades.length} grade(s)).
