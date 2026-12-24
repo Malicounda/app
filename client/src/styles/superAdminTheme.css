@@ -5,18 +5,18 @@
    ============================================================ */
 
 :root {
-  /* ---- Palette de fond par défaut SuperAdmin (Clair / Bleu) ---- */
-  --sa-bg:              #e0e0e0;   /* Level 0 - Page background */
+  /* ---- Palette de fond par défaut harmonisée (Clair épuré Web et Desktop) ---- */
+  --sa-bg:              #f4f6f9;   /* Level 0 - Page background */
   --sa-surface:         #ffffff;   /* Level 1 - Card/Container */
   --sa-surface-high:    #f8fafc;   /* Level 1.5 - Elevated surface */
   --sa-surface-highest: #ffffff;   /* Level 2 - Popovers/Modals */
 
   /* ---- Sidebar & Header ---- */
-  --sa-sidebar-bg:      #19191a;   /* Sidebar background */
-  --sa-header-bg:       #205ff3;   /* Header background */
+  --sa-sidebar-bg:      #16212c;   /* Sidebar background (ardoise profonde) */
+  --sa-header-bg:       #ffffff;   /* Header background (blanc pur) */
 
   /* ---- Texte ---- */
-  --sa-text:            #000000;   /* Primary text (on-surface) */
+  --sa-text:            #0f172a;   /* Primary text (on-surface) */
   --sa-text-secondary:  #334155;   /* Secondary text (on-surface-variant) */
   --sa-text-muted:      #64748b;   /* Muted text (outline) */
 
@@ -79,10 +79,10 @@ html.superadmin-theme .sidebar-desktop, html.domain-theme .sidebar-desktop {
   border-top-color: var(--sa-border) !important;
 }
 
-/* ---------- Header ---------- */
+/* ---------- Header (blanc épuré par défaut ; darkSuperAdmin.css prend le relais en mode sombre) ---------- */
 html.superadmin-theme #app-header, html.domain-theme #app-header {
-  background-color: var(--sa-header-bg) !important;
-  border-bottom: 1px solid var(--sa-border) !important;
+  background-color: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
 }
 
 /* ---------- Nav bar (desktop sticky) ---------- */

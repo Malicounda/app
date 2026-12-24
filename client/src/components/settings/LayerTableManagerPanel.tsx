@@ -30,7 +30,6 @@ import {
   Edit3,
   Eraser,
   Loader2,
-  RefreshCw,
   Search,
   Table2,
   Trash2,
@@ -214,12 +213,15 @@ export default function LayerTableManagerPanel({
   const [editFormValues, setEditFormValues] = useState<Record<string, string>>({});
   const [savingRow, setSavingRow] = useState<boolean>(false);
 
-  // Édition / vidage d'une colonne en masse (modale)
+  // Édition / vidage d'une colonne (ligne spécifique, sélection cochée ou table entière avec confirmation)
   const [bulkColModalOpen, setBulkColModalOpen] = useState<boolean>(false);
   const [bulkColName, setBulkColName] = useState<string>("");
   const [bulkColValue, setBulkColValue] = useState<string>("");
   const [bulkColClearNull, setBulkColClearNull] = useState<boolean>(false);
-  const [bulkColScope, setBulkColScope] = useState<"selected" | "all">("selected");
+  const [bulkColScope, setBulkColScope] = useState<"single" | "selected" | "all">("single");
+  const [bulkSingleRowId, setBulkSingleRowId] = useState<string>("");
+  const [bulkRowSearch, setBulkRowSearch] = useState<string>("");
+  const [bulkConfirmAll, setBulkConfirmAll] = useState<boolean>(false);
   const [savingBulkCol, setSavingBulkCol] = useState<boolean>(false);
 
   // Suppression de lignes (unique ou sélection)
@@ -282,6 +284,15 @@ export default function LayerTableManagerPanel({
     setSelectedTable(fixedTable);
     void loadTable(fixedTable);
   }, [fixedTable, refreshKey, loadTable]);
+
+  useEffect(() => {
+    if (!selectedTable) return;
+    const onGlobalRefresh = () => {
+      void loadTable(selectedTable);
+    };
+    window.addEventListener("scodi:refresh-all", onGlobalRefresh);
+    return () => window.removeEventListener("scodi:refresh-all", onGlobalRefresh);
+  }, [selectedTable, loadTable]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -496,14 +507,43 @@ export default function LayerTableManagerPanel({
     }
   };
 
-  // Ouvrir la modale de modification/vidage de colonne en masse
+  const formatRowDisplayLabel = (row: Record<string, any>): string => {
+    const idVal = row[primaryKey];
+    const nameCandidate =
+      row.name ?? row.nom ?? row.nom_dep ?? row.nom_region ?? row.libelle ?? row.label ?? row.code ?? "";
+    const cleanName = String(nameCandidate ?? "").trim();
+    const extra = row.region ? ` (${row.region})` : row.type ? ` (${row.type})` : "";
+    return cleanName ? `#${idVal} - ${cleanName}${extra}` : `Ligne #${idVal}`;
+  };
+
+  // Ouvrir la modale de modification/vidage d'une colonne (sécurisée : jamais "toute la table" par défaut)
   const openBulkColModal = () => {
     const firstEditable = editableColumns[0]?.name || "";
+    const defaultRow = rows[0] || null;
+    const defaultRowId = defaultRow ? String(defaultRow[primaryKey]) : "";
+    const initialScope: "single" | "selected" = selectedIds.length > 0 ? "selected" : "single";
     setBulkColName(firstEditable);
-    setBulkColValue("");
     setBulkColClearNull(false);
-    setBulkColScope(selectedIds.length > 0 ? "selected" : "all");
+    setBulkColScope(initialScope);
+    setBulkSingleRowId(defaultRowId);
+    setBulkRowSearch("");
+    setBulkConfirmAll(false);
+    if (initialScope === "single" && defaultRow && firstEditable) {
+      const colMeta = columns.find((c) => c.name === firstEditable);
+      setBulkColValue(colMeta ? formatCellValue(defaultRow[firstEditable], colMeta) : String(defaultRow[firstEditable] ?? ""));
+    } else {
+      setBulkColValue("");
+    }
     setBulkColModalOpen(true);
+  };
+
+  const syncSingleRowInputValue = (rowIdStr: string, colName: string) => {
+    if (!rowIdStr || !colName) return;
+    const foundRow = rows.find((r) => String(r[primaryKey]) === rowIdStr);
+    const colMeta = columns.find((c) => c.name === colName);
+    if (foundRow) {
+      setBulkColValue(colMeta ? formatCellValue(foundRow[colName], colMeta) : String(foundRow[colName] ?? ""));
+    }
   };
 
   const handleApplyBulkCol = async () => {
@@ -518,6 +558,31 @@ export default function LayerTableManagerPanel({
       return;
     }
 
+    if (bulkColScope === "single" && !bulkSingleRowId) {
+      toast({
+        title: "Ligne cible requise",
+        description: "Sélectionnez l'enregistrement précis à modifier.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (bulkColScope === "selected" && selectedIds.length === 0) {
+      toast({
+        title: "Aucune ligne cochée",
+        description: "Cochez au moins une ligne dans le tableau ou choisissez « Une ligne spécifique ».",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (bulkColScope === "all" && !bulkConfirmAll) {
+      toast({
+        title: "Confirmation requise",
+        description: "Cochez la case de confirmation pour modifier toutes les lignes de la table.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     setSavingBulkCol(true);
     try {
       const payload: Record<string, any> = {
@@ -525,8 +590,13 @@ export default function LayerTableManagerPanel({
         clearToNull: bulkColClearNull,
         value: bulkColClearNull ? null : bulkColValue,
       };
-      if (bulkColScope === "selected" && selectedIds.length > 0) {
+      if (bulkColScope === "single") {
+        const targetRow = rows.find((r) => String(r[primaryKey]) === bulkSingleRowId);
+        payload.ids = [targetRow ? targetRow[primaryKey] : bulkSingleRowId];
+      } else if (bulkColScope === "selected") {
         payload.ids = selectedIds;
+      } else {
+        payload.confirmAllRows = true;
       }
 
       const res = await apiRequest<{ ok: boolean; updatedCount?: number; error?: string }>(
@@ -535,11 +605,11 @@ export default function LayerTableManagerPanel({
         payload
       );
       if (!res.ok || !res.data?.ok) {
-        throw new Error(res.error || res.data?.error || "Mise à jour en masse impossible");
+        throw new Error(res.error || res.data?.error || "Mise à jour impossible");
       }
 
       toast({
-        title: "Colonne mise à jour",
+        title: bulkColScope === "single" ? "Enregistrement mis à jour" : "Colonne mise à jour",
         description: `${res.data.updatedCount ?? 0} ligne(s) modifiée(s) sur la colonne "${bulkColName}".`,
       });
       setBulkColModalOpen(false);
@@ -547,7 +617,7 @@ export default function LayerTableManagerPanel({
     } catch (err: any) {
       toast({
         title: "Erreur",
-        description: err?.message || "Échec de la mise à jour en masse",
+        description: err?.message || "Échec de la mise à jour",
         variant: "destructive",
       });
     } finally {
@@ -638,27 +708,27 @@ export default function LayerTableManagerPanel({
 
   return (
     <div className="space-y-4">
-      <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 space-y-1.5">
-        <p className="text-amber-900 font-semibold flex items-center gap-2">
-          <Database className="h-5 w-5 text-amber-700" />
+      <div className="bg-amber-50/75 border border-amber-200/80 rounded-xl p-3.5 space-y-1">
+        <p className="text-amber-900 text-sm font-semibold flex items-center gap-2">
+          <Database className="h-4 w-4 text-amber-700 shrink-0" />
           Console SuperAdmin - Gestion complète des Tables SIG
         </p>
-        <p className="text-sm text-amber-800">
-          Chargez n&apos;importe quelle table pour inspecter toutes ses colonnes, modifier une cellule (double-clic) ou une ligne complète, supprimer des enregistrements précis, modifier une colonne en masse ou vider entièrement le tableau.
+        <p className="text-xs text-amber-800/90 leading-relaxed">
+          Chargez n&apos;importe quelle table pour inspecter toutes ses colonnes, modifier une cellule (double-clic) ou une ligne complète, supprimer des enregistrements précis, modifier une colonne ciblée ou vider entièrement le tableau.
         </p>
       </div>
 
-      <Card className="border-2 border-slate-200">
+      <Card className="border border-slate-200/80 rounded-2xl bg-white shadow-xs">
         <CardHeader className="pb-4">
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
             <div>
-              <CardTitle className="text-lg flex items-center gap-2">
-                <Table2 className="h-5 w-5 text-slate-700" />
+              <CardTitle className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Table2 className="h-4.5 w-4.5 text-slate-700 shrink-0" />
                 {fixedTable
                   ? `Table complète : ${tableMeta?.label || TABLE_OPTIONS.find((t) => t.value === fixedTable)?.label || fixedTable}`
                   : "Explorateur et Éditeur de Tables"}
               </CardTitle>
-              <CardDescription>
+              <CardDescription className="text-xs sm:text-sm text-slate-500">
                 {fixedTable
                   ? "Consultez toutes les colonnes, modifiez en ligne, supprimez par élément ou par sélection, ou videz complètement le tableau."
                   : "Sélectionnez une table source pour charger ses colonnes et lignes depuis PostgreSQL"}
@@ -667,17 +737,9 @@ export default function LayerTableManagerPanel({
             {selectedTable && (
               <div className="flex items-center gap-2">
                 <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void loadTable(selectedTable)}
-                  disabled={loading}
-                >
-                  <RefreshCw className={`h-4 w-4 mr-1.5 ${loading ? "animate-spin" : ""}`} />
-                  Actualiser
-                </Button>
-                <Button
                   variant="destructive"
                   size="sm"
+                  className="whitespace-nowrap rounded-lg"
                   onClick={() => {
                     setTruncateConfirmText("");
                     setTruncateRestartIdentity(true);
@@ -881,7 +943,7 @@ export default function LayerTableManagerPanel({
                   <div
                     ref={layerRowsWindow.scrollRef}
                     onScroll={layerRowsWindow.onScroll}
-                    className="border rounded-lg overflow-auto max-h-[520px] bg-white shadow-sm"
+                    className="border border-slate-200/90 rounded-xl overflow-auto max-w-full max-h-[calc(100dvh-340px)] min-h-[240px] bg-white shadow-xs"
                   >
                     <table className="w-max min-w-full table-fixed border-collapse text-sm">
                       <colgroup>
@@ -891,7 +953,7 @@ export default function LayerTableManagerPanel({
                           <col key={col.name} className="w-[180px]" />
                         ))}
                       </colgroup>
-                      <thead className="bg-slate-100 sticky top-0 z-10 border-b border-slate-200">
+                      <thead className="bg-slate-50 sticky top-0 z-20 border-b border-slate-200">
                         <tr>
                           <th className="px-3 py-2.5 text-left w-10 sticky left-0 bg-slate-100 z-20 border-r border-slate-200">
                             <input
@@ -1326,24 +1388,113 @@ export default function LayerTableManagerPanel({
         </DialogContent>
       </Dialog>
 
-      {/* Modale : Modifier ou vider une colonne en masse */}
+      {/* Modale : Modifier une valeur ou une colonne (ligne spécifique, sélection ou table entière sécurisée) */}
       <Dialog open={bulkColModalOpen} onOpenChange={setBulkColModalOpen}>
-        <DialogContent>
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Edit3 className="h-5 w-5 text-blue-600" />
-              Modifier ou vider une colonne en masse
+              <Edit3 className="h-5 w-5 text-blue-600 shrink-0" />
+              <span>Modifier une colonne ({selectedTable})</span>
             </DialogTitle>
             <DialogDescription>
-              Appliquez une valeur uniforme ou réinitialisez à NULL une colonne de{" "}
-              <strong>{selectedTable}</strong>.
+              Choisissez la portée exacte (une ligne précise, les lignes cochées ou toute la table) avant d&apos;appliquer la modification.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
+              <Label>Portée de la modification</Label>
+              <Select
+                value={bulkColScope}
+                onValueChange={(v) => {
+                  const next = v as "single" | "selected" | "all";
+                  setBulkColScope(next);
+                  setBulkConfirmAll(false);
+                  if (next === "single") {
+                    const rowIdToUse = bulkSingleRowId || (rows[0] ? String(rows[0][primaryKey]) : "");
+                    setBulkSingleRowId(rowIdToUse);
+                    syncSingleRowInputValue(rowIdToUse, bulkColName);
+                  }
+                }}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="single">
+                    Une ligne spécifique (recommandé)
+                  </SelectItem>
+                  {selectedIds.length > 0 && (
+                    <SelectItem value="selected">
+                      Uniquement les lignes cochées ({selectedIds.length})
+                    </SelectItem>
+                  )}
+                  <SelectItem value="all">
+                    Toutes les lignes de la table ({rows.length}) - Action globale
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {bulkColScope === "single" && (
+              <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/40 p-3">
+                <Label className="text-xs font-semibold text-emerald-950">
+                  Enregistrement cible (seule cette ligne sera modifiée)
+                </Label>
+                {rows.length > 10 && (
+                  <Input
+                    value={bulkRowSearch}
+                    onChange={(e) => setBulkRowSearch(e.target.value)}
+                    placeholder="Filtrer par nom ou ID..."
+                    className="h-8 text-xs bg-white"
+                  />
+                )}
+                <Select
+                  value={bulkSingleRowId}
+                  onValueChange={(v) => {
+                    setBulkSingleRowId(v);
+                    syncSingleRowInputValue(v, bulkColName);
+                  }}
+                >
+                  <SelectTrigger className="bg-white">
+                    <SelectValue placeholder="Sélectionner la ligne à modifier..." />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-60">
+                    {rows
+                      .filter((r) => {
+                        const q = bulkRowSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return formatRowDisplayLabel(r).toLowerCase().includes(q);
+                      })
+                      .slice(0, 200)
+                      .map((r) => {
+                        const rid = String(r[primaryKey]);
+                        return (
+                          <SelectItem key={rid} value={rid}>
+                            {formatRowDisplayLabel(r)}
+                          </SelectItem>
+                        );
+                      })}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
               <Label>Colonne cible</Label>
-              <Select value={bulkColName} onValueChange={setBulkColName}>
+              <Select
+                value={bulkColName}
+                onValueChange={(nextCol) => {
+                  setBulkColName(nextCol);
+                  const nextMeta = columns.find((c) => c.name === nextCol);
+                  if (nextMeta && !nextMeta.nullable) {
+                    setBulkColClearNull(false);
+                  }
+                  if (bulkColScope === "single" && bulkSingleRowId) {
+                    syncSingleRowInputValue(bulkSingleRowId, nextCol);
+                  }
+                }}
+              >
                 <SelectTrigger>
                   <SelectValue placeholder="Choisir une colonne" />
                 </SelectTrigger>
@@ -1360,35 +1511,13 @@ export default function LayerTableManagerPanel({
               </Select>
             </div>
 
-            <div className="space-y-1.5">
-              <Label>Portée de l&apos;opération</Label>
-              <Select
-                value={bulkColScope}
-                onValueChange={(v) => setBulkColScope(v as "selected" | "all")}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {selectedIds.length > 0 && (
-                    <SelectItem value="selected">
-                      Uniquement les lignes sélectionnées ({selectedIds.length})
-                    </SelectItem>
-                  )}
-                  <SelectItem value="all">
-                    Toutes les lignes de la table ({rows.length})
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
             <div className="flex items-center justify-between rounded-md border p-3 bg-slate-50">
-              <div className="space-y-0.5">
+              <div className="space-y-0.5 pr-3">
                 <Label className="text-sm font-medium">Vider la colonne (mettre à NULL)</Label>
                 <p className="text-xs text-muted-foreground">
                   {bulkSelectedColMeta && !bulkSelectedColMeta.nullable
                     ? "Indisponible : cette colonne est NOT NULL."
-                    : "Efface toutes les valeurs de cette colonne sur la portée choisie."}
+                    : "Efface la valeur de cette colonne uniquement sur la portée choisie."}
                 </p>
               </div>
               <Switch
@@ -1408,6 +1537,29 @@ export default function LayerTableManagerPanel({
                 />
               </div>
             )}
+
+            {bulkColScope === "all" && (
+              <div className="rounded-lg border border-red-300 bg-red-50 p-3 space-y-2.5 text-xs text-red-900">
+                <div className="font-semibold">
+                  Attention : action globale sur toutes les {rows.length} ligne(s) de « {selectedTable} »
+                </div>
+                <p className="leading-relaxed">
+                  La colonne <strong className="font-mono">{bulkColName}</strong> sera écrasée avec la même valeur sur l&apos;ensemble de la table.
+                  {["name", "nom", "code"].includes(bulkColName.toLowerCase()) && (
+                    <> Toutes les zones porteront alors le même nom !</>
+                  )}
+                </p>
+                <label className="flex items-center gap-2 cursor-pointer font-medium text-red-950 pt-1">
+                  <input
+                    type="checkbox"
+                    checked={bulkConfirmAll}
+                    onChange={(e) => setBulkConfirmAll(e.target.checked)}
+                    className="h-4 w-4 rounded accent-red-600 shrink-0"
+                  />
+                  <span>Je confirme vouloir écraser les {rows.length} lignes de la table</span>
+                </label>
+              </div>
+            )}
           </div>
 
           <DialogFooter className="gap-2">
@@ -1415,13 +1567,21 @@ export default function LayerTableManagerPanel({
               variant="outline"
               onClick={() => setBulkColModalOpen(false)}
               disabled={savingBulkCol}
+              className="whitespace-nowrap"
             >
               Annuler
             </Button>
             <Button
-              variant={bulkColClearNull ? "destructive" : "default"}
+              variant={bulkColScope === "all" || bulkColClearNull ? "destructive" : "default"}
               onClick={() => void handleApplyBulkCol()}
-              disabled={savingBulkCol || !bulkColName}
+              disabled={
+                savingBulkCol ||
+                !bulkColName ||
+                (bulkColScope === "single" && !bulkSingleRowId) ||
+                (bulkColScope === "selected" && selectedIds.length === 0) ||
+                (bulkColScope === "all" && !bulkConfirmAll)
+              }
+              className="whitespace-nowrap"
             >
               {savingBulkCol ? (
                 <>
@@ -1429,9 +1589,17 @@ export default function LayerTableManagerPanel({
                   Application...
                 </>
               ) : bulkColClearNull ? (
-                "Vider la colonne"
+                bulkColScope === "single"
+                  ? "Vider sur cette ligne"
+                  : bulkColScope === "selected"
+                    ? `Vider sur ${selectedIds.length} ligne(s)`
+                    : `Vider sur ${rows.length} lignes`
+              ) : bulkColScope === "single" ? (
+                "Enregistrer cette ligne"
+              ) : bulkColScope === "selected" ? (
+                `Appliquer aux ${selectedIds.length} ligne(s)`
               ) : (
-                "Appliquer à la colonne"
+                `Écraser les ${rows.length} lignes`
               )}
             </Button>
           </DialogFooter>

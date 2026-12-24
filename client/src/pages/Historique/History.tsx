@@ -617,112 +617,96 @@ export default function History() {
   };
 
   return (
-    <div className="space-y-6">
-      {headerInfo.subtitle && (
-        <div className="flex justify-between items-center">
-          <p className="text-sm font-medium text-gray-600">{headerInfo.subtitle}</p>
-        </div>
-      )}
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Filtres</CardTitle>
-          <CardDescription>
-            {isDeclarationsTab
-              ? `Filtrer les déclarations d'abattage par espèce, chasseur, guide, permis, lieu ou date (${sortedDeclarations.length} déclaration(s))`
-              : `Filtrer les événements par type, opération, date ou recherche (${sortedHistory.length} événement(s))`}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-            <div className="space-y-2">
-              <Label htmlFor="search">Recherche</Label>
-              <div className="relative">
-                <Search className="absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" />
-                <Input
-                  id="search"
-                  placeholder={
-                    isDeclarationsTab
-                      ? "Espèce, chasseur, guide, permis, lieu..."
-                      : "Nom, secteur, détails..."
-                  }
-                  className="pl-8"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-              </div>
+    <div className="space-y-4 py-2">
+      <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs p-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 items-end">
+          <div className="space-y-1">
+            <Label htmlFor="search" className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Recherche</Label>
+            <div className="relative">
+              <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Input
+                id="search"
+                placeholder={
+                  isDeclarationsTab
+                    ? "Espèce, chasseur, guide, permis, lieu..."
+                    : "Nom, secteur, détails..."
+                }
+                className="pl-8 h-9 text-sm bg-white"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
             </div>
+          </div>
 
-            {isDeclarationsTab ? (
-              <div className="space-y-2">
-                <Label htmlFor="hunterCategory">Statut du chasseur</Label>
-                <Select value={selectedHunterCategory} onValueChange={setSelectedHunterCategory}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Tous les statuts" />
+          {isDeclarationsTab ? (
+            <div className="space-y-1">
+              <Label htmlFor="hunterCategory" className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Statut du chasseur</Label>
+              <Select value={selectedHunterCategory} onValueChange={setSelectedHunterCategory}>
+                <SelectTrigger className="h-9 text-sm bg-white">
+                  <SelectValue placeholder="Tous les statuts" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Tous les statuts</SelectItem>
+                  <SelectItem value="resident">Résident</SelectItem>
+                  <SelectItem value="touriste">Touriste</SelectItem>
+                  <SelectItem value="coutumier">Coutumier</SelectItem>
+                  <SelectItem value="amodiataire">Amodiataire</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          ) : (
+            <>
+              <div className="space-y-1">
+                <Label htmlFor="operation" className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Opération</Label>
+                <Select value={selectedOperation} onValueChange={setSelectedOperation}>
+                  <SelectTrigger className="h-9 text-sm bg-white">
+                    <SelectValue placeholder="Toutes les opérations" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">Tous les statuts</SelectItem>
-                    <SelectItem value="resident">Résident</SelectItem>
-                    <SelectItem value="touriste">Touriste</SelectItem>
-                    <SelectItem value="coutumier">Coutumier</SelectItem>
-                    <SelectItem value="amodiataire">Amodiataire</SelectItem>
+                    <SelectItem value="all">Toutes les opérations</SelectItem>
+                    {uniqueOperations.map((operation) => (
+                      <SelectItem key={operation} value={operation}>
+                        {getOperationName(operation)}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
-            ) : (
-              <>
-                <div className="space-y-2">
-                  <Label htmlFor="operation">Opération</Label>
-                  <Select value={selectedOperation} onValueChange={setSelectedOperation}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Toutes les opérations" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">Toutes les opérations</SelectItem>
-                      {uniqueOperations.map((operation) => (
-                        <SelectItem key={operation} value={operation}>
-                          {getOperationName(operation)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
 
-                <div className="space-y-2">
-                  <Label htmlFor="entityType">Type d&apos;entité</Label>
-                  <Select value={selectedEntityType} onValueChange={setSelectedEntityType}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Tous les types" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">Tous les types</SelectItem>
-                      {uniqueEntityTypes.map((entityType) => (
-                        <SelectItem key={entityType} value={entityType}>
-                          {getEntityTypeName(entityType)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </>
-            )}
-
-            <div className="space-y-2">
-              <Label htmlFor="date">Date</Label>
-              <div className="relative">
-                <Calendar className="absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" />
-                <Input
-                  id="date"
-                  type="date"
-                  className="pl-8"
-                  value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value)}
-                />
+              <div className="space-y-1">
+                <Label htmlFor="entityType" className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Type d&apos;entité</Label>
+                <Select value={selectedEntityType} onValueChange={setSelectedEntityType}>
+                  <SelectTrigger className="h-9 text-sm bg-white">
+                    <SelectValue placeholder="Tous les types" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Tous les types</SelectItem>
+                    {uniqueEntityTypes.map((entityType) => (
+                      <SelectItem key={entityType} value={entityType}>
+                        {getEntityTypeName(entityType)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
+            </>
+          )}
+
+          <div className="space-y-1">
+            <Label htmlFor="date" className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Date</Label>
+            <div className="relative">
+              <Calendar className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Input
+                id="date"
+                type="date"
+                className="pl-8 h-9 text-sm bg-white"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+              />
             </div>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
       <Tabs
         defaultValue="all"
@@ -734,12 +718,12 @@ export default function History() {
           setSelectedHunterCategory("all");
         }}
       >
-        <TabsList className="grid grid-cols-2 sm:flex sm:flex-nowrap w-full mb-6 h-auto gap-1.5 bg-slate-100/90 p-1.5 rounded-xl border border-slate-200/80">
+        <TabsList className="grid grid-cols-2 sm:flex sm:flex-nowrap w-full h-auto gap-1 bg-slate-200/70 p-1 rounded-xl">
           {tabsConfig.map((t) => (
             <TabsTrigger
               key={t.value}
               value={t.value}
-              className="sm:flex-1 rounded-lg py-2 text-slate-600 transition-colors border border-transparent hover:text-emerald-800 hover:bg-emerald-50/70 data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-900 data-[state=active]:border-emerald-300 data-[state=active]:font-semibold data-[state=active]:shadow-sm"
+              className="sm:flex-1 rounded-lg py-1.5 text-xs sm:text-sm text-slate-600 transition-colors border border-transparent hover:text-emerald-800 hover:bg-white/60 data-[state=active]:bg-white data-[state=active]:text-emerald-900 data-[state=active]:font-semibold data-[state=active]:shadow-2xs"
             >
               {t.label}
             </TabsTrigger>
@@ -747,7 +731,7 @@ export default function History() {
         </TabsList>
       </Tabs>
 
-      <Card className="overflow-hidden">
+      <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs overflow-hidden">
         {isDeclarationsTab ? (
           <div
             ref={declarationsWindow.scrollRef}
@@ -1005,7 +989,7 @@ export default function History() {
             <span className="text-[11px] text-slate-400">Liste continue</span>
           </div>
         )}
-      </Card>
+      </div>
     </div>
   );
 }

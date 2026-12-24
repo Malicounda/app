@@ -286,7 +286,7 @@ export default function SessionLockOverlay({
               <WifiOff className="h-3.5 w-3.5 shrink-0" />
               <span>
                 {offlineUnlockReady
-                  ? "Mode hors-ligne · Déverrouillage local actif"
+                  ? "Mode hors-ligne"
                   : "Hors-ligne · Connexion initiale requise"}
               </span>
             </div>

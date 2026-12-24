@@ -393,83 +393,92 @@ export default function AgentsPage() {
   }
 
   return (
-    <div className="space-y-6 main-content-area">
-      <Card>
-        <CardHeader>
-          <div className="flex justify-between items-center mb-2">
-            <div />
-              <div className="flex items-center space-x-2">
-                <Button className="bg-black hover:bg-black/90 text-white" onClick={() => setShowAddForm(true)}>
-                  <UserPlus className="h-4 w-4 mr-2" />
-                  Ajouter un Agent
-                </Button>
-              </div>
+    <div className="space-y-4 py-2 main-content-area">
+      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+          <span className="inline-flex items-center px-2 py-0.5 rounded font-medium bg-green-100 text-green-800">
+            Gestion des Agents
+          </span>
+          <span>• Régionaux: {filteredRegionalAgents.length}</span>
+          <span>• Secteur: {filteredSectorAgents.length}</span>
+        </div>
+        <Button className="bg-black hover:bg-black/90 text-white whitespace-nowrap shrink-0 w-full sm:w-auto" onClick={() => setShowAddForm(true)}>
+          <UserPlus className="h-4 w-4 mr-2 shrink-0" />
+          Ajouter un Agent
+        </Button>
+      </div>
+
+      <Tabs defaultValue="agents" className="space-y-4">
+        <TabsList className="grid w-full sm:w-auto sm:inline-grid grid-cols-2 bg-slate-200/70 p-1 rounded-xl">
+          <TabsTrigger value="agents" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-2xs">
+            Agents Régionaux ({filteredRegionalAgents.length})
+          </TabsTrigger>
+          <TabsTrigger value="subagents" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-2xs">
+            Agents Secteur ({filteredSectorAgents.length})
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="agents" className="space-y-4 mt-0">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-white p-3 rounded-lg border border-slate-200/80 shadow-2xs">
+            <div className="w-full sm:w-1/3">
+              <Input
+                placeholder="Rechercher (nom, email, matricule, région)"
+                className="bg-white h-9 text-sm"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
             </div>
-          </CardHeader>
-          <CardContent>
-            <Tabs defaultValue="agents">
-              <TabsList className="grid w-full grid-cols-2 mb-6">
-                <TabsTrigger value="agents">Agents Régionaux ({filteredRegionalAgents.length})</TabsTrigger>
-                <TabsTrigger value="subagents">Agents Secteur ({filteredSectorAgents.length})</TabsTrigger>
-              </TabsList>
+            <div className="w-full sm:w-1/3">
+              <Select value={filterRegion} onValueChange={setFilterRegion}>
+                <SelectTrigger className="bg-white h-9 text-sm">
+                  <SelectValue placeholder="Filtrer par région" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Toutes les régions</SelectItem>
+                  {regionEnum.map((r: { value: string; label: string }) => (
+                    <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="w-full sm:w-1/3 flex justify-end space-x-2">
+              {showExportCsv && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="whitespace-nowrap shrink-0"
+                  disabled={!canExportCsv}
+                  title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                  onClick={() =>
+                    guardExportCsv(() => {
+                      const header = ["Nom d'utilisateur", "Nom", "Prénom", "Région", "Matricule", "Téléphone", "Email", "Statut"];
+                      const rows = filteredRegionalAgents.map((a) => [
+                        a.username || "",
+                        a.lastName || "",
+                        a.firstName || "",
+                        a.region || "",
+                        a.matricule || "",
+                        a.phone || "",
+                        a.email || "",
+                        a.isSuspended ? "Suspendu" : "Actif",
+                      ]);
+                      exportArrayToCsv("agents_regionaux.csv", header, rows);
+                    })
+                  }
+                >
+                  <FileDown className="h-4 w-4 mr-2 shrink-0" />
+                  Exporter
+                </Button>
+              )}
+            </div>
+          </div>
 
-            <TabsContent value="agents" className="space-y-4 pt-4">
-              <div className="flex flex-col sm:flex-row gap-4">
-                <div className="w-full sm:w-1/3">
-                  <Input
-                    placeholder="Rechercher (nom, email, matricule, région)"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                  />
-                </div>
-                <div className="w-full sm:w-1/3">
-                  <Select value={filterRegion} onValueChange={setFilterRegion}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Filtrer par région" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">Toutes les régions</SelectItem>
-                      {regionEnum.map((r: { value: string; label: string }) => (
-                        <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="w-full sm:w-1/3 flex justify-end space-x-2">
-                  {showExportCsv && (
-                    <Button
-                      variant="outline"
-                      disabled={!canExportCsv}
-                      title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
-                      onClick={() =>
-                        guardExportCsv(() => {
-                          const header = ["Nom d'utilisateur", "Nom", "Prénom", "Région", "Matricule", "Téléphone", "Email", "Statut"];
-                          const rows = filteredRegionalAgents.map((a) => [
-                            a.username || "",
-                            a.lastName || "",
-                            a.firstName || "",
-                            a.region || "",
-                            a.matricule || "",
-                            a.phone || "",
-                            a.email || "",
-                            a.isSuspended ? "Suspendu" : "Actif",
-                          ]);
-                          exportArrayToCsv("agents_regionaux.csv", header, rows);
-                        })
-                      }
-                    >
-                      <FileDown className="h-4 w-4 mr-2" />
-                      Exporter
-                    </Button>
-                  )}
-                </div>
-              </div>
-
-              <div
-                ref={regionalWindow.scrollRef}
-                onScroll={regionalWindow.onScroll}
-                className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain border rounded-t-md"
-              >
+          <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs overflow-hidden">
+          <div
+            ref={regionalWindow.scrollRef}
+            onScroll={regionalWindow.onScroll}
+            className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-320px))] overflow-y-auto overscroll-y-contain"
+          >
                 <table className="w-full min-w-[780px] table-fixed text-sm divide-y divide-gray-200">
                   <colgroup>
                     <col className="w-[21%]" />
@@ -553,70 +562,75 @@ export default function AgentsPage() {
                   </tbody>
                 </table>
               </div>
-              <div className="px-4 py-2 flex items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50 border border-t-0 rounded-b-md">
+              <div className="px-4 py-2 flex items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50 border-t border-slate-200/80">
                 <span>Total : <strong className="text-slate-900">{filteredRegionalAgents.length}</strong> agent(s) régional(aux)</span>
                 <span className="text-[11px] text-slate-400">Liste continue</span>
               </div>
-            </TabsContent>
+          </div>
+        </TabsContent>
 
-            <TabsContent value="subagents" className="space-y-4 pt-4">
-              <div className="flex flex-col sm:flex-row gap-4">
-                <div className="w-full sm:w-1/3">
-                  <Input
-                    placeholder="Rechercher un agent de secteur..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                  />
-                </div>
-                <div className="w-full sm:w-1/3">
-                  <Select value={filterRegion} onValueChange={setFilterRegion}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Filtrer par région" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">Toutes les régions</SelectItem>
-                      {regionEnum.map((r: { value: string; label: string }) => (
-                        <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="w-full sm:w-1/3 flex justify-end space-x-2">
-                  {showExportCsv && (
-                    <Button
-                      variant="outline"
-                      disabled={!canExportCsv}
-                      title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
-                      onClick={() =>
-                        guardExportCsv(() => {
-                          const header = ["Nom d'utilisateur", "Nom", "Prénom", "Région", "Secteur", "Matricule", "Téléphone", "Email", "Statut"];
-                          const rows = filteredSectorAgents.map((a) => [
-                            a.username || "",
-                            a.lastName || "",
-                            a.firstName || "",
-                            a.region || "",
-                            a.departement || a.zone || "",
-                            a.matricule || "",
-                            a.phone || "",
-                            a.email || "",
-                            a.isSuspended ? "Suspendu" : "Actif",
-                          ]);
-                          exportArrayToCsv("agents_secteur.csv", header, rows);
-                        })
-                      }
-                    >
-                      <FileDown className="h-4 w-4 mr-2" />
-                      Exporter
-                    </Button>
-                  )}
-                </div>
-              </div>
+        <TabsContent value="subagents" className="space-y-4 mt-0">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-white p-3 rounded-lg border border-slate-200/80 shadow-2xs">
+            <div className="w-full sm:w-1/3">
+              <Input
+                placeholder="Rechercher un agent de secteur..."
+                className="bg-white h-9 text-sm"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+            <div className="w-full sm:w-1/3">
+              <Select value={filterRegion} onValueChange={setFilterRegion}>
+                <SelectTrigger className="bg-white h-9 text-sm">
+                  <SelectValue placeholder="Filtrer par région" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Toutes les régions</SelectItem>
+                  {regionEnum.map((r: { value: string; label: string }) => (
+                    <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="w-full sm:w-1/3 flex justify-end space-x-2">
+              {showExportCsv && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="whitespace-nowrap shrink-0"
+                  disabled={!canExportCsv}
+                  title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                  onClick={() =>
+                    guardExportCsv(() => {
+                      const header = ["Nom d'utilisateur", "Nom", "Prénom", "Région", "Secteur", "Matricule", "Téléphone", "Email", "Statut"];
+                      const rows = filteredSectorAgents.map((a) => [
+                        a.username || "",
+                        a.lastName || "",
+                        a.firstName || "",
+                        a.region || "",
+                        a.departement || a.zone || "",
+                        a.matricule || "",
+                        a.phone || "",
+                        a.email || "",
+                        a.isSuspended ? "Suspendu" : "Actif",
+                      ]);
+                      exportArrayToCsv("agents_secteur.csv", header, rows);
+                    })
+                  }
+                >
+                  <FileDown className="h-4 w-4 mr-2 shrink-0" />
+                  Exporter
+                </Button>
+              )}
+            </div>
+          </div>
 
-              <div
-                ref={sectorWindow.scrollRef}
-                onScroll={sectorWindow.onScroll}
-                className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain border rounded-t-md"
-              >
+          <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs overflow-hidden">
+          <div
+            ref={sectorWindow.scrollRef}
+            onScroll={sectorWindow.onScroll}
+            className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-320px))] overflow-y-auto overscroll-y-contain"
+          >
                 <table className="w-full min-w-[820px] table-fixed text-sm divide-y divide-gray-200">
                   <colgroup>
                     <col className="w-[19%]" />
@@ -703,14 +717,13 @@ export default function AgentsPage() {
                   </tbody>
                 </table>
               </div>
-              <div className="px-4 py-2 flex items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50 border border-t-0 rounded-b-md">
+              <div className="px-4 py-2 flex items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50 border-t border-slate-200/80">
                 <span>Total : <strong className="text-slate-900">{filteredSectorAgents.length}</strong> agent(s) de secteur</span>
                 <span className="text-[11px] text-slate-400">Liste continue</span>
               </div>
-            </TabsContent>
-          </Tabs>
-        </CardContent>
-      </Card>
+          </div>
+        </TabsContent>
+      </Tabs>
 
       <Dialog open={showDetails} onOpenChange={setShowDetails}>
         <DialogContent className="w-[95vw] sm:max-w-xl max-h-[88dvh] overflow-y-auto rounded-2xl">

@@ -393,26 +393,26 @@ export default function AgentsSecteur() {
 
   return (
     <ResponsivePage>
-      <div className="space-y-4">
-      <Card className="border-none shadow-sm">
-        <CardContent className="p-0">
-          {/* En-tête */}
-          <div className="flex flex-col sm:flex-row sm:justify-end sm:items-center gap-3 p-4 border-b border-gray-200">
-            <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
-              <Button variant="outline" className="flex items-center justify-center w-full sm:w-auto" onClick={() => refetch()}>
-                <RefreshCw className="h-4 w-4 mr-2 shrink-0" />
-                Actualiser
-              </Button>
-              <Button
-                className="flex items-center justify-center bg-neutral-900 hover:bg-neutral-800 text-white w-full sm:w-auto"
-                onClick={() => setDialogOpen(true)}
-              >
-                <Plus className="h-4 w-4 mr-2 shrink-0" />
-                Ajouter un Agent Secteur
-              </Button>
+      <div className="space-y-4 py-2">
+        {/* En-tête épuré directement sur le fond neutre */}
+        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+            <span className="inline-flex items-center px-2 py-0.5 rounded font-medium bg-green-100 text-green-800">
+              Agents Secteur
+            </span>
+            <span>• Total: {agentsSecteur.length}</span>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+            <Button
+              className="flex items-center justify-center bg-neutral-900 hover:bg-neutral-800 text-white w-full sm:w-auto whitespace-nowrap shrink-0"
+              onClick={() => setDialogOpen(true)}
+            >
+              <Plus className="h-4 w-4 mr-2 shrink-0" />
+              Ajouter un Agent Secteur
+            </Button>
 
-              {/* Dialogue pour ajouter un agent */}
-              <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+            {/* Dialogue pour ajouter un agent */}
+            <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
                 <DialogContent className="w-[95vw] sm:max-w-[500px] max-h-[90vh] overflow-y-auto">
                   <DialogHeader>
                     <DialogTitle>Ajouter un Agent Secteur</DialogTitle>
@@ -618,13 +618,9 @@ export default function AgentsSecteur() {
             </div>
           </div>
 
-          {/* Section d'information */}
-          <div className="bg-gray-50 p-4 text-sm text-gray-600">
-            Chefs de la division faune rattachés à votre région
-          </div>
-
           {/* Tableau des agents */}
-          <div className="w-full overflow-x-auto border rounded-md">
+          <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs overflow-hidden">
+            <div className="w-full overflow-x-auto">
             <table className="w-full min-w-[900px] text-sm text-left">
               <thead className="bg-gray-100 text-gray-600">
                 <tr>
@@ -726,13 +722,11 @@ export default function AgentsSecteur() {
           </div>
 
           {/* Pied de tableau */}
-
-    {/* Pied de tableau */}
-    <div className="bg-gray-50 p-3 text-sm text-gray-500 text-center border-t border-gray-200">
-      Liste des Agents Secteur
-    </div>
-  </CardContent>
-</Card>
+          <div className="bg-slate-50 px-4 py-2 text-xs text-slate-500 flex items-center justify-between border-t border-slate-200/80">
+            <span>Total : <strong className="text-slate-900">{agentsSecteur.length}</strong> Agent(s) Secteur</span>
+            <span className="text-[11px] text-slate-400">Liste continue</span>
+          </div>
+          </div>
 
 {/* Dialogue de confirmation de suppression */}
 <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>

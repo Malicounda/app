@@ -1562,63 +1562,58 @@ export default function Accounts() {
           {isViewerSuperAdmin && <ExportActionPoliciesCard />}
         </TabsContent>
 
-        <TabsContent value="users" className="mt-0">
-      <Card className="min-w-0 overflow-hidden">
-        <CardHeader className="p-4 sm:p-6">
-          <CardTitle>Gestion des utilisateurs</CardTitle>
-          <CardDescription>
-            Gestion des différents profils d'utilisateurs du système
-          </CardDescription>
-
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 mt-4">
-            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-              <div className="relative flex-1 min-w-[220px] max-w-md">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                <Input
-                  placeholder="Rechercher (nom, email, région, rôle)"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="pl-10"
-                />
-              </div>
-              <Button
-                type="button"
-                variant={onlyOnline ? "default" : "outline"}
-                size="sm"
-                onClick={() => setOnlyOnline((prev) => !prev)}
-                className={`h-10 px-3 gap-2 whitespace-nowrap shrink-0 ${
-                  onlyOnline
-                    ? "bg-emerald-700 hover:bg-emerald-800 text-white"
-                    : "border-emerald-200 text-emerald-800 hover:bg-emerald-50"
-                }`}
-                title="Afficher uniquement les comptes actuellement connectés"
-              >
-                <span
-                  className={`h-2 w-2 rounded-full shrink-0 ${
-                    onlyOnline ? "bg-white animate-pulse" : "bg-emerald-500 animate-pulse"
-                  }`}
-                />
-                <span>En ligne ({onlineUsersCount})</span>
-              </Button>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {showExportCsv && (
+        <TabsContent value="users" className="mt-0 space-y-4">
+          <div className="bg-card rounded-lg border border-border shadow-2xs p-3">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                <div className="relative flex-1 min-w-[220px] max-w-md">
+                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    placeholder="Rechercher (nom, email, région, rôle)"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="pl-10 h-9 text-sm bg-background"
+                  />
+                </div>
                 <Button
-                  variant="outline"
-                  disabled={!canExportCsv}
-                  title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
-                  onClick={handleExport}
-                  className="whitespace-nowrap shrink-0"
+                  type="button"
+                  variant={onlyOnline ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => setOnlyOnline((prev) => !prev)}
+                  className={`h-9 px-3 gap-2 whitespace-nowrap shrink-0 ${
+                    onlyOnline
+                      ? "bg-emerald-700 hover:bg-emerald-800 text-white"
+                      : "border-emerald-200 text-emerald-800 hover:bg-emerald-50"
+                  }`}
+                  title="Afficher uniquement les comptes actuellement connectés"
                 >
-                  <Download className="mr-2 h-4 w-4" />
-                  Exporter (Classeur)
+                  <span
+                    className={`h-2 w-2 rounded-full shrink-0 ${
+                      onlyOnline ? "bg-white animate-pulse" : "bg-emerald-500 animate-pulse"
+                    }`}
+                  />
+                  <span>En ligne ({onlineUsersCount})</span>
                 </Button>
-              )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {showExportCsv && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!canExportCsv}
+                    title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                    onClick={handleExport}
+                    className="h-9 whitespace-nowrap shrink-0"
+                  >
+                    <Download className="mr-2 h-4 w-4 shrink-0" />
+                    Exporter (Classeur)
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
-        </CardHeader>
 
-        <CardContent className="p-0 min-w-0">
+          <div className="bg-card rounded-lg border border-border shadow-2xs overflow-hidden min-w-0">
           <Tabs defaultValue="allUsers">
             <div className="overflow-x-auto">
               <TabsList className="w-full flex justify-start overflow-x-auto whitespace-nowrap gap-2 rounded-none">
@@ -1732,8 +1727,7 @@ export default function Accounts() {
         onClose={() => setIsAddAgentDialogOpen(false)}
       />
           </Tabs>
-        </CardContent>
-      </Card>
+          </div>
         </TabsContent>
 
         <TabsContent value="menus" className="mt-0">

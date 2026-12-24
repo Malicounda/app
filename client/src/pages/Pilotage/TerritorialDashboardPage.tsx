@@ -1,6 +1,14 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import LicenseDialog from "@/components/layout/LicenseDialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAuth } from "@/contexts/AuthContext";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
@@ -11,9 +19,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Bell,
+  ChevronDown,
   Download,
   FileSpreadsheet,
   Globe,
+  Info,
   Loader2,
   LogOut,
   Map as MapIcon,
@@ -146,7 +156,22 @@ export default function TerritorialDashboardPage() {
   const [chasseSubTab, setChasseSubTab] = useState<ChasseSubTab>("synthese");
   const [alerteSubTab, setAlerteSubTab] = useState<AlerteSubTab>("synthese");
   const [refreshing, setRefreshing] = useState(false);
+  const [licenseOpen, setLicenseOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
   const [smsReplyTarget, setSmsReplyTarget] = useState<{ identifier: string; label: string } | null>(null);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
   const [liveUnreadSmsCount, setLiveUnreadSmsCount] = useState<number | null>(null);
   const [liveUnreadAlertsCount, setLiveUnreadAlertsCount] = useState<number | null>(null);
   const { showExportCsv: showPilotageExport, canExportCsv: canPilotageExport, guardExportCsv: guardPilotageExport } = useActionPolicy("pilotage");
@@ -601,50 +626,98 @@ export default function TerritorialDashboardPage() {
         </div>
       </div>
 
-      {/* Droite : Identité + Actualiser + Déconnexion */}
+      {/* Droite : Actualiser + Menu Identité (En ligne, À propos, Déconnexion) */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        {displayUserName && (
-          <div className="hidden sm:inline-flex items-center gap-2 rounded-full bg-slate-100/90 border border-slate-200/80 pl-1.5 pr-3.5 py-1 text-left">
-            <div className="w-7 h-7 rounded-full bg-slate-200/90 text-slate-700 flex items-center justify-center shrink-0">
-              <User className="h-3.5 w-3.5" aria-hidden />
-            </div>
-            <div className="leading-tight min-w-0">
-              <div className="text-xs font-semibold text-slate-900 whitespace-nowrap truncate max-w-[180px]">
-                {resolvedGrade ? `${resolvedGrade} ` : ""}
-                {scope?.fullName || displayUserName}
-              </div>
-              {scope?.roleMetierLabel && (
-                <div className="text-[10px] text-slate-500 whitespace-nowrap truncate max-w-[180px]">
-                  {scope.roleMetierLabel}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
         <button
           type="button"
           onClick={handleRefreshAll}
           disabled={refreshing}
           title="Actualiser les données"
           aria-label="Actualiser les données"
-          className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors disabled:opacity-60"
+          className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
         >
           <RefreshCw className={`h-3.5 w-3.5 text-slate-500 ${refreshing ? "animate-spin" : ""}`} />
           <span className="hidden lg:inline">Actualiser</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => logout()}
-          title="Déconnexion"
-          aria-label="Déconnexion"
-          className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3.5 rounded-lg bg-red-500 hover:bg-red-600 active:scale-[0.98] text-white text-xs font-semibold shadow-xs transition-all"
-        >
-          <LogOut className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Déconnexion</span>
-        </button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label="Menu du compte"
+              title={`${resolvedGrade ? `${resolvedGrade} ` : ""}${scope?.fullName || displayUserName || user?.username || "Utilisateur"}`}
+              className="inline-flex items-center gap-2 rounded-full bg-slate-100/90 hover:bg-slate-200/75 border border-slate-200/80 pl-1.5 pr-2.5 sm:pr-3 py-1 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-[#0b5d3f]/20 shrink-0"
+            >
+              <div className="w-7 h-7 rounded-full bg-slate-200/90 text-slate-700 flex items-center justify-center shrink-0">
+                <User className="h-3.5 w-3.5" aria-hidden />
+              </div>
+              <div className="hidden sm:block leading-tight min-w-0">
+                <div className="text-xs font-semibold text-slate-900 whitespace-nowrap truncate max-w-[180px]">
+                  {resolvedGrade ? `${resolvedGrade} ` : ""}
+                  {scope?.fullName || displayUserName || user?.username || "Utilisateur"}
+                </div>
+                {scope?.roleMetierLabel && (
+                  <div className="text-[10px] text-slate-500 whitespace-nowrap truncate max-w-[180px]">
+                    {scope.roleMetierLabel}
+                  </div>
+                )}
+              </div>
+              <ChevronDown className="h-3.5 w-3.5 text-slate-500 shrink-0" aria-hidden />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            sideOffset={8}
+            className="w-52 z-[260] rounded-xl p-1.5 shadow-lg border border-slate-200"
+          >
+            <div className="px-2.5 py-2 space-y-1.5">
+              <div className="sm:hidden min-w-0">
+                <div className="text-xs font-bold text-slate-900 truncate">
+                  {resolvedGrade ? `${resolvedGrade} ` : ""}
+                  {scope?.fullName || displayUserName || user?.username || "Utilisateur"}
+                </div>
+                {scope?.roleMetierLabel && (
+                  <div className="text-[11px] text-slate-500 truncate">
+                    {scope.roleMetierLabel}
+                  </div>
+                )}
+              </div>
+              <div
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                  isOnline
+                    ? "border-emerald-200/90 bg-emerald-50/90 text-emerald-700"
+                    : "border-red-200/90 bg-red-50/90 text-red-700"
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full shrink-0 ${
+                    isOnline ? "bg-emerald-500" : "bg-red-500"
+                  }`}
+                  aria-hidden
+                />
+                <span>{isOnline ? "En ligne" : "Hors ligne"}</span>
+              </div>
+            </div>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={() => setLicenseOpen(true)}
+              className="gap-2 cursor-pointer rounded-lg text-xs"
+            >
+              <Info className="h-3.5 w-3.5 text-slate-600 shrink-0" />
+              <span>À propos</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={() => logout()}
+              className="gap-2 cursor-pointer rounded-lg text-xs font-semibold text-red-600 focus:text-red-700 focus:bg-red-50"
+            >
+              <LogOut className="h-3.5 w-3.5 shrink-0" />
+              <span>Déconnexion</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
+      <LicenseDialog isOpen={licenseOpen} onClose={() => setLicenseOpen(false)} />
     </div>
   );
 

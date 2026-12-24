@@ -328,66 +328,65 @@ export default function Permits() {
           </Button>
         </div>
 
-        <Card className="border border-gray-200">
-          <CardContent className="p-4">
-            <div className="flex flex-col sm:flex-row space-y-3 sm:space-y-0 items-center">
-              <div className="w-full sm:flex-1 px-2">
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                  <Input
-                    type="text"
-                    placeholder="Rechercher (N° permis, N° quittance, N° pièce, nom, téléphone)"
-                    className="pl-10 pr-10"
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                  />
-                  {searchTerm && (
-                    <button
-                      onClick={() => setSearchTerm("")}
-                      className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600 focus:outline-none"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="w-full sm:w-auto px-2 flex flex-wrap items-center gap-2 justify-end">
-                <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as any)}>
-                  <SelectTrigger className="w-32">
-                    <SelectValue placeholder="Statut" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">Tous</SelectItem>
-                    <SelectItem value="active">Actifs</SelectItem>
-                    <SelectItem value="suspended">Suspendus</SelectItem>
-                  </SelectContent>
-                </Select>
-                <Button
-                  variant="default"
-                  className="px-3 py-2 text-sm"
-                  onClick={handleSearch}
-                >
-                  Rechercher
-                </Button>
-                {showExportCsv && (
-                  <Button
-                    variant="outline"
-                    className="flex items-center gap-2 px-3 py-2 text-sm"
-                    disabled={!canExportCsv}
-                    title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
-                    onClick={handleExportCsv}
+        <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs p-3">
+          <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
+            <div className="w-full sm:max-w-md">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-slate-400 h-4 w-4" />
+                <Input
+                  type="text"
+                  placeholder="Rechercher (N° permis, N° quittance, N° pièce, nom, téléphone)"
+                  className="pl-10 pr-10 h-9 text-sm bg-white"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                />
+                {searchTerm && (
+                  <button
+                    onClick={() => setSearchTerm("")}
+                    className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600 focus:outline-none"
                   >
-                    <FileDown className="h-4 w-4" />
-                    CSV
-                  </Button>
+                    <X className="h-4 w-4" />
+                  </button>
                 )}
               </div>
             </div>
-          </CardContent>
-        </Card>
+            <div className="w-full sm:w-auto flex flex-wrap items-center gap-2 justify-end">
+              <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as any)}>
+                <SelectTrigger className="w-32 h-9 text-xs sm:text-sm bg-white">
+                  <SelectValue placeholder="Statut" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Tous</SelectItem>
+                  <SelectItem value="active">Actifs</SelectItem>
+                  <SelectItem value="suspended">Suspendus</SelectItem>
+                </SelectContent>
+              </Select>
+              <Button
+                variant="default"
+                size="sm"
+                className="h-9 px-3 text-xs sm:text-sm whitespace-nowrap shrink-0"
+                onClick={handleSearch}
+              >
+                Rechercher
+              </Button>
+              {showExportCsv && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="flex items-center gap-1.5 h-9 px-3 text-xs sm:text-sm whitespace-nowrap shrink-0"
+                  disabled={!canExportCsv}
+                  title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                  onClick={handleExportCsv}
+                >
+                  <FileDown className="h-4 w-4 shrink-0" />
+                  CSV
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
 
-        <Card>
-          <CardContent className="p-0">
+        <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs overflow-hidden">
             {isLoading ? (
               <div className="p-8 text-center">Chargement des permis...</div>
             ) : error ? (
@@ -487,8 +486,7 @@ export default function Permits() {
             ) : (
               <div className="p-8 text-center text-gray-500">Aucun permis trouvé</div>
             )}
-          </CardContent>
-        </Card>
+        </div>
       </div>
 
       {/* Add Permit Form Modal */}

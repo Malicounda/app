@@ -54,3 +54,14 @@ description: Règles permanentes d'ergonomie UI/UX pour SCODI (textes des bouton
 16. **Aucune esperluette (`&`) à la place du mot « et » dans toute l'application** :
    - Ne jamais utiliser l'esperluette `&` (ni `&amp;`) comme raccourci pour le mot « et » dans les titres, onglets, boutons, libellés, infobulles, descriptions, messages d'erreur/toast, PDF, e-mails ou documentations de l'application.
    - Toujours écrire **« et »** (ou **« ET »** dans un titre tout en majuscules) en toutes lettres sur l'ensemble des pages existantes et futures.
+17. **Présentation épurée directe sur le fond neutre sans grande carte englobante et raccourcis intégrés dans l'en-tête fin (tous comptes et domaines)** :
+   - Ne jamais enfermer toute une page de liste ou de tableau (barre d'actions, onglets, barre de recherche et tableau/liste) dans un grand conteneur `<Card>` blanc englobant qui crée un effet « boîte dans une boîte ».
+   - Suivre le modèle de référence de la page Chasseurs (`client/src/pages/Profile/Hunters.tsx`) sur tous les comptes (SuperAdmin, Administrateur, Agent Régional, Agent Secteur et nouveaux domaines) :
+     1. Ligne d'en-tête et bouton d'action principal posés directement sur le fond neutre (`#f4f6f9`).
+     2. Bandeau de recherche et filtres autonome (`bg-white rounded-lg border border-slate-200/80 shadow-2xs p-3`, ou `bg-card border-border` pour les pages compatibles thème sombre SuperAdmin).
+     3. Conteneur de tableau ou de liste autonome directement dessous (`bg-white rounded-lg border border-slate-200/80 shadow-2xs overflow-hidden`), sans double bordure ni marge superflue.
+   - Intégrer les boutons de raccourcis rapides directement au centre de l'en-tête principal (`Header.tsx` via `Navbar.tsx`) sur une seule ligne compacte sans jamais augmenter l'épaisseur fixe de l'en-tête (`h-10` sur Desktop Electron, `h-12` sur Web) ni empiler une deuxième barre de navigation grise en dessous.
+18. **Standard du menu compte et déconnexion dans les en-têtes dédiés (Superviseur, Amodiataire et futurs domaines)** :
+   - Ne jamais afficher un gros bouton rouge `Déconnexion` isolé dans la barre d'en-tête lorsqu'un bouton identité utilisateur est présent : placer **`Actualiser`** à gauche et la **pilule identité cliquable** tout à droite (avec chevron discret).
+   - Ne pas répéter le nom ni la fonction à l'intérieur de la liste déroulante lorsque ces informations sont déjà visibles sur le bouton déclencheur (n'afficher l'identité dans la liste qu'en repli mobile `sm:hidden`).
+   - Structurer systématiquement la liste déroulante avec : l'indicateur réseau dynamique (`● En ligne` vert / `● Hors ligne` rouge), un bouton **`À propos`** ouvrant `LicenseDialog` (licence officielle SYSCoDi), puis **`Déconnexion`** en bas.

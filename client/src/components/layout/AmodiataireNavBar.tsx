@@ -1,3 +1,11 @@
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import LicenseDialog from "@/components/layout/LicenseDialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { useUnreadMessagesCount } from "@/lib/hooks/useUnreadMessages";
@@ -5,14 +13,17 @@ import { useUnreadNotificationsCount } from "@/lib/hooks/useUnreadNotifications"
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
+  ChevronDown,
+  Info,
   LayoutDashboard,
   LogOut,
   Map as MapIcon,
   MessageSquare,
   RefreshCw,
+  User,
   UserCircle,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 
 interface AmodiataireNavBarProps {
@@ -21,10 +32,30 @@ interface AmodiataireNavBarProps {
 
 export default function AmodiataireNavBar({ smsChatOpen = false }: AmodiataireNavBarProps) {
   const [location, setLocation] = useLocation();
-  const { logout } = useAuth();
+  const { user, logout } = useAuth();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [refreshing, setRefreshing] = useState(false);
+  const [licenseOpen, setLicenseOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
+  const displayUserName =
+    `${user?.firstName ?? ""} ${typeof user?.lastName === "string" ? user.lastName.toUpperCase() : ""}`.trim() ||
+    user?.username ||
+    "Amodiataire";
 
   const { data: unreadAlertsData } = useUnreadNotificationsCount();
   const unreadAlerts = unreadAlertsData?.count ?? 0;
@@ -161,7 +192,7 @@ export default function AmodiataireNavBar({ smsChatOpen = false }: AmodiataireNa
           })}
         </nav>
 
-        {/* Droite : Actualiser + Déconnexion */}
+        {/* Droite : Actualiser + Menu Identité (En ligne, À propos, Déconnexion) */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
@@ -169,24 +200,81 @@ export default function AmodiataireNavBar({ smsChatOpen = false }: AmodiataireNa
             disabled={refreshing}
             title="Actualiser les données"
             aria-label="Actualiser les données"
-            className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg border border-white/25 bg-white hover:bg-emerald-50 text-[#005a1e] text-xs font-semibold shadow-xs transition-colors disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg border border-white/25 bg-white hover:bg-emerald-50 text-[#005a1e] text-xs font-semibold shadow-xs transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
             <span className="hidden md:inline">Actualiser</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => logout()}
-            title="Déconnexion"
-            aria-label="Déconnexion"
-            className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 sm:px-3.5 rounded-lg bg-red-500 hover:bg-red-600 active:scale-[0.98] text-white text-xs font-semibold shadow-xs transition-all"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Déconnexion</span>
-          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label="Menu du compte"
+                title={displayUserName}
+                className="inline-flex items-center gap-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 pl-1 pr-2.5 py-0.5 text-left text-white transition-colors focus:outline-none focus:ring-2 focus:ring-amber-300/60 shrink-0"
+              >
+                <div className="w-7 h-7 rounded-full bg-white/20 text-white flex items-center justify-center shrink-0">
+                  <User className="h-3.5 w-3.5" aria-hidden />
+                </div>
+                <div className="hidden sm:block leading-tight min-w-0">
+                  <div className="text-xs font-semibold text-white whitespace-nowrap truncate max-w-[160px]">
+                    {displayUserName}
+                  </div>
+                  <div className="text-[10px] text-emerald-100/90 whitespace-nowrap truncate max-w-[160px]">
+                    Amodiataire
+                  </div>
+                </div>
+                <ChevronDown className="h-3.5 w-3.5 text-white/90 shrink-0" aria-hidden />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              sideOffset={8}
+              className="w-52 z-[260] rounded-xl p-1.5 shadow-lg border border-slate-200"
+            >
+              <div className="px-2.5 py-2 space-y-1.5">
+                <div className="sm:hidden min-w-0">
+                  <div className="text-xs font-bold text-slate-900 truncate">{displayUserName}</div>
+                  <div className="text-[11px] text-slate-500 truncate">Amodiataire</div>
+                </div>
+                <div
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                    isOnline
+                      ? "border-emerald-200/90 bg-emerald-50/90 text-emerald-700"
+                      : "border-red-200/90 bg-red-50/90 text-red-700"
+                  }`}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full shrink-0 ${
+                      isOnline ? "bg-emerald-500" : "bg-red-500"
+                    }`}
+                    aria-hidden
+                  />
+                  <span>{isOnline ? "En ligne" : "Hors ligne"}</span>
+                </div>
+              </div>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() => setLicenseOpen(true)}
+                className="gap-2 cursor-pointer rounded-lg text-xs"
+              >
+                <Info className="h-3.5 w-3.5 text-slate-600 shrink-0" />
+                <span>À propos</span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() => logout()}
+                className="gap-2 cursor-pointer rounded-lg text-xs font-semibold text-red-600 focus:text-red-700 focus:bg-red-50"
+              >
+                <LogOut className="h-3.5 w-3.5 shrink-0" />
+                <span>Déconnexion</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </header>
+      <LicenseDialog isOpen={licenseOpen} onClose={() => setLicenseOpen(false)} />
 
       {/* Barre fixe inférieure (Mobile uniquement) */}
       {!smsChatOpen && (

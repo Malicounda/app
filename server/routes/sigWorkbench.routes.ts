@@ -1211,6 +1211,219 @@ router.post('/analyze', async (req: Request, res: Response) => {
   }
 });
 
+// 8b. Fusion multi-couches (2 ou plusieurs couches : regroupement d'entités ou dissolution PostGIS ST_UnaryUnion)
+const mergeSchema = z.object({
+  sources: z
+    .array(
+      z.object({
+        kind: z.enum(['work_layer', 'temp_layer', 'official']),
+        id: z.number().int().optional(),
+        key: z.string().optional(),
+        name: z.string().min(1).max(160),
+        geojson: z.any().optional(),
+      })
+    )
+    .min(2),
+  dissolve: z.boolean().optional().default(false),
+  resultName: z.string().max(120).optional(),
+  outputColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().default('#0b5d3f'),
+});
+
+router.post('/merge', async (req: Request, res: Response) => {
+  const user = requireSigAccess(req, res);
+  if (!user) return;
+  try {
+    await ensureSigWorkLayersTable();
+    const parsed = mergeSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Sélectionnez au moins 2 couches à fusionner.' });
+    }
+    const { sources, dissolve, resultName } = parsed.data;
+    const isAdminUser = ['admin', 'superadmin', 'super-admin'].includes(user.role);
+
+    const collectedFeatures: Array<{ type: 'Feature'; geometry: any; properties: Record<string, any> }> = [];
+    const mergedNames: string[] = [];
+
+    for (const src of sources) {
+      const cleanSrcName = normalizeOriginalFilename(src.name);
+      if (src.kind === 'temp_layer') {
+        const feats = Array.isArray(src.geojson?.features) ? src.geojson.features : [];
+        if (feats.length === 0) continue;
+        mergedNames.push(cleanSrcName);
+        for (const f of feats) {
+          if (!f?.geometry) continue;
+          const props = { ...(f.properties || {}) };
+          if (!props.couche_source) props.couche_source = cleanSrcName;
+          collectedFeatures.push({ type: 'Feature', geometry: f.geometry, properties: props });
+        }
+      } else if (src.kind === 'work_layer' && src.id && src.id > 0) {
+        const row = extractRows(await db.execute(sql`SELECT * FROM sig_work_layers WHERE id = ${src.id} LIMIT 1`))[0];
+        if (!row) continue;
+        if (!isAdminUser && Number(row.owner_user_id) !== user.id) continue;
+        const formatted = formatWorkLayerRow(row);
+        const feats = Array.isArray(formatted.geojson?.features) ? formatted.geojson.features : [];
+        if (feats.length === 0) continue;
+        mergedNames.push(formatted.name);
+        for (const f of feats) {
+          if (!f?.geometry) continue;
+          const props = { ...(f.properties || {}) };
+          if (!props.couche_source) props.couche_source = formatted.name;
+          collectedFeatures.push({ type: 'Feature', geometry: f.geometry, properties: props });
+        }
+      } else if (src.kind === 'official' && src.key) {
+        const rawKey = src.key;
+        let tableName = '';
+        let geomExpr = '';
+        let notNullExpr = '';
+        let labelExpr = '';
+        let extraWhere = '1=1';
+
+        if (rawKey.startsWith('protected_type:')) {
+          const typeSlug = sanitizeTypeSlug(rawKey.slice('protected_type:'.length));
+          if (!typeSlug) continue;
+          const cols = await getTableColumns('protected_zones');
+          const has4326 = cols.has('geom_4326');
+          const hasGeom = cols.has('geom');
+          if (!has4326 && !hasGeom) continue;
+          tableName = 'protected_zones';
+          geomExpr = has4326 && hasGeom ? 'COALESCE(t.geom_4326, t.geom)' : has4326 ? 't.geom_4326' : 't.geom';
+          notNullExpr = has4326 && hasGeom ? '(t.geom_4326 IS NOT NULL OR t.geom IS NOT NULL)' : `${geomExpr} IS NOT NULL`;
+          labelExpr = `COALESCE(t.name, t."type", 'Zone protégée')`;
+          extraWhere = `LOWER(REGEXP_REPLACE(COALESCE(t."type", ''), '[^a-zA-Z0-9]+', '_', 'g')) = '${typeSlug}'`;
+        } else if (rawKey.startsWith('hunting_type:')) {
+          const typeSlug = sanitizeTypeSlug(rawKey.slice('hunting_type:'.length));
+          if (!typeSlug) continue;
+          const cols = await getTableColumns('hunting_zones');
+          const has4326 = cols.has('geom_4326');
+          const hasGeom = cols.has('geom');
+          if (!has4326 && !hasGeom) continue;
+          tableName = 'hunting_zones';
+          geomExpr = has4326 && hasGeom ? 'COALESCE(t.geom_4326, t.geom)' : has4326 ? 't.geom_4326' : 't.geom';
+          notNullExpr = has4326 && hasGeom ? '(t.geom_4326 IS NOT NULL OR t.geom IS NOT NULL)' : `${geomExpr} IS NOT NULL`;
+          labelExpr = `COALESCE(t.name, t.nom, 'Zone de chasse')`;
+          extraWhere = `LOWER(REGEXP_REPLACE(COALESCE(t."type", t.zone_type, ''), '[^a-zA-Z0-9]+', '_', 'g')) = '${typeSlug}'`;
+        } else {
+          const cfg = OFFICIAL_TARGET_LAYERS[rawKey];
+          if (!cfg) continue;
+          const cols = await getTableColumns(cfg.table);
+          const foundGeom = cfg.geomCandidates.find((c) => cols.has(c));
+          if (!foundGeom) continue;
+          tableName = cfg.table;
+          geomExpr = `t.${foundGeom}`;
+          notNullExpr = `t.${foundGeom} IS NOT NULL`;
+          labelExpr = cfg.labelExpr.replace(/\b(nom|name|"type")\b/g, 't.$1');
+        }
+
+        const normGeomExpr = buildNormalizedGeomExpr(geomExpr);
+        const offRows = extractRows(
+          await db.execute(sql`
+            SELECT
+              ${sql.raw(labelExpr)} AS feat_name,
+              ST_AsGeoJSON(${sql.raw(normGeomExpr)}) AS geom_json
+            FROM ${sql.raw(tableName)} t
+            WHERE ${sql.raw(notNullExpr)} AND ${sql.raw(extraWhere)}
+            LIMIT 400
+          `)
+        );
+        if (offRows.length === 0) continue;
+        mergedNames.push(cleanSrcName);
+        for (const r of offRows) {
+          if (!r.geom_json) continue;
+          collectedFeatures.push({
+            type: 'Feature',
+            geometry: JSON.parse(String(r.geom_json)),
+            properties: {
+              nom: repairMojibakeString(String(r.feat_name || cleanSrcName)),
+              couche_source: cleanSrcName,
+            },
+          });
+        }
+      }
+    }
+
+    if (collectedFeatures.length === 0) {
+      return res.status(400).json({ message: 'Aucune géométrie valide trouvée dans les couches sélectionnées.' });
+    }
+
+    const finalName = normalizeOriginalFilename(
+      resultName?.trim() || `fusion_${mergedNames.slice(0, 2).join('_')}`
+    ).slice(0, 120);
+
+    const rawCollection = { type: 'FeatureCollection', features: collectedFeatures };
+    const rawGeoStr = JSON.stringify(rawCollection);
+
+    if (dissolve) {
+      const dissolvedRows = extractRows(
+        await db.execute(sql`
+          WITH feats AS (
+            SELECT ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326))) AS g
+            FROM jsonb_array_elements((${rawGeoStr}::jsonb)->'features') AS f
+            WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+          ),
+          unioned AS (
+            SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(g))) AS g
+            FROM feats
+            WHERE g IS NOT NULL AND NOT ST_IsEmpty(g)
+          )
+          SELECT
+            ST_AsGeoJSON(g) AS geom_json,
+            ${sql.raw(buildAreaHaExpr('g'))}::float8 AS area_ha,
+            ${sql.raw(buildPerimKmExpr('g'))}::float8 AS perim_km
+          FROM unioned
+          WHERE g IS NOT NULL AND NOT ST_IsEmpty(g)
+        `)
+      );
+      const dRow = dissolvedRows[0];
+      if (!dRow?.geom_json) {
+        return res.status(400).json({ message: 'Impossible de dissoudre les géométries sélectionnées.' });
+      }
+      const areaHa = Number(Number(dRow.area_ha || 0).toFixed(4));
+      const perimKm = Number(Number(dRow.perim_km || 0).toFixed(4));
+      const dissolvedCollection = {
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            geometry: JSON.parse(String(dRow.geom_json)),
+            properties: {
+              nom: finalName,
+              couches_fusionnees: mergedNames.join(', '),
+              nombre_sources: mergedNames.length,
+              surface_ha: areaHa,
+              perimetre_km: perimKm,
+            },
+          },
+        ],
+      };
+      return res.json({
+        operation: 'merge',
+        dissolve: true,
+        resultName: finalName,
+        mergedSourcesCount: mergedNames.length,
+        totalSurfaceHa: areaHa,
+        totalPerimKm: perimKm,
+        featureCount: 1,
+        resultGeoJson: dissolvedCollection,
+      });
+    }
+
+    const metrics = await computeMetricsFromGeoJson(rawGeoStr);
+    return res.json({
+      operation: 'merge',
+      dissolve: false,
+      resultName: finalName,
+      mergedSourcesCount: mergedNames.length,
+      totalSurfaceHa: metrics.surfaceHa,
+      totalPerimKm: metrics.perimeterKm,
+      featureCount: collectedFeatures.length,
+      resultGeoJson: rawCollection,
+    });
+  } catch (err: any) {
+    console.error('[SIG-WORKBENCH] merge failed:', err);
+    return res.status(500).json({ message: err?.message || 'Erreur lors de la fusion des couches PostGIS.' });
+  }
+});
+
 // 9. Proxy de tuiles cartographiques strictement whitelisté (évite le blocage CORS lors de l'export PNG/PDF)
 router.get('/tile-proxy', async (req: Request, res: Response) => {
   const user = requireSigAccess(req, res);

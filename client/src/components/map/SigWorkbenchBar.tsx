@@ -1,6 +1,8 @@
 import proj4 from 'proj4';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Calculator,
   Check,
   ChevronDown,
@@ -10,6 +12,7 @@ import {
   Download,
   FileUp,
   GripHorizontal,
+  GripVertical,
   Layers,
   Loader2,
   Maximize2,
@@ -73,7 +76,7 @@ export interface SigHighlightState {
   shouldZoom?: boolean;
 }
 
-type SpatialOp = 'intersection' | 'clip';
+type SpatialOp = 'intersection' | 'clip' | 'merge';
 
 interface SigWorkbenchBarProps {
   workLayers: SigWorkLayer[];
@@ -96,6 +99,7 @@ interface SigWorkbenchBarProps {
 const OP_LABELS: Record<SpatialOp, string> = {
   intersection: 'Intersection',
   clip: 'Découpe',
+  merge: 'Fusion',
 };
 
 const FILL_PATTERNS: Array<{ id: SigFillPattern; label: string }> = [
@@ -174,6 +178,38 @@ function saveLayerPointStyleLocal(layerId: number, patch: { pointSymbol?: SigPoi
   } catch {
     // ignore quota errors
   }
+}
+
+const LAYER_ORDER_STORAGE_KEY = 'scodi_sig_layer_order_v1';
+
+function loadSavedLayerOrder(): number[] {
+  try {
+    const raw = localStorage.getItem(LAYER_ORDER_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map((n) => Number(n)).filter((n) => Number.isFinite(n)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLayerOrderLocal(layers: SigWorkLayer[]) {
+  try {
+    localStorage.setItem(LAYER_ORDER_STORAGE_KEY, JSON.stringify(layers.map((l) => l.id)));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function applySavedLayerOrder(layers: SigWorkLayer[]): SigWorkLayer[] {
+  const order = loadSavedLayerOrder();
+  if (order.length === 0) return layers;
+  const rank = new Map(order.map((id, idx) => [id, idx]));
+  return [...layers].sort((a, b) => {
+    const ra = rank.has(a.id) ? (rank.get(a.id) as number) : Number.MAX_SAFE_INTEGER;
+    const rb = rank.has(b.id) ? (rank.get(b.id) as number) : Number.MAX_SAFE_INTEGER;
+    return ra - rb;
+  });
 }
 
 const PointSymbolSwatch: React.FC<{ symbol: SigPointSymbol; color: string; size?: number }> = ({
@@ -538,6 +574,10 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
   const [spatialModalOp, setSpatialModalOp] = useState<SpatialOp | null>(null);
   const [modalSourceId, setModalSourceId] = useState<string>('');
   const [modalTargetKey, setModalTargetKey] = useState<string>('');
+  const [mergeSelectedKeys, setMergeSelectedKeys] = useState<string[]>([]);
+  const [mergeDissolve, setMergeDissolve] = useState<boolean>(false);
+  const [draggedLayerId, setDraggedLayerId] = useState<number | null>(null);
+  const [dragOverLayerId, setDragOverLayerId] = useState<number | null>(null);
   const [modalResultName, setModalResultName] = useState('');
   const [modalOutputColor, setModalOutputColor] = useState('#e11d48');
   const [analyzing, setAnalyzing] = useState(false);
@@ -688,9 +728,10 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
             pointSize: ps.pointSize || l.pointSize || 14,
           };
         });
-        onWorkLayersChange(list);
-        if (list.length > 0 && !selectedLayerId) {
-          setSelectedLayerId(list[0].id);
+        const orderedList = applySavedLayerOrder(list);
+        onWorkLayersChange(orderedList);
+        if (orderedList.length > 0 && !selectedLayerId) {
+          setSelectedLayerId(orderedList[0].id);
         }
       }
     } catch {
@@ -1185,13 +1226,174 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
         .replace(/[^a-z0-9]+/g, '_')
         .replace(/^_|_$/g, '')
         .slice(0, 26);
+
+    if (op === 'merge') {
+      const initialKeys: string[] = [];
+      const primaryKey = defaultSrc.isTemporary ? `temp_layer:${defaultSrc.id}` : `work_layer:${defaultSrc.id}`;
+      initialKeys.push(primaryKey);
+      if (otherLayer) {
+        initialKeys.push(otherLayer.isTemporary ? `temp_layer:${otherLayer.id}` : `work_layer:${otherLayer.id}`);
+      } else if (activeMapTargets[0]?.key) {
+        initialKeys.push(`official:${activeMapTargets[0].key}`);
+      }
+      setMergeSelectedKeys(initialKeys);
+      setMergeDissolve(false);
+      setModalOutputColor('#0b5d3f');
+      setModalResultName(`fusion_${cleanSlug(defaultSrc.name)}_${cleanSlug(targetLabel)}`);
+      setSpatialModalOp('merge');
+      return;
+    }
+
     const prefix = op === 'clip' ? 'decoupe' : 'intersection';
     setModalResultName(`${prefix}_${cleanSlug(defaultSrc.name)}_${cleanSlug(targetLabel)}`);
     setSpatialModalOp(op);
   };
 
+  const moveLayerByDelta = (layerId: number, delta: -1 | 1) => {
+    const idx = workLayersRef.current.findIndex((l) => l.id === layerId);
+    if (idx < 0) return;
+    const targetIdx = idx + delta;
+    if (targetIdx < 0 || targetIdx >= workLayersRef.current.length) return;
+    const nextList = [...workLayersRef.current];
+    const [moved] = nextList.splice(idx, 1);
+    nextList.splice(targetIdx, 0, moved);
+    workLayersRef.current = nextList;
+    saveLayerOrderLocal(nextList);
+    onWorkLayersChange(nextList);
+  };
+
+  const reorderLayerToTarget = (fromId: number, toId: number) => {
+    if (fromId === toId) return;
+    const fromIdx = workLayersRef.current.findIndex((l) => l.id === fromId);
+    const toIdx = workLayersRef.current.findIndex((l) => l.id === toId);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const nextList = [...workLayersRef.current];
+    const [moved] = nextList.splice(fromIdx, 1);
+    nextList.splice(toIdx, 0, moved);
+    workLayersRef.current = nextList;
+    saveLayerOrderLocal(nextList);
+    onWorkLayersChange(nextList);
+  };
+
+  const toggleMergeLayerKey = (key: string) => {
+    setMergeSelectedKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  };
+
   const handleRunSpatialModal = async () => {
     if (!spatialModalOp) return;
+
+    // Mode Fusion multi-couches (2 ou plusieurs couches)
+    if (spatialModalOp === 'merge') {
+      if (mergeSelectedKeys.length < 2) {
+        toast({
+          title: 'Au moins 2 couches requises',
+          description: 'Cochez au minimum deux couches à fusionner.',
+          variant: 'destructive',
+        });
+        return;
+      }
+      setAnalyzing(true);
+      try {
+        await flushPendingGeoJsonPatch();
+        const sources: Array<{
+          kind: 'work_layer' | 'temp_layer' | 'official';
+          id?: number;
+          key?: string;
+          name: string;
+          geojson?: GeoJSON.FeatureCollection;
+        }> = [];
+
+        for (const k of mergeSelectedKeys) {
+          if (k.startsWith('work_layer:') || k.startsWith('temp_layer:')) {
+            const idNum = Number(k.split(':')[1]);
+            const wl = workLayersRef.current.find((l) => l.id === idNum);
+            if (!wl) continue;
+            // Envoyer le GeoJSON courant en mémoire pour inclure toute édition locale ou couche temporaire
+            sources.push({
+              kind: 'temp_layer',
+              id: wl.id,
+              name: wl.name,
+              geojson: wl.geojson,
+            });
+          } else if (k.startsWith('official:')) {
+            const officialKey = k.slice('official:'.length);
+            const target = activeMapTargets.find((t) => t.key === officialKey);
+            sources.push({
+              kind: 'official',
+              key: officialKey,
+              name: target?.label || officialKey,
+            });
+          }
+        }
+
+        if (sources.length < 2) {
+          toast({ title: 'Couches insuffisantes', description: 'Sélectionnez au moins 2 couches valides.', variant: 'destructive' });
+          return;
+        }
+
+        const chosenName = modalResultName.trim() || `Fusion (${sources.length} couches)`;
+        const res = await fetch(resolveApiUrl('/api/sig-workbench/merge'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+          credentials: 'include',
+          body: JSON.stringify({
+            sources,
+            dissolve: mergeDissolve,
+            resultName: chosenName,
+            outputColor: modalOutputColor,
+          }),
+        });
+        const json = await res.json().catch(() => null);
+        if (!res.ok) {
+          toast({ title: 'Fusion échouée', description: json?.message || 'Erreur PostGIS.', variant: 'destructive' });
+          return;
+        }
+        setAnalysisResult(json);
+        setSpatialModalOp(null);
+
+        const feats = json.resultGeoJson?.features || [];
+        if (feats.length > 0) {
+          const totalHa = Number(json.totalSurfaceHa || 0);
+          const totalKm = Number(json.totalPerimKm || 0);
+          const tempLayer: SigWorkLayer = {
+            id: -Date.now(),
+            name: chosenName,
+            sourceFormat: 'GEOJSON',
+            operationType: 'MERGE',
+            referenceLayerKey: null,
+            color: modalOutputColor,
+            fillOpacity: 0.42,
+            labelField: 'nom',
+            showLabels: false,
+            isVisible: true,
+            surfaceHa: totalHa,
+            perimeterKm: totalKm,
+            featureCount: feats.length,
+            geojson: json.resultGeoJson,
+            isTemporary: true,
+          };
+          const nextList = [tempLayer, ...workLayersRef.current];
+          workLayersRef.current = nextList;
+          saveLayerOrderLocal(nextList);
+          onWorkLayersChange(nextList);
+          setSelectedLayerId(tempLayer.id);
+          toast({
+            title: `Fusion terminée : ${chosenName}`,
+            description: `${sources.length} couches fusionnées - ${feats.length} entité(s) - ${totalHa.toLocaleString('fr-FR')} ha - ${totalKm.toLocaleString('fr-FR')} km`,
+          });
+        } else {
+          toast({ title: 'Résultat vide', description: 'Aucune géométrie issue de la fusion.' });
+        }
+      } catch {
+        toast({ title: 'Erreur réseau', description: 'Impossible de fusionner les couches.', variant: 'destructive' });
+      } finally {
+        setAnalyzing(false);
+      }
+      return;
+    }
+
     const srcLayer = workLayers.find((l) => String(l.id) === modalSourceId);
     if (!srcLayer) {
       toast({ title: 'Couche source requise', variant: 'destructive' });
@@ -1559,7 +1761,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                         setStyleMenuOpen(false);
                         setToolsMenuOpen((v) => !v);
                       }}
-                      title="Outils spatiaux (Intersection, Découpe)"
+                      title="Outils spatiaux (Intersection, Découpe, Fusion)"
                       className={`h-8 px-1.5 rounded-lg border flex items-center gap-0.5 transition-colors shrink-0 ${
                         toolsMenuOpen || spatialModalOp
                           ? 'bg-[#0b5d3f] border-[#0b5d3f] text-white shadow-sm'
@@ -1572,7 +1774,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
 
                     {toolsMenuOpen && (
                       <div className="absolute left-0 top-9 z-40 w-44 rounded-xl border border-slate-200 bg-white shadow-xl py-1 overflow-hidden">
-                        {(['intersection', 'clip'] as SpatialOp[]).map((op) => (
+                        {(['intersection', 'clip', 'merge'] as SpatialOp[]).map((op) => (
                           <button
                             key={op}
                             type="button"
@@ -1739,15 +1941,42 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
 
             {/* 2. LISTE DES COUCHES STYLE ARBRE QGIS (déployée par défaut, défilement interne au-delà de la limite basse) */}
             <div className="flex-1 min-h-[120px] rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col">
-              <div className="px-2.5 py-1.5 border-b border-slate-100 flex items-center justify-between shrink-0">
-                <span className="font-bold text-slate-600 uppercase text-[10px] tracking-wide">
+              <div className="px-2.5 py-1.5 border-b border-slate-100 flex items-center justify-between gap-1.5 shrink-0">
+                <span className="font-bold text-slate-600 uppercase text-[10px] tracking-wide truncate">
                   Couches de travail ({workLayers.length})
                 </span>
-                {selectedLayer && (
-                  <span className="text-[10px] text-slate-500 tabular-nums truncate max-w-[195px]">
-                    {selectedLayer.featureCount} ent. - {selectedLayer.surfaceHa.toLocaleString('fr-FR')} ha
-                  </span>
-                )}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {selectedLayer && (
+                    <span className="text-[10px] text-slate-500 tabular-nums truncate max-w-[125px]">
+                      {selectedLayer.featureCount} ent. - {selectedLayer.surfaceHa.toLocaleString('fr-FR')} ha
+                    </span>
+                  )}
+                  {workLayers.length > 1 && (() => {
+                    const selIdx = selectedLayer ? workLayers.findIndex((l) => l.id === selectedLayer.id) : -1;
+                    return (
+                      <div className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5">
+                        <button
+                          type="button"
+                          disabled={selIdx <= 0}
+                          onClick={() => selectedLayer && moveLayerByDelta(selectedLayer.id, -1)}
+                          title="Monter la couche sélectionnée (au-dessus sur la carte)"
+                          className="h-5 w-5 rounded flex items-center justify-center text-slate-600 hover:bg-white hover:text-[#0b5d3f] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={selIdx < 0 || selIdx >= workLayers.length - 1}
+                          onClick={() => selectedLayer && moveLayerByDelta(selectedLayer.id, 1)}
+                          title="Descendre la couche sélectionnée (en dessous sur la carte)"
+                          className="h-5 w-5 rounded flex items-center justify-center text-slate-600 hover:bg-white hover:text-[#0b5d3f] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                      </div>
+                    );
+                  })()}
+                </div>
               </div>
 
               {workLayers.length === 0 ? (
@@ -1756,27 +1985,69 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                 </div>
               ) : (
                 <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100/80">
-                  {workLayers.map((layer) => {
+                  {workLayers.map((layer, layerIdx) => {
                     const isSelected = selectedLayerId === layer.id;
                     const geomKind = getLayerGeometryKind(layer);
                     const layerSelCount = sigHighlight?.layerId === layer.id ? sigHighlight.featureIndices.length : 0;
                     const pat = layer.fillPattern || 'solid';
+                    const isDropTarget = dragOverLayerId === layer.id && draggedLayerId !== null && draggedLayerId !== layer.id;
 
                     return (
                       <div
                         key={layer.id}
+                        draggable={workLayers.length > 1}
+                        onDragStart={(e) => {
+                          setDraggedLayerId(layer.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                          try {
+                            e.dataTransfer.setData('text/plain', String(layer.id));
+                          } catch {}
+                        }}
+                        onDragOver={(e) => {
+                          if (draggedLayerId === null || draggedLayerId === layer.id) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dragOverLayerId !== layer.id) setDragOverLayerId(layer.id);
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverLayerId === layer.id) setDragOverLayerId(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (draggedLayerId !== null && draggedLayerId !== layer.id) {
+                            reorderLayerToTarget(draggedLayerId, layer.id);
+                          }
+                          setDraggedLayerId(null);
+                          setDragOverLayerId(null);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedLayerId(null);
+                          setDragOverLayerId(null);
+                        }}
                         onClick={() => {
                           setSelectedLayerId(layer.id);
                           if (hasActiveSelection && sigHighlight?.layerId !== layer.id) {
                             onHighlightChange?.(null);
                           }
                         }}
-                        className={`group flex items-center gap-2 px-2.5 py-1.5 cursor-pointer transition-colors ${
+                        className={`group flex items-center gap-1.5 px-2 py-1.5 cursor-pointer transition-colors ${
                           isSelected
                             ? 'bg-[#0b5d3f]/10 border-l-2 border-l-[#0b5d3f]'
                             : 'hover:bg-slate-50 border-l-2 border-l-transparent'
+                        } ${draggedLayerId === layer.id ? 'opacity-45' : ''} ${
+                          isDropTarget ? 'ring-2 ring-inset ring-[#0b5d3f]/60 bg-emerald-50/70' : ''
                         }`}
                       >
+                        {/* Poignée glisser-déposer façon QGIS */}
+                        {workLayers.length > 1 && (
+                          <span
+                            title="Glisser pour réordonner la couche (haut = au-dessus sur la carte)"
+                            className="text-slate-300 group-hover:text-slate-500 cursor-grab active:cursor-grabbing shrink-0"
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+
                         {/* Case à cocher visibilité à gauche */}
                         <input
                           type="checkbox"
@@ -1834,7 +2105,32 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                           )}
                         </div>
 
-                        {/* Badge de format à droite */}
+                        {/* Flèches rapides Monter/Descendre + Badge de format à droite */}
+                        {workLayers.length > 1 && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="hidden group-hover:inline-flex items-center gap-0.5 shrink-0"
+                          >
+                            <button
+                              type="button"
+                              disabled={layerIdx === 0}
+                              onClick={() => moveLayerByDelta(layer.id, -1)}
+                              title="Monter cette couche"
+                              className="h-5 w-5 rounded border border-slate-200 bg-white text-slate-600 hover:text-[#0b5d3f] hover:border-emerald-300 disabled:opacity-25 flex items-center justify-center"
+                            >
+                              <ArrowUp className="w-2.5 h-2.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={layerIdx === workLayers.length - 1}
+                              onClick={() => moveLayerByDelta(layer.id, 1)}
+                              title="Descendre cette couche"
+                              className="h-5 w-5 rounded border border-slate-200 bg-white text-slate-600 hover:text-[#0b5d3f] hover:border-emerald-300 disabled:opacity-25 flex items-center justify-center"
+                            >
+                              <ArrowDown className="w-2.5 h-2.5" />
+                            </button>
+                          </div>
+                        )}
                         <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-slate-600 whitespace-nowrap shrink-0">
                           {layer.sourceFormat === 'RESULT' ? 'GEOJSON' : layer.sourceFormat}
                         </span>
@@ -2130,60 +2426,159 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
           </DialogHeader>
 
           <div className="space-y-3 text-xs">
-            <div className="space-y-1">
-              <Label className="text-xs font-medium text-slate-700">Couche source / entité 1</Label>
-              <select
-                value={modalSourceId}
-                onChange={(e) => {
-                  const nextSrc = e.target.value;
-                  setModalSourceId(nextSrc);
-                  if (modalTargetKey === `work_layer:${nextSrc}` || modalTargetKey === `temp_layer:${nextSrc}`) {
-                    setModalTargetKey('');
-                  }
-                }}
-                className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0b5d3f]/30 focus:border-[#0b5d3f]"
-              >
-                {workLayers.map((l) => (
-                  <option key={l.id} value={String(l.id)}>
-                    {l.name} {l.isTemporary ? '(Temp)' : `(${l.sourceFormat})`}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {spatialModalOp === 'merge' ? (
+              <>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-medium text-slate-700">
+                      Couches à fusionner (2 ou plus)
+                    </Label>
+                    <span className="text-[10.5px] font-semibold text-[#0b5d3f]">
+                      {mergeSelectedKeys.length} sélectionnée(s)
+                    </span>
+                  </div>
+                  <div className="max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/50 divide-y divide-slate-100">
+                    {workLayers.map((l) => {
+                      const key = l.isTemporary ? `temp_layer:${l.id}` : `work_layer:${l.id}`;
+                      const checked = mergeSelectedKeys.includes(key);
+                      const kind = getLayerGeometryKind(l);
+                      return (
+                        <label
+                          key={key}
+                          className={`flex items-center gap-2 px-2.5 py-1.5 cursor-pointer transition-colors ${
+                            checked ? 'bg-[#0b5d3f]/10' : 'hover:bg-white'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleMergeLayerKey(key)}
+                            className="h-3.5 w-3.5 rounded accent-[#0b5d3f] shrink-0"
+                          />
+                          <span
+                            className={`w-2.5 h-2.5 shrink-0 border ${kind === 'point' ? 'rounded-full' : 'rounded-[2px]'}`}
+                            style={{ backgroundColor: l.color, borderColor: l.color }}
+                          />
+                          <span className="truncate font-medium text-slate-800 flex-1">{l.name}</span>
+                          <span className="text-[9.5px] text-slate-500 whitespace-nowrap shrink-0">
+                            {l.featureCount} ent. - {l.isTemporary ? 'Temp' : l.sourceFormat}
+                          </span>
+                        </label>
+                      );
+                    })}
+                    {activeMapTargets.map((t) => {
+                      const key = `official:${t.key}`;
+                      const checked = mergeSelectedKeys.includes(key);
+                      return (
+                        <label
+                          key={key}
+                          className={`flex items-center gap-2 px-2.5 py-1.5 cursor-pointer transition-colors ${
+                            checked ? 'bg-[#0b5d3f]/10' : 'hover:bg-white'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleMergeLayerKey(key)}
+                            className="h-3.5 w-3.5 rounded accent-[#0b5d3f] shrink-0"
+                          />
+                          <span className="w-2.5 h-2.5 rounded-[2px] bg-slate-500 shrink-0" />
+                          <span className="truncate font-medium text-slate-700 flex-1">{t.label}</span>
+                          <span className="text-[9.5px] text-slate-400 whitespace-nowrap shrink-0">{t.group}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
 
-            <div className="space-y-1">
-              <Label className="text-xs font-medium text-slate-700">Couche cible / entité 2</Label>
-              <select
-                value={modalTargetKey}
-                onChange={(e) => setModalTargetKey(e.target.value)}
-                className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0b5d3f]/30 focus:border-[#0b5d3f]"
-              >
-                <option value="">Sélectionner une couche cible...</option>
-                {modalTargetOptions.otherWork.length > 0 && (
-                  <optgroup label="Couches de travail">
-                    {modalTargetOptions.otherWork.map((t) => (
-                      <option key={t.key} value={t.key}>
-                        {t.label}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium text-slate-700">Mode de fusion</Label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setMergeDissolve(false)}
+                      className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                        !mergeDissolve
+                          ? 'border-[#0b5d3f] bg-[#0b5d3f]/10 text-[#0b5d3f]'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="font-semibold text-[11px]">Regrouper les entités</div>
+                      <div className="text-[10px] opacity-80">Conserve chaque entité et ses attributs</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMergeDissolve(true)}
+                      className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                        mergeDissolve
+                          ? 'border-[#0b5d3f] bg-[#0b5d3f]/10 text-[#0b5d3f]'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="font-semibold text-[11px]">Dissoudre les limites</div>
+                      <div className="text-[10px] opacity-80">Unit les polygones en une enveloppe</div>
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="space-y-1">
+                  <Label className="text-xs font-medium text-slate-700">Couche source / entité 1</Label>
+                  <select
+                    value={modalSourceId}
+                    onChange={(e) => {
+                      const nextSrc = e.target.value;
+                      setModalSourceId(nextSrc);
+                      if (modalTargetKey === `work_layer:${nextSrc}` || modalTargetKey === `temp_layer:${nextSrc}`) {
+                        setModalTargetKey('');
+                      }
+                    }}
+                    className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0b5d3f]/30 focus:border-[#0b5d3f]"
+                  >
+                    {workLayers.map((l) => (
+                      <option key={l.id} value={String(l.id)}>
+                        {l.name} {l.isTemporary ? '(Temp)' : `(${l.sourceFormat})`}
                       </option>
                     ))}
-                  </optgroup>
-                )}
-                {modalTargetOptions.mapActives.length > 0 && (
-                  <optgroup label="Couches actives de la carte">
-                    {modalTargetOptions.mapActives.map((t) => (
-                      <option key={t.key} value={t.key}>
-                        {t.label} ({t.group})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
-              {modalTargetOptions.all.length === 0 && (
-                <p className="text-[11px] text-amber-700">
-                  Importez une 2e couche ou activez une couche polygone dans le panneau droit (ex. Forêt classée).
-                </p>
-              )}
-            </div>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-xs font-medium text-slate-700">Couche cible / entité 2</Label>
+                  <select
+                    value={modalTargetKey}
+                    onChange={(e) => setModalTargetKey(e.target.value)}
+                    className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0b5d3f]/30 focus:border-[#0b5d3f]"
+                  >
+                    <option value="">Sélectionner une couche cible...</option>
+                    {modalTargetOptions.otherWork.length > 0 && (
+                      <optgroup label="Couches de travail">
+                        {modalTargetOptions.otherWork.map((t) => (
+                          <option key={t.key} value={t.key}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {modalTargetOptions.mapActives.length > 0 && (
+                      <optgroup label="Couches actives de la carte">
+                        {modalTargetOptions.mapActives.map((t) => (
+                          <option key={t.key} value={t.key}>
+                            {t.label} ({t.group})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                  {modalTargetOptions.all.length === 0 && (
+                    <p className="text-[11px] text-amber-700">
+                      Importez une 2e couche ou activez une couche polygone dans le panneau droit (ex. Forêt classée).
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
 
             <div className="space-y-1">
               <Label className="text-xs font-medium text-slate-700">Nom de la couche résultat...</Label>
@@ -2217,7 +2612,10 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
             </Button>
             <Button
               type="button"
-              disabled={analyzing || !modalSourceId || !modalTargetKey}
+              disabled={
+                analyzing ||
+                (spatialModalOp === 'merge' ? mergeSelectedKeys.length < 2 : !modalSourceId || !modalTargetKey)
+              }
               onClick={() => void handleRunSpatialModal()}
               className="bg-[#0b5d3f] hover:bg-[#094c33] text-white rounded-lg whitespace-nowrap"
             >

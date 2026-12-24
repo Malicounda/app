@@ -300,31 +300,30 @@ export default function SubAccounts() {
 
   return (
     <ResponsivePage>
-      <div className="space-y-6">
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-              <div className="min-w-0">
-                <div className="text-lg font-semibold">Agents Secteur de votre région</div>
-                <div className="text-sm text-muted-foreground">Gérez les Agents Secteur rattachés à votre région</div>
-              </div>
-              <div className="flex gap-2 w-full sm:w-auto">
-                <Button
-                  ref={addButtonRef}
-                  size="sm"
-                  className="bg-neutral-900 hover:bg-neutral-800 text-white w-full sm:w-auto justify-center"
-                  onClick={() => setIsAddSubAccountDialogOpen(true)}
-                >
-                  <UserPlus className="mr-2 h-4 w-4 shrink-0" /> Ajouter un Agent Secteur
-                </Button>
-              </div>
-            </div>
+      <div className="space-y-4 py-2">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 min-w-0">
+            <span className="inline-flex items-center px-2 py-0.5 rounded font-medium bg-green-100 text-green-800">
+              Agents Secteur de votre région
+            </span>
+            <span>• Total: {users.length}</span>
+          </div>
+          <Button
+            ref={addButtonRef}
+            size="sm"
+            className="bg-neutral-900 hover:bg-neutral-800 text-white w-full sm:w-auto justify-center whitespace-nowrap shrink-0"
+            onClick={() => setIsAddSubAccountDialogOpen(true)}
+          >
+            <UserPlus className="mr-2 h-4 w-4 shrink-0" /> Ajouter un Agent Secteur
+          </Button>
+        </div>
 
-            <div
-              ref={usersWindow.scrollRef}
-              onScroll={usersWindow.onScroll}
-              className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-310px))] overflow-y-auto overscroll-y-contain rounded-t-md border"
-            >
+        <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs overflow-hidden">
+          <div
+            ref={usersWindow.scrollRef}
+            onScroll={usersWindow.onScroll}
+            className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-280px))] overflow-y-auto overscroll-y-contain"
+          >
               <table className="w-full min-w-[780px] table-fixed text-sm divide-y divide-slate-200">
                 <colgroup>
                   <col className="w-[56px] hidden md:table-column" />
@@ -425,12 +424,11 @@ export default function SubAccounts() {
                 </tbody>
               </table>
             </div>
-            <div className="px-3 py-2 flex items-center justify-between text-xs text-muted-foreground bg-slate-50 border border-t-0 rounded-b-md">
-              <span>Total : <strong className="text-slate-900">{users.length}</strong> Agent(s) Secteur</span>
-              <span className="text-[11px] text-slate-400">Liste continue</span>
-            </div>
-          </CardContent>
-        </Card>
+          <div className="px-4 py-2 flex items-center justify-between text-xs text-muted-foreground bg-slate-50 border-t border-slate-200/80">
+            <span>Total : <strong className="text-slate-900">{users.length}</strong> Agent(s) Secteur</span>
+            <span className="text-[11px] text-slate-400">Liste continue</span>
+          </div>
+        </div>
       </div>
 
       {/* Dialogue de réinitialisation de mot de passe */}

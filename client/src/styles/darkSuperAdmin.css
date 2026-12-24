@@ -87,14 +87,12 @@ html.dark-superadmin #app-header button:hover {
 }
 
 /* Bouton déconnexion : accent Amber */
-html.dark-superadmin #app-header button:last-child,
 html.dark-superadmin #app-header .logout-btn {
   background-color: var(--sa-amber-container, #d97707) !important;
   color: #fff !important;
   border-color: var(--sa-amber-container, #d97707) !important;
 }
 
-html.dark-superadmin #app-header button:last-child:hover,
 html.dark-superadmin #app-header .logout-btn:hover {
   background-color: #b45309 !important;
 }

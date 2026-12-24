@@ -571,17 +571,21 @@ const EspecesFauniques: React.FC = () => {
   }, [fetchSpeciesPhoto, toast]);
 
   return (
-    <main className="page-frame-container bg-gray-50">
-  <div className="page-frame-inner container mx-auto px-3 sm:px-6 py-2 space-y-6">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <p className="text-xs sm:text-sm text-gray-600">Gestion complète des espèces de chasse (petite chasse, grande chasse, gibier d'eau, etc.)</p>
-          <Button onClick={() => setNewSpeciesOpen(true)} className="bg-black hover:bg-gray-800 text-white w-full sm:w-auto">
-            <Plus className="h-4 w-4 mr-2" /> Nouvelle Espèce
+    <main className="page-frame-container">
+      <div className="page-frame-inner container mx-auto px-3 sm:px-6 py-2 space-y-4">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+            <span className="inline-flex items-center px-2 py-0.5 rounded font-medium bg-green-100 text-green-800">
+              Espèces fauniques
+            </span>
+            <span>• Total: {list.length}</span>
+          </div>
+          <Button onClick={() => setNewSpeciesOpen(true)} className="bg-black hover:bg-gray-800 text-white w-full sm:w-auto whitespace-nowrap shrink-0">
+            <Plus className="h-4 w-4 mr-2 shrink-0" /> Nouvelle Espèce
           </Button>
         </div>
 
-        <Card className="shadow-md border-0">
-          <CardContent className="p-0">
+        <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs overflow-hidden">
             {(list.length === 0 && loading) ? (
               <div className="text-center py-12">
                 <Loader2 className="h-8 w-8 animate-spin mx-auto mb-4 text-blue-600" />
@@ -651,8 +655,7 @@ const EspecesFauniques: React.FC = () => {
                 )}
               </div>
             )}
-          </CardContent>
-        </Card>
+        </div>
 
         {/* Modal Confirmation Suppression (boîte unique sans popup navigateur) */}
         <Dialog

@@ -179,75 +179,79 @@ export default function SectorPermits() {
   };
 
   return (
-    <div className="container mx-auto px-3 sm:px-6 py-4 sm:py-6 max-w-full overflow-x-hidden text-slate-950">
+    <div className="w-full py-2 max-w-full overflow-x-hidden text-slate-950">
       <div className="space-y-4">
-        <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
-          <CardHeader className="p-4 sm:p-5 border-b border-slate-200">
-            <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <CardTitle className="text-base sm:text-lg font-bold text-slate-950 leading-snug">
-                  Permis que vous avez délivrés
-                </CardTitle>
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-slate-950 border border-slate-300 tabular-nums">
-                  {statusFilter === "all" && !searchTerm.trim()
-                    ? `${permitCounts.total.toLocaleString("fr-FR")} permis`
-                    : `${filteredPermits.length.toLocaleString("fr-FR")} / ${permitCounts.total.toLocaleString("fr-FR")}`}
-                </span>
-              </div>
-              <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto">
-                <select
-                  aria-label="Filtrer par statut de permis"
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value as "all" | "active" | "expired" | "suspended")}
-                  className="h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs sm:text-sm font-semibold text-slate-950 focus:outline-none focus:border-emerald-700 w-full sm:w-auto"
-                >
-                  <option value="all">Tous les statuts ({permitCounts.total})</option>
-                  <option value="active">Actifs ({permitCounts.active})</option>
-                  <option value="expired">Expirés ({permitCounts.expired})</option>
-                  <option value="suspended">Suspendus ({permitCounts.suspended})</option>
-                </select>
-                <div className="relative w-full sm:w-64">
-                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500 pointer-events-none" />
-                  <Input
-                    placeholder="Rechercher un permis..."
-                    className="pl-8 pr-8 w-full h-9 border-slate-300 text-slate-950"
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                  />
-                  {searchTerm && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchTerm("")}
-                      aria-label="Effacer la recherche"
-                      title="Effacer la recherche"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-500 hover:text-slate-950 hover:bg-slate-100 transition-colors"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
-                {(user && ["admin","agent","sub-agent","brigade","triage","poste-control","sous-secteur"].includes(user.role)) && (
-                  <Button onClick={() => setShowAddForm(true)} className="w-full sm:w-auto justify-center h-9">
-                    <BookPlus className="h-4 w-4 mr-2 shrink-0" />
-                    Ajouter un Permis
-                  </Button>
-                )}
-                {showExportCsv && (
-                  <Button
-                    variant="outline"
-                    disabled={!canExportCsv}
-                    title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
-                    onClick={exportPermitsList}
-                    className="w-full sm:w-auto justify-center h-9 border-slate-300 text-slate-950"
-                  >
-                    <Printer className="h-4 w-4 mr-2 shrink-0" />
-                    Exporter
-                  </Button>
-                )}
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent className="p-0">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+            <span className="inline-flex items-center px-2 py-0.5 rounded font-medium bg-green-100 text-green-800">
+              Permis du secteur
+            </span>
+            <span>
+              • {statusFilter === "all" && !searchTerm.trim()
+                ? `${permitCounts.total.toLocaleString("fr-FR")} permis`
+                : `${filteredPermits.length.toLocaleString("fr-FR")} / ${permitCounts.total.toLocaleString("fr-FR")}`}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+            {(user && ["admin","agent","sub-agent","brigade","triage","poste-control","sous-secteur"].includes(user.role)) && (
+              <Button onClick={() => setShowAddForm(true)} className="w-full sm:w-auto justify-center h-9 whitespace-nowrap shrink-0">
+                <BookPlus className="h-4 w-4 mr-2 shrink-0" />
+                Ajouter un Permis
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-lg border border-slate-200/80 shadow-2xs">
+          <div className="relative w-full sm:max-w-md">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
+            <Input
+              placeholder="Rechercher un permis..."
+              className="pl-9 pr-8 w-full h-9 bg-white border-slate-200 text-sm text-slate-950"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm("")}
+                aria-label="Effacer la recherche"
+                title="Effacer la recherche"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-500 hover:text-slate-950 hover:bg-slate-100 transition-colors"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 justify-end">
+            <select
+              aria-label="Filtrer par statut de permis"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as "all" | "active" | "expired" | "suspended")}
+              className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs sm:text-sm font-medium text-slate-800 focus:outline-none focus:border-emerald-700 w-full sm:w-auto"
+            >
+              <option value="all">Tous les statuts ({permitCounts.total})</option>
+              <option value="active">Actifs ({permitCounts.active})</option>
+              <option value="expired">Expirés ({permitCounts.expired})</option>
+              <option value="suspended">Suspendus ({permitCounts.suspended})</option>
+            </select>
+            {showExportCsv && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!canExportCsv}
+                title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                onClick={exportPermitsList}
+                className="w-full sm:w-auto justify-center h-9 border-slate-200 text-slate-800 whitespace-nowrap shrink-0"
+              >
+                <Printer className="h-4 w-4 mr-1.5 shrink-0" />
+                Exporter
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200/80 shadow-2xs rounded-lg overflow-hidden">
             {isLoading ? (
               <div className="flex justify-center items-center h-32 text-sm font-medium text-slate-800">
                 <p>Chargement des permis...</p>
@@ -332,8 +336,7 @@ export default function SectorPermits() {
                 </table>
               </div>
             )}
-          </CardContent>
-        </Card>
+        </div>
       </div>
 
     {selectedPermitId && (

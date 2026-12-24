@@ -1233,55 +1233,58 @@ export default function SuperAdminAgentsPage() {
   };
 
   return (
-    <div className="space-y-4 w-full min-w-0 px-1 sm:px-4 py-3 sm:py-4">
-        <div className="space-y-1">
-          <h2 className="text-2xl font-bold">Contrôle des Agents</h2>
-          <div className="text-sm opacity-75">Administration centrale - Gestion des comptes (agents)</div>
+    <div className="space-y-4 w-full min-w-0 py-2">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span className="inline-flex items-center px-2 py-0.5 rounded font-medium bg-emerald-100 text-emerald-800">
+              Contrôle des Agents
+            </span>
+            <span>• Liste des agents: {filteredRows.length}</span>
+          </div>
+          <Button onClick={() => setAddOpen(true)} className="whitespace-nowrap shrink-0 w-full sm:w-auto">
+            Ajouter un Agent
+          </Button>
         </div>
 
-        <Card className="min-w-0 overflow-hidden">
-          <CardHeader className="p-4 sm:p-6">
-            <CardTitle>Liste des agents ({filteredRows.length})</CardTitle>
-          </CardHeader>
-          <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 min-w-0">
-            <div className="flex flex-col xl:flex-row gap-3 xl:items-start justify-between mb-4">
+        <div className="bg-card rounded-lg border border-border shadow-2xs p-3">
+          <div className="flex flex-col xl:flex-row gap-3 xl:items-center justify-between">
               <div className="w-full flex flex-wrap gap-2 items-center">
                 <Input
                   placeholder="Rechercher par matricule"
                   value={searchMatricule}
                   onChange={(e) => setSearchMatricule(e.target.value)}
-                  className="w-full md:max-w-[180px]"
+                  className="w-full md:max-w-[180px] h-9 text-sm"
                 />
                 <Select value={filterRegion} onValueChange={setFilterRegion}>
-                  <SelectTrigger className="w-full md:w-[150px]"><SelectValue placeholder="Région" /></SelectTrigger>
+                  <SelectTrigger className="w-full md:w-[150px] h-9 text-sm"><SelectValue placeholder="Région" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">Toutes les régions</SelectItem>
                     {uniqueRegions.map(r => <SelectItem key={r} value={r}>{r}</SelectItem>)}
                   </SelectContent>
                 </Select>
                 <Select value={filterDepartement} onValueChange={setFilterDepartement}>
-                  <SelectTrigger className="w-full md:w-[150px]"><SelectValue placeholder="Département" /></SelectTrigger>
+                  <SelectTrigger className="w-full md:w-[150px] h-9 text-sm"><SelectValue placeholder="Département" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">Tous les dépt.</SelectItem>
                     {uniqueDepartements.map(r => <SelectItem key={r} value={r}>{r}</SelectItem>)}
                   </SelectContent>
                 </Select>
                 <Select value={filterCommune} onValueChange={setFilterCommune}>
-                  <SelectTrigger className="w-full md:w-[150px]"><SelectValue placeholder="Commune" /></SelectTrigger>
+                  <SelectTrigger className="w-full md:w-[150px] h-9 text-sm"><SelectValue placeholder="Commune" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">Toutes les comm.</SelectItem>
                     {uniqueCommunes.map(r => <SelectItem key={r} value={r}>{r}</SelectItem>)}
                   </SelectContent>
                 </Select>
                 <Select value={filterArrondissement} onValueChange={setFilterArrondissement}>
-                  <SelectTrigger className="w-full md:w-[150px]"><SelectValue placeholder="Arrondissement" /></SelectTrigger>
+                  <SelectTrigger className="w-full md:w-[150px] h-9 text-sm"><SelectValue placeholder="Arrondissement" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">Tous les arrond.</SelectItem>
                     {uniqueArrondissements.map(r => <SelectItem key={r} value={r}>{r}</SelectItem>)}
                   </SelectContent>
                 </Select>
                 <Select value={filterProfile} onValueChange={(v) => setFilterProfile(v as any)}>
-                  <SelectTrigger className="w-full md:w-[165px]"><SelectValue placeholder="Profil" /></SelectTrigger>
+                  <SelectTrigger className="w-full md:w-[165px] h-9 text-sm"><SelectValue placeholder="Profil" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">Tous les profils</SelectItem>
                     <SelectItem value="supervisor">Superviseurs (KPI)</SelectItem>
@@ -1290,7 +1293,7 @@ export default function SuperAdminAgentsPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="flex flex-wrap items-center gap-2 justify-start sm:justify-end w-full xl:w-auto mt-2 xl:mt-0">
+              <div className="flex flex-wrap items-center gap-2 justify-start sm:justify-end w-full xl:w-auto shrink-0">
                 <AlertDialog>
                   <AlertDialogTrigger asChild>
                     <Button variant={selectedRows.size > 0 ? "destructive" : "outline"} disabled={selectedRows.size === 0}>
@@ -1369,24 +1372,23 @@ export default function SuperAdminAgentsPage() {
                     onChange={handleImportCSV}
                     ref={fileInputRef}
                   />
-                  <Button variant="outline" type="button">
-                    <Upload className="mr-2 h-4 w-4" />
+                  <Button variant="outline" size="sm" type="button" className="h-9 whitespace-nowrap shrink-0">
+                    <Upload className="mr-2 h-4 w-4 shrink-0" />
                     Importer
                   </Button>
                 </div>
-                <Button onClick={() => setAddOpen(true)}>
-                  Ajouter un Agent
-                </Button>
               </div>
-            </div>
+          </div>
+        </div>
 
+        <div className="bg-card rounded-lg border border-border shadow-2xs overflow-hidden min-w-0">
             {isLoading ? (
-              <div className="py-6">Chargement...</div>
+              <div className="p-8 text-center text-sm text-muted-foreground">Chargement...</div>
             ) : (
               <div
                 ref={agentsWindow.scrollRef}
                 onScroll={agentsWindow.onScroll}
-                className="border rounded-md max-h-[600px] overflow-auto w-full min-w-0 bg-white"
+                className="max-h-[max(260px,calc(100dvh-290px))] overflow-auto w-full min-w-0 bg-card"
               >
                 <table className="w-max min-w-full table-fixed text-sm caption-bottom">
                   <colgroup>
@@ -1613,8 +1615,7 @@ export default function SuperAdminAgentsPage() {
                 </table>
               </div>
             )}
-          </CardContent>
-        </Card>
+        </div>
 
         <Dialog open={!!infoRow} onOpenChange={(open) => !open && setInfoRow(null)}>
           <DialogContent className="max-w-lg">

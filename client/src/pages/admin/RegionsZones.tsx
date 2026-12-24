@@ -15,9 +15,10 @@ import { apiRequest } from "@/lib/api";
 import { formatSenegalPhone } from "@/utils/phone";
 import { resolveApiUrl } from "@/utils/environment";
 import { compressImageFileToWebp, compressImageFilesToWebp } from "@/lib/imageCompression";
+import { repairMojibakeText } from "../../../../shared/textEncoding";
 import { BarChart3, Camera, Check, CheckCircle2, Edit, Eye, FileSpreadsheet, FileText, Lightbulb, Link2, MapPin, Plus, Search, Trash2, Unlink, Upload, Users, X } from "lucide-react";
 import proj4 from 'proj4';
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 
 function normalizeZoneMediaUrl(url: string): string {
@@ -375,6 +376,41 @@ export default function RegionsZones() {
     prj: null,
   });
   const [uploadingShapefile, setUploadingShapefile] = useState(false);
+  const lastAutoZoneNameRef = useRef<string>('');
+
+  const extractCleanZoneFileName = (fileName: string) =>
+    repairMojibakeText(String(fileName || '').replace(/\.[^.]+$/, '').trim());
+
+  const applyAutoZoneNameFromFile = (fileName: string) => {
+    const cleanName = extractCleanZoneFileName(fileName);
+    if (!cleanName) return;
+    setForm((prev) => {
+      const cur = prev.name.trim();
+      if (!cur || cur === lastAutoZoneNameRef.current) {
+        lastAutoZoneNameRef.current = cleanName;
+        return { ...prev, name: cleanName };
+      }
+      return prev;
+    });
+  };
+
+  const handleZoneShapefilesSelected = (files: FileList | File[] | null) => {
+    if (!files || files.length === 0) return;
+    const arr = Array.from(files);
+    const newFiles = { ...uploadedShapefiles };
+    arr.forEach((file) => {
+      const ext = file.name.split('.').pop()?.toLowerCase();
+      if (ext === 'shp') newFiles.shp = file;
+      else if (ext === 'shx') newFiles.shx = file;
+      else if (ext === 'dbf') newFiles.dbf = file;
+      else if (ext === 'prj') newFiles.prj = file;
+    });
+    setUploadedShapefiles(newFiles);
+    const primaryFile = newFiles.shp || arr.find((f) => /\.(shp|dbf|prj|shx|zip)$/i.test(f.name)) || arr[0];
+    if (primaryFile) {
+      applyAutoZoneNameFromFile(primaryFile.name);
+    }
+  };
   // Résumé dérivé des coordonnées (centre + type de couche)
   const [coordsDerived, setCoordsDerived] = useState<{
     pointCount: number;
@@ -456,6 +492,7 @@ export default function RegionsZones() {
   const onExcelFileChange = async (file?: File | null) => {
     try {
       if (!file) return;
+      applyAutoZoneNameFromFile(file.name);
       const text = await file.text();
       const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
       if (lines.length < 2) {
@@ -2590,11 +2627,31 @@ export default function RegionsZones() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-2 overflow-y-auto flex-1 px-1">
                   <div>
                     <Label className="text-slate-700 font-medium">Nom de la zone</Label>
-                    <Input
-                      value={form.name}
-                      onChange={(e) => setForm({ ...form, name: e.target.value })}
-                      className={`mt-1.5 rounded-lg border-2 border-green-700 bg-yellow-50 focus:border-green-800 focus:ring-2 focus:ring-green-200 text-[14px] ${form.name ? 'font-semibold text-slate-900' : ''}`}
-                    />
+                    <div className="relative mt-1.5">
+                      <Input
+                        value={form.name}
+                        onChange={(e) => {
+                          if (!e.target.value.trim()) lastAutoZoneNameRef.current = '';
+                          setForm({ ...form, name: e.target.value });
+                        }}
+                        placeholder="Nom repris automatiquement du fichier..."
+                        className={`pr-8 rounded-lg border-2 border-green-700 bg-yellow-50 focus:border-green-800 focus:ring-2 focus:ring-green-200 text-[14px] ${form.name ? 'font-semibold text-slate-900' : ''}`}
+                      />
+                      {form.name && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            lastAutoZoneNameRef.current = '';
+                            setForm((prev) => ({ ...prev, name: '' }));
+                          }}
+                          title="Effacer le nom de la zone"
+                          aria-label="Effacer le nom de la zone"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-amber-100/80 transition-colors"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div>
                     <Label className="text-slate-700 font-medium">Type de zone</Label>
@@ -2691,7 +2748,14 @@ export default function RegionsZones() {
                           </p>
                         </div>
 
-                        <div className="border-2 border-dashed border-gray-300 rounded-lg p-4 hover:border-blue-400 transition-colors">
+                        <div
+                          className="border-2 border-dashed border-gray-300 rounded-lg p-4 hover:border-blue-400 transition-colors"
+                          onDragOver={(e) => e.preventDefault()}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            handleZoneShapefilesSelected(e.dataTransfer.files);
+                          }}
+                        >
                           <div className="flex flex-col items-center gap-3">
                             <div className="p-3 bg-blue-100 rounded-full">
                               <Upload className="h-6 w-6 text-blue-600" />
@@ -2702,23 +2766,12 @@ export default function RegionsZones() {
                             </div>
                             <Input
                               type="file"
-                              accept=".shp,.shx,.dbf,.prj"
+                              accept=".shp,.shx,.dbf,.prj,.cpg"
                               multiple
                               className="hidden"
                               id="shapefile-upload-zone"
                               onChange={(e) => {
-                                const files = e.target.files;
-                                if (files) {
-                                  const newFiles = { ...uploadedShapefiles };
-                                  Array.from(files).forEach(file => {
-                                    const ext = file.name.split('.').pop()?.toLowerCase();
-                                    if (ext === 'shp') newFiles.shp = file;
-                                    else if (ext === 'shx') newFiles.shx = file;
-                                    else if (ext === 'dbf') newFiles.dbf = file;
-                                    else if (ext === 'prj') newFiles.prj = file;
-                                  });
-                                  setUploadedShapefiles(newFiles);
-                                }
+                                handleZoneShapefilesSelected(e.target.files);
                               }}
                             />
                             <Button
@@ -3217,7 +3270,14 @@ export default function RegionsZones() {
                     <Input
                       type="file"
                       accept=".csv,text/csv"
-                      onChange={(e) => setImportForm({ ...importForm, file: e.target.files?.[0] || null })}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0] || null;
+                        setImportForm((prev) => ({
+                          ...prev,
+                          file: f,
+                          name: !prev.name.trim() && f ? extractCleanZoneFileName(f.name) : prev.name,
+                        }));
+                      }}
                       className="mt-1.5 rounded-lg"
                     />
                     <p className="text-xs text-slate-500 mt-1">Colonnes supportées: lat,lon | latitude,longitude | coord="lat,lon" | easting,northing,zone (UTM ex: 28N). Séparateur ";" ou ",".</p>

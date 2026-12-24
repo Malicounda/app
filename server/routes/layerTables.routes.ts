@@ -372,9 +372,16 @@ router.post('/:table/bulk-update', async (req: Request, res: Response) => {
       return res.status(400).json({ ok: false, error: `Table non supportée: ${table}` });
     }
 
-    const { column: colName, value, clearToNull, ids } = req.body || {};
+    const { column: colName, value, clearToNull, ids, confirmAllRows } = req.body || {};
     if (!colName || typeof colName !== 'string') {
       return res.status(400).json({ ok: false, error: 'Nom de colonne requis' });
+    }
+    const hasIds = Array.isArray(ids) && ids.length > 0;
+    if (!hasIds && confirmAllRows !== true) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Sélectionnez une ou plusieurs lignes cibles, ou confirmez explicitement la modification globale de toute la table.',
+      });
     }
 
     const { primaryKey, columns } = await inspectTableSchema(table);

@@ -15,7 +15,6 @@ import { Link, useLocation } from "wouter";
 import { Bell, MessageSquare, Map, User, LogOut, Home, CreditCard, FolderOpen, Users, ClipboardList, FilePlus2 } from "lucide-react";
 import Header from "./Header";
 import Sidebar from "./Sidebar";
-import Navbar from "./Navbar";
 import AmodiataireNavBar from "./AmodiataireNavBar";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { useAppearanceStore } from "@/stores/useAppearanceStore";
@@ -162,11 +161,56 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
       window.removeEventListener('scodi:navigate', navHandler);
     };
   }, [setLocation]);
-  // État pour sidebar rétractée (rail à icônes) synchronisé avec le store Zustand d'apparence (isolé par compte)
+  // État pour sidebar rétractée (rail à icônes 64px) synchronisé avec le store Zustand d'apparence
+  // + rétractation automatique sous 1100px (PC portables 13" / fenêtres redimensionnées)
   const isSidebarCollapsed = useAppearanceStore((s) => s.prefs.sidebarCollapsed);
   const updateAppearancePrefs = useAppearanceStore((s) => s.updatePrefs);
   const [isSidebarHovered, setIsSidebarHovered] = useState<boolean>(false);
-  const isEffectiveSidebarCollapsed = isSidebarCollapsed && !isSidebarHovered;
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.innerWidth >= 768 && window.innerWidth < 1100
+  );
+  const [compactManualOverride, setCompactManualOverride] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let resizeTimer: number | null = null;
+    const onResize = () => {
+      document.body.classList.add('is-resizing');
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        document.body.classList.remove('is-resizing');
+        resizeTimer = null;
+      }, 150);
+
+      const compact = window.innerWidth >= 768 && window.innerWidth < 1100;
+      setIsCompactViewport((prev) => {
+        if (prev !== compact) setCompactManualOverride(null);
+        return compact;
+      });
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      document.body.classList.remove('is-resizing');
+    };
+  }, []);
+
+  // Fermer le tiroir latéral mobile à la touche Échap
+  useEffect(() => {
+    if (!isSidebarOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsSidebarOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isSidebarOpen]);
+
+  const effectiveCollapsedBase = isCompactViewport
+    ? (compactManualOverride !== null ? compactManualOverride : true)
+    : isSidebarCollapsed;
+  const isEffectiveSidebarCollapsed = effectiveCollapsedBase && !isSidebarHovered;
 
   // Fonction pour gérer le toggle du sidebar (sans verrouiller body en position:fixed)
   const toggleSidebar = () => {
@@ -181,6 +225,10 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
 
     const handleToggleSidebarCollapse = () => {
       setIsSidebarHovered(false);
+      if (window.innerWidth >= 768 && window.innerWidth < 1100) {
+        setCompactManualOverride((prev) => !(prev !== null ? prev : true));
+        return;
+      }
       const current = useAppearanceStore.getState().prefs.sidebarCollapsed;
       updateAppearancePrefs({ sidebarCollapsed: !current });
     };
@@ -230,12 +278,12 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
 
   // Expose sidebar width as a CSS variable for pages needing layout offsets (e.g., MapPage)
   useEffect(() => {
-    const width = hideSidebarAndNav ? '0px' : (isSidebarCollapsed ? '4rem' : '16rem'); // 0px, 64px or 256px
+    const width = hideSidebarAndNav ? '0px' : (effectiveCollapsedBase ? '4rem' : '15rem'); // 0px, 64px or 240px
     document.documentElement.style.setProperty('--sidebar-width', width);
     return () => {
       document.documentElement.style.removeProperty('--sidebar-width');
     };
-  }, [isSidebarCollapsed, hideSidebarAndNav]);
+  }, [effectiveCollapsedBase, hideSidebarAndNav]);
 
   // Scroll containment is now handled by the layout structure:
   // - Root div: h-screen overflow-hidden (prevents body scroll)
@@ -259,10 +307,14 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
   if (!isAuthenticated) return null;
 
   return (
-    <div className="w-full overflow-hidden flex flex-col" style={{ height: '100dvh' }}>
+    <div className="w-full overflow-hidden flex flex-col bg-[#f4f6f9]" style={{ height: '100dvh' }}>
       {/* Header (masqué pour l'amodiataire et le pilotage territorial qui disposent de leur propre entête vert unifié) */}
       {!hideMinistryHeader && !chromeless && !hideAmodiataireChrome && !hidePilotageChrome && (
-        <Header hideMenuToggle={hideSidebarAndNav} isPilotage={isPilotagePage} />
+        <Header
+          hideMenuToggle={hideSidebarAndNav}
+          isPilotage={isPilotagePage}
+          showShortcuts={!hideSidebarAndNav && !isSuperAdmin && !location?.startsWith('/map') && !location?.startsWith('/archives')}
+        />
       )}
 
       {/* Entête verte plein écran pour les agents Alerte */}
@@ -331,20 +383,19 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
           paddingTop: chromeless && (location !== '/sms' || isHunterOrGuide) ? 'calc(52px + env(safe-area-inset-top, 0px))' : undefined
         }}
       >
-        {/* Sidebar desktop: FIXED pour une scrollbar toujours visible au-dessus du contenu - MASQUÉ SUR MOBILE ET SUR /pilotage */}
+        {/* Sidebar desktop: FIXED (240px étendue / 64px mini-rail sous 1100px ou rétractée) */}
         {!hideSidebarAndNav && (
-        <div
+        <aside
           onMouseEnter={() => {
-            if (isSidebarCollapsed) setIsSidebarHovered(true);
+            if (effectiveCollapsedBase) setIsSidebarHovered(true);
           }}
           onMouseLeave={() => {
             if (isSidebarHovered) setIsSidebarHovered(false);
           }}
-          className={`sidebar-desktop hidden md:block fixed left-0 ${isSuperAdmin ? 'bg-[#0d1220]' : 'bg-white'} ${isSidebarCollapsed && isSidebarHovered ? 'shadow-xl' : 'shadow-sm'} z-[90] ${isEffectiveSidebarCollapsed ? 'w-16' : 'w-64'} border-r-2 ${isSuperAdmin ? 'border-[#3d4947]' : 'border-gray-300'} transition-all duration-300 ease-in-out`}
+          className={`sidebar-desktop hidden md:block fixed left-0 ${isSuperAdmin ? 'bg-[#16212c]' : 'bg-white'} ${effectiveCollapsedBase && isSidebarHovered ? 'shadow-xl' : ''} z-[90] ${isEffectiveSidebarCollapsed ? 'w-16' : 'w-60'} border-r ${isSuperAdmin ? 'border-slate-800/90' : 'border-slate-200/90'} transition-all duration-200 ease-in-out`}
           style={{
-            top: 'var(--fixed-top, 56px)',
-            height: 'calc(100vh - var(--fixed-top, 56px))',
-            borderTop: isSuperAdmin ? '2px solid #29a195' : '2px solid #3b82f6',
+            top: 'var(--fixed-top, 48px)',
+            height: 'calc(100dvh - var(--fixed-top, 48px))',
             display: 'flex',
             willChange: 'width',
             transform: 'translateZ(0)', // Force GPU acceleration
@@ -352,62 +403,19 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
           }}
         >
           <Sidebar collapsed={isEffectiveSidebarCollapsed} />
-        </div>
+        </aside>
         )}
         {/* Espaceur (colonne fantôme) pour réserver l'espace de la sidebar fixe - MASQUÉ SUR MOBILE ET SUR /pilotage */}
         {!hideSidebarAndNav && (
-          <div className={`sidebar-desktop hidden md:block ${isSidebarCollapsed ? 'w-16' : 'w-64'} transition-all duration-300 ease-in-out`} style={{ willChange: 'width' }} />
-        )}
-
-        {/* Bouton flottant trapèze attaché au volet de navigation (desktop) */}
-        {!hideSidebarAndNav && (
-        <button
-          type="button"
-          aria-label={isSidebarCollapsed ? 'Agrandir le menu' : 'Réduire le menu'}
-          className={
-            'hidden md:flex items-center justify-center fixed z-[80] \
-             bg-gradient-to-b from-teal-500 to-teal-600 text-white \
-             shadow-lg shadow-teal-200/70 \
-             hover:from-teal-600 hover:to-teal-700 transition-all duration-300 ease-in-out'
-          }
-          style={{
-            bottom: '14px',
-            transform: 'translateZ(0)',
-            left: `calc(${isEffectiveSidebarCollapsed ? '4rem' : '16rem'} - 14px)`,
-            width: '32px',
-            height: '48px',
-            willChange: 'left, transform',
-            backfaceVisibility: 'hidden',
-            // Forme trapèze : côté gauche droit, côté droit en biais
-            clipPath: 'polygon(0% 0%, 100% 25%, 100% 75%, 0% 100%)',
-            borderRadius: 0,
-            paddingLeft: '2px',
-          }}
-          onClick={() => window.dispatchEvent(new Event('toggle-sidebar-collapse'))}
-        >
-          <svg
-            className="w-4 h-4 transition-transform duration-300 ease-in-out"
-            viewBox="0 0 24 24"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-            style={{
-              transform: isSidebarCollapsed ? 'translateZ(0)' : 'rotate(90deg) translateZ(0)',
-              transition: 'transform 0.3s ease-in-out'
-            }}
-          >
-            <rect x="7" y="5" width="2.5" height="14" rx="1.25" fill="white"/>
-            <rect x="11" y="5" width="2.5" height="14" rx="1.25" fill="white"/>
-            <rect x="15" y="5" width="2.5" height="14" rx="1.25" fill="white"/>
-          </svg>
-        </button>
+          <div className={`sidebar-desktop hidden md:block ${effectiveCollapsedBase ? 'w-16' : 'w-60'} transition-all duration-200 ease-in-out shrink-0`} style={{ willChange: 'width' }} />
         )}
 
         {/* Sidebar mobile avec animation améliorée */}
         {!hideSidebarAndNav && (
         <div
-          className={`fixed left-0 ${isSuperAdmin ? 'bg-[#0d1220]' : 'bg-white'} shadow-xl z-[200] w-64 md:hidden overflow-hidden
+          className={`fixed left-0 ${isSuperAdmin ? 'bg-[#16212c]' : 'bg-white'} shadow-xl z-[200] w-64 md:hidden overflow-hidden
             ${isSidebarOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'}
-            transition-transform duration-300 ease-in-out border-r-2 ${isSuperAdmin ? 'border-[#3d4947]' : 'border-gray-300'}`}
+            transition-transform duration-300 ease-in-out border-r ${isSuperAdmin ? 'border-slate-800/90' : 'border-slate-200/90'}`}
           style={{
             top: 'var(--fixed-top, 60px)',
             bottom: 0,
@@ -440,9 +448,6 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
           {/* Barre fine unifiée dédiée à l'espace Amodiataire (Desktop haut + Mobile bas) */}
           {hideAmodiataireChrome && <AmodiataireNavBar smsChatOpen={smsChatOpen} />}
 
-          {/* Desktop Navigation Bar (masquée pour Alerte, SuperAdmin, Pilotage KPI, Amodiataire, Archives et la Carte) */}
-          {!hideSidebarAndNav && !isSuperAdmin && !location?.startsWith('/map') && !location?.startsWith('/archives') && <Navbar />}
-
           {/* Main Section - responsive */}
           <main
             ref={mainScrollRef}
@@ -456,7 +461,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                 : "",
               location && location.startsWith('/map')
                 ? "bg-transparent"
-                : chromeless ? "bg-[#f8fafc]" : isSuperAdmin ? "bg-[#0b1326]" : "bg-[#e9edf3]",
+                : chromeless ? "bg-[#f8fafc]" : "bg-[#f4f6f9]",
             ].join(' ')}
             style={{
               scrollbarGutter: (isChromelessViewportLocked || hideAmodiataireChrome || hidePilotageChrome) ? undefined : 'stable',

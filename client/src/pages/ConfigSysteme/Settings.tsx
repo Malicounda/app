@@ -12,6 +12,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ScrollableTabsBar } from "@/components/ui/scrollable-tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/api";
@@ -2881,28 +2882,40 @@ export default function Settings() {
   };
 
   return (
-    <div className="space-y-4 sm:space-y-6 py-3 sm:py-4 w-full min-w-0 max-w-7xl mx-auto">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div className="text-sm opacity-75">Administration centrale - Paramètres globaux</div>
-          {(activeTab === 'permit-prices' || activeTab === 'specific-periods' || activeTab === 'hunting-taxes') && (
-            <Button onClick={saveSettings} disabled={loading} className="w-full sm:w-auto bg-neutral-900 hover:bg-neutral-800 text-white whitespace-nowrap shrink-0">
+    <div className="space-y-4 sm:space-y-5 py-3 sm:py-5 w-full min-w-0 max-w-6xl mx-auto">
+        {(activeTab === 'permit-prices' || activeTab === 'specific-periods' || activeTab === 'hunting-taxes') && (
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="text-xs font-medium text-slate-500">Administration centrale - Paramètres globaux</div>
+            <Button onClick={saveSettings} disabled={loading} className="w-full sm:w-auto bg-[#0b5d3f] hover:bg-[#094c33] text-white whitespace-nowrap shrink-0 rounded-lg">
               {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
               {loading ? "Sauvegarde en cours..." : "Sauvegarder les Paramètres"}
             </Button>
-          )}
-        </div>
+          </div>
+        )}
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full min-w-0">
-          <TabsList className="w-full flex flex-wrap h-auto justify-start gap-1 text-xs sm:text-sm">
-            <TabsTrigger value="hunting-season" className="px-2 sm:px-3">Armes</TabsTrigger>
-            <TabsTrigger value="permit-prices" className="px-2 sm:px-3">Tarifs des Permis</TabsTrigger>
-            <TabsTrigger value="specific-periods" className="px-2 sm:px-3">Périodes Spécifiques</TabsTrigger>
-            <TabsTrigger value="hunting-taxes" className="px-2 sm:px-3">Taxes d'abattage</TabsTrigger>
-            <TabsTrigger value="zones-config" className="px-2 sm:px-3">Types Zones</TabsTrigger>
-            <TabsTrigger value="regions-zones" className="px-2 sm:px-3">Régions et Shp</TabsTrigger>
-            <TabsTrigger value="codes-infractions" className="px-2 sm:px-3">Codes Infractions</TabsTrigger>
-            <TabsTrigger value="carnet-design" className="px-2 sm:px-3 whitespace-nowrap">Carnet de Chasse</TabsTrigger>
-          </TabsList>
+          <ScrollableTabsBar className="mb-4 border-b border-slate-200">
+            <TabsList className="inline-flex min-w-full flex-nowrap h-auto justify-start gap-1 sm:gap-2 bg-transparent rounded-none p-0 text-xs sm:text-sm">
+              {[
+                { value: "hunting-season", label: "Armes" },
+                { value: "permit-prices", label: "Tarifs des Permis" },
+                { value: "specific-periods", label: "Périodes Spécifiques" },
+                { value: "hunting-taxes", label: "Taxes d'abattage" },
+                { value: "zones-config", label: "Types Zones" },
+                { value: "regions-zones", label: "Régions et Shp" },
+                { value: "codes-infractions", label: "Codes Infractions" },
+                { value: "carnet-design", label: "Carnet de Chasse" },
+              ].map((tab) => (
+                <TabsTrigger
+                  key={tab.value}
+                  value={tab.value}
+                  className="rounded-none border-b-2 border-transparent bg-transparent px-2.5 sm:px-3 pt-1.5 pb-2.5 text-slate-500 font-medium shadow-none transition-colors hover:text-slate-900 data-[state=active]:border-[#0b5d3f] data-[state=active]:bg-transparent data-[state=active]:text-slate-900 data-[state=active]:font-semibold data-[state=active]:shadow-none whitespace-nowrap shrink-0"
+                >
+                  {tab.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </ScrollableTabsBar>
 
           <Dialog open={campaignInfoModal.open} onOpenChange={(o) => setCampaignInfoModal(prev => ({ ...prev, open: o }))}>
             <DialogContent className="sm:max-w-[500px]">
@@ -5721,18 +5734,18 @@ export default function Settings() {
 
         {/* Onglet Régions et Zones */}
         <TabsContent value="regions-zones">
-          <Card className="min-w-0 overflow-hidden">
-            <CardHeader>
-              <CardTitle>Gestion des Régions et Zones</CardTitle>
-              <CardDescription>Ajouter, modifier ou supprimer des zones et régions de chasse.</CardDescription>
+          <Card className="min-w-0 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base sm:text-lg font-bold text-slate-900">Gestion des Régions et Zones</CardTitle>
+              <CardDescription className="text-xs sm:text-sm text-slate-500">Ajouter, modifier ou supprimer des zones et régions de chasse.</CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-4">
               <Tabs defaultValue="add-shapefile" className="w-full">
-                <TabsList className="grid w-full grid-cols-2 md:grid-cols-4">
-                  <TabsTrigger value="add-shapefile">Ajouter une couche .shp (shapefile)</TabsTrigger>
-                  <TabsTrigger value="modify-statuses">Modifier Statuts</TabsTrigger>
-                  <TabsTrigger value="delete-zone">Gérer / Supprimer Couches</TabsTrigger>
-                  <TabsTrigger value="localites-subtab">Localités</TabsTrigger>
+                <TabsList className="grid w-full h-auto grid-cols-2 md:grid-cols-4 bg-slate-100/90 p-1 rounded-xl border border-slate-200/70 gap-1">
+                  <TabsTrigger value="add-shapefile" className="rounded-lg text-xs font-medium text-slate-600 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs py-2">Ajouter une couche .shp (shapefile)</TabsTrigger>
+                  <TabsTrigger value="modify-statuses" className="rounded-lg text-xs font-medium text-slate-600 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs py-2">Modifier Statuts</TabsTrigger>
+                  <TabsTrigger value="delete-zone" className="rounded-lg text-xs font-medium text-slate-600 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs py-2">Gérer / Supprimer Couches</TabsTrigger>
+                  <TabsTrigger value="localites-subtab" className="rounded-lg text-xs font-medium text-slate-600 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs py-2">Localités</TabsTrigger>
                 </TabsList>
 
                 {/* Ajouter une couche shapefile */}

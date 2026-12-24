@@ -251,7 +251,7 @@ export default function GuidesPage() {
   // Rendu du tableau virtualisé de guides (liste continue avec barre dédiée)
   const renderGuidesTable = (guides: GuideWithAssociationCounts[]) => {
     return (
-      <div className="border rounded-md overflow-hidden">
+      <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs overflow-hidden">
         <div
           ref={guidesWindow.scrollRef}
           onScroll={guidesWindow.onScroll}
@@ -423,7 +423,7 @@ export default function GuidesPage() {
   }
 
   return (
-    <div className="flex-1 space-y-4 p-8 pt-6">
+    <div className="flex-1 space-y-4 py-2">
       {/* Boîte de dialogue pour confirmer la suppression d'un guide */}
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent>
@@ -451,81 +451,78 @@ export default function GuidesPage() {
           <HuntingGuideForm onCancel={() => setShowAddForm(false)} />
         </div>
       ) : (
-        <Card>
-          <Tabs defaultValue="all" value={activeTab} onValueChange={setActiveTab}>
-            <CardHeader className="pb-3 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <TabsList className="w-full sm:w-auto">
-                  <TabsTrigger value="all" className="flex-1 sm:flex-initial">Tous</TabsTrigger>
-                  <TabsTrigger value="active" className="flex-1 sm:flex-initial">Actifs</TabsTrigger>
-                  <TabsTrigger value="inactive" className="flex-1 sm:flex-initial">Inactifs</TabsTrigger>
-                </TabsList>
+        <Tabs defaultValue="all" value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+              <span className="inline-flex items-center px-2 py-0.5 rounded font-medium bg-green-100 text-green-800">
+                Guides de chasse
+              </span>
+              <span>• Résultats: {filteredGuides.length}</span>
+            </div>
+            <Button onClick={() => setShowAddForm(true)} className="whitespace-nowrap shrink-0 w-full sm:w-auto">
+              <Plus className="mr-2 h-4 w-4 shrink-0" /> Ajouter un guide
+            </Button>
+          </div>
 
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
-                  <div className="relative w-full sm:w-64">
-                    <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      placeholder="Rechercher un guide..."
-                      className="pl-8 w-full"
-                      value={searchTerm}
-                      onChange={(e) => setSearchTerm(e.target.value)}
-                    />
-                  </div>
-                  <Button onClick={() => setShowAddForm(true)} className="shrink-0">
-                    <Plus className="mr-2 h-4 w-4" /> Ajouter un guide
-                  </Button>
-                </div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-lg border border-slate-200/80 shadow-2xs">
+            <div className="relative w-full sm:max-w-md">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+              <Input
+                placeholder="Rechercher un guide (nom, téléphone, département, N° pièce)..."
+                className="pl-9 bg-white h-9 text-sm w-full"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+            </div>
+            <TabsList className="w-full sm:w-auto bg-slate-100 p-1 rounded-lg">
+              <TabsTrigger value="all" className="flex-1 sm:flex-initial text-xs">Tous</TabsTrigger>
+              <TabsTrigger value="active" className="flex-1 sm:flex-initial text-xs">Actifs</TabsTrigger>
+              <TabsTrigger value="inactive" className="flex-1 sm:flex-initial text-xs">Inactifs</TabsTrigger>
+            </TabsList>
+          </div>
+
+          <TabsContent value="all" className="mt-0">
+            {isLoading ? (
+              <div className="bg-white rounded-lg border border-slate-200/80 flex justify-center py-10">
+                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
               </div>
-            </CardHeader>
+            ) : filteredGuides.length > 0 ? (
+              renderGuidesTable(filteredGuides)
+            ) : (
+              <div className="bg-white rounded-lg border border-slate-200/80 flex flex-col items-center justify-center py-10 text-center">
+                <p className="text-muted-foreground text-sm">Aucun guide de chasse trouvé</p>
+              </div>
+            )}
+          </TabsContent>
 
-            <CardContent className="pt-0">
-              <TabsContent value="all" className="mt-0 space-y-4">
-                <CardTitle className="text-xl font-semibold">Liste des guides de chasse</CardTitle>
-                {isLoading ? (
-                  <div className="flex justify-center py-8">
-                    <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-                  </div>
-                ) : filteredGuides.length > 0 ? (
-                  renderGuidesTable(filteredGuides)
-                ) : (
-                  <div className="flex flex-col items-center justify-center py-8 text-center">
-                    <p className="text-muted-foreground">Aucun guide de chasse trouvé</p>
-                  </div>
-                )}
-              </TabsContent>
+          <TabsContent value="active" className="mt-0">
+            {isLoading ? (
+              <div className="bg-white rounded-lg border border-slate-200/80 flex justify-center py-10">
+                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+              </div>
+            ) : filteredGuides.filter(g => g.isActive).length > 0 ? (
+              renderGuidesTable(filteredGuides.filter(g => g.isActive))
+            ) : (
+              <div className="bg-white rounded-lg border border-slate-200/80 flex flex-col items-center justify-center py-10 text-center">
+                <p className="text-muted-foreground text-sm">Aucun guide de chasse actif trouvé</p>
+              </div>
+            )}
+          </TabsContent>
 
-              <TabsContent value="active" className="mt-0 space-y-4">
-                <CardTitle className="text-xl font-semibold">Guides de chasse actifs</CardTitle>
-                {isLoading ? (
-                  <div className="flex justify-center py-8">
-                    <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-                  </div>
-                ) : filteredGuides.filter(g => g.isActive).length > 0 ? (
-                  renderGuidesTable(filteredGuides.filter(g => g.isActive))
-                ) : (
-                  <div className="flex flex-col items-center justify-center py-8 text-center">
-                    <p className="text-muted-foreground">Aucun guide de chasse actif trouvé</p>
-                  </div>
-                )}
-              </TabsContent>
-
-              <TabsContent value="inactive" className="mt-0 space-y-4">
-                <CardTitle className="text-xl font-semibold">Guides de chasse inactifs</CardTitle>
-                {isLoading ? (
-                  <div className="flex justify-center py-8">
-                    <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-                  </div>
-                ) : filteredGuides.filter(g => !g.isActive).length > 0 ? (
-                  renderGuidesTable(filteredGuides.filter(g => !g.isActive))
-                ) : (
-                  <div className="flex flex-col items-center justify-center py-8 text-center">
-                    <p className="text-muted-foreground">Aucun guide de chasse inactif trouvé</p>
-                  </div>
-                )}
-              </TabsContent>
-            </CardContent>
-          </Tabs>
-        </Card>
+          <TabsContent value="inactive" className="mt-0">
+            {isLoading ? (
+              <div className="bg-white rounded-lg border border-slate-200/80 flex justify-center py-10">
+                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+              </div>
+            ) : filteredGuides.filter(g => !g.isActive).length > 0 ? (
+              renderGuidesTable(filteredGuides.filter(g => !g.isActive))
+            ) : (
+              <div className="bg-white rounded-lg border border-slate-200/80 flex flex-col items-center justify-center py-10 text-center">
+                <p className="text-muted-foreground text-sm">Aucun guide de chasse inactif trouvé</p>
+              </div>
+            )}
+          </TabsContent>
+        </Tabs>
       )}
 
       {/* Dialogue des chasseurs associés et de l'historique d'association */}

@@ -3,14 +3,31 @@
    Ne modifie pas MapPage (nous excluons explicitement /map dans MainLayout). */
 
 :root {
-  --page-bg: #f8f9fa;
+  --page-bg: #f4f6f9;
 }
 
 /* Force internal scroll: prevent global page scroll and use the internal
-   containers defined in MainLayout (.main-content and .page-frame-container). */
-html, body {
+   containers defined in MainLayout (.main-content and .page-frame-container).
+   Préserve le fond continu sur 100% du viewport sans bande blanche au redimensionnement. */
+html, body, #root {
+  width: 100%;
   height: 100%;
+  margin: 0;
+  padding: 0;
   overflow: hidden;
+  background-color: var(--page-bg, #f4f6f9);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Masquer la barre de défilement horizontale sur les barres d'onglets fluides */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 .page-frame-container {
@@ -279,4 +296,27 @@ html, body {
     max-height: 100%;
     overflow-y: scroll;
   }
+}
+
+/* Anti-saccade : coupe temporairement les transitions CSS pendant un redimensionnement rapide */
+body.is-resizing *,
+body.is-resizing *::before,
+body.is-resizing *::after {
+  transition: none !important;
+}
+
+/* Confort grands écrans 2K / 4K (>= 1920px) */
+@media (min-width: 1920px) {
+  .page-frame-inner {
+    max-width: 1600px;
+  }
+}
+
+/* Accessibilité clavier : anneau de focus net uniquement à la navigation clavier */
+button:focus-visible,
+a:focus-visible,
+[role="tab"]:focus-visible,
+[tabindex]:not([tabindex="-1"]):focus-visible {
+  outline: 2px solid #0b5d3f;
+  outline-offset: 2px;
 }

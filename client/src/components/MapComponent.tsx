@@ -823,6 +823,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
     // Rendu dynamique des couches de travail SIG (SHP / KML / KMZ / Résultats + surbrillance jaune QGIS + sélection directe)
     const sigWorkGroupRef = useRef<L.LayerGroup | null>(null);
     const sigSvgRendererRef = useRef<L.SVG | null>(null);
+    const sigSlotRenderersRef = useRef<Map<number, L.SVG>>(new Map());
     const sigSelectModeRef = useRef<boolean>(false);
     const onSigFeatureClickRef = useRef<MapComponentProps['onSigFeatureClick']>(undefined);
     const lastZoomedSigHighlightRef = useRef<string>('');
@@ -849,7 +850,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       }
       const sigPaneEl = map.getPane('sigWorkPane');
       if (sigPaneEl) {
-        sigPaneEl.style.zIndex = '695';
+        sigPaneEl.style.zIndex = '654';
         sigPaneEl.style.pointerEvents = 'auto';
       }
       if (!sigSvgRendererRef.current) {
@@ -972,8 +973,29 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       const hasVisibleActiveLayer =
         activeLayerId != null && list.some((l) => l.id === activeLayerId && l.isVisible && (l.geojson?.features?.length || 0) > 0);
 
-      for (const wl of ordered) {
+      for (let slotIdx = 0; slotIdx < ordered.length; slotIdx++) {
+        const wl = ordered[slotIdx];
         if (!wl.isVisible || !wl.geojson?.features?.length) continue;
+
+        // Pane dédiée par niveau d'empilement (zIndex 655..698) pour garantir l'ordre exact QGIS entre Points, Lignes et Polygones
+        const slotPaneName = `sigWorkSlot_${slotIdx}`;
+        if (!map.getPane(slotPaneName)) {
+          map.createPane(slotPaneName);
+        }
+        const slotPaneEl = map.getPane(slotPaneName);
+        if (slotPaneEl) {
+          slotPaneEl.style.zIndex = String(Math.min(698, 655 + slotIdx));
+          slotPaneEl.style.pointerEvents = 'auto';
+        }
+        let slotRenderer = sigSlotRenderersRef.current.get(slotIdx);
+        if (!slotRenderer) {
+          slotRenderer = L.svg({ pane: slotPaneName });
+          sigSlotRenderersRef.current.set(slotIdx, slotRenderer);
+        }
+        if (!map.hasLayer(slotRenderer)) {
+          slotRenderer.addTo(map);
+        }
+
         const isTargetForSelect = !selectMode || !hasVisibleActiveLayer || wl.id === activeLayerId;
         const hlSet =
           highlight && highlight.layerId === wl.id && Array.isArray(highlight.featureIndices)
@@ -989,7 +1011,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         const pat = wl.fillPattern || 'solid';
         const patUrl = patternUrlByLayer.get(wl.id);
         const layer = L.geoJSON(indexedGeo as any, {
-          pane: 'sigWorkPane',
+          pane: slotPaneName,
           interactive: isTargetForSelect,
           bubblingMouseEvents: !selectMode,
           style: (feature) => {
@@ -997,8 +1019,8 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
             const isHl = Boolean(hlSet && hlSet.has(idx));
             if (isHl) {
               return {
-                renderer: sigSvgRendererRef.current || undefined,
-                pane: 'sigWorkPane',
+                renderer: slotRenderer,
+                pane: slotPaneName,
                 interactive: isTargetForSelect,
                 bubblingMouseEvents: !selectMode,
                 color: '#ca8a04',
@@ -1009,8 +1031,8 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
             }
             if (pat === 'outline') {
               return {
-                renderer: sigSvgRendererRef.current || undefined,
-                pane: 'sigWorkPane',
+                renderer: slotRenderer,
+                pane: slotPaneName,
                 interactive: isTargetForSelect,
                 bubblingMouseEvents: !selectMode,
                 color: wl.color || '#dc2626',
@@ -1022,8 +1044,8 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
             }
             if (patUrl) {
               return {
-                renderer: sigSvgRendererRef.current || undefined,
-                pane: 'sigWorkPane',
+                renderer: slotRenderer,
+                pane: slotPaneName,
                 interactive: isTargetForSelect,
                 bubblingMouseEvents: !selectMode,
                 color: wl.color || '#dc2626',
@@ -1033,8 +1055,8 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
               };
             }
             return {
-              renderer: sigSvgRendererRef.current || undefined,
-              pane: 'sigWorkPane',
+              renderer: slotRenderer,
+              pane: slotPaneName,
               interactive: isTargetForSelect,
               bubblingMouseEvents: !selectMode,
               color: wl.color || '#dc2626',
@@ -1070,7 +1092,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
             }
             const html = `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" style="display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.45));">${innerSvg}</svg>`;
             return L.marker(latlng, {
-              pane: 'sigWorkPane',
+              pane: slotPaneName,
               interactive: isTargetForSelect,
               bubblingMouseEvents: !selectMode,
               icon: L.divIcon({

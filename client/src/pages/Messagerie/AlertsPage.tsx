@@ -2007,6 +2007,15 @@ function AlertsPage() {
   const isAgentSummaryHome = mobileAlertLayout && agentListView === null;
   const showLeftColumn = canSendAlerts && !isAgentDedicatedListPage;
 
+  const isFlatDesktopAlerts =
+    !isChromelessChasseAlerts &&
+    !isAlertMobileChromeless &&
+    !isAmodiataire &&
+    !isFieldChasseReporter &&
+    !mobileAlertLayout &&
+    !mobileSupervisorLayout &&
+    !isAgentSummaryHome;
+
   return (
     <div className={isChromelessChasseAlerts || isAlertMobileChromeless ? "fixed inset-0 flex flex-col overflow-hidden bg-slate-50" : isAmodiataire ? "w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden bg-transparent" : `flex flex-col bg-transparent min-h-0`}>
       {(isChromelessChasseAlerts || isAlertMobileChromeless) && <AgentTopHeader />}
@@ -2019,11 +2028,13 @@ function AlertsPage() {
             ? "flex-1 flex flex-col min-h-0 overflow-hidden pb-16"
             : isAmodiataire
               ? "w-full flex-1 flex flex-col min-h-0"
-              : `w-full flex-1 flex flex-col min-h-0 justify-center px-2 sm:px-4 py-2 sm:py-3 lg:py-4`
+              : isFlatDesktopAlerts
+                ? "w-full flex-1 flex flex-col min-h-0 py-2"
+                : `w-full flex-1 flex flex-col min-h-0 justify-center px-2 sm:px-4 py-2 sm:py-3 lg:py-4`
       }>
         <div className={isFieldChasseReporter && !isAmodiataire ? `w-full max-w-3xl flex flex-col flex-1 min-h-0 mx-auto px-2 sm:px-4 ${showHunterSentAlerts ? 'py-2 sm:py-3' : 'py-4'}` : `w-full flex flex-col flex-1 min-h-0 mx-auto`}>
           {/* Bouton Retour + Actions - Barre supérieure */}
-          <div className="shrink-0 bg-white rounded-t-lg shadow-sm border border-b-0 border-gray-200 px-3 py-2 flex flex-wrap items-center gap-2 justify-between">
+          <div className={isFlatDesktopAlerts ? "shrink-0 pb-3 flex flex-wrap items-center gap-2 justify-between" : "shrink-0 bg-white rounded-t-lg shadow-sm border border-b-0 border-gray-200 px-3 py-2 flex flex-wrap items-center gap-2 justify-between"}>
             {/* Fil d'Ariane lorsque Chasseur/Guide/Amodiataire ou Agent consulte les alertes envoyées, sinon Bouton Retour */}
             {isFieldChasseReporter && showHunterSentAlerts ? (
               <div className="flex items-center gap-1.5 text-sm min-w-0">
@@ -2549,11 +2560,13 @@ function AlertsPage() {
                       ? "flex min-h-0 flex-1 flex-col rounded-lg border border-gray-200 bg-white shadow-md"
                       : mobileSupervisorLayout
                         ? "flex min-h-0 flex-1 flex-col rounded-lg border border-gray-200 bg-white shadow-md"
-                        : "bg-white rounded-b-lg lg:rounded-lg shadow-md border border-gray-200 flex flex-col min-h-0 flex-1"
+                        : isFlatDesktopAlerts
+                          ? "bg-transparent flex flex-col min-h-0 flex-1 space-y-3"
+                          : "bg-white rounded-b-lg lg:rounded-lg shadow-md border border-gray-200 flex flex-col min-h-0 flex-1"
                 }
               >
                 {!isAdmin && !isAmodiataire && (
-                  <div className="shrink-0 px-4 py-3 border-b flex items-center justify-between bg-slate-50">
+                  <div className={isFlatDesktopAlerts ? "shrink-0 px-3 py-2.5 rounded-lg border border-slate-200/80 shadow-2xs flex items-center justify-between bg-white" : "shrink-0 px-4 py-3 border-b flex items-center justify-between bg-slate-50"}>
                     <div className="flex gap-2">
                       <button
                         onClick={() => {
@@ -2649,7 +2662,7 @@ function AlertsPage() {
                 <>
                 {/* Barre d'actions inbox (recherche/filtre/tri) - fixe */}
                 {activeTab === 'inbox' && (
-                  <div className="shrink-0 px-4 py-3 border-b hidden md:flex flex-col gap-2 md:flex-row md:items-center md:justify-between bg-white">
+                  <div className={isFlatDesktopAlerts ? "shrink-0 px-3 py-2.5 rounded-lg border border-slate-200/80 shadow-2xs hidden md:flex flex-col gap-2 md:flex-row md:items-center md:justify-between bg-white" : "shrink-0 px-4 py-3 border-b hidden md:flex flex-col gap-2 md:flex-row md:items-center md:justify-between bg-white"}>
                     <div className="w-full md:max-w-md relative">
                       <Search className="h-4 w-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <Input
@@ -2727,11 +2740,13 @@ function AlertsPage() {
                         )
                     ) : (
                       <>
-                        <div className="px-4 py-3 border-b bg-slate-50">
-                          <div className="font-semibold text-gray-800">Liste des Alertes</div>
-                        </div>
+                        {!isFlatDesktopAlerts && (
+                          <div className="px-4 py-3 border-b bg-slate-50">
+                            <div className="font-semibold text-gray-800">Liste des Alertes</div>
+                          </div>
+                        )}
                         {/* Grille responsive pour les cartes d'alerte */}
-                        <div className="grid grid-cols-1 xl:grid-cols-2 gap-0 xl:gap-3 xl:p-3">
+                        <div className={isFlatDesktopAlerts ? "grid grid-cols-1 xl:grid-cols-2 gap-3" : "grid grid-cols-1 xl:grid-cols-2 gap-0 xl:gap-3 xl:p-3"}>
                           {filteredInbox.map((alert: Alert) => {
                             const styles = getAlertTypeStyles(alert.type);
                             const senderStrip = getSenderRoleStyle(alert.sender);
@@ -2744,7 +2759,7 @@ function AlertsPage() {
                               : '';
 
                             return (
-                              <div key={alert.id} className={"flex gap-3 px-4 py-3 xl:rounded-xl xl:border xl:border-gray-100 xl:shadow-sm xl:bg-white hover:bg-slate-50 transition-colors cursor-pointer " + senderStrip}
+                              <div key={alert.id} className={(isFlatDesktopAlerts ? "flex gap-3 px-4 py-3 rounded-lg border border-slate-200/80 shadow-2xs bg-white hover:border-emerald-300/80 transition-colors cursor-pointer " : "flex gap-3 px-4 py-3 xl:rounded-xl xl:border xl:border-gray-100 xl:shadow-sm xl:bg-white hover:bg-slate-50 transition-colors cursor-pointer ") + senderStrip}
                                 onClick={() => {
                                   setDetailsAlert(alert);
                                   setDetailsOpen(true);
