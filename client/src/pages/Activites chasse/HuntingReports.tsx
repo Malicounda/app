@@ -17,7 +17,6 @@ import { setSharedLastGpsFix } from '@/lib/fastGps';
 import { hapticSaveLight, hapticScanError } from '@/lib/haptics';
 import { isCapacitorNative } from '@/utils/environment';
 import { App as CapacitorApp } from '@capacitor/app';
-import { Geolocation } from '@capacitor/geolocation';
 import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
 import { CarnetSyncBanner } from '@/components/carnet/CarnetSyncBanner';
 import { FullscreenCameraOverlay } from '@/components/carnet/FullscreenCameraOverlay';
@@ -276,7 +275,8 @@ export default function HuntingReports() {
   const [dialogGpsCoords, setDialogGpsCoords] = useState<string | null>(null);
   const [gpsFix, setGpsFix] = useState<GpsFix | null>(null);
   const lastKnownGpsRef = useRef<GpsFix | null>(null);
-  const gpsWatchIdRef = useRef<{ kind: 'cap'; id: string } | { kind: 'web'; id: number } | null>(null);
+  const gpsWatchIdRef = useRef<number | null>(null);
+  const gpsRecoverTimerRef = useRef<number | null>(null);
   const [geolocationStatus, setGeolocationStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [gpsPermissionDenied, setGpsPermissionDenied] = useState(false);
   const [allowedCategories, setAllowedCategories] = useState<Array<'water' | 'small' | 'large'>>([]);
@@ -928,82 +928,45 @@ export default function HuntingReports() {
     return fix;
   }, []);
 
-  const ensureNativeGpsPermission = useCallback(async (): Promise<boolean> => {
-    if (!isCapacitorNative()) return true;
-    try {
-      const current = await Geolocation.checkPermissions();
-      if (current.location === 'granted' || current.coarseLocation === 'granted') {
-        setGpsPermissionDenied(false);
-        return true;
-      }
-      const requested = await Geolocation.requestPermissions({
-        permissions: ['location', 'coarseLocation'],
-      });
-      const granted =
-        requested.location === 'granted' || requested.coarseLocation === 'granted';
-      setGpsPermissionDenied(!granted);
-      return granted;
-    } catch {
-      return false;
-    }
-  }, []);
-
   const stopGpsWatch = useCallback(() => {
     const current = gpsWatchIdRef.current;
     gpsWatchIdRef.current = null;
-    if (!current) return;
-    if (current.kind === 'cap') {
-      void Geolocation.clearWatch({ id: current.id }).catch(() => {});
-    } else if (typeof navigator !== 'undefined' && navigator.geolocation) {
+    if (current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
       try {
-        navigator.geolocation.clearWatch(current.id);
+        navigator.geolocation.clearWatch(current);
       } catch {}
     }
   }, []);
 
-  const startGpsWatch = useCallback(async () => {
+  // Utilise exclusivement navigator.geolocation (pont WebView Chromium natif Capacitor) :
+  // - Évite les crashs natifs Kotlin/IONGLOCController d'Android 16 sur @capacitor/geolocation v8
+  // - Déclenche automatiquement la demande d'autorisation système Android via BridgeWebChromeClient
+  // - Redémarre proprement le watchId (clearWatch + watchPosition) pour récupérer le GPS sans quitter l'APK
+  const startGpsWatch = useCallback(() => {
     stopGpsWatch();
-    if (isCapacitorNative()) {
-      const granted = await ensureNativeGpsPermission();
-      if (!granted) {
-        setGeolocationStatus('error');
-        return;
-      }
-      try {
-        const watchId = await Geolocation.watchPosition(
-          { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
-          (pos) => {
-            if (pos?.coords) {
-              recordPosition(pos);
-            }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+    try {
+      const watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          recordPosition(pos);
+        },
+        (err) => {
+          if (err?.code === 1) {
+            setGpsPermissionDenied(true);
+            setGeolocationStatus('error');
           }
-        );
-        if (typeof watchId === 'string' && watchId.length > 0) {
-          gpsWatchIdRef.current = { kind: 'cap', id: watchId };
-          return;
-        }
-      } catch {
-        // Repli silencieux sur navigator.geolocation si le pont natif refuse
-      }
-    }
-    if (typeof navigator !== 'undefined' && navigator.geolocation) {
-      try {
-        const watchId = navigator.geolocation.watchPosition(
-          (pos) => {
-            recordPosition(pos);
-          },
-          () => {
-            // Silencieux en arrière-plan : ne jamais bloquer la saisie
-          },
-          { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
-        );
-        gpsWatchIdRef.current = { kind: 'web', id: watchId };
-      } catch {}
-    }
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+      );
+      gpsWatchIdRef.current = watchId;
+    } catch {}
   }, [recordPosition, stopGpsWatch]);
 
   const acquireLiveGpsPosition = useCallback(
-    async (opts: { forceFresh: boolean; requestPermission: boolean }) => {
+    async (opts: { forceFresh: boolean }) => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        throw new Error('UNSUPPORTED');
+      }
       const maxAge = opts.forceFresh ? 0 : gpsMaxAgeMs;
       const isPermDeniedError = (err: any): boolean => {
         if (err?.code === 1) return true;
@@ -1011,47 +974,24 @@ export default function HuntingReports() {
         return msg.includes('denied') || msg.includes('permission') || msg.includes('refus');
       };
 
-      if (isCapacitorNative()) {
-        const granted = await ensureNativeGpsPermission();
-        if (!granted) {
-          const deniedErr: any = new Error('Location permission denied');
-          deniedErr.code = 1;
-          throw deniedErr;
-        }
-        try {
-          return await Geolocation.getCurrentPosition({
-            enableHighAccuracy: true,
-            timeout: opts.forceFresh ? 7000 : 4500,
-            maximumAge: maxAge,
-          });
-        } catch (highAccErr: any) {
-          if (isPermDeniedError(highAccErr)) throw highAccErr;
-          return await Geolocation.getCurrentPosition({
-            enableHighAccuracy: false,
-            timeout: 6000,
-            maximumAge: maxAge,
-          });
-        }
-      }
-
-      if (typeof navigator === 'undefined' || !navigator.geolocation) {
-        throw new Error('UNSUPPORTED');
-      }
-
       const webGetCurrent = (enableHighAccuracy: boolean, timeout: number) =>
         new Promise<GeolocationPosition>((resolve, reject) => {
-          navigator.geolocation.getCurrentPosition(resolve, reject, {
-            enableHighAccuracy,
-            timeout,
-            maximumAge: maxAge,
-          });
+          try {
+            navigator.geolocation.getCurrentPosition(resolve, reject, {
+              enableHighAccuracy,
+              timeout,
+              maximumAge: maxAge,
+            });
+          } catch (syncErr) {
+            reject(syncErr);
+          }
         });
 
       try {
         return await webGetCurrent(true, opts.forceFresh ? 6000 : 4000);
       } catch (highAccErr: any) {
         if (isPermDeniedError(highAccErr)) throw highAccErr;
-        return await webGetCurrent(false, 5000);
+        return await webGetCurrent(false, 6000);
       }
     },
     [gpsMaxAgeMs]
@@ -1060,7 +1000,7 @@ export default function HuntingReports() {
   // Pré-chauffage GPS non bloquant dès l'ouverture du formulaire de prélèvement
   useEffect(() => {
     if (!showForm) return;
-    void startGpsWatch();
+    startGpsWatch();
     return () => {
       stopGpsWatch();
     };
@@ -1069,16 +1009,16 @@ export default function HuntingReports() {
   const getDialogGeolocation = useCallback(async (silent: boolean = false) => {
     const forceFresh = !silent;
 
-    if (!isCapacitorNative() && (typeof navigator === 'undefined' || !navigator.geolocation)) {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setGeolocationStatus('error');
       if (!silent) toast({ title: 'Géolocalisation non supportée', variant: 'destructive' });
       return;
     }
 
-    // Sur actualisation manuelle : redémarrer le flux GPS natif et forcer un point neuf (maximumAge: 0)
+    // Sur actualisation manuelle : redémarrer le flux GPS et forcer un point neuf (maximumAge: 0)
     if (forceFresh) {
       setGeolocationStatus('loading');
-      void startGpsWatch();
+      startGpsWatch();
     } else {
       // Si un point récent (<= durée configurée) existe déjà, l'afficher immédiatement sans bloquer
       const cached = lastKnownGpsRef.current;
@@ -1102,10 +1042,7 @@ export default function HuntingReports() {
     }
 
     try {
-      const position = await acquireLiveGpsPosition({
-        forceFresh,
-        requestPermission: forceFresh,
-      });
+      const position = await acquireLiveGpsPosition({ forceFresh });
       recordPosition(position);
       if (!silent) toast({ title: 'Position GPS capturée' });
     } catch (geoError: any) {
@@ -1143,21 +1080,27 @@ export default function HuntingReports() {
     }
   }, [acquireLiveGpsPosition, recordPosition, startGpsWatch, toast, gpsMaxAgeMs]);
 
-  // Reprise GPS automatique au retour sur l'application (ex: réactivation de la localisation dans les réglages rapides Android)
+  // Reprise GPS automatique au retour sur l'application (avec délai anti-concurrence 450 ms)
   useEffect(() => {
     if (!showForm) return;
-    const recoverOnResume = () => {
-      void startGpsWatch();
-      const cached = lastKnownGpsRef.current;
-      const hasValidCache = cached !== null && Date.now() - cached.capturedAt <= gpsMaxAgeMs;
-      if (!hasValidCache) {
-        void getDialogGeolocation(true);
+    const scheduleRecover = () => {
+      if (gpsRecoverTimerRef.current !== null) {
+        window.clearTimeout(gpsRecoverTimerRef.current);
       }
+      gpsRecoverTimerRef.current = window.setTimeout(() => {
+        gpsRecoverTimerRef.current = null;
+        startGpsWatch();
+        const cached = lastKnownGpsRef.current;
+        const hasValidCache = cached !== null && Date.now() - cached.capturedAt <= gpsMaxAgeMs;
+        if (!hasValidCache) {
+          void getDialogGeolocation(true);
+        }
+      }, 450);
     };
 
     const handleVisibility = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        recoverOnResume();
+        scheduleRecover();
       }
     };
 
@@ -1169,7 +1112,7 @@ export default function HuntingReports() {
     if (isCapacitorNative()) {
       void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
         if (isActive) {
-          recoverOnResume();
+          scheduleRecover();
         }
       }).then((h) => {
         appStateHandle = h;
@@ -1177,6 +1120,10 @@ export default function HuntingReports() {
     }
 
     return () => {
+      if (gpsRecoverTimerRef.current !== null) {
+        window.clearTimeout(gpsRecoverTimerRef.current);
+        gpsRecoverTimerRef.current = null;
+      }
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibility);
       }
@@ -1216,10 +1163,7 @@ export default function HuntingReports() {
     if (!isFreshEnough) {
       setGeolocationStatus('loading');
       try {
-        const position = await acquireLiveGpsPosition({
-          forceFresh: true,
-          requestPermission: true,
-        });
+        const position = await acquireLiveGpsPosition({ forceFresh: true });
         activeFix = recordPosition(position);
       } catch (geoErr: any) {
         const isPermDenied =

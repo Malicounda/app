@@ -7,14 +7,14 @@ interface SenegalTricolorBarProps {
 /**
  * Filet tricolore officiel de la République du Sénégal (vert / jaune avec étoile verte / rouge).
  */
-export default function SenegalTricolorBar({ className = "h-2" }: SenegalTricolorBarProps) {
+export default function SenegalTricolorBar({ className = "h-2.5" }: SenegalTricolorBarProps) {
   return (
-    <div className={`${className} w-full flex shrink-0 overflow-hidden`} aria-hidden="true">
+    <div className={`${className} w-full flex shrink-0 relative`} aria-hidden="true">
       <div className="flex-1 bg-[#00853F]" />
-      <div className="flex-1 bg-[#FDEF42] flex items-center justify-center">
+      <div className="flex-1 bg-[#FDEF42] flex items-center justify-center relative">
         <svg
           viewBox="0 0 24 24"
-          className="h-full max-h-2.5 w-auto text-[#00853F] shrink-0"
+          className="h-3 w-3 text-[#00853F] shrink-0 drop-shadow-[0_0_1px_rgba(253,239,66,0.95)]"
           fill="currentColor"
           aria-hidden="true"
         >

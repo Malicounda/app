@@ -341,12 +341,12 @@ export default function Login() {
           backgroundColor: loginTheme.bgColor || '#ffffff',
         }}
       >
-        {/* Bandeau safe-area (APK) + filet tricolore Sénégal avec étoile verte */}
+        {/* Bandeau safe-area (APK) + filet tricolore Sénégal avec étoile verte (Login uniquement sur Desktop) */}
         <div
           className="relative z-10 shrink-0 bg-[#064E3B]"
           style={isApkClient ? { paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))' } : undefined}
         >
-          <SenegalTricolorBar className="h-2" />
+          <SenegalTricolorBar className="h-2.5" />
         </div>
 
         <div
@@ -419,7 +419,7 @@ export default function Login() {
         className="relative z-10 shrink-0 bg-[#064E3B]"
         style={{ paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))' }}
       >
-        <SenegalTricolorBar className="h-2" />
+        <SenegalTricolorBar className="h-2.5" />
       </div>
 
       <div
