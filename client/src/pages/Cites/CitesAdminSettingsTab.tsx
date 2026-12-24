@@ -31,6 +31,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import SenegalTricolorBar from '@/components/ui/SenegalTricolorBar';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -3683,11 +3684,7 @@ export default function CitesAdminSettingsTab({
                         Aperçu en direct (Page d&apos;accueil e-CITES)
                       </p>
                       <div className="rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-gradient-to-br from-teal-950 via-teal-900 to-emerald-950">
-                        <div className="h-1.5 w-full flex">
-                          <div className="flex-1 bg-[#00853F]" />
-                          <div className="flex-1 bg-[#FDEF42]" />
-                          <div className="flex-1 bg-[#E31B23]" />
-                        </div>
+                        <SenegalTricolorBar className="h-2" />
                         <div className="p-6 text-center text-white space-y-2">
                           <div
                             className="inline-flex items-center justify-center rounded-2xl bg-white/10 border border-white/20 shadow-lg overflow-hidden mx-auto transition-all"

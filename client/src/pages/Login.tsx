@@ -21,7 +21,8 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "@/hooks/use-toast";
-import { isElectronLocalBundle } from "@/utils/environment";
+import { getClientChannel, isElectronLocalBundle } from "@/utils/environment";
+import SenegalTricolorBar from "@/components/ui/SenegalTricolorBar";
 import { getHomePage } from "@/utils/navigation";
 
 import "../styles/login.css";
@@ -43,6 +44,12 @@ export default function Login() {
   } = usePortalDomains();
   const allowChasseSelfRegistration = isDomainRegistrationEnabled("chasse");
   const allowChassePasswordReset = isDomainPasswordResetEnabled("chasse");
+  const clientChannel = getClientChannel();
+  const isDesktopClient = clientChannel === "desktop" || isElectronLocalBundle();
+  const isApkClient = clientChannel === "apk";
+  const isWebClient = !isDesktopClient && !isApkClient;
+  // Sur le logiciel Desktop Chasse, pas de création de compte (uniquement connexion et réinitialisation de mot de passe)
+  const showCreateAccount = !isDesktopClient && allowChasseSelfRegistration;
   const [showPassword, setShowPassword] = useState(false);
   const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [, setLocation] = useLocation();
@@ -106,13 +113,13 @@ export default function Login() {
   // Ouvre automatiquement l'inscription si l'URL contient ?selectProfile=1 et que l'auto-inscription est autorisée
   useEffect(() => {
     try {
-      if (!allowChasseSelfRegistration) return;
+      if (!showCreateAccount) return;
       const params = new URLSearchParams(window.location.search);
       if (params.get("selectProfile") === "1") {
         setLocation("/register");
       }
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-  }, [setLocation, allowChasseSelfRegistration]);
+  }, [setLocation, showCreateAccount]);
 
   // Afficher le message de session expirée si présent
   useEffect(() => {
@@ -207,6 +214,191 @@ export default function Login() {
     return null;
   }
 
+  const loginFormNode = (
+    <Form {...form}>
+      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-3.5">
+        <FormField
+          control={form.control}
+          name="identifier"
+          render={({ field }) => (
+            <FormItem>
+              <label className="text-xs font-semibold text-slate-700 block mb-1">
+                Identifiant ou Matricule
+              </label>
+              <FormControl>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <User className="h-4 w-4 text-slate-400" style={loginTheme.primary ? { color: loginTheme.primary } : {}} />
+                  </div>
+                  <Input
+                    placeholder="Nom d'utilisateur"
+                    autoComplete="username"
+                    {...field}
+                    disabled={isLoading}
+                    className="h-11 pl-9 text-sm sm:text-base font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 bg-white/95 border border-slate-200 focus:border-[#0b5d3f] focus:ring-2 focus:ring-[#0b5d3f]/15 rounded-xl transition-all"
+                  />
+                </div>
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="password"
+          render={({ field }) => (
+            <FormItem>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="text-xs font-semibold text-slate-700">
+                  Mot de passe
+                </label>
+                {allowChassePasswordReset && (
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() => setShowForgotPassword(true)}
+                    className="text-xs font-medium text-[#0b5d3f] hover:text-emerald-950 hover:underline transition-colors disabled:opacity-50 whitespace-nowrap"
+                  >
+                    Mot de passe oublié ?
+                  </button>
+                )}
+              </div>
+              <FormControl>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <Lock className="h-4 w-4 text-slate-400" style={loginTheme.primary ? { color: loginTheme.primary } : {}} />
+                  </div>
+                  <Input
+                    type={showPassword ? "text" : "password"}
+                    placeholder="Mot de passe"
+                    autoComplete="current-password"
+                    {...field}
+                    value={field.value ?? ''}
+                    disabled={isLoading}
+                    className="h-11 pl-9 pr-10 text-sm sm:text-base font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 bg-white/95 border border-slate-200 focus:border-[#0b5d3f] focus:ring-2 focus:ring-[#0b5d3f]/15 rounded-xl transition-all"
+                  />
+                  <button
+                    type="button"
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-700"
+                    onClick={() => setShowPassword(!showPassword)}
+                    disabled={isLoading}
+                    aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+        <Button
+          type="submit"
+          className="w-full h-11 bg-[#0b5d3f] hover:bg-[#094b33] text-white font-semibold rounded-xl whitespace-nowrap mt-1"
+          style={loginTheme.primary ? { backgroundColor: loginTheme.primary } : undefined}
+          disabled={isLoading}
+        >
+          {isLoading ? (
+            <Spinner className="mr-2 h-4 w-4" />
+          ) : (
+            <User className="mr-2 h-4 w-4" />
+          )}
+          {isLoading ? "Connexion..." : "Se connecter"}
+        </Button>
+      </form>
+    </Form>
+  );
+
+  const forgotPasswordInlineNode = (
+    <ForgotPasswordDialog
+      inline
+      open={showForgotPassword}
+      onOpenChange={setShowForgotPassword}
+      domain="CHASSE"
+      accentColor={loginTheme.primary}
+      initialIdentifier={form.getValues("identifier")}
+      onResetSuccess={({ identifier: nextId, password: nextPwd }) => {
+        if (nextId) form.setValue("identifier", nextId);
+        if (nextPwd) form.setValue("password", nextPwd);
+      }}
+    />
+  );
+
+  // Mode Desktop Electron et APK Mobile : fond lumineux faune en vraies couleurs + carte verre dépoli centrée
+  if (!isWebClient) {
+    return (
+      <div
+        data-status-bar-color="#064E3B"
+        className="min-h-[100dvh] w-full max-w-full overflow-x-hidden flex flex-col bg-cover bg-center bg-no-repeat relative"
+        style={{
+          backgroundImage: loginTheme.bgImage ? `url("${loginTheme.bgImage}")` : 'url("/login_bg_chasse.webp")',
+          backgroundColor: loginTheme.bgColor || '#ffffff',
+        }}
+      >
+        {/* Bandeau safe-area (APK) + filet tricolore Sénégal avec étoile verte */}
+        <div
+          className="relative z-10 shrink-0 bg-[#064E3B]"
+          style={isApkClient ? { paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))' } : undefined}
+        >
+          <SenegalTricolorBar className="h-2" />
+        </div>
+
+        <div
+          className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-6 sm:py-8"
+          style={{
+            paddingBottom: 'calc(var(--app-safe-bottom, env(safe-area-inset-bottom, 0px)) + 1.5rem)',
+            paddingLeft: 'max(1rem, var(--app-safe-left, env(safe-area-inset-left, 0px)))',
+            paddingRight: 'max(1rem, var(--app-safe-right, env(safe-area-inset-right, 0px)))',
+          }}
+        >
+          <div className="w-full max-w-md bg-white/65 backdrop-blur-md border-2 border-white/85 rounded-3xl shadow-2xl p-6 sm:p-7 relative">
+            {!showForgotPassword && (
+              <>
+                <div className="w-20 h-20 mx-auto mb-3 rounded-full flex items-center justify-center overflow-hidden border-2 border-white shadow-md bg-white">
+                  <img src="/login_icon_chasse.webp" alt="Chasse" decoding="async" className="w-full h-full object-cover" />
+                </div>
+                <h1 className="text-2xl font-bold text-center text-slate-900">Connexion Chasse</h1>
+                <p className="text-center text-xs sm:text-sm text-slate-600 mt-1">
+                  Permis et activités dédiés à la chasse
+                </p>
+
+                {showCreateAccount && (
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-white/75 border border-white/90 p-1 mt-4">
+                    <div className="flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap bg-white text-emerald-900 shadow-xs">
+                      <User className="w-4 h-4 shrink-0 text-emerald-700" />
+                      <span>Connexion</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLocation('/register')}
+                      disabled={isLoading}
+                      className="flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap text-slate-700 hover:text-slate-950 transition-colors disabled:opacity-50"
+                    >
+                      <span>Créer un compte</span>
+                    </button>
+                  </div>
+                )}
+
+                <div className="mt-5">
+                  {loginFormNode}
+                </div>
+              </>
+            )}
+
+            {forgotPasswordInlineNode}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Mode Web : thème vert forêt DEFCCS + filet tricolore Sénégal avec étoile verte + carte blanche épurée
   return (
     <div
       data-status-bar-color="#064E3B"
@@ -222,16 +414,12 @@ export default function Login() {
         }}
       />
 
-      {/* Zone sûre supérieure + bandeau tricolore Sénégal (standard mobile natif SCODI / e-CITES) */}
+      {/* Filet tricolore Sénégal avec étoile verte */}
       <div
         className="relative z-10 shrink-0 bg-[#064E3B]"
         style={{ paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))' }}
       >
-        <div className="h-1.5 w-full flex">
-          <div className="flex-1 bg-[#00853F]" />
-          <div className="flex-1 bg-[#FDEF42]" />
-          <div className="flex-1 bg-[#E31B23]" />
-        </div>
+        <SenegalTricolorBar className="h-2" />
       </div>
 
       <div
@@ -243,7 +431,7 @@ export default function Login() {
         }}
       >
         <div className="w-full max-w-md space-y-4">
-          {/* En-tête identitaire Chasse / DEFCCS (identique à la structure e-CITES) */}
+          {/* En-tête identitaire Chasse / DEFCCS */}
           <div className="text-center text-white space-y-2">
             <div className="w-16 h-16 sm:w-20 sm:h-20 mx-auto rounded-2xl flex items-center justify-center overflow-hidden border-2 border-white/25 shadow-lg bg-white">
               <img src="/login_icon_chasse.webp" alt="Chasse" decoding="async" className="w-full h-full object-cover" />
@@ -255,7 +443,7 @@ export default function Login() {
             <p className="text-xs text-emerald-100/85">Permis et activités dédiés à la chasse</p>
           </div>
 
-          {/* Carte blanche native épurée */}
+          {/* Carte blanche épurée */}
           <div className="w-full bg-white/95 backdrop-blur rounded-2xl shadow-2xl border border-white/80 p-5 sm:p-6 relative">
             {!showForgotPassword && (
               <>
@@ -266,7 +454,7 @@ export default function Login() {
                   currentClassName="text-emerald-900"
                 />
 
-                {allowChasseSelfRegistration && (
+                {showCreateAccount && (
                   <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1 mb-4">
                     <div className="flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap bg-white text-emerald-900 shadow-xs">
                       <User className="w-4 h-4 shrink-0 text-emerald-700" />
@@ -283,119 +471,11 @@ export default function Login() {
                   </div>
                 )}
 
-                <Form {...form}>
-                  <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-3.5">
-                    <FormField
-                      control={form.control}
-                      name="identifier"
-                      render={({ field }) => (
-                        <FormItem>
-                          <label className="text-xs font-semibold text-slate-700 block mb-1">
-                            Identifiant ou Matricule
-                          </label>
-                          <FormControl>
-                            <div className="relative">
-                              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                <User className="h-4 w-4 text-slate-400" style={loginTheme.primary ? { color: loginTheme.primary } : {}} />
-                              </div>
-                              <Input
-                                placeholder="Nom d'utilisateur ou matricule"
-                                autoComplete="username"
-                                {...field}
-                                disabled={isLoading}
-                                className="h-11 pl-9 text-sm sm:text-base font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 bg-white border border-slate-200 focus:border-[#0b5d3f] focus:ring-2 focus:ring-[#0b5d3f]/15 rounded-xl transition-all"
-                              />
-                            </div>
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-
-                    <FormField
-                      control={form.control}
-                      name="password"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="flex items-center justify-between gap-2 mb-1">
-                            <label className="text-xs font-semibold text-slate-700">
-                              Mot de passe
-                            </label>
-                            {allowChassePasswordReset && (
-                              <button
-                                type="button"
-                                disabled={isLoading}
-                                onClick={() => setShowForgotPassword(true)}
-                                className="text-xs font-medium text-[#0b5d3f] hover:text-emerald-950 hover:underline transition-colors disabled:opacity-50 whitespace-nowrap"
-                              >
-                                Mot de passe oublié ?
-                              </button>
-                            )}
-                          </div>
-                          <FormControl>
-                            <div className="relative">
-                              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                <Lock className="h-4 w-4 text-slate-400" style={loginTheme.primary ? { color: loginTheme.primary } : {}} />
-                              </div>
-                              <Input
-                                type={showPassword ? "text" : "password"}
-                                placeholder="Votre mot de passe"
-                                autoComplete="current-password"
-                                {...field}
-                                value={field.value ?? ''}
-                                disabled={isLoading}
-                                className="h-11 pl-9 pr-10 text-sm sm:text-base font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 bg-white border border-slate-200 focus:border-[#0b5d3f] focus:ring-2 focus:ring-[#0b5d3f]/15 rounded-xl transition-all"
-                              />
-                              <button
-                                type="button"
-                                className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-700"
-                                onClick={() => setShowPassword(!showPassword)}
-                                disabled={isLoading}
-                                aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
-                              >
-                                {showPassword ? (
-                                  <EyeOff className="h-4 w-4" />
-                                ) : (
-                                  <Eye className="h-4 w-4" />
-                                )}
-                              </button>
-                            </div>
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-
-                    <Button
-                      type="submit"
-                      className="w-full h-11 bg-[#0b5d3f] hover:bg-[#094b33] text-white font-semibold rounded-xl whitespace-nowrap mt-1"
-                      style={loginTheme.primary ? { backgroundColor: loginTheme.primary } : undefined}
-                      disabled={isLoading}
-                    >
-                      {isLoading ? (
-                        <Spinner className="mr-2 h-4 w-4" />
-                      ) : (
-                        <User className="mr-2 h-4 w-4" />
-                      )}
-                      {isLoading ? "Connexion..." : "Se connecter"}
-                    </Button>
-                  </form>
-                </Form>
+                {loginFormNode}
               </>
             )}
 
-            <ForgotPasswordDialog
-              inline
-              open={showForgotPassword}
-              onOpenChange={setShowForgotPassword}
-              domain="CHASSE"
-              accentColor={loginTheme.primary}
-              initialIdentifier={form.getValues("identifier")}
-              onResetSuccess={({ identifier: nextId, password: nextPwd }) => {
-                if (nextId) form.setValue("identifier", nextId);
-                if (nextPwd) form.setValue("password", nextPwd);
-              }}
-            />
+            {forgotPasswordInlineNode}
           </div>
         </div>
       </div>

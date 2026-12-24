@@ -1,6 +1,7 @@
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import SenegalTricolorBar from '@/components/ui/SenegalTricolorBar';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -117,12 +118,8 @@ export default function CitesLayout({
         className="shrink-0 z-30 bg-teal-900 text-white shadow-sm border-b border-teal-800"
         style={{ paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))' }}
       >
-        {/* Bandeau tricolore Sénégal */}
-        <div className="h-1 w-full flex shrink-0">
-          <div className="flex-1 bg-[#00853F]" />
-          <div className="flex-1 bg-[#FDEF42]" />
-          <div className="flex-1 bg-[#E31B23]" />
-        </div>
+        {/* Bandeau tricolore Sénégal avec étoile verte */}
+        <SenegalTricolorBar className="h-1.5" />
 
         <header
           style={{

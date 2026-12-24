@@ -24,6 +24,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { debounce } from "lodash";
 import { ArrowLeft, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import CitesMobileScrollArea from "@/pages/Cites/CitesMobileScrollArea";
+import SenegalTricolorBar from "@/components/ui/SenegalTricolorBar";
 import {
   PasswordMatchIndicator,
   PasswordStrengthMeter,
@@ -781,11 +782,7 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
           className="shrink-0 bg-[#064E3B] text-white shadow-sm md:hidden"
           style={{ paddingTop: "var(--app-safe-top, env(safe-area-inset-top, 0px))" }}
         >
-          <div className="h-1.5 w-full flex">
-            <div className="flex-1 bg-[#00853F]" />
-            <div className="flex-1 bg-[#FDEF42]" />
-            <div className="flex-1 bg-[#E31B23]" />
-          </div>
+          <SenegalTricolorBar className="h-2" />
           <div
             className="flex items-center justify-between gap-2 px-3 py-2.5"
             style={{
@@ -837,10 +834,8 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
           {/* Panneau d'information sur la gauche (Desktop uniquement) */}
           {!embedded && (
           <div className="relative md:w-[40%] shrink-0 bg-gradient-to-br from-[#064E3B] via-[#0b5d3f] to-[#0c311e] text-white hidden md:flex flex-col justify-center overflow-y-auto">
-            <div className="absolute top-0 inset-x-0 h-1.5 flex">
-              <div className="flex-1 bg-[#00853F]" />
-              <div className="flex-1 bg-[#FDEF42]" />
-              <div className="flex-1 bg-[#E31B23]" />
+            <div className="absolute top-0 inset-x-0">
+              <SenegalTricolorBar className="h-2" />
             </div>
             <div className="px-7 py-6">
               <div className="w-14 h-14 mx-auto mb-3 rounded-2xl overflow-hidden border-2 border-white/25 bg-white shadow-md">

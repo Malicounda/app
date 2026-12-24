@@ -4,6 +4,7 @@ import { generateCitesOfficialPdf, type CitesPdfVersion } from '@/lib/citesOffic
 import { CITES_PERMIT_TYPES, CITES_PURPOSE_CODES, CITES_STATUS_META, type CitesPermitStatus, type CitesPermitType, type CitesPurposeCode } from '@shared/cites';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import SenegalTricolorBar from '@/components/ui/SenegalTricolorBar';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import {
@@ -621,11 +622,7 @@ export default function CitesPublicVerifyPage({ embedded = false }: CitesPublicV
         className="sticky top-0 z-30 bg-teal-900 text-white shadow-sm"
         style={{ paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))' }}
       >
-        <div className="h-1 w-full flex shrink-0">
-          <div className="flex-1 bg-[#00853F]" />
-          <div className="flex-1 bg-[#FDEF42]" />
-          <div className="flex-1 bg-[#E31B23]" />
-        </div>
+        <SenegalTricolorBar className="h-1.5" />
 
         <header
           className="py-3 px-3.5 sm:px-6"

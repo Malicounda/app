@@ -2,6 +2,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { usePortalDomains } from '@/hooks/usePortalDomains';
 import { apiRequest } from '@/lib/queryClient';
 import LoginDomainsBreadcrumb from '@/components/auth/LoginDomainsBreadcrumb';
+import SenegalTricolorBar from '@/components/ui/SenegalTricolorBar';
 import { getHomePage } from '@/utils/navigation';
 import CitesOtpVerificationView, { type CitesOtpViewState } from './CitesOtpVerificationView';
 import type { CitesOtpAnimationStyle } from '@shared/cites';
@@ -434,11 +435,7 @@ export default function CitesLogin() {
     <div className="min-h-[100dvh] w-full max-w-full overflow-x-hidden bg-gradient-to-br from-teal-950 via-teal-900 to-emerald-950 flex flex-col">
       {/* Zone sûre supérieure pour ne jamais masquer le bandeau par la barre d'état téléphone */}
       <div className="shrink-0 bg-teal-950" style={{ paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))' }}>
-        <div className="h-1.5 w-full flex">
-          <div className="flex-1 bg-[#00853F]" />
-          <div className="flex-1 bg-[#FDEF42]" />
-          <div className="flex-1 bg-[#E31B23]" />
-        </div>
+        <SenegalTricolorBar className="h-2" />
       </div>
 
       <div
