@@ -18,6 +18,7 @@ import {
   sanitizeAllowedApps,
   sanitizeAllowedDevices,
   type AllowedClientBuildRecord,
+  type DeviceDomainFilterOption,
   type DeviceRoleFilterOption,
   type DeviceSecurityAuditLogRecord,
   type DynamicAppOption,
@@ -28,6 +29,7 @@ import {
 import {
   CLIENT_APP_REGISTRY,
   formatDomainLabel,
+  normalizeDomainCode,
   resolveClientAppIdentity,
 } from '../../shared/clientApps.js';
 
@@ -131,7 +133,12 @@ function formatFallbackRoleLabel(roleKey: string): string {
 
 function formatUserRow(
   row: any,
-  meta?: { isSupervisor: boolean; roleMetierLabel: string | null; roleMetierCode: string | null }
+  meta?: {
+    isSupervisor: boolean;
+    roleMetierLabel: string | null;
+    roleMetierCode: string | null;
+    domains?: string[];
+  }
 ): UserDeviceSecurityRecord {
   const isSuper = Boolean(row.is_super_admin);
   const role = String(row.role || 'hunter');
@@ -146,6 +153,21 @@ function formatUserRow(
     roleNorm.includes('superviseur') ||
     roleNorm.includes('supervisor');
 
+  const domainSet = new Set<string>(meta?.domains || []);
+  if (row.session_domain) {
+    const sessDom = normalizeDomainCode(row.session_domain);
+    if (sessDom && sessDom !== 'GLOBAL' && sessDom !== 'SYSTEM') {
+      domainSet.add(sessDom);
+    }
+  }
+  if (domainSet.size === 0) {
+    if (roleNorm === 'hunter' || roleNorm === 'hunting-guide' || roleNorm === 'amodiataire') {
+      domainSet.add('CHASSE');
+    } else if (roleNorm.startsWith('cites')) {
+      domainSet.add('CITES');
+    }
+  }
+
   return {
     id: Number(row.id),
     username: String(row.username || ''),
@@ -157,6 +179,7 @@ function formatUserRow(
     isSupervisor,
     roleMetierLabel: meta?.roleMetierLabel ?? null,
     roleMetierCode: meta?.roleMetierCode ?? null,
+    domains: Array.from(domainSet),
     region: row.region ?? null,
     departement: row.departement ?? null,
     matricule: row.matricule ?? null,
@@ -519,7 +542,7 @@ async function buildDynamicAppCatalog(observedUsers?: UserDeviceSecurityRecord[]
 router.get('/users', async (_req: Request, res: Response) => {
   try {
     await ensureDeviceSecurityTables();
-    const [result, metaRes, metierCatalogRes] = await Promise.all([
+    const [result, metaRes, metierCatalogRes, userDomainsRes, domainesCatalogRes] = await Promise.all([
       pg.query(`
         SELECT
           u.id, u.username, u.email, u.first_name, u.last_name, u.role, u.is_super_admin,
@@ -566,18 +589,51 @@ router.get('/users', async (_req: Request, res: Response) => {
         WHERE COALESCE(label_fr, '') <> ''
         ORDER BY label_fr ASC
       `).catch(() => ({ rows: [] as any[] })),
+      pg.query(`
+        SELECT ud.user_id, ud.domain, d.code_slug, d.nom_domaine
+        FROM user_domains ud
+        LEFT JOIN domaines d ON d.id = ud.domaine_id
+        WHERE COALESCE(ud.active, true) = true
+      `).catch(() => ({ rows: [] as any[] })),
+      pg.query(`
+        SELECT code_slug, nom_domaine
+        FROM domaines
+        ORDER BY id ASC
+      `).catch(() => ({ rows: [] as any[] })),
     ]);
+
+    const domainsByUserId = new Map<number, Set<string>>();
+    for (const r of userDomainsRes.rows || []) {
+      const uid = Number(r.user_id);
+      if (!Number.isInteger(uid) || uid <= 0) continue;
+      const code = normalizeDomainCode(r.code_slug || r.domain || r.nom_domaine);
+      if (!code || code === 'GLOBAL' || code === 'SYSTEM') continue;
+      if (!domainsByUserId.has(uid)) domainsByUserId.set(uid, new Set());
+      domainsByUserId.get(uid)!.add(code);
+    }
 
     const metaByUserId = new Map<
       number,
-      { isSupervisor: boolean; roleMetierLabel: string | null; roleMetierCode: string | null }
+      { isSupervisor: boolean; roleMetierLabel: string | null; roleMetierCode: string | null; domains: string[] }
     >();
     for (const r of metaRes.rows || []) {
-      metaByUserId.set(Number(r.user_id), {
+      const uid = Number(r.user_id);
+      metaByUserId.set(uid, {
         isSupervisor: Boolean(r.is_supervisor),
         roleMetierLabel: r.role_metier_label ? String(r.role_metier_label) : null,
         roleMetierCode: r.role_metier_code ? String(r.role_metier_code) : null,
+        domains: Array.from(domainsByUserId.get(uid) || []),
       });
+    }
+    for (const [uid, domSet] of Array.from(domainsByUserId.entries())) {
+      if (!metaByUserId.has(uid)) {
+        metaByUserId.set(uid, {
+          isSupervisor: false,
+          roleMetierLabel: null,
+          roleMetierCode: null,
+          domains: Array.from(domSet),
+        });
+      }
     }
 
     const users = result.rows.map((row: any) =>
@@ -653,11 +709,42 @@ router.get('/users', async (_req: Request, res: Response) => {
       });
     }
 
+    const domainCounts = new Map<string, number>();
+    for (const u of users) {
+      for (const d of u.domains || []) {
+        domainCounts.set(d, (domainCounts.get(d) || 0) + 1);
+      }
+    }
+
+    const domainOptions: DeviceDomainFilterOption[] = [];
+    const seenDomainCodes = new Set<string>();
+    for (const dRow of domainesCatalogRes.rows || []) {
+      const code = normalizeDomainCode(dRow.code_slug || dRow.nom_domaine);
+      if (!code || code === 'GLOBAL' || code === 'SYSTEM' || seenDomainCodes.has(code)) continue;
+      seenDomainCodes.add(code);
+      domainOptions.push({
+        value: code,
+        label: String(dRow.nom_domaine || '').trim() || formatDomainLabel(code),
+        count: domainCounts.get(code) || 0,
+      });
+    }
+    for (const [code, count] of Array.from(domainCounts.entries())) {
+      if (!seenDomainCodes.has(code)) {
+        seenDomainCodes.add(code);
+        domainOptions.push({
+          value: code,
+          label: formatDomainLabel(code),
+          count,
+        });
+      }
+    }
+
     const appCatalog = await buildDynamicAppCatalog(users);
 
     return res.json({
       users,
       roleOptions,
+      domainOptions,
       appCatalog,
     });
   } catch (err) {
@@ -800,15 +887,24 @@ router.patch('/users/:id', async (req: Request, res: Response) => {
   }
 });
 
-// Application groupée dynamique par rôle (hors comptes SuperAdmin protégés)
+// Application groupée dynamique par rôle ou par sélection de comptes (hors comptes SuperAdmin protégés)
 router.post('/roles/apply', async (req: Request, res: Response) => {
   try {
     await ensureDeviceSecurityTables();
     const actor = req.user as any;
     const body = req.body || {};
+    const rawUserIds = Array.isArray(body.userIds)
+      ? Array.from(
+          new Set(
+            body.userIds
+              .map((v: unknown) => Number(v))
+              .filter((n: number) => Number.isInteger(n) && n > 0)
+          )
+        )
+      : [];
     const roleFilter = String(body.roleFilter || '').trim();
-    if (!roleFilter) {
-      return res.status(400).json({ message: 'Rôle cible requis.' });
+    if (rawUserIds.length === 0 && !roleFilter) {
+      return res.status(400).json({ message: 'Rôle cible ou sélection de comptes requis.' });
     }
 
     const appCatalog = await buildDynamicAppCatalog();
@@ -822,7 +918,15 @@ router.post('/roles/apply', async (req: Request, res: Response) => {
     });
 
     let targetIds: number[] = [];
-    if (roleFilter === '__supervisor__') {
+    if (rawUserIds.length > 0) {
+      const selRes = await pg.query(
+        `SELECT id FROM users WHERE id = ANY($1::int[]) AND COALESCE(is_super_admin, false) = false`,
+        [rawUserIds]
+      );
+      targetIds = (selRes.rows || [])
+        .map((r: any) => Number(r.id))
+        .filter((n: number) => Number.isInteger(n) && n > 0);
+    } else if (roleFilter === '__supervisor__') {
       const supRes = await pg.query(`
         SELECT DISTINCT u.id
         FROM users u

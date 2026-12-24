@@ -63,6 +63,12 @@ export interface DeviceRoleFilterOption {
   kind: 'role' | 'supervisor' | 'metier';
 }
 
+export interface DeviceDomainFilterOption {
+  value: string;
+  label: string;
+  count: number;
+}
+
 export interface DynamicAppOption {
   key: string;
   label: string;
@@ -83,6 +89,7 @@ export interface UserDeviceSecurityRecord {
   isSupervisor?: boolean;
   roleMetierLabel?: string | null;
   roleMetierCode?: string | null;
+  domains?: string[];
   region: string | null;
   departement: string | null;
   matricule: string | null;

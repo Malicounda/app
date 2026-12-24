@@ -67,6 +67,7 @@ import {
   isAppCompatibleWithDevices,
   reconcileDevicesAndApps,
   type AllowedClientBuildRecord,
+  type DeviceDomainFilterOption,
   type DeviceRoleFilterOption,
   type DeviceSecurityAuditLogRecord,
   type DynamicAppOption,
@@ -322,6 +323,7 @@ export default function DevicesPage() {
   const [activeTab, setActiveTab] = useState<DevicesTabKey>("users");
   const [searchTerm, setSearchTerm] = useState("");
   const deferredSearch = useDeferredValue(searchTerm);
+  const [domainFilter, setDomainFilter] = useState("all");
   const [roleFilter, setRoleFilter] = useState("all");
   const [deviceFilter, setDeviceFilter] = useState("all");
   const [alertFilter, setAlertFilter] = useState<"all" | "android_id" | "bound" | "screenshots">("all");
@@ -336,7 +338,9 @@ export default function DevicesPage() {
   const [draftStrictBinding, setDraftStrictBinding] = useState(false);
   const [unbindTarget, setUnbindTarget] = useState<UserDeviceSecurityRecord | null>(null);
 
-  // Modale application groupée par rôle
+  // Modale application groupée par rôle ou par sélection multiple
+  const [selectedUserIds, setSelectedUserIds] = useState<number[]>([]);
+  const [bulkApplyMode, setBulkApplyMode] = useState<"role" | "selection">("role");
   const [rolePolicyOpen, setRolePolicyOpen] = useState(false);
   const [rolePolicyTarget, setRolePolicyTarget] = useState<string>("__supervisor__");
   const [roleDraftDevices, setRoleDraftDevices] = useState<OfficialDeviceType[]>(["WEB_BROWSER", "TABLET"]);
@@ -361,6 +365,7 @@ export default function DevicesPage() {
   const { data: usersData, isLoading: loadingUsers } = useQuery<{
     users: UserDeviceSecurityRecord[];
     roleOptions?: DeviceRoleFilterOption[];
+    domainOptions?: DeviceDomainFilterOption[];
     appCatalog?: DynamicAppOption[];
   }>({
     queryKey: ["/api/superadmin/devices/users"],
@@ -440,7 +445,8 @@ export default function DevicesPage() {
 
   const applyRolePolicyMutation = useMutation({
     mutationFn: (payload: {
-      roleFilter: string;
+      roleFilter?: string;
+      userIds?: number[];
       allowedDevices: OfficialDeviceType[];
       allowedApps: string[] | null;
       allowScreenshots?: boolean;
@@ -454,8 +460,9 @@ export default function DevicesPage() {
     onSuccess: (res) => {
       invalidateAllDeviceQueries();
       setRolePolicyOpen(false);
+      setSelectedUserIds([]);
       toast({
-        title: "Politique appliquée au rôle",
+        title: bulkApplyMode === "selection" ? "Politique appliquée à la sélection" : "Politique appliquée au rôle",
         description: `${res?.updatedCount ?? 0} compte(s) mis à jour et synchronisés.`,
       });
     },
@@ -601,9 +608,30 @@ export default function DevicesPage() {
     ];
   }, [usersData?.roleOptions, users]);
 
+  const dynamicDomainOptions = useMemo<DeviceDomainFilterOption[]>(() => {
+    if (Array.isArray(usersData?.domainOptions) && usersData.domainOptions.length > 0) {
+      return usersData.domainOptions;
+    }
+    const counts = new Map<string, number>();
+    for (const u of users) {
+      for (const d of u.domains || []) {
+        counts.set(d, (counts.get(d) || 0) + 1);
+      }
+    }
+    return Array.from(counts.entries()).map(([code, count]) => ({
+      value: code,
+      label: formatDomainLabel(code),
+      count,
+    }));
+  }, [usersData?.domainOptions, users]);
+
   const filteredUsers = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
     return users.filter((u) => {
+      if (domainFilter !== "all") {
+        const userDoms = u.domains || [];
+        if (!userDoms.includes(domainFilter)) return false;
+      }
       if (roleFilter !== "all") {
         if (roleFilter === "__supervisor__") {
           if (!u.isSupervisor) return false;
@@ -637,6 +665,7 @@ export default function DevicesPage() {
         formatRoleDisplayLabel(u.role),
         u.roleMetierLabel,
         u.isSupervisor ? "superviseur" : "",
+        ...(u.domains || []).map((d) => `${d} ${formatDomainLabel(d)}`),
         u.boundDeviceUuid,
         u.lastDeviceInfo?.device_name,
         u.lastDeviceInfo?.os_info,
@@ -646,7 +675,7 @@ export default function DevicesPage() {
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [users, deferredSearch, roleFilter, deviceFilter, alertFilter]);
+  }, [users, deferredSearch, domainFilter, roleFilter, deviceFilter, alertFilter]);
 
   const usersWindow = useVirtualTableWindow(filteredUsers, { rowHeight: 58, overscan: 8 });
   const auditWindow = useVirtualTableWindow(auditLogs, { rowHeight: 52, overscan: 8 });
@@ -750,6 +779,43 @@ export default function DevicesPage() {
     setApps(reconciled.allowedApps);
   };
 
+  const selectableFilteredIds = useMemo(
+    () => filteredUsers.filter((u) => !u.isSuperAdmin).map((u) => u.id),
+    [filteredUsers]
+  );
+
+  const selectedSet = useMemo(() => new Set(selectedUserIds), [selectedUserIds]);
+  const allFilteredSelected =
+    selectableFilteredIds.length > 0 &&
+    selectableFilteredIds.every((id) => selectedSet.has(id));
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      setSelectedUserIds((prev) => prev.filter((id) => !selectableFilteredIds.includes(id)));
+    } else {
+      setSelectedUserIds((prev) => Array.from(new Set([...prev, ...selectableFilteredIds])));
+    }
+  };
+
+  const toggleSelectUser = (userId: number) => {
+    setSelectedUserIds((prev) =>
+      prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId]
+    );
+  };
+
+  const openBulkRoleModal = (presetRole?: string) => {
+    setBulkApplyMode("role");
+    const chosen = presetRole && presetRole !== "all" ? presetRole : roleFilter !== "all" ? roleFilter : "__supervisor__";
+    setRolePolicyTarget(chosen);
+    setRolePolicyOpen(true);
+  };
+
+  const openBulkSelectionModal = () => {
+    if (selectedUserIds.length === 0) return;
+    setBulkApplyMode("selection");
+    setRolePolicyOpen(true);
+  };
+
   const openEditUserModal = (u: UserDeviceSecurityRecord) => {
     setEditUserTarget(u);
     setDraftAllowedDevices([...u.allowedDevices]);
@@ -775,7 +841,7 @@ export default function DevicesPage() {
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => setRolePolicyOpen(true)}
+            onClick={() => openBulkRoleModal()}
             className="gap-1.5 whitespace-nowrap shrink-0 bg-card hover:bg-muted/60"
             title="Appliquer une politique terminaux et applications à tout un rôle"
           >
@@ -850,6 +916,20 @@ export default function DevicesPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <Select value={domainFilter} onValueChange={setDomainFilter}>
+                <SelectTrigger className="w-[165px] h-9 text-xs bg-background">
+                  <SelectValue placeholder="Tous les domaines" />
+                </SelectTrigger>
+                <SelectContent className="max-h-[320px]">
+                  <SelectItem value="all">Tous les domaines</SelectItem>
+                  {dynamicDomainOptions.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.count > 0 ? `${opt.label} (${opt.count})` : opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
               <Select value={roleFilter} onValueChange={setRoleFilter}>
                 <SelectTrigger className="w-[185px] h-9 text-xs bg-background">
                   <SelectValue placeholder="Tous les rôles" />
@@ -892,6 +972,50 @@ export default function DevicesPage() {
                   <SelectItem value="screenshots">Captures autorisées</SelectItem>
                 </SelectContent>
               </Select>
+
+              {selectedUserIds.length > 0 ? (
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={openBulkSelectionModal}
+                    className="h-9 bg-emerald-700 hover:bg-emerald-800 text-white text-xs whitespace-nowrap shrink-0"
+                  >
+                    <Users className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                    Configurer la sélection ({selectedUserIds.length})
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setSelectedUserIds([])}
+                    className="h-9 px-2 text-xs text-muted-foreground hover:text-foreground whitespace-nowrap shrink-0"
+                  >
+                    Effacer
+                  </Button>
+                </div>
+              ) : (domainFilter !== "all" || roleFilter !== "all") && selectableFilteredIds.length > 0 ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    if (domainFilter === "all" && roleFilter !== "all") {
+                      openBulkRoleModal(roleFilter);
+                    } else {
+                      setSelectedUserIds(selectableFilteredIds);
+                      setBulkApplyMode("selection");
+                      setRolePolicyOpen(true);
+                    }
+                  }}
+                  className="h-9 bg-emerald-700 hover:bg-emerald-800 text-white text-xs whitespace-nowrap shrink-0"
+                  title="Appliquer des supports et applications à tous les comptes de ce filtre"
+                >
+                  <Users className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                  {domainFilter !== "all"
+                    ? `Configurer ce groupe (${selectableFilteredIds.length})`
+                    : `Configurer ce rôle (${selectableFilteredIds.length})`}
+                </Button>
+              ) : null}
             </div>
           </div>
 
@@ -908,20 +1032,29 @@ export default function DevicesPage() {
                   onScroll={usersWindow.onScroll}
                   className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-390px))] overflow-y-auto overscroll-y-contain"
                 >
-                  <table className="w-full min-w-[1040px] table-fixed text-xs sm:text-sm divide-y divide-border">
+                  <table className="w-full min-w-[1060px] table-fixed text-xs sm:text-sm divide-y divide-border">
                     <colgroup>
-                      <col className="w-[19%]" />
+                      <col className="w-[38px]" />
+                      <col className="w-[18%]" />
                       <col className="w-[11%]" />
                       <col className="w-[18%]" />
                       <col className="w-[18%]" />
+                      <col className="w-[10%]" />
+                      <col className="w-[10%]" />
                       <col className="w-[11%]" />
-                      <col className="w-[11%]" />
-                      <col className="w-[12%]" />
                     </colgroup>
                     <thead className="bg-muted/60 sticky top-0 z-10 text-[11px] uppercase tracking-wider text-muted-foreground">
                       <tr>
+                        <th className="px-2.5 py-2.5 text-center">
+                          <Checkbox
+                            checked={allFilteredSelected}
+                            disabled={selectableFilteredIds.length === 0}
+                            onCheckedChange={toggleSelectAllFiltered}
+                            aria-label="Sélectionner tous les comptes filtrés"
+                          />
+                        </th>
                         <th className="px-3 py-2.5 text-left font-semibold truncate">Utilisateur</th>
-                        <th className="px-3 py-2.5 text-left font-semibold truncate">Rôle</th>
+                        <th className="px-3 py-2.5 text-left font-semibold truncate">Rôle et Domaine</th>
                         <th className="px-3 py-2.5 text-left font-semibold truncate">Dernier terminal</th>
                         <th className="px-3 py-2.5 text-left font-semibold truncate">Terminaux autorisés</th>
                         <th className="px-3 py-2.5 text-center font-semibold truncate">Captures</th>
@@ -932,7 +1065,7 @@ export default function DevicesPage() {
                     <tbody className="bg-card divide-y divide-border/70">
                       {filteredUsers.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="py-10 text-center text-muted-foreground">
+                          <td colSpan={8} className="py-10 text-center text-muted-foreground">
                             Aucun compte correspondant aux filtres.
                           </td>
                         </tr>
@@ -940,7 +1073,7 @@ export default function DevicesPage() {
                         <>
                           {usersWindow.topSpacerHeight > 0 && (
                             <tr aria-hidden="true" className="border-0">
-                              <td colSpan={7} className="p-0 border-0" style={{ height: usersWindow.topSpacerHeight }} />
+                              <td colSpan={8} className="p-0 border-0" style={{ height: usersWindow.topSpacerHeight }} />
                             </tr>
                           )}
                           {usersWindow.visibleItems.map((u) => {
@@ -948,9 +1081,24 @@ export default function DevicesPage() {
                               `${u.firstName ?? ""} ${u.lastName ?? ""}`.trim() || u.username;
                             const isAndroidIdFallback = u.lastDeviceInfo?.uuid_source === "ANDROID_ID";
                             const emuScore = Number(u.lastDeviceInfo?.emulator_score ?? 0);
+                            const isChecked = selectedSet.has(u.id);
 
                             return (
-                              <tr key={u.id} className="h-[58px] hover:bg-muted/35 transition-colors">
+                              <tr
+                                key={u.id}
+                                className={`h-[58px] transition-colors ${
+                                  isChecked ? "bg-emerald-50/50 hover:bg-emerald-50/75" : "hover:bg-muted/35"
+                                }`}
+                              >
+                                <td className="px-2.5 py-2 text-center">
+                                  <Checkbox
+                                    checked={isChecked}
+                                    disabled={u.isSuperAdmin}
+                                    onCheckedChange={() => toggleSelectUser(u.id)}
+                                    aria-label={`Sélectionner ${u.username}`}
+                                    title={u.isSuperAdmin ? "Compte SuperAdmin protégé" : `Sélectionner ${fullName}`}
+                                  />
+                                </td>
                                 <td className="px-3 py-2">
                                   <div className="min-w-0">
                                     <div className="font-semibold text-foreground truncate" title={fullName}>
@@ -975,11 +1123,26 @@ export default function DevicesPage() {
                                     >
                                       {u.roleMetierLabel || formatRoleDisplayLabel(u.role)}
                                     </span>
-                                    {u.isSupervisor && (
-                                      <span className="inline-flex w-fit items-center rounded bg-sky-50 text-sky-700 border border-sky-200 px-1.5 py-0 text-[10px] font-semibold">
-                                        Superviseur
-                                      </span>
-                                    )}
+                                    <div className="flex flex-wrap items-center gap-1 overflow-hidden max-h-[20px]">
+                                      {u.isSupervisor && (
+                                        <span className="inline-flex w-fit items-center rounded bg-sky-50 text-sky-700 border border-sky-200 px-1.5 py-0 text-[9px] font-semibold whitespace-nowrap">
+                                          Superviseur
+                                        </span>
+                                      )}
+                                      {(u.domains || []).slice(0, 2).map((dom) => (
+                                        <span
+                                          key={dom}
+                                          className="inline-flex w-fit items-center rounded bg-slate-100 text-slate-700 border border-slate-200 px-1.5 py-0 text-[9px] font-medium whitespace-nowrap"
+                                        >
+                                          {formatDomainLabel(dom)}
+                                        </span>
+                                      ))}
+                                      {(u.domains || []).length > 2 && (
+                                        <span className="text-[9px] text-muted-foreground">
+                                          +{(u.domains || []).length - 2}
+                                        </span>
+                                      )}
+                                    </div>
                                   </div>
                                 </td>
                                 <td className="px-3 py-2">
@@ -1146,7 +1309,7 @@ export default function DevicesPage() {
                           })}
                           {usersWindow.bottomSpacerHeight > 0 && (
                             <tr aria-hidden="true" className="border-0">
-                              <td colSpan={7} className="p-0 border-0" style={{ height: usersWindow.bottomSpacerHeight }} />
+                              <td colSpan={8} className="p-0 border-0" style={{ height: usersWindow.bottomSpacerHeight }} />
                             </tr>
                           )}
                         </>
@@ -1665,31 +1828,41 @@ export default function DevicesPage() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Users className="h-5 w-5 text-emerald-700 shrink-0" />
-              Appliquer par rôle
+              {bulkApplyMode === "selection"
+                ? `Appliquer à ${selectedUserIds.length} compte(s) sélectionné(s)`
+                : "Appliquer par rôle"}
             </DialogTitle>
             <DialogDescription>
-              Définissez les supports et applications autorisés pour tous les comptes d&apos;un rôle en un clic (hors comptes SuperAdmin protégés).
+              {bulkApplyMode === "selection"
+                ? "Définissez les supports et applications autorisés pour tous les comptes cochés en un clic (hors SuperAdmin protégés)."
+                : "Définissez les supports et applications autorisés pour tous les comptes d'un rôle en un clic (hors comptes SuperAdmin protégés)."}
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Rôle cible
-              </Label>
-              <Select value={rolePolicyTarget} onValueChange={setRolePolicyTarget}>
-                <SelectTrigger className="h-9 text-sm bg-background">
-                  <SelectValue placeholder="Choisir un rôle" />
-                </SelectTrigger>
-                <SelectContent>
-                  {dynamicRoleOptions.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label} ({opt.count})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {bulkApplyMode === "role" ? (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Rôle cible
+                </Label>
+                <Select value={rolePolicyTarget} onValueChange={setRolePolicyTarget}>
+                  <SelectTrigger className="h-9 text-sm bg-background">
+                    <SelectValue placeholder="Choisir un rôle" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {dynamicRoleOptions.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>
+                        {opt.label} ({opt.count})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900 font-medium">
+                Cible : {selectedUserIds.length} compte(s) coché(s) dans le tableau. Vous pourrez toujours ajuster un compte individuellement ensuite.
+              </div>
+            )}
 
             <div className="space-y-2">
               <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -1830,11 +2003,16 @@ export default function DevicesPage() {
               Annuler
             </Button>
             <Button
-              disabled={applyRolePolicyMutation.isPending || !rolePolicyTarget}
+              disabled={
+                applyRolePolicyMutation.isPending ||
+                (bulkApplyMode === "selection" ? selectedUserIds.length === 0 : !rolePolicyTarget)
+              }
               className="bg-emerald-700 hover:bg-emerald-800 text-white"
               onClick={() =>
                 applyRolePolicyMutation.mutate({
-                  roleFilter: rolePolicyTarget,
+                  ...(bulkApplyMode === "selection"
+                    ? { userIds: selectedUserIds }
+                    : { roleFilter: rolePolicyTarget }),
                   allowedDevices: roleDraftDevices,
                   allowedApps: roleDraftApps,
                   ...(roleDraftScreenshotsMode !== "keep"
@@ -1847,7 +2025,9 @@ export default function DevicesPage() {
               }
             >
               <CheckCircle2 className="h-4 w-4 mr-1.5" />
-              Appliquer au rôle
+              {bulkApplyMode === "selection"
+                ? `Appliquer (${selectedUserIds.length})`
+                : "Appliquer au rôle"}
             </Button>
           </DialogFooter>
         </DialogContent>
