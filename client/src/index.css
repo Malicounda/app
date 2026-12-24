@@ -729,3 +729,41 @@ button, a, [role="button"], input, select, textarea {
 .animate-cites-pop {
   animation: cites-otp-pop 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+
+/* Positionnement Toast Sonner : Desktop inchangé, Mobile/APK safe-area au-dessus de la barre basse */
+.scodi-sonner-toaster,
+[data-sonner-toaster].scodi-sonner-toaster {
+  z-index: 100000;
+}
+
+@media (max-width: 767px) {
+  [data-sonner-toaster].scodi-sonner-toaster {
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), 12px) + 80px) !important;
+    left: 50% !important;
+    right: auto !important;
+    transform: translateX(-50%) !important;
+    width: calc(100% - 32px) !important;
+    max-width: calc(100% - 32px) !important;
+    z-index: 9500 !important;
+  }
+
+  [data-sonner-toaster].scodi-sonner-toaster [data-sonner-toast] {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+}
+
+html.scodi-apk-native [data-sonner-toaster].scodi-sonner-toaster {
+  bottom: calc(max(env(safe-area-inset-bottom, 0px), 12px) + 80px) !important;
+  left: 50% !important;
+  right: auto !important;
+  transform: translateX(-50%) !important;
+  width: calc(100% - 32px) !important;
+  max-width: calc(100% - 32px) !important;
+  z-index: 9500 !important;
+}
+
+html.scodi-apk-native [data-sonner-toaster].scodi-sonner-toaster [data-sonner-toast] {
+  width: 100% !important;
+  max-width: 100% !important;
+}

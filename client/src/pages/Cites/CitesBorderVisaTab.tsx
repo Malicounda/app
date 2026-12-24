@@ -34,6 +34,7 @@ import { AlertTriangle, Camera, CheckCircle2, Download, FilePlus2, PlaneTakeoff,
 import QrScanner from 'qr-scanner';
 import React, { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { hapticSaveLight, hapticScanError, hapticScanSuccess } from '@/lib/haptics';
 
 interface BorderPostOption {
   id: number;
@@ -247,6 +248,7 @@ export default function CitesBorderVisaTab({
       toast.success(
         `Importation enregistrée sous la référence ${created?.permitNumber || created?.requestNumber || ''}.`
       );
+      hapticSaveLight();
       setImportOpen(false);
       resetImportForm();
       onEndorsed();
@@ -275,6 +277,7 @@ export default function CitesBorderVisaTab({
       const json = await res.json();
       if (!res.ok) {
         toast.error(json?.message || 'Aucun permis trouvé pour ce code.');
+        hapticScanError();
         return;
       }
       const p = json.permit;
@@ -288,6 +291,7 @@ export default function CitesBorderVisaTab({
       setQuantities(qMap);
     } catch {
       toast.error('Erreur réseau lors de la recherche du permis.');
+      hapticScanError();
     } finally {
       setSearching(false);
     }
@@ -323,6 +327,7 @@ export default function CitesBorderVisaTab({
             qrScannerRef.current = null;
             setScannerOpen(false);
             setSearchCode(scanned);
+            hapticScanSuccess();
             toast.success('QR Code CITES détecté !');
             void lookupByCode(scanned);
           },
@@ -335,6 +340,7 @@ export default function CitesBorderVisaTab({
         qrScannerRef.current = scanner;
         await scanner.start();
       } catch (err: any) {
+        hapticScanError();
         setScannerError(
           err?.message || "Impossible d'accéder à la caméra. Vérifiez les permissions du navigateur ou de la tablette."
         );
@@ -372,10 +378,12 @@ export default function CitesBorderVisaTab({
       const json = await res.json();
       if (!res.ok) {
         toast.error(json?.message || "Impossible d'imputer ce permis.");
+        hapticScanError();
         return;
       }
       setPermit(json.permit);
       setConfirmOpen(false);
+      hapticSaveLight();
       toast.success('Permis CITES visé et imputé en Case 14 ! Le PDF et le QR Code sont mis à jour.');
       onEndorsed();
     } catch {

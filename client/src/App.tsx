@@ -12,6 +12,8 @@ import MainLayout from "@/components/layout/MainLayout";
 import ReforestLayout from "@/components/layout/ReforestLayout";
 import SessionLockOverlay from "@/components/layout/SessionLockOverlay";
 import { Toaster } from "@/components/ui/sonner"; // Changé de toaster à sonner
+import { toast as sonnerToast } from "sonner";
+import { App as CapacitorApp } from "@capacitor/app";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDisableContextMenu } from "@/hooks/useDisableContextMenu";
 import { usePageSeo } from "@/hooks/usePageSeo";
@@ -33,6 +35,13 @@ import { lazyWithRetry as lazy } from "@/utils/lazyWithRetry";
 import { PwaUpdatePrompt } from "@/components/ui/PwaUpdatePrompt";
 import { OtaUpdatePrompt } from "@/components/ui/OtaUpdatePrompt";
 import { initOtaUpdater } from "@/lib/otaUpdater";
+import { syncMobileStatusBar } from "@/lib/mobileStatusBar";
+import {
+  consumePendingDeepLink,
+  initNativeDeepLinkListeners,
+  normalizeDeepLinkUrl,
+  setPendingDeepLink,
+} from "@/lib/mobileDeepLink";
 import { startHarvestOutboxWorker } from "@/lib/harvestOutboxWorker";
 import { LogoutPendingGuardDialog } from "@/components/carnet/LogoutPendingGuardDialog";
 import { SplashScreen } from "@/components/ui/SplashScreen";
@@ -1176,6 +1185,18 @@ function Router() {
             <TerritorialDashboardPage />
           </ProtectedRoute>
         </Route>
+        <Route path="/alert/:id">
+          {(params) => (
+            <ChasseRoute>
+              <ProtectedRoute
+                allowedRoles={["admin", "agent", "sub-agent", "brigade", "triage", "poste-control", "sous-secteur", "hunter", "hunting-guide", "amodiataire"]}
+                allowAlerteRoles
+              >
+                <Redirect to={`/alerts?alertId=${encodeURIComponent(params.id || "")}`} />
+              </ProtectedRoute>
+            </ChasseRoute>
+          )}
+        </Route>
         <Route path="/alerts">
           <ChasseRoute>
             <ProtectedRoute
@@ -1498,6 +1519,13 @@ function AppContent() {
     return () => document.removeEventListener('focusin', onFocusIn, true);
   }, []);
 
+  // Marquer la racine HTML sur APK natif Capacitor (utilisé par le CSS Toast safe-area et Sonar SIG APK)
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.classList.toggle("scodi-apk-native", isCapacitorNative());
+    }
+  }, []);
+
   // Masquer le splashscreen HTML une fois que React est chargé
   useEffect(() => {
     // Détection stricte du domaine APK (SN e-CITES, SN Chasse, EF Alerte)
@@ -1549,6 +1577,9 @@ function AppContent() {
   return (
     <>
       <GlobalThemeLoader />
+      <MobileStatusBarSync />
+      <MobileDeepLinkBridge />
+      <MobileBackButtonHandler />
       <AppearanceManager />
       <AppearanceDialog />
       <NetworkStatusBanner />
@@ -1562,6 +1593,208 @@ function AppContent() {
       <DebugInfo />
     </>
   );
+}
+
+function MobileStatusBarSync() {
+  const [location] = useLocation();
+  const { user } = useAuth();
+
+  useEffect(() => {
+    const runSync = () => {
+      void syncMobileStatusBar();
+    };
+
+    const rafId = window.requestAnimationFrame(runSync);
+    const settleTimer = window.setTimeout(runSync, 180);
+
+    const observer = new MutationObserver(() => {
+      runSync();
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style", "data-theme"],
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(settleTimer);
+      observer.disconnect();
+    };
+  }, [location, user?.id, user?.role]);
+
+  return null;
+}
+
+function MobileDeepLinkBridge() {
+  const [, setLocation] = useLocation();
+  const { user, isLoading } = useAuth();
+  const isAuthenticatedRef = useRef(false);
+
+  useEffect(() => {
+    isAuthenticatedRef.current = Boolean(user && !isLoading);
+  }, [user, isLoading]);
+
+  const navigateToResolvedDeepLink = (rawTarget: string | null | undefined) => {
+    const normalized = normalizeDeepLinkUrl(rawTarget);
+    if (!normalized) return;
+
+    if (!isAuthenticatedRef.current) {
+      // Conserver la cible en attente jusqu'à la fin de l'authentification (démarrage à froid)
+      setPendingDeepLink(normalized);
+      return;
+    }
+
+    // Consommer toute cible en attente pour éviter une double navigation
+    consumePendingDeepLink();
+    setLocation(normalized);
+
+    // Si la cible concerne une alerte précise et que l'utilisateur est déjà sur /alerts, notifier la page
+    try {
+      const parsed = new URL(normalized, window.location.origin);
+      const alertId = parsed.searchParams.get("alertId");
+      if (parsed.pathname === "/alerts" && alertId) {
+        window.dispatchEvent(new CustomEvent("scodi:alert-focus", { detail: { alertId } }));
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    initNativeDeepLinkListeners();
+
+    // Capturer un Universal Link /alert/{id} ouvert directement dans la barre d'adresse ou en cold start
+    if (typeof window !== "undefined" && /^\/alert\/[^/?#]+/i.test(window.location.pathname)) {
+      const normalized = normalizeDeepLinkUrl(`${window.location.pathname}${window.location.search}`);
+      if (normalized) {
+        setPendingDeepLink(normalized);
+      }
+    }
+
+    const handleScodiNavigate = (event: Event) => {
+      const detail = (event as CustomEvent)?.detail;
+      if (typeof detail !== "string") return;
+      navigateToResolvedDeepLink(detail);
+    };
+
+    window.addEventListener("scodi:navigate", handleScodiNavigate);
+    return () => {
+      window.removeEventListener("scodi:navigate", handleScodiNavigate);
+    };
+  }, [setLocation]);
+
+  // Résoudre automatiquement un deep link en attente dès que l'authentification et le routeur sont prêts
+  useEffect(() => {
+    if (isLoading || !user) return;
+    const pending = consumePendingDeepLink();
+    if (!pending) return;
+
+    const timer = window.setTimeout(() => {
+      setLocation(pending);
+      try {
+        const parsed = new URL(pending, window.location.origin);
+        const alertId = parsed.searchParams.get("alertId");
+        if (parsed.pathname === "/alerts" && alertId) {
+          window.dispatchEvent(new CustomEvent("scodi:alert-focus", { detail: { alertId } }));
+        }
+      } catch {
+        // ignore
+      }
+    }, 60);
+
+    return () => window.clearTimeout(timer);
+  }, [user?.id, isLoading, setLocation]);
+
+  return null;
+}
+
+const MOBILE_ROOT_ENTRY_PATHS = new Set([
+  "/",
+  "/login",
+  "/alerte",
+  "/cites-login",
+  "/reboisement",
+  "/system-login",
+]);
+
+function MobileBackButtonHandler() {
+  const [location] = useLocation();
+  const { user } = useAuth();
+  const locationRef = useRef(location);
+  const userRef = useRef(user);
+  const lastBackPressAtRef = useRef(0);
+
+  useEffect(() => {
+    locationRef.current = location;
+  }, [location]);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  useEffect(() => {
+    if (!isCapacitorNative()) return;
+
+    let listenerHandle: { remove: () => Promise<void> } | null = null;
+
+    CapacitorApp.addListener("backButton", ({ canGoBack }) => {
+      // 1. Fermer d'abord toute modale, alerte ou tiroir ouvert (hors verrouillage de session)
+      if (!document.body.hasAttribute("data-session-locked")) {
+        const openDialog = document.querySelector(
+          '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [data-scodi-drawer="open"]'
+        );
+        if (openDialog) {
+          document.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true })
+          );
+          window.dispatchEvent(new CustomEvent("scodi:close-drawer"));
+          return;
+        }
+      }
+
+      // 2. Fermer ensuite un panneau SIG ou contrôle cartographique ouvert
+      const sigCloseEvent = new CustomEvent("scodi:close-sig-panel", { cancelable: true });
+      window.dispatchEvent(sigCloseEvent);
+      if (sigCloseEvent.defaultPrevented) {
+        return;
+      }
+
+      // 3. Revenir à la page précédente si l'utilisateur n'est pas sur l'écran d'accueil principal
+      const currentPath = (locationRef.current || "/").split("?")[0];
+      const homePath = userRef.current ? getHomePage(userRef.current as any).split("?")[0] : "/";
+      const isOnHomeScreen =
+        currentPath === homePath || MOBILE_ROOT_ENTRY_PATHS.has(currentPath);
+
+      if (!isOnHomeScreen && (canGoBack || window.history.length > 1)) {
+        window.history.back();
+        return;
+      }
+
+      // 4. Écran d'accueil : double-tap pour quitter avec toast discret pendant 2 secondes
+      const now = Date.now();
+      if (now - lastBackPressAtRef.current < 2000) {
+        void CapacitorApp.exitApp();
+        return;
+      }
+      lastBackPressAtRef.current = now;
+      sonnerToast("Appuyez à nouveau pour quitter", {
+        id: "scodi-exit-hint",
+        duration: 2000,
+      });
+    })
+      .then((handle) => {
+        listenerHandle = handle;
+      })
+      .catch(() => {});
+
+    return () => {
+      if (listenerHandle) {
+        void listenerHandle.remove();
+      }
+    };
+  }, []);
+
+  return null;
 }
 
 function App() {

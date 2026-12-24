@@ -13,6 +13,7 @@ import { apiRequest } from '@/lib/queryClient';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 // @ts-ignore - QR Scanner library types
 import QrScanner from 'qr-scanner';
+import { hapticScanError, hapticScanSuccess } from '@/lib/haptics';
 import { 
     Search, 
     QrCode, 
@@ -336,12 +337,14 @@ export default function AssociateHunters({ guideId, onAssociationComplete, open,
         
         const trimmed = hunterLookup.trim();
         if (trimmed && trimmed !== '[object Object]') {
+            hapticScanSuccess();
             toast({
                 title: "QR Code détecté",
                 description: isInternalId ? "Recherche du profil chasseur..." : `Recherche : ${trimmed}`,
             });
             searchHunterById(trimmed, isInternalId);
         } else {
+            hapticScanError();
             toast({
                 title: "QR Code invalide",
                 description: "Le QR code scanné ne contient pas d'informations valides.",

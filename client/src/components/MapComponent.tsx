@@ -4,7 +4,8 @@ import Legend from '@/components/Legend';
 import { RadiusControl } from '@/components/RadiusControl';
 import '@/components/RadiusControl.css';
 import '@/styles/markers.css';
-import { resolveApiUrl } from '@/utils/environment';
+import { isCapacitorNative, resolveApiUrl } from '@/utils/environment';
+import { Geolocation } from '@capacitor/geolocation';
 import { MAP_BASEMAP_OPTIONS, type MapBasemapId } from '../../../shared/mapMenuConfig';
 import { repairMojibakeText } from '../../../shared/textEncoding';
 // Ajouter le style CSS pour le motif de croix des zones inactives
@@ -2331,7 +2332,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         }
         return L.divIcon({
           className: `alert-dot-icon alert-dot-${kind} alert-dot-active`,
-          html: `<div style="position:relative;width:13px;height:13px;display:flex;align-items:center;justify-content:center;"><div style="position:absolute;inset:-3px;border-radius:9999px;background:${cfg.halo};"></div><div style="position:relative;width:11px;height:11px;border-radius:9999px;background:${dotColor};border:2px solid #ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.45);"></div></div>`,
+          html: `<div style="position:relative;width:13px;height:13px;display:flex;align-items:center;justify-content:center;"><div class="alert-sonar-ring" style="position:absolute;inset:-3px;border-radius:9999px;background:${cfg.halo};"></div><div style="position:relative;width:11px;height:11px;border-radius:9999px;background:${dotColor};border:2px solid #ffffff;box-shadow:0 1px 4px rgba(0,0,0,0.45);"></div></div>`,
           iconSize: L.point(13, 13),
           iconAnchor: L.point(6.5, 6.5),
           popupAnchor: [0, -9],
@@ -4457,6 +4458,65 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         layersRef.current.zoneCentroids = group.addTo(map);
       }
     }, [mapReady, showZics, showAmodiees, props.showParcVisite, props.showRegulation, props.zicsGeoJSON, props.amodieesGeoJSON, props.parcVisiteGeoJSON, props.regulationGeoJSON]);
+
+    // Position GPS temps réel de l'agent sur APK mobiles uniquement (halo pulsant bleu discret)
+    useEffect(() => {
+      if (!mapReady || !mapRef.current || !isCapacitorNative()) return;
+      const map = mapRef.current;
+      let watchId: string | null = null;
+      let gpsMarker: L.Marker | null = null;
+      let cancelled = false;
+
+      const gpsIcon = L.divIcon({
+        className: 'scodi-apk-gps-marker',
+        html: '<div class="scodi-apk-gps-wrap"><span class="scodi-apk-gps-sonar"></span><span class="scodi-apk-gps-dot"></span></div>',
+        iconSize: L.point(22, 22),
+        iconAnchor: L.point(11, 11),
+      });
+
+      const updatePosition = (lat: number, lon: number) => {
+        if (cancelled || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
+        if (!gpsMarker) {
+          gpsMarker = L.marker([lat, lon], {
+            icon: gpsIcon,
+            interactive: false,
+            zIndexOffset: 1500,
+          }).addTo(map);
+        } else {
+          gpsMarker.setLatLng([lat, lon]);
+        }
+      };
+
+      (async () => {
+        try {
+          const perm = await Geolocation.checkPermissions();
+          if (perm.location !== 'granted' && perm.coarseLocation !== 'granted') return;
+          watchId = await Geolocation.watchPosition(
+            { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 },
+            (pos) => {
+              if (pos?.coords) {
+                updatePosition(pos.coords.latitude, pos.coords.longitude);
+              }
+            }
+          );
+        } catch {
+          // GPS optionnel et silencieux si refusé ou indisponible
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+        if (watchId) {
+          void Geolocation.clearWatch({ id: watchId }).catch(() => {});
+        }
+        if (gpsMarker) {
+          try {
+            map.removeLayer(gpsMarker);
+          } catch {}
+          gpsMarker = null;
+        }
+      };
+    }, [mapReady]);
 
     // Fonction pour obtenir l'icône du marqueur en fonction du type
     const getMarkerIcon = (type: string): L.DivIcon => {

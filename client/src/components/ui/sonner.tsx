@@ -13,10 +13,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
       visibleToasts={4}
       duration={4500}
       closeButton={false}
-      className="toaster group"
-      style={{
-        zIndex: 100000,
-      }}
+      className="toaster group scodi-sonner-toaster"
       toastOptions={{
         classNames: {
           toast:

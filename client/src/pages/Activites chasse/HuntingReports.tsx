@@ -98,9 +98,21 @@ type GpsFix = {
   approximate: boolean;
 };
 
-const GPS_MAX_AGE_MS = 2 * 60 * 1000; // 2 minutes (dernier point connu réutilisable sans blocage)
+const DEFAULT_GPS_MAX_AGE_MINUTES = 2; // 2 minutes par défaut (configurable dynamiquement dans Paramètres -> Tarifs des Permis)
+const GPS_TOLERANCE_STORAGE_KEY = 'scodi_declaration_gps_max_age_min';
 const GPS_APPROX_ACCURACY_M = 50;
 const GPS_APPROX_AGE_MS = 30 * 1000;
+
+function readCachedGpsMaxAgeMinutes(): number {
+  try {
+    const raw = localStorage.getItem(GPS_TOLERANCE_STORAGE_KEY);
+    const num = Math.round(Number(raw));
+    if (Number.isFinite(num) && num >= 1 && num <= 60) return num;
+  } catch {
+    // ignore
+  }
+  return DEFAULT_GPS_MAX_AGE_MINUTES;
+}
 
 const EMPTY_ARRAY: any[] = [];
 const EMPTY_OBJ: Record<string, any> = {};
@@ -132,6 +144,33 @@ export default function HuntingReports() {
   const [, setLocation] = useLocation();
   const [selectedHunterId, setSelectedHunterId] = useState<number | null>(null);
   const carnetOffline = useCarnetOffline();
+
+  // Durée dynamique silencieuse de maintien du dernier point GPS connu (défaut 2 min, réglable dans Paramètres)
+  const { data: gpsToleranceSetting } = useQuery<{ maxAgeMinutes: number }>({
+    queryKey: ['/api/settings/declaration-gps-tolerance'],
+    queryFn: async () => {
+      try {
+        const resp: any = await apiRequest('GET', '/api/settings/declaration-gps-tolerance');
+        const val = Math.round(Number(resp?.maxAgeMinutes ?? resp?.data?.maxAgeMinutes));
+        if (Number.isFinite(val) && val >= 1 && val <= 60) {
+          try {
+            localStorage.setItem(GPS_TOLERANCE_STORAGE_KEY, String(val));
+          } catch {}
+          return { maxAgeMinutes: val };
+        }
+      } catch {
+        // Hors ligne : repli silencieux sur la dernière valeur enregistrée localement (défaut 2 min)
+      }
+      return { maxAgeMinutes: readCachedGpsMaxAgeMinutes() };
+    },
+    enabled: !!user,
+    staleTime: 5 * 60 * 1000,
+    initialData: () => ({ maxAgeMinutes: readCachedGpsMaxAgeMinutes() }),
+  });
+  const gpsMaxAgeMs =
+    Math.max(1, Math.min(60, Number(gpsToleranceSetting?.maxAgeMinutes) || DEFAULT_GPS_MAX_AGE_MINUTES)) *
+    60 *
+    1000;
 
   // Actualiser immédiatement permis, associations chasseurs et quotas/activités en temps réel
   useEffect(() => {
@@ -882,7 +921,7 @@ export default function HuntingReports() {
       () => {
         // Silencieux en arrière-plan : ne jamais bloquer la saisie
       },
-      { enableHighAccuracy: true, maximumAge: GPS_MAX_AGE_MS, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: gpsMaxAgeMs, timeout: 10000 }
     );
     gpsWatchIdRef.current = watchId;
     return () => {
@@ -891,7 +930,7 @@ export default function HuntingReports() {
         gpsWatchIdRef.current = null;
       }
     };
-  }, [showForm, recordPosition]);
+  }, [showForm, recordPosition, gpsMaxAgeMs]);
 
   const getDialogGeolocation = useCallback((silent: boolean = false) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -900,9 +939,9 @@ export default function HuntingReports() {
       return;
     }
 
-    // Si un point récent (< 2 min) existe déjà, l'afficher immédiatement sans bloquer
+    // Si un point récent (<= durée configurée) existe déjà, l'afficher immédiatement sans bloquer
     const cached = lastKnownGpsRef.current;
-    if (cached && Date.now() - cached.capturedAt <= GPS_MAX_AGE_MS) {
+    if (cached && Date.now() - cached.capturedAt <= gpsMaxAgeMs) {
       const ageMs = Date.now() - cached.capturedAt;
       const updatedFix: GpsFix = {
         ...cached,
@@ -912,6 +951,11 @@ export default function HuntingReports() {
       setDialogGpsCoords(updatedFix.coords);
       setGeolocationStatus('success');
     } else {
+      if (cached) {
+        lastKnownGpsRef.current = null;
+        setGpsFix(null);
+        setDialogGpsCoords(null);
+      }
       setGeolocationStatus('loading');
     }
 
@@ -921,8 +965,16 @@ export default function HuntingReports() {
         recordPosition(position);
         if (!silent) toast({ title: 'Position GPS capturée' });
       },
-      () => {
-        if (!lastKnownGpsRef.current) {
+      (geoError) => {
+        const cachedFix = lastKnownGpsRef.current;
+        const stillValid =
+          geoError?.code !== 1 &&
+          cachedFix !== null &&
+          Date.now() - cachedFix.capturedAt <= gpsMaxAgeMs;
+        if (!stillValid) {
+          lastKnownGpsRef.current = null;
+          setGpsFix(null);
+          setDialogGpsCoords(null);
           setGeolocationStatus('error');
           if (!silent) {
             toast({
@@ -933,9 +985,9 @@ export default function HuntingReports() {
           }
         }
       },
-      { enableHighAccuracy: true, timeout: 4000, maximumAge: GPS_MAX_AGE_MS }
+      { enableHighAccuracy: true, timeout: 4000, maximumAge: gpsMaxAgeMs }
     );
-  }, [recordPosition, toast]);
+  }, [recordPosition, toast, gpsMaxAgeMs]);
 
   const handleSpeciesSelect = (species: Species) => {
     setIsCustomSpecies(false);
@@ -959,10 +1011,10 @@ export default function HuntingReports() {
       return;
     }
 
-    // Règle validée : utiliser immédiatement le dernier point connu < 2 min (zéro attente bloquante).
-    // Si aucun point < 2 min n'existe encore, tenter un fix rapide 1,5s puis retomber sur le dernier point connu.
+    // Validation silencieuse en arrière-plan : réutiliser un point dans la fenêtre dynamique configurée,
+    // sinon exiger un nouveau point GPS sans message intrusif ni compte à rebours.
     let activeFix: GpsFix | null = gpsFix || lastKnownGpsRef.current;
-    const isFreshEnough = activeFix && Date.now() - activeFix.capturedAt <= GPS_MAX_AGE_MS;
+    const isFreshEnough = activeFix && Date.now() - activeFix.capturedAt <= gpsMaxAgeMs;
 
     if (!isFreshEnough && typeof navigator !== 'undefined' && navigator.geolocation) {
       setGeolocationStatus('loading');
@@ -970,19 +1022,27 @@ export default function HuntingReports() {
         const position = await new Promise<GeolocationPosition>((resolve, reject) => {
           navigator.geolocation.getCurrentPosition(resolve, reject, {
             enableHighAccuracy: false,
-            timeout: 1500,
-            maximumAge: GPS_MAX_AGE_MS,
+            timeout: 2500,
+            maximumAge: gpsMaxAgeMs,
           });
         });
         activeFix = recordPosition(position);
-      } catch {
-        // Ne jamais bloquer si un dernier point connu existe (même > 2 min)
-        if (lastKnownGpsRef.current) {
-          activeFix = { ...lastKnownGpsRef.current, approximate: true };
+      } catch (geoErr: any) {
+        const fallback = lastKnownGpsRef.current;
+        const canUseFallback =
+          geoErr?.code !== 1 &&
+          fallback !== null &&
+          Date.now() - fallback.capturedAt <= gpsMaxAgeMs;
+        if (canUseFallback && fallback) {
+          activeFix = { ...fallback, approximate: true };
           setGpsFix(activeFix);
           setDialogGpsCoords(activeFix.coords);
           setGeolocationStatus('success');
         } else {
+          lastKnownGpsRef.current = null;
+          activeFix = null;
+          setGpsFix(null);
+          setDialogGpsCoords(null);
           setGeolocationStatus('error');
         }
       }
@@ -997,7 +1057,7 @@ export default function HuntingReports() {
       }
     }
 
-    const freshCoords = activeFix?.coords || dialogGpsCoords;
+    const freshCoords = activeFix?.coords || null;
     if (!freshCoords) {
       toast({ title: 'GPS requis', description: 'Autorisez la géolocalisation', variant: 'destructive' });
       return;

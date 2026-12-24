@@ -610,28 +610,6 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
             </Link>
 
             <Link
-              href="/map"
-              onClick={handleLinkClick}
-              className={location === '/map' ? activeLinkStyle : linkStyle}
-            >
-              <span className={iconWrapCls}>
-                <MapIcon className={cn('text-slate-400', iconSize)} />
-              </span>
-              <span className={labelCls}>Carte Nationale</span>
-            </Link>
-
-            <Link
-              href="/accounts"
-              onClick={handleLinkClick}
-              className={location === '/accounts' ? activeLinkStyle : linkStyle}
-            >
-              <span className={iconWrapCls}>
-                <AccountManagementIcon className={cn('text-slate-400', iconSize)} />
-              </span>
-              <span className={labelCls}>Gestion des Comptes</span>
-            </Link>
-
-            <Link
               href="/changeprofil"
               onClick={handleLinkClick}
               className={location === '/changeprofil' ? activeLinkStyle : linkStyle}
@@ -666,6 +644,17 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
             </Link>
 
             <Link
+              href="/accounts"
+              onClick={handleLinkClick}
+              className={location === '/accounts' ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                <AccountManagementIcon className={cn('text-slate-400', iconSize)} />
+              </span>
+              <span className={labelCls}>Gestion des Comptes</span>
+            </Link>
+
+            <Link
               href="/settings"
               onClick={handleLinkClick}
               className={location === '/settings' ? activeLinkStyle : linkStyle}
@@ -685,6 +674,17 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                 <Globe className={cn('text-teal-400', iconSize)} />
               </span>
               <span className={labelCls}>e-CITES</span>
+            </Link>
+
+            <Link
+              href="/map"
+              onClick={handleLinkClick}
+              className={location === '/map' ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                <MapIcon className={cn('text-slate-400', iconSize)} />
+              </span>
+              <span className={labelCls}>Carte Nationale</span>
             </Link>
 
             <Link

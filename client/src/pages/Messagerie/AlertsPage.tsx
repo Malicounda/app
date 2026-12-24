@@ -920,6 +920,14 @@ function AlertsPage() {
 
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [detailsAlert, setDetailsAlert] = useState<Alert | null>(null);
+  const [deepLinkAlertId, setDeepLinkAlertId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      return new URLSearchParams(window.location.search).get("alertId");
+    } catch {
+      return null;
+    }
+  });
 
   // État pour la modal de localisation
   const [locationModalOpen, setLocationModalOpen] = useState(false);
@@ -1337,6 +1345,55 @@ function AlertsPage() {
   useEffect(() => {
     document.title = "Alertes | SCoDiPP - Systeme de Control";
   }, []);
+
+  // Écouter un deep link entrant même si la page Alertes est déjà ouverte
+  useEffect(() => {
+    const onAlertFocus = (event: Event) => {
+      const id = (event as CustomEvent)?.detail?.alertId;
+      if (id !== undefined && id !== null && String(id).trim()) {
+        setDeepLinkAlertId(String(id).trim());
+        void refetch();
+        void refetchSent();
+      }
+    };
+    window.addEventListener("scodi:alert-focus", onAlertFocus);
+    return () => window.removeEventListener("scodi:alert-focus", onAlertFocus);
+  }, [refetch, refetchSent]);
+
+  // Ouvrir automatiquement l'alerte ciblée par un deep link (/alert/:id ou /alerts?alertId=:id)
+  useEffect(() => {
+    if (!deepLinkAlertId) return;
+    const targetId = String(deepLinkAlertId).trim();
+    if (!targetId) return;
+
+    const inboxList = Array.isArray(alerts) ? alerts : [];
+    const sentList = Array.isArray(sentAlertsData) ? sentAlertsData : [];
+    const inboxMatch = inboxList.find((a) => String(a.id) === targetId);
+    const sentMatch = !inboxMatch ? sentList.find((a) => String(a.id) === targetId) : undefined;
+    const match = inboxMatch || sentMatch;
+
+    if (!match) return;
+
+    if (sentMatch && !inboxMatch) {
+      setActiveTab("outbox");
+    } else if (inboxMatch) {
+      setActiveTab("inbox");
+    }
+
+    setDetailsAlert(match);
+    setDetailsOpen(true);
+    setDeepLinkAlertId(null);
+
+    try {
+      const currentUrl = new URL(window.location.href);
+      if (currentUrl.searchParams.has("alertId")) {
+        currentUrl.searchParams.delete("alertId");
+        window.history.replaceState({}, "", `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
+      }
+    } catch {
+      // ignore
+    }
+  }, [deepLinkAlertId, alerts, sentAlertsData]);
 
   const toggleExpand = (alertId: number | string) => {
     setExpandedAlerts((prev) =>

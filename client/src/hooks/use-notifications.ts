@@ -9,6 +9,8 @@ import { useToast } from './use-toast';
 import { syncLauncherBadge } from '../lib/launcherBadge';
 import { initNotificationAudioUnlock, playNotificationSound } from '../lib/notificationSound';
 import { syncClientScreenProtection } from '../lib/deviceSecurityClient';
+import { toast as sonnerToast } from 'sonner';
+import { resolveFcmDataToRoute, triggerDeepLinkNavigation } from '../lib/mobileDeepLink';
 
 const VAPID_PUBLIC_KEY =
   'BNcXB8lrjG6n81HfH7lTfqSB-yT3ucZj23LNcfD2NSrAiiZxIHmX63svFrUdGfUuThsi6kCWYD0TRvtKCAk9P9A';
@@ -235,8 +237,56 @@ export function useNotifications(enabled = true, userId?: number | null) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const socketRef = useRef<Socket | null>(null);
+  const lastForegroundToastRef = useRef<{ key: string; at: number } | null>(null);
   const [isPushSupported, setIsPushSupported] = useState(false);
   const [isPushSubscribed, setIsPushSubscribed] = useState(false);
+
+  const extractNotificationData = (rawPayload: any): Record<string, any> => {
+    const base =
+      rawPayload && typeof rawPayload === 'object' ? { ...rawPayload } : {};
+    if (typeof base.data === 'string') {
+      try {
+        const nested = JSON.parse(base.data);
+        if (nested && typeof nested === 'object') {
+          return { ...nested, ...base };
+        }
+      } catch {
+        // ignore invalid legacy JSON
+      }
+    } else if (base.data && typeof base.data === 'object') {
+      return { ...base.data, ...base };
+    }
+    return base;
+  };
+
+  const showClickableForegroundToast = (
+    title: string,
+    body: string,
+    dataPayload: Record<string, any>
+  ) => {
+    const targetRoute = resolveFcmDataToRoute(dataPayload);
+    const dedupKey = `${title}|${body}|${targetRoute}`;
+    const now = Date.now();
+    if (
+      lastForegroundToastRef.current &&
+      lastForegroundToastRef.current.key === dedupKey &&
+      now - lastForegroundToastRef.current.at < 3500
+    ) {
+      return;
+    }
+    lastForegroundToastRef.current = { key: dedupKey, at: now };
+
+    const isAlert = String(dataPayload?.type || '').toUpperCase() === 'ALERT';
+    const toastFn = isAlert ? sonnerToast.warning : sonnerToast;
+    toastFn(title || 'Nouvelle notification', {
+      description: body || undefined,
+      duration: 6000,
+      action: {
+        label: 'Ouvrir',
+        onClick: () => triggerDeepLinkNavigation(targetRoute),
+      },
+    });
+  };
 
   // Setup des permissions + channel Android + déverrouillage audio Web au montage
   useEffect(() => {
@@ -257,7 +307,28 @@ export function useNotifications(enabled = true, userId?: number | null) {
       }
     };
     void setup();
-  }, [enabled]);
+
+    let localTapListener: { remove: () => Promise<void> } | null = null;
+    if (isInAlerteApk()) {
+      LocalNotifications.addListener('localNotificationActionPerformed', (action) => {
+        const merged = extractNotificationData(action?.notification?.extra);
+        const targetRoute = resolveFcmDataToRoute(merged);
+        queryClient.invalidateQueries({ queryKey: ['/api/notifications'] });
+        window.dispatchEvent(new CustomEvent('launcher-badge-refresh'));
+        triggerDeepLinkNavigation(targetRoute);
+      })
+        .then((handle) => {
+          localTapListener = handle;
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      if (localTapListener) {
+        void localTapListener.remove();
+      }
+    };
+  }, [enabled, queryClient]);
 
   // Socket.io pour les notifications en temps réel
   useEffect(() => {
@@ -323,10 +394,12 @@ export function useNotifications(enabled = true, userId?: number | null) {
         queryClient.invalidateQueries({ queryKey: ['/api/settings/carnet-design'] });
       });
 
-      socket.on('notification', (payload: { title?: string; body?: string; data?: { type?: string } }) => {
+      socket.on('notification', (payload: { title?: string; body?: string; data?: Record<string, any> }) => {
         const title = payload?.title || 'Notification';
         const body = payload?.body || '';
-        const notifType = payload?.data?.type;
+        const mergedData = extractNotificationData(payload?.data);
+        const notifType = mergedData?.type;
+        const targetRoute = resolveFcmDataToRoute(mergedData);
 
         // Son de notification sur Desktop & Navigateurs Web (et premier plan)
         if (!isInAlerteApk()) {
@@ -340,24 +413,26 @@ export function useNotifications(enabled = true, userId?: number | null) {
             Notification.permission === 'granted'
           ) {
             try {
-              new Notification(title, {
+              const browserNotif = new Notification(title, {
                 body,
                 icon: '/scodi-icon-192.png',
                 silent: false,
               });
+              browserNotif.onclick = () => {
+                try {
+                  window.focus();
+                } catch {}
+                triggerDeepLinkNavigation(targetRoute);
+              };
             } catch {
               // Certains contextes exigent ServiceWorkerRegistration.showNotification
             }
           }
         }
 
-        // Toast in-app si l'application est visible
+        // Bannière/toast cliquable non intrusive au premier plan sans couper la saisie en cours
         if (document.visibilityState === 'visible') {
-          toast({
-            title,
-            description: body,
-            variant: notifType === 'ALERT' ? 'destructive' : 'default',
-          });
+          showClickableForegroundToast(title, body, mergedData);
         }
 
         // Calculer le total actuel depuis le cache et ajouter 1
@@ -487,19 +562,16 @@ export function useNotifications(enabled = true, userId?: number | null) {
       // Notification FCM reçue alors que l'app est au premier plan / en reprise de veille
       PushNotifications.addListener('pushNotificationReceived', async (notification) => {
         console.log('[FCM] Notification reçue au premier plan:', notification);
-        let parsedData: { type?: string; entityId?: number | string } = {};
-        try {
-          const raw = notification?.data?.data;
-          parsedData = typeof raw === 'string' ? JSON.parse(raw) : (notification?.data || {});
-        } catch {
-          parsedData = {};
-        }
+        const parsedData = extractNotificationData(notification?.data);
+        const typeStr = String(parsedData.type || '').toUpperCase();
 
-        if (parsedData.type === 'ALERT') {
+        if (typeStr === 'ALERT') {
           queryClient.invalidateQueries({ queryKey: ['/api/alerts'] });
           queryClient.invalidateQueries({ queryKey: ['/api/alerts/received'] });
           queryClient.invalidateQueries({ queryKey: ['unread-alerts-count'] });
+          queryClient.invalidateQueries({ queryKey: ['alerts-unread-count'] });
           queryClient.invalidateQueries({ queryKey: ['unread-notifications-count'] });
+          queryClient.invalidateQueries({ queryKey: ['supervisor-recent-notifs'] });
         } else {
           queryClient.invalidateQueries({ queryKey: ['messages-unread-count'] });
           queryClient.invalidateQueries({ queryKey: ['messages-unread-count-main'] });
@@ -508,6 +580,13 @@ export function useNotifications(enabled = true, userId?: number | null) {
         }
         queryClient.invalidateQueries({ queryKey: ['/api/notifications'] });
         window.dispatchEvent(new CustomEvent('launcher-badge-refresh'));
+
+        // Bannière/toast cliquable au premier plan (dédupliquée avec Socket.io) sans couper la saisie
+        showClickableForegroundToast(
+          notification.title || 'Nouvelle notification',
+          notification.body || '',
+          parsedData
+        );
 
         // Si Socket.io était coupé par la veille au moment du réveil, assurer le son + bannière locale
         if (!socketRef.current?.connected) {
@@ -519,23 +598,21 @@ export function useNotifications(enabled = true, userId?: number | null) {
         }
       });
 
-      // Listener pour les notifications reçues en arrière-plan (quand l'utilisateur clique dessus)
+      // Listener pour les notifications reçues en arrière-plan ou démarrage à froid (clic utilisateur)
       PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
-        console.log('[FCM] Notification cliquée (arrière-plan):', action);
-        let parsedData: { type?: string } = {};
-        try {
-          const raw = action?.notification?.data?.data;
-          parsedData = typeof raw === 'string' ? JSON.parse(raw) : (action?.notification?.data || {});
-        } catch {
-          parsedData = {};
-        }
+        console.log('[FCM] Notification cliquée (arrière-plan/cold start):', action);
+        const parsedData = extractNotificationData(action?.notification?.data);
+        const targetRoute = resolveFcmDataToRoute(parsedData);
 
         queryClient.invalidateQueries({ queryKey: ['/api/notifications'] });
+        queryClient.invalidateQueries({ queryKey: ['/api/alerts'] });
+        queryClient.invalidateQueries({ queryKey: ['/api/alerts/received'] });
+        queryClient.invalidateQueries({ queryKey: ['unread-alerts-count'] });
         window.dispatchEvent(new CustomEvent('messaging-refresh-all'));
         window.dispatchEvent(new CustomEvent('launcher-badge-refresh'));
 
-        const targetRoute = parsedData.type === 'ALERT' ? '/alerts' : '/sms';
-        window.dispatchEvent(new CustomEvent('scodi:navigate', { detail: targetRoute }));
+        // Persiste la cible pour le démarrage à froid ET notifie immédiatement le routeur actif
+        triggerDeepLinkNavigation(targetRoute);
       });
 
       // ═══ ENREGISTREMENT AUTOMATIQUE FCM ═══

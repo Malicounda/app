@@ -564,6 +564,18 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMinimized, setDrawerMinimized] = useState(false);
   const [drawerPos, setDrawerPos] = useState<{ left: number; top: number } | null>(null);
+
+  useEffect(() => {
+    const onCloseSigPanel = (event: Event) => {
+      if (drawerOpen || searchOpen) {
+        setDrawerOpen(false);
+        setSearchOpen(false);
+        event.preventDefault();
+      }
+    };
+    window.addEventListener('scodi:close-sig-panel', onCloseSigPanel);
+    return () => window.removeEventListener('scodi:close-sig-panel', onCloseSigPanel);
+  }, [drawerOpen, searchOpen]);
   const [parentSize, setParentSize] = useState<{ width: number; height: number }>({ width: 1200, height: 720 });
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{ startX: number; startY: number; origLeft: number; origTop: number } | null>(null);

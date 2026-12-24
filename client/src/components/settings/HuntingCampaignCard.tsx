@@ -229,10 +229,10 @@ export default function HuntingCampaignCard() {
           </Button>
         </div>
       </CardHeader>
-      <CardContent className="p-4 pt-2 sm:p-6 sm:pt-2 space-y-5">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <CardContent className="p-4 pt-2 sm:p-6 sm:pt-2 space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
           {/* Date d'ouverture */}
-          <div className="flex flex-col space-y-1.5">
+          <div className="flex flex-col space-y-1.5 min-w-0">
             <Label htmlFor="campaign-start-date">Date d&apos;ouverture de la Campagne</Label>
             <DatePickerInput
               id="campaign-start-date"
@@ -252,7 +252,7 @@ export default function HuntingCampaignCard() {
           </div>
 
           {/* Date de fermeture */}
-          <div className="flex flex-col space-y-1.5">
+          <div className="flex flex-col space-y-1.5 min-w-0">
             <Label htmlFor="campaign-end-date">Date de fermeture de la Campagne</Label>
             <DatePickerInput
               id="campaign-end-date"
@@ -271,56 +271,53 @@ export default function HuntingCampaignCard() {
             />
             <p className="text-xs text-muted-foreground">Date officielle de fermeture de la campagne</p>
           </div>
-        </div>
 
-        <div className="space-y-3 pt-1">
-          <div>
+          {/* Statut de la campagne */}
+          <div className="flex flex-col space-y-1.5 min-w-0">
             <Label>Statut de la campagne</Label>
-            <div className="flex flex-wrap items-center gap-3 mt-1.5">
-              <div className="flex items-center gap-2">
-                <Switch
-                  id="admin-campaign-active"
-                  checked={campaign.isActive}
-                  onCheckedChange={(v) => {
-                    setCampaign((prev) => ({
-                      ...prev,
-                      isActive: v,
-                      notes:
-                        v && !prev.notes
-                          ? "Campagne cynégétique de [ANNEE] ouverte. Il reste [COMPTEUR] jours avant la fermeture de la campagne."
-                          : prev.notes,
-                      inactiveNotes:
-                        !v && !prev.inactiveNotes
-                          ? "Arrêt des activités de la campagne cynégétique pour [ANNEE]."
-                          : prev.inactiveNotes,
-                    }));
-                  }}
-                />
-                <Label htmlFor="admin-campaign-active" className="cursor-pointer">
-                  {campaign.isActive ? "Active" : "Inactive"}
-                </Label>
-              </div>
+            <div className="flex flex-wrap items-center gap-2 min-h-[40px]">
+              <Switch
+                id="admin-campaign-active"
+                checked={campaign.isActive}
+                onCheckedChange={(v) => {
+                  setCampaign((prev) => ({
+                    ...prev,
+                    isActive: v,
+                    notes:
+                      v && !prev.notes
+                        ? "Campagne cynégétique de [ANNEE] ouverte. Il reste [COMPTEUR] jours avant la fermeture de la campagne."
+                        : prev.notes,
+                    inactiveNotes:
+                      !v && !prev.inactiveNotes
+                        ? "Arrêt des activités de la campagne cynégétique pour [ANNEE]."
+                        : prev.inactiveNotes,
+                  }));
+                }}
+              />
               {campaignLoaded && (
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <Badge variant="outline" className="bg-slate-50 text-slate-700 font-semibold">
+                <>
+                  <Badge variant="outline" className="bg-slate-50 text-slate-700 font-semibold whitespace-nowrap">
                     Saison {campaignYearLabel}
                   </Badge>
                   <Badge
                     variant="outline"
                     className={
                       campaign.isActive && campaignDaysRemaining > 0
-                        ? "bg-emerald-50 text-emerald-800 border-emerald-200 font-semibold"
-                        : "bg-red-50 text-red-700 border-red-200 font-semibold"
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-200 font-semibold whitespace-nowrap"
+                        : "bg-red-50 text-red-700 border-red-200 font-semibold whitespace-nowrap"
                     }
                   >
                     {campaign.isActive && campaignDaysRemaining > 0
                       ? `${campaignDaysRemaining} jour${campaignDaysRemaining > 1 ? "s" : ""} restant${campaignDaysRemaining > 1 ? "s" : ""}`
                       : "Campagne clôturée"}
                   </Badge>
-                </div>
+                </>
               )}
             </div>
           </div>
+        </div>
+
+        <div className="space-y-3">
 
           {campaign.isActive ? (
             <div className="flex flex-col space-y-1.5 bg-muted/30 p-4 rounded-md border">

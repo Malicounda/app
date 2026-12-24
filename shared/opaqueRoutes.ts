@@ -144,6 +144,7 @@ export const PROTECTED_CANONICAL_ROUTES: readonly string[] = [
   "/taxes",
   "/sms",
   "/alerts",
+  "/alert",
   "/geojson-test",
   "/map",
   "/supervisor",

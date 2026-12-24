@@ -384,3 +384,94 @@
   color: #334155;
   line-height: 1.35;
 }
+
+/* Hiérarchie visuelle Sonar sur carte SIG : APK mobiles uniquement (Web et Desktop inchangés) */
+@keyframes scodi-apk-gps-pulse {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.42;
+  }
+  75% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+@keyframes scodi-apk-alert-sonar {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.78;
+  }
+  75% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+.scodi-apk-gps-marker {
+  background: transparent !important;
+  border: none !important;
+  pointer-events: none;
+}
+
+.scodi-apk-gps-wrap {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.scodi-apk-gps-sonar {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: rgba(37, 99, 235, 0.35);
+  animation: scodi-apk-gps-pulse 2.4s ease-out infinite;
+  pointer-events: none;
+}
+
+.scodi-apk-gps-dot {
+  position: relative;
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background: #2563eb;
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.5);
+}
+
+/* Alertes actives sur APK : halo pulsant rouge bien visible */
+html.scodi-apk-native .alert-dot-active .alert-sonar-ring {
+  background: rgba(220, 38, 38, 0.65) !important;
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.45);
+  animation: scodi-apk-alert-sonar 1.6s ease-out infinite;
+  pointer-events: none;
+}
+
+/* Autres couches sur APK uniquement : strictement statiques, zéro effet sonar */
+html.scodi-apk-native .marker-blink-red,
+html.scodi-apk-native .marker-pulse,
+html.scodi-apk-native .marker-container.important {
+  animation: none !important;
+}
+
+html.scodi-apk-native .abattage-dot-recent > div > div:first-child {
+  display: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scodi-apk-gps-sonar,
+  html.scodi-apk-native .alert-dot-active .alert-sonar-ring {
+    animation: none !important;
+  }
+}

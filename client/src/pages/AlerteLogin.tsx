@@ -129,21 +129,7 @@ export default function AlerteLogin() {
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
   }, []);
 
-  // Back button APK
-  useEffect(() => {
-    if (!isApk) return;
-
-    const setupBack = async () => {
-      try {
-        const { App } = await import("@capacitor/app");
-        App.addListener("backButton", ({ canGoBack }) => {
-          if (!canGoBack) App.exitApp();
-        });
-      } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);   }
-    };
-
-    setupBack();
-  }, [isApk]);
+  // Le bouton Retour Android est géré globalement dans App.tsx (MobileBackButtonHandler)
 
   const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),

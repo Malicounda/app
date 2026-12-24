@@ -1,5 +1,6 @@
 import * as React from "react";
 import { toast as sonnerToast } from "sonner";
+import { hapticSaveLight, hapticScanError, hapticSensitiveMedium } from "@/lib/haptics";
 
 export interface ToastInput {
   id?: string | number;
@@ -10,6 +11,12 @@ export interface ToastInput {
   action?: React.ReactNode;
   className?: string;
 }
+
+const SENSITIVE_ACTION_PATTERN =
+  /\b(supprim[eé]e?s?|r[eé]voqu[eé]e?s?|dissoci[eé]e?s?|d[eé]sactiv[eé]e?s?|annul[eé]e?s?|r[eé]initialis[eé]e?s?|archiv[eé]e?s?)\b/i;
+
+const SAVE_ACTION_PATTERN =
+  /\b(enregistr[eé]e?s?|sauvegard[eé]e?s?|cr[eé][eé]e?s?|valid[eé]e?s?|modifi[eé]e?s?|mis[e]?\s+[aà]\s+jour|envoy[eé]e?s?|associ[eé]e?s?|d[eé]livr[eé]e?s?|sign[eé]e?s?|confirm[eé]e?s?|appliqu[eé]e?s?)\b/i;
 
 const SUCCESS_PATTERN =
   /\b(succ[eè]s|enregistr[eé]e?s?|cr[eé][eé]e?s?|modifi[eé]e?s?|mis[e]?\s+[aà]\s+jour|supprim[eé]e?s?|valid[eé]e?s?|r[eé]ussie?s?|envoy[eé]e?s?|t[eé]l[eé]vers[eé]e?s?|import[eé]e?s?|copi[eé]e?s?|export[eé]e?s?|actualis[eé]e?s?|r[eé]initialis[eé]e?s?|activ[eé]e?s?|d[eé]sactiv[eé]e?s?|associ[eé]e?s?|dissoci[eé]e?s?|appliqu[eé]e?s?|confirm[eé]e?s?|r[eé]tablie?s?|d[eé]livr[eé]e?s?|sign[eé]e?s?|connect[eé]e?s?|d[eé]connect[eé]e?s?|sauvegard[eé]e?s?|archiv[eé]e?s?)\b/i;
@@ -54,8 +61,14 @@ function toast({ title, description, variant, duration, id }: ToastInput) {
   let toastId: string | number;
   if (variant === "destructive" || (!variant && ERROR_PATTERN.test(titleText))) {
     toastId = sonnerToast.error(primaryMessage, opts);
+    hapticScanError();
   } else if (SUCCESS_PATTERN.test(combined)) {
     toastId = sonnerToast.success(primaryMessage, opts);
+    if (SENSITIVE_ACTION_PATTERN.test(combined)) {
+      hapticSensitiveMedium();
+    } else if (SAVE_ACTION_PATTERN.test(combined)) {
+      hapticSaveLight();
+    }
   } else if (WARNING_PATTERN.test(combined)) {
     toastId = sonnerToast.warning(primaryMessage, opts);
   } else {

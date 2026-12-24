@@ -1967,6 +1967,83 @@ router.post('/amodiataire-map-zones', isAuthenticated, async (req, res) => {
   }
 });
 
+// ============ TOLÉRANCE GPS SILENCIEUSE POUR DÉCLARATIONS DE CHASSE ============
+
+const DECLARATION_GPS_TOLERANCE_KEY = 'declaration_gps_max_age_minutes';
+const DEFAULT_DECLARATION_GPS_MAX_AGE_MINUTES = 2;
+const DECLARATION_GPS_CACHE_TTL_MS = 60_000;
+let declarationGpsToleranceCache: { maxAgeMinutes: number; expiresAt: number } | null = null;
+
+function clampGpsToleranceMinutes(raw: unknown): number {
+  const num = Math.round(Number(raw));
+  if (!Number.isFinite(num) || num < 1) return DEFAULT_DECLARATION_GPS_MAX_AGE_MINUTES;
+  return Math.min(60, Math.max(1, num));
+}
+
+// GET /api/settings/declaration-gps-tolerance -> { maxAgeMinutes: number } (défaut: 2 min)
+router.get('/declaration-gps-tolerance', isAuthenticated, async (_req, res) => {
+  try {
+    const now = Date.now();
+    if (declarationGpsToleranceCache && declarationGpsToleranceCache.expiresAt > now) {
+      return res.json({ maxAgeMinutes: declarationGpsToleranceCache.maxAgeMinutes });
+    }
+
+    const rows = extractRows<{ setting_value?: string | null }>(
+      await db.execute(sql`
+        SELECT setting_value FROM system_settings
+        WHERE setting_key = ${DECLARATION_GPS_TOLERANCE_KEY}
+        LIMIT 1
+      `)
+    );
+
+    const maxAgeMinutes =
+      rows.length > 0 && rows[0]?.setting_value !== null && rows[0]?.setting_value !== undefined
+        ? clampGpsToleranceMinutes(rows[0].setting_value)
+        : DEFAULT_DECLARATION_GPS_MAX_AGE_MINUTES;
+
+    declarationGpsToleranceCache = { maxAgeMinutes, expiresAt: now + DECLARATION_GPS_CACHE_TTL_MS };
+    return res.json({ maxAgeMinutes });
+  } catch (error) {
+    console.error('[GET /api/settings/declaration-gps-tolerance] error', error);
+    return res.json({ maxAgeMinutes: DEFAULT_DECLARATION_GPS_MAX_AGE_MINUTES });
+  }
+});
+
+// POST /api/settings/declaration-gps-tolerance -> { maxAgeMinutes: number } (admin / superadmin)
+router.post('/declaration-gps-tolerance', isAuthenticated, async (req, res) => {
+  try {
+    const role = (req as any)?.user?.role;
+    const isSuper = await isRequestSuperAdmin(req);
+    if (role !== 'admin' && !isSuper) {
+      return res.status(403).json({ message: 'Accès refusé.' });
+    }
+
+    const rawValue = (req.body || {})?.maxAgeMinutes;
+    const parsed = Math.round(Number(rawValue));
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 60) {
+      return res.status(400).json({ message: 'La durée doit être comprise entre 1 et 60 minutes.' });
+    }
+
+    const descriptionText =
+      'Durée maximale en minutes de validité du dernier point GPS connu lors des déclarations de chasse en cas de coupure temporaire du signal';
+
+    await db.execute(sql`
+      INSERT INTO system_settings(setting_key, setting_value, description)
+      VALUES (${DECLARATION_GPS_TOLERANCE_KEY}, ${String(parsed)}, ${descriptionText})
+      ON CONFLICT (setting_key) DO UPDATE SET
+        setting_value = EXCLUDED.setting_value,
+        description = EXCLUDED.description,
+        updated_at = CURRENT_TIMESTAMP
+    `);
+
+    declarationGpsToleranceCache = { maxAgeMinutes: parsed, expiresAt: Date.now() + DECLARATION_GPS_CACHE_TTL_MS };
+    return res.json({ maxAgeMinutes: parsed });
+  } catch (error) {
+    console.error('[POST /api/settings/declaration-gps-tolerance] error', error);
+    return res.status(500).json({ message: 'Erreur interne du serveur.' });
+  }
+});
+
 // ============ PERSONNALISATION CARNET DE CHASSE & CARTE PERMIS PDF ============
 
 const CARNET_DESIGN_SETTING_KEY = 'carnet_design_config';

@@ -69,7 +69,7 @@ import { isUserSuperAdmin } from "@/utils/navigation";
 import { apiRequest } from "@/lib/queryClient";
 import { exportArrayToCsv } from "@/utils/export";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Filter, KeyRound, Laptop, LayoutGrid, MapPin, Settings2, Users as UsersIcon } from "lucide-react";
+import { Filter, KeyRound, Laptop, LayoutGrid, Loader2, MapPin, Settings2, Users as UsersIcon } from "lucide-react";
 
 function VirtualScrollWrapper<T>({
   items,
@@ -129,7 +129,7 @@ function formatDisconnectDuration(iso?: string | null): string {
   return `le ${new Date(ts).toLocaleDateString("fr-FR")}`;
 }
 import { AlertTriangle, Check, ChevronDownIcon, Download, Edit, Eye, EyeOff, Printer, RefreshCw, Search, Trash2, User, UserPlus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 // Types
 type TabKey = 'allUsers' | 'admins' | 'agents' | 'subagents' | 'guides' | 'hunters' | 'amodiataires' | 'kpiObservers';
@@ -357,6 +357,74 @@ export default function Accounts() {
       toast({ variant: "destructive", title: "Erreur", description: msg });
     }
   });
+
+  // Tolérance GPS silencieuse des déclarations de chasse (défaut 2 min, entre 1 et 60 min)
+  const [gpsToleranceInput, setGpsToleranceInput] = useState<string>("2");
+  const { data: gpsToleranceData } = useQuery<{ maxAgeMinutes: number }>({
+    queryKey: ["/api/settings/declaration-gps-tolerance"],
+    queryFn: async () => {
+      try {
+        const res = await apiRequest<{ maxAgeMinutes?: number }>({
+          url: "/api/settings/declaration-gps-tolerance",
+          method: "GET",
+          silent: true,
+        });
+        const val = Math.round(Number((res as any)?.maxAgeMinutes ?? 2));
+        return { maxAgeMinutes: Number.isFinite(val) && val >= 1 && val <= 60 ? val : 2 };
+      } catch {
+        return { maxAgeMinutes: 2 };
+      }
+    },
+    refetchOnWindowFocus: false,
+  });
+
+  useEffect(() => {
+    if (gpsToleranceData?.maxAgeMinutes) {
+      setGpsToleranceInput(String(gpsToleranceData.maxAgeMinutes));
+    }
+  }, [gpsToleranceData?.maxAgeMinutes]);
+
+  const updateGpsToleranceMutation = useMutation({
+    mutationFn: async (maxAgeMinutes: number) =>
+      apiRequest<{ maxAgeMinutes: number }>({
+        url: "/api/settings/declaration-gps-tolerance",
+        method: "POST",
+        data: { maxAgeMinutes },
+      }),
+    onSuccess: (res, value) => {
+      const saved = Math.round(Number((res as any)?.maxAgeMinutes ?? value));
+      setGpsToleranceInput(String(saved));
+      queryClient.setQueryData(["/api/settings/declaration-gps-tolerance"], { maxAgeMinutes: saved });
+      toast({
+        title: "Tolérance GPS enregistrée",
+        description: `Durée définie à ${saved} min en cas de coupure temporaire du signal.`,
+      });
+    },
+    onError: (err: any) => {
+      const msg = err?.response?.data?.message || err?.message || "Impossible d'enregistrer la tolérance GPS.";
+      setGpsToleranceInput(String(gpsToleranceData?.maxAgeMinutes ?? 2));
+      toast({ variant: "destructive", title: "Erreur", description: msg });
+    },
+  });
+
+  const commitGpsTolerance = () => {
+    const currentSaved = gpsToleranceData?.maxAgeMinutes ?? 2;
+    const parsed = Math.round(Number(gpsToleranceInput));
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 60) {
+      setGpsToleranceInput(String(currentSaved));
+      toast({
+        variant: "destructive",
+        title: "Valeur invalide",
+        description: "La tolérance GPS doit être comprise entre 1 et 60 minutes.",
+      });
+      return;
+    }
+    if (parsed !== currentSaved) {
+      updateGpsToleranceMutation.mutate(parsed);
+    } else {
+      setGpsToleranceInput(String(parsed));
+    }
+  };
 
   const { data: usersActivity = [] } = useQuery<UserActivitySummary[]>({
     queryKey: ["/api/domaines/nav-menu/users-activity"],
@@ -1427,139 +1495,197 @@ export default function Accounts() {
           </TabsList>
         </div>
 
-        <TabsContent value="options" className="mt-0 space-y-6">
-          {/* 1. Campagne Cynégétique de Chasse (en tête de section) */}
-          <HuntingCampaignCard />
+        <TabsContent value="options" className="mt-0">
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+            {/* Colonne principale gauche : Campagne cynégétique + Contrôle des exports */}
+            <div className="xl:col-span-8 space-y-5 min-w-0">
+              <HuntingCampaignCard />
+              {isViewerSuperAdmin && <ExportActionPoliciesCard />}
+            </div>
 
-          {/* 2. Options administratives globales (agents, carte zones protégées & amodiataires) */}
-          <Card className="min-w-0 overflow-hidden">
-            <CardHeader className="p-4 sm:p-6">
-              <CardTitle>Options administratives</CardTitle>
-              <CardDescription>
-                Paramètres globaux de comportement des agents, de visibilité cartographique et de campagne cynégétique.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 space-y-3">
-              <div className="p-3.5 border rounded-lg bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1 min-w-0">
-                  <Label htmlFor="agent-permit-access" className="text-sm sm:text-base font-medium cursor-pointer">
-                    Permettre aux agents d&apos;accéder aux détails des permis depuis la fiche chasseur
-                  </Label>
-                  <p className="text-xs sm:text-sm text-muted-foreground">
-                    Si activé, un bouton s&apos;affichera dans la modale « Détails du Chasseur » pour ouvrir « Détails du Permis ».
-                  </p>
-                </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  <Badge variant={agentPermitAccessData?.enabled ? "default" : "secondary"}>
-                    {agentPermitAccessData?.enabled ? "Activé" : "Désactivé"}
-                  </Badge>
-                  {agentPermitAccessUnavailable && (
-                    <div className="text-xs text-yellow-700">(Stocké localement)</div>
-                  )}
-                  <Switch
-                    id="agent-permit-access"
-                    checked={!!agentPermitAccessData?.enabled}
-                    disabled={isLoadingAgentPermitAccess || toggleAgentPermitAccessMutation.isPending}
-                    onCheckedChange={(_checked: boolean) => {
-                      const next = !agentPermitAccessData?.enabled;
-                      try {
-                        if (typeof window !== "undefined") {
-                          localStorage.setItem(AGENT_PERMIT_ACCESS_LOCAL_KEY, String(next));
-                        }
-                      } catch {
-                        // ignore
-                      }
-                      queryClient.setQueryData(["/api/settings/agent-permit-access"], { enabled: next });
-                      toggleAgentPermitAccessMutation.mutate(Boolean(next));
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div className="p-3.5 border rounded-lg bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1 min-w-0">
-                  <Label htmlFor="national-override" className="text-sm sm:text-base font-medium cursor-pointer">
-                    Autoriser agents à délivrer permis/taxes à tous les chasseurs (National)
-                  </Label>
-                  <p className="text-xs sm:text-sm text-muted-foreground">
-                    Lorsque cette option est activée, les agents régionaux et de secteur peuvent délivrer un permis ou ajouter une taxe à n&apos;importe quel chasseur de la liste nationale.
-                  </p>
-                </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  <Badge variant={nationalOverrideData?.enabled ? "default" : "secondary"}>
-                    {nationalOverrideData?.enabled ? "Activé" : "Désactivé"}
-                  </Badge>
-                  <Switch
-                    id="national-override"
-                    checked={!!nationalOverrideData?.enabled}
-                    disabled={isLoadingOverride || toggleOverrideMutation.isPending}
-                    onCheckedChange={(checked: boolean) => toggleOverrideMutation.mutate(checked)}
-                  />
-                </div>
-              </div>
-
-              {/* Filtrage régional des zones protégées (déplacé depuis Paramètres > Types Zones) */}
-              <div className="p-3.5 border border-blue-200 rounded-lg bg-blue-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Filter className="h-4 w-4 text-blue-700 shrink-0" />
-                    <Label htmlFor="regional-filter-protected-toggle" className="text-sm sm:text-base font-medium text-blue-950 cursor-pointer">
-                      Filtrage régional des zones protégées
-                    </Label>
+            {/* Colonne latérale droite : Options administratives + Paramètres Terrain et GPS */}
+            <div className="xl:col-span-4 space-y-5 min-w-0">
+              <Card className="min-w-0 overflow-hidden">
+                <CardHeader className="p-4 sm:p-5 pb-3 border-b border-slate-100">
+                  <CardTitle className="text-base sm:text-lg">Options administratives</CardTitle>
+                  <CardDescription className="text-xs sm:text-sm">
+                    Paramètres globaux de comportement et visibilité.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="p-0 divide-y divide-slate-100">
+                  {/* Accès aux détails des permis */}
+                  <div className="p-4 bg-white flex items-center justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <Label htmlFor="agent-permit-access" className="text-sm font-semibold text-slate-900 cursor-pointer block">
+                        Accès aux détails des permis
+                      </Label>
+                      <p className="text-xs text-slate-500 leading-snug">
+                        Permettre aux agents d&apos;accéder aux détails des permis depuis la fiche chasseur.
+                      </p>
+                      {agentPermitAccessUnavailable && (
+                        <p className="text-[11px] text-amber-700">(Stocké localement)</p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Badge
+                        variant="secondary"
+                        className="text-[11px] font-medium px-2 py-0.5 whitespace-nowrap"
+                      >
+                        {agentPermitAccessData?.enabled ? "Activé" : "Désactivé"}
+                      </Badge>
+                      <Switch
+                        id="agent-permit-access"
+                        checked={!!agentPermitAccessData?.enabled}
+                        disabled={isLoadingAgentPermitAccess || toggleAgentPermitAccessMutation.isPending}
+                        onCheckedChange={(_checked: boolean) => {
+                          const next = !agentPermitAccessData?.enabled;
+                          try {
+                            if (typeof window !== "undefined") {
+                              localStorage.setItem(AGENT_PERMIT_ACCESS_LOCAL_KEY, String(next));
+                            }
+                          } catch {
+                            // ignore
+                          }
+                          queryClient.setQueryData(["/api/settings/agent-permit-access"], { enabled: next });
+                          toggleAgentPermitAccessMutation.mutate(Boolean(next));
+                        }}
+                      />
+                    </div>
                   </div>
-                  <p className="text-xs sm:text-sm text-blue-800">
-                    {regionalProtectedFilterData?.enabled
-                      ? "Les agents régionaux et de secteur voient uniquement les zones protégées situées dans leur région."
-                      : "Tous les agents peuvent consulter l'ensemble des zones protégées sur la carte nationale."}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  <Badge variant={regionalProtectedFilterData?.enabled ? "default" : "secondary"}>
-                    {regionalProtectedFilterData?.enabled ? "Activé" : "Désactivé"}
-                  </Badge>
-                  <Switch
-                    id="regional-filter-protected-toggle"
-                    checked={!!regionalProtectedFilterData?.enabled}
-                    disabled={isLoadingRegionalProtectedFilter || toggleRegionalProtectedFilterMutation.isPending}
-                    onCheckedChange={(checked: boolean) => toggleRegionalProtectedFilterMutation.mutate(checked)}
-                    className="data-[state=checked]:bg-blue-600"
-                  />
-                </div>
-              </div>
 
-              {/* Nouvelle option : visibilité des zones amodiées sur la carte des amodiataires */}
-              <div className="p-3.5 border border-emerald-200 rounded-lg bg-emerald-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <MapPin className="h-4 w-4 text-emerald-700 shrink-0" />
-                    <Label htmlFor="amodiataire-map-zones-toggle" className="text-sm sm:text-base font-medium text-emerald-950 cursor-pointer">
-                      Visibilité des zones amodiées sur la carte des amodiataires
-                    </Label>
+                  {/* Délivrance permis/taxes (National) */}
+                  <div className="p-4 bg-white flex items-center justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <Label htmlFor="national-override" className="text-sm font-semibold text-slate-900 cursor-pointer block">
+                        Délivrance permis/taxes (National)
+                      </Label>
+                      <p className="text-xs text-slate-500 leading-snug">
+                        Autoriser les agents à délivrer permis et taxes à tous les chasseurs (National).
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Badge
+                        variant="secondary"
+                        className="text-[11px] font-medium px-2 py-0.5 whitespace-nowrap"
+                      >
+                        {nationalOverrideData?.enabled ? "Activé" : "Désactivé"}
+                      </Badge>
+                      <Switch
+                        id="national-override"
+                        checked={!!nationalOverrideData?.enabled}
+                        disabled={isLoadingOverride || toggleOverrideMutation.isPending}
+                        onCheckedChange={(checked: boolean) => toggleOverrideMutation.mutate(checked)}
+                      />
+                    </div>
                   </div>
-                  <p className="text-xs sm:text-sm text-emerald-800">
-                    {amodiataireMapZonesData?.enabled !== false
-                      ? "Les amodiataires visualisent leurs zones amodiées directement sur leur carte."
-                      : "Les zones amodiées sont masquées sur la carte des comptes amodiataires."}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  <Badge variant={amodiataireMapZonesData?.enabled !== false ? "default" : "secondary"}>
-                    {amodiataireMapZonesData?.enabled !== false ? "Activé" : "Désactivé"}
-                  </Badge>
-                  <Switch
-                    id="amodiataire-map-zones-toggle"
-                    checked={amodiataireMapZonesData?.enabled !== false}
-                    disabled={isLoadingAmodiataireMapZones || toggleAmodiataireMapZonesMutation.isPending}
-                    onCheckedChange={(checked: boolean) => toggleAmodiataireMapZonesMutation.mutate(checked)}
-                    className="data-[state=checked]:bg-emerald-600"
-                  />
-                </div>
-              </div>
-            </CardContent>
-          </Card>
 
-          {/* 3. Contrôle des Exports (CSV / Excel) & Impressions (déplacé depuis Contrôle des Domaines) */}
-          {isViewerSuperAdmin && <ExportActionPoliciesCard />}
+                  {/* Filtrage régional des zones protégées */}
+                  <div className="p-4 bg-sky-50/75 flex items-center justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <MapPin className="h-3.5 w-3.5 text-sky-600 shrink-0" />
+                        <Label htmlFor="regional-filter-protected-toggle" className="text-sm font-semibold text-sky-950 cursor-pointer">
+                          Filtrage régional des zones protégées
+                        </Label>
+                      </div>
+                      <p className="text-xs text-sky-900/80 leading-snug">
+                        {regionalProtectedFilterData?.enabled
+                          ? "Les agents régionaux et de secteur voient uniquement les zones protégées de leur région."
+                          : "Tous les agents consultent l'ensemble des zones protégées sur la carte nationale."}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Switch
+                        id="regional-filter-protected-toggle"
+                        checked={!!regionalProtectedFilterData?.enabled}
+                        disabled={isLoadingRegionalProtectedFilter || toggleRegionalProtectedFilterMutation.isPending}
+                        onCheckedChange={(checked: boolean) => toggleRegionalProtectedFilterMutation.mutate(checked)}
+                        className="data-[state=checked]:bg-emerald-600"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Visibilité des zones amodiées */}
+                  <div className="p-4 bg-emerald-50/70 flex items-center justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <Eye className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                        <Label htmlFor="amodiataire-map-zones-toggle" className="text-sm font-semibold text-emerald-950 cursor-pointer">
+                          Visibilité des zones amodiées
+                        </Label>
+                      </div>
+                      <p className="text-xs text-emerald-900/80 leading-snug">
+                        {amodiataireMapZonesData?.enabled !== false
+                          ? "Les amodiataires visualisent leurs zones amodiées directement sur leur carte."
+                          : "Les zones amodiées sont masquées sur la carte des amodiataires."}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Badge
+                        variant="secondary"
+                        className="text-[11px] font-medium px-2 py-0.5 bg-white/80 text-emerald-900 whitespace-nowrap"
+                      >
+                        {amodiataireMapZonesData?.enabled !== false ? "Activé" : "Désactivé"}
+                      </Badge>
+                      <Switch
+                        id="amodiataire-map-zones-toggle"
+                        checked={amodiataireMapZonesData?.enabled !== false}
+                        disabled={isLoadingAmodiataireMapZones || toggleAmodiataireMapZonesMutation.isPending}
+                        onCheckedChange={(checked: boolean) => toggleAmodiataireMapZonesMutation.mutate(checked)}
+                        className="data-[state=checked]:bg-emerald-600"
+                      />
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Paramètres Terrain et GPS */}
+              <Card className="min-w-0 overflow-hidden">
+                <CardHeader className="p-4 sm:p-5 pb-3 border-b border-slate-100">
+                  <CardTitle className="text-base sm:text-lg">Paramètres Terrain et GPS</CardTitle>
+                  <CardDescription className="text-xs sm:text-sm">
+                    Gestion de la géolocalisation et tolérance.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <Label htmlFor="terrain-gps-tolerance" className="text-sm font-semibold text-slate-900 block">
+                        Tolérance GPS des déclarations
+                      </Label>
+                      <p className="text-xs text-slate-500 leading-snug">
+                        Maintien du dernier point GPS connu en cas de coupure temporaire du signal.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 border border-slate-200 rounded-lg bg-slate-50/70 px-2.5 py-1 shrink-0">
+                      <Input
+                        id="terrain-gps-tolerance"
+                        type="number"
+                        min={1}
+                        max={60}
+                        step={1}
+                        value={gpsToleranceInput}
+                        disabled={updateGpsToleranceMutation.isPending}
+                        onChange={(e) => setGpsToleranceInput(e.target.value)}
+                        onBlur={commitGpsTolerance}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        className="w-12 h-7 p-0 border-0 bg-transparent text-center text-sm font-semibold shadow-none focus-visible:ring-0"
+                      />
+                      {updateGpsToleranceMutation.isPending ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-700 shrink-0" />
+                      ) : (
+                        <span className="text-xs text-slate-500 whitespace-nowrap">min (1 à 60)</span>
+                      )}
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+          </div>
         </TabsContent>
 
         <TabsContent value="users" className="mt-0 space-y-4">

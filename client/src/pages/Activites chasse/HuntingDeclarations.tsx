@@ -139,11 +139,6 @@ export default function HuntingDeclarationsPage() {
   const sortedPending = pendingGuideDeclarations
     .slice()
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-  const totalItems = sortedPending.length;
-  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
-  const currentPage = Math.min(page, totalPages);
-  const startIndex = (currentPage - 1) * pageSize;
-  const paginatedPending = sortedPending.slice(startIndex, startIndex + pageSize);
 
   const reviewDeclarationMutation = useMutation({
     mutationFn: (data: { declarationId: number; action: "approve" | "reject"; notes?: string }) =>
@@ -357,36 +352,7 @@ export default function HuntingDeclarationsPage() {
         style={{ WebkitOverflowScrolling: "touch" }}
       >
         <div className="max-w-6xl mx-auto px-3 sm:px-5 pt-3 pb-24 space-y-3">
-          {/* Barre de pagination si nécessaire */}
-          {totalItems > pageSize && (
-            <div className="flex items-center justify-between gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200 shadow-2xs">
-              <span className="text-xs font-medium text-slate-600">
-                Page {currentPage} / {totalPages} ({totalItems} déclarations)
-              </span>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  disabled={currentPage === 1}
-                  className="h-7 px-2.5 text-xs"
-                >
-                  Précédent
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={currentPage >= totalPages}
-                  className="h-7 px-2.5 text-xs"
-                >
-                  Suivant
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {/* Liste des déclarations */}
+          {/* Liste continue des déclarations */}
           {pendingGuideDeclarations.length === 0 ? (
             <div className="text-center py-8 sm:py-12 px-4 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
               <div className="inline-flex items-center justify-center w-12 h-12 bg-emerald-100 rounded-full mb-3">
@@ -408,7 +374,7 @@ export default function HuntingDeclarationsPage() {
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-              {paginatedPending.map((declaration) => {
+              {sortedPending.map((declaration) => {
                 const deadline = getRemainingValidationBadge(declaration.created_at);
                 const deadlineClass =
                   deadline.tone === "expired"

@@ -91,8 +91,41 @@ export class NotificationService {
           try {
             // Détection si c'est un token FCM ou Web Push classique
             if (sub.p256dh === 'FCM' || !sub.p256dh || !sub.auth) {
-              // Envoi via Firebase Cloud Messaging (App native Android)
+              // Envoi via Firebase Cloud Messaging (App native Android / iOS)
               if (admin.apps.length > 0) {
+                const rawData = (payload.data && typeof payload.data === 'object') ? payload.data : {};
+                const typeStr = String(rawData.type || 'MESSAGE').trim().toUpperCase();
+                const rawTargetId =
+                  rawData.targetId ?? rawData.alertId ?? rawData.entityId ?? rawData.permitId ?? rawData.id ?? '';
+                const targetIdStr = rawTargetId !== undefined && rawTargetId !== null ? String(rawTargetId).trim() : '';
+
+                let canonicalRoute = typeof rawData.route === 'string' && rawData.route.startsWith('/')
+                  ? rawData.route
+                  : '';
+                if (!canonicalRoute) {
+                  if (typeStr === 'ALERT') {
+                    canonicalRoute = targetIdStr ? `/alert/${encodeURIComponent(targetIdStr)}` : '/alerts';
+                  } else if (typeStr === 'CITES' || typeStr.startsWith('CITES_')) {
+                    canonicalRoute = '/cites';
+                  } else {
+                    canonicalRoute = '/sms';
+                  }
+                }
+                const universalUrl =
+                  typeof rawData.url === 'string' && rawData.url.startsWith('https://')
+                    ? rawData.url
+                    : `https://syscodi.org${canonicalRoute}`;
+                const nativeUrl = `scodi://${canonicalRoute.replace(/^\/+/, '')}`;
+
+                const enrichedDataObj = {
+                  ...rawData,
+                  type: typeStr,
+                  targetId: targetIdStr,
+                  route: canonicalRoute,
+                  url: universalUrl,
+                  nativeUrl,
+                };
+
                 await admin.messaging().send({
                   token: sub.endpoint, // le endpoint contient le token FCM
                   notification: {
@@ -122,9 +155,16 @@ export class NotificationService {
                       },
                     },
                   },
-                  data: payload.data ? { data: JSON.stringify(payload.data) } : undefined,
+                  data: {
+                    type: typeStr,
+                    targetId: targetIdStr,
+                    route: canonicalRoute,
+                    url: universalUrl,
+                    nativeUrl,
+                    data: JSON.stringify(enrichedDataObj),
+                  },
                 });
-                log(`[FCM] Notification envoyée à l'utilisateur ${userId}`, 'notification');
+                log(`[FCM] Notification hybride envoyée à l'utilisateur ${userId} (route=${canonicalRoute})`, 'notification');
               } else {
                 log(`[FCM] Impossible d'envoyer, Firebase Admin non initialisé`, 'warning');
               }

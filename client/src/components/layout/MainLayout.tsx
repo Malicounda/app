@@ -149,19 +149,11 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
   const [smsChatOpen, setSmsChatOpen] = useState(false);
   useEffect(() => {
     const handler = (e: Event) => setSmsChatOpen((e as CustomEvent).detail ?? false);
-    const navHandler = (e: Event) => {
-      const target = (e as CustomEvent).detail;
-      if (typeof target === 'string' && target.startsWith('/')) {
-        setLocation(target);
-      }
-    };
     window.addEventListener('sms:chat-state', handler);
-    window.addEventListener('scodi:navigate', navHandler);
     return () => {
       window.removeEventListener('sms:chat-state', handler);
-      window.removeEventListener('scodi:navigate', navHandler);
     };
-  }, [setLocation]);
+  }, []);
   // État pour sidebar rétractée (rail à icônes 64px) synchronisé avec le store Zustand d'apparence
   // + rétractation automatique sous 1100px (PC portables 13" / fenêtres redimensionnées)
   const isSidebarCollapsed = useAppearanceStore((s) => s.prefs.sidebarCollapsed);

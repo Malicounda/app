@@ -428,6 +428,47 @@ const FullMapPage: React.FC = () => {
     }
   };
 
+  // Bouton Retour Android : fermer d'abord le sous-volet / panneau SIG ouvert sur la carte
+  useEffect(() => {
+    const onCloseSigPanel = (event: Event) => {
+      if (event.defaultPrevented) return;
+      if (
+        alertsOptionsExpanded ||
+        regionsExpanded ||
+        departementsExpanded ||
+        protectedZonesExpanded ||
+        basemapExpanded
+      ) {
+        setAlertsOptionsExpanded(false);
+        setRegionsExpanded(false);
+        setDepartementsExpanded(false);
+        setProtectedZonesExpanded(false);
+        setBasemapExpanded(false);
+        event.preventDefault();
+        return;
+      }
+      if (infractionsPanel) {
+        setInfractionsPanel(null);
+        event.preventDefault();
+        return;
+      }
+      if (!controlsCollapsed) {
+        setControlsCollapsed(true);
+        event.preventDefault();
+      }
+    };
+    window.addEventListener('scodi:close-sig-panel', onCloseSigPanel);
+    return () => window.removeEventListener('scodi:close-sig-panel', onCloseSigPanel);
+  }, [
+    alertsOptionsExpanded,
+    regionsExpanded,
+    departementsExpanded,
+    protectedZonesExpanded,
+    basemapExpanded,
+    infractionsPanel,
+    controlsCollapsed,
+  ]);
+
   const activeProtectedTypes = useMemo(
     () => protectedZoneTypesConfig.filter((t) => t.isActive && t.showInMapMenu !== false),
     [protectedZoneTypesConfig]

@@ -422,25 +422,6 @@ export default function HuntingActivities() {
         return tb - ta;
       });
   }, [filteredActivities]);
-  const totalItems = sortedActivities.length;
-  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
-  const currentPage = Math.min(page, totalPages);
-  const startIndex = (currentPage - 1) * pageSize;
-  const endIndex = Math.min(startIndex + pageSize, totalItems);
-  const paginatedActivities = useMemo(
-    () => sortedActivities.slice(startIndex, endIndex),
-    [sortedActivities, startIndex, endIndex]
-  );
-
-  // Revenir à la page 1 quand les filtres changent
-  useEffect(() => {
-    setPage(1);
-  }, [filters.region, filters.date, filters.species]);
-
-  // S'assurer que la page courante est toujours valide lorsque le nombre total change
-  useEffect(() => {
-    if (page > totalPages) setPage(totalPages);
-  }, [totalPages]);
 
   // Fonction pour réinitialiser les filtres
   const resetFilters = () => {
@@ -614,13 +595,13 @@ export default function HuntingActivities() {
                           )
                         ) : (
                           <div className="space-y-4 flex-1 min-h-0 overflow-y-auto overflow-x-hidden subtle-scrollbar pt-2 pl-2 pr-1.5 pb-2">
-                            {paginatedActivities.map((activity, index) => (
+                            {sortedActivities.map((activity, index) => (
                               <div key={activity.id} className="bg-gradient-to-r from-amber-100 to-amber-50 rounded-lg p-3 sm:p-6 shadow-md border-l-4 border-amber-600 relative" style={{
                                 backgroundImage: 'repeating-linear-gradient(0deg, transparent, transparent 24px, rgba(139, 69, 19, 0.05) 24px, rgba(139, 69, 19, 0.05) 25px)'
                               }}>
                                 {/* Numéro d'entrée */}
                                 <div className="absolute -left-2 -top-2 w-8 h-8 bg-amber-600 text-white rounded-full flex items-center justify-center font-bold text-sm">
-                                  {sortedActivities.length - (startIndex + index)}
+                                  {sortedActivities.length - index}
                                 </div>
 
                                 {/* Badge pour indiquer le statut sync / validation */}
@@ -685,7 +666,7 @@ export default function HuntingActivities() {
                                           activity.species[0]?.name && activity.species[0].name !== 'null'
                                             ? `Photo: ${activity.species[0].name}`
                                             : "Photo de l'espèce déclarée";
-                                        const openDetails = () => setSelectedActivityIndex(startIndex + index);
+                                        const openDetails = () => setSelectedActivityIndex(index);
                                         if ((activity as any).localPhotoId) {
                                           return (
                                             <button
@@ -766,7 +747,7 @@ export default function HuntingActivities() {
                                       })()}
                                       <button
                                         type="button"
-                                        onClick={() => setSelectedActivityIndex(startIndex + index)}
+                                        onClick={() => setSelectedActivityIndex(index)}
                                         className="w-full cursor-pointer hover:underline focus:outline-none"
                                       >
                                         {(Array.isArray(activity.species) ? activity.species : []).map((species: HuntingSpecies) => (
@@ -783,47 +764,18 @@ export default function HuntingActivities() {
                                 </div>
                               </div>
                             ))}
-                            {/* Pagination Controls + Curseur historique */}
-                            {(totalItems > pageSize || carnetOffline.hasMore) && (
-                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                                <div>
-                                  {carnetOffline.hasMore && (
-                                    <Button
-                                      variant="outline"
-                                      size="sm"
-                                      onClick={() => void carnetOffline.loadMoreHistory()}
-                                      disabled={carnetOffline.isLoadingMore}
-                                      className="bg-white border-amber-300 text-amber-800 hover:bg-amber-100"
-                                    >
-                                      {carnetOffline.isLoadingMore ? 'Chargement...' : "Charger plus d'historique"}
-                                    </Button>
-                                  )}
-                                </div>
-                                {totalItems > pageSize && (
-                                  <div className="flex gap-2">
-                                    <Button
-                                      variant="outline"
-                                      size="sm"
-                                      onClick={() => setPage((p) => Math.max(1, p - 1))}
-                                      disabled={currentPage === 1}
-                                      className="bg-amber-100 border-amber-300 text-amber-800 hover:bg-amber-200"
-                                    >
-                                      Précédent
-                                    </Button>
-                                    <span className="px-2 text-sm text-amber-800">
-                                      Page {currentPage} / {totalPages}
-                                    </span>
-                                    <Button
-                                      variant="outline"
-                                      size="sm"
-                                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                                      disabled={currentPage >= totalPages}
-                                      className="bg-amber-100 border-amber-300 text-amber-800 hover:bg-amber-200"
-                                    >
-                                      Suivant
-                                    </Button>
-                                  </div>
-                                )}
+                            {/* Curseur historique hors-ligne (liste continue sans pagination Précédent/Suivant) */}
+                            {carnetOffline.hasMore && (
+                              <div className="flex items-center justify-center pt-2">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => void carnetOffline.loadMoreHistory()}
+                                  disabled={carnetOffline.isLoadingMore}
+                                  className="bg-white border-amber-300 text-amber-800 hover:bg-amber-100"
+                                >
+                                  {carnetOffline.isLoadingMore ? 'Chargement...' : "Charger plus d'historique"}
+                                </Button>
                               </div>
                             )}
                           </div>
