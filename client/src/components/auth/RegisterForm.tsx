@@ -22,7 +22,13 @@ import { getHomePage } from "@/utils/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { debounce } from "lodash";
-import { Eye, EyeOff } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, ShieldCheck } from "lucide-react";
+import CitesMobileScrollArea from "@/pages/Cites/CitesMobileScrollArea";
+import {
+  PasswordMatchIndicator,
+  PasswordStrengthMeter,
+} from "@/components/auth/PasswordStrengthMeter";
+import { hapticSaveLight } from "@/lib/haptics";
 import React, { useEffect, useRef, useState } from 'react';
 import { useForm } from "react-hook-form";
 import { useLocation } from 'wouter';
@@ -611,6 +617,7 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
         localStorage.setItem('profileCompleted', 'true');
       } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
 
+      hapticSaveLight();
       toast({
         title: "Succès",
         description: "Votre compte a été créé avec succès. Vous pouvez maintenant vous connecter."
@@ -756,22 +763,99 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
     return () => subscription.unsubscribe();
   }, [hunterForm]);
 
+  const mobileInputClass =
+    "h-11 rounded-xl border-slate-200 bg-white text-slate-900 placeholder:text-slate-400 focus:border-[#0b5d3f] focus:ring-2 focus:ring-[#0b5d3f]/15";
+
   return (
-    <div className={cn(embedded ? "w-full h-full flex flex-col min-h-0" : "flex flex-col items-center justify-center p-4 bg-white overflow-hidden h-screen")}>
-      <div className={cn("w-full flex flex-col min-h-0", embedded ? "flex-1 h-full" : "bg-white rounded-xl overflow-hidden shadow-xl max-w-5xl h-[90vh]")}>
-        <div className={cn("md:flex flex-1 min-h-0", embedded ? "h-full" : "h-full")}>
-          {/* Panneau d'information sur la gauche, étiré bord à bord */}
-          <div className="relative md:w-[40%] shrink-0 bg-gradient-to-br from-[#0f3d26] via-[#155a36] to-[#0c311e] text-white hidden md:flex flex-col justify-center overflow-y-auto">
+    <div
+      data-status-bar-color={embedded ? undefined : "#064E3B"}
+      className={cn(
+        embedded
+          ? "w-full h-full flex flex-col min-h-0"
+          : "h-[100dvh] w-full max-w-full overflow-hidden flex flex-col bg-slate-50 md:bg-gradient-to-br md:from-emerald-950 md:via-[#0b5d3f] md:to-green-950"
+      )}
+    >
+      {/* En-tête mobile natif fixe (safe-area-top + filet tricolore Sénégal + bouton retour) */}
+      {!embedded && (
+        <div
+          className="shrink-0 bg-[#064E3B] text-white shadow-sm md:hidden"
+          style={{ paddingTop: "var(--app-safe-top, env(safe-area-inset-top, 0px))" }}
+        >
+          <div className="h-1.5 w-full flex">
+            <div className="flex-1 bg-[#00853F]" />
+            <div className="flex-1 bg-[#FDEF42]" />
+            <div className="flex-1 bg-[#E31B23]" />
+          </div>
+          <div
+            className="flex items-center justify-between gap-2 px-3 py-2.5"
+            style={{
+              paddingLeft: "max(0.75rem, var(--app-safe-left, env(safe-area-inset-left, 0px)))",
+              paddingRight: "max(0.75rem, var(--app-safe-right, env(safe-area-inset-right, 0px)))",
+            }}
+          >
+            {!isSuccess ? (
+              <button
+                type="button"
+                onClick={() => navigate("/login")}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 hover:bg-white/25 px-2.5 py-1.5 text-xs font-semibold text-white active:scale-95 transition-all whitespace-nowrap shrink-0"
+                aria-label="Retour à la connexion"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                <span>Connexion</span>
+              </button>
+            ) : (
+              <span className="w-16" />
+            )}
+            <div className="min-w-0 text-center">
+              <div className="text-sm font-bold leading-tight truncate">Créer un compte</div>
+              <div className="text-[10px] text-emerald-200 truncate">Portail Chasse Sénégal</div>
+            </div>
+            <span className="inline-flex items-center rounded-full bg-white/15 border border-white/20 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-100 whitespace-nowrap shrink-0">
+              Étape 1/2
+            </span>
+          </div>
+        </div>
+      )}
+
+      <div
+        className={cn(
+          "flex-1 min-h-0 w-full flex flex-col",
+          embedded
+            ? "h-full"
+            : "md:items-center md:justify-center md:p-6 overflow-hidden"
+        )}
+      >
+      <div
+        className={cn(
+          "w-full flex flex-col min-h-0 flex-1",
+          embedded
+            ? "h-full"
+            : "bg-slate-50 md:bg-white md:rounded-2xl md:overflow-hidden md:shadow-2xl md:max-w-5xl md:max-h-[88dvh]"
+        )}
+      >
+        <div className={cn("md:flex flex-1 min-h-0 h-full overflow-hidden")}>
+          {/* Panneau d'information sur la gauche (Desktop uniquement) */}
+          {!embedded && (
+          <div className="relative md:w-[40%] shrink-0 bg-gradient-to-br from-[#064E3B] via-[#0b5d3f] to-[#0c311e] text-white hidden md:flex flex-col justify-center overflow-y-auto">
+            <div className="absolute top-0 inset-x-0 h-1.5 flex">
+              <div className="flex-1 bg-[#00853F]" />
+              <div className="flex-1 bg-[#FDEF42]" />
+              <div className="flex-1 bg-[#E31B23]" />
+            </div>
             <div className="px-7 py-6">
+              <div className="w-14 h-14 mx-auto mb-3 rounded-2xl overflow-hidden border-2 border-white/25 bg-white shadow-md">
+                <img src="/login_icon_chasse.webp" alt="Chasse" className="w-full h-full object-cover" />
+              </div>
+              <p className="text-[10px] uppercase tracking-widest text-emerald-200 font-semibold text-center mb-1">
+                République du Sénégal - DEFCCS
+              </p>
               <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight mb-3 text-center text-white">Permis de Chasse</h1>
               <p className="mb-6 text-sm text-emerald-100/90 leading-relaxed text-center">Bienvenue sur la plateforme de demande de permis de chasse au Sénégal.</p>
 
               <div className="space-y-4">
                 <div className="flex items-start gap-3">
                   <div className="bg-white/15 border border-white/20 p-2 rounded-full text-emerald-200 shrink-0 mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-                      <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                    </svg>
+                    <ShieldCheck className="h-4 w-4" />
                   </div>
                   <div>
                     <h3 className="font-semibold text-sm text-white">Processus simplifié</h3>
@@ -781,9 +865,7 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
 
                 <div className="flex items-start gap-3">
                   <div className="bg-white/15 border border-white/20 p-2 rounded-full text-emerald-200 shrink-0 mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-                      <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                    </svg>
+                    <ShieldCheck className="h-4 w-4" />
                   </div>
                   <div>
                     <h3 className="font-semibold text-sm text-white">Suivi en temps réel</h3>
@@ -793,9 +875,7 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
 
                 <div className="flex items-start gap-3">
                   <div className="bg-white/15 border border-white/20 p-2 rounded-full text-emerald-200 shrink-0 mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-                      <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                    </svg>
+                    <ShieldCheck className="h-4 w-4" />
                   </div>
                   <div>
                     <h3 className="font-semibold text-sm text-white">Déclarations d'abattage et captures</h3>
@@ -805,48 +885,45 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
               </div>
             </div>
           </div>
+          )}
 
-          {/* Formulaire d'inscription sur la droite */}
-          <div
-            className={cn(
-              isSuccess ? "overflow-hidden" : "overflow-y-scroll",
-              embedded ? "flex-1 min-w-0 min-h-0 h-full p-5 sm:p-6" : "p-8 md:w-[60%] min-h-0 h-full"
+          {/* Zone formulaire scrollable élastique 100% mobile natif */}
+          <CitesMobileScrollArea
+            itemCount={0}
+            className={cn(embedded ? "flex-1 min-w-0" : "flex-1 min-w-0 md:w-[60%]")}
+            contentClassName={cn(
+              embedded
+                ? "p-4 sm:p-6 pb-[calc(1.75rem+var(--app-safe-bottom,env(safe-area-inset-bottom,0px)))]"
+                : "p-4 sm:p-6 md:p-8 pb-[calc(2rem+var(--app-safe-bottom,env(safe-area-inset-bottom,0px)))]"
             )}
-            style={{ WebkitOverflowScrolling: 'touch', scrollbarGutter: 'stable' }}
           >
-            <div className="relative mb-6">
-              {/* Bouton de retour vers login (masqué en mode embarqué et en cas de succès) */}
-              {!embedded && step === 1 && !isSuccess && (
+            {/* Retour connexion sur Desktop uniquement (sur mobile il est dans la barre fixe supérieure) */}
+            {!embedded && step === 1 && !isSuccess && (
+              <div className="hidden md:flex items-center justify-between mb-4">
                 <button
                   type="button"
                   onClick={() => navigate("/login")}
-                  className="fixed md:absolute right-3 md:right-0 top-3 md:top-0 flex items-center justify-center w-12 h-12 md:w-10 md:h-10 rounded-full bg-gradient-to-r from-teal-400 to-green-500 hover:from-teal-500 hover:to-green-600 text-white shadow-md transition-all duration-300 hover:shadow-lg z-[60] md:z-10"
-                  style={{
-                    top: 'calc(env(safe-area-inset-top, 0px) + 0.75rem)',
-                    right: 'calc(env(safe-area-inset-right, 0px) + 0.75rem)'
-                  }}
-                  aria-label="Retour à la page de connexion"
-                  title="Retour à la page de connexion"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0b5d3f] transition-colors"
                 >
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 transform rotate-180" viewBox="0 0 20 20" fill="currentColor">
-                    <path fillRule="evenodd" d="M12.293 5.293a1 1 0 011.414 0l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-2.293-2.293a1 1 0 010-1.414z" clipRule="evenodd" />
-                  </svg>
+                  <ArrowLeft className="h-4 w-4" />
+                  <span>Retour à la connexion</span>
                 </button>
-              )}
-            </div>
-
-            {/* Section d'introduction simplifiée (mention sécurité supprimée) */}
+                <span className="inline-flex items-center rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                  Étape 1 / 2
+                </span>
+              </div>
+            )}
 
             {embedded ? (
-              // Mode embarqué (modal dans le dashboard chasseur): afficher UNIQUEMENT l'étape 2 (profil chasseur)
+              // Mode embarqué (complétion du profil chasseur dans le dashboard): Étape 2
               <Form {...hunterForm}>
                 <form onSubmit={hunterForm.handleSubmit(onSubmitHunterInfo)} className="space-y-4">
                   {/* Champs Étape 2 */}
                   <FormField control={hunterForm.control} name="idNumber" render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Numéro de Pièce d'Identité ou de passeport</FormLabel>
+                      <FormLabel className="text-xs font-semibold text-slate-700">Numéro de Pièce d'Identité ou de passeport</FormLabel>
                       <FormControl>
-                        <Input placeholder="Numéro de Pièce d'Identité" {...field} className="border-black text-center" onChange={(e) => { const v = e.target.value.replace(/[^a-zA-Z0-9]/g, ''); field.onChange(v); }} />
+                        <Input placeholder="Numéro de Pièce d'Identité" {...field} className={cn(mobileInputClass, "text-center font-medium tracking-wide")} onChange={(e) => { const v = e.target.value.replace(/[^a-zA-Z0-9]/g, ''); field.onChange(v); }} />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -854,7 +931,7 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
 
                   <FormField control={hunterForm.control} name="pays" render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Pays d'émission de la pièce d'identité</FormLabel>
+                      <FormLabel className="text-xs font-semibold text-slate-700">Pays d'émission de la pièce d'identité</FormLabel>
                       <Select onValueChange={(val) => {
                         field.onChange(val);
                         if (val === 'Sénégal') {
@@ -862,9 +939,9 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
                         }
                       }} defaultValue={field.value}>
                         <FormControl>
-                          <SelectTrigger className="border-black"><SelectValue placeholder="Sélectionner un pays" /></SelectTrigger>
+                          <SelectTrigger className={mobileInputClass}><SelectValue placeholder="Sélectionner un pays" /></SelectTrigger>
                         </FormControl>
-                        <SelectContent>
+                        <SelectContent className="max-h-64 max-w-[calc(100vw-2rem)]">
                           <SelectGroup>
                             <SelectLabel>Sénégal</SelectLabel>
                             <SelectItem value="Sénégal">Sénégal</SelectItem>
@@ -881,10 +958,10 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
 
                   <FormField control={hunterForm.control} name="category" render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Catégorie de chasseur</FormLabel>
+                      <FormLabel className="text-xs font-semibold text-slate-700">Catégorie de chasseur</FormLabel>
                       <Select onValueChange={field.onChange} value={field.value} disabled={hunterForm.watch('pays') === 'Sénégal'}>
                         <FormControl>
-                          <SelectTrigger className="border-black"><SelectValue placeholder="Sélectionner une catégorie" /></SelectTrigger>
+                          <SelectTrigger className={mobileInputClass}><SelectValue placeholder="Sélectionner une catégorie" /></SelectTrigger>
                         </FormControl>
                         <SelectContent>
                           <SelectItem value="resident">Résident</SelectItem>
@@ -902,33 +979,34 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
                     
                     return (
                       <FormItem>
-                        <FormLabel>
+                        <FormLabel className="text-xs font-semibold text-slate-700">
                           Numéro de téléphone
-                          {!isResident && <span className="text-gray-500 font-normal ml-2">(Optionnel)</span>}
+                          {!isResident && <span className="text-slate-500 font-normal ml-2">(Optionnel)</span>}
                         </FormLabel>
                         <FormControl>
                           {isResident ? (
                             <div className="flex items-center">
-                              <div className="flex items-center justify-center bg-gray-200 h-10 px-3 border border-input rounded-l-md"><span>+221</span></div>
-                              <Input placeholder="XX XXX XX XX" {...field} className="border-black rounded-l-none" onChange={(e) => { const n = e.target.value.replace(/[^0-9]/g, ''); const l = n.substring(0, 9); let f = ''; if (l.length > 0) f += l.substring(0, Math.min(2, l.length)); if (l.length > 2) f += ' ' + l.substring(2, Math.min(5, l.length)); if (l.length > 5) f += ' ' + l.substring(5, Math.min(7, l.length)); if (l.length > 7) f += ' ' + l.substring(7, 9); field.onChange(f); }} />
+                              <div className="flex items-center justify-center bg-slate-100 text-slate-700 font-semibold text-sm h-11 px-3 border border-r-0 border-slate-200 rounded-l-xl"><span>+221</span></div>
+                              <Input inputMode="tel" placeholder="77 123 45 67" {...field} className={cn(mobileInputClass, "rounded-l-none")} onChange={(e) => { const n = e.target.value.replace(/[^0-9]/g, ''); const l = n.substring(0, 9); let f = ''; if (l.length > 0) f += l.substring(0, Math.min(2, l.length)); if (l.length > 2) f += ' ' + l.substring(2, Math.min(5, l.length)); if (l.length > 5) f += ' ' + l.substring(5, Math.min(7, l.length)); if (l.length > 7) f += ' ' + l.substring(7, 9); field.onChange(f); }} />
                             </div>
                           ) : (
                             <div className="flex items-center">
                               {dialCode && (
-                                <div className="flex items-center justify-center bg-gray-200 h-10 px-3 border border-input rounded-l-md text-sm whitespace-nowrap">
+                                <div className="flex items-center justify-center bg-slate-100 text-slate-700 font-semibold text-sm h-11 px-3 border border-r-0 border-slate-200 rounded-l-xl whitespace-nowrap">
                                   <span>{dialCode}</span>
                                 </div>
                               )}
                               <Input 
+                                inputMode="tel"
                                 placeholder={dialCode ? "Numéro de téléphone" : "Ex: +33 6 XX XX XX XX (indicatif du pays inclus)"} 
                                 {...field} 
-                                className={cn("border-black", dialCode ? "rounded-l-none" : "")} 
+                                className={cn(mobileInputClass, dialCode ? "rounded-l-none" : "")} 
                               />
                             </div>
                           )}
                         </FormControl>
                         {!isResident && (
-                          <FormDescription>Recommandé pour récupérer votre compte en cas d'oubli de mot de passe.</FormDescription>
+                          <FormDescription className="text-xs">Recommandé pour récupérer votre compte en cas d'oubli de mot de passe.</FormDescription>
                         )}
                         <FormMessage />
                       </FormItem>
@@ -937,7 +1015,7 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
 
                   <FormField control={hunterForm.control} name="dateOfBirth" render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Date de naissance</FormLabel>
+                      <FormLabel className="text-xs font-semibold text-slate-700">Date de naissance</FormLabel>
                       <FormControl>
                         <Input
                           type="date"
@@ -948,7 +1026,6 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
                           onChange={(e) => {
                             const v = e.target.value;
                             field.onChange(v);
-                            // Vérifier et imposer la contrainte d'âge si hors bornes
                             try {
                               const d = new Date(v);
                               if (!isNaN(d.getTime())) {
@@ -957,20 +1034,18 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
                                 if (age < 10 || age > 70) {
                                   hunterForm.setError('dateOfBirth' as any, { type: 'validate', message: "L'âge doit être compris entre 10 et 70 ans" });
                                 } else {
-                                  // Effacer l'erreur si elle provenait de la validation d'âge
                                   const err = hunterForm.getFieldState('dateOfBirth').error;
                                   if (err?.type === 'validate') hunterForm.clearErrors('dateOfBirth');
                                 }
                               }
                             } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
-                            // Calcul d'âge existant
                             checkAge(v);
                           }}
-                          className="border-black text-center [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-datetime-edit]:flex [&::-webkit-datetime-edit]:justify-center"
+                          className={cn(mobileInputClass, "text-center [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-datetime-edit]:flex [&::-webkit-datetime-edit]:justify-center")}
                         />
                       </FormControl>
-                      <FormDescription>
-                        {currentAge !== null && `Âge calculé: ${currentAge} ans`}
+                      <FormDescription className="text-xs">
+                        {currentAge !== null && `Âge calculé : ${currentAge} ans`}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
@@ -978,36 +1053,38 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
 
                   <FormField control={hunterForm.control} name="profession" render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Profession</FormLabel>
-                      <FormControl><Input placeholder="Votre profession" {...field} className="border-black capitalize" onChange={(e) => { const v = e.target.value.replace(/[^A-Za-z\u00C0-\u017F\s\-]/g, ''); const cap = v && v.length > 0 ? v.charAt(0).toUpperCase() + v.slice(1) : v; field.onChange(cap); }} /></FormControl>
+                      <FormLabel className="text-xs font-semibold text-slate-700">Profession</FormLabel>
+                      <FormControl><Input placeholder="Votre profession" {...field} className={cn(mobileInputClass, "capitalize")} onChange={(e) => { const v = e.target.value.replace(/[^A-Za-z\u00C0-\u017F\s\-]/g, ''); const cap = v && v.length > 0 ? v.charAt(0).toUpperCase() + v.slice(1) : v; field.onChange(cap); }} /></FormControl>
                       <FormMessage />
                     </FormItem>
                   )} />
 
                   <FormField control={hunterForm.control} name="experience" render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Années d'expérience en chasse</FormLabel>
-                      <FormControl><Input type="number" min="0" placeholder="0" {...field} className="border-black" onKeyDown={(e) => { if (!/[0-9]/.test(e.key) && e.key !== 'Backspace' && e.key !== 'Delete' && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Tab') { e.preventDefault(); } }} onChange={(e) => { const n = e.target.value.replace(/[^0-9]/g, ''); const v = n ? parseInt(n) : 0; field.onChange(v); }} /></FormControl>
+                      <FormLabel className="text-xs font-semibold text-slate-700">Années d'expérience en chasse</FormLabel>
+                      <FormControl><Input type="number" inputMode="numeric" min="0" placeholder="0" {...field} className={mobileInputClass} onKeyDown={(e) => { if (!/[0-9]/.test(e.key) && e.key !== 'Backspace' && e.key !== 'Delete' && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Tab') { e.preventDefault(); } }} onChange={(e) => { const n = e.target.value.replace(/[^0-9]/g, ''); const v = n ? parseInt(n) : 0; field.onChange(v); }} /></FormControl>
                       <FormMessage />
                     </FormItem>
                   )} />
 
                   {isMinor && (
-                    <div className="space-y-4 border-t pt-4 mt-4 bg-gray-100 p-4 rounded-lg">
-                      <h3 className="text-lg font-medium">Informations du tuteur</h3>
-                      <p className="text-sm text-gray-500">Pour les chasseurs mineurs (moins de 18 ans), un tuteur légal doit être déclaré.</p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <FormField control={hunterForm.control} name="tutorFirstName" render={({ field }) => (<FormItem><FormLabel>Prénom du tuteur</FormLabel><FormControl><Input placeholder="Prénom du tuteur" {...field} className="border-black" /></FormControl><FormMessage /></FormItem>)} />
-                        <FormField control={hunterForm.control} name="tutorLastName" render={({ field }) => (<FormItem><FormLabel>Nom du tuteur</FormLabel><FormControl><Input placeholder="Nom du tuteur" {...field} className="border-black" /></FormControl><FormMessage /></FormItem>)} />
+                    <div className="space-y-4 border border-amber-200 bg-amber-50/70 p-4 rounded-2xl">
+                      <div>
+                        <h3 className="text-sm font-bold text-amber-950">Informations du tuteur légal</h3>
+                        <p className="text-xs text-amber-800 mt-0.5">Pour les chasseurs mineurs (moins de 18 ans), un tuteur légal doit être déclaré.</p>
                       </div>
-                      <FormField control={hunterForm.control} name="tutorIdNumber" render={({ field }) => (<FormItem><FormLabel>Numéro de pièce d'identité du tuteur</FormLabel><FormControl><Input placeholder="Numéro de pièce du tuteur" {...field} className="border-black text-center" onChange={(e) => { const v = e.target.value.replace(/[^a-zA-Z0-9]/g, ''); field.onChange(v); }} /></FormControl><FormMessage /></FormItem>)} />
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <FormField control={hunterForm.control} name="tutorFirstName" render={({ field }) => (<FormItem><FormLabel className="text-xs font-semibold text-slate-700">Prénom du tuteur</FormLabel><FormControl><Input placeholder="Prénom du tuteur" {...field} className={mobileInputClass} /></FormControl><FormMessage /></FormItem>)} />
+                        <FormField control={hunterForm.control} name="tutorLastName" render={({ field }) => (<FormItem><FormLabel className="text-xs font-semibold text-slate-700">Nom du tuteur</FormLabel><FormControl><Input placeholder="Nom du tuteur" {...field} className={mobileInputClass} /></FormControl><FormMessage /></FormItem>)} />
+                      </div>
+                      <FormField control={hunterForm.control} name="tutorIdNumber" render={({ field }) => (<FormItem><FormLabel className="text-xs font-semibold text-slate-700">Numéro de pièce d'identité du tuteur</FormLabel><FormControl><Input placeholder="Numéro de pièce du tuteur" {...field} className={cn(mobileInputClass, "text-center")} onChange={(e) => { const v = e.target.value.replace(/[^a-zA-Z0-9]/g, ''); field.onChange(v); }} /></FormControl><FormMessage /></FormItem>)} />
                       <FormField control={hunterForm.control} name="tutorPhone" render={({ field }) => (
                         <FormItem>
-                          <FormLabel>Numéro de téléphone du tuteur</FormLabel>
+                          <FormLabel className="text-xs font-semibold text-slate-700">Numéro de téléphone du tuteur</FormLabel>
                           <FormControl>
                             <div className="flex items-center">
-                              <div className="flex items-center justify-center bg-gray-200 h-10 px-3 border border-input rounded-l-md"><span>+221</span></div>
-                              <Input placeholder="XX XXX XX XX" {...field} className="border-black rounded-l-none" onChange={(e) => { const n = e.target.value.replace(/[^0-9]/g, ''); const l = n.substring(0, 9); let f = ''; if (l.length > 0) f += l.substring(0, Math.min(2, l.length)); if (l.length > 2) f += ' ' + l.substring(2, Math.min(5, l.length)); if (l.length > 5) f += ' ' + l.substring(5, Math.min(7, l.length)); if (l.length > 7) f += ' ' + l.substring(7, 9); field.onChange(f); }} />
+                              <div className="flex items-center justify-center bg-slate-100 text-slate-700 font-semibold text-sm h-11 px-3 border border-r-0 border-slate-200 rounded-l-xl"><span>+221</span></div>
+                              <Input inputMode="tel" placeholder="77 123 45 67" {...field} className={cn(mobileInputClass, "rounded-l-none")} onChange={(e) => { const n = e.target.value.replace(/[^0-9]/g, ''); const l = n.substring(0, 9); let f = ''; if (l.length > 0) f += l.substring(0, Math.min(2, l.length)); if (l.length > 2) f += ' ' + l.substring(2, Math.min(5, l.length)); if (l.length > 5) f += ' ' + l.substring(5, Math.min(7, l.length)); if (l.length > 7) f += ' ' + l.substring(7, 9); field.onChange(f); }} />
                             </div>
                           </FormControl>
                           <FormMessage />
@@ -1016,107 +1093,113 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
                       <FormField control={hunterForm.control} name="letterConfirmation" render={({ field }) => (
                         <FormItem className="flex flex-row items-start space-x-3 space-y-0">
                           <FormControl><Checkbox checked={field.value} onCheckedChange={field.onChange} /></FormControl>
-                          <div className="space-y-1 leading-none"><FormLabel>Je confirme avoir fourni une lettre de responsabilité du tuteur</FormLabel><FormDescription>Cette lettre sera vérifiée lors de la validation de votre demande de permis</FormDescription></div>
+                          <div className="space-y-1 leading-snug"><FormLabel className="text-xs font-semibold text-slate-800">Je confirme avoir fourni une lettre de responsabilité du tuteur</FormLabel><FormDescription className="text-[11px]">Cette lettre sera vérifiée lors de la validation de votre demande de permis</FormDescription></div>
                           <FormMessage />
                         </FormItem>
                       )} />
                     </div>
                   )}
 
-                  <div className="flex space-x-4 mt-6">
-                    <Button type="submit" className="w-full bg-green-700 hover:bg-green-800">Finaliser l'inscription</Button>
+                  <div className="pt-2">
+                    <Button type="submit" className="w-full h-12 rounded-xl bg-[#0b5d3f] hover:bg-[#094b33] text-white font-semibold whitespace-nowrap">
+                      Finaliser l'inscription
+                    </Button>
                   </div>
                 </form>
               </Form>
             ) : isSuccess ? (
-              <div className="flex flex-col items-center justify-center h-full space-y-6 animate-in fade-in zoom-in duration-500 py-20">
-                <div className="w-24 h-24 bg-green-100 rounded-full flex items-center justify-center mb-4 shadow-sm border border-green-200">
-                  <svg className="w-12 h-12 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={4} d="M5 13l4 4L19 7" />
+              <div className="flex flex-col items-center justify-center min-h-[55dvh] space-y-5 animate-in fade-in zoom-in duration-500 py-12 px-4">
+                <div className="w-20 h-20 bg-emerald-100 rounded-full flex items-center justify-center shadow-sm border-2 border-emerald-200">
+                  <svg className="w-10 h-10 text-emerald-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3.5} d="M5 13l4 4L19 7" />
                   </svg>
                 </div>
-                <h2 className="text-3xl font-bold text-green-800 text-center">Inscription réussie !</h2>
-                <p className="text-slate-600 text-center text-lg">Vous allez être redirigé vers la page de connexion dans quelques instants...</p>
+                <h2 className="text-2xl font-bold text-slate-900 text-center">Inscription réussie</h2>
+                <p className="text-slate-600 text-center text-sm max-w-xs">
+                  Votre compte est prêt. Redirection vers la connexion dans quelques instants...
+                </p>
               </div>
             ) : (
-              // Mode public: afficher UNIQUEMENT l'étape 1 (création de compte)
-              <Form {...form}>
-                <form onSubmit={form.handleSubmit(onSubmitBasicInfo)} className="space-y-4" autoComplete="off">
-                  {/* Titre et sous-titre centrés */}
-                  <div className="text-center mb-2">
-                    <h2 className="text-2xl font-bold">Création de compte</h2>
-                    <p className="text-sm text-slate-600">Étape 1: Informations de base</p>
-                  </div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <FormField control={form.control} name="firstName" render={({ field }) => (<FormItem><FormLabel>Prénom</FormLabel><FormControl><Input placeholder="Votre prénom" {...field} autoComplete="given-name" className="border-black" /></FormControl><FormMessage /></FormItem>)} />
-                    <FormField control={form.control} name="lastName" render={({ field }) => (<FormItem><FormLabel>Nom</FormLabel><FormControl><Input placeholder="Votre nom" {...field} autoComplete="family-name" className="border-black" /></FormControl><FormMessage /></FormItem>)} />
-                  </div>
-                  <FormField
-                    control={form.control}
-                    name="username"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Nom d'utilisateur</FormLabel>
-                        <FormControl>
-                          <div className="flex items-center gap-2">
-                            <Input placeholder="Choisissez un nom d'utilisateur" {...field} autoComplete="off" className="border-black" />
+              // Mode public: Étape 1 (création de compte 100% mobile natif)
+              <div className="w-full max-w-md mx-auto bg-white rounded-2xl border border-slate-200/80 md:border-0 shadow-xs md:shadow-none p-4 sm:p-5 md:p-0">
+                <Form {...form}>
+                  <form onSubmit={form.handleSubmit(onSubmitBasicInfo)} className="space-y-3.5" autoComplete="off">
+                    <div className="text-center md:text-left mb-1">
+                      <h2 className="text-lg sm:text-xl font-bold text-slate-900">Informations du compte</h2>
+                      <p className="text-xs text-slate-500 mt-0.5">Créez vos identifiants d'accès au portail Chasse.</p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <FormField control={form.control} name="firstName" render={({ field }) => (<FormItem><FormLabel className="text-xs font-semibold text-slate-700">Prénom *</FormLabel><FormControl><Input placeholder="Votre prénom" {...field} autoComplete="given-name" className={mobileInputClass} /></FormControl><FormMessage /></FormItem>)} />
+                      <FormField control={form.control} name="lastName" render={({ field }) => (<FormItem><FormLabel className="text-xs font-semibold text-slate-700">Nom *</FormLabel><FormControl><Input placeholder="Votre nom" {...field} autoComplete="family-name" className={mobileInputClass} /></FormControl><FormMessage /></FormItem>)} />
+                    </div>
+                    <FormField
+                      control={form.control}
+                      name="username"
+                      render={({ field }) => (
+                        <FormItem>
+                          <div className="flex items-center justify-between gap-2">
+                            <FormLabel className="text-xs font-semibold text-slate-700">Nom d'utilisateur *</FormLabel>
                             {!embedded && usernameAvailability !== null && (
                               <span
                                 className={cn(
-                                  "px-2 py-1 rounded text-xs font-medium border",
+                                  "px-2 py-0.5 rounded-full text-[10px] font-semibold border whitespace-nowrap",
                                   usernameAvailability
-                                    ? "bg-green-100 text-green-700 border-green-300"
-                                    : "bg-red-100 text-red-700 border-red-300"
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    : "bg-red-50 text-red-700 border-red-200"
                                 )}
                               >
                                 {usernameAvailability ? "Disponible" : "Déjà pris"}
                               </span>
                             )}
                           </div>
+                          <FormControl>
+                            <Input placeholder="Choisissez un identifiant" {...field} autoComplete="off" className={mobileInputClass} />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+
+                    <FormField control={form.control} name="password" render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="text-xs font-semibold text-slate-700">Mot de passe *</FormLabel>
+                        <FormControl>
+                          <div className="relative">
+                            <Input type={showPassword ? 'text' : 'password'} placeholder="Minimum 8 caractères" {...field} autoComplete="new-password" className={cn(mobileInputClass, "pr-10")} />
+                            <button type="button" className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "Masquer" : "Afficher"}>
+                              {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                            </button>
+                          </div>
                         </FormControl>
+                        <PasswordStrengthMeter password={field.value || ""} />
                         <FormMessage />
                       </FormItem>
-                    )}
-                  />
-
-
-                  <FormField control={form.control} name="password" render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Mot de passe</FormLabel>
-                      <FormControl>
-                        <div className="relative">
-                          <Input type={showPassword ? 'text' : 'password'} placeholder="********" {...field} autoComplete="new-password" className="border-black" />
-                          <button type="button" className="absolute right-3 top-1/2 transform -translate-y-1/2" onClick={() => setShowPassword(!showPassword)}>
-                            {showPassword ? <EyeOff className="h-4 w-4 text-gray-500" /> : <Eye className="h-4 w-4 text-gray-500" />}
-                          </button>
-                        </div>
-                      </FormControl>
-                      <FormDescription>Au moins 8 caractères</FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )} />
-                  <FormField control={form.control} name="confirmPassword" render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Confirmer le mot de passe</FormLabel>
-                      <FormControl>
-                        <div className="relative">
-                          <Input type={showConfirmPassword ? 'text' : 'password'} placeholder="********" {...field} autoComplete="new-password" className="border-black" />
-                          <button type="button" className="absolute right-3 top-1/2 transform -translate-y-1/2" onClick={() => setShowConfirmPassword(!showConfirmPassword)}>
-                            {showConfirmPassword ? <EyeOff className="h-4 w-4 text-gray-500" /> : <Eye className="h-4 w-4 text-gray-500" />}
-                          </button>
-                        </div>
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )} />
-                  <Button type="submit" disabled={isSubmittingBasicInfo} className="w-full bg-green-700 hover:bg-green-800 mt-4">
-                    {isSubmittingBasicInfo ? <><Spinner className="mr-2 h-4 w-4 text-white" /> Création en cours...</> : "S'inscrire"}
-                  </Button>
-                </form>
-              </Form>
+                    )} />
+                    <FormField control={form.control} name="confirmPassword" render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="text-xs font-semibold text-slate-700">Confirmer le mot de passe *</FormLabel>
+                        <FormControl>
+                          <div className="relative">
+                            <Input type={showConfirmPassword ? 'text' : 'password'} placeholder="Répétez le mot de passe" {...field} autoComplete="new-password" className={cn(mobileInputClass, "pr-10")} />
+                            <button type="button" className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1" onClick={() => setShowConfirmPassword(!showConfirmPassword)} aria-label={showConfirmPassword ? "Masquer" : "Afficher"}>
+                              {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                            </button>
+                          </div>
+                        </FormControl>
+                        <PasswordMatchIndicator password={form.watch("password") || ""} confirmPassword={field.value || ""} />
+                        <FormMessage />
+                      </FormItem>
+                    )} />
+                    <Button type="submit" disabled={isSubmittingBasicInfo} className="w-full h-12 rounded-xl bg-[#0b5d3f] hover:bg-[#094b33] text-white font-semibold whitespace-nowrap mt-2">
+                      {isSubmittingBasicInfo ? <><Spinner className="mr-2 h-4 w-4 text-white" /> Création en cours...</> : "Créer mon compte"}
+                    </Button>
+                  </form>
+                </Form>
+              </div>
             )}
-          </div>
+          </CitesMobileScrollArea>
         </div>
+      </div>
       </div>
     </div>
   );

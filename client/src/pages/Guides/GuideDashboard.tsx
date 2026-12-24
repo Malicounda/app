@@ -20,6 +20,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { readOfflineSnapshot, writeOfflineSnapshot } from "@/lib/offlineSnapshotCache";
 import { isNetworkLikelyOffline } from "@/lib/pwaUtils";
 import { getAppLogo } from "@/utils/environment";
+import CitesMobileScrollArea from "@/pages/Cites/CitesMobileScrollArea";
 
 // Types basés sur l'API réelle
 type Hunter = {
@@ -254,15 +255,29 @@ export default function GuideDashboard() {
   const totalTaxQty = filteredDeclarations.reduce((sum, t) => sum + (Number(t.quantity) || 0), 0);
 
   return (
-    <div className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50">
+    <div data-status-bar-color="#064E3B" className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50">
       <AgentTopHeader />
 
-      <div
-        className={activeTab === 'home'
-          ? "flex-1 min-h-0 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain touch-pan-y flex flex-col justify-between px-4 pb-20 pt-2"
-          : "flex-1 min-h-0 space-y-4 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain touch-pan-y px-3 sm:px-4 pb-28 pt-3 sm:pt-4"
+      <CitesMobileScrollArea
+        itemCount={
+          activeTab === 'hunters'
+            ? filteredHunters.length
+            : activeTab === 'declarations'
+              ? filteredDeclarations.length
+              : 0
         }
-        style={{ WebkitOverflowScrolling: 'touch' }}
+        endLabel={
+          activeTab === 'hunters'
+            ? 'Fin des chasseurs associés'
+            : activeTab === 'declarations'
+              ? 'Fin des taxes'
+              : 'Fin de la liste'
+        }
+        contentClassName={
+          activeTab === 'home'
+            ? "min-h-full flex flex-col justify-between px-4 pb-20 pt-2"
+            : "space-y-4 px-3 sm:px-4 pb-28 pt-3 sm:pt-4"
+        }
       >
         {/* Contenu selon l'onglet actif */}
         {activeTab === 'home' && (
@@ -375,9 +390,22 @@ export default function GuideDashboard() {
 
         {activeTab === 'hunters' && (
           <div className="space-y-4">
-            <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
-              <Users className="w-5 h-5 text-green-600" /> Mes Chasseurs Associés
-            </h2>
+            <div className="flex items-center gap-2.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => { setActiveTab('home'); setLocation('/guide'); }}
+                className="h-9 w-9 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 shrink-0"
+                aria-label="Retour"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </Button>
+              <h2 className="text-lg sm:text-xl font-bold text-slate-800 flex items-center gap-2 truncate">
+                <Users className="w-5 h-5 text-green-600 shrink-0" />
+                <span className="truncate">Mes Chasseurs Associés</span>
+              </h2>
+            </div>
             <div className="mt-4">
             {!isNetworkLikelyOffline() && (isLoading || loadingPermits) && associatedHunters.length === 0 ? (
               <div className="py-8 text-center text-muted-foreground bg-white rounded-lg border">Chargement…</div>
@@ -580,7 +608,7 @@ export default function GuideDashboard() {
           </div>
         )}
 
-      </div>
+      </CitesMobileScrollArea>
 
       {/* FAB Button itself */}
       <motion.button 

@@ -306,9 +306,9 @@ export function useSessionHeartbeat(
     [executeForceLogout]
   );
 
-  // Charger et synchroniser dynamiquement la durée d'inactivité depuis le serveur (sans redémarrage)
+  // Charger et synchroniser dynamiquement la durée d'inactivité depuis le serveur (uniquement sur Web lorsque le verrouillage est actif)
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || disableLock) return;
     let cancelled = false;
     const fetchConfig = async () => {
       try {
@@ -366,7 +366,7 @@ export function useSessionHeartbeat(
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [isAuthenticated, applyDynamicInactivityTimeout, expireSessionCleanly]);
+  }, [isAuthenticated, disableLock, applyDynamicInactivityTimeout, expireSessionCleanly]);
 
   // Garder le ref synchronisé et préserver un verrouillage déjà persistant lors d'un rechargement (F5)
   useEffect(() => {

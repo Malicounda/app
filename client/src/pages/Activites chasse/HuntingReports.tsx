@@ -14,6 +14,7 @@ import { apiRequest } from '@/lib/api';
 import { enqueueHarvestOptimistic } from '@/lib/carnetOutboxEnqueue';
 import type { CompressedPhotoResult } from '@/lib/imageCompression';
 import { setSharedLastGpsFix } from '@/lib/fastGps';
+import { hapticSaveLight, hapticScanError } from '@/lib/haptics';
 import { isCapacitorNative } from '@/utils/environment';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Geolocation } from '@capacitor/geolocation';
@@ -277,6 +278,7 @@ export default function HuntingReports() {
   const lastKnownGpsRef = useRef<GpsFix | null>(null);
   const gpsWatchIdRef = useRef<{ kind: 'cap'; id: string } | { kind: 'web'; id: number } | null>(null);
   const [geolocationStatus, setGeolocationStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [gpsPermissionDenied, setGpsPermissionDenied] = useState(false);
   const [allowedCategories, setAllowedCategories] = useState<Array<'water' | 'small' | 'large'>>([]);
   const [remainingBySpeciesId, setRemainingBySpeciesId] = useState<Record<string | number, number | undefined>>({});
   const [paidBySpeciesId, setPaidBySpeciesId] = useState<Record<string | number, boolean>>({});
@@ -871,6 +873,7 @@ export default function HuntingReports() {
         payload: basePayload,
         photoFile: photoFile || null,
       });
+      hapticSaveLight();
 
       toast({
         title: `Prélèvement enregistré (${durationMs} ms)`,
@@ -920,8 +923,29 @@ export default function HuntingReports() {
     setSharedLastGpsFix(fix);
     setGpsFix(fix);
     setDialogGpsCoords(fix.coords);
+    setGpsPermissionDenied(false);
     setGeolocationStatus('success');
     return fix;
+  }, []);
+
+  const ensureNativeGpsPermission = useCallback(async (): Promise<boolean> => {
+    if (!isCapacitorNative()) return true;
+    try {
+      const current = await Geolocation.checkPermissions();
+      if (current.location === 'granted' || current.coarseLocation === 'granted') {
+        setGpsPermissionDenied(false);
+        return true;
+      }
+      const requested = await Geolocation.requestPermissions({
+        permissions: ['location', 'coarseLocation'],
+      });
+      const granted =
+        requested.location === 'granted' || requested.coarseLocation === 'granted';
+      setGpsPermissionDenied(!granted);
+      return granted;
+    } catch {
+      return false;
+    }
   }, []);
 
   const stopGpsWatch = useCallback(() => {
@@ -940,6 +964,11 @@ export default function HuntingReports() {
   const startGpsWatch = useCallback(async () => {
     stopGpsWatch();
     if (isCapacitorNative()) {
+      const granted = await ensureNativeGpsPermission();
+      if (!granted) {
+        setGeolocationStatus('error');
+        return;
+      }
       try {
         const watchId = await Geolocation.watchPosition(
           { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
@@ -983,13 +1012,11 @@ export default function HuntingReports() {
       };
 
       if (isCapacitorNative()) {
-        if (opts.requestPermission) {
-          try {
-            const perms = await Geolocation.checkPermissions();
-            if (perms.location !== 'granted' && perms.coarseLocation !== 'granted') {
-              await Geolocation.requestPermissions();
-            }
-          } catch {}
+        const granted = await ensureNativeGpsPermission();
+        if (!granted) {
+          const deniedErr: any = new Error('Location permission denied');
+          deniedErr.code = 1;
+          throw deniedErr;
         }
         try {
           return await Geolocation.getCurrentPosition({
@@ -1085,6 +1112,9 @@ export default function HuntingReports() {
       const isPermDenied =
         geoError?.code === 1 ||
         /denied|permission|refus/i.test(String(geoError?.message || ''));
+      if (isPermDenied) {
+        setGpsPermissionDenied(true);
+      }
       const cachedFix = lastKnownGpsRef.current;
       const stillValid =
         !isPermDenied &&
@@ -1100,9 +1130,12 @@ export default function HuntingReports() {
         setDialogGpsCoords(null);
         setGeolocationStatus('error');
         if (!silent) {
+          hapticScanError();
           toast({
-            title: 'Position GPS indisponible',
-            description: "Activez la localisation sur votre téléphone puis réessayez.",
+            title: isPermDenied ? 'Autorisation GPS requise' : 'Position GPS indisponible',
+            description: isPermDenied
+              ? "Autorisez l'accès à la localisation pour enregistrer vos prélèvements."
+              : "Activez la localisation sur votre téléphone puis réessayez.",
             variant: 'destructive',
           });
         }
@@ -2074,7 +2107,12 @@ export default function HuntingReports() {
                                 : 'text-emerald-900'
                           }`}
                         >
-                          {dialogGpsCoords || (geolocationStatus === 'loading' ? 'Acquisition GPS...' : 'Position indisponible')}
+                          {dialogGpsCoords ||
+                            (geolocationStatus === 'loading'
+                              ? 'Acquisition GPS...'
+                              : gpsPermissionDenied
+                                ? 'Autorisation GPS requise'
+                                : 'Position indisponible')}
                         </div>
                       </div>
                     </div>
@@ -2095,16 +2133,21 @@ export default function HuntingReports() {
                       {showGpsRefresh && (
                         <button
                           type="button"
-                          onClick={() => getDialogGeolocation(false)}
+                          onClick={() => void getDialogGeolocation(false)}
                           disabled={geolocationStatus === 'loading'}
-                          title="Actualiser la position GPS"
-                          className="inline-flex items-center gap-1 rounded-lg bg-white border border-stone-300 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-stone-50 disabled:opacity-50"
+                          title={gpsPermissionDenied ? 'Autoriser la localisation GPS' : 'Actualiser la position GPS'}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                            gpsPermissionDenied
+                              ? 'bg-red-600 border-red-600 text-white hover:bg-red-700'
+                              : 'bg-white border-stone-300 text-slate-700 hover:bg-stone-50'
+                          }`}
                         >
                           {geolocationStatus === 'loading' ? (
                             <Loader className="h-3.5 w-3.5 animate-spin" />
                           ) : (
                             <RefreshCw className="h-3.5 w-3.5" />
                           )}
+                          {gpsPermissionDenied && <span>Autoriser</span>}
                         </button>
                       )}
                     </div>

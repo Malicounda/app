@@ -532,153 +532,208 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
         </div>
       </div>
 
-      {/* Navigation basse unifiée pour agents Alerte (téléphone, tablette et ordinateur) */}
+      {/* Navigation basse unifiée pour agents Alerte (style natif mobile harmonisé e-CITES) */}
       {chromeless && !isHunterOrGuide && !smsChatOpen && (
-        <div
-          className="fixed bottom-0 left-0 right-0 bg-white border-t-2 border-gray-300 shadow-[0_-2px_8px_rgba(0,0,0,0.08)] flex items-center justify-center px-2 z-[250]"
-          style={{ paddingBottom: 'var(--app-safe-bottom, env(safe-area-inset-bottom, 0px))' }}
+        <nav
+          aria-label="Navigation principale Alerte"
+          className="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200/80 shadow-[0_-4px_20px_rgba(15,23,42,0.07)] flex items-center justify-center px-2 z-[250]"
+          style={{
+            paddingBottom: 'max(0.35rem, var(--app-safe-bottom, env(safe-area-inset-bottom, 0px)))',
+            paddingLeft: 'var(--app-safe-left, env(safe-area-inset-left, 0px))',
+            paddingRight: 'var(--app-safe-right, env(safe-area-inset-right, 0px))',
+          }}
         >
           <div className="w-full max-w-xl h-16 flex items-center justify-around">
             <button
+              type="button"
               onClick={() => setLocation((user as any)?.isSupervisorRole ? "/supervisor" : "/default-home")}
-              className="flex flex-col items-center justify-center gap-0.5 px-3 py-1 active:scale-95 transition-transform"
+              className="flex flex-col items-center justify-center gap-0.5 px-3 py-1 active:scale-95 transition-all"
             >
-              <Bell className={`h-5 w-5 ${location === '/supervisor' || location === '/default-home' ? 'text-green-700' : 'text-gray-500'}`} />
-              <span className={`text-[10px] font-medium ${location === '/supervisor' || location === '/default-home' ? 'text-green-700 font-bold' : 'text-gray-500'}`}>Alertes</span>
+              <span className={`px-3 py-1 rounded-full transition-colors ${location === '/supervisor' || location === '/default-home' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-500'}`}>
+                <Bell className="h-5 w-5" />
+              </span>
+              <span className={`text-[10px] ${location === '/supervisor' || location === '/default-home' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Alertes</span>
             </button>
 
             <button
+              type="button"
               onClick={() => {
                 try {
                   localStorage.setItem("domain", "ALERTE");
                 } catch {}
                 setLocation("/sms");
               }}
-              className="flex flex-col items-center justify-center gap-0.5 px-3 py-1 active:scale-95 transition-transform"
+              className="flex flex-col items-center justify-center gap-0.5 px-3 py-1 active:scale-95 transition-all"
             >
-              <div className="relative">
-                <MessageSquare className={`h-5 w-5 ${location === '/sms' ? 'text-green-700' : 'text-gray-500'}`} />
+              <span className={`relative px-3 py-1 rounded-full transition-colors ${location === '/sms' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-500'}`}>
+                <MessageSquare className="h-5 w-5" />
                 {unreadMsg > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
+                  <span className="absolute -top-0.5 right-0.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
                     {unreadMsg > 99 ? '99+' : unreadMsg}
                   </span>
                 )}
-              </div>
-              <span className={`text-[10px] font-medium ${location === '/sms' ? 'text-green-700 font-bold' : 'text-gray-500'}`}>SMS</span>
+              </span>
+              <span className={`text-[10px] ${location === '/sms' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>SMS</span>
             </button>
 
-            <button onClick={() => setLocation("/profile")} className="flex flex-col items-center justify-center gap-0.5 px-3 py-1 active:scale-95 transition-transform">
-              <User className={`h-5 w-5 ${location === '/profile' ? 'text-green-700' : 'text-gray-500'}`} />
-              <span className={`text-[10px] font-medium ${location === '/profile' ? 'text-green-700 font-bold' : 'text-gray-500'}`}>Profil</span>
+            <button
+              type="button"
+              onClick={() => setLocation("/profile")}
+              className="flex flex-col items-center justify-center gap-0.5 px-3 py-1 active:scale-95 transition-all"
+            >
+              <span className={`px-3 py-1 rounded-full transition-colors ${location === '/profile' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-500'}`}>
+                <User className="h-5 w-5" />
+              </span>
+              <span className={`text-[10px] ${location === '/profile' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Profil</span>
             </button>
           </div>
-        </div>
+        </nav>
       )}
 
-      {/* Navigation basse unifiée pour Chasseurs et Guides (téléphone, tablette et ordinateur) */}
+      {/* Navigation basse unifiée pour Chasseurs et Guides (style natif Android harmonisé e-CITES) */}
       {chromeless && isHunterOrGuide && !smsChatOpen && (
-        <div
-          className="fixed bottom-0 left-0 right-0 bg-white border-t-2 border-gray-300 shadow-[0_-2px_8px_rgba(0,0,0,0.08)] flex items-center justify-center px-2 z-[250]"
-          style={{ paddingBottom: 'var(--app-safe-bottom, env(safe-area-inset-bottom, 0px))' }}
+        <nav
+          aria-label="Navigation principale Chasse"
+          className="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200/80 shadow-[0_-4px_20px_rgba(15,23,42,0.07)] flex items-center justify-center px-2 z-[250]"
+          style={{
+            paddingBottom: 'max(0.35rem, var(--app-safe-bottom, env(safe-area-inset-bottom, 0px)))',
+            paddingLeft: 'var(--app-safe-left, env(safe-area-inset-left, 0px))',
+            paddingRight: 'var(--app-safe-right, env(safe-area-inset-right, 0px))',
+          }}
         >
           <div className="w-full max-w-xl h-16 flex items-center justify-around">
           {user?.role === 'hunter' ? (
             <>
-              {/* Chasseur: Accueil | Demande Permis | Messagerie | Profil */}
-              <button 
-                onClick={() => setLocation('/hunter')} 
-                className={`flex flex-col items-center justify-center w-full h-full ${location === '/hunter' || location.startsWith('/hunter/') || location === '/hunting-reports' || location === '/hunting-activities' ? 'text-green-600' : 'text-slate-400'}`}
+              {/* Chasseur: Accueil | Alertes | Messagerie | Profil */}
+              {(() => {
+                const homeActive =
+                  location === '/hunter' ||
+                  location.startsWith('/hunter/') ||
+                  location === '/hunting-reports' ||
+                  location === '/hunting-activities';
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setLocation('/hunter')}
+                    className="flex flex-col items-center justify-center gap-0.5 w-full h-full active:scale-95 transition-all"
+                  >
+                    <span className={`px-3 py-1 rounded-full transition-colors ${homeActive ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                      <Home className="w-5 h-5" />
+                    </span>
+                    <span className={`text-[10px] whitespace-nowrap ${homeActive ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Accueil</span>
+                  </button>
+                );
+              })()}
+              <button
+                type="button"
+                onClick={() => setLocation('/alerts')}
+                className="flex flex-col items-center justify-center gap-0.5 w-full h-full active:scale-95 transition-all"
               >
-                <Home className="w-5 h-5 mb-1" />
-                <span className="text-[10px] font-bold">Accueil</span>
-              </button>
-              <button 
-                onClick={() => setLocation('/alerts')} 
-                className={`flex flex-col items-center justify-center w-full h-full ${location === '/alerts' ? 'text-green-600' : 'text-slate-400'}`}
-              >
-                <div className="relative">
-                  <Bell className="w-5 h-5 mb-1" />
+                <span className={`relative px-3 py-1 rounded-full transition-colors ${location === '/alerts' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                  <Bell className="w-5 h-5" />
                   {unread > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
+                    <span className="absolute -top-0.5 right-0.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
                       {unread > 99 ? '99+' : unread}
                     </span>
                   )}
-                </div>
-                <span className="text-[10px] font-bold">Alertes</span>
+                </span>
+                <span className={`text-[10px] whitespace-nowrap ${location === '/alerts' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Alertes</span>
               </button>
-              <button 
-                onClick={() => setLocation('/sms')} 
-                className={`flex flex-col items-center justify-center w-full h-full relative ${location === '/sms' ? 'text-green-600' : 'text-slate-400'}`}
+              <button
+                type="button"
+                onClick={() => setLocation('/sms')}
+                className="flex flex-col items-center justify-center gap-0.5 w-full h-full active:scale-95 transition-all"
               >
-                <div className="relative">
-                  <MessageSquare className="w-5 h-5 mb-1" />
+                <span className={`relative px-3 py-1 rounded-full transition-colors ${location === '/sms' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                  <MessageSquare className="w-5 h-5" />
                   {unreadMsg > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
+                    <span className="absolute -top-0.5 right-0.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
                       {unreadMsg > 99 ? '99+' : unreadMsg}
                     </span>
                   )}
-                </div>
-                <span className="text-[10px] font-bold">Messagerie</span>
+                </span>
+                <span className={`text-[10px] whitespace-nowrap ${location === '/sms' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Messagerie</span>
               </button>
-              <button 
+              <button
+                type="button"
                 onClick={() => {
                   if (isProfileComplete) setLocation('/profile');
-                }} 
-                className={`flex flex-col items-center justify-center w-full h-full ${!isProfileComplete ? 'opacity-50 cursor-not-allowed text-slate-400' : location === '/profile' ? 'text-green-600' : 'text-slate-400'}`}
+                }}
+                className={`flex flex-col items-center justify-center gap-0.5 w-full h-full transition-all ${!isProfileComplete ? 'opacity-45 cursor-not-allowed' : 'active:scale-95'}`}
               >
-                <User className="w-5 h-5 mb-1" />
-                <span className="text-[10px] font-bold">Profil</span>
+                <span className={`px-3 py-1 rounded-full transition-colors ${isProfileComplete && location === '/profile' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                  <User className="w-5 h-5" />
+                </span>
+                <span className={`text-[10px] whitespace-nowrap ${isProfileComplete && location === '/profile' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Profil</span>
               </button>
             </>
           ) : (
             <>
               {/* Guide: Accueil | Messagerie | Alertes | Profil */}
-              <button 
-                onClick={() => setLocation('/guide')} 
-                className={`flex flex-col items-center justify-center w-full h-full ${location === '/guide' || location.startsWith('/guide/') || location.startsWith('/guides/') || location === '/hunting-reports' || location === '/hunting-activities' ? 'text-green-600' : 'text-slate-400'}`}
+              {(() => {
+                const homeActive =
+                  location === '/guide' ||
+                  location.startsWith('/guide/') ||
+                  location.startsWith('/guides/') ||
+                  location === '/hunting-reports' ||
+                  location === '/hunting-activities';
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setLocation('/guide')}
+                    className="flex flex-col items-center justify-center gap-0.5 w-full h-full active:scale-95 transition-all"
+                  >
+                    <span className={`px-3 py-1 rounded-full transition-colors ${homeActive ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                      <Home className="w-5 h-5" />
+                    </span>
+                    <span className={`text-[10px] whitespace-nowrap ${homeActive ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Accueil</span>
+                  </button>
+                );
+              })()}
+              <button
+                type="button"
+                onClick={() => setLocation('/sms')}
+                className="flex flex-col items-center justify-center gap-0.5 w-full h-full active:scale-95 transition-all"
               >
-                <Home className="w-5 h-5 mb-1" />
-                <span className="text-[10px] font-bold">Accueil</span>
-              </button>
-              <button 
-                onClick={() => setLocation('/sms')} 
-                className={`flex flex-col items-center justify-center w-full h-full relative ${location === '/sms' ? 'text-green-600' : 'text-slate-400'}`}
-              >
-                <div className="relative">
-                  <MessageSquare className="w-5 h-5 mb-1" />
+                <span className={`relative px-3 py-1 rounded-full transition-colors ${location === '/sms' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                  <MessageSquare className="w-5 h-5" />
                   {unreadMsg > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
+                    <span className="absolute -top-0.5 right-0.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
                       {unreadMsg > 99 ? '99+' : unreadMsg}
                     </span>
                   )}
-                </div>
-                <span className="text-[10px] font-bold">Messagerie</span>
+                </span>
+                <span className={`text-[10px] whitespace-nowrap ${location === '/sms' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Messagerie</span>
               </button>
-              <button 
-                onClick={() => setLocation('/alerts')} 
-                className={`flex flex-col items-center justify-center w-full h-full ${location === '/alerts' ? 'text-green-600' : 'text-slate-400'}`}
+              <button
+                type="button"
+                onClick={() => setLocation('/alerts')}
+                className="flex flex-col items-center justify-center gap-0.5 w-full h-full active:scale-95 transition-all"
               >
-                <div className="relative">
-                  <Bell className="w-5 h-5 mb-1" />
+                <span className={`relative px-3 py-1 rounded-full transition-colors ${location === '/alerts' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                  <Bell className="w-5 h-5" />
                   {unread > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
+                    <span className="absolute -top-0.5 right-0.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
                       {unread > 99 ? '99+' : unread}
                     </span>
                   )}
-                </div>
-                <span className="text-[10px] font-bold">Alertes</span>
+                </span>
+                <span className={`text-[10px] whitespace-nowrap ${location === '/alerts' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Alertes</span>
               </button>
-              <button 
-                onClick={() => setLocation('/profile')} 
-                className={`flex flex-col items-center justify-center w-full h-full ${location === '/profile' ? 'text-green-600' : 'text-slate-400'}`}
+              <button
+                type="button"
+                onClick={() => setLocation('/profile')}
+                className="flex flex-col items-center justify-center gap-0.5 w-full h-full active:scale-95 transition-all"
               >
-                <User className="w-5 h-5 mb-1" />
-                <span className="text-[10px] font-bold">Profil</span>
+                <span className={`px-3 py-1 rounded-full transition-colors ${location === '/profile' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                  <User className="w-5 h-5" />
+                </span>
+                <span className={`text-[10px] whitespace-nowrap ${location === '/profile' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Profil</span>
               </button>
             </>
           )}
           </div>
-        </div>
+        </nav>
       )}
     </div>
   );

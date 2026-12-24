@@ -84,14 +84,15 @@ function resolveDefaultDomainStatusBarColor(pathname: string): string {
     path.includes("/register") ||
     path.includes("/reset-password");
 
-  // Sur les écrans de connexion clairs, fond clair cohérent (icônes système foncées lisibles)
+  // Sur les écrans d'authentification natifs (Chasse et e-CITES), fond sombre cohérent avec le bandeau supérieur
   if (isAuthScreen) {
-    if (isCitesAPK() || path.startsWith("/cites")) return "#F0FDFA";
+    if (isCitesAPK() || path.startsWith("/cites")) return "#0F766E";
+    if (isChasseAPK() || path.startsWith("/login") || path.startsWith("/register")) return "#064E3B";
     return "#FFFFFF";
   }
 
   if (isCitesAPK() || path.startsWith("/cites")) return "#115E59";
-  if (isChasseAPK()) return "#FFFFFF";
+  if (isChasseAPK()) return "#064E3B";
 
   try {
     const activeDomain = (localStorage.getItem("domain") || "").toUpperCase();

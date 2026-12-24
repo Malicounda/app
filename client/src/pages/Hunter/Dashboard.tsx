@@ -14,6 +14,7 @@ import { readOfflineSnapshot, writeOfflineSnapshot } from '@/lib/offlineSnapshot
 import { isNetworkLikelyOffline } from '@/lib/pwaUtils';
 import { getApiBaseUrl, getAppLogo } from '@/utils/environment';
 import { downloadPermitPdfCard } from '@/utils/permitPdfDownload';
+import CitesMobileScrollArea from '@/pages/Cites/CitesMobileScrollArea';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -1021,13 +1022,34 @@ export default function HunterDashboard() {
   }
 
   return (
-    <div className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50">
+    <div data-status-bar-color="#064E3B" className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50">
       <AgentTopHeader />
       
-      <div className={activeTab === 'home'
-        ? "flex-1 min-h-0 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain touch-pan-y flex flex-col justify-between px-4 pb-20 pt-2"
-        : "flex-1 space-y-4 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain px-4 pb-28 pt-4"
-      } style={{ WebkitOverflowScrolling: 'touch' }}>
+      <CitesMobileScrollArea
+        itemCount={
+          activeTab === 'permits'
+            ? permitsSubTab === 'taxes'
+              ? taxesArr.length
+              : permitsArr.length
+            : activeTab === 'documents'
+              ? documentsArr.length
+              : 0
+        }
+        endLabel={
+          activeTab === 'permits'
+            ? permitsSubTab === 'taxes'
+              ? 'Fin des taxes'
+              : 'Fin des permis'
+            : activeTab === 'documents'
+              ? 'Fin des documents'
+              : 'Fin de la liste'
+        }
+        contentClassName={
+          activeTab === 'home'
+            ? "min-h-full flex flex-col justify-between px-4 pb-20 pt-2"
+            : "space-y-4 px-4 pb-28 pt-4"
+        }
+      >
         
         {activeTab === 'home' && (
           <div className="flex flex-col justify-center gap-2.5 my-auto">
@@ -2030,7 +2052,7 @@ export default function HunterDashboard() {
         </Dialog>
       )}
 
-      </div>
+      </CitesMobileScrollArea>
 
       {/* FAB Button - Affiché uniquement sur l'accueil pour ne jamais masquer les permis, taxes ou documents */}
       {activeTab === 'home' && (
