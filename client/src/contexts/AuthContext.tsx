@@ -284,40 +284,6 @@ export function AuthProvider({
 
       if (!response?.user) throw new Error("Utilisateur invalide");
 
-      const isChasseApk = typeof navigator !== 'undefined' && navigator.userAgent.includes('ChasseAPK');
-      const isAlerteApk = typeof navigator !== 'undefined' && navigator.userAgent.includes('AlerteAPK');
-
-      const normalizedClientRole = String(response.user.role || '').toLowerCase().replace(/_/g, '-');
-
-      if (isChasseApk) {
-        if (normalizedClientRole !== 'hunter' && normalizedClientRole !== 'hunting-guide') {
-          fetch(resolveApiUrl("/api/auth/logout"), {
-            method: "POST",
-            credentials: "include",
-            headers: response.token ? { Authorization: `Bearer ${response.token}` } : undefined,
-          }).catch(() => {});
-          window.dispatchEvent(new CustomEvent('apiRefusal', {
-            detail: { status: 403, message: 'Connexion impossible', url: '/api/auth/login', method: 'POST' },
-          }));
-          throw new Error("Connexion impossible");
-        }
-      }
-
-      if (isAlerteApk) {
-        const allowedRoles = ['admin', 'agent', 'sub-agent', 'brigade', 'triage', 'poste-control', 'sous-secteur'];
-        if (!allowedRoles.includes(normalizedClientRole) || response.user.isSuperAdmin) {
-          fetch(resolveApiUrl("/api/auth/logout"), {
-            method: "POST",
-            credentials: "include",
-            headers: response.token ? { Authorization: `Bearer ${response.token}` } : undefined,
-          }).catch(() => {});
-          window.dispatchEvent(new CustomEvent('apiRefusal', {
-            detail: { status: 403, message: 'Connexion impossible', url: '/api/auth/login', method: 'POST' },
-          }));
-          throw new Error("Connexion impossible");
-        }
-      }
-
       if (response.token) {
         localStorage.setItem("token", response.token);
         await setPreference("token", response.token);

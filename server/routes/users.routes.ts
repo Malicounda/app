@@ -17,6 +17,7 @@ import {
 import { ensureNavMenuAndPasswordAuditSchema } from '../controllers/navMenuRules.controller.js';
 import { isAdmin, isAdminAgentOrSubAgent } from '../src/middleware/roles.js';
 import { DatabaseStorage } from '../storage.js';
+import { evaluateLoginDeviceSecurity } from '../lib/deviceSecurity.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
 const storage = new DatabaseStorage();
@@ -1455,6 +1456,21 @@ router.post('/login', async (req, res) => {
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
       return res.status(400).json({ message: 'Email ou mot de passe incorrect.' });
+    }
+
+    const isSuper = await storage.isSuperAdmin(user.id).catch(() => false);
+    const deviceEval = await evaluateLoginDeviceSecurity({
+      userId: user.id,
+      username: user.username,
+      role: String(user.role || 'hunter'),
+      isSuperAdmin: isSuper,
+      req,
+    });
+    if (!deviceEval.allowed) {
+      return res.status(deviceEval.httpStatus || 403).json({
+        code: deviceEval.errorCode || 'DEVICE_POLICY_DENIED',
+        message: deviceEval.errorMessage || "Connexion refusée par la politique de sécurité des terminaux.",
+      });
     }
 
     const updatedUserArray = await db.update(usersTableSchema)

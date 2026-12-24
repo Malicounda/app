@@ -20,8 +20,6 @@ export type ClientType = (typeof CLIENT_TYPES)[number];
 export const UUID_SOURCES = ['WIDEVINE', 'ANDROID_ID', 'MACHINE_ID', 'WEB_FINGERPRINT'] as const;
 export type DeviceUuidSource = (typeof UUID_SOURCES)[number];
 
-export type EmulatorDetectionMode = 'CALIBRATION' | 'ENFORCE';
-
 export interface DeviceInfoPayload {
   client_type: ClientType;
   device_type: OfficialDeviceType;
@@ -42,17 +40,6 @@ export interface StoredLastDeviceInfo extends DeviceInfoPayload {
   seen_at: string;
   update_recommended?: boolean;
   is_inferred?: boolean;
-}
-
-export interface DeviceSecurityPolicyConfig {
-  enforceDevicePolicy: boolean;
-  emulatorDetectionMode: EmulatorDetectionMode;
-  emulatorScoreThreshold: number;
-  calibrationStartedAt: string;
-  updatedAt: string;
-  updatedByUserId: number | null;
-  envEnforceOverride: boolean | null;
-  envEmulatorModeOverride: EmulatorDetectionMode | null;
 }
 
 export interface AllowedClientBuildRecord {
@@ -76,6 +63,15 @@ export interface DeviceRoleFilterOption {
   kind: 'role' | 'supervisor' | 'metier';
 }
 
+export interface DynamicAppOption {
+  key: string;
+  label: string;
+  channel: 'apk' | 'desktop' | 'web';
+  domain: string;
+  domainLabel: string;
+  badgeClass: string;
+}
+
 export interface UserDeviceSecurityRecord {
   id: number;
   username: string;
@@ -94,6 +90,7 @@ export interface UserDeviceSecurityRecord {
   isSuspended: boolean;
   lastLogin: string | null;
   allowedDevices: OfficialDeviceType[];
+  allowedApps: string[] | null;
   allowScreenshots: boolean;
   strictDeviceBinding: boolean;
   boundDeviceUuid: string | null;
@@ -132,8 +129,8 @@ export const DEFAULT_FIELD_ALLOWED_DEVICES: OfficialDeviceType[] = [
 export const DEVICE_TYPE_LABELS: Record<OfficialDeviceType, string> = {
   WEB_BROWSER: 'Navigateur Web',
   DESKTOP_APP: 'Logiciel Desktop',
-  PHONE: 'Téléphone',
-  TABLET: 'Tablette',
+  PHONE: 'Téléphone (APK)',
+  TABLET: 'Tablette (APK)',
   ANDROID_EMULATOR: 'Émulateur Android',
 };
 
@@ -150,6 +147,80 @@ export function sanitizeAllowedDevices(input: unknown, fallback: OfficialDeviceT
     }
   }
   return unique.size > 0 ? Array.from(unique) : [...fallback];
+}
+
+export function sanitizeAllowedApps(input: unknown): string[] | null {
+  if (input === null || input === undefined) return null;
+  if (!Array.isArray(input)) return null;
+  const unique = new Set<string>();
+  for (const item of input) {
+    if (typeof item === 'string') {
+      const clean = item.trim().toLowerCase().slice(0, 64);
+      if (clean) unique.add(clean);
+    }
+  }
+  return unique.size > 0 ? Array.from(unique) : null;
+}
+
+export function isAppCompatibleWithDevices(
+  channel: 'apk' | 'desktop' | 'web',
+  allowedDevices: readonly OfficialDeviceType[]
+): boolean {
+  if (channel === 'web') return allowedDevices.includes('WEB_BROWSER');
+  if (channel === 'desktop') return allowedDevices.includes('DESKTOP_APP');
+  return (
+    allowedDevices.includes('PHONE') ||
+    allowedDevices.includes('TABLET') ||
+    allowedDevices.includes('ANDROID_EMULATOR')
+  );
+}
+
+/**
+ * Maintient une cohérence stricte et automatique entre les supports physiques (allowed_devices)
+ * et les applications autorisées (allowed_apps), avec garde-fou anti-lockout SuperAdmin.
+ */
+export function reconcileDevicesAndApps(params: {
+  allowedDevices: readonly OfficialDeviceType[];
+  allowedApps: readonly string[] | null;
+  catalog: ReadonlyArray<{ key: string; channel: 'apk' | 'desktop' | 'web' }>;
+  isSuperAdmin?: boolean;
+}): { allowedDevices: OfficialDeviceType[]; allowedApps: string[] | null } {
+  const devices = new Set<OfficialDeviceType>(params.allowedDevices);
+  if (params.isSuperAdmin) {
+    devices.add('WEB_BROWSER');
+    devices.add('DESKTOP_APP');
+  }
+  const finalDevices = Array.from(devices);
+
+  if (!params.allowedApps || params.allowedApps.length === 0) {
+    return { allowedDevices: finalDevices, allowedApps: null };
+  }
+
+  const channelByKey = new Map<string, 'apk' | 'desktop' | 'web'>();
+  for (const app of params.catalog) {
+    channelByKey.set(app.key.toLowerCase(), app.channel);
+  }
+
+  const filteredApps = new Set<string>();
+  for (const rawKey of params.allowedApps) {
+    const key = String(rawKey || '').trim().toLowerCase();
+    if (!key) continue;
+    const channel =
+      channelByKey.get(key) ??
+      (key === 'web' ? 'web' : key.endsWith('-desktop') ? 'desktop' : 'apk');
+    if (isAppCompatibleWithDevices(channel, finalDevices)) {
+      filteredApps.add(key);
+    }
+  }
+
+  if (params.isSuperAdmin && filteredApps.size > 0) {
+    filteredApps.add('web');
+  }
+
+  return {
+    allowedDevices: finalDevices,
+    allowedApps: filteredApps.size > 0 ? Array.from(filteredApps) : null,
+  };
 }
 
 export function getDefaultAllowedDevicesForRole(role: string | null | undefined, isSuperAdmin = false): OfficialDeviceType[] {

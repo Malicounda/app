@@ -8,24 +8,28 @@ import { emitSocketEventToUser } from '../lib/socketEvents.js';
 import {
   bumpUserTokenVersion,
   ensureDeviceSecurityTables,
-  getDeviceSecurityConfig,
   pruneOldDeviceAuditLogs,
   recordDeviceSecurityAudit,
-  updateDeviceSecurityConfig,
   verifyDeployBuildToken,
 } from '../lib/deviceSecurity.js';
 import {
   getDefaultAllowedDevicesForRole,
+  reconcileDevicesAndApps,
+  sanitizeAllowedApps,
   sanitizeAllowedDevices,
   type AllowedClientBuildRecord,
   type DeviceRoleFilterOption,
   type DeviceSecurityAuditLogRecord,
-  type EmulatorDetectionMode,
+  type DynamicAppOption,
   type OfficialDeviceType,
   type StoredLastDeviceInfo,
   type UserDeviceSecurityRecord,
 } from '../../shared/deviceSecurity.js';
-import { resolveClientAppIdentity } from '../../shared/clientApps.js';
+import {
+  CLIENT_APP_REGISTRY,
+  formatDomainLabel,
+  resolveClientAppIdentity,
+} from '../../shared/clientApps.js';
 
 const router = Router();
 export const adminBuildsRouter = Router();
@@ -163,6 +167,7 @@ function formatUserRow(
       row.allowed_devices,
       getDefaultAllowedDevicesForRole(role, isSuper)
     ),
+    allowedApps: sanitizeAllowedApps(row.allowed_apps),
     allowScreenshots: Boolean(row.allow_screenshots),
     strictDeviceBinding: Boolean(row.strict_device_binding),
     boundDeviceUuid: row.bound_device_uuid ?? null,
@@ -348,8 +353,7 @@ router.use(isAuthenticated, isSuperAdmin);
 router.get('/overview', async (_req: Request, res: Response) => {
   try {
     await ensureDeviceSecurityTables();
-    const [config, usersRawRes, buildsStatsRes, auditStatsRes] = await Promise.all([
-      getDeviceSecurityConfig(),
+    const [usersRawRes, buildsStatsRes, auditStatsRes] = await Promise.all([
       pg.query(`
         SELECT
           u.id, u.is_super_admin, u.role, u.allow_screenshots,
@@ -376,8 +380,7 @@ router.get('/overview', async (_req: Request, res: Response) => {
       `),
       pg.query(`
         SELECT
-          COUNT(*) FILTER (WHERE action = 'EMULATOR_CALIBRATION_HIT' AND created_at >= NOW() - INTERVAL '14 days')::int AS emulator_hits_14d,
-          COUNT(*) FILTER (WHERE action = 'POLICY_DRY_RUN' AND created_at >= NOW() - INTERVAL '14 days')::int AS dry_run_hits_14d,
+          COUNT(*) FILTER (WHERE action = 'DEVICE_TYPE_BLOCKED' AND device_type = 'ANDROID_EMULATOR' AND created_at >= NOW() - INTERVAL '14 days')::int AS emulator_hits_14d,
           COUNT(*) FILTER (WHERE action LIKE '%_BLOCKED' AND created_at >= NOW() - INTERVAL '14 days')::int AS blocked_14d
         FROM device_security_audit_logs
       `),
@@ -419,13 +422,8 @@ router.get('/overview', async (_req: Request, res: Response) => {
 
     const b = buildsStatsRes.rows[0] || {};
     const a = auditStatsRes.rows[0] || {};
-    const startedMs = new Date(config.calibrationStartedAt).getTime();
-    const calibrationDaysElapsed = Number.isFinite(startedMs)
-      ? Math.max(0, Math.floor((Date.now() - startedMs) / (24 * 3600 * 1000)))
-      : 0;
 
     return res.json({
-      config,
       metrics: {
         totalUsers: usersRawRes.rows.length,
         observedDevices,
@@ -435,14 +433,10 @@ router.get('/overview', async (_req: Request, res: Response) => {
         androidIdFallbackCount,
         byDeviceType,
         activeApkTerminals,
-        calibrationDaysElapsed,
-        calibrationTargetDays: 14,
-        calibrationTargetTerminals: 50,
         totalBuilds: Number(b.total_builds || 0),
         activeBuilds: Number(b.active_builds || 0),
         deprecatedBuilds: Number(b.deprecated_builds || 0),
         emulatorHits14d: Number(a.emulator_hits_14d || 0),
-        dryRunHits14d: Number(a.dry_run_hits_14d || 0),
         blocked14d: Number(a.blocked_14d || 0),
       },
     });
@@ -452,43 +446,75 @@ router.get('/overview', async (_req: Request, res: Response) => {
   }
 });
 
-router.put('/config', async (req: Request, res: Response) => {
-  try {
-    const actor = req.user as any;
-    const body = req.body || {};
-    const nextConfig = await updateDeviceSecurityConfig({
-      enforceDevicePolicy:
-        typeof body.enforceDevicePolicy === 'boolean' ? body.enforceDevicePolicy : undefined,
-      emulatorDetectionMode:
-        body.emulatorDetectionMode === 'ENFORCE' || body.emulatorDetectionMode === 'CALIBRATION'
-          ? (body.emulatorDetectionMode as EmulatorDetectionMode)
-          : undefined,
-      emulatorScoreThreshold:
-        typeof body.emulatorScoreThreshold === 'number'
-          ? body.emulatorScoreThreshold
-          : undefined,
-      updatedByUserId: Number(actor.id),
-    });
+async function buildDynamicAppCatalog(observedUsers?: UserDeviceSecurityRecord[]): Promise<DynamicAppOption[]> {
+  const byKey = new Map<string, DynamicAppOption>();
 
-    await recordDeviceSecurityAudit({
-      userId: Number(actor.id),
-      username: String(actor.username || 'superadmin'),
-      action: 'ADMIN_DEVICE_POLICY_UPDATED',
-      severity: nextConfig.enforceDevicePolicy ? 'warning' : 'info',
-      ipAddress: extractClientIp(req),
-      details: {
-        enforceDevicePolicy: nextConfig.enforceDevicePolicy,
-        emulatorDetectionMode: nextConfig.emulatorDetectionMode,
-        emulatorScoreThreshold: nextConfig.emulatorScoreThreshold,
-      },
+  // 1. Toutes les applications du registre canonique (APK, Desktop, Web)
+  for (const def of CLIENT_APP_REGISTRY) {
+    byKey.set(def.key.toLowerCase(), {
+      key: def.key.toLowerCase(),
+      label: def.label,
+      channel: def.channel,
+      domain: def.domain,
+      domainLabel: formatDomainLabel(def.domain),
+      badgeClass: def.badgeClass,
     });
-
-    return res.json({ ok: true, config: nextConfig });
-  } catch (err) {
-    console.error('[SUPERADMIN-DEVICES] Erreur update config:', err);
-    return res.status(500).json({ message: 'Erreur lors de la mise à jour de la politique terminaux.' });
   }
-});
+
+  // 2. Tout client dynamique supplémentaire observé sur les utilisateurs ou builds enregistrés
+  try {
+    const buildsRes = await pg.query(
+      `SELECT DISTINCT client_type, app_channel FROM allowed_client_builds WHERE COALESCE(app_channel, '') <> ''`
+    );
+    for (const row of buildsRes.rows || []) {
+      const key = String(row.app_channel || '').trim().toLowerCase();
+      if (!key || key === 'all' || byKey.has(key)) continue;
+      const channel: 'apk' | 'desktop' | 'web' = row.client_type === 'DESKTOP' ? 'desktop' : 'apk';
+      const domainToken = key.replace(/-(apk|desktop)$/i, '').toUpperCase() || 'GLOBAL';
+      byKey.set(key, {
+        key,
+        label: `${formatDomainLabel(domainToken)} ${channel === 'desktop' ? 'Desktop' : 'APK'}`,
+        channel,
+        domain: domainToken,
+        domainLabel: formatDomainLabel(domainToken),
+        badgeClass:
+          channel === 'desktop'
+            ? 'bg-cyan-100 text-cyan-800 border-cyan-200'
+            : 'bg-indigo-100 text-indigo-800 border-indigo-200',
+      });
+    }
+  } catch {
+    // Non bloquant
+  }
+
+  if (Array.isArray(observedUsers)) {
+    for (const u of observedUsers) {
+      const info = u.lastDeviceInfo;
+      if (!info) continue;
+      const resolved = resolveClientAppIdentity({
+        userAgent: info.user_agent,
+        isNative: info.client_type === 'APK',
+        isDesktop: info.client_type === 'DESKTOP',
+      });
+      const key = String(info.app_channel || resolved.appKey || '').trim().toLowerCase();
+      if (!key || key === 'apk' || key === 'desktop' || byKey.has(key)) continue;
+      byKey.set(key, {
+        key,
+        label: resolved.appName || key,
+        channel: resolved.channel,
+        domain: resolved.domain,
+        domainLabel: resolved.domainLabel,
+        badgeClass: resolved.badgeClass,
+      });
+    }
+  }
+
+  const order: Record<'apk' | 'desktop' | 'web', number> = { apk: 0, desktop: 1, web: 2 };
+  return Array.from(byKey.values()).sort((a, b) => {
+    const d = order[a.channel] - order[b.channel];
+    return d !== 0 ? d : a.label.localeCompare(b.label, 'fr');
+  });
+}
 
 router.get('/users', async (_req: Request, res: Response) => {
   try {
@@ -498,7 +524,7 @@ router.get('/users', async (_req: Request, res: Response) => {
         SELECT
           u.id, u.username, u.email, u.first_name, u.last_name, u.role, u.is_super_admin,
           u.region, u.departement, u.matricule, u.is_active, u.is_suspended, u.last_login,
-          u.allowed_devices, u.allow_screenshots, u.strict_device_binding,
+          u.allowed_devices, u.allowed_apps, u.allow_screenshots, u.strict_device_binding,
           u.bound_device_uuid, u.last_device_info, u.token_version,
           s.user_agent AS session_user_agent,
           s.ip_address AS session_ip,
@@ -627,9 +653,12 @@ router.get('/users', async (_req: Request, res: Response) => {
       });
     }
 
+    const appCatalog = await buildDynamicAppCatalog(users);
+
     return res.json({
       users,
       roleOptions,
+      appCatalog,
     });
   } catch (err) {
     console.error('[SUPERADMIN-DEVICES] Erreur liste utilisateurs:', err);
@@ -646,7 +675,7 @@ router.patch('/users/:id', async (req: Request, res: Response) => {
     }
 
     const existingRes = await pg.query(
-      `SELECT id, username, role, is_super_admin, allowed_devices, allow_screenshots,
+      `SELECT id, username, role, is_super_admin, allowed_devices, allowed_apps, allow_screenshots,
               strict_device_binding, bound_device_uuid
        FROM users WHERE id = $1 LIMIT 1`,
       [targetUserId]
@@ -659,19 +688,24 @@ router.patch('/users/:id', async (req: Request, res: Response) => {
     const body = req.body || {};
 
     const defaultDevices = getDefaultAllowedDevicesForRole(existing.role, isTargetSuperAdmin);
-    let nextAllowedDevices = sanitizeAllowedDevices(
+    const rawDevices = sanitizeAllowedDevices(
       body.allowedDevices !== undefined ? body.allowedDevices : existing.allowed_devices,
       defaultDevices
     );
-    // Garde-fou anti-lockout explicite : un SuperAdmin conserve toujours WEB_BROWSER et DESKTOP_APP
-    if (isTargetSuperAdmin) {
-      if (!nextAllowedDevices.includes('WEB_BROWSER')) {
-        nextAllowedDevices = ['WEB_BROWSER', ...nextAllowedDevices];
-      }
-      if (!nextAllowedDevices.includes('DESKTOP_APP')) {
-        nextAllowedDevices = ['DESKTOP_APP', ...nextAllowedDevices];
-      }
-    }
+    const rawApps =
+      body.allowedApps !== undefined
+        ? sanitizeAllowedApps(body.allowedApps)
+        : sanitizeAllowedApps(existing.allowed_apps);
+
+    const appCatalog = await buildDynamicAppCatalog();
+    const reconciled = reconcileDevicesAndApps({
+      allowedDevices: rawDevices,
+      allowedApps: rawApps,
+      catalog: appCatalog,
+      isSuperAdmin: isTargetSuperAdmin,
+    });
+    const nextAllowedDevices = reconciled.allowedDevices;
+    const nextAllowedApps = reconciled.allowedApps;
 
     const nextAllowScreenshots =
       typeof body.allowScreenshots === 'boolean'
@@ -685,16 +719,23 @@ router.patch('/users/:id', async (req: Request, res: Response) => {
     const updatedRes = await pg.query(
       `UPDATE users
        SET allowed_devices = $1::jsonb,
-           allow_screenshots = $2,
-           strict_device_binding = $3,
+           allowed_apps = $2::jsonb,
+           allow_screenshots = $3,
+           strict_device_binding = $4,
            updated_at = NOW()
-       WHERE id = $4
+       WHERE id = $5
        RETURNING
          id, username, email, first_name, last_name, role, is_super_admin,
          region, departement, matricule, is_active, is_suspended, last_login,
-         allowed_devices, allow_screenshots, strict_device_binding,
+         allowed_devices, allowed_apps, allow_screenshots, strict_device_binding,
          bound_device_uuid, last_device_info, token_version`,
-      [JSON.stringify(nextAllowedDevices), nextAllowScreenshots, nextStrictBinding, targetUserId]
+      [
+        JSON.stringify(nextAllowedDevices),
+        nextAllowedApps ? JSON.stringify(nextAllowedApps) : null,
+        nextAllowScreenshots,
+        nextStrictBinding,
+        targetUserId,
+      ]
     );
 
     const nextTokenVersion = await bumpUserTokenVersion(targetUserId);
@@ -745,6 +786,7 @@ router.patch('/users/:id', async (req: Request, res: Response) => {
         actor_id: Number(actor?.id || 0),
         actor_username: String(actor?.username || 'superadmin'),
         allowed_devices: nextAllowedDevices,
+        allowed_apps: nextAllowedApps,
         allow_screenshots: nextAllowScreenshots,
         strict_device_binding: nextStrictBinding,
         forced_disconnect: shouldForceDisconnect,
@@ -755,6 +797,148 @@ router.patch('/users/:id', async (req: Request, res: Response) => {
   } catch (err) {
     console.error('[SUPERADMIN-DEVICES] Erreur patch user:', err);
     return res.status(500).json({ message: 'Erreur lors de la mise à jour de cet utilisateur.' });
+  }
+});
+
+// Application groupée dynamique par rôle (hors comptes SuperAdmin protégés)
+router.post('/roles/apply', async (req: Request, res: Response) => {
+  try {
+    await ensureDeviceSecurityTables();
+    const actor = req.user as any;
+    const body = req.body || {};
+    const roleFilter = String(body.roleFilter || '').trim();
+    if (!roleFilter) {
+      return res.status(400).json({ message: 'Rôle cible requis.' });
+    }
+
+    const appCatalog = await buildDynamicAppCatalog();
+    const rawDevices = sanitizeAllowedDevices(body.allowedDevices, ['WEB_BROWSER']);
+    const rawApps = sanitizeAllowedApps(body.allowedApps);
+    const reconciled = reconcileDevicesAndApps({
+      allowedDevices: rawDevices,
+      allowedApps: rawApps,
+      catalog: appCatalog,
+      isSuperAdmin: false,
+    });
+
+    let targetIds: number[] = [];
+    if (roleFilter === '__supervisor__') {
+      const supRes = await pg.query(`
+        SELECT DISTINCT u.id
+        FROM users u
+        LEFT JOIN agents ag ON ag.user_id = u.id
+        LEFT JOIN roles_metier rm_direct ON rm_direct.id = ag.role_metier_id
+        LEFT JOIN affectations af ON af.agent_id = ag.id_agent AND af.active = true
+        LEFT JOIN roles_metier rm_aff ON rm_aff.id = af.role_metier_id
+        WHERE COALESCE(u.is_super_admin, false) = false
+          AND (
+            LOWER(COALESCE(u.role, '')) LIKE '%superviseur%'
+            OR LOWER(COALESCE(u.role, '')) LIKE '%supervisor%'
+            OR COALESCE(rm_direct.is_supervisor, false) = true
+            OR rm_direct.territorial_scope IS NOT NULL
+            OR jsonb_array_length(COALESCE(rm_direct.pilotage_domains, '[]'::jsonb)) > 0
+            OR COALESCE(rm_aff.is_supervisor, false) = true
+            OR rm_aff.territorial_scope IS NOT NULL
+            OR jsonb_array_length(COALESCE(rm_aff.pilotage_domains, '[]'::jsonb)) > 0
+          )
+      `);
+      targetIds = (supRes.rows || []).map((r: any) => Number(r.id)).filter((n: number) => Number.isInteger(n) && n > 0);
+    } else if (roleFilter.startsWith('metier:')) {
+      const targetLabel = roleFilter.slice('metier:'.length).trim().toLowerCase();
+      const metierRes = await pg.query(
+        `SELECT DISTINCT u.id
+         FROM users u
+         INNER JOIN agents ag ON ag.user_id = u.id
+         LEFT JOIN roles_metier rm_direct ON rm_direct.id = ag.role_metier_id
+         LEFT JOIN affectations af ON af.agent_id = ag.id_agent AND af.active = true
+         LEFT JOIN roles_metier rm_aff ON rm_aff.id = af.role_metier_id
+         WHERE COALESCE(u.is_super_admin, false) = false
+           AND (
+             LOWER(TRIM(COALESCE(rm_aff.label_fr, ''))) = $1
+             OR LOWER(TRIM(COALESCE(rm_direct.label_fr, ''))) = $1
+           )`,
+        [targetLabel]
+      );
+      targetIds = (metierRes.rows || []).map((r: any) => Number(r.id)).filter((n: number) => Number.isInteger(n) && n > 0);
+    } else {
+      const normalizedTarget = normalizeRoleKey(roleFilter);
+      const roleRes = await pg.query(
+        `SELECT id, role FROM users WHERE COALESCE(is_super_admin, false) = false`
+      );
+      targetIds = (roleRes.rows || [])
+        .filter((r: any) => normalizeRoleKey(r.role) === normalizedTarget)
+        .map((r: any) => Number(r.id))
+        .filter((n: number) => Number.isInteger(n) && n > 0);
+    }
+
+    if (targetIds.length === 0) {
+      return res.json({ ok: true, updatedCount: 0 });
+    }
+
+    const applyScreenshots = typeof body.allowScreenshots === 'boolean' ? body.allowScreenshots : null;
+    const applyStrictBinding = typeof body.strictDeviceBinding === 'boolean' ? body.strictDeviceBinding : null;
+
+    await pg.query(
+      `UPDATE users
+       SET allowed_devices = $1::jsonb,
+           allowed_apps = $2::jsonb,
+           allow_screenshots = COALESCE($3, allow_screenshots),
+           strict_device_binding = COALESCE($4, strict_device_binding),
+           updated_at = NOW()
+       WHERE id = ANY($5::int[])`,
+      [
+        JSON.stringify(reconciled.allowedDevices),
+        reconciled.allowedApps ? JSON.stringify(reconciled.allowedApps) : null,
+        applyScreenshots,
+        applyStrictBinding,
+        targetIds,
+      ]
+    );
+
+    await Promise.all(
+      targetIds.map(async (uid) => {
+        await bumpUserTokenVersion(uid).catch(() => {});
+        await revokeUserActiveSession(uid).catch(() => {});
+        disconnectReplacedUserSockets(
+          (req.app as any)?.io,
+          (req.app as any)?.userSockets,
+          uid,
+          null,
+          {
+            code: 'DEVICE_POLICY_CHANGED',
+            reason: 'admin_role_device_policy_applied',
+            message:
+              'Votre politique de sécurité terminal a été mise à jour par le Super-Administrateur. Veuillez vous reconnecter.',
+          }
+        );
+      })
+    );
+
+    await recordDeviceSecurityAudit({
+      userId: Number(actor?.id || 0) || null,
+      username: String(actor?.username || 'superadmin'),
+      action: 'ADMIN_ROLE_DEVICE_POLICY_APPLIED',
+      severity: 'warning',
+      ipAddress: extractClientIp(req),
+      details: {
+        role_filter: roleFilter,
+        updated_count: targetIds.length,
+        allowed_devices: reconciled.allowedDevices,
+        allowed_apps: reconciled.allowedApps,
+        allow_screenshots: applyScreenshots,
+        strict_device_binding: applyStrictBinding,
+      },
+    });
+
+    return res.json({
+      ok: true,
+      updatedCount: targetIds.length,
+      allowedDevices: reconciled.allowedDevices,
+      allowedApps: reconciled.allowedApps,
+    });
+  } catch (err) {
+    console.error('[SUPERADMIN-DEVICES] Erreur application par rôle:', err);
+    return res.status(500).json({ message: "Erreur lors de l'application de la politique au rôle." });
   }
 });
 

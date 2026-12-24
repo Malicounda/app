@@ -11,43 +11,27 @@ import {
   UUID_SOURCES,
   getDefaultAllowedDevicesForRole,
   isOfficialDeviceType,
+  sanitizeAllowedApps,
   sanitizeAllowedDevices,
   type ClientType,
   type DeviceInfoPayload,
-  type DeviceSecurityPolicyConfig,
   type DeviceUuidSource,
-  type EmulatorDetectionMode,
   type OfficialDeviceType,
   type StoredLastDeviceInfo,
 } from '../../shared/deviceSecurity.js';
+import { resolveClientAppIdentity } from '../../shared/clientApps.js';
 
 const REDIS_TOKEN_VERSION_PREFIX = 'scodi:user_tv:';
 const TOKEN_VERSION_TTL_MS = 15_000;
-const CONFIG_CACHE_TTL_MS = 15_000;
+const EMULATOR_SCORE_THRESHOLD = 60;
 
 let ensureTablesPromise: Promise<void> | null = null;
-let cachedConfig: { value: DeviceSecurityPolicyConfig; expiresAt: number } | null = null;
 const tokenVersionMemCache = new Map<number, { version: number; expiresAt: number }>();
-
-function parseEnvBoolean(raw: string | undefined): boolean | null {
-  if (raw === undefined || raw === null || raw.trim() === '') return null;
-  const v = raw.trim().toLowerCase();
-  if (v === 'true' || v === '1' || v === 'yes') return true;
-  if (v === 'false' || v === '0' || v === 'no') return false;
-  return null;
-}
-
-function parseEnvEmulatorMode(raw: string | undefined): EmulatorDetectionMode | null {
-  if (!raw) return null;
-  const v = raw.trim().toUpperCase();
-  if (v === 'ENFORCE' || v === 'CALIBRATION') return v;
-  return null;
-}
 
 /**
  * Bootstrap SQL idempotent (exécuté une seule fois par processus).
  * Garantit la présence des colonnes sur users et des tables de sécurité terminaux
- * même si la migration 0095 n'a pas encore été jouée manuellement.
+ * sans jamais écraser les réglages allowed_devices déjà configurés par le SuperAdmin.
  */
 export async function ensureDeviceSecurityTables(): Promise<void> {
   if (ensureTablesPromise) return ensureTablesPromise;
@@ -56,21 +40,12 @@ export async function ensureDeviceSecurityTables(): Promise<void> {
       await pg.query(`
         ALTER TABLE users
           ADD COLUMN IF NOT EXISTS allowed_devices JSONB NOT NULL DEFAULT '["WEB_BROWSER", "PHONE", "TABLET"]'::jsonb,
+          ADD COLUMN IF NOT EXISTS allowed_apps JSONB NULL,
           ADD COLUMN IF NOT EXISTS allow_screenshots BOOLEAN NOT NULL DEFAULT false,
           ADD COLUMN IF NOT EXISTS strict_device_binding BOOLEAN NOT NULL DEFAULT false,
           ADD COLUMN IF NOT EXISTS bound_device_uuid VARCHAR(255) NULL,
           ADD COLUMN IF NOT EXISTS last_device_info JSONB NULL,
           ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1;
-      `);
-
-      await pg.query(`
-        UPDATE users
-        SET allowed_devices = '["WEB_BROWSER", "DESKTOP_APP", "PHONE", "TABLET"]'::jsonb
-        WHERE (
-            is_super_admin = TRUE
-            OR role IN ('admin', 'agent', 'amodiataire', 'cites-applicant')
-          )
-          AND NOT (allowed_devices ? 'DESKTOP_APP');
       `);
 
       await pg.query(`
@@ -88,24 +63,6 @@ export async function ensureDeviceSecurityTables(): Promise<void> {
           updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
           CONSTRAINT uq_allowed_client_builds_type_hash UNIQUE (client_type, signature_hash)
         );
-      `);
-
-      await pg.query(`
-        CREATE TABLE IF NOT EXISTS device_security_settings (
-          id INTEGER PRIMARY KEY CHECK (id = 1),
-          enforce_device_policy BOOLEAN NOT NULL DEFAULT false,
-          emulator_detection_mode VARCHAR(24) NOT NULL DEFAULT 'CALIBRATION' CHECK (emulator_detection_mode IN ('CALIBRATION', 'ENFORCE')),
-          emulator_score_threshold INTEGER NOT NULL DEFAULT 60,
-          calibration_started_at TIMESTAMP NOT NULL DEFAULT NOW(),
-          updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
-          updated_by_user_id INTEGER NULL REFERENCES users(id) ON DELETE SET NULL
-        );
-      `);
-
-      await pg.query(`
-        INSERT INTO device_security_settings (id, enforce_device_policy, emulator_detection_mode, emulator_score_threshold)
-        VALUES (1, false, 'CALIBRATION', 60)
-        ON CONFLICT (id) DO NOTHING;
       `);
 
       await pg.query(`
@@ -139,88 +96,6 @@ export async function ensureDeviceSecurityTables(): Promise<void> {
     }
   })();
   return ensureTablesPromise;
-}
-
-export function invalidateDeviceSecurityConfigCache(): void {
-  cachedConfig = null;
-}
-
-export async function getDeviceSecurityConfig(): Promise<DeviceSecurityPolicyConfig> {
-  const now = Date.now();
-  if (cachedConfig && cachedConfig.expiresAt > now) {
-    return cachedConfig.value;
-  }
-  await ensureDeviceSecurityTables();
-  const res = await pg.query(
-    `SELECT enforce_device_policy, emulator_detection_mode, emulator_score_threshold,
-            calibration_started_at, updated_at, updated_by_user_id
-     FROM device_security_settings
-     WHERE id = 1
-     LIMIT 1`
-  );
-  const row = res.rows[0] || {};
-  const envEnforce = parseEnvBoolean(process.env.ENFORCE_DEVICE_POLICY);
-  const envEmulatorMode = parseEnvEmulatorMode(process.env.EMULATOR_DETECTION_MODE);
-
-  const config: DeviceSecurityPolicyConfig = {
-    enforceDevicePolicy: envEnforce !== null ? envEnforce : Boolean(row.enforce_device_policy),
-    emulatorDetectionMode:
-      envEmulatorMode !== null
-        ? envEmulatorMode
-        : row.emulator_detection_mode === 'ENFORCE'
-          ? 'ENFORCE'
-          : 'CALIBRATION',
-    emulatorScoreThreshold: Number(row.emulator_score_threshold) || 60,
-    calibrationStartedAt: row.calibration_started_at
-      ? new Date(row.calibration_started_at).toISOString()
-      : new Date().toISOString(),
-    updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : new Date().toISOString(),
-    updatedByUserId: row.updated_by_user_id ? Number(row.updated_by_user_id) : null,
-    envEnforceOverride: envEnforce,
-    envEmulatorModeOverride: envEmulatorMode,
-  };
-
-  cachedConfig = { value: config, expiresAt: now + CONFIG_CACHE_TTL_MS };
-  return config;
-}
-
-export async function updateDeviceSecurityConfig(params: {
-  enforceDevicePolicy?: boolean;
-  emulatorDetectionMode?: EmulatorDetectionMode;
-  emulatorScoreThreshold?: number;
-  updatedByUserId: number;
-}): Promise<DeviceSecurityPolicyConfig> {
-  await ensureDeviceSecurityTables();
-  const current = await getDeviceSecurityConfig();
-  const nextEnforce =
-    typeof params.enforceDevicePolicy === 'boolean'
-      ? params.enforceDevicePolicy
-      : current.enforceDevicePolicy;
-  const nextMode: EmulatorDetectionMode =
-    params.emulatorDetectionMode === 'ENFORCE' || params.emulatorDetectionMode === 'CALIBRATION'
-      ? params.emulatorDetectionMode
-      : current.emulatorDetectionMode;
-  const nextThreshold =
-    typeof params.emulatorScoreThreshold === 'number' &&
-    Number.isFinite(params.emulatorScoreThreshold) &&
-    params.emulatorScoreThreshold >= 20 &&
-    params.emulatorScoreThreshold <= 100
-      ? Math.round(params.emulatorScoreThreshold)
-      : current.emulatorScoreThreshold;
-
-  await pg.query(
-    `UPDATE device_security_settings
-     SET enforce_device_policy = $1,
-         emulator_detection_mode = $2,
-         emulator_score_threshold = $3,
-         updated_at = NOW(),
-         updated_by_user_id = $4
-     WHERE id = 1`,
-    [nextEnforce, nextMode, nextThreshold, params.updatedByUserId]
-  );
-
-  invalidateDeviceSecurityConfigCache();
-  return getDeviceSecurityConfig();
 }
 
 export async function recordDeviceSecurityAudit(entry: {
@@ -415,6 +290,21 @@ export function extractNormalizedDeviceInfo(req: Request): {
       ? rawBodyDevice.screen_protection_enabled
       : null;
 
+  const resolvedApp = resolveClientAppIdentity({
+    userAgent: String(req.headers['user-agent'] || ''),
+    domain: typeof (req.body as any)?.domain === 'string' ? (req.body as any).domain : null,
+    isNative: clientType === 'APK',
+    isDesktop: clientType === 'DESKTOP',
+  });
+  const rawAppChannel =
+    hasExplicitPayload && typeof rawBodyDevice.app_channel === 'string'
+      ? rawBodyDevice.app_channel.trim().toLowerCase().slice(0, 48)
+      : '';
+  const canonicalAppKey =
+    rawAppChannel && rawAppChannel !== 'apk' && rawAppChannel !== 'desktop'
+      ? rawAppChannel
+      : resolvedApp.appKey;
+
   const info: DeviceInfoPayload = {
     client_type: clientType,
     device_type: deviceType,
@@ -426,7 +316,7 @@ export function extractNormalizedDeviceInfo(req: Request): {
     device_name:
       hasExplicitPayload && typeof rawBodyDevice.device_name === 'string' && rawBodyDevice.device_name.trim()
         ? rawBodyDevice.device_name.trim().slice(0, 120)
-        : null,
+        : resolvedApp.appName,
     os_info:
       hasExplicitPayload && typeof rawBodyDevice.os_info === 'string' && rawBodyDevice.os_info.trim()
         ? rawBodyDevice.os_info.trim().slice(0, 120)
@@ -435,10 +325,7 @@ export function extractNormalizedDeviceInfo(req: Request): {
       hasExplicitPayload && typeof rawBodyDevice.app_signature_hash === 'string' && rawBodyDevice.app_signature_hash.trim()
         ? rawBodyDevice.app_signature_hash.trim().toLowerCase().slice(0, 128)
         : null,
-    app_channel:
-      hasExplicitPayload && typeof rawBodyDevice.app_channel === 'string' && rawBodyDevice.app_channel.trim()
-        ? rawBodyDevice.app_channel.trim().slice(0, 48)
-        : null,
+    app_channel: canonicalAppKey,
     emulator_score: emulatorScore,
     emulator_triggers: emulatorTriggers,
     screen_protection_enabled: screenProtection,
@@ -466,12 +353,11 @@ export async function evaluateLoginDeviceSecurity(params: {
   req: Request;
 }): Promise<LoginDeviceEvaluationResult> {
   await ensureDeviceSecurityTables();
-  const config = await getDeviceSecurityConfig();
   const ipAddress = extractClientIp(params.req);
   const userAgent = String(params.req.headers['user-agent'] || 'Unknown').slice(0, 320);
 
   const userRes = await pg.query(
-    `SELECT allowed_devices, allow_screenshots, strict_device_binding,
+    `SELECT allowed_devices, allowed_apps, allow_screenshots, strict_device_binding,
             bound_device_uuid, token_version
      FROM users
      WHERE id = $1
@@ -481,6 +367,7 @@ export async function evaluateLoginDeviceSecurity(params: {
   const uRow = userRes.rows[0] || {};
   const defaultDevices = getDefaultAllowedDevicesForRole(params.role, params.isSuperAdmin);
   const allowedDevices = sanitizeAllowedDevices(uRow.allowed_devices, defaultDevices);
+  const allowedApps = sanitizeAllowedApps(uRow.allowed_apps);
   const allowScreenshots = Boolean(uRow.allow_screenshots);
   const strictDeviceBinding = Boolean(uRow.strict_device_binding);
   const boundDeviceUuid: string | null =
@@ -493,29 +380,9 @@ export async function evaluateLoginDeviceSecurity(params: {
   let effectiveDeviceType: OfficialDeviceType = info.device_type;
   let updateRecommended = false;
 
-  // 1. Calibration / Détection d'émulateur Android
-  if (info.client_type === 'APK' && (info.emulator_score ?? 0) >= config.emulatorScoreThreshold) {
-    if (config.emulatorDetectionMode === 'ENFORCE') {
-      effectiveDeviceType = 'ANDROID_EMULATOR';
-    } else {
-      void recordDeviceSecurityAudit({
-        userId: params.userId,
-        username: params.username,
-        action: 'EMULATOR_CALIBRATION_HIT',
-        severity: 'warning',
-        clientType: info.client_type,
-        deviceType: effectiveDeviceType,
-        deviceUuid: info.device_uuid,
-        uuidSource: info.uuid_source,
-        ipAddress,
-        details: {
-          emulator_score: info.emulator_score,
-          emulator_triggers: info.emulator_triggers,
-          threshold: config.emulatorScoreThreshold,
-          device_name: info.device_name,
-        },
-      });
-    }
+  // 1. Détection directe d'émulateur Android sur APK
+  if (info.client_type === 'APK' && (info.emulator_score ?? 0) >= EMULATOR_SCORE_THRESHOLD) {
+    effectiveDeviceType = 'ANDROID_EMULATOR';
   }
 
   const storedInfo: StoredLastDeviceInfo = {
@@ -533,7 +400,7 @@ export async function evaluateLoginDeviceSecurity(params: {
     params.isSuperAdmin &&
     (effectiveDeviceType === 'WEB_BROWSER' || effectiveDeviceType === 'DESKTOP_APP');
 
-  // 2. Vérification de signature de build (APK / DESKTOP uniquement)
+  // 2. Vérification de signature de build (active dès qu'au moins un build officiel est enregistré pour ce canal)
   if (info.client_type === 'APK' || info.client_type === 'DESKTOP') {
     const activeCountRes = await pg.query(
       `SELECT COUNT(*)::int AS total
@@ -545,7 +412,7 @@ export async function evaluateLoginDeviceSecurity(params: {
 
     if (activeBuildsCount > 0) {
       if (!info.app_signature_hash) {
-        if (config.enforceDevicePolicy && !isSuperAdminSafeChannel) {
+        if (!isSuperAdminSafeChannel) {
           void recordDeviceSecurityAudit({
             userId: params.userId,
             username: params.username,
@@ -569,18 +436,6 @@ export async function evaluateLoginDeviceSecurity(params: {
             normalizedDeviceInfo: storedInfo,
           };
         }
-        void recordDeviceSecurityAudit({
-          userId: params.userId,
-          username: params.username,
-          action: 'POLICY_DRY_RUN',
-          severity: 'warning',
-          clientType: info.client_type,
-          deviceType: effectiveDeviceType,
-          deviceUuid: info.device_uuid,
-          uuidSource: info.uuid_source,
-          ipAddress,
-          details: { reason: 'missing_app_signature_hash' },
-        });
       } else {
         const buildRes = await pg.query(
           `SELECT id, version_label, deprecated_at
@@ -592,7 +447,7 @@ export async function evaluateLoginDeviceSecurity(params: {
           [info.client_type, info.app_signature_hash]
         );
         if (buildRes.rows.length === 0) {
-          if (config.enforceDevicePolicy && !isSuperAdminSafeChannel) {
+          if (!isSuperAdminSafeChannel) {
             void recordDeviceSecurityAudit({
               userId: params.userId,
               username: params.username,
@@ -616,18 +471,6 @@ export async function evaluateLoginDeviceSecurity(params: {
               normalizedDeviceInfo: storedInfo,
             };
           }
-          void recordDeviceSecurityAudit({
-            userId: params.userId,
-            username: params.username,
-            action: 'POLICY_DRY_RUN',
-            severity: 'warning',
-            clientType: info.client_type,
-            deviceType: effectiveDeviceType,
-            deviceUuid: info.device_uuid,
-            uuidSource: info.uuid_source,
-            ipAddress,
-            details: { reason: 'unregistered_signature_hash', signature_hash: info.app_signature_hash },
-          });
         } else {
           const depAt = buildRes.rows[0].deprecated_at ? new Date(buildRes.rows[0].deprecated_at) : null;
           if (depAt && !Number.isNaN(depAt.getTime()) && depAt.getTime() <= Date.now()) {
@@ -639,177 +482,129 @@ export async function evaluateLoginDeviceSecurity(params: {
     }
   }
 
-  // 3. Absence de device_info explicite sur APK/DESKTOP en mode strict
-  if (!hasExplicitPayload && (info.client_type === 'APK' || info.client_type === 'DESKTOP')) {
-    if (config.enforceDevicePolicy && !isSuperAdminSafeChannel) {
-      void recordDeviceSecurityAudit({
-        userId: params.userId,
-        username: params.username,
-        action: 'DEVICE_INFO_REQUIRED_BLOCKED',
-        severity: 'warning',
-        clientType: info.client_type,
-        deviceType: effectiveDeviceType,
-        ipAddress,
-        details: { user_agent: userAgent },
-      });
-      return {
-        allowed: false,
-        httpStatus: 400,
-        errorCode: 'DEVICE_INFO_REQUIRED',
-        errorMessage: "Votre application doit être mise à jour pour transmettre l'empreinte de sécurité du terminal.",
-        allowScreenshots,
-        tokenVersion,
-        updateRecommended: true,
-        normalizedDeviceInfo: storedInfo,
-      };
-    }
-    void recordDeviceSecurityAudit({
-      userId: params.userId,
-      username: params.username,
-      action: 'POLICY_DRY_RUN',
-      severity: 'info',
-      clientType: info.client_type,
-      deviceType: effectiveDeviceType,
-      ipAddress,
-      details: { reason: 'legacy_client_without_device_info' },
-    });
-  }
-
-  // 4. Contrôle du type de terminal autorisé (allowed_devices)
+  // 3. Contrôle strict du type de terminal autorisé (allowed_devices)
   if (!allowedDevices.includes(effectiveDeviceType) && !isSuperAdminSafeChannel) {
-    if (config.enforceDevicePolicy) {
-      void recordDeviceSecurityAudit({
-        userId: params.userId,
-        username: params.username,
-        action: 'DEVICE_TYPE_BLOCKED',
-        severity: 'warning',
-        clientType: info.client_type,
-        deviceType: effectiveDeviceType,
-        deviceUuid: info.device_uuid,
-        uuidSource: info.uuid_source,
-        ipAddress,
-        details: { allowed_devices: allowedDevices },
-      });
-      return {
-        allowed: false,
-        httpStatus: 403,
-        errorCode:
-          effectiveDeviceType === 'ANDROID_EMULATOR'
-            ? 'EMULATOR_NOT_ALLOWED'
-            : 'DEVICE_TYPE_NOT_ALLOWED',
-        errorMessage:
-          effectiveDeviceType === 'ANDROID_EMULATOR'
-            ? "L'exécution sur émulateur Android n'est pas autorisée pour ce compte."
-            : "Ce type de terminal n'est pas autorisé pour votre compte. Contactez le Super-Administrateur.",
-        allowScreenshots,
-        tokenVersion,
-        updateRecommended,
-        normalizedDeviceInfo: storedInfo,
-      };
-    }
     void recordDeviceSecurityAudit({
       userId: params.userId,
       username: params.username,
-      action: 'POLICY_DRY_RUN',
+      action: 'DEVICE_TYPE_BLOCKED',
       severity: 'warning',
       clientType: info.client_type,
       deviceType: effectiveDeviceType,
       deviceUuid: info.device_uuid,
       uuidSource: info.uuid_source,
       ipAddress,
-      details: { reason: 'device_type_not_in_allowed_devices', allowed_devices: allowedDevices },
+      details: { allowed_devices: allowedDevices },
     });
+    return {
+      allowed: false,
+      httpStatus: 403,
+      errorCode:
+        effectiveDeviceType === 'ANDROID_EMULATOR'
+          ? 'EMULATOR_NOT_ALLOWED'
+          : 'DEVICE_TYPE_NOT_ALLOWED',
+      errorMessage:
+        effectiveDeviceType === 'ANDROID_EMULATOR'
+          ? "L'exécution sur émulateur Android n'est pas autorisée pour ce compte."
+          : "Ce type de terminal n'est pas autorisé pour votre compte. Contactez le Super-Administrateur.",
+      allowScreenshots,
+      tokenVersion,
+      updateRecommended,
+      normalizedDeviceInfo: storedInfo,
+    };
   }
 
-  // 5. Contrôle de protection anti-capture d'écran côté client (APK / DESKTOP)
+  // 3b. Contrôle dynamique de l'application cliente autorisée (allowed_apps)
+  if (allowedApps !== null && allowedApps.length > 0 && !isSuperAdminSafeChannel) {
+    const effectiveAppKey = String(info.app_channel || '').trim().toLowerCase();
+    if (effectiveAppKey && !allowedApps.includes(effectiveAppKey)) {
+      void recordDeviceSecurityAudit({
+        userId: params.userId,
+        username: params.username,
+        action: 'APP_NOT_ALLOWED_BLOCKED',
+        severity: 'warning',
+        clientType: info.client_type,
+        deviceType: effectiveDeviceType,
+        deviceUuid: info.device_uuid,
+        uuidSource: info.uuid_source,
+        ipAddress,
+        details: { app_key: effectiveAppKey, allowed_apps: allowedApps },
+      });
+      return {
+        allowed: false,
+        httpStatus: 403,
+        errorCode: 'APP_NOT_ALLOWED',
+        errorMessage:
+          "L'accès depuis cette application n'est pas autorisé pour votre compte. Contactez le Super-Administrateur.",
+        allowScreenshots,
+        tokenVersion,
+        updateRecommended,
+        normalizedDeviceInfo: storedInfo,
+      };
+    }
+  }
+
+  // 4. Contrôle de protection anti-capture d'écran côté client (APK / DESKTOP)
   if (
     !allowScreenshots &&
     hasExplicitPayload &&
     (info.client_type === 'APK' || info.client_type === 'DESKTOP') &&
-    info.screen_protection_enabled !== true &&
+    info.screen_protection_enabled === false &&
     !isSuperAdminSafeChannel
   ) {
-    if (config.enforceDevicePolicy) {
+    void recordDeviceSecurityAudit({
+      userId: params.userId,
+      username: params.username,
+      action: 'SCREEN_PROTECTION_REQUIRED_BLOCKED',
+      severity: 'critical',
+      clientType: info.client_type,
+      deviceType: effectiveDeviceType,
+      deviceUuid: info.device_uuid,
+      uuidSource: info.uuid_source,
+      ipAddress,
+      details: { screen_protection_enabled: info.screen_protection_enabled },
+    });
+    return {
+      allowed: false,
+      httpStatus: 403,
+      errorCode: 'SCREEN_PROTECTION_REQUIRED',
+      errorMessage: "La protection d'écran doit être active sur votre terminal.",
+      allowScreenshots,
+      tokenVersion,
+      updateRecommended,
+      normalizedDeviceInfo: storedInfo,
+    };
+  }
+
+  // 5. Liaison stricte à un appareil unique (strict_device_binding)
+  let newlyBoundUuid: string | null = null;
+  if (strictDeviceBinding && info.device_uuid && !isSuperAdminSafeChannel) {
+    if (!boundDeviceUuid) {
+      newlyBoundUuid = info.device_uuid;
+    } else if (boundDeviceUuid !== info.device_uuid) {
       void recordDeviceSecurityAudit({
         userId: params.userId,
         username: params.username,
-        action: 'SCREEN_PROTECTION_REQUIRED_BLOCKED',
+        action: 'DEVICE_BINDING_MISMATCH_BLOCKED',
         severity: 'critical',
         clientType: info.client_type,
         deviceType: effectiveDeviceType,
         deviceUuid: info.device_uuid,
         uuidSource: info.uuid_source,
         ipAddress,
-        details: { screen_protection_enabled: info.screen_protection_enabled },
+        details: { bound_device_uuid: boundDeviceUuid },
       });
       return {
         allowed: false,
         httpStatus: 403,
-        errorCode: 'SCREEN_PROTECTION_REQUIRED',
-        errorMessage: "La protection d'écran doit être active sur votre terminal.",
+        errorCode: 'DEVICE_BINDING_MISMATCH',
+        errorMessage:
+          "Ce compte est lié à un autre appareil autorisé. Demandez au Super-Administrateur de délier l'ancien terminal.",
         allowScreenshots,
         tokenVersion,
         updateRecommended,
         normalizedDeviceInfo: storedInfo,
       };
-    }
-    void recordDeviceSecurityAudit({
-      userId: params.userId,
-      username: params.username,
-      action: 'POLICY_DRY_RUN',
-      severity: 'warning',
-      clientType: info.client_type,
-      deviceType: effectiveDeviceType,
-      deviceUuid: info.device_uuid,
-      uuidSource: info.uuid_source,
-      ipAddress,
-      details: { reason: 'screen_protection_not_enabled' },
-    });
-  }
-
-  // 6. Liaison stricte à un appareil unique (strict_device_binding)
-  let newlyBoundUuid: string | null = null;
-  if (strictDeviceBinding && info.device_uuid && !isSuperAdminSafeChannel) {
-    if (!boundDeviceUuid) {
-      newlyBoundUuid = info.device_uuid;
-    } else if (boundDeviceUuid !== info.device_uuid) {
-      if (config.enforceDevicePolicy) {
-        void recordDeviceSecurityAudit({
-          userId: params.userId,
-          username: params.username,
-          action: 'DEVICE_BINDING_MISMATCH_BLOCKED',
-          severity: 'critical',
-          clientType: info.client_type,
-          deviceType: effectiveDeviceType,
-          deviceUuid: info.device_uuid,
-          uuidSource: info.uuid_source,
-          ipAddress,
-          details: { bound_device_uuid: boundDeviceUuid },
-        });
-        return {
-          allowed: false,
-          httpStatus: 403,
-          errorCode: 'DEVICE_BINDING_MISMATCH',
-          errorMessage:
-            "Ce compte est lié à un autre appareil autorisé. Demandez au Super-Administrateur de délier l'ancien terminal.",
-          allowScreenshots,
-          tokenVersion,
-          updateRecommended,
-          normalizedDeviceInfo: storedInfo,
-        };
-      }
-      void recordDeviceSecurityAudit({
-        userId: params.userId,
-        username: params.username,
-        action: 'POLICY_DRY_RUN',
-        severity: 'warning',
-        clientType: info.client_type,
-        deviceType: effectiveDeviceType,
-        deviceUuid: info.device_uuid,
-        uuidSource: info.uuid_source,
-        ipAddress,
-        details: { reason: 'device_binding_mismatch', bound_device_uuid: boundDeviceUuid },
-      });
     }
   }
 

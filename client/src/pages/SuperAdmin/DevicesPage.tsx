@@ -59,18 +59,21 @@ import {
   Tablet,
   Trash2,
   Unlink,
+  Users,
 } from "lucide-react";
 import {
   DEVICE_TYPE_LABELS,
   OFFICIAL_DEVICE_TYPES,
+  isAppCompatibleWithDevices,
+  reconcileDevicesAndApps,
   type AllowedClientBuildRecord,
   type DeviceRoleFilterOption,
   type DeviceSecurityAuditLogRecord,
-  type DeviceSecurityPolicyConfig,
-  type EmulatorDetectionMode,
+  type DynamicAppOption,
   type OfficialDeviceType,
   type UserDeviceSecurityRecord,
 } from "@shared/deviceSecurity";
+import { CLIENT_APP_REGISTRY, formatDomainLabel } from "@shared/clientApps";
 
 const FALLBACK_ROLE_LABELS: Record<string, string> = {
   admin: "Administrateur",
@@ -104,20 +107,21 @@ function formatRoleDisplayLabel(role: string | null | undefined): string {
 }
 
 const AUDIT_ACTION_LABELS: Record<string, string> = {
-  ADMIN_DEVICE_POLICY_UPDATED: "Politique globale mise à jour",
   ADMIN_USER_DEVICE_POLICY_UPDATED: "Politique utilisateur mise à jour",
+  ADMIN_ROLE_DEVICE_POLICY_APPLIED: "Politique appliquée à un rôle",
   ADMIN_USER_DEVICE_UNBOUND: "Liaison appareil réinitialisée",
   ADMIN_BUILD_REGISTERED: "Build officiel enregistré",
   ADMIN_BUILD_UPDATED: "Build officiel mis à jour",
   ADMIN_BUILD_DELETED: "Build officiel supprimé",
-  POLICY_DRY_RUN: "Observation (client sans empreinte)",
-  EMULATOR_CALIBRATION_HIT: "Calibration émulateur détectée",
   DEVICE_TYPE_BLOCKED: "Terminal refusé",
+  APP_NOT_ALLOWED_BLOCKED: "Application non autorisée",
   DEVICE_BINDING_MISMATCH_BLOCKED: "Appareil différent bloqué",
   SCREEN_PROTECTION_REQUIRED_BLOCKED: "Protection écran requise",
+  BUILD_SIGNATURE_REQUIRED_BLOCKED: "Signature build manquante",
+  BUILD_SIGNATURE_MISSING_BLOCKED: "Signature build manquante",
+  BUILD_SIGNATURE_INVALID_BLOCKED: "Signature build non reconnue",
   BUILD_SIGNATURE_REJECTED: "Signature build non reconnue",
-  BUILD_SIGNATURE_UNREGISTERED: "Build non enregistré (observation)",
-  DEVICE_INFO_REQUIRED_BLOCKED: "Empreinte terminal manquante",
+  DEVICE_AUTO_BOUND: "Appareil lié automatiquement",
 };
 
 const SHORT_DEVICE_NAMES: Record<string, string> = {
@@ -146,28 +150,22 @@ function formatAuditDetailsSummary(log: DeviceSecurityAuditLogRecord): string {
 
   const action = String(log.action || "");
 
-  if (action === "ADMIN_DEVICE_POLICY_UPDATED") {
+  if (action === "ADMIN_USER_DEVICE_POLICY_UPDATED" || action === "ADMIN_ROLE_DEVICE_POLICY_APPLIED") {
     const parts: string[] = [];
-    if (typeof d.enforceDevicePolicy === "boolean") {
-      parts.push(`Politique : ${d.enforceDevicePolicy ? "Stricte" : "Observation"}`);
+    if (typeof d.role_filter === "string" && d.role_filter) {
+      parts.push(`Rôle : ${d.role_filter === "__supervisor__" ? "Superviseur" : d.role_filter}`);
     }
-    if (typeof d.emulatorDetectionMode === "string") {
-      parts.push(
-        `Émulateurs : ${d.emulatorDetectionMode === "ENFORCE" ? "Blocage actif" : "Calibration"}`
-      );
+    if (typeof d.updated_count === "number") {
+      parts.push(`${d.updated_count} compte(s)`);
     }
-    if (typeof d.emulatorScoreThreshold === "number") {
-      parts.push(`Seuil : ${d.emulatorScoreThreshold} pts`);
-    }
-    return parts.join(" - ") || "-";
-  }
-
-  if (action === "ADMIN_USER_DEVICE_POLICY_UPDATED") {
-    const parts: string[] = [];
     const allowedRaw = d.allowed_devices ?? d.allowedDevices;
     if (Array.isArray(allowedRaw) && allowedRaw.length > 0) {
       const labels = allowedRaw.map((dt: string) => SHORT_DEVICE_NAMES[dt] || dt);
       parts.push(`Terminaux : ${labels.join(", ")}`);
+    }
+    const appsRaw = d.allowed_apps ?? d.allowedApps;
+    if (Array.isArray(appsRaw) && appsRaw.length > 0) {
+      parts.push(`Apps : ${appsRaw.join(", ")}`);
     }
     const screenshotsRaw = d.allow_screenshots ?? d.allowScreenshots;
     if (typeof screenshotsRaw === "boolean") {
@@ -242,7 +240,6 @@ function formatAuditDetailsSummary(log: DeviceSecurityAuditLogRecord): string {
 }
 
 interface DevicesOverviewResponse {
-  config: DeviceSecurityPolicyConfig;
   metrics: {
     totalUsers: number;
     observedDevices: number;
@@ -252,14 +249,10 @@ interface DevicesOverviewResponse {
     androidIdFallbackCount: number;
     byDeviceType: Record<OfficialDeviceType, number>;
     activeApkTerminals: number;
-    calibrationDaysElapsed: number;
-    calibrationTargetDays: number;
-    calibrationTargetTerminals: number;
     totalBuilds: number;
     activeBuilds: number;
     deprecatedBuilds: number;
     emulatorHits14d: number;
-    dryRunHits14d: number;
     blocked14d: number;
   };
 }
@@ -338,9 +331,18 @@ export default function DevicesPage() {
   const [analysisModalOpen, setAnalysisModalOpen] = useState(false);
   const [editUserTarget, setEditUserTarget] = useState<UserDeviceSecurityRecord | null>(null);
   const [draftAllowedDevices, setDraftAllowedDevices] = useState<OfficialDeviceType[]>([]);
+  const [draftAllowedApps, setDraftAllowedApps] = useState<string[] | null>(null);
   const [draftAllowScreenshots, setDraftAllowScreenshots] = useState(false);
   const [draftStrictBinding, setDraftStrictBinding] = useState(false);
   const [unbindTarget, setUnbindTarget] = useState<UserDeviceSecurityRecord | null>(null);
+
+  // Modale application groupée par rôle
+  const [rolePolicyOpen, setRolePolicyOpen] = useState(false);
+  const [rolePolicyTarget, setRolePolicyTarget] = useState<string>("__supervisor__");
+  const [roleDraftDevices, setRoleDraftDevices] = useState<OfficialDeviceType[]>(["WEB_BROWSER", "TABLET"]);
+  const [roleDraftApps, setRoleDraftApps] = useState<string[] | null>(null);
+  const [roleDraftScreenshotsMode, setRoleDraftScreenshotsMode] = useState<"keep" | "allow" | "block">("keep");
+  const [roleDraftBindingMode, setRoleDraftBindingMode] = useState<"keep" | "enable" | "disable">("keep");
 
   const [addBuildOpen, setAddBuildOpen] = useState(false);
   const [buildClientType, setBuildClientType] = useState<"APK" | "DESKTOP">("DESKTOP");
@@ -359,6 +361,7 @@ export default function DevicesPage() {
   const { data: usersData, isLoading: loadingUsers } = useQuery<{
     users: UserDeviceSecurityRecord[];
     roleOptions?: DeviceRoleFilterOption[];
+    appCatalog?: DynamicAppOption[];
   }>({
     queryKey: ["/api/superadmin/devices/users"],
     queryFn: () => apiRequest({ url: "/api/superadmin/devices/users", method: "GET" }),
@@ -400,36 +403,11 @@ export default function DevicesPage() {
     void queryClient.invalidateQueries({ queryKey: ["/api/superadmin/devices/audit"] });
   };
 
-  const updateConfigMutation = useMutation({
-    mutationFn: (payload: {
-      enforceDevicePolicy?: boolean;
-      emulatorDetectionMode?: EmulatorDetectionMode;
-    }) =>
-      apiRequest({
-        url: "/api/superadmin/devices/config",
-        method: "PUT",
-        data: payload,
-      }),
-    onSuccess: () => {
-      invalidateAllDeviceQueries();
-      toast({
-        title: "Politique mise à jour",
-        description: "Les règles globales de sécurité terminaux ont été enregistrées.",
-      });
-    },
-    onError: (err: any) => {
-      toast({
-        title: "Erreur de mise à jour",
-        description: err?.message || "Impossible de modifier la politique globale.",
-        variant: "destructive",
-      });
-    },
-  });
-
   const patchUserMutation = useMutation({
     mutationFn: (payload: {
       userId: number;
       allowedDevices?: OfficialDeviceType[];
+      allowedApps?: string[] | null;
       allowScreenshots?: boolean;
       strictDeviceBinding?: boolean;
     }) =>
@@ -438,6 +416,7 @@ export default function DevicesPage() {
         method: "PATCH",
         data: {
           allowedDevices: payload.allowedDevices,
+          ...(payload.allowedApps !== undefined ? { allowedApps: payload.allowedApps } : {}),
           allowScreenshots: payload.allowScreenshots,
           strictDeviceBinding: payload.strictDeviceBinding,
         },
@@ -447,13 +426,43 @@ export default function DevicesPage() {
       setEditUserTarget(null);
       toast({
         title: "Politique utilisateur appliquée",
-        description: "La configuration terminal a été sauvegardée et synchronisée en temps réel.",
+        description: "La configuration terminal et applications a été sauvegardée.",
       });
     },
     onError: (err: any) => {
       toast({
         title: "Erreur",
         description: err?.message || "Impossible de mettre à jour cet utilisateur.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const applyRolePolicyMutation = useMutation({
+    mutationFn: (payload: {
+      roleFilter: string;
+      allowedDevices: OfficialDeviceType[];
+      allowedApps: string[] | null;
+      allowScreenshots?: boolean;
+      strictDeviceBinding?: boolean;
+    }) =>
+      apiRequest<{ ok: boolean; updatedCount: number }>({
+        url: "/api/superadmin/devices/roles/apply",
+        method: "POST",
+        data: payload,
+      }),
+    onSuccess: (res) => {
+      invalidateAllDeviceQueries();
+      setRolePolicyOpen(false);
+      toast({
+        title: "Politique appliquée au rôle",
+        description: `${res?.updatedCount ?? 0} compte(s) mis à jour et synchronisés.`,
+      });
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Erreur",
+        description: err?.message || "Impossible d'appliquer cette politique au rôle.",
         variant: "destructive",
       });
     },
@@ -565,7 +574,6 @@ export default function DevicesPage() {
   const users = usersData?.users ?? [];
   const builds = buildsData?.builds ?? [];
   const auditLogs = auditData?.logs ?? [];
-  const config = overviewData?.config;
   const metrics = overviewData?.metrics;
 
   const dynamicRoleOptions = useMemo<DeviceRoleFilterOption[]>(() => {
@@ -643,23 +651,111 @@ export default function DevicesPage() {
   const usersWindow = useVirtualTableWindow(filteredUsers, { rowHeight: 58, overscan: 8 });
   const auditWindow = useVirtualTableWindow(auditLogs, { rowHeight: 52, overscan: 8 });
 
+  const dynamicAppCatalog = useMemo<DynamicAppOption[]>(() => {
+    if (Array.isArray(usersData?.appCatalog) && usersData.appCatalog.length > 0) {
+      return usersData.appCatalog;
+    }
+    return CLIENT_APP_REGISTRY.map((def) => ({
+      key: def.key,
+      label: def.label,
+      channel: def.channel,
+      domain: def.domain,
+      domainLabel: formatDomainLabel(def.domain),
+      badgeClass: def.badgeClass,
+    }));
+  }, [usersData?.appCatalog]);
+
+  const appLabelByKey = useMemo(() => {
+    const map = new Map<string, DynamicAppOption>();
+    for (const app of dynamicAppCatalog) {
+      map.set(app.key.toLowerCase(), app);
+    }
+    return map;
+  }, [dynamicAppCatalog]);
+
+  // Helper de cohérence bidirectionnelle Supports <-> Applications (partagé modale Utilisateur et Rôle)
+  const toggleCoupledDevice = (
+    dt: OfficialDeviceType,
+    currentDevices: OfficialDeviceType[],
+    currentApps: string[] | null,
+    setDevices: (next: OfficialDeviceType[]) => void,
+    setApps: (next: string[] | null) => void,
+    isSuperAdminTarget: boolean
+  ) => {
+    let nextDevices: OfficialDeviceType[];
+    if (currentDevices.includes(dt)) {
+      if (isSuperAdminTarget && (dt === "WEB_BROWSER" || dt === "DESKTOP_APP")) return;
+      if (currentDevices.length <= 1) return;
+      nextDevices = currentDevices.filter((item) => item !== dt);
+    } else {
+      nextDevices = [...currentDevices, dt];
+    }
+    const reconciled = reconcileDevicesAndApps({
+      allowedDevices: nextDevices,
+      allowedApps: currentApps,
+      catalog: dynamicAppCatalog,
+      isSuperAdmin: isSuperAdminTarget,
+    });
+    setDevices(reconciled.allowedDevices);
+    setApps(reconciled.allowedApps);
+  };
+
+  const toggleCoupledApp = (
+    app: DynamicAppOption,
+    currentDevices: OfficialDeviceType[],
+    currentApps: string[] | null,
+    setDevices: (next: OfficialDeviceType[]) => void,
+    setApps: (next: string[] | null) => void,
+    isSuperAdminTarget: boolean
+  ) => {
+    const key = app.key.toLowerCase();
+    // Si le mode "Toutes apps" était actif, partir des apps actuellement compatibles
+    const baseApps =
+      currentApps !== null
+        ? [...currentApps]
+        : dynamicAppCatalog
+            .filter((item) => isAppCompatibleWithDevices(item.channel, currentDevices))
+            .map((item) => item.key.toLowerCase());
+
+    const isSelected = baseApps.includes(key);
+    let nextDevices = [...currentDevices];
+    let nextApps: string[];
+
+    if (isSelected) {
+      if (isSuperAdminTarget && key === "web") return;
+      nextApps = baseApps.filter((k) => k !== key);
+    } else {
+      nextApps = [...baseApps, key];
+      // Cohérence automatique : cocher une app active son support physique si absent
+      if (app.channel === "web" && !nextDevices.includes("WEB_BROWSER")) {
+        nextDevices.push("WEB_BROWSER");
+      } else if (app.channel === "desktop" && !nextDevices.includes("DESKTOP_APP")) {
+        nextDevices.push("DESKTOP_APP");
+      } else if (
+        app.channel === "apk" &&
+        !nextDevices.includes("PHONE") &&
+        !nextDevices.includes("TABLET")
+      ) {
+        nextDevices.push("PHONE", "TABLET");
+      }
+    }
+
+    const reconciled = reconcileDevicesAndApps({
+      allowedDevices: nextDevices,
+      allowedApps: nextApps.length > 0 ? nextApps : null,
+      catalog: dynamicAppCatalog,
+      isSuperAdmin: isSuperAdminTarget,
+    });
+    setDevices(reconciled.allowedDevices);
+    setApps(reconciled.allowedApps);
+  };
+
   const openEditUserModal = (u: UserDeviceSecurityRecord) => {
     setEditUserTarget(u);
     setDraftAllowedDevices([...u.allowedDevices]);
+    setDraftAllowedApps(u.allowedApps ? [...u.allowedApps] : null);
     setDraftAllowScreenshots(u.allowScreenshots);
     setDraftStrictBinding(u.strictDeviceBinding);
-  };
-
-  const toggleDraftDevice = (dt: OfficialDeviceType) => {
-    setDraftAllowedDevices((prev) => {
-      if (prev.includes(dt)) {
-        // Garde-fou anti-lockout : un SuperAdmin conserve toujours WEB_BROWSER et DESKTOP_APP
-        if (editUserTarget?.isSuperAdmin && (dt === "WEB_BROWSER" || dt === "DESKTOP_APP")) return prev;
-        if (prev.length <= 1) return prev;
-        return prev.filter((item) => item !== dt);
-      }
-      return [...prev, dt];
-    });
   };
 
   return (
@@ -679,6 +775,17 @@ export default function DevicesPage() {
             type="button"
             variant="outline"
             size="sm"
+            onClick={() => setRolePolicyOpen(true)}
+            className="gap-1.5 whitespace-nowrap shrink-0 bg-card hover:bg-muted/60"
+            title="Appliquer une politique terminaux et applications à tout un rôle"
+          >
+            <Users className="h-4 w-4 text-emerald-700 shrink-0" />
+            Appliquer par rôle
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={() => setAnalysisModalOpen(true)}
             className="gap-1.5 whitespace-nowrap shrink-0 bg-card hover:bg-muted/60"
             title="Voir l'analyse synthétique des terminaux"
@@ -694,78 +801,6 @@ export default function DevicesPage() {
             <Plus className="h-4 w-4 mr-1.5 shrink-0" />
             Enregistrer un build
           </Button>
-        </div>
-      </div>
-
-      {/* Bandeau de pilotage global : ENFORCE_DEVICE_POLICY et EMULATOR_DETECTION_MODE */}
-      <div className="bg-card rounded-lg border border-border shadow-2xs p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-4 min-w-0">
-          <div className="flex items-center gap-2.5">
-            <Switch
-              id="toggle-enforce-policy"
-              checked={Boolean(config?.enforceDevicePolicy)}
-              disabled={updateConfigMutation.isPending || config?.envEnforceOverride != null}
-              onCheckedChange={(checked) =>
-                updateConfigMutation.mutate({ enforceDevicePolicy: checked })
-              }
-            />
-            <div className="min-w-0">
-              <Label htmlFor="toggle-enforce-policy" className="text-xs font-semibold cursor-pointer flex items-center gap-1.5">
-                <span>Politique terminaux :</span>
-                <Badge
-                  variant="outline"
-                  className={
-                    config?.enforceDevicePolicy
-                      ? "bg-red-50 text-red-700 border-red-200 text-[10px]"
-                      : "bg-amber-50 text-amber-800 border-amber-200 text-[10px]"
-                  }
-                >
-                  {config?.enforceDevicePolicy ? "STRICTE (ENFORCE)" : "OBSERVATION (DRY-RUN)"}
-                </Badge>
-              </Label>
-              <p className="text-[11px] text-muted-foreground">
-                {config?.envEnforceOverride != null
-                  ? "Verrouillé par la variable serveur ENFORCE_DEVICE_POLICY."
-                  : config?.enforceDevicePolicy
-                    ? "Bloque les terminaux, builds non signés et clients sans protection d'écran."
-                    : "Journalise sans bloquer les APK et Desktop existants pendant la transition."}
-              </p>
-            </div>
-          </div>
-
-          <div className="hidden xl:block h-8 w-px bg-border" aria-hidden />
-
-          <div className="flex items-center gap-2.5">
-            <Switch
-              id="toggle-emulator-enforce"
-              checked={config?.emulatorDetectionMode === "ENFORCE"}
-              disabled={updateConfigMutation.isPending || config?.envEmulatorModeOverride != null}
-              onCheckedChange={(checked) =>
-                updateConfigMutation.mutate({
-                  emulatorDetectionMode: checked ? "ENFORCE" : "CALIBRATION",
-                })
-              }
-            />
-            <div className="min-w-0">
-              <Label htmlFor="toggle-emulator-enforce" className="text-xs font-semibold cursor-pointer flex items-center gap-1.5">
-                <span>Détection émulateurs :</span>
-                <Badge
-                  variant="outline"
-                  className={
-                    config?.emulatorDetectionMode === "ENFORCE"
-                      ? "bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px]"
-                      : "bg-sky-50 text-sky-700 border-sky-200 text-[10px]"
-                  }
-                >
-                  {config?.emulatorDetectionMode === "ENFORCE" ? "BLOCAGE ACTIF" : "CALIBRATION"}
-                </Badge>
-              </Label>
-              <p className="text-[11px] text-muted-foreground">
-                Calibration : {metrics?.calibrationDaysElapsed ?? 0}/{metrics?.calibrationTargetDays ?? 14} j •{" "}
-                {metrics?.activeApkTerminals ?? 0}/{metrics?.calibrationTargetTerminals ?? 50} terminaux APK actifs (seuil {config?.emulatorScoreThreshold ?? 60} pts)
-              </p>
-            </div>
-          </div>
         </div>
       </div>
 
@@ -980,23 +1015,47 @@ export default function DevicesPage() {
                                   </div>
                                 </td>
                                 <td className="px-3 py-2">
-                                  <div className="flex flex-wrap gap-1 overflow-hidden max-h-[42px]">
-                                    {u.allowedDevices.map((dt) => (
-                                      <span
-                                        key={dt}
-                                        className="inline-flex items-center px-1.5 py-0.5 rounded bg-muted text-foreground text-[10px] font-medium whitespace-nowrap"
-                                      >
-                                        {dt === "WEB_BROWSER"
-                                          ? "Web"
-                                          : dt === "DESKTOP_APP"
-                                            ? "Desktop"
-                                            : dt === "PHONE"
-                                              ? "Tél."
-                                              : dt === "TABLET"
-                                                ? "Tab."
-                                                : "Ému."}
-                                      </span>
-                                    ))}
+                                  <div className="flex flex-col gap-1 overflow-hidden max-h-[44px]">
+                                    <div className="flex flex-wrap gap-1">
+                                      {u.allowedDevices.map((dt) => (
+                                        <span
+                                          key={dt}
+                                          className="inline-flex items-center px-1.5 py-0.5 rounded bg-muted text-foreground text-[10px] font-medium whitespace-nowrap"
+                                        >
+                                          {dt === "WEB_BROWSER"
+                                            ? "Web"
+                                            : dt === "DESKTOP_APP"
+                                              ? "Desktop"
+                                              : dt === "PHONE"
+                                                ? "Tél."
+                                                : dt === "TABLET"
+                                                  ? "Tab."
+                                                  : "Ému."}
+                                        </span>
+                                      ))}
+                                    </div>
+                                    {Array.isArray(u.allowedApps) && u.allowedApps.length > 0 && (
+                                      <div className="flex flex-wrap gap-1">
+                                        {u.allowedApps.slice(0, 2).map((appKey) => {
+                                          const app = appLabelByKey.get(appKey.toLowerCase());
+                                          return (
+                                            <span
+                                              key={appKey}
+                                              className={`inline-flex items-center px-1.5 py-0 rounded border text-[9px] font-semibold whitespace-nowrap ${
+                                                app?.badgeClass || "bg-sky-50 text-sky-800 border-sky-200"
+                                              }`}
+                                            >
+                                              {app?.label || appKey}
+                                            </span>
+                                          );
+                                        })}
+                                        {u.allowedApps.length > 2 && (
+                                          <span className="text-[9px] text-muted-foreground font-medium">
+                                            +{u.allowedApps.length - 2}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
                                   </div>
                                 </td>
                                 <td className="px-3 py-2 text-center">
@@ -1233,12 +1292,12 @@ export default function DevicesPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Tous les événements</SelectItem>
-                <SelectItem value="POLICY_DRY_RUN">Observation (POLICY_DRY_RUN)</SelectItem>
-                <SelectItem value="EMULATOR_CALIBRATION_HIT">Calibration émulateur</SelectItem>
                 <SelectItem value="DEVICE_TYPE_BLOCKED">Terminal bloqué</SelectItem>
+                <SelectItem value="APP_NOT_ALLOWED_BLOCKED">Application refusée</SelectItem>
                 <SelectItem value="DEVICE_BINDING_MISMATCH_BLOCKED">Appareil non lié bloqué</SelectItem>
                 <SelectItem value="SCREEN_PROTECTION_REQUIRED_BLOCKED">Protection écran requise</SelectItem>
                 <SelectItem value="ADMIN_USER_DEVICE_POLICY_UPDATED">Actions Admin (Utilisateurs)</SelectItem>
+                <SelectItem value="ADMIN_ROLE_DEVICE_POLICY_APPLIED">Actions Admin (Par rôle)</SelectItem>
                 <SelectItem value="ADMIN_BUILD_REGISTERED">Actions Admin (Builds)</SelectItem>
               </SelectContent>
             </Select>
@@ -1408,7 +1467,7 @@ export default function DevicesPage() {
                 {loadingOverview ? "-" : metrics?.activeBuilds ?? 0}
               </div>
               <div className="text-[11px] text-muted-foreground">
-                Dépréciés : {metrics?.deprecatedBuilds ?? 0} • Dry-run (14j) : {metrics?.dryRunHits14d ?? 0}
+                Dépréciés : {metrics?.deprecatedBuilds ?? 0} • Bloqués (14j) : {metrics?.blocked14d ?? 0}
               </div>
             </div>
           </div>
@@ -1421,20 +1480,20 @@ export default function DevicesPage() {
         </DialogContent>
       </Dialog>
 
-      {/* MODALE : CONFIGURER LES TERMINAUX D'UN UTILISATEUR */}
+      {/* MODALE : CONFIGURER LES TERMINAUX ET APPLICATIONS D'UN UTILISATEUR */}
       <Dialog open={Boolean(editUserTarget)} onOpenChange={(o) => !o && setEditUserTarget(null)}>
-        <DialogContent className="w-[95vw] sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-xl">
+        <DialogContent className="w-[95vw] sm:max-w-lg max-h-[90dvh] overflow-y-auto rounded-xl">
           <DialogHeader>
             <DialogTitle>Politique terminal - {editUserTarget?.username}</DialogTitle>
             <DialogDescription>
-              Définissez les types de terminaux autorisés, la protection anti-capture et la liaison stricte.
+              Les supports physiques et les applications autorisées se synchronisent automatiquement pour éviter toute contradiction.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-2">
             <div className="space-y-2">
               <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Terminaux autorisés
+                1. Supports physiques autorisés
               </Label>
               <div className="space-y-2 rounded-lg border border-border p-3">
                 {OFFICIAL_DEVICE_TYPES.map((dt) => {
@@ -1451,7 +1510,16 @@ export default function DevicesPage() {
                         <Checkbox
                           checked={checked}
                           disabled={locked}
-                          onCheckedChange={() => toggleDraftDevice(dt)}
+                          onCheckedChange={() =>
+                            toggleCoupledDevice(
+                              dt,
+                              draftAllowedDevices,
+                              draftAllowedApps,
+                              setDraftAllowedDevices,
+                              setDraftAllowedApps,
+                              Boolean(editUserTarget?.isSuperAdmin)
+                            )
+                          }
                         />
                         <span>{DEVICE_TYPE_LABELS[dt]}</span>
                         {locked && (
@@ -1464,6 +1532,79 @@ export default function DevicesPage() {
                     </label>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  2. Applications autorisées (APK, Desktop, Web)
+                </Label>
+                <button
+                  type="button"
+                  className="text-[11px] font-medium text-emerald-700 hover:underline whitespace-nowrap"
+                  onClick={() =>
+                    setDraftAllowedApps((prev) =>
+                      prev === null
+                        ? dynamicAppCatalog
+                            .filter((a) => isAppCompatibleWithDevices(a.channel, draftAllowedDevices))
+                            .map((a) => a.key.toLowerCase())
+                        : null
+                    )
+                  }
+                >
+                  {draftAllowedApps === null ? "Restreindre par application" : "Tout autoriser (selon supports)"}
+                </button>
+              </div>
+              <div className="space-y-2 rounded-lg border border-border p-3">
+                {draftAllowedApps === null ? (
+                  <p className="text-xs text-muted-foreground">
+                    Toutes les applications compatibles avec les supports cochés ci-dessus sont autorisées automatiquement. Cliquez sur « Restreindre par application » pour cibler un APK ou logiciel précis.
+                  </p>
+                ) : (
+                  dynamicAppCatalog.map((app) => {
+                    const key = app.key.toLowerCase();
+                    const compatible = isAppCompatibleWithDevices(app.channel, draftAllowedDevices);
+                    const checked = draftAllowedApps.includes(key);
+                    const locked = Boolean(editUserTarget?.isSuperAdmin && key === "web");
+                    return (
+                      <label
+                        key={app.key}
+                        className={`flex items-center justify-between gap-2 text-sm ${
+                          locked ? "opacity-80 cursor-not-allowed" : "cursor-pointer"
+                        } ${!compatible && !checked ? "opacity-60" : ""}`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Checkbox
+                            checked={checked}
+                            disabled={locked}
+                            onCheckedChange={() =>
+                              toggleCoupledApp(
+                                app,
+                                draftAllowedDevices,
+                                draftAllowedApps,
+                                setDraftAllowedDevices,
+                                setDraftAllowedApps,
+                                Boolean(editUserTarget?.isSuperAdmin)
+                              )
+                            }
+                          />
+                          <span className="truncate font-medium">{app.label}</span>
+                          {!compatible && (
+                            <span className="text-[10px] text-muted-foreground whitespace-nowrap">
+                              (active le support au clic)
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded border font-semibold whitespace-nowrap ${app.badgeClass}`}
+                        >
+                          {app.domainLabel}
+                        </span>
+                      </label>
+                    );
+                  })
+                )}
               </div>
             </div>
 
@@ -1505,6 +1646,7 @@ export default function DevicesPage() {
                 patchUserMutation.mutate({
                   userId: editUserTarget.id,
                   allowedDevices: draftAllowedDevices,
+                  allowedApps: draftAllowedApps,
                   allowScreenshots: draftAllowScreenshots,
                   strictDeviceBinding: draftStrictBinding,
                 });
@@ -1512,6 +1654,200 @@ export default function DevicesPage() {
             >
               <CheckCircle2 className="h-4 w-4 mr-1.5" />
               Enregistrer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODALE : APPLIQUER UNE POLITIQUE TERMINAUX ET APPLICATIONS PAR RÔLE */}
+      <Dialog open={rolePolicyOpen} onOpenChange={setRolePolicyOpen}>
+        <DialogContent className="w-[95vw] sm:max-w-lg max-h-[90dvh] overflow-y-auto rounded-xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Users className="h-5 w-5 text-emerald-700 shrink-0" />
+              Appliquer par rôle
+            </DialogTitle>
+            <DialogDescription>
+              Définissez les supports et applications autorisés pour tous les comptes d&apos;un rôle en un clic (hors comptes SuperAdmin protégés).
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Rôle cible
+              </Label>
+              <Select value={rolePolicyTarget} onValueChange={setRolePolicyTarget}>
+                <SelectTrigger className="h-9 text-sm bg-background">
+                  <SelectValue placeholder="Choisir un rôle" />
+                </SelectTrigger>
+                <SelectContent>
+                  {dynamicRoleOptions.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label} ({opt.count})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                1. Supports physiques autorisés
+              </Label>
+              <div className="space-y-2 rounded-lg border border-border p-3">
+                {OFFICIAL_DEVICE_TYPES.map((dt) => {
+                  const checked = roleDraftDevices.includes(dt);
+                  return (
+                    <label key={dt} className="flex items-center justify-between gap-2 text-sm cursor-pointer">
+                      <div className="flex items-center gap-2">
+                        <Checkbox
+                          checked={checked}
+                          onCheckedChange={() =>
+                            toggleCoupledDevice(
+                              dt,
+                              roleDraftDevices,
+                              roleDraftApps,
+                              setRoleDraftDevices,
+                              setRoleDraftApps,
+                              false
+                            )
+                          }
+                        />
+                        <span>{DEVICE_TYPE_LABELS[dt]}</span>
+                      </div>
+                      <span className="text-[11px] font-mono text-muted-foreground">{dt}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  2. Applications autorisées
+                </Label>
+                <button
+                  type="button"
+                  className="text-[11px] font-medium text-emerald-700 hover:underline whitespace-nowrap"
+                  onClick={() =>
+                    setRoleDraftApps((prev) =>
+                      prev === null
+                        ? dynamicAppCatalog
+                            .filter((a) => isAppCompatibleWithDevices(a.channel, roleDraftDevices))
+                            .map((a) => a.key.toLowerCase())
+                        : null
+                    )
+                  }
+                >
+                  {roleDraftApps === null ? "Restreindre par application" : "Tout autoriser (selon supports)"}
+                </button>
+              </div>
+              <div className="space-y-2 rounded-lg border border-border p-3">
+                {roleDraftApps === null ? (
+                  <p className="text-xs text-muted-foreground">
+                    Toutes les applications compatibles avec les supports sélectionnés seront autorisées pour ce rôle.
+                  </p>
+                ) : (
+                  dynamicAppCatalog.map((app) => {
+                    const key = app.key.toLowerCase();
+                    const compatible = isAppCompatibleWithDevices(app.channel, roleDraftDevices);
+                    const checked = roleDraftApps.includes(key);
+                    return (
+                      <label
+                        key={app.key}
+                        className={`flex items-center justify-between gap-2 text-sm cursor-pointer ${
+                          !compatible && !checked ? "opacity-60" : ""
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Checkbox
+                            checked={checked}
+                            onCheckedChange={() =>
+                              toggleCoupledApp(
+                                app,
+                                roleDraftDevices,
+                                roleDraftApps,
+                                setRoleDraftDevices,
+                                setRoleDraftApps,
+                                false
+                              )
+                            }
+                          />
+                          <span className="truncate font-medium">{app.label}</span>
+                        </div>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded border font-semibold whitespace-nowrap ${app.badgeClass}`}
+                        >
+                          {app.domainLabel}
+                        </span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium">Captures d&apos;écran</Label>
+                <Select
+                  value={roleDraftScreenshotsMode}
+                  onValueChange={(v) => setRoleDraftScreenshotsMode(v as "keep" | "allow" | "block")}
+                >
+                  <SelectTrigger className="h-9 text-xs bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="keep">Conserver l&apos;existant</SelectItem>
+                    <SelectItem value="block">Bloquer (recommandé)</SelectItem>
+                    <SelectItem value="allow">Autoriser</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium">Liaison stricte</Label>
+                <Select
+                  value={roleDraftBindingMode}
+                  onValueChange={(v) => setRoleDraftBindingMode(v as "keep" | "enable" | "disable")}
+                >
+                  <SelectTrigger className="h-9 text-xs bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="keep">Conserver l&apos;existant</SelectItem>
+                    <SelectItem value="enable">Activer</SelectItem>
+                    <SelectItem value="disable">Désactiver</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setRolePolicyOpen(false)}>
+              Annuler
+            </Button>
+            <Button
+              disabled={applyRolePolicyMutation.isPending || !rolePolicyTarget}
+              className="bg-emerald-700 hover:bg-emerald-800 text-white"
+              onClick={() =>
+                applyRolePolicyMutation.mutate({
+                  roleFilter: rolePolicyTarget,
+                  allowedDevices: roleDraftDevices,
+                  allowedApps: roleDraftApps,
+                  ...(roleDraftScreenshotsMode !== "keep"
+                    ? { allowScreenshots: roleDraftScreenshotsMode === "allow" }
+                    : {}),
+                  ...(roleDraftBindingMode !== "keep"
+                    ? { strictDeviceBinding: roleDraftBindingMode === "enable" }
+                    : {}),
+                })
+              }
+            >
+              <CheckCircle2 className="h-4 w-4 mr-1.5" />
+              Appliquer au rôle
             </Button>
           </DialogFooter>
         </DialogContent>

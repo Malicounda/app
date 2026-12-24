@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import { storage } from '../../storage.js';
 import { getJwtSecret } from '../../lib/securitySecrets.js';
 import { verifyActiveSessionForUser } from '../../lib/singleSession.js';
-import { getDeviceSecurityConfig, getUserTokenVersion } from '../../lib/deviceSecurity.js';
+import { getUserTokenVersion } from '../../lib/deviceSecurity.js';
 
 async function resolveSuperAdminOnce(req: Request, userId: number): Promise<boolean> {
   const cached = (req as any).__superAdminChecked as { userId: number; value: boolean } | undefined;
@@ -48,29 +48,25 @@ export const isAuthenticated = async (req: Request, res: Response, next: NextFun
             });
           }
 
-          // Vérification token_version (en mode strict ou dès que le claim est présent dans le JWT)
+          // Vérification stricte de token_version (révocation instantanée et rejet des anciens JWT sans version)
           if (process.env.NODE_ENV !== 'test') {
             try {
               const hasVersionClaim =
                 typeof decoded.token_version === 'number' &&
                 Number.isInteger(decoded.token_version) &&
                 decoded.token_version > 0;
-              if (hasVersionClaim) {
-                const currentVersion = await getUserTokenVersion(jwtUserId);
-                if (decoded.token_version !== currentVersion) {
-                  return res.status(401).json({
-                    code: 'TOKEN_OUTDATED',
-                    message: 'Session expirée suite à une mise à jour de sécurité, veuillez vous reconnecter.',
-                  });
-                }
-              } else {
-                const cfg = await getDeviceSecurityConfig();
-                if (cfg.enforceDevicePolicy) {
-                  return res.status(401).json({
-                    code: 'TOKEN_OUTDATED',
-                    message: 'Session expirée suite à une mise à jour de sécurité, veuillez vous reconnecter.',
-                  });
-                }
+              if (!hasVersionClaim) {
+                return res.status(401).json({
+                  code: 'TOKEN_OUTDATED',
+                  message: 'Session expirée suite à une mise à jour de sécurité, veuillez vous reconnecter.',
+                });
+              }
+              const currentVersion = await getUserTokenVersion(jwtUserId);
+              if (decoded.token_version !== currentVersion) {
+                return res.status(401).json({
+                  code: 'TOKEN_OUTDATED',
+                  message: 'Session expirée suite à une mise à jour de sécurité, veuillez vous reconnecter.',
+                });
               }
             } catch {
               // Ne pas bloquer en cas d'erreur transitoire de cache/DB
