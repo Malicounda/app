@@ -2225,8 +2225,11 @@ export const updateAlertStatus = async (req: Request, res: Response, next: NextF
         const rawNote = typeof (req.body as any)?.note === 'string' ? (req.body as any).note.trim() : '';
         const cleanNote = rawNote ? rawNote.slice(0, 500) : null;
 
-        // Vérifier que l'utilisateur est SuperAdmin ou Superviseur
+        // Vérifier que l'utilisateur est SuperAdmin, Admin, Superviseur ou Agent territorial habilité
         const isSuperAdmin = await storage.isSuperAdmin(authenticatedUser.id).catch(() => false);
+        const roleLower = String(authenticatedUser.role || '').toLowerCase();
+        const isAdminUser = roleLower === 'admin';
+        const isTerritorialAgent = roleLower === 'agent' || roleLower === 'sub-agent';
         let isSupervisorUser = false;
         let supervisorProfile: {
             region: string | null;
@@ -2266,8 +2269,8 @@ export const updateAlertStatus = async (req: Request, res: Response, next: NextF
             };
         }
 
-        if (!isSuperAdmin && !isSupervisorUser) {
-            return res.status(403).json({ message: "Action réservée aux superviseurs habilités." });
+        if (!isSuperAdmin && !isAdminUser && !isSupervisorUser && !isTerritorialAgent) {
+            return res.status(403).json({ message: "Action réservée aux administrateurs, superviseurs et agents habilités." });
         }
 
         // Charger l'alerte cible
@@ -2282,19 +2285,28 @@ export const updateAlertStatus = async (req: Request, res: Response, next: NextF
             return res.status(404).json({ message: "Alerte introuvable." });
         }
 
-        // Vérifier que l'alerte relève bien de la circonscription du Superviseur
-        if (!isSuperAdmin && supervisorProfile) {
-            const inZone = alertMatchesSupervisorZone(
-                {
-                    region: existingAlert.region ?? null,
-                    departement: existingAlert.departement ?? null,
-                    commune: existingAlert.commune ?? null,
-                    arrondissement: existingAlert.arrondissement ?? null,
-                },
-                supervisorProfile
-            );
-            if (!inZone) {
-                return res.status(403).json({ message: "Cette alerte ne relève pas de votre circonscription." });
+        // Vérifier que l'alerte relève bien de la circonscription du Superviseur ou de l'agent territorial
+        if (!isSuperAdmin && !isAdminUser) {
+            const notifCheck: any[] = await db.execute(sql`
+                SELECT 1 FROM notifications
+                WHERE alert_id = ${numericAlertId} AND user_id = ${authenticatedUser.id}
+                LIMIT 1
+            ` as any);
+            const hasDirectNotif = Array.isArray(notifCheck) ? notifCheck.length > 0 : Boolean((notifCheck as any)?.rows?.length);
+
+            if (!hasDirectNotif && supervisorProfile) {
+                const inZone = alertMatchesSupervisorZone(
+                    {
+                        region: existingAlert.region ?? null,
+                        departement: existingAlert.departement ?? null,
+                        commune: existingAlert.commune ?? null,
+                        arrondissement: existingAlert.arrondissement ?? null,
+                    },
+                    supervisorProfile
+                );
+                if (!inZone) {
+                    return res.status(403).json({ message: "Cette alerte ne relève pas de votre circonscription." });
+                }
             }
         }
 

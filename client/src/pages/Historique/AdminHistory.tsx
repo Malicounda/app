@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { DatePickerInput } from "@/components/ui/date-input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -782,95 +782,110 @@ export default function AdminHistory() {
   };
 
   return (
-    <div className="space-y-6">
-        <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-3">
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 w-full sm:w-fit overflow-x-auto">
-            <button
-              type="button"
-              onClick={() => setJournalView("activity")}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-all ${
-                journalView === "activity"
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
-              }`}
-            >
-              <Clock className="h-4 w-4" />
-              Journal d&apos;activités métier
-              <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                {systemHistory.length}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setJournalView("security")}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-all ${
-                journalView === "security"
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
-              }`}
-            >
-              <ShieldCheck className="h-4 w-4 text-emerald-700" />
-              Journal Sécurité, Surcharge et Système
-              {openSecurityAlertsCount > 0 && (
-                <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-red-600 text-white font-bold">
-                  {openSecurityAlertsCount}
+    <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 max-w-full overflow-x-auto">
+              <button
+                type="button"
+                onClick={() => setJournalView("activity")}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-all ${
+                  journalView === "activity"
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
+                }`}
+              >
+                <Clock className="h-4 w-4" />
+                Journal d&apos;activités métier
+                <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                  {systemHistory.length}
                 </span>
-              )}
-            </button>
+              </button>
+              <button
+                type="button"
+                onClick={() => setJournalView("security")}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-all ${
+                  journalView === "security"
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
+                }`}
+              >
+                <ShieldCheck className="h-4 w-4 text-emerald-700" />
+                Journal Sécurité, Surcharge et Système
+                {openSecurityAlertsCount > 0 && (
+                  <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-red-600 text-white font-bold">
+                    {openSecurityAlertsCount}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {journalView === "activity" && (
+              <h2 className="text-base font-bold text-slate-900 whitespace-nowrap">
+                Activités du système
+              </h2>
+            )}
           </div>
 
-          {journalView === "activity" && showExportCsv && (
-            <Button
-              type="button"
-              size="sm"
-              disabled={!canExportCsv}
-              title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
-              onClick={handleExportSystemWorkbook}
-              className="gap-2 bg-emerald-700 hover:bg-emerald-800 text-white self-start sm:self-auto"
-            >
-              <Download className="h-4 w-4" />
-              Exporter tout (Classeur)
-            </Button>
+          {journalView === "activity" && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {currentTab !== 'infractions' && (
+                <>
+                  {serverTotalHistory > systemHistory.length && historyLimit < 2000 && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setHistoryLimit((prev) => Math.min(2000, prev + 500))}
+                      disabled={isHistoryFetching}
+                      className="bg-white whitespace-nowrap shrink-0"
+                    >
+                      Charger +500
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={selectAllVisible}
+                    disabled={sortedHistory.length === 0}
+                    className="bg-white whitespace-nowrap shrink-0"
+                  >
+                    {allSelectedOnPage ? "Tout désélectionner" : "Tout sélectionner"}
+                  </Button>
+                  {selectedIds.size > 0 && (
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      onClick={requestDeleteSelected}
+                      disabled={isDeleting}
+                      className="whitespace-nowrap shrink-0"
+                    >
+                      {isDeleting ? 'Suppression...' : `Supprimer (${selectedIds.size})`}
+                    </Button>
+                  )}
+                </>
+              )}
+              {showExportCsv && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={!canExportCsv}
+                  title={!canExportCsv ? "Export désactivé par l'administrateur" : undefined}
+                  onClick={handleExportSystemWorkbook}
+                  className="gap-2 bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap shrink-0"
+                >
+                  <Download className="h-4 w-4" />
+                  Exporter tout (Classeur)
+                </Button>
+              )}
+            </div>
           )}
         </div>
 
       {journalView === "security" ? (
         <SecurityEventsJournal canExport={showExportCsv && canExportCsv} />
       ) : (
-      <Card className="overflow-hidden border-0 shadow-md min-w-0">
-        <CardHeader className="p-4 sm:p-6 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <CardTitle>Activités du système</CardTitle>
-            <CardDescription>
-              Consultez l&apos;historique des actions effectuées sur la plateforme ({filteredHistory.length}
-              {serverTotalHistory > systemHistory.length ? ` / ${serverTotalHistory}` : ""} événement(s))
-            </CardDescription>
-          </div>
-          {currentTab !== 'infractions' && (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {serverTotalHistory > systemHistory.length && historyLimit < 2000 && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setHistoryLimit((prev) => Math.min(2000, prev + 500))}
-                  disabled={isHistoryFetching}
-                  className="whitespace-nowrap"
-                >
-                  Charger +500
-                </Button>
-              )}
-              <Button size="sm" variant="outline" onClick={selectAllVisible} disabled={sortedHistory.length === 0}>
-                {allSelectedOnPage ? "Tout désélectionner" : "Tout sélectionner"}
-              </Button>
-              {selectedIds.size > 0 && (
-                <Button size="sm" variant="destructive" onClick={requestDeleteSelected} disabled={isDeleting}>
-                  {isDeleting ? 'Suppression...' : `Supprimer (${selectedIds.size})`}
-                </Button>
-              )}
-            </div>
-          )}
-        </CardHeader>
-        <CardContent className="p-3 sm:p-6 min-w-0">
+      <Card className="overflow-hidden border border-slate-200/80 shadow-2xs min-w-0">
+        <CardContent className="p-3 sm:p-5 min-w-0">
           <AlertDialog open={isConfirmOpen} onOpenChange={setIsConfirmOpen}>
             <AlertDialogContent>
               <AlertDialogHeader>
