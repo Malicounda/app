@@ -956,6 +956,7 @@ export async function expireInactiveActiveSessions(now: Date = new Date()): Prom
           blocked_reason = 'expired_inactivity'
       WHERE is_active = TRUE
         AND last_activity < ${cutoffIso}::timestamptz
+        AND COALESCE(user_agent, '') !~* '(ChasseAPK|AlerteAPK|CitesAPK|ReboisementAPK|[A-Za-z0-9_-]APK\\y|SN-Chasse-Desktop|SYSCODI-Desktop|-Desktop\\y|Electron/)'
       RETURNING user_id, session_token
     `);
     const rows = extractRows(res);

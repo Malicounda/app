@@ -177,10 +177,6 @@ export default function Login() {
       await login(values.identifier, values.password || '');
 
       // La redirection est gérée par l'effet ci-dessus qui surveille isAuthenticated et user
-      toast({
-        title: "Connexion réussie",
-        description: "Vous êtes maintenant connecté.",
-      });
     } catch (e: any) {
       const msg = String(e?.message || '').toLowerCase();
       if (msg.includes('connexion internet') || msg.includes('offline') || msg.includes('failed to fetch')) {

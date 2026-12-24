@@ -144,11 +144,6 @@ export default function AlerteLogin() {
 
       // ❌ GPS SUPPRIMÉ POUR STABILITÉ APK + BUILD WEB
       await login(values.identifier, values.password);
-
-      toast({
-        title: "Connexion réussie",
-        description: "Bienvenue dans le module Alerte.",
-      });
     } catch (e: any) {
       // Gérer spécifiquement l'erreur hors-ligne (503 du createOfflineFetch)
       const msg = String(e?.message || '').toLowerCase();

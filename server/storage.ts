@@ -367,10 +367,15 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
 
   // Implementation using database
   export class DatabaseStorage implements IStorage {
-    // Auth token generation
-    generateAuthToken(payload: { id: number; role: string; region?: string; isSuperAdmin?: boolean; hunterId?: number; guideId?: number; publicId?: string | null; sid?: string }): string {
+    // Auth token generation (sessions persistantes 365 jours pour APK et Desktop Electron ; durée dynamique pour Web)
+    generateAuthToken(payload: { id: number; role: string; region?: string; isSuperAdmin?: boolean; hunterId?: number; guideId?: number; publicId?: string | null; sid?: string; client_type?: string }): string {
       const secret = getJwtSecret();
-      return jwt.sign(payload, secret, { expiresIn: getJwtExpiresInSeconds() });
+      const isPersistentClient =
+        payload?.client_type === 'APK' || payload?.client_type === 'DESKTOP';
+      const expiresIn = isPersistentClient
+        ? 365 * 24 * 60 * 60
+        : getJwtExpiresInSeconds();
+      return jwt.sign(payload, secret, { expiresIn });
     }
 
     // User operations

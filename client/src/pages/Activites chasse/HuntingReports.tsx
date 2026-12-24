@@ -14,6 +14,9 @@ import { apiRequest } from '@/lib/api';
 import { enqueueHarvestOptimistic } from '@/lib/carnetOutboxEnqueue';
 import type { CompressedPhotoResult } from '@/lib/imageCompression';
 import { setSharedLastGpsFix } from '@/lib/fastGps';
+import { isCapacitorNative } from '@/utils/environment';
+import { App as CapacitorApp } from '@capacitor/app';
+import { Geolocation } from '@capacitor/geolocation';
 import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
 import { CarnetSyncBanner } from '@/components/carnet/CarnetSyncBanner';
 import { FullscreenCameraOverlay } from '@/components/carnet/FullscreenCameraOverlay';
@@ -271,7 +274,7 @@ export default function HuntingReports() {
   const [dialogGpsCoords, setDialogGpsCoords] = useState<string | null>(null);
   const [gpsFix, setGpsFix] = useState<GpsFix | null>(null);
   const lastKnownGpsRef = useRef<GpsFix | null>(null);
-  const gpsWatchIdRef = useRef<number | null>(null);
+  const gpsWatchIdRef = useRef<{ kind: 'cap'; id: string } | { kind: 'web'; id: number } | null>(null);
   const [geolocationStatus, setGeolocationStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [allowedCategories, setAllowedCategories] = useState<Array<'water' | 'small' | 'large'>>([]);
   const [remainingBySpeciesId, setRemainingBySpeciesId] = useState<Record<string | number, number | undefined>>({});
@@ -888,11 +891,20 @@ export default function HuntingReports() {
     }
   };
 
-  const recordPosition = useCallback((position: GeolocationPosition): GpsFix => {
+  const recordPosition = useCallback((position: {
+    coords: { latitude: number; longitude: number; accuracy?: number | null };
+    timestamp?: number | null;
+  }): GpsFix => {
     const lat = position.coords.latitude;
     const lon = position.coords.longitude;
-    const accuracy = Number.isFinite(position.coords.accuracy) ? Math.round(position.coords.accuracy) : null;
-    const capturedAt = Number.isFinite(position.timestamp) && position.timestamp > 0 ? position.timestamp : Date.now();
+    const accuracy =
+      typeof position.coords.accuracy === 'number' && Number.isFinite(position.coords.accuracy)
+        ? Math.round(position.coords.accuracy)
+        : null;
+    const capturedAt =
+      typeof position.timestamp === 'number' && Number.isFinite(position.timestamp) && position.timestamp > 0
+        ? position.timestamp
+        : Date.now();
     const ageMs = Math.max(0, Date.now() - capturedAt);
     const approximate = (accuracy !== null && accuracy > GPS_APPROX_ACCURACY_M) || ageMs > GPS_APPROX_AGE_MS;
     const fix: GpsFix = {
@@ -911,83 +923,234 @@ export default function HuntingReports() {
     return fix;
   }, []);
 
+  const stopGpsWatch = useCallback(() => {
+    const current = gpsWatchIdRef.current;
+    gpsWatchIdRef.current = null;
+    if (!current) return;
+    if (current.kind === 'cap') {
+      void Geolocation.clearWatch({ id: current.id }).catch(() => {});
+    } else if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      try {
+        navigator.geolocation.clearWatch(current.id);
+      } catch {}
+    }
+  }, []);
+
+  const startGpsWatch = useCallback(async () => {
+    stopGpsWatch();
+    if (isCapacitorNative()) {
+      try {
+        const watchId = await Geolocation.watchPosition(
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+          (pos) => {
+            if (pos?.coords) {
+              recordPosition(pos);
+            }
+          }
+        );
+        if (typeof watchId === 'string' && watchId.length > 0) {
+          gpsWatchIdRef.current = { kind: 'cap', id: watchId };
+          return;
+        }
+      } catch {
+        // Repli silencieux sur navigator.geolocation si le pont natif refuse
+      }
+    }
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      try {
+        const watchId = navigator.geolocation.watchPosition(
+          (pos) => {
+            recordPosition(pos);
+          },
+          () => {
+            // Silencieux en arrière-plan : ne jamais bloquer la saisie
+          },
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+        );
+        gpsWatchIdRef.current = { kind: 'web', id: watchId };
+      } catch {}
+    }
+  }, [recordPosition, stopGpsWatch]);
+
+  const acquireLiveGpsPosition = useCallback(
+    async (opts: { forceFresh: boolean; requestPermission: boolean }) => {
+      const maxAge = opts.forceFresh ? 0 : gpsMaxAgeMs;
+      const isPermDeniedError = (err: any): boolean => {
+        if (err?.code === 1) return true;
+        const msg = String(err?.message || '').toLowerCase();
+        return msg.includes('denied') || msg.includes('permission') || msg.includes('refus');
+      };
+
+      if (isCapacitorNative()) {
+        if (opts.requestPermission) {
+          try {
+            const perms = await Geolocation.checkPermissions();
+            if (perms.location !== 'granted' && perms.coarseLocation !== 'granted') {
+              await Geolocation.requestPermissions();
+            }
+          } catch {}
+        }
+        try {
+          return await Geolocation.getCurrentPosition({
+            enableHighAccuracy: true,
+            timeout: opts.forceFresh ? 7000 : 4500,
+            maximumAge: maxAge,
+          });
+        } catch (highAccErr: any) {
+          if (isPermDeniedError(highAccErr)) throw highAccErr;
+          return await Geolocation.getCurrentPosition({
+            enableHighAccuracy: false,
+            timeout: 6000,
+            maximumAge: maxAge,
+          });
+        }
+      }
+
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        throw new Error('UNSUPPORTED');
+      }
+
+      const webGetCurrent = (enableHighAccuracy: boolean, timeout: number) =>
+        new Promise<GeolocationPosition>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy,
+            timeout,
+            maximumAge: maxAge,
+          });
+        });
+
+      try {
+        return await webGetCurrent(true, opts.forceFresh ? 6000 : 4000);
+      } catch (highAccErr: any) {
+        if (isPermDeniedError(highAccErr)) throw highAccErr;
+        return await webGetCurrent(false, 5000);
+      }
+    },
+    [gpsMaxAgeMs]
+  );
+
   // Pré-chauffage GPS non bloquant dès l'ouverture du formulaire de prélèvement
   useEffect(() => {
-    if (!showForm || typeof navigator === 'undefined' || !navigator.geolocation) return;
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        recordPosition(pos);
-      },
-      () => {
-        // Silencieux en arrière-plan : ne jamais bloquer la saisie
-      },
-      { enableHighAccuracy: true, maximumAge: gpsMaxAgeMs, timeout: 10000 }
-    );
-    gpsWatchIdRef.current = watchId;
+    if (!showForm) return;
+    void startGpsWatch();
     return () => {
-      if (gpsWatchIdRef.current !== null && navigator.geolocation) {
-        navigator.geolocation.clearWatch(gpsWatchIdRef.current);
-        gpsWatchIdRef.current = null;
-      }
+      stopGpsWatch();
     };
-  }, [showForm, recordPosition, gpsMaxAgeMs]);
+  }, [showForm, startGpsWatch, stopGpsWatch]);
 
-  const getDialogGeolocation = useCallback((silent: boolean = false) => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+  const getDialogGeolocation = useCallback(async (silent: boolean = false) => {
+    const forceFresh = !silent;
+
+    if (!isCapacitorNative() && (typeof navigator === 'undefined' || !navigator.geolocation)) {
       setGeolocationStatus('error');
       if (!silent) toast({ title: 'Géolocalisation non supportée', variant: 'destructive' });
       return;
     }
 
-    // Si un point récent (<= durée configurée) existe déjà, l'afficher immédiatement sans bloquer
-    const cached = lastKnownGpsRef.current;
-    if (cached && Date.now() - cached.capturedAt <= gpsMaxAgeMs) {
-      const ageMs = Date.now() - cached.capturedAt;
-      const updatedFix: GpsFix = {
-        ...cached,
-        approximate: (cached.accuracy !== null && cached.accuracy > GPS_APPROX_ACCURACY_M) || ageMs > GPS_APPROX_AGE_MS,
-      };
-      setGpsFix(updatedFix);
-      setDialogGpsCoords(updatedFix.coords);
-      setGeolocationStatus('success');
-    } else {
-      if (cached) {
-        lastKnownGpsRef.current = null;
-        setGpsFix(null);
-        setDialogGpsCoords(null);
-      }
+    // Sur actualisation manuelle : redémarrer le flux GPS natif et forcer un point neuf (maximumAge: 0)
+    if (forceFresh) {
       setGeolocationStatus('loading');
-    }
-
-    // Rafraîchissement non bloquant en arrière-plan
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        recordPosition(position);
-        if (!silent) toast({ title: 'Position GPS capturée' });
-      },
-      (geoError) => {
-        const cachedFix = lastKnownGpsRef.current;
-        const stillValid =
-          geoError?.code !== 1 &&
-          cachedFix !== null &&
-          Date.now() - cachedFix.capturedAt <= gpsMaxAgeMs;
-        if (!stillValid) {
+      void startGpsWatch();
+    } else {
+      // Si un point récent (<= durée configurée) existe déjà, l'afficher immédiatement sans bloquer
+      const cached = lastKnownGpsRef.current;
+      if (cached && Date.now() - cached.capturedAt <= gpsMaxAgeMs) {
+        const ageMs = Date.now() - cached.capturedAt;
+        const updatedFix: GpsFix = {
+          ...cached,
+          approximate: (cached.accuracy !== null && cached.accuracy > GPS_APPROX_ACCURACY_M) || ageMs > GPS_APPROX_AGE_MS,
+        };
+        setGpsFix(updatedFix);
+        setDialogGpsCoords(updatedFix.coords);
+        setGeolocationStatus('success');
+      } else {
+        if (cached) {
           lastKnownGpsRef.current = null;
           setGpsFix(null);
           setDialogGpsCoords(null);
-          setGeolocationStatus('error');
-          if (!silent) {
-            toast({
-              title: 'Erreur de géolocalisation',
-              description: "Veuillez autoriser l'accès à votre position.",
-              variant: 'destructive',
-            });
-          }
         }
-      },
-      { enableHighAccuracy: true, timeout: 4000, maximumAge: gpsMaxAgeMs }
-    );
-  }, [recordPosition, toast, gpsMaxAgeMs]);
+        setGeolocationStatus('loading');
+      }
+    }
+
+    try {
+      const position = await acquireLiveGpsPosition({
+        forceFresh,
+        requestPermission: forceFresh,
+      });
+      recordPosition(position);
+      if (!silent) toast({ title: 'Position GPS capturée' });
+    } catch (geoError: any) {
+      const isPermDenied =
+        geoError?.code === 1 ||
+        /denied|permission|refus/i.test(String(geoError?.message || ''));
+      const cachedFix = lastKnownGpsRef.current;
+      const stillValid =
+        !isPermDenied &&
+        cachedFix !== null &&
+        Date.now() - cachedFix.capturedAt <= gpsMaxAgeMs;
+      if (stillValid && cachedFix) {
+        setGpsFix(cachedFix);
+        setDialogGpsCoords(cachedFix.coords);
+        setGeolocationStatus('success');
+      } else {
+        lastKnownGpsRef.current = null;
+        setGpsFix(null);
+        setDialogGpsCoords(null);
+        setGeolocationStatus('error');
+        if (!silent) {
+          toast({
+            title: 'Position GPS indisponible',
+            description: "Activez la localisation sur votre téléphone puis réessayez.",
+            variant: 'destructive',
+          });
+        }
+      }
+    }
+  }, [acquireLiveGpsPosition, recordPosition, startGpsWatch, toast, gpsMaxAgeMs]);
+
+  // Reprise GPS automatique au retour sur l'application (ex: réactivation de la localisation dans les réglages rapides Android)
+  useEffect(() => {
+    if (!showForm) return;
+    const recoverOnResume = () => {
+      void startGpsWatch();
+      const cached = lastKnownGpsRef.current;
+      const hasValidCache = cached !== null && Date.now() - cached.capturedAt <= gpsMaxAgeMs;
+      if (!hasValidCache) {
+        void getDialogGeolocation(true);
+      }
+    };
+
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        recoverOnResume();
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+
+    let appStateHandle: { remove: () => Promise<void> } | null = null;
+    if (isCapacitorNative()) {
+      void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) {
+          recoverOnResume();
+        }
+      }).then((h) => {
+        appStateHandle = h;
+      }).catch(() => {});
+    }
+
+    return () => {
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+      if (appStateHandle) {
+        void appStateHandle.remove().catch(() => {});
+      }
+    };
+  }, [showForm, startGpsWatch, getDialogGeolocation, gpsMaxAgeMs]);
 
   const handleSpeciesSelect = (species: Species) => {
     setIsCustomSpecies(false);
@@ -1016,21 +1179,21 @@ export default function HuntingReports() {
     let activeFix: GpsFix | null = gpsFix || lastKnownGpsRef.current;
     const isFreshEnough = activeFix && Date.now() - activeFix.capturedAt <= gpsMaxAgeMs;
 
-    if (!isFreshEnough && typeof navigator !== 'undefined' && navigator.geolocation) {
+    if (!isFreshEnough) {
       setGeolocationStatus('loading');
       try {
-        const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-          navigator.geolocation.getCurrentPosition(resolve, reject, {
-            enableHighAccuracy: false,
-            timeout: 2500,
-            maximumAge: gpsMaxAgeMs,
-          });
+        const position = await acquireLiveGpsPosition({
+          forceFresh: true,
+          requestPermission: true,
         });
         activeFix = recordPosition(position);
       } catch (geoErr: any) {
+        const isPermDenied =
+          geoErr?.code === 1 ||
+          /denied|permission|refus/i.test(String(geoErr?.message || ''));
         const fallback = lastKnownGpsRef.current;
         const canUseFallback =
-          geoErr?.code !== 1 &&
+          !isPermDenied &&
           fallback !== null &&
           Date.now() - fallback.capturedAt <= gpsMaxAgeMs;
         if (canUseFallback && fallback) {

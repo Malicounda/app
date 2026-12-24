@@ -116,11 +116,6 @@ export default function SystemLogin({ stealthMode = false, onExitStealth }: Syst
       }
 
       await login(values.identifier.trim(), values.password);
-
-      toast({
-        title: "Connexion réussie",
-        description: "Vous êtes maintenant connecté.",
-      });
     } catch (e: any) {
       const msg = String(e?.message || "").toLowerCase();
       if (msg.includes("connexion internet") || msg.includes("offline") || msg.includes("failed to fetch")) {

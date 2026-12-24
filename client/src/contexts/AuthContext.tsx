@@ -483,30 +483,158 @@ export function AuthProvider({
 
         if (hasLocalAuth) {
           await hydrateOpaqueRouteMapFromPreferences();
-          // Optimistic initialization from local session
+
+          let savedUser: User | null = null;
           if (savedSessionStr) {
             try {
-              const savedUser = JSON.parse(savedSessionStr);
-              setUser(savedUser);
-              setIsAuthenticated(true);
-              void syncClientScreenProtection(Boolean(savedUser?.allow_screenshots));
+              savedUser = JSON.parse(savedSessionStr);
             } catch (e) {
               if (import.meta.env.DEV) console.warn("Optimistic session load failed", e);
             }
           }
 
-          // Si l'URL courante est opaque (/c/...) et la table d'itinéraires n'est pas encore hydratée,
-          // attendre refreshUser() pour éviter un flash 404 intermittent au chargement.
-          const isOpaqueBoot =
-            typeof window !== "undefined" &&
-            window.location.pathname.startsWith("/c/") &&
-            !hasOpaqueRouteMap();
+          const isOnline = typeof navigator === "undefined" || navigator.onLine !== false;
 
-          if (isOpaqueBoot) {
-            await refreshUser().catch(err => { if (import.meta.env.DEV) console.error(err); });
+          if (!isOnline) {
+            // Hors-ligne : hydratation locale immédiate pour préserver le carnet hors-ligne
+            if (savedUser) {
+              setUser(savedUser);
+              setIsAuthenticated(true);
+              void syncClientScreenProtection(Boolean((savedUser as any)?.allow_screenshots));
+            }
           } else {
-            // Refresh in background without awaiting (prevents 50s splash screen on backend cold start)
-            refreshUser().catch(err => { if (import.meta.env.DEV) console.error(err); });
+            // En ligne : vérifier la session avant d'afficher le tableau de bord pour éviter tout flash d'écran expiré
+            let verifiedStatus: "ok" | "expired" | "unreachable" = "unreachable";
+            let expiredCode: string | undefined;
+            let expiredMessage: string | undefined;
+
+            try {
+              const controller = new AbortController();
+              const timeoutId = setTimeout(() => controller.abort(), 2500);
+              try {
+                const headers = new Headers();
+                headers.append("Accept", "application/json");
+                const localToken =
+                  token ||
+                  (typeof window !== "undefined" ? localStorage.getItem("token") : null);
+                if (localToken && localToken !== "null" && localToken !== "undefined") {
+                  headers.append("Authorization", `Bearer ${localToken}`);
+                }
+                try {
+                  const domain = localStorage.getItem("domain");
+                  if (domain) headers.append("X-Domain", domain);
+                } catch {}
+
+                const res = await fetch(resolveApiUrl("/api/auth/me"), {
+                  method: "GET",
+                  headers,
+                  credentials: "include",
+                  signal: controller.signal,
+                });
+
+                if (res.status === 401) {
+                  verifiedStatus = "expired";
+                  try {
+                    const body = await res.json();
+                    expiredCode = body?.code;
+                    expiredMessage = body?.message;
+                  } catch {}
+                } else if (res.ok) {
+                  const meData = (await res.json()) as User & { routeMap?: SessionRouteMap };
+                  if (meData && meData.id && meData.role) {
+                    verifiedStatus = "ok";
+                    if (meData.routeMap) {
+                      await setOpaqueRouteMap(meData.id, meData.routeMap);
+                    }
+                    const merged: User =
+                      savedUser &&
+                      savedUser.id === meData.id &&
+                      isUserSuperAdmin(savedUser) &&
+                      typeof meData.isSuperAdmin !== "boolean"
+                        ? { ...meData, isSuperAdmin: true }
+                        : meData;
+                    void saveSession(merged);
+                    void syncClientScreenProtection(Boolean((merged as any)?.allow_screenshots));
+                    setUser(merged);
+                    setIsAuthenticated(true);
+                    import("@/lib/pwaUtils")
+                      .then(({ syncPendingRequests }) => {
+                        syncPendingRequests().catch(() => {});
+                      })
+                      .catch(() => {});
+                  }
+                }
+              } finally {
+                clearTimeout(timeoutId);
+              }
+            } catch {
+              verifiedStatus = "unreachable";
+            }
+
+            if (verifiedStatus === "expired") {
+              // Session expirée ou révoquée : nettoyer immédiatement sans jamais afficher l'écran précédent
+              try {
+                localStorage.removeItem("token");
+                localStorage.removeItem("scodi_session_lock_state");
+                localStorage.removeItem("scodi_session_lock_user_id");
+                localStorage.removeItem("scodi_last_activity_at");
+                if (expiredCode === "SESSION_REPLACED" || expiredCode === "SESSION_REVOKED") {
+                  localStorage.setItem(
+                    "sessionExpiredTitle",
+                    expiredCode === "SESSION_REPLACED"
+                      ? "Connexion sur un autre appareil"
+                      : "Session révoquée"
+                  );
+                  if (expiredMessage) {
+                    localStorage.setItem("sessionExpiredMessage", expiredMessage);
+                  }
+                }
+              } catch {}
+
+              const targetRoute = await resolveLogoutRedirectRoute().catch(() => getLoginRoute());
+              await clearSession();
+              await afterLogoutClearAll();
+              setUser(null);
+              setIsAuthenticated(false);
+
+              try {
+                const currentPath = window.location.pathname;
+                const publicPaths = [
+                  "/login",
+                  "/connexion",
+                  "/register",
+                  "/produits-forestiers",
+                  "/reboisement-login",
+                  "/alerte-login",
+                  "/cites-login",
+                  "/verify/cites",
+                ];
+                const isAlreadyPublic =
+                  currentPath === "/" || publicPaths.some((p) => currentPath.startsWith(p));
+                if (!isAlreadyPublic) {
+                  window.history.replaceState(null, "", targetRoute);
+                  setLocation(targetRoute, { replace: true });
+                }
+              } catch {}
+            } else if (verifiedStatus === "unreachable" && savedUser) {
+              // Serveur momentanément injoignable ou démarrage à froid : conserver l'accès local et resynchroniser en arrière-plan
+              setUser(savedUser);
+              setIsAuthenticated(true);
+              void syncClientScreenProtection(Boolean((savedUser as any)?.allow_screenshots));
+              const isOpaqueBoot =
+                typeof window !== "undefined" &&
+                window.location.pathname.startsWith("/c/") &&
+                !hasOpaqueRouteMap();
+              if (isOpaqueBoot) {
+                await refreshUser().catch((err) => {
+                  if (import.meta.env.DEV) console.error(err);
+                });
+              } else {
+                refreshUser().catch((err) => {
+                  if (import.meta.env.DEV) console.error(err);
+                });
+              }
+            }
           }
         }
       } finally {
@@ -555,14 +683,16 @@ export function AuthProvider({
         if (currentPath === '/' || publicPaths.some(p => currentPath.startsWith(p))) return;
       } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
 
-      // Debounce: plusieurs requêtes 401 en même temps → un seul logout
+      // Debounce court : plusieurs requêtes 401 en même temps -> un seul logout immédiat sans flash visuel
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(async () => {
         if (isLoggingOutRef.current) return;
         isLoggingOutRef.current = true;
         setIsLoading(true);
+        setUser(null);
+        setIsAuthenticated(false);
         try {
-          if (import.meta.env.DEV) console.log("[AuthContext] Session expirée détectée → logout propre");
+          if (import.meta.env.DEV) console.log("[AuthContext] Session expirée détectée -> logout propre");
 
           const targetRoute = await resolveLogoutRedirectRoute().catch(() => getLoginRoute());
 
@@ -590,8 +720,6 @@ export function AuthProvider({
           await clearSession();
           await afterLogoutClearAll();
 
-          setUser(null);
-          setIsAuthenticated(false);
           try {
             if (typeof window !== "undefined") {
               window.history.replaceState(null, "", targetRoute);
@@ -602,7 +730,7 @@ export function AuthProvider({
           isLoggingOutRef.current = false;
           setIsLoading(false);
         }
-      }, 300);
+      }, 50);
     };
 
     window.addEventListener('sessionExpired', handleSessionExpired);

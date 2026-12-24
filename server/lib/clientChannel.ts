@@ -63,11 +63,16 @@ export function detectClientChannelFromHeaders(headers: HeaderLike): ClientChann
   const secChUaMobile = readHeader(headers, 'sec-ch-ua-mobile');
   const declaredChannel = readHeader(headers, 'x-client-channel').toLowerCase();
 
-  const hasApkUa = uaLower.includes('chasseapk') || uaLower.includes('alerteapk');
+  const hasApkUa =
+    uaLower.includes('chasseapk') ||
+    uaLower.includes('alerteapk') ||
+    uaLower.includes('citesapk') ||
+    /[a-z0-9_-]apk\b/i.test(ua);
   const hasDesktopUa =
     /\belectron\/\d+/i.test(ua) ||
     uaLower.includes('syscodi-desktop') ||
-    uaLower.includes('sn-chasse-desktop');
+    uaLower.includes('sn-chasse-desktop') ||
+    /[a-z0-9_]-desktop\b/i.test(ua);
   const capacitorOrigin = isCapacitorOrigin(origin);
   const brandedBrowserHints = hasDesktopBrowserBrandHints(secChUa, secChUaMobile);
 

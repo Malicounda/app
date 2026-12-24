@@ -122,7 +122,6 @@ export default function ReboisementLogin() {
 
       localStorage.setItem("domain", "REBOISEMENT");
       await login(values.identifier, values.password);
-      toast({ title: "Connexion réussie", description: "Bienvenue dans le module Reboisement." });
     } catch (e: any) {
       const msg = String(e?.message || '').toLowerCase();
       if (msg.includes('connexion internet') || msg.includes('offline') || msg.includes('failed to fetch')) {

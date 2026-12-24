@@ -556,8 +556,16 @@ export const login = async (req: Request, res: Response) => {
             territorialScope,
         }).catch(() => ({ disabledKeys: [] as string[], roleKey: '' }));
 
+        const PERSISTENT_CLIENT_SESSION_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
+        const loginClientType = deviceEval?.normalizedDeviceInfo.client_type ?? 'WEB';
+        const isPersistentClient =
+            loginClientType === 'APK' ||
+            loginClientType === 'DESKTOP' ||
+            detectClientChannel(req).channel !== 'web';
         if (req.session?.cookie) {
-            req.session.cookie.maxAge = getSessionMaxAgeMs();
+            req.session.cookie.maxAge = isPersistentClient
+                ? PERSISTENT_CLIENT_SESSION_MAX_AGE_MS
+                : getSessionMaxAgeMs();
         }
         req.session.save((err) => {
             if (err) {
@@ -850,7 +858,15 @@ export const heartbeat = async (req: Request, res: Response) => {
             return res.status(401).json({ active: false, message: "Session expirée" });
         }
 
-        const maxAgeMs = getSessionMaxAgeMs();
+        const PERSISTENT_CLIENT_SESSION_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
+        const sessionClientType = String((sessionUser as any)?.client_type || '').toUpperCase();
+        const isPersistentClient =
+            sessionClientType === 'APK' ||
+            sessionClientType === 'DESKTOP' ||
+            detectClientChannel(req).channel !== 'web';
+        const maxAgeMs = isPersistentClient
+            ? PERSISTENT_CLIENT_SESSION_MAX_AGE_MS
+            : getSessionMaxAgeMs();
         const now = Date.now();
         const sessionToken =
             (typeof (sessionUser as any)?.sid === 'string' && (sessionUser as any).sid.trim().length > 0
@@ -858,6 +874,7 @@ export const heartbeat = async (req: Request, res: Response) => {
                 : null) || req.sessionID;
 
         // Vérifier que la session applicative n'est pas déjà expirée/révoquée avant tout renouvellement
+        // Note : l'expiration automatique par inactivité ne s'applique qu'au navigateur Web (les APK et Desktop restent connectés jusqu'à déconnexion ou révocation)
         if (sessionToken) {
             try {
                 const existingRes: any = await db.execute(sql`
@@ -872,7 +889,9 @@ export const heartbeat = async (req: Request, res: Response) => {
                         ? new Date(existing.last_activity).getTime()
                         : NaN;
                     const expiredByInactivity =
-                        Number.isFinite(lastActivityMs) && now - lastActivityMs > maxAgeMs;
+                        !isPersistentClient &&
+                        Number.isFinite(lastActivityMs) &&
+                        now - lastActivityMs > maxAgeMs;
 
                     if (existing.is_active === false || expiredByInactivity) {
                         if (existing.is_active !== false && expiredByInactivity) {
