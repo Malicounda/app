@@ -8,6 +8,7 @@ import { getApiBaseUrl, isCapacitorNative } from '../utils/environment';
 import { useToast } from './use-toast';
 import { syncLauncherBadge } from '../lib/launcherBadge';
 import { initNotificationAudioUnlock, playNotificationSound } from '../lib/notificationSound';
+import { syncClientScreenProtection } from '../lib/deviceSecurityClient';
 
 const VAPID_PUBLIC_KEY =
   'BNcXB8lrjG6n81HfH7lTfqSB-yT3ucZj23LNcfD2NSrAiiZxIHmX63svFrUdGfUuThsi6kCWYD0TRvtKCAk9P9A';
@@ -388,6 +389,12 @@ export function useNotifications(enabled = true, userId?: number | null) {
         }
         queryClient.invalidateQueries({ queryKey: ['/api/notifications'] });
         window.dispatchEvent(new CustomEvent('launcher-badge-refresh'));
+      });
+
+      socket.on('device:policy-updated', (payload: { allow_screenshots?: boolean }) => {
+        if (typeof payload?.allow_screenshots === 'boolean') {
+          void syncClientScreenProtection(payload.allow_screenshots);
+        }
       });
 
       socket.on('force_logout', (payload: { code?: string; reason?: string; message?: string }) => {

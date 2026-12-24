@@ -48,6 +48,7 @@ import {
     revokeUserActiveSession,
     setCachedSessionRouteMap,
 } from '../lib/singleSession.js';
+import { evaluateLoginDeviceSecurity } from '../lib/deviceSecurity.js';
 
 // Schéma de validation pour l'inscription
 const registerSchema = z.object({
@@ -413,6 +414,36 @@ export const login = async (req: Request, res: Response) => {
             } catch {}
         }
 
+        // Contrôle unifié de sécurité du terminal (APK / Desktop / Web), empreinte, builds et anti-capture
+        let deviceEval: Awaited<ReturnType<typeof evaluateLoginDeviceSecurity>> | null = null;
+        try {
+            deviceEval = await evaluateLoginDeviceSecurity({
+                userId: user.id,
+                username: user.username,
+                role: normalizedRole,
+                isSuperAdmin,
+                req,
+            });
+        } catch (devSecErr) {
+            if (process.env.NODE_ENV !== 'test') {
+                console.warn('[LOGIN] Échec contrôle sécurité terminal (repli non bloquant):', devSecErr);
+            }
+        }
+
+        if (deviceEval && !deviceEval.allowed) {
+            if (deviceEval.updateRecommended) {
+                res.setHeader('X-Update-Recommended', 'true');
+            }
+            return res.status(deviceEval.httpStatus || 403).json({
+                code: deviceEval.errorCode || 'DEVICE_POLICY_DENIED',
+                message: deviceEval.errorMessage || "Connexion refusée par la politique de sécurité des terminaux.",
+                update_recommended: deviceEval.updateRecommended,
+            });
+        }
+        if (deviceEval?.updateRecommended) {
+            res.setHeader('X-Update-Recommended', 'true');
+        }
+
         // Générer un identifiant unique + carte d'URLs opaques pour cette connexion
         const sessionToken = crypto.randomUUID();
         const sessionRouteMap = generateSessionRouteMap();
@@ -453,7 +484,13 @@ export const login = async (req: Request, res: Response) => {
             isSupervisorRole,
             createdAt: user.createdAt,
             lastLogin: loginTime,
-            isActive: user.isActive
+            isActive: user.isActive,
+            allow_screenshots: deviceEval?.allowScreenshots ?? false,
+            client_type: deviceEval?.normalizedDeviceInfo.client_type ?? 'WEB',
+            device_type: deviceEval?.normalizedDeviceInfo.device_type ?? 'WEB_BROWSER',
+            device_uuid: deviceEval?.normalizedDeviceInfo.device_uuid ?? null,
+            token_version: deviceEval?.tokenVersion ?? 1,
+            update_recommended: deviceEval?.updateRecommended ?? false,
         } as any;
 
         // Paralléliser les écritures indépendantes : last_login, activation session unique (Redis+PG), insertion active_sessions
@@ -548,6 +585,12 @@ export const login = async (req: Request, res: Response) => {
                     region: (user as any).region,
                     isSuperAdmin,
                     sid: sessionToken,
+                    client_type: deviceEval?.normalizedDeviceInfo.client_type ?? 'WEB',
+                    device_type: deviceEval?.normalizedDeviceInfo.device_type ?? 'WEB_BROWSER',
+                    device_uuid: deviceEval?.normalizedDeviceInfo.device_uuid ?? null,
+                    allow_screenshots: deviceEval?.allowScreenshots ?? false,
+                    token_version: deviceEval?.tokenVersion ?? 1,
+                    update_recommended: deviceEval?.updateRecommended ?? false,
                 };
 
                 if ((user as any).hunterId) {
@@ -561,6 +604,7 @@ export const login = async (req: Request, res: Response) => {
                 const { password: _pwd, activeSessionId: _activeSessionId, ...safeUser } = user as any;
                 return res.json({
                     message: "Connexion réussie",
+                    update_recommended: deviceEval?.updateRecommended ?? false,
                     user: {
                         ...safeUser,
                         guideId: resolvedGuideId ?? safeUser.guideId ?? null,
@@ -574,6 +618,7 @@ export const login = async (req: Request, res: Response) => {
                         territorialScope,
                         pilotageDomains,
                         disabledNavKeys,
+                        allow_screenshots: deviceEval?.allowScreenshots ?? false,
                     },
                     token,
                     routeMap: sessionRouteMap,

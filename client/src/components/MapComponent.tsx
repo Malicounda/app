@@ -212,6 +212,8 @@ export interface MapComponentProps {
   sigActiveLayerId?: number | null;
   onSigFeatureClick?: (layerId: number, featureIndex: number, multiSelect: boolean) => void;
   sigAvoidRect?: { left: number; top: number; width: number; height: number } | null;
+  rightControlsReservePx?: number;
+  infractionsOpen?: boolean;
   colorizeRegionsByStatus?: boolean;
   showAlerts?: boolean;
   alerts?: Array<{ id: number; title: string | null; message: string | null; nature: string | null; region: string | null; departement?: string | null; lat: number; lon: number; created_at: string; sender?: { first_name: string | null; last_name: string | null; phone: string | null; role?: string | null; region?: string | null; departement?: string | null; grade?: string | null; roleMetier?: string | null } }>;
@@ -2766,11 +2768,18 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       };
 
       const buildInfractionClusterHtml = (total: number, titleAttr: string) => {
-        const size = total >= 1000 ? 38 : total >= 100 ? 34 : 28;
+        const size = 34;
         const label = total >= 1000 ? `${(total / 1000).toFixed(1)}k` : String(total);
         return {
           size,
-          html: `<div title="${titleAttr}" style="width:${size}px;height:${size}px;border-radius:9999px;background:#d97706;color:#ffffff;border:2px solid #ffffff;box-shadow:0 0 0 3px rgba(217,119,6,0.25),0 2px 6px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;cursor:pointer;">${label}</div>`,
+          html: `<div title="${titleAttr}" style="position:relative;width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;cursor:pointer;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.35));">
+            <svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" fill="#d97706" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/>
+              <line x1="12" y1="9" x2="12" y2="13.5" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>
+              <circle cx="12" cy="17" r="1.25" fill="#ffffff"/>
+            </svg>
+            <span style="position:absolute;top:-4px;right:-6px;min-width:18px;height:18px;padding:0 4px;border-radius:9999px;background:#b45309;color:#ffffff;border:1.5px solid #ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.3);display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;line-height:1;box-sizing:border-box;">${label}</span>
+          </div>`,
         };
       };
 
@@ -4900,7 +4909,15 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
               onPointerUp={onAlertFilterPointerUp}
               style={{
               position: 'absolute',
-              ...(alertFilterPos ? { left: alertFilterPos.left, top: alertFilterPos.top } : { top: props.showRadiusControl ? 175 : 125, left: 48 }),
+              ...(alertFilterPos
+                ? {
+                    left: Math.min(
+                      Math.max(8, alertFilterPos.left),
+                      Math.max(8, (mapRef.current?.getContainer()?.clientWidth || 1200) - Math.max(76, props.rightControlsReservePx ?? 76) - 220)
+                    ),
+                    top: Math.max(8, alertFilterPos.top),
+                  }
+                : { top: props.infractionsOpen ? 16 : (props.showRadiusControl ? 175 : 125), left: 48 }),
               zIndex: 1100,
               display: 'flex',
               flexDirection: 'column',
@@ -4909,6 +4926,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
               padding: '10px',
               borderRadius: '8px',
               boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
+              transition: 'left 160ms ease, top 160ms ease',
             }}>
               <div className="alert-filter-drag-handle" style={{ fontSize: '12px', fontWeight: 'bold', marginBottom: '4px', color: '#374151', cursor: 'grab', touchAction: 'none', userSelect: 'none' }}>
                 ⠿ Filtrer alertes
@@ -4969,32 +4987,80 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           const mapEl = mapRef.current?.getContainer();
           const containerW = mapEl?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1200);
           const containerH = mapEl?.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 720);
-          const legW = 210;
-          const legH = 140;
-          let posStyle: React.CSSProperties = legendPos
-            ? { left: legendPos.left, top: legendPos.top }
-            : { left: 16, bottom: (typeof window !== 'undefined' && window.innerWidth < 768) ? 80 : 20 };
+          const rightSafe = Math.max(76, props.rightControlsReservePx ?? 76);
+          const isSmallScreen = typeof window !== 'undefined' && window.innerWidth < 768;
+          const legW = 215;
+          const legH = 148;
+          const maxLegLeft = Math.max(12, containerW - rightSafe - legW - 10);
+          const maxLegTop = Math.max(12, containerH - legH - (isSmallScreen ? 80 : 62));
 
+          type RectBox = { left: number; top: number; width: number; height: number };
+          const obstacles: RectBox[] = [];
           if (avoid && avoid.width > 0 && avoid.height > 0) {
-            const curLeft = legendPos ? legendPos.left : 16;
-            const curTop = legendPos ? legendPos.top : Math.max(12, containerH - legH - 20);
-            const overlaps =
-              curLeft < avoid.left + avoid.width + 10 &&
-              curLeft + legW > avoid.left - 10 &&
-              curTop < avoid.top + avoid.height + 10 &&
-              curTop + legH > avoid.top - 10;
-            if (overlaps) {
-              const rightCandidate = avoid.left + avoid.width + 14;
-              const leftCandidate = avoid.left - legW - 14;
-              const nextLeft =
-                rightCandidate + legW < containerW - 70
-                  ? rightCandidate
-                  : leftCandidate >= 12
-                    ? leftCandidate
-                    : Math.max(12, containerW - legW - 84);
-              posStyle = { left: nextLeft, top: Math.min(Math.max(16, curTop), Math.max(16, containerH - legH - 64)) };
-            }
+            obstacles.push(avoid);
           }
+          if (props.infractionsOpen) {
+            const infH = 310;
+            obstacles.push({
+              left: 16,
+              top: Math.max(12, containerH - infH - (isSmallScreen ? 80 : 16)),
+              width: 325,
+              height: infH,
+            });
+          }
+          if (props.showAlerts && !isSmallScreen) {
+            obstacles.push({
+              left: alertFilterPos ? alertFilterPos.left : 48,
+              top: alertFilterPos ? alertFilterPos.top : (props.infractionsOpen ? 16 : (props.showRadiusControl ? 175 : 125)),
+              width: 220,
+              height: 185,
+            });
+          }
+
+          const hitsAnyObstacle = (candLeft: number, candTop: number) =>
+            obstacles.some(
+              (ob) =>
+                candLeft < ob.left + ob.width + 10 &&
+                candLeft + legW > ob.left - 10 &&
+                candTop < ob.top + ob.height + 10 &&
+                candTop + legH > ob.top - 10
+            );
+
+          const defaultLeft = legendPos ? Math.min(maxLegLeft, Math.max(12, legendPos.left)) : 16;
+          const defaultTop = legendPos ? Math.min(maxLegTop, Math.max(12, legendPos.top)) : maxLegTop;
+
+          const candidates: Array<{ left: number; top: number }> = [
+            { left: defaultLeft, top: defaultTop },
+            ...(avoid && avoid.width > 0
+              ? [
+                  { left: avoid.left + avoid.width + 14, top: maxLegTop },
+                  { left: avoid.left + avoid.width + 14, top: 16 },
+                  { left: avoid.left - legW - 14, top: maxLegTop },
+                ]
+              : []),
+            { left: 352, top: maxLegTop },
+            { left: maxLegLeft, top: maxLegTop },
+            { left: maxLegLeft, top: 16 },
+            { left: 16, top: 215 },
+          ];
+
+          let chosen = candidates.find(
+            (c) =>
+              c.left >= 12 &&
+              c.left <= maxLegLeft &&
+              c.top >= 12 &&
+              c.top <= maxLegTop &&
+              !hitsAnyObstacle(c.left, c.top)
+          );
+
+          if (!chosen) {
+            chosen = {
+              left: Math.min(maxLegLeft, Math.max(12, defaultLeft)),
+              top: Math.min(maxLegTop, Math.max(12, defaultTop)),
+            };
+          }
+
+          const posStyle: React.CSSProperties = { left: chosen.left, top: chosen.top };
 
           return (
             <div style={{ position: 'absolute', zIndex: 1030, transition: 'left 160ms ease, top 160ms ease', ...posStyle }}>

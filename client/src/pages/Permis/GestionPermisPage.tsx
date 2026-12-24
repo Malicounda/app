@@ -9,7 +9,7 @@ import { useVirtualTableWindow } from '@/hooks/useVirtualTableWindow';
 import { getLoginRoute } from '@/utils/getLoginRoute';
 import { PermitStatus, PermitWithHunterInfo, TypePermis } from '@/types/permis';
 import { exportToCsv } from '@/utils/export';
-import { AlertCircle, AlertTriangle, BookPlus, CalendarX, Check, Clock, Eye, FileDown, FileText, Printer, Search, XCircle, XOctagon } from 'lucide-react';
+import { AlertCircle, AlertTriangle, BookPlus, CalendarX, Check, Clock, FileDown, FileText, Printer, Search, Settings2, XCircle, XOctagon } from 'lucide-react';
 import { useDeferredValue, useEffect, useState } from 'react';
 import { useLocation } from 'wouter';
 
@@ -354,13 +354,14 @@ const GestionPermisPage = () => {
                           </td>
                           <td className="px-4 py-2 text-right">
                             <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8"
+                              variant="outline"
+                              size="sm"
+                              className="h-8 w-8 p-0 rounded-lg border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
                               onClick={() => navigate(`/permis/details/${permis.id}`)}
                               title="Voir les détails"
+                              aria-label="Voir les détails du permis"
                             >
-                              <Eye className="h-4 w-4" />
+                              <Settings2 className="h-4 w-4" />
                             </Button>
                           </td>
                         </tr>

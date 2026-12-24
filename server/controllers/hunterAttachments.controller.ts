@@ -372,13 +372,59 @@ export const getAttachmentsStatus = async (req: Request, res: Response) => {
     if (!Number.isInteger(hunterIdNum) || hunterIdNum <= 0) {
       return res.status(400).json({ message: 'ID du chasseur invalide' });
     }
-    const rowList = await db.execute(sql`SELECT * FROM hunter_attachments WHERE hunter_id = ${hunterIdNum} LIMIT 1` as any);
-    const row: any = Array.isArray(rowList) ? rowList[0] : (rowList as any)[0];
-    console.debug('[attachments] getAttachmentsStatus row', {
-      hunterIdNum,
-      found: Boolean(row),
-      keys: row ? Object.keys(row) : null,
-    });
+
+    // Projection stricte sans aucune colonne binaire (*_data) + détection verrouillage en 1 passe parallèle
+    const [rowList, pendingReqRes, activePermitRes] = await Promise.all([
+      db.execute(sql`
+        SELECT
+          (id_card_data IS NOT NULL) AS id_card_present,
+          id_card_mime,
+          id_card_name,
+          id_card_expiry_date,
+          (weapon_permit_data IS NOT NULL) AS weapon_permit_present,
+          weapon_permit_mime,
+          weapon_permit_name,
+          weapon_permit_expiry_date,
+          (hunter_photo_data IS NOT NULL) AS hunter_photo_present,
+          hunter_photo_mime,
+          hunter_photo_name,
+          (treasury_stamp_data IS NOT NULL) AS treasury_stamp_present,
+          treasury_stamp_mime,
+          treasury_stamp_name,
+          treasury_stamp_expiry_date,
+          (weapon_receipt_data IS NOT NULL) AS weapon_receipt_present,
+          weapon_receipt_mime,
+          weapon_receipt_name,
+          weapon_receipt_expiry_date,
+          (insurance_data IS NOT NULL) AS insurance_present,
+          insurance_mime,
+          insurance_name,
+          insurance_expiry_date,
+          (moral_certificate_data IS NOT NULL) AS moral_certificate_present,
+          moral_certificate_mime,
+          moral_certificate_name,
+          updated_at
+        FROM hunter_attachments
+        WHERE hunter_id = ${hunterIdNum}
+        LIMIT 1
+      ` as any),
+      db.execute(sql`
+        SELECT 1 AS ok
+        FROM permit_requests
+        WHERE hunter_id = ${hunterIdNum} AND status = 'pending'
+        LIMIT 1
+      ` as any).catch(() => []),
+      db.execute(sql`
+        SELECT 1 AS ok
+        FROM permits
+        WHERE hunter_id = ${hunterIdNum} AND status = 'active'
+        LIMIT 1
+      ` as any).catch(() => []),
+    ]);
+
+    const row: any = Array.isArray(rowList) ? rowList[0] : (rowList as any)?.rows?.[0] ?? (rowList as any)?.[0];
+    const hasPendingRequest = (Array.isArray(pendingReqRes) ? pendingReqRes.length : (pendingReqRes as any)?.rows?.length || 0) > 0;
+    const hasActivePermit = (Array.isArray(activePermitRes) ? activePermitRes.length : (activePermitRes as any)?.rows?.length || 0) > 0;
 
     const types: Array<{ code: string; label: string }> = [
       { code: 'idCardDocument', label: "Pièce d'identité" },
@@ -391,81 +437,145 @@ export const getAttachmentsStatus = async (req: Request, res: Response) => {
     ];
 
     const present = (key: string) => Boolean(row?.[key as keyof typeof row]);
+    const now = new Date();
 
     const computeStatus = (presentFlag: boolean, expiryDate?: string | null) => {
       if (!presentFlag) return { status: 'missing' as const };
       if (!expiryDate) return { status: 'valid' as const };
-      const today = new Date();
       const exp = new Date(expiryDate);
       const expTime = exp.getTime();
       if (Number.isNaN(expTime)) {
         console.warn('[attachments] Invalid expiryDate format, treating as valid', { expiryDate });
         return { status: 'valid' as const };
       }
-      const diffMs = expTime - today.getTime();
+      const diffMs = expTime - now.getTime();
       const diffDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
       if (diffDays < 0) return { status: 'expired' as const };
       return { status: 'valid' as const };
     };
 
+    const computeLocked = (base: DocBaseName, nameVal: unknown, expiryVal?: string | null): boolean => {
+      // Photo de profil chasseur et pièces optionnelles restent toujours modifiables
+      if (base === 'hunter_photo' || base === 'moral_certificate') {
+        return false;
+      }
+      if (hasPendingRequest) {
+        return true;
+      }
+      if (hasActivePermit && Boolean(nameVal)) {
+        if (expiryVal) {
+          const expDate = new Date(expiryVal);
+          if (!Number.isNaN(expDate.getTime()) && expDate < now) {
+            return false;
+          }
+        }
+        return true;
+      }
+      return false;
+    };
+
     const map: Record<string, any> = {
       idCardDocument: (() => {
-        const isPresent = present('id_card_data');
+        const isPresent = present('id_card_present');
         const expiry = row?.id_card_expiry_date ?? null;
         const computed = computeStatus(isPresent, expiry);
         return isPresent
-          ? { type: 'idCardDocument', present: true, mime: row?.id_card_mime, name: row?.id_card_name, expiryDate: expiry, status: computed.status }
+          ? {
+              type: 'idCardDocument',
+              present: true,
+              mime: row?.id_card_mime,
+              name: row?.id_card_name,
+              expiryDate: expiry,
+              status: computed.status,
+              locked: computeLocked('id_card', row?.id_card_name, expiry),
+            }
           : { type: 'idCardDocument', present: false, status: 'missing' };
       })(),
       weaponPermit: (() => {
-        const isPresent = present('weapon_permit_data');
+        const isPresent = present('weapon_permit_present');
         const expiry = row?.weapon_permit_expiry_date ?? null;
         const computed = computeStatus(isPresent, expiry);
         return isPresent
-          ? { type: 'weaponPermit', present: true, mime: row?.weapon_permit_mime, name: row?.weapon_permit_name, expiryDate: expiry, status: computed.status }
+          ? {
+              type: 'weaponPermit',
+              present: true,
+              mime: row?.weapon_permit_mime,
+              name: row?.weapon_permit_name,
+              expiryDate: expiry,
+              status: computed.status,
+              locked: computeLocked('weapon_permit', row?.weapon_permit_name, expiry),
+            }
           : { type: 'weaponPermit', present: false, status: 'missing' };
       })(),
-      hunterPhoto: present('hunter_photo_data') ? { type: 'hunterPhoto', present: true, mime: row?.hunter_photo_mime, name: row?.hunter_photo_name } : null,
+      hunterPhoto: present('hunter_photo_present')
+        ? {
+            type: 'hunterPhoto',
+            present: true,
+            mime: row?.hunter_photo_mime,
+            name: row?.hunter_photo_name,
+            locked: false,
+          }
+        : null,
       treasuryStamp: (() => {
-        const isPresent = present('treasury_stamp_data');
+        const isPresent = present('treasury_stamp_present');
         const expiry = row?.treasury_stamp_expiry_date ?? null;
         const computed = computeStatus(isPresent, expiry);
         return isPresent
-          ? { type: 'treasuryStamp', present: true, mime: row?.treasury_stamp_mime, name: row?.treasury_stamp_name, expiryDate: expiry, status: computed.status }
+          ? {
+              type: 'treasuryStamp',
+              present: true,
+              mime: row?.treasury_stamp_mime,
+              name: row?.treasury_stamp_name,
+              expiryDate: expiry,
+              status: computed.status,
+              locked: computeLocked('treasury_stamp', row?.treasury_stamp_name, expiry),
+            }
           : { type: 'treasuryStamp', present: false, status: 'missing' };
       })(),
       weaponReceipt: (() => {
-        const isPresent = present('weapon_receipt_data');
+        const isPresent = present('weapon_receipt_present');
         const expiry = row?.weapon_receipt_expiry_date ?? null;
         const computed = computeStatus(isPresent, expiry);
         return isPresent
-          ? { type: 'weaponReceipt', present: true, mime: row?.weapon_receipt_mime, name: row?.weapon_receipt_name, expiryDate: expiry, status: computed.status }
+          ? {
+              type: 'weaponReceipt',
+              present: true,
+              mime: row?.weapon_receipt_mime,
+              name: row?.weapon_receipt_name,
+              expiryDate: expiry,
+              status: computed.status,
+              locked: computeLocked('weapon_receipt', row?.weapon_receipt_name, expiry),
+            }
           : { type: 'weaponReceipt', present: false, status: 'missing' };
       })(),
       insurance: (() => {
-        const isPresent = present('insurance_data');
+        const isPresent = present('insurance_present');
         const expiry = row?.insurance_expiry_date ?? null;
         const computed = computeStatus(isPresent, expiry);
         return isPresent
-          ? { type: 'insurance', present: true, mime: row?.insurance_mime, name: row?.insurance_name, expiryDate: expiry, status: computed.status }
+          ? {
+              type: 'insurance',
+              present: true,
+              mime: row?.insurance_mime,
+              name: row?.insurance_name,
+              expiryDate: expiry,
+              status: computed.status,
+              locked: computeLocked('insurance', row?.insurance_name, expiry),
+            }
           : { type: 'insurance', present: false, status: 'missing' };
       })(),
-      moralCertificate: present('moral_certificate_data') ? { type: 'moralCertificate', present: true, mime: row?.moral_certificate_mime, name: row?.moral_certificate_name } : null,
+      moralCertificate: present('moral_certificate_present')
+        ? {
+            type: 'moralCertificate',
+            present: true,
+            mime: row?.moral_certificate_mime,
+            name: row?.moral_certificate_name,
+            locked: false,
+          }
+        : null,
     };
 
-    const storage = await import('../storage.js').then(m => m.storage);
-    for (const key of Object.keys(map)) {
-      if (map[key] && map[key].present) {
-        const lock = await storage.isHunterDocumentLocked(hunterIdNum, map[key].type);
-        map[key].locked = lock.locked;
-      }
-    }
-
     const result = types.map(t => map[t.code] ?? { type: t.code, present: false });
-    console.debug('[attachments] getAttachmentsStatus result summary', {
-      updatedAt: row?.updated_at ?? null,
-      items: result.map((r: any) => ({ type: r.type, present: r.present, status: r.status, daysLeft: r.daysLeft }))
-    });
     return res.json({ updatedAt: row?.updated_at ?? null, items: result });
   } catch (error) {
     console.error('Error reading attachments status:', error);

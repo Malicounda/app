@@ -11,10 +11,10 @@ import { isSectorSubRole } from "@/utils/navigation";
 import { HuntingGuide } from "@shared/schema";
 import { useQuery } from "@tanstack/react-query";
 import {
-    Eye,
     Loader2,
     Phone,
-    Search
+    Search,
+    Settings2
 } from "lucide-react";
 import { useState } from "react";
 
@@ -94,9 +94,12 @@ export default function SectorGuidesPage() {
                   <Button
                     variant="outline"
                     size="sm"
+                    className="h-8 w-8 p-0 rounded-lg border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
                     onClick={() => viewGuideDetails(guide)}
+                    title="Voir les détails du guide"
+                    aria-label="Voir les détails du guide"
                   >
-                    <Eye className="h-4 w-4" />
+                    <Settings2 className="h-4 w-4" />
                   </Button>
                 </TableCell>
               </TableRow>

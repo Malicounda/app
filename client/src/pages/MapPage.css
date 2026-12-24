@@ -548,6 +548,7 @@ html, body, #root {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   backdrop-filter: blur(5px);
   border: 1px solid rgba(0,0,0,0.1);
+  overflow: visible;
   transition: left 200ms ease, width 200ms ease, padding 200ms ease;
 }
 
@@ -556,6 +557,7 @@ html, body, #root {
   flex-direction: column;
   gap: 6px;
   width: 100%;
+  overflow: visible;
 }
 
 .leaflet-control-geocoder-form input {
@@ -636,26 +638,40 @@ html, body, #root {
   right: -14px; /* chevauchement sur la droite du panneau (déplié à gauche) */
   width: 28px;
   height: 28px;
+  padding: 0;
   border-radius: 9999px;
-  background: #10b981; /* emerald */
-  color: #fff;
-  border: 2px solid #059669;
+  background: #10b981;
+  color: #ffffff;
+  border: 2px solid #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+  z-index: 15;
 }
 
 .map-controls-toggle:hover {
   background: #059669;
 }
 
-/* État réduit: compact, n'affiche que les icônes */
+.map-controls-toggle-chevron {
+  display: block;
+  transition: transform 0.25s ease;
+  transform: rotate(0deg);
+}
+
+.map-controls-toggle.is-collapsed .map-controls-toggle-chevron {
+  transform: rotate(180deg);
+}
+
+/* État réduit: compact, n'affiche que les icônes et tous leurs badges chiffrés */
 .map-controls-container.collapsed {
   padding: 10px 10px;
   gap: 6px;
   width: 52px; /* colonne compacte */
+  overflow: visible !important;
 }
 
 .map-controls-container.collapsed .map-control-button {
@@ -665,6 +681,7 @@ html, body, #root {
   padding: 0;
   justify-content: center;
   gap: 0;
+  overflow: visible !important;
 }
 
 .map-controls-container.collapsed .map-control-button span {
@@ -677,6 +694,7 @@ html, body, #root {
   display: inline-flex !important;
   align-items: center;
   justify-content: center;
+  position: static !important;
   margin-right: 0 !important;
   gap: 0 !important;
 }
@@ -685,8 +703,40 @@ html, body, #root {
   display: none !important;
 }
 
-.map-controls-container.collapsed .map-control-button .map-count-pill {
-  display: flex !important;
+/* Tous les badges chiffrés visibles en mode réduit dans le coin supérieur droit de l'icône */
+.map-controls-container.collapsed .map-control-button .map-count-pill,
+.map-controls-container.collapsed .map-control-button .protected-badge,
+.map-controls-container.collapsed .map-control-button .count-badge,
+.map-controls-container.collapsed .map-control-button .alert-badge {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  position: absolute !important;
+  top: -5px !important;
+  right: -5px !important;
+  margin: 0 !important;
+  min-width: 18px !important;
+  width: auto !important;
+  height: 18px !important;
+  padding: 0 4px !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  line-height: 1 !important;
+  border-radius: 9999px !important;
+  border: 1.5px solid #ffffff !important;
+  box-sizing: border-box !important;
+  z-index: 6 !important;
+}
+
+/* Dans un sous-panneau latéral ouvert en mode réduit, garder les badges alignés inline */
+.map-controls-container.collapsed .protected-zones-subpanel .map-control-button .protected-badge,
+.map-controls-container.collapsed [style*="right: 100%"] .map-control-button .protected-badge {
+  position: static !important;
+  margin-left: auto !important;
+  border: none !important;
+  min-width: 24px !important;
+  height: 18px !important;
+  padding: 0 6px !important;
 }
 
 .map-controls-container.collapsed .map-control-button .protected-initials {
@@ -698,7 +748,7 @@ html, body, #root {
 }
 
 /* Sous-panneau zones protégées en mode réduit */
-.map-controls-container.collapsed [style*="right: 100%"]:not(.basemap-flyout-panel),
+.map-controls-container.collapsed [style*="right: 100%"]:not(.basemap-flyout-panel):not(.alerts-flyout-panel),
 .map-controls-container.collapsed .protected-zones-subpanel {
   width: auto !important;
   min-width: auto !important;
@@ -708,10 +758,11 @@ html, body, #root {
   align-items: center;
 }
 
-.map-controls-container.collapsed .basemap-flyout-panel {
+.map-controls-container.collapsed .basemap-flyout-panel,
+.map-controls-container.collapsed .alerts-flyout-panel {
   width: 232px !important;
-  padding: 10px !important;
-  gap: 6px !important;
+  padding: 10px 12px !important;
+  gap: 8px !important;
   align-items: stretch !important;
 }
 
@@ -729,19 +780,12 @@ html, body, #root {
   margin-bottom: 2px;
 }
 
-.map-controls-container.collapsed .map-control-button .protected-badge,
 .map-controls-container.collapsed .map-control-button .protected-label {
   display: none;
 }
 
 .map-controls-container.collapsed .siren-icon {
   margin: 0; /* supprime la marge de l'icône sirène */
-}
-
-.map-controls-container.collapsed .alert-badge {
-  position: absolute;
-  top: -6px;
-  right: -6px;
 }
 
 /* Responsivité: petits écrans => panneau collé sous l'en-tête et compact/défilable */

@@ -32,8 +32,6 @@ import React, { useEffect, useRef, useState, useMemo } from 'react';
 
 import {
     FaBullseye,
-    FaChevronLeft,
-    FaChevronRight,
     FaCrosshairs,
     FaDrawPolygon,
     FaExclamationTriangle,
@@ -69,6 +67,7 @@ const FullMapPage: React.FC = () => {
   const [useSatellite, setUseSatellite] = useState(false);
   const [basemap, setBasemap] = useState<MapBasemapId>('osm');
   const [basemapExpanded, setBasemapExpanded] = useState(false);
+  const [alertsOptionsExpanded, setAlertsOptionsExpanded] = useState(false);
   const [sigWorkLayers, setSigWorkLayers] = useState<SigWorkLayer[]>([]);
   const [sigHighlight, setSigHighlight] = useState<{ layerId: number; featureIndices: number[]; shouldZoom?: boolean } | null>(null);
   const [sigSelectMode, setSigSelectMode] = useState(false);
@@ -380,11 +379,21 @@ const FullMapPage: React.FC = () => {
   };
 
   // Accordéon strict : un seul sous-volet déplié à la fois (évite tout chevauchement)
-  const toggleFlyout = (panel: 'regions' | 'departements' | 'protected' | 'basemap') => {
-    if (panel === 'regions') {
+  const toggleFlyout = (panel: 'alerts' | 'regions' | 'departements' | 'protected' | 'basemap') => {
+    if (panel === 'alerts') {
+      const next = !alertsOptionsExpanded;
+      setAlertsOptionsExpanded(next);
+      if (next) {
+        setRegionsExpanded(false);
+        setDepartementsExpanded(false);
+        setProtectedZonesExpanded(false);
+        setBasemapExpanded(false);
+      }
+    } else if (panel === 'regions') {
       const next = !regionsExpanded;
       setRegionsExpanded(next);
       if (next) {
+        setAlertsOptionsExpanded(false);
         setDepartementsExpanded(false);
         setProtectedZonesExpanded(false);
         setBasemapExpanded(false);
@@ -393,6 +402,7 @@ const FullMapPage: React.FC = () => {
       const next = !departementsExpanded;
       setDepartementsExpanded(next);
       if (next) {
+        setAlertsOptionsExpanded(false);
         setRegionsExpanded(false);
         setProtectedZonesExpanded(false);
         setBasemapExpanded(false);
@@ -401,6 +411,7 @@ const FullMapPage: React.FC = () => {
       const next = !basemapExpanded;
       setBasemapExpanded(next);
       if (next) {
+        setAlertsOptionsExpanded(false);
         setRegionsExpanded(false);
         setDepartementsExpanded(false);
         setProtectedZonesExpanded(false);
@@ -409,6 +420,7 @@ const FullMapPage: React.FC = () => {
       const next = !protectedZonesExpanded;
       setProtectedZonesExpanded(next);
       if (next) {
+        setAlertsOptionsExpanded(false);
         setRegionsExpanded(false);
         setDepartementsExpanded(false);
         setBasemapExpanded(false);
@@ -1925,39 +1937,62 @@ const FullMapPage: React.FC = () => {
           </div>
           {/* Bouton réduire/agrandir */}
           <button
-            className="map-controls-toggle"
+            type="button"
+            className={`map-controls-toggle ${controlsCollapsed ? 'is-collapsed' : ''}`}
             onClick={() => {
               const nextCollapsed = !controlsCollapsed;
               setControlsCollapsed(nextCollapsed);
               if (nextCollapsed) {
+                setAlertsOptionsExpanded(false);
                 setRegionsExpanded(false);
                 setDepartementsExpanded(false);
                 setProtectedZonesExpanded(false);
               }
             }}
             aria-expanded={!controlsCollapsed}
-            title={controlsCollapsed ? 'Agrandir le panneau' : 'Réduire le panneau - glisser pour déplacer'}
-            style={{ cursor: 'grab' }}
+            aria-label={controlsCollapsed ? 'Déployer le panneau des couches' : 'Replier le panneau des couches'}
+            title={controlsCollapsed ? 'Déployer le panneau' : 'Replier le panneau'}
           >
-            <span style={{ fontSize: 8, lineHeight: '10px', display: 'block', marginBottom: 2 }}>⠿</span>
-            {controlsCollapsed ? <FaChevronRight /> : <FaChevronLeft />}
+            <svg
+              className="map-controls-toggle-chevron"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M9 18l6-6-6-6" />
+            </svg>
           </button>
           <div className="map-controls-list">
           {/* Alertes en premier (désormais visible pour tous les rôles) */}
           {getSysItem('alerts').visible && (
-            <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '4px', order: getSysItem('alerts').sortOrder }}>
+            <div style={{ width: '100%', position: 'relative', display: 'flex', flexDirection: 'column', gap: '4px', order: getSysItem('alerts').sortOrder }}>
               <button
                 className={`map-control-button alertes ${showAlerts ? 'active' : ''}`}
                 onClick={async () => {
                   if (!showAlerts) {
                     await fetchAlerts();
+                    setShowAlerts(true);
+                    setAlertsOptionsExpanded(true);
+                    setRegionsExpanded(false);
+                    setDepartementsExpanded(false);
+                    setProtectedZonesExpanded(false);
+                    setBasemapExpanded(false);
+                  } else {
+                    setShowAlerts(false);
+                    setAlertsOptionsExpanded(false);
                   }
-                  setShowAlerts(!showAlerts);
                 }}
+                aria-expanded={alertsOptionsExpanded}
                 title={
                   isSupervisor
-                    ? "Alertes de votre zone administrative (région, département, commune ou arrondissement)"
-                    : `Afficher/Masquer ${getSysItem('alerts').label}`
+                    ? `${getSysItem('alerts').label}${criticalAlertsCount > 0 ? ` (${criticalAlertsCount})` : ''} - zone administrative`
+                    : `${getSysItem('alerts').label}${criticalAlertsCount > 0 ? ` (${criticalAlertsCount})` : ''}`
                 }
               >
                 {/* Icône sirène (ou personnalisée) avec badge rouge pour les alertes quotidiennes */}
@@ -2034,20 +2069,70 @@ const FullMapPage: React.FC = () => {
                       {totalCriticalAlertsCount}
                     </span>
                   )}
+                  {!controlsCollapsed && showAlerts && (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleFlyout('alerts');
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          toggleFlyout('alerts');
+                        }
+                      }}
+                      title={alertsOptionsExpanded ? 'Masquer les options Alertes' : 'Afficher les options Alertes'}
+                      style={{
+                        marginLeft: totalCriticalAlertsCount > 0 ? '4px' : 'auto',
+                        fontSize: '14px',
+                        lineHeight: 1,
+                        padding: '2px 3px',
+                        borderRadius: '4px',
+                      }}
+                    >
+                      {alertsOptionsExpanded ? '◀' : '◁'}
+                    </span>
+                  )}
                 </span>
               </button>
-              {showAlerts && !controlsCollapsed && (
-                <div style={{
-                  padding: '8px 10px',
-                  backgroundColor: '#f8fafc',
-                  borderRadius: '12px',
-                  border: '1px solid #e2e8f0',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '8px',
-                  marginTop: '-2px',
-                  boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.05)'
-                }}>
+              {showAlerts && alertsOptionsExpanded && (
+                <div
+                  className="alerts-flyout-panel"
+                  style={{
+                    position: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'relative' : 'absolute',
+                    right: (typeof window !== 'undefined' && window.innerWidth < 768) ? 'auto' : '100%',
+                    top: 0,
+                    marginRight: (typeof window !== 'undefined' && window.innerWidth < 768) ? 0 : '8px',
+                    marginTop: (typeof window !== 'undefined' && window.innerWidth < 768) ? '4px' : 0,
+                    width: (typeof window !== 'undefined' && window.innerWidth < 768) ? '100%' : '228px',
+                    padding: '10px 12px',
+                    backgroundColor: '#ffffff',
+                    borderRadius: '10px',
+                    border: '1px solid rgba(203,213,225,0.85)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '9px',
+                    boxShadow: '0 4px 16px rgba(0,0,0,0.18)',
+                    zIndex: 1012,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #e2e8f0', paddingBottom: '6px' }}>
+                    <span style={{ fontSize: '11px', fontWeight: 700, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.3px' }}>
+                      Options Alertes
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAlertsOptionsExpanded(false)}
+                      title="Fermer les options"
+                      aria-label="Fermer les options Alertes"
+                      style={{ border: 'none', background: 'transparent', color: '#64748b', cursor: 'pointer', fontSize: '14px', lineHeight: 1, padding: '0 2px' }}
+                    >
+                      ×
+                    </button>
+                  </div>
                   {/* Option A: Quick Toggle for hiding inactive (grayed-out) alerts */}
                   <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', cursor: 'pointer', fontWeight: 600, color: '#334155', userSelect: 'none' }}>
                     <input
@@ -2144,7 +2229,10 @@ const FullMapPage: React.FC = () => {
               setShowInfractions(next);
               if (!next) setInfractionsPanel(null);
             }}
-            title={`Afficher/Masquer ${getSysItem('infractions').label}`}
+            title={(() => {
+              const total = Object.values(infractionsCountsByRegion).reduce((a, b) => a + (b || 0), 0);
+              return `${getSysItem('infractions').label}${total > 0 ? ` (${total})` : ''}`;
+            })()}
           >
             <MapMenuIcon
               iconType={getSysItem('infractions').iconType}
@@ -2468,7 +2556,10 @@ const FullMapPage: React.FC = () => {
               <button
                 className={`map-control-button ${protectedZonesExpanded ? 'active' : ''}`}
                 onClick={() => toggleFlyout('protected')}
-                title={`Afficher/Masquer ${getSysItem('protected_zones').label}`}
+                title={(() => {
+                  const count = Array.isArray(currentProtectedZonesGeoJson?.features) ? currentProtectedZonesGeoJson!.features.length : 0;
+                  return `${getSysItem('protected_zones').label}${count > 0 ? ` (${count})` : ''}`;
+                })()}
                 style={{
                   display: 'flex',
                   justifyContent: controlsCollapsed ? 'center' : 'space-between',
@@ -2572,7 +2663,7 @@ const FullMapPage: React.FC = () => {
                     key={`main_prot_${pt.key}`}
                     className={`map-control-button ${isOn ? 'active' : ''}`}
                     onClick={() => setActiveDynamicProtected((prev) => ({ ...prev, [k]: !prev[k] }))}
-                    title={`Afficher/Masquer ${pt.label}`}
+                    title={`${pt.label}${count > 0 ? ` (${count})` : ''}`}
                     style={{ order: getMenuOrder(`protected:${k}`, 7 + idx) }}
                   >
                     <span className="map-icon-slot" style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: controlsCollapsed ? 0 : 6 }}>
@@ -2611,7 +2702,11 @@ const FullMapPage: React.FC = () => {
                   onClick={() => {
                     if (!isLockedHunterLayer) toggleHuntingKey(k);
                   }}
-                  title={isLockedHunterLayer ? 'Toujours actif pour ce rôle' : `Afficher/Masquer ${ht.label}`}
+                  title={
+                    isLockedHunterLayer
+                      ? `${ht.label}${count > 0 ? ` (${count})` : ''} (toujours actif)`
+                      : `${ht.label}${count > 0 ? ` (${count})` : ''}`
+                  }
                   style={{ order: getMenuOrder(`zone:${k}`, 10 + idx) }}
                 >
                   <span className="map-icon-slot" style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginRight: controlsCollapsed ? 0 : 6 }}>
@@ -2732,7 +2827,10 @@ const FullMapPage: React.FC = () => {
                   setHuntingReportsData([]);
                 }
               }}
-              title="Afficher/Masquer les espèces abattues (selon votre circonscription)"
+              title={(() => {
+                const count = showHuntingReports ? huntingReportsData.length : huntingReportsCount;
+                return `${getSysItem('abattage').label}${count > 0 ? ` (${count})` : ''}`;
+              })()}
             >
               {/* Icône Abattage modulaire */}
               {getSysItem('abattage').iconType === 'builtin' && getSysItem('abattage').iconValue === 'rifle' ? (
@@ -2970,6 +3068,12 @@ const FullMapPage: React.FC = () => {
             });
           }}
           sigAvoidRect={sigAvoidRect}
+          rightControlsReservePx={
+            controlsCollapsed
+              ? (alertsOptionsExpanded || regionsExpanded || departementsExpanded || protectedZonesExpanded || basemapExpanded ? 296 : 76)
+              : (alertsOptionsExpanded || regionsExpanded || departementsExpanded || protectedZonesExpanded || basemapExpanded ? 430 : 216)
+          }
+          infractionsOpen={Boolean(infractionsPanel)}
           colorizeRegionsByStatus={colorizeRegionsByStatus}
           loadProgress={loadProgress}
           initialCenter={initialCenter}
@@ -2994,6 +3098,12 @@ const FullMapPage: React.FC = () => {
             onSigSelectModeChange={setSigSelectMode}
             onActiveLayerIdChange={setSigActiveLayerId}
             onAvoidRectChange={setSigAvoidRect}
+            leftReservePx={infractionsPanel ? 344 : showAlerts ? 276 : 12}
+            rightReservePx={
+              controlsCollapsed
+                ? (alertsOptionsExpanded || regionsExpanded || departementsExpanded || protectedZonesExpanded || basemapExpanded ? 296 : 76)
+                : (alertsOptionsExpanded || regionsExpanded || departementsExpanded || protectedZonesExpanded || basemapExpanded ? 430 : 216)
+            }
             activeMapTargets={[
               ...activeProtectedTypes
                 .filter((pt) => Boolean(activeDynamicProtected[normZoneKey(pt.key)]))
@@ -3030,7 +3140,16 @@ const FullMapPage: React.FC = () => {
         )}
 
         {infractionsPanel && (
-          <div style={{ position: 'absolute', left: 16, bottom: (typeof window !== 'undefined' && window.innerWidth < 768) ? 80 : 16, zIndex: 9999, maxWidth: 'calc(100% - 32px)' }}>
+          <div
+            style={{
+              position: 'absolute',
+              left: 16,
+              bottom: (typeof window !== 'undefined' && window.innerWidth < 768) ? 80 : 16,
+              zIndex: 1040,
+              maxWidth: `calc(100% - ${(controlsCollapsed ? 76 : 216) + 28}px)`,
+              transition: 'max-width 160ms ease',
+            }}
+          >
             <div style={{ background: 'white', borderRadius: 8, boxShadow: '0 6px 24px rgba(0,0,0,0.18)', padding: 12, border: '1px solid #e5e7eb' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                 <div style={{ fontWeight: 700 }}>Infractions - {infractionsPanel.region}</div>

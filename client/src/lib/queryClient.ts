@@ -1,5 +1,6 @@
 import { resolveApiUrl } from "@/utils/environment";
 import { clearAllOfflineSnapshots } from "@/lib/offlineSnapshotCache";
+import { inspectResponseUpdateHeader } from "@/lib/deviceSecurityClient";
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
 
 function getFriendlyErrorMessage(error: any): string {
@@ -214,6 +215,7 @@ export async function apiRequest<T>({
       credentials: "include", // Toujours envoyer les cookies de session
     });
 
+    inspectResponseUpdateHeader(res);
     console.log(`[API Response] ${res.status} ${res.statusText}`);
 
     await throwIfResNotOk(res, { url: fullUrl, method, silent });

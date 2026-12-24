@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Printer, Search, Check, X, Eye } from "lucide-react";
+import { Printer, Search, Check, X, Settings2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { usePermitRequests, usePermitRequestsByZone } from "@/lib/hooks/usePermitRequests";
 import { useHunters } from "@/lib/hooks/useHunters";
@@ -345,10 +345,12 @@ export default function SectorRequests() {
                                 <Button 
                                   variant="outline" 
                                   size="sm" 
+                                  className="h-8 w-8 p-0 rounded-lg border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
                                   onClick={() => setSelectedRequestId(request.id)}
+                                  title="Voir les détails de la demande"
+                                  aria-label="Voir les détails de la demande"
                                 >
-                                  <Eye className="h-4 w-4 mr-1" />
-                                  Détails
+                                  <Settings2 className="h-4 w-4" />
                                 </Button>
                                 {request.status === "pending" && (
                                   <>
@@ -471,10 +473,12 @@ export default function SectorRequests() {
                               <Button 
                                 variant="outline" 
                                 size="sm" 
+                                className="h-8 w-8 p-0 rounded-lg border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
                                 onClick={() => setSelectedRequestId(request.id)}
+                                title="Voir les détails de la demande"
+                                aria-label="Voir les détails de la demande"
                               >
-                                <Eye className="h-4 w-4 mr-1" />
-                                Détails
+                                <Settings2 className="h-4 w-4" />
                               </Button>
                             </td>
                           </tr>

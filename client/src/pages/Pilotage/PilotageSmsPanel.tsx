@@ -1,6 +1,16 @@
 import ChatAttachmentBlock from "@/components/messaging/ChatAttachmentBlock";
 import { ContactAvatar } from "@/components/messaging/ContactAvatar";
 import MessageAttachmentViewer, { type AttachmentViewPayload } from "@/components/messaging/MessageAttachmentViewer";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
@@ -150,9 +160,10 @@ export default function PilotageSmsPanel({
   const [groupAttachment, setGroupAttachment] = useState<File | null>(null);
   const groupFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Aperçu pièce jointe & suppression
+  // Aperçu pièce jointe et suppression
   const [preview, setPreview] = useState<AttachmentViewPayload | null>(null);
   const [deletingConv, setDeletingConv] = useState(false);
+  const [deleteConvTarget, setDeleteConvTarget] = useState<ChatConversation | null>(null);
   const markedReadIdsRef = useRef<Set<number>>(new Set());
 
   // Remonter le compteur de non-lus au bandeau haut
@@ -684,8 +695,13 @@ export default function PilotageSmsPanel({
     }
   };
 
-  const handleDeleteConversation = async (conv: ChatConversation) => {
-    if (!window.confirm(`Supprimer définitivement la discussion avec « ${conv.contactName} » ?`)) return;
+  const handleDeleteConversation = (conv: ChatConversation) => {
+    setDeleteConvTarget(conv);
+  };
+
+  const confirmDeleteConversation = async () => {
+    const conv = deleteConvTarget;
+    if (!conv || deletingConv) return;
     setDeletingConv(true);
     try {
       if (isGroupConversationKey(conv.contactKey) || conv.isGroup) {
@@ -710,6 +726,7 @@ export default function PilotageSmsPanel({
           await Promise.all(conv.messages.map((m) => deleteMessage(m.rawMsgObj as InternalMessageRecord).catch(() => {})));
         }
       }
+      setDeleteConvTarget(null);
       setSelectedContactKey(null);
       setTempConversation(null);
       setMobileShowRight(false);
@@ -1322,6 +1339,35 @@ export default function PilotageSmsPanel({
       </section>
 
       <MessageAttachmentViewer payload={preview} onClose={() => setPreview(null)} />
+
+      <AlertDialog
+        open={Boolean(deleteConvTarget)}
+        onOpenChange={(open) => {
+          if (!open && !deletingConv) setDeleteConvTarget(null);
+        }}
+      >
+        <AlertDialogContent className="w-[92vw] max-w-md rounded-xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Supprimer la discussion</AlertDialogTitle>
+            <AlertDialogDescription>
+              Supprimer définitivement la discussion avec « {deleteConvTarget?.contactName} » ? Cette action est irréversible.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingConv}>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deletingConv}
+              onClick={(e) => {
+                e.preventDefault();
+                void confirmDeleteConversation();
+              }}
+              className="bg-red-600 hover:bg-red-700 text-white"
+            >
+              {deletingConv ? "Suppression..." : "Supprimer"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

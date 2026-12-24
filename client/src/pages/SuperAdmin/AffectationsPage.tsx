@@ -31,6 +31,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { exportArrayToCsv } from "@/utils/export";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  BarChart3,
   Building2,
   CheckCircle2,
   Download,
@@ -38,6 +39,7 @@ import {
   Globe2,
   Layers,
   MapPin,
+  Plus,
   RotateCcw,
   Search,
   Trash2,
@@ -349,7 +351,9 @@ export default function AffectationsPage() {
   const [filterNiveau, setFilterNiveau] = useState("ALL");
   const [filterStatut, setFilterStatut] = useState("ALL");
 
-  // ===== EDIT / DELETE DIALOGS =====
+  // ===== MODALES CRÉATION / ANALYSE / ÉDITION / SUPPRESSION =====
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [analysisModalOpen, setAnalysisModalOpen] = useState(false);
   const [editingAffectation, setEditingAffectation] = useState<Affectation | null>(null);
   const [editNiveau, setEditNiveau] = useState<NiveauHierarchique>("REGIONAL");
   const [editZone, setEditZone] = useState("");
@@ -589,6 +593,7 @@ export default function AffectationsPage() {
         setSelectedNiveau(nextDef);
         setSelectedZone(selectedAgent && nextDef ? inferZoneForNiveau(selectedAgent, nextDef) : "");
       }
+      setCreateModalOpen(false);
     },
     onError: (e: any) => {
       toast({
@@ -807,80 +812,117 @@ export default function AffectationsPage() {
   );
 
   return (
-    <div className="max-w-[1440px] w-full min-w-0 mx-auto px-2 sm:px-6 py-4 sm:py-6 space-y-6">
-      {/* KPI Réels (4 cartes synthétiques centrées) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
-        <div className="bg-card border border-border p-4 sm:p-5 rounded-xl flex flex-col items-center text-center justify-center gap-1.5 shadow-sm min-w-0">
-          <div className="flex items-center justify-center gap-1.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span className="text-muted-foreground text-[11px] sm:text-xs font-semibold tracking-wider uppercase truncate">
-              Affectations actives
-            </span>
-          </div>
-          <span className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">{activeCount}</span>
-          <span className="text-xs font-semibold text-emerald-600">
-            {activePct}% sur {affectations.length}
-          </span>
-        </div>
+    <div className="max-w-[1440px] w-full min-w-0 mx-auto px-2 sm:px-6 py-3 sm:py-5 space-y-4">
+      {/* Modale Synthèse / Analyse (4 cartes KPI centrées) */}
+      <Dialog open={analysisModalOpen} onOpenChange={setAnalysisModalOpen}>
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-2xl rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <BarChart3 className="h-4 w-4 text-[#0b5d3f]" />
+              Analyse des Affectations
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Synthèse en temps réel des agents affectés, domaines couverts et zones territoriales actives.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-1">
+            <div className="bg-card border border-border p-4 rounded-xl flex flex-col items-center text-center justify-center gap-1.5 shadow-2xs min-w-0">
+              <div className="flex items-center justify-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">
+                  Affectations actives
+                </span>
+              </div>
+              <span className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">{activeCount}</span>
+              <span className="text-xs font-semibold text-emerald-600">
+                {activePct}% sur {affectations.length}
+              </span>
+            </div>
 
-        <div className="bg-card border border-border p-4 sm:p-5 rounded-xl flex flex-col items-center text-center justify-center gap-1.5 shadow-sm min-w-0">
-          <div className="flex items-center justify-center gap-1.5">
-            <UserCheck className="w-4 h-4 text-teal-600 shrink-0" />
-            <span className="text-muted-foreground text-[11px] sm:text-xs font-semibold tracking-wider uppercase truncate">
-              Agents affectés
-            </span>
-          </div>
-          <span className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-            {deployedAgentsCount}
-          </span>
-          <span className="text-xs text-muted-foreground font-medium">
-            sur {agentsList.length} agent(s)
-          </span>
-        </div>
+            <div className="bg-card border border-border p-4 rounded-xl flex flex-col items-center text-center justify-center gap-1.5 shadow-2xs min-w-0">
+              <div className="flex items-center justify-center gap-1.5">
+                <UserCheck className="w-4 h-4 text-teal-600 shrink-0" />
+                <span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">
+                  Agents affectés
+                </span>
+              </div>
+              <span className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+                {deployedAgentsCount}
+              </span>
+              <span className="text-xs text-muted-foreground font-medium">
+                sur {agentsList.length} agent(s)
+              </span>
+            </div>
 
-        <div className="bg-card border border-border p-4 sm:p-5 rounded-xl flex flex-col items-center text-center justify-center gap-1.5 shadow-sm min-w-0">
-          <div className="flex items-center justify-center gap-1.5">
-            <Layers className="w-4 h-4 text-blue-600 shrink-0" />
-            <span className="text-muted-foreground text-[11px] sm:text-xs font-semibold tracking-wider uppercase truncate">
-              Domaines couverts
-            </span>
-          </div>
-          <span className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-            {coveredDomainsCount}
-          </span>
-          <span className="text-xs text-muted-foreground font-medium">
-            sur {domainesList.length} domaine(s)
-          </span>
-        </div>
+            <div className="bg-card border border-border p-4 rounded-xl flex flex-col items-center text-center justify-center gap-1.5 shadow-2xs min-w-0">
+              <div className="flex items-center justify-center gap-1.5">
+                <Layers className="w-4 h-4 text-blue-600 shrink-0" />
+                <span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">
+                  Domaines couverts
+                </span>
+              </div>
+              <span className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+                {coveredDomainsCount}
+              </span>
+              <span className="text-xs text-muted-foreground font-medium">
+                sur {domainesList.length} domaine(s)
+              </span>
+            </div>
 
-        <div className="bg-card border border-border p-4 sm:p-5 rounded-xl flex flex-col items-center text-center justify-center gap-1.5 shadow-sm min-w-0">
-          <div className="flex items-center justify-center gap-1.5">
-            <MapPin className="w-4 h-4 text-amber-600 shrink-0" />
-            <span className="text-muted-foreground text-[11px] sm:text-xs font-semibold tracking-wider uppercase truncate">
-              Zones couvertes
-            </span>
+            <div className="bg-card border border-border p-4 rounded-xl flex flex-col items-center text-center justify-center gap-1.5 shadow-2xs min-w-0">
+              <div className="flex items-center justify-center gap-1.5">
+                <MapPin className="w-4 h-4 text-amber-600 shrink-0" />
+                <span className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">
+                  Zones couvertes
+                </span>
+              </div>
+              <span className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">{zonesCount}</span>
+              <span className="text-xs text-muted-foreground font-medium truncate max-w-full">{niveauBreakdown}</span>
+            </div>
           </div>
-          <span className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">{zonesCount}</span>
-          <span className="text-xs text-muted-foreground font-medium truncate max-w-full">{niveauBreakdown}</span>
-        </div>
-      </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={() => setAnalysisModalOpen(false)}>
+              Fermer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-      {/* Section 1 : Attribution fluide en 3 étapes */}
-      <section className="bg-card border border-border rounded-xl overflow-hidden shadow-sm min-w-0">
-        <div className="px-4 sm:px-6 py-4 border-b border-border bg-muted/20 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-lg font-semibold text-foreground">Contrôle des Affectations</h2>
-            <p className="text-muted-foreground text-xs sm:text-sm mt-0.5">
-              Attribuez à chaque agent un domaine d&apos;intervention aligné sur son rôle métier et sa circonscription.
-            </p>
+      {/* Modale structurée : Contrôle et attribution d'une affectation */}
+      <Dialog open={createModalOpen} onOpenChange={setCreateModalOpen}>
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-3xl max-h-[90dvh] overflow-y-auto rounded-2xl p-0">
+          <div className="px-5 py-4 border-b border-border bg-muted/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pr-12">
+            <div className="min-w-0">
+              <DialogTitle className="text-base sm:text-lg font-semibold text-foreground flex items-center gap-2">
+                <UserCheck className="w-4 h-4 text-[#0b5d3f] shrink-0" />
+                <span>Contrôle des Affectations</span>
+              </DialogTitle>
+              <DialogDescription className="text-xs mt-0.5">
+                Attribuez à chaque agent un domaine d&apos;intervention aligné sur son rôle métier et sa circonscription.
+              </DialogDescription>
+            </div>
+            {(selectedAgentId || selectedDomaineId || agentSearchQuery) && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={resetForm}
+                className="self-start sm:self-auto text-muted-foreground hover:text-foreground gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Réinitialiser
+              </Button>
+            )}
           </div>
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
-            <div className="relative w-full sm:w-64">
+
+          <div className="p-5 space-y-5">
+            {/* Recherche rapide par matricule ou nom */}
+            <div className="relative">
               <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <Input
                 value={agentSearchQuery}
                 onChange={(e) => handleAgentSearchChange(e.target.value)}
-                placeholder="Rechercher agent par matricule..."
+                placeholder="Rechercher rapidement un agent par matricule, nom ou région..."
                 className="h-9 pl-9 pr-8 bg-background"
               />
               {agentSearchQuery && (
@@ -895,249 +937,236 @@ export default function AffectationsPage() {
                 </button>
               )}
             </div>
-            {(selectedAgentId || selectedDomaineId || agentSearchQuery) && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={resetForm}
-                className="self-start sm:self-auto text-muted-foreground hover:text-foreground gap-1.5"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Réinitialiser
-              </Button>
-            )}
-          </div>
-        </div>
 
-        <div className="p-4 sm:p-6 space-y-5">
-          {/* Ligne principale : 3 colonnes (Agent -> Domaine -> Niveau), Zone masquée sauf si absente du profil */}
-          <div className={`grid grid-cols-1 sm:grid-cols-2 ${showZoneField ? "xl:grid-cols-4" : "md:grid-cols-3"} gap-4`}>
-            {/* Étape 1 : Agent */}
-            <div className="flex flex-col gap-1.5 min-w-0">
-              <Label className="text-sm font-semibold text-foreground flex items-center gap-1.5">
-                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-100 text-teal-800 text-[11px] font-bold">
-                  1
-                </span>
-                Agent <span className="text-red-500">*</span>
-              </Label>
-              <Select value={selectedAgentId} onValueChange={handleSelectAgent} disabled={isLoadingAgents}>
-                <SelectTrigger className="h-10">
-                  <SelectValue
-                    placeholder={
-                      isLoadingAgents
-                        ? "Chargement..."
-                        : agentSearchQuery
-                          ? `${filteredFormAgents.length} agent(s) trouvé(s)`
-                          : "Choisir un agent"
-                    }
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  {filteredFormAgents.length === 0 ? (
-                    <div className="px-3 py-2 text-xs text-muted-foreground">Aucun agent correspondant</div>
-                  ) : (
-                    filteredFormAgents.map((agent) => (
-                      <SelectItem key={agent.idAgent} value={String(agent.idAgent)}>
-                        {agent.matriculeSol} - {[agent.nom, agent.prenom].filter(Boolean).join(" ") || "Sans nom"}
-                      </SelectItem>
-                    ))
-                  )}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Étape 2 : Domaine */}
-            <div className="flex flex-col gap-1.5 min-w-0">
-              <Label className="text-sm font-semibold text-foreground flex items-center gap-1.5">
-                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-100 text-teal-800 text-[11px] font-bold">
-                  2
-                </span>
-                Domaine <span className="text-red-500">*</span>
-              </Label>
-              <Select value={selectedDomaineId} onValueChange={handleSelectDomaine} disabled={isLoadingDomaines}>
-                <SelectTrigger className="h-10">
-                  <SelectValue placeholder={isLoadingDomaines ? "Chargement..." : "Choisir un domaine"} />
-                </SelectTrigger>
-                <SelectContent>
-                  {selectableDomainesList.length === 0 ? (
-                    <div className="px-3 py-2 text-xs text-muted-foreground">Aucun domaine actif disponible</div>
-                  ) : (
-                    selectableDomainesList.map((dom) => {
-                      const already = Boolean(
-                        selectedAgent &&
-                          affectations.some(
-                            (a) => a.agentId === selectedAgent.idAgent && a.domaineId === dom.id
-                          )
-                      );
-                      return (
-                        <SelectItem
-                          key={dom.id}
-                          value={String(dom.id)}
-                          disabled={already}
-                          className={already ? "opacity-50 text-muted-foreground" : ""}
-                        >
-                          {dom.nomDomaine}
-                          {already ? " (Déjà affecté)" : ""}
-                        </SelectItem>
-                      );
-                    })
-                  )}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Étape 3 : Niveau Hiérarchique */}
-            <div className="flex flex-col gap-1.5 min-w-0">
-              <Label className="text-sm font-semibold text-foreground flex items-center gap-1.5">
-                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-100 text-teal-800 text-[11px] font-bold">
-                  3
-                </span>
-                Niveau hiérarchique <span className="text-red-500">*</span>
-              </Label>
-              <Select
-                value={selectedNiveau}
-                onValueChange={handleSelectNiveau}
-                disabled={Boolean(inheritedCirconscription)}
-              >
-                <SelectTrigger className={`h-10 ${inheritedCirconscription ? "bg-muted text-muted-foreground" : ""}`}>
-                  <SelectValue placeholder="Choisir le niveau" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="NATIONAL">National</SelectItem>
-                  <SelectItem value="REGIONAL">Régional</SelectItem>
-                  <SelectItem value="SECTEUR">Secteur</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Étape 4 : Zone d'affectation (affichée uniquement en secours si aucune zone sur le profil de l'agent) */}
-            {showZoneField && (
+            {/* Grille structurée en étapes numérotées */}
+            <div className={`grid grid-cols-1 sm:grid-cols-2 ${showZoneField ? "lg:grid-cols-2" : "md:grid-cols-3"} gap-4`}>
+              {/* Étape 1 : Agent */}
               <div className="flex flex-col gap-1.5 min-w-0">
                 <Label className="text-sm font-semibold text-foreground flex items-center gap-1.5">
                   <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-100 text-teal-800 text-[11px] font-bold">
-                    4
+                    1
                   </span>
-                  Zone d&apos;affectation <span className="text-red-500">*</span>
+                  Agent <span className="text-red-500">*</span>
                 </Label>
-                <ZoneSelector
-                  niveau={selectedNiveau}
-                  zone={selectedZone}
-                  onChange={setSelectedZone}
-                  disabled={Boolean(inheritedCirconscription?.zone)}
-                />
+                <Select value={selectedAgentId} onValueChange={handleSelectAgent} disabled={isLoadingAgents}>
+                  <SelectTrigger className="h-10">
+                    <SelectValue
+                      placeholder={
+                        isLoadingAgents
+                          ? "Chargement..."
+                          : agentSearchQuery
+                            ? `${filteredFormAgents.length} agent(s) trouvé(s)`
+                            : "Choisir un agent"
+                      }
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {filteredFormAgents.length === 0 ? (
+                      <div className="px-3 py-2 text-xs text-muted-foreground">Aucun agent correspondant</div>
+                    ) : (
+                      filteredFormAgents.map((agent) => (
+                        <SelectItem key={agent.idAgent} value={String(agent.idAgent)}>
+                          {agent.matriculeSol} - {[agent.nom, agent.prenom].filter(Boolean).join(" ") || "Sans nom"}
+                        </SelectItem>
+                      ))
+                    )}
+                  </SelectContent>
+                </Select>
               </div>
-            )}
-          </div>
 
-          {selectedAgent && selectedNiveau && selectedZone && (
-            <p className="text-xs text-teal-800 bg-teal-50/80 border border-teal-200 rounded-lg px-3 py-2">
-              {inheritedCirconscription ? (
-                <>
-                  Circonscription alignée automatiquement sur <strong>{inheritedCirconscription.sourceLabel}</strong> ({NIVEAU_META[selectedNiveau]?.label || selectedNiveau} - <strong>{selectedZone}</strong>).
-                </>
-              ) : (
-                <>
-                  Zone résolue automatiquement depuis le profil de l&apos;agent ({NIVEAU_META[selectedNiveau]?.label || selectedNiveau} - <strong>{selectedZone}</strong>).
-                </>
-              )}
-            </p>
-          )}
-
-          {/* Fiche contextuelle de l'agent sélectionné + ses affectations actuelles */}
-          {selectedAgent && (
-            <div className="rounded-xl border border-border/80 bg-muted/20 p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="font-semibold text-foreground">
-                    {[resolveOfficialGrade(selectedAgent.grade), selectedAgent.prenom, selectedAgent.nom]
-                      .filter(Boolean)
-                      .join(" ") || selectedAgent.matriculeSol}
+              {/* Étape 2 : Domaine */}
+              <div className="flex flex-col gap-1.5 min-w-0">
+                <Label className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                  <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-100 text-teal-800 text-[11px] font-bold">
+                    2
                   </span>
-                  <Badge variant="outline" className="font-mono text-xs">
-                    {selectedAgent.matriculeSol}
-                  </Badge>
-                  {selectedAgent.roleMetierLabel && (
-                    <Badge variant="secondary" className="text-xs">
-                      {selectedAgent.roleMetierLabel}
-                    </Badge>
-                  )}
-                  {isSelectedAgentKpiObserver && (
-                    <Badge className="bg-amber-100 text-amber-900 border border-amber-300 text-xs hover:bg-amber-100">
-                      Observateur KPI (Pilotage)
-                    </Badge>
-                  )}
-                </div>
-                <span className="text-xs text-muted-foreground">
-                  {agentExistingAffectations.length} affectation(s) existante(s)
-                </span>
+                  Domaine <span className="text-red-500">*</span>
+                </Label>
+                <Select value={selectedDomaineId} onValueChange={handleSelectDomaine} disabled={isLoadingDomaines}>
+                  <SelectTrigger className="h-10">
+                    <SelectValue placeholder={isLoadingDomaines ? "Chargement..." : "Choisir un domaine"} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {selectableDomainesList.length === 0 ? (
+                      <div className="px-3 py-2 text-xs text-muted-foreground">Aucun domaine actif disponible</div>
+                    ) : (
+                      selectableDomainesList.map((dom) => {
+                        const already = Boolean(
+                          selectedAgent &&
+                            affectations.some(
+                              (a) => a.agentId === selectedAgent.idAgent && a.domaineId === dom.id
+                            )
+                        );
+                        return (
+                          <SelectItem
+                            key={dom.id}
+                            value={String(dom.id)}
+                            disabled={already}
+                            className={already ? "opacity-50 text-muted-foreground" : ""}
+                          >
+                            {dom.nomDomaine}
+                            {already ? " (Déjà affecté)" : ""}
+                          </SelectItem>
+                        );
+                      })
+                    )}
+                  </SelectContent>
+                </Select>
               </div>
 
-              {isSelectedAgentKpiObserver && (
-                <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-                  <strong>Observateur KPI (portée {selectedAgent.roleMetierTerritorialScope}) :</strong> les domaines opérationnels (Chasse, Reboisement...) restent réservés au pilotage Web dans{" "}
-                  <strong>Rôles Métier - Portée KPI</strong>. Seule l&apos;habilitation explicite au domaine{" "}
-                  <strong>ALERTE</strong> est autorisée ici pour lui ouvrir l&apos;accès à l&apos;APK Alerte.
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-                <div className="min-w-0">
-                  <p className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">Région d&apos;origine</p>
-                  <p className="font-medium truncate">
-                    {resolveRegionLabel(selectedAgent.region, selectedAgent.departement) ||
-                      selectedAgent.region ||
-                      "Non renseignée"}
-                  </p>
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">Département</p>
-                  <p className="font-medium truncate">{selectedAgent.departement || "Non renseigné"}</p>
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">Commune</p>
-                  <p className="font-medium truncate">{selectedAgent.commune || "Non renseignée"}</p>
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">Arrondissement</p>
-                  <p className="font-medium truncate">{selectedAgent.arrondissement || "Non renseigné"}</p>
-                </div>
+              {/* Étape 3 : Niveau Hiérarchique */}
+              <div className="flex flex-col gap-1.5 min-w-0">
+                <Label className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                  <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-100 text-teal-800 text-[11px] font-bold">
+                    3
+                  </span>
+                  Niveau hiérarchique <span className="text-red-500">*</span>
+                </Label>
+                <Select
+                  value={selectedNiveau}
+                  onValueChange={handleSelectNiveau}
+                  disabled={Boolean(inheritedCirconscription)}
+                >
+                  <SelectTrigger className={`h-10 ${inheritedCirconscription ? "bg-muted text-muted-foreground" : ""}`}>
+                    <SelectValue placeholder="Choisir le niveau" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="NATIONAL">National</SelectItem>
+                    <SelectItem value="REGIONAL">Régional</SelectItem>
+                    <SelectItem value="SECTEUR">Secteur</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
-              {agentExistingAffectations.length > 0 && (
-                <div className="pt-2 border-t border-border/60 flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs text-muted-foreground mr-1">Affectations actuelles :</span>
-                  {agentExistingAffectations.map((aff) => (
-                    <button
-                      key={aff.id}
-                      type="button"
-                      onClick={() => openEditDialog(aff)}
-                      className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border bg-background hover:bg-muted transition-colors"
-                      title="Cliquer pour modifier cette affectation"
-                    >
-                      <span className="font-semibold">{aff.domaineNom || `Domaine #${aff.domaineId}`}</span>
-                      <span className="text-muted-foreground">•</span>
-                      <span>{NIVEAU_META[aff.niveauHierarchique]?.label || aff.niveauHierarchique}</span>
-                      <span className="text-muted-foreground">•</span>
-                      <span>{getZoneDisplay(aff)}</span>
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          aff.active ? "bg-emerald-500" : "bg-slate-400"
-                        }`}
-                      />
-                    </button>
-                  ))}
+              {/* Étape 4 : Zone d'affectation (affichée uniquement en secours si aucune zone sur le profil de l'agent) */}
+              {showZoneField && (
+                <div className="flex flex-col gap-1.5 min-w-0">
+                  <Label className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                    <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-teal-100 text-teal-800 text-[11px] font-bold">
+                      4
+                    </span>
+                    Zone d&apos;affectation <span className="text-red-500">*</span>
+                  </Label>
+                  <ZoneSelector
+                    niveau={selectedNiveau}
+                    zone={selectedZone}
+                    onChange={setSelectedZone}
+                    disabled={Boolean(inheritedCirconscription?.zone)}
+                  />
                 </div>
               )}
             </div>
-          )}
 
-          {/* Aperçu en clair + bouton d'action */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pt-3 border-t border-border">
-            <div className="text-xs sm:text-sm text-muted-foreground min-w-0">
+            {selectedAgent && selectedNiveau && selectedZone && (
+              <p className="text-xs text-teal-800 bg-teal-50/80 border border-teal-200 rounded-lg px-3 py-2">
+                {inheritedCirconscription ? (
+                  <>
+                    Circonscription alignée automatiquement sur <strong>{inheritedCirconscription.sourceLabel}</strong> ({NIVEAU_META[selectedNiveau]?.label || selectedNiveau} - <strong>{selectedZone}</strong>).
+                  </>
+                ) : (
+                  <>
+                    Zone résolue automatiquement depuis le profil de l&apos;agent ({NIVEAU_META[selectedNiveau]?.label || selectedNiveau} - <strong>{selectedZone}</strong>).
+                  </>
+                )}
+              </p>
+            )}
+
+            {/* Fiche contextuelle de l'agent sélectionné + ses affectations actuelles */}
+            {selectedAgent && (
+              <div className="rounded-xl border border-border/80 bg-muted/20 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="font-semibold text-foreground">
+                      {[resolveOfficialGrade(selectedAgent.grade), selectedAgent.prenom, selectedAgent.nom]
+                        .filter(Boolean)
+                        .join(" ") || selectedAgent.matriculeSol}
+                    </span>
+                    <Badge variant="outline" className="font-mono text-xs">
+                      {selectedAgent.matriculeSol}
+                    </Badge>
+                    {selectedAgent.roleMetierLabel && (
+                      <Badge variant="secondary" className="text-xs">
+                        {selectedAgent.roleMetierLabel}
+                      </Badge>
+                    )}
+                    {isSelectedAgentKpiObserver && (
+                      <Badge className="bg-amber-100 text-amber-900 border border-amber-300 text-xs hover:bg-amber-100">
+                        Observateur KPI (Pilotage)
+                      </Badge>
+                    )}
+                  </div>
+                  <span className="text-xs text-muted-foreground">
+                    {agentExistingAffectations.length} affectation(s) existante(s)
+                  </span>
+                </div>
+
+                {isSelectedAgentKpiObserver && (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                    <strong>Observateur KPI (portée {selectedAgent.roleMetierTerritorialScope}) :</strong> les domaines opérationnels (Chasse, Reboisement...) restent réservés au pilotage Web dans{" "}
+                    <strong>Rôles Métier - Portée KPI</strong>. Seule l&apos;habilitation explicite au domaine{" "}
+                    <strong>ALERTE</strong> est autorisée ici pour lui ouvrir l&apos;accès à l&apos;APK Alerte.
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+                  <div className="min-w-0">
+                    <p className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">Région d&apos;origine</p>
+                    <p className="font-medium truncate">
+                      {resolveRegionLabel(selectedAgent.region, selectedAgent.departement) ||
+                        selectedAgent.region ||
+                        "Non renseignée"}
+                    </p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">Département</p>
+                    <p className="font-medium truncate">{selectedAgent.departement || "Non renseigné"}</p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">Commune</p>
+                    <p className="font-medium truncate">{selectedAgent.commune || "Non renseignée"}</p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wider">Arrondissement</p>
+                    <p className="font-medium truncate">{selectedAgent.arrondissement || "Non renseigné"}</p>
+                  </div>
+                </div>
+
+                {agentExistingAffectations.length > 0 && (
+                  <div className="pt-2 border-t border-border/60 flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs text-muted-foreground mr-1">Affectations actuelles :</span>
+                    {agentExistingAffectations.map((aff) => (
+                      <button
+                        key={aff.id}
+                        type="button"
+                        onClick={() => {
+                          setCreateModalOpen(false);
+                          openEditDialog(aff);
+                        }}
+                        className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border bg-background hover:bg-muted transition-colors"
+                        title="Cliquer pour modifier cette affectation"
+                      >
+                        <span className="font-semibold">{aff.domaineNom || `Domaine #${aff.domaineId}`}</span>
+                        <span className="text-muted-foreground">•</span>
+                        <span>{NIVEAU_META[aff.niveauHierarchique]?.label || aff.niveauHierarchique}</span>
+                        <span className="text-muted-foreground">•</span>
+                        <span>{getZoneDisplay(aff)}</span>
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            aff.active ? "bg-emerald-500" : "bg-slate-400"
+                          }`}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Aperçu en clair */}
+            <div className="text-xs text-muted-foreground rounded-lg border border-border/60 bg-muted/15 px-3.5 py-2.5">
               {isFormValid && selectedAgent && selectedDomaine && selectedNiveau ? (
                 <div className="flex items-start sm:items-center gap-2 text-foreground">
-                  <Building2 className="w-4 h-4 text-teal-600 shrink-0 mt-0.5 sm:mt-0" />
+                  <Building2 className="w-4 h-4 text-[#0b5d3f] shrink-0 mt-0.5 sm:mt-0" />
                   <span>
                     {existingForPair ? (
                       <>
@@ -1171,27 +1200,37 @@ export default function AffectationsPage() {
                 </span>
               )}
             </div>
+          </div>
 
+          <DialogFooter className="px-5 py-3.5 border-t border-border bg-muted/15 gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setCreateModalOpen(false)}
+              className="whitespace-nowrap shrink-0"
+            >
+              Annuler
+            </Button>
             <Button
               type="button"
               onClick={() => saveAffectationMutation.mutate()}
               disabled={saveAffectationMutation.isPending || !isFormValid}
-              className="w-full md:w-auto h-10 px-5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg font-semibold flex items-center justify-center gap-2 shrink-0 shadow-sm"
+              className="bg-[#0b5d3f] hover:bg-[#094c33] text-white font-semibold flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
             >
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               {saveAffectationMutation.isPending
                 ? "Enregistrement..."
                 : existingForPair
-                  ? "Mettre à jour l'affectation"
+                  ? "Mettre à jour"
                   : "Enregistrer l'affectation"}
             </Button>
-          </div>
-        </div>
-      </section>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-      {/* Section 2 : Journal des Affectations */}
+      {/* Journal des Affectations (plein écran, présentation épurée) */}
       <section className="bg-card border border-border rounded-xl overflow-hidden shadow-sm min-w-0">
-        <div className="p-4 sm:p-6 border-b border-border bg-muted/20 space-y-4">
+        <div className="p-4 sm:p-5 border-b border-border bg-muted/20 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h3 className="text-lg font-semibold text-foreground">Journal des Affectations</h3>
@@ -1201,11 +1240,30 @@ export default function AffectationsPage() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {hasActiveFilters && (
-                <Button variant="ghost" size="sm" onClick={resetFilters} className="gap-1.5 text-xs">
+                <Button variant="ghost" size="sm" onClick={resetFilters} className="gap-1.5 text-xs whitespace-nowrap shrink-0">
                   <X className="w-3.5 h-3.5" />
                   Effacer les filtres
                 </Button>
               )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setAnalysisModalOpen(true)}
+                className="gap-1.5 whitespace-nowrap shrink-0 bg-background"
+              >
+                <BarChart3 className="w-4 h-4 text-[#0b5d3f] shrink-0" />
+                Analyse
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setCreateModalOpen(true)}
+                className="gap-1.5 bg-[#0b5d3f] hover:bg-[#094c33] text-white whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                Affectation
+              </Button>
               {showExportCsv && (
                 <Button
                   variant="outline"
@@ -1213,9 +1271,9 @@ export default function AffectationsPage() {
                   onClick={() => guardExportCsv(handleExportCsv)}
                   disabled={!canExportCsv || filtered.length === 0}
                   title={!canExportCsv ? "Export désactivé par le Super Administrateur" : undefined}
-                  className="gap-2"
+                  className="gap-2 whitespace-nowrap shrink-0"
                 >
-                  <Download className="w-4 h-4" />
+                  <Download className="w-4 h-4 shrink-0" />
                   Exporter CSV
                 </Button>
               )}

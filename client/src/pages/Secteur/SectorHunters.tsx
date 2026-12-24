@@ -14,11 +14,11 @@ import { exportToCsv } from "@/utils/export";
 import { isSectorSubRole } from "@/utils/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-    Eye,
     FileDown,
     Plus,
     Printer,
     Search,
+    Settings2,
     User
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -322,10 +322,12 @@ export default function SectorHunters() {
                               <Button
                                 variant="outline"
                                 size="sm"
+                                className="h-8 w-8 p-0 rounded-lg border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
                                 onClick={() => setSelectedHunterId(hunter.id)}
+                                title="Voir les détails du chasseur"
+                                aria-label="Voir les détails du chasseur"
                               >
-                                <Eye className="h-4 w-4 mr-1" />
-                                Voir
+                                <Settings2 className="h-4 w-4" />
                               </Button>
                             </div>
                           </td>
@@ -434,10 +436,12 @@ export default function SectorHunters() {
                               <Button
                                 variant="outline"
                                 size="sm"
+                                className="h-8 w-8 p-0 rounded-lg border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
                                 onClick={() => setSelectedHunterId(hunter.id)}
+                                title="Voir les détails du chasseur"
+                                aria-label="Voir les détails du chasseur"
                               >
-                                <Eye className="h-4 w-4 mr-1" />
-                                Voir
+                                <Settings2 className="h-4 w-4" />
                               </Button>
                             </div>
                           </td>

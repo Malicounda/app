@@ -16,6 +16,7 @@ import { Bell, MessageSquare, Map, User, LogOut, Home, CreditCard, FolderOpen, U
 import Header from "./Header";
 import Sidebar from "./Sidebar";
 import AmodiataireNavBar from "./AmodiataireNavBar";
+import UpdateRecommendedBanner from "./UpdateRecommendedBanner";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { useAppearanceStore } from "@/stores/useAppearanceStore";
 
@@ -447,6 +448,9 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
         <div className="min-w-0 min-h-0 w-full flex-1 flex flex-col overflow-hidden">
           {/* Barre fine unifiée dédiée à l'espace Amodiataire (Desktop haut + Mobile bas) */}
           {hideAmodiataireChrome && <AmodiataireNavBar smsChatOpen={smsChatOpen} />}
+
+          {/* Bandeau non bloquant de mise à jour recommandée (X-Update-Recommended sur APK / Desktop) */}
+          <UpdateRecommendedBanner />
 
           {/* Main Section - responsive */}
           <main

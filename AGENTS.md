@@ -65,3 +65,19 @@ description: Règles permanentes d'ergonomie UI/UX pour SCODI (textes des bouton
    - Ne jamais afficher un gros bouton rouge `Déconnexion` isolé dans la barre d'en-tête lorsqu'un bouton identité utilisateur est présent : placer **`Actualiser`** à gauche et la **pilule identité cliquable** tout à droite (avec chevron discret).
    - Ne pas répéter le nom ni la fonction à l'intérieur de la liste déroulante lorsque ces informations sont déjà visibles sur le bouton déclencheur (n'afficher l'identité dans la liste qu'en repli mobile `sm:hidden`).
    - Structurer systématiquement la liste déroulante avec : l'indicateur réseau dynamique (`● En ligne` vert / `● Hors ligne` rouge), un bouton **`À propos`** ouvrant `LicenseDialog` (licence officielle SYSCoDi), puis **`Déconnexion`** en bas.
+19. **Enregistrement obligatoire de toute nouvelle route protégée dans les routes opaques (zéro redirection accidentelle)** :
+   - Lors de la création de toute nouvelle page protégée (SuperAdmin, Admin, Agent ou nouveau domaine), enregistrer impérativement son chemin canonique dans les **4 emplacements suivants** avant de tester :
+     1. `PROTECTED_CANONICAL_ROUTES` dans `shared/opaqueRoutes.ts` (sans quoi le routeur opaque rejette l'URL et redirige vers la page d'accueil / `/superadmin/agents`) ;
+     2. La `<Route path="...">` dans `client/src/App.tsx` (et le préchargement paresseux si applicable) ;
+     3. Le lien de navigation dans `client/src/components/layout/Sidebar.tsx` ;
+     4. Le titre dynamique dans `ROUTE_TITLE_MAP` de `client/src/components/layout/Header.tsx`.
+   - Recompiler immédiatement `shared` (`npm run build:shared`) après tout ajout dans `shared/opaqueRoutes.ts`.
+20. **Cartes KPI / indicateurs rangées dans un bouton « Analyse » / « Synthèse » avec chiffres centrés (toutes pages de gestion)** :
+   - Sur les pages de gestion comportant un tableau ou une liste principale (SuperAdmin, Admin, e-CITES et tout futur module), ne jamais encombrer le haut de la page avec une rangée permanente de 3 ou 4 cartes KPI au-dessus du tableau.
+   - Regrouper systématiquement ces cartes synthétiques dans une modale dédiée ouverte par un bouton **`Analyse`** (ou **`Synthèse`** avec icône `BarChart3`) placé **juste à gauche du bouton d'action principal** en haut à droite de la page.
+   - Toujours **centrer** les libellés, chiffres principaux et sous-informations à l'intérieur de chaque carte (`flex flex-col items-center justify-center text-center`) pour une lecture équilibrée.
+21. **Sécurité Terminaux, Anti-Capture et Builds Officiels obligatoires pour tout futur APK ou logiciel Desktop** :
+   - **Toute nouvelle application mobile APK Android (Capacitor)** créée pour un nouveau domaine doit impérativement faire hériter son `MainActivity.java` de `com.eforets.security.ScodiSecureBridgeActivity` (jamais directement de `BridgeActivity`), ce qui active automatiquement `DeviceSecurityPlugin` (`FLAG_SECURE` dans `onCreate` et `onResume`, empreinte Widevine DRM + fallback `ANDROID_ID`, signature SHA-256 du certificat et détection d'émulateur calibrée).
+   - **Tout nouveau logiciel Desktop (Electron)** doit impérativement activer `win.setContentProtection(true)` dès le démarrage (sur la fenêtre principale et toutes les fenêtres enfants), exposer `getDeviceSecurityInfo` (`MACHINE_ID` + SHA-256 `app.asar`) et `setScreenProtection` via `contextBridge`, et utiliser `deviceSecurityClient.ts` + `UpdateRecommendedBanner`.
+   - Avant toute mise en production d'un nouvel APK ou Desktop en mode strict (`ENFORCE`), enregistrer son empreinte SHA-256 via `scripts/register-build-hash.mjs` ou la page **Super-Admin Tools -> Device -> Builds autorisés**.
+   - Maintenir en permanence les garde-fous anti-lockout SuperAdmin (`WEB_BROWSER` et `DESKTOP_APP` non retirables, auto-réinitialisation interdite).

@@ -44,7 +44,7 @@ import { departmentsByRegion, regionEnum } from "@/lib/constants";
 import { apiRequest } from "@/lib/queryClient";
 import { exportArrayToCsv } from "@/utils/export";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, Eye, EyeOff, FileDown, FileText, MapPin, User, UserCog, UserPlus } from "lucide-react";
+import { AlertTriangle, Check, Eye, EyeOff, FileDown, FileText, MapPin, Settings2, User, UserCog, UserPlus } from "lucide-react";
 
 // Types
 interface Agent {
@@ -542,12 +542,14 @@ export default function AgentsPage() {
                             </td>
                             <td className="px-4 py-2 text-right">
                               <Button
-                                variant="ghost"
-                                size="icon"
+                                variant="outline"
+                                size="sm"
+                                className="h-8 w-8 p-0 rounded-lg border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
                                 onClick={() => viewAgentDetails(agent)}
-                                title="Voir les détails"
+                                title="Gérer cet agent"
+                                aria-label="Gérer cet agent"
                               >
-                                <Eye className="h-4 w-4" />
+                                <Settings2 className="h-4 w-4" />
                               </Button>
                             </td>
                           </tr>
@@ -697,12 +699,14 @@ export default function AgentsPage() {
                             </td>
                             <td className="px-4 py-2 text-right">
                               <Button
-                                variant="ghost"
-                                size="icon"
+                                variant="outline"
+                                size="sm"
+                                className="h-8 w-8 p-0 rounded-lg border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
                                 onClick={() => viewAgentDetails(agent)}
-                                title="Voir les détails"
+                                title="Gérer cet agent"
+                                aria-label="Gérer cet agent"
                               >
-                                <Eye className="h-4 w-4" />
+                                <Settings2 className="h-4 w-4" />
                               </Button>
                             </td>
                           </tr>

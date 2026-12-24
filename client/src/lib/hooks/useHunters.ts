@@ -148,13 +148,13 @@ export function useNationalHunters() {
 }
 
 // Hook spécifique pour les détails d'un chasseur et les opérations associées
-export function useHunterDetails(hunterId: number) {
+export function useHunterDetails(hunterId: number, options?: { fetchHunter?: boolean }) {
   const queryClient = useQueryClient();
 
-  // Récupérer les détails du chasseur
+  // Récupérer les détails du chasseur (désactivable si le composant charge déjà le chasseur)
   const { data: hunter, isLoading, error } = useQuery<Hunter>({
     queryKey: ["/api/hunters", hunterId],
-    enabled: !!hunterId,
+    enabled: !!hunterId && options?.fetchHunter !== false,
     queryFn: async () => {
       const response = await apiRequest<Hunter>('GET', `/api/hunters/${hunterId}`);
       if (!response.ok) {

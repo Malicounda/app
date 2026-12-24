@@ -24,13 +24,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { useHunters } from "@/lib/hooks/useHunters";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { Hunter } from "@shared/schema";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { AlertTriangle, Loader2, Search, X } from "lucide-react";
+import { Loader2, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -123,7 +122,6 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
   const [hunterSearch, setHunterSearch] = useState("");
 
   const isEditing = !!permitId;
-  const { allHunters, huntersLoading, error: huntersError } = useHunters();
 
   const form = useForm<PermitFormData>({
     resolver: zodResolver(permitFormSchema),
@@ -142,16 +140,17 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
   const watchedCategoryId = form.watch("categoryId");
   const watchedPrice = form.watch("price");
 
-  // 1. Flag override national
-  const { data: nationalOverride } = useQuery<{ enabled: boolean }>({
+  // 1. Flag override national (mis en cache 5 min)
+  const { data: nationalOverride, isLoading: nationalOverrideLoading } = useQuery<{ enabled: boolean }>({
     queryKey: ["/api/settings/national-override"],
     queryFn: () => apiRequest<{ enabled: boolean }>({ url: "/api/settings/national-override", method: "GET" }),
     enabled: open,
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
   });
 
-  // 2. Liste nationale si override activé
+  // 2. Liste nationale uniquement si override activé
   const { data: nationalHunters = [], isLoading: nationalHuntersLoading } = useQuery<Hunter[]>({
     queryKey: ["/api/hunters/all", nationalOverride?.enabled],
     enabled: open && Boolean(nationalOverride?.enabled),
@@ -166,37 +165,64 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
     queryKey: ["/api/hunters/eligible-for-permit"],
     queryFn: () => apiRequest<Hunter[]>({ url: "/api/hunters/eligible-for-permit", method: "GET" }),
     enabled: open && !nationalOverride?.enabled,
-    staleTime: 60_000,
+    staleTime: 2 * 60_000,
     refetchOnWindowFocus: false,
     placeholderData: keepPreviousData,
   });
 
-  // 4. Campagne active (source de vérité pour la saison)
+  // 3b. Repli sur tous les chasseurs UNIQUEMENT si aucun chasseur éligible n'a été retourné (évite un gros GET /api/hunters inutile)
+  const shouldFetchFallbackHunters =
+    open &&
+    !nationalOverrideLoading &&
+    !nationalOverride?.enabled &&
+    !eligibleHuntersLoading &&
+    eligibleHunters.length === 0;
+
+  const {
+    data: allHunters = [],
+    isLoading: huntersLoading,
+    error: huntersError,
+  } = useQuery<Hunter[]>({
+    queryKey: ["/api/hunters"],
+    queryFn: () => apiRequest<Hunter[]>({ url: "/api/hunters", method: "GET" }),
+    enabled: shouldFetchFallbackHunters,
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
+  });
+
+  // 4. Campagne active (source de vérité pour la saison, partagée avec le cache global)
   const { data: campaign, isLoading: campaignLoading } = useQuery<any>({
     queryKey: ["/api/settings/campaign"],
     queryFn: () => apiRequest<any>({ url: "/api/settings/campaign", method: "GET" }),
     enabled: open,
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
   });
 
   const seasonYear = useMemo(() => {
     if (campaign?.year && String(campaign.year).trim()) return String(campaign.year).trim();
-    const startYear = campaign?.startDate ? new Date(campaign.startDate).getFullYear() : new Date().getFullYear();
-    const endYear = campaign?.endDate ? new Date(campaign.endDate).getFullYear() : startYear;
-    return `${startYear}-${endYear}`;
+    if (campaign?.startDate || campaign?.endDate) {
+      const startYear = campaign?.startDate ? new Date(campaign.startDate).getFullYear() : new Date().getFullYear();
+      const endYear = campaign?.endDate ? new Date(campaign.endDate).getFullYear() : startYear;
+      return `${startYear}-${endYear}`;
+    }
+    return "";
   }, [campaign]);
 
-  // 5. Catégories et tarifs dynamiques pour la saison (avec repli SQL sur le dernier tarif actif > 0)
+  // 5. Catégories et tarifs dynamiques pour la saison (1 seule requête avec la vraie saison, pas de double appel)
   const { data: rawCategories = [], isLoading: categoriesLoading } = useQuery<any[]>({
-    queryKey: ["/api/permit-categories", "active", seasonYear],
+    queryKey: ["/api/permit-categories", "active", seasonYear || "latest"],
     queryFn: () =>
       apiRequest<any[]>({
-        url: `/api/permit-categories?activeOnly=true&season=${encodeURIComponent(seasonYear)}&fallbackLatest=true`,
+        url: seasonYear
+          ? `/api/permit-categories?activeOnly=true&season=${encodeURIComponent(seasonYear)}&fallbackLatest=true`
+          : `/api/permit-categories?activeOnly=true&fallbackLatest=true`,
         method: "GET",
       }),
-    enabled: open && Boolean(seasonYear),
-    staleTime: 30_000,
+    enabled: open && (!campaignLoading || Boolean(seasonYear)),
+    staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
     placeholderData: keepPreviousData,
   });
@@ -263,8 +289,9 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
         form.setValue("price", match.price, { shouldValidate: true });
       }
     } else {
-      form.setValue("categoryId", filteredCategories[0].id, { shouldValidate: true });
-      form.setValue("price", filteredCategories[0].price, { shouldValidate: true });
+      const preferred = filteredCategories.find((c) => c.price > 0) ?? filteredCategories[0];
+      form.setValue("categoryId", preferred.id, { shouldValidate: true });
+      form.setValue("price", preferred.price, { shouldValidate: true });
     }
   }, [filteredCategories, form]);
 
@@ -509,10 +536,9 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
   }
 
   const isInitialLoading =
-    (huntersLoading && hunters.length === 0) ||
-    (eligibleHuntersLoading && eligibleHunters.length === 0 && !nationalOverride?.enabled) ||
+    (shouldFetchFallbackHunters && huntersLoading && hunters.length === 0) ||
+    (eligibleHuntersLoading && hunters.length === 0 && !nationalOverride?.enabled) ||
     (nationalHuntersLoading && nationalHunters.length === 0 && Boolean(nationalOverride?.enabled)) ||
-    (campaignLoading && !campaign) ||
     (categoriesLoading && permitCategories.length === 0);
 
   return (
@@ -712,14 +738,6 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
                             }`}
                           />
                         </FormControl>
-                        {watchedCategoryId && n <= 0 && (
-                          <div className="mt-1.5 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
-                            <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-                            <span>
-                              Tarif non configuré (0 FCFA) pour cette catégorie sur la saison {seasonYear}. Renseignez son prix dans <strong>Configuration du Système → Tarifs des Permis</strong>.
-                            </span>
-                          </div>
-                        )}
                         <FormMessage />
                       </FormItem>
                     );

@@ -699,18 +699,24 @@ router.get('/', isAuthenticated, async (req: Request, res: Response) => {
 // Récupérer les chasseurs éligibles pour création de permis (avec demandes approuvées)
 router.get('/eligible-for-permit', isAuthenticated, async (req: Request, res: Response) => {
   try {
-    console.log("Récupération des chasseurs éligibles pour création de permis");
     const eligibleHunters = await db.execute(sql.raw(
-      `SELECT DISTINCT h.id, h.first_name AS "firstName", h.last_name AS "lastName", h.phone, h.region, h.date_of_birth AS "dateOfBirth"
+      `SELECT DISTINCT
+         h.id,
+         h.first_name AS "firstName",
+         h.last_name AS "lastName",
+         h.id_number AS "idNumber",
+         h.category,
+         h.phone,
+         h.region,
+         h.date_of_birth AS "dateOfBirth"
        FROM hunters h
        INNER JOIN permit_requests pr ON h.id = pr.hunter_id
        WHERE pr.status = 'approved'
-       AND h.id NOT IN (
-         SELECT DISTINCT hunter_id FROM permits WHERE hunter_id IS NOT NULL
-       )
+         AND NOT EXISTS (
+           SELECT 1 FROM permits p WHERE p.hunter_id = h.id
+         )
        ORDER BY h.last_name, h.first_name`
     ));
-    console.log(`${eligibleHunters.length} chasseurs éligibles trouvés`);
     res.json(eligibleHunters as any);
   } catch (error) {
     console.error("Erreur lors de la récupération des chasseurs éligibles:", error);

@@ -6,6 +6,16 @@ import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useState } from "react";
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -220,24 +230,25 @@ export default function GestiondesAgents() {
     // Exemple: history.push(`/admin/edit-agent/${agentType}/${agentId}`);
   };
 
+  const [deleteAgentTarget, setDeleteAgentTarget] = useState<{ id: number; type: string } | null>(null);
+
   // Fonction pour supprimer un agent
-  const handleDeleteAgent = async (agentId: number, agentType: string) => {
-    if (!window.confirm(`Êtes-vous sûr de vouloir supprimer cet agent ${agentType} ? Cette action est irréversible.`)) {
-      return;
-    }
+  const handleDeleteAgent = (agentId: number, agentType: string) => {
+    setDeleteAgentTarget({ id: agentId, type: agentType });
+  };
+
+  const confirmDeleteAgent = async () => {
+    if (!deleteAgentTarget) return;
+    const { id: agentId, type: agentType } = deleteAgentTarget;
     try {
-      // Remplacer par votre véritable appel API
-      // await apiRequest.delete(`/api/users/agents/${agentId}`);
       console.log(`Supprimer l'agent ${agentType} ID: ${agentId}`);
       toast({
         title: "Succès",
         description: `L'agent ${agentType} a été supprimé avec succès.`,
         variant: "default",
       });
-      // Rafraîchir les données après suppression
-      // await queryClient.invalidateQueries(['agents_regionaux']);
-      // await queryClient.invalidateQueries(['agents_secteurs']);
-      handleRefresh(); // Utiliser la fonction de rafraîchissement existante si elle fait l'affaire
+      setDeleteAgentTarget(null);
+      handleRefresh();
     } catch (error) {
       console.error(`Erreur lors de la suppression de l'agent ${agentType}:`, error);
       toast({
@@ -533,6 +544,26 @@ export default function GestiondesAgents() {
             </Card>
           </TabsContent>
         </Tabs>
+
+        <AlertDialog open={Boolean(deleteAgentTarget)} onOpenChange={(open) => !open && setDeleteAgentTarget(null)}>
+          <AlertDialogContent className="w-[92vw] max-w-md rounded-xl">
+            <AlertDialogHeader>
+              <AlertDialogTitle>Supprimer cet agent</AlertDialogTitle>
+              <AlertDialogDescription>
+                Êtes-vous sûr de vouloir supprimer cet agent {deleteAgentTarget?.type} ? Cette action est irréversible.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Annuler</AlertDialogCancel>
+              <AlertDialogAction
+                className="bg-red-600 hover:bg-red-700 text-white"
+                onClick={() => void confirmDeleteAgent()}
+              >
+                Supprimer
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
     </ResponsivePage>
   );

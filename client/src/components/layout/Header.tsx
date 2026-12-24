@@ -27,6 +27,7 @@ const ROUTE_TITLE_MAP: Array<{ match: (path: string) => boolean; label: string }
   { match: (p) => p.includes("/roles-metier"), label: "Rôles métier" },
   { match: (p) => p.includes("/api-center"), label: "Centre API" },
   { match: (p) => p.includes("/apk-history"), label: "Sessions et Diagnostics" },
+  { match: (p) => p.includes("/superadmin/devices"), label: "Device" },
   { match: (p) => p.includes("/database"), label: "Base de données" },
   { match: (p) => p.includes("/theme"), label: "Thème" },
   { match: (p) => p.includes("/changeprofil") || p.includes("/change-profil") || p.includes("/profile-change"), label: "Changement Profil" },

@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { storage } from '../../storage.js';
 import { getJwtSecret } from '../../lib/securitySecrets.js';
 import { verifyActiveSessionForUser } from '../../lib/singleSession.js';
+import { getDeviceSecurityConfig, getUserTokenVersion } from '../../lib/deviceSecurity.js';
 
 async function resolveSuperAdminOnce(req: Request, userId: number): Promise<boolean> {
   const cached = (req as any).__superAdminChecked as { userId: number; value: boolean } | undefined;
@@ -47,6 +48,39 @@ export const isAuthenticated = async (req: Request, res: Response, next: NextFun
             });
           }
 
+          // Vérification token_version (en mode strict ou dès que le claim est présent dans le JWT)
+          if (process.env.NODE_ENV !== 'test') {
+            try {
+              const hasVersionClaim =
+                typeof decoded.token_version === 'number' &&
+                Number.isInteger(decoded.token_version) &&
+                decoded.token_version > 0;
+              if (hasVersionClaim) {
+                const currentVersion = await getUserTokenVersion(jwtUserId);
+                if (decoded.token_version !== currentVersion) {
+                  return res.status(401).json({
+                    code: 'TOKEN_OUTDATED',
+                    message: 'Session expirée suite à une mise à jour de sécurité, veuillez vous reconnecter.',
+                  });
+                }
+              } else {
+                const cfg = await getDeviceSecurityConfig();
+                if (cfg.enforceDevicePolicy) {
+                  return res.status(401).json({
+                    code: 'TOKEN_OUTDATED',
+                    message: 'Session expirée suite à une mise à jour de sécurité, veuillez vous reconnecter.',
+                  });
+                }
+              }
+            } catch {
+              // Ne pas bloquer en cas d'erreur transitoire de cache/DB
+            }
+          }
+
+          if (decoded.update_recommended === true) {
+            res.setHeader('X-Update-Recommended', 'true');
+          }
+
           if (decoded.isSuperAdmin === true) {
             (req as any).__superAdminChecked = { userId: jwtUserId, value: true };
           } else {
@@ -88,6 +122,10 @@ export const isAuthenticated = async (req: Request, res: Response, next: NextFun
         code: sessionCheck.code,
         message: sessionCheck.message,
       });
+    }
+
+    if ((currentUser as any).update_recommended === true) {
+      res.setHeader('X-Update-Recommended', 'true');
     }
 
     if (typeof (currentUser as any).isSuperAdmin !== 'boolean') {

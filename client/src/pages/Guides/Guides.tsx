@@ -14,6 +14,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { IdBadge } from "@/components/ui/id-badge";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -32,6 +39,7 @@ import {
     FileBadge,
     History,
     Loader2,
+    MoreHorizontal,
     Phone,
     Plus,
     Search,
@@ -257,33 +265,31 @@ export default function GuidesPage() {
           onScroll={guidesWindow.onScroll}
           className="overflow-x-auto max-h-[max(260px,calc(100dvh-310px))] overflow-y-auto overscroll-y-contain"
         >
-        <table className="w-full min-w-[920px] table-fixed text-sm divide-y divide-slate-200">
+        <table className="w-full min-w-[860px] table-fixed text-sm divide-y divide-slate-200">
           <colgroup>
-            <col className="w-[75px]" />
-            <col className="w-[180px]" />
+            <col className="w-[230px]" />
             <col className="w-[125px]" />
             <col className="w-[125px]" />
             <col className="w-[115px]" />
-            <col className="w-[130px]" />
-            <col className="w-[82px]" />
-            <col className="w-[190px]" />
+            <col className="w-[140px]" />
+            <col className="w-[85px]" />
+            <col className="w-[125px]" />
           </colgroup>
           <thead className="bg-slate-50 sticky top-0 z-10 text-xs uppercase text-slate-500">
             <tr>
-              <th className="px-3 py-3 text-left font-medium truncate">ID</th>
               <th className="px-3 py-3 text-left font-medium truncate">Nom</th>
               <th className="px-3 py-3 text-left font-medium truncate">Téléphone</th>
               <th className="px-3 py-3 text-left font-medium truncate">Département</th>
               <th className="px-3 py-3 text-left font-medium truncate">Région</th>
               <th className="px-3 py-3 text-left font-medium truncate">N° pièce d&apos;identité</th>
               <th className="px-3 py-3 text-left font-medium truncate">Statut</th>
-              <th className="px-3 py-3 text-left font-medium truncate">Actions</th>
+              <th className="px-3 py-3 text-right font-medium truncate">Actions</th>
             </tr>
           </thead>
           <tbody className="bg-white divide-y divide-slate-100">
             {guidesWindow.topSpacerHeight > 0 && (
               <tr aria-hidden="true" className="border-0">
-                <td colSpan={8} className="p-0 border-0" style={{ height: guidesWindow.topSpacerHeight }} />
+                <td colSpan={7} className="p-0 border-0" style={{ height: guidesWindow.topSpacerHeight }} />
               </tr>
             )}
             {guidesWindow.visibleItems.map((guide) => {
@@ -293,10 +299,14 @@ export default function GuidesPage() {
               return (
               <tr key={guide.id} className="h-[54px] hover:bg-slate-50/70">
                 <td className="px-3 py-2">
-                  <IdBadge id={guide.id} type="guide" />
-                </td>
-                <td className="px-3 py-2 truncate" title={`${guide.lastName} ${guide.firstName}`}>
-                  <span className="font-medium">{guide.lastName}</span> {guide.firstName}
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="shrink-0">
+                      <IdBadge id={guide.id} type="guide" />
+                    </div>
+                    <span className="truncate" title={`${guide.lastName} ${guide.firstName}`}>
+                      <span className="font-medium">{guide.lastName}</span> {guide.firstName}
+                    </span>
+                  </div>
                 </td>
                 <td className="px-3 py-2 truncate">{guide.phone}</td>
                 <td className="px-3 py-2 truncate">{deptDisplay}</td>
@@ -310,53 +320,13 @@ export default function GuidesPage() {
                     {guide.isActive ? "Actif" : "Inactif"}
                   </Badge>
                 </td>
-                <td className="px-3 py-2">
-                  <div className="flex items-center gap-1.5 flex-nowrap">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      title="Modifier ce guide"
-                      onClick={() => {
-                        setEditGuide(guide);
-                        setShowEditDialog(true);
-                      }}
-                    >
-                      <Edit className="h-4 w-4" />
-                    </Button>
-
-                    <Button
-                      variant={guide.isActive ? "destructive" : "outline"}
-                      size="sm"
-                      title={guide.isActive ? "Désactiver ce guide" : "Activer ce guide"}
-                      onClick={() => toggleGuideStatus(guide.id, guide.isActive)}
-                      disabled={processing[guide.id]}
-                    >
-                      {processing[guide.id] ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : guide.isActive ? (
-                        <UserX className="h-4 w-4" />
-                      ) : (
-                        <CheckCircle className="h-4 w-4" />
-                      )}
-                    </Button>
-
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      title="Supprimer ce guide"
-                      onClick={() => {
-                        setGuideToDelete(guide);
-                        setShowDeleteDialog(true);
-                      }}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-
+                <td className="px-3 py-2 text-right">
+                  <div className="inline-flex items-center justify-end gap-1.5 flex-nowrap">
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      className={`gap-1.5 px-2.5 whitespace-nowrap shrink-0 ${
+                      className={`h-8 gap-1.5 px-2.5 whitespace-nowrap shrink-0 ${
                         activeCount > 0
                           ? "bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300"
                           : totalCount > 0
@@ -383,6 +353,64 @@ export default function GuidesPage() {
                       />
                       <span className="text-xs font-semibold tabular-nums">{activeCount}</span>
                     </Button>
+
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 w-8 p-0 text-slate-600 hover:text-slate-900"
+                          aria-label="Actions du guide"
+                          title="Actions"
+                        >
+                          {processing[guide.id] ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <MoreHorizontal className="h-4 w-4" />
+                          )}
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-44">
+                        <DropdownMenuItem
+                          onClick={() => {
+                            setEditGuide(guide);
+                            setShowEditDialog(true);
+                          }}
+                          className="cursor-pointer"
+                        >
+                          <Edit className="mr-2 h-4 w-4 text-slate-600" />
+                          Modifier
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => toggleGuideStatus(guide.id, guide.isActive)}
+                          disabled={processing[guide.id]}
+                          className="cursor-pointer"
+                        >
+                          {guide.isActive ? (
+                            <>
+                              <UserX className="mr-2 h-4 w-4 text-amber-600" />
+                              Désactiver
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle className="mr-2 h-4 w-4 text-emerald-600" />
+                              Activer
+                            </>
+                          )}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          onClick={() => {
+                            setGuideToDelete(guide);
+                            setShowDeleteDialog(true);
+                          }}
+                          className="cursor-pointer text-red-600 focus:text-red-600 focus:bg-red-50"
+                        >
+                          <Trash2 className="mr-2 h-4 w-4" />
+                          Supprimer
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
                 </td>
               </tr>
@@ -390,12 +418,12 @@ export default function GuidesPage() {
             })}
             {guidesWindow.bottomSpacerHeight > 0 && (
               <tr aria-hidden="true" className="border-0">
-                <td colSpan={8} className="p-0 border-0" style={{ height: guidesWindow.bottomSpacerHeight }} />
+                <td colSpan={7} className="p-0 border-0" style={{ height: guidesWindow.bottomSpacerHeight }} />
               </tr>
             )}
             {guides.length === 0 && (
               <tr>
-                <td colSpan={8} className="h-24 text-center">
+                <td colSpan={7} className="h-24 text-center">
                   Aucun résultat trouvé
                 </td>
               </tr>

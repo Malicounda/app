@@ -57,6 +57,7 @@ export const PROTECTED_CANONICAL_ROUTES: readonly string[] = [
   "/superadmin/database",
   "/superadmin/messagerie",
   "/superadmin/domaines",
+  "/superadmin/devices",
   "/superadmin/agents",
   "/superadmin/theme",
 

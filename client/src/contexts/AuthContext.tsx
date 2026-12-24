@@ -28,6 +28,11 @@ import {
   isOfflineSessionUnlockSupported,
   saveOfflineUnlockVerifier,
 } from "@/lib/offlineSessionUnlock";
+import {
+  collectClientDeviceInfo,
+  notifyUpdateRecommended,
+  syncClientScreenProtection,
+} from "@/lib/deviceSecurityClient";
 import type { SessionRouteMap } from "@shared/opaqueRoutes";
 
 /* =========================
@@ -257,15 +262,20 @@ export function AuthProvider({
 
     try {
       if (import.meta.env.DEV) console.log(`[AuthContext] Envoi POST /api/auth/login, identifier=${identifier}, domain=${localStorage.getItem("domain")}`);
-      const response = await apiRequest<{ user: User; token: string; routeMap?: SessionRouteMap }>({
+      const deviceInfo = await collectClientDeviceInfo().catch(() => null);
+      const response = await apiRequest<{ user: User; token: string; routeMap?: SessionRouteMap; update_recommended?: boolean }>({
         url: "/api/auth/login",
         method: "POST",
         data: {
           identifier,
           password,
           domain: localStorage.getItem("domain") || undefined,
+          ...(deviceInfo ? { device_info: deviceInfo } : {}),
         },
       });
+      if (response?.update_recommended) {
+        notifyUpdateRecommended(true);
+      }
 
       if (import.meta.env.DEV) console.log("[AuthContext] Backend Response:", { status: 200, data: { ...response, token: "[REDACTED]" } });
       if (response?.token) {
@@ -373,6 +383,9 @@ export function AuthProvider({
       setIsAuthenticated(true);
       setAuthInitialized(true);
 
+      // Appliquer immédiatement la politique anti-capture native (Electron / APK)
+      void syncClientScreenProtection(Boolean((response.user as any)?.allow_screenshots));
+
       await saveSession(response.user);
 
       import("@/lib/pwaUtils").then(({ syncPendingRequests }) => {
@@ -469,6 +482,8 @@ export function AuthProvider({
 
       setUser(null);
       setIsAuthenticated(false);
+      // Réactiver la protection anti-capture par défaut à la déconnexion
+      void syncClientScreenProtection(false);
       try {
         if (typeof window !== "undefined") {
           window.history.replaceState(null, "", targetRoute);
@@ -508,6 +523,7 @@ export function AuthProvider({
               const savedUser = JSON.parse(savedSessionStr);
               setUser(savedUser);
               setIsAuthenticated(true);
+              void syncClientScreenProtection(Boolean(savedUser?.allow_screenshots));
             } catch (e) {
               if (import.meta.env.DEV) console.warn("Optimistic session load failed", e);
             }

@@ -12,7 +12,7 @@ import { isPermitExpired, isPermitSuspended } from "@/lib/utils/permits";
 import { isSectorSubRole } from "@/utils/navigation";
 import { exportArrayToCsv } from "@/utils/export";
 import { format } from "date-fns";
-import { BookPlus, Printer, Search, X } from "lucide-react";
+import { BookPlus, Printer, Search, Settings2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 // Tabs removed: only sector view remains
 import { Badge } from "@/components/ui/badge";
@@ -321,11 +321,12 @@ export default function SectorPermits() {
                               <Button
                                 variant="outline"
                                 size="sm"
-                                className="border-slate-300 text-slate-950 hover:bg-slate-100"
+                                className="h-8 w-8 p-0 rounded-lg border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
                                 onClick={() => setSelectedPermitId(permit.id)}
+                                title="Voir le détail du permis"
+                                aria-label="Voir le détail du permis"
                               >
-                                <Search className="h-4 w-4 mr-1" />
-                                Détails
+                                <Settings2 className="h-4 w-4" />
                               </Button>
                             </div>
                           </td>

@@ -13,7 +13,7 @@ import { usePermits } from "@/lib/hooks/usePermits";
 import { isPermitExpired, isPermitSuspended } from "@/lib/utils/permits";
 import { exportToCsv } from "@/utils/export";
 import { format } from "date-fns";
-import { BookPlus, Eye, FileDown, Printer, Search, X } from "lucide-react";
+import { BookPlus, FileDown, Printer, Search, Settings2, X } from "lucide-react";
 import { useDeferredValue, useState } from "react";
 
 export default function Permits() {
@@ -455,14 +455,14 @@ export default function Permits() {
                         </td>
                         <td className="px-3 md:px-4 py-2 text-xs md:text-sm text-gray-500 print:hidden sticky right-0 bg-white z-10 text-right">
                           <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8 text-primary-700 hover:text-primary-900"
+                            variant="outline"
+                            size="sm"
+                            className="h-8 w-8 p-0 rounded-lg border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
                             onClick={() => viewPermitDetails(permit.id)}
-                            title="Voir les détails"
+                            title="Gérer et voir le détail du permis"
                             aria-label="Voir le détail du permis"
                           >
-                            <Eye className="h-4 w-4" />
+                            <Settings2 className="h-4 w-4" />
                           </Button>
                         </td>
                       </tr>

@@ -19,7 +19,7 @@ import { apiRequest } from "@/lib/api";
 import { queryClient } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
-import { AlertTriangle, ArrowDown, ArrowUp, CalendarIcon, CheckCircle2, Edit, FileText, Info, Loader2, MapPin, Plus, SlidersHorizontal, Trash2, Upload, Search, Filter } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, CalendarIcon, CheckCircle2, Edit, FileText, Info, Loader2, MapPin, Plus, Save, SlidersHorizontal, Trash2, Upload, Search, Filter } from "lucide-react";
 import ShapefileImportPanel from "@/components/settings/ShapefileImportPanel";
 import { compressImageFilesToWebp } from "@/lib/imageCompression";
 import LayerTableManagerPanel from "@/components/settings/LayerTableManagerPanel";
@@ -2593,10 +2593,22 @@ export default function Settings() {
     }
   };
 
-  // Sauvegarde directe en base des périodes spécifiques (ajout, modification, suppression)
+  // Sauvegarde en base des périodes spécifiques via le bouton disquette dédié
   const [savingCategoryPeriods, setSavingCategoryPeriods] = useState(false);
+  const [specificPeriodsDirty, setSpecificPeriodsDirty] = useState(false);
   const persistCategoryPeriods = async (nextPeriods: CategoryPeriodRow[], successMessage = 'Périodes spécifiques enregistrées.') => {
     try {
+      const invalidPeriod = nextPeriods.find(
+        (p) => p.categoryKey && p.categoryKey.trim() !== '' && p.endDate.getTime() < p.startDate.getTime()
+      );
+      if (invalidPeriod) {
+        toast({
+          title: 'Dates invalides',
+          description: `La date de fermeture de '${invalidPeriod.categoryKey}' ne peut pas être antérieure à sa date d'ouverture.`,
+          variant: 'destructive',
+        });
+        return false;
+      }
       setSavingCategoryPeriods(true);
       const startYear = huntingSeason.startDate.getFullYear();
       const endYear = huntingSeason.endDate.getFullYear();
@@ -2636,6 +2648,8 @@ export default function Settings() {
       } else {
         setCategoryPeriods(nextPeriods);
       }
+      setSpecificPeriodsDirty(false);
+      queryClient.invalidateQueries({ queryKey: ["/api/settings/campaign"] });
       toast({ title: 'Enregistré', description: successMessage });
       return true;
     } catch (error: any) {
@@ -2883,16 +2897,6 @@ export default function Settings() {
 
   return (
     <div className="space-y-4 sm:space-y-5 py-3 sm:py-5 w-full min-w-0 max-w-6xl mx-auto">
-        {(activeTab === 'permit-prices' || activeTab === 'specific-periods' || activeTab === 'hunting-taxes') && (
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-            <div className="text-xs font-medium text-slate-500">Administration centrale - Paramètres globaux</div>
-            <Button onClick={saveSettings} disabled={loading} className="w-full sm:w-auto bg-[#0b5d3f] hover:bg-[#094c33] text-white whitespace-nowrap shrink-0 rounded-lg">
-              {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-              {loading ? "Sauvegarde en cours..." : "Sauvegarder les Paramètres"}
-            </Button>
-          </div>
-        )}
-
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full min-w-0">
           <ScrollableTabsBar className="mb-4 border-b border-slate-200">
             <TabsList className="inline-flex min-w-full flex-nowrap h-auto justify-start gap-1 sm:gap-2 bg-transparent rounded-none p-0 text-xs sm:text-sm">
@@ -3464,8 +3468,37 @@ export default function Settings() {
         <TabsContent value="specific-periods">
           <Card className="min-w-0 overflow-hidden">
             <CardHeader>
-              <CardTitle>Périodes Spécifiques</CardTitle>
-              <CardDescription>Définir, ajouter ou supprimer des périodes spécifiques. Utilisez "dérogation" pour autoriser une période hors campagne.</CardDescription>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <CardTitle>Périodes Spécifiques</CardTitle>
+                  <CardDescription>Définir, ajouter ou supprimer des périodes spécifiques. Utilisez "dérogation" pour autoriser une période hors campagne.</CardDescription>
+                </div>
+                <Button
+                  type="button"
+                  size="icon"
+                  disabled={!specificPeriodsDirty || savingCategoryPeriods}
+                  onClick={() => void persistCategoryPeriods(categoryPeriods, 'Périodes spécifiques enregistrées.')}
+                  title={
+                    savingCategoryPeriods
+                      ? 'Sauvegarde en cours...'
+                      : specificPeriodsDirty
+                        ? 'Enregistrer les modifications'
+                        : 'Aucune modification à enregistrer'
+                  }
+                  aria-label="Enregistrer les périodes spécifiques"
+                  className={`h-9 w-9 shrink-0 rounded-lg transition-colors ${
+                    specificPeriodsDirty
+                      ? 'bg-[#0b5d3f] hover:bg-[#094c33] text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                  }`}
+                >
+                  {savingCategoryPeriods ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Save className="h-4 w-4" />
+                  )}
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="space-y-6">
               <div className="p-3 border rounded-md bg-white">
@@ -3521,8 +3554,8 @@ export default function Settings() {
                                       const [y, m, day] = iso.split("-").map(Number);
                                       const d = new Date(y, m - 1, day);
                                       if (Number.isNaN(d.getTime())) return;
-                                      const next = categoryPeriods.map((p, i) => i === originalIdx ? { ...p, startDate: d } : p);
-                                      void persistCategoryPeriods(next, "Date d'ouverture mise à jour.");
+                                      setCategoryPeriods((prev) => prev.map((p, i) => i === originalIdx ? { ...p, startDate: d } : p));
+                                      setSpecificPeriodsDirty(true);
                                     }}
                                   />
                                 </td>
@@ -3539,21 +3572,21 @@ export default function Settings() {
                                       const [y, m, day] = iso.split("-").map(Number);
                                       const d = new Date(y, m - 1, day);
                                       if (Number.isNaN(d.getTime())) return;
-                                      const next = categoryPeriods.map((p, i) => i === originalIdx ? { ...p, endDate: d } : p);
-                                      void persistCategoryPeriods(next, 'Date de fermeture mise à jour.');
+                                      setCategoryPeriods((prev) => prev.map((p, i) => i === originalIdx ? { ...p, endDate: d } : p));
+                                      setSpecificPeriodsDirty(true);
                                     }}
                                   />
                                 </td>
                                 <td className="p-2">
                                   <Switch disabled={savingCategoryPeriods} checked={row.derogationEnabled} onCheckedChange={(v) => {
-                                    const next = categoryPeriods.map((p, i) => i === originalIdx ? { ...p, derogationEnabled: v } : p);
-                                    void persistCategoryPeriods(next, 'Dérogation mise à jour.');
+                                    setCategoryPeriods((prev) => prev.map((p, i) => i === originalIdx ? { ...p, derogationEnabled: v } : p));
+                                    setSpecificPeriodsDirty(true);
                                   }} />
                                 </td>
                                 <td className="p-2">
                                   <Button size="sm" variant="destructive" disabled={savingCategoryPeriods} onClick={() => {
-                                    const next = categoryPeriods.filter((_, i) => i !== originalIdx);
-                                    void persistCategoryPeriods(next, 'Période supprimée.');
+                                    setCategoryPeriods((prev) => prev.filter((_, i) => i !== originalIdx));
+                                    setSpecificPeriodsDirty(true);
                                   }}>Supprimer</Button>
                                 </td>
                               </tr>
@@ -3750,8 +3783,9 @@ export default function Settings() {
                           const nextList = existingIdx >= 0
                             ? categoryPeriods.map((p, i) => (i === existingIdx ? toAdd : p))
                             : [...categoryPeriods, toAdd];
-                          const ok = await persistCategoryPeriods(nextList, 'Nouvelle période spécifique enregistrée.');
-                          if (ok) setNewCategoryPeriodOpen(false);
+                          setCategoryPeriods(nextList);
+                          setSpecificPeriodsDirty(true);
+                          setNewCategoryPeriodOpen(false);
                         } else {
                           // Logique pour Autres Permis (Mise à jour globale de la durée de validité)
                           if (!newCategoryPeriodDuration || newCategoryPeriodDuration <= 0) {

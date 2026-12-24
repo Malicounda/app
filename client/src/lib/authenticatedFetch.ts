@@ -1,5 +1,6 @@
 import { resolveApiUrl } from "@/utils/environment";
 import { reportApiFailure } from "./apkCrashReporter";
+import { inspectResponseUpdateHeader } from "./deviceSecurityClient";
 
 export const authenticatedFetch = async (url: string, init?: RequestInit): Promise<Response> => {
   const fullUrl = resolveApiUrl(url || '');
@@ -19,6 +20,8 @@ export const authenticatedFetch = async (url: string, init?: RequestInit): Promi
     ...init,
     headers,
   });
+
+  inspectResponseUpdateHeader(response);
 
   if (response.status >= 500) {
     reportApiFailure(url || fullUrl, response.status, `Erreur HTTP ${response.status} sur ${init?.method || 'GET'} ${url}`);

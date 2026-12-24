@@ -28,7 +28,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { Ban, CheckCircle2, Edit, FileText, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 // Supprime les imports non utilisés et doublons de queryClient
 import { apiRequest, apiRequestBlob } from "@/lib/api";
 import { compressImageFileToWebp } from "@/lib/imageCompression";
@@ -91,15 +91,18 @@ export default function HunterDetails({ hunterId, open, onClose }: HunterDetails
     }
   };
 
+  const [activeTab, setActiveTab] = useState<string>("details");
   const queryClient = useQueryClient();
-  // State pour les documents téléversés
-  const [documentsByType, setDocumentsByType] = useState<Record<string, boolean>>({});
-  // State pour les attachments avec dates d'expiration
-  const [attachmentItems, setAttachmentItems] = useState<any[]>([]);
   const [confirmDateChange, setConfirmDateChange] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  // Récupérer les attachments avec dates d'expiration
+  useEffect(() => {
+    if (open) {
+      setActiveTab("details");
+    }
+  }, [open, hunterId]);
+
+  // Récupérer les attachments avec dates d'expiration (appel unique via React Query)
   const { data: attachmentData, isLoading: loadingAttachments, error: attachmentError } = useQuery({
     queryKey: ['hunter-attachments', hunterId],
     queryFn: async () => {
@@ -114,31 +117,18 @@ export default function HunterDetails({ hunterId, open, onClose }: HunterDetails
     refetchOnWindowFocus: false,
   });
 
+  const attachmentItems = useMemo<any[]>(
+    () => (Array.isArray((attachmentData as any)?.items) ? (attachmentData as any).items : EMPTY_ARRAY),
+    [attachmentData]
+  );
 
-
-  // Chargement des pièces jointes (stockées en base) via l'API attachments
-  const fetchDocuments = async () => {
-    try {
-      const res = await apiRequest<any>('GET', `/attachments/${hunterId}`);
-      if (!res.ok) throw new Error(res.error || 'Erreur chargement des pièces jointes');
-      const data = res.data as any;
-      const items = Array.isArray((data as any)?.items) ? (data as any).items : [];
-      const map: Record<string, any> = {};
-      for (const it of items) {
-        if (it?.type && it?.present) map[it.type] = true;
-      }
-      setDocumentsByType(map);
-      setAttachmentItems(items); // Stocker tous les items avec leurs détails
-    } catch (e) {
-      console.error(e);
+  const documentsByType = useMemo<Record<string, boolean>>(() => {
+    const map: Record<string, boolean> = {};
+    for (const it of attachmentItems) {
+      if (it?.type && it?.present) map[it.type] = true;
     }
-  };
-
-  useEffect(() => {
-    if (open && hunterId) {
-      fetchDocuments();
-    }
-  }, [open, hunterId]);
+    return map;
+  }, [attachmentItems]);
 
   // Mutation pour mettre à jour un document (même endpoint que la création)
   const updateDocument = useMutation({
@@ -168,8 +158,6 @@ export default function HunterDetails({ hunterId, open, onClose }: HunterDetails
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["hunter-attachments", hunterId] });
       queryClient.invalidateQueries({ queryKey: ["hunter", hunterId] });
-      // Forcer la mise à jour de l'état local des documents
-      fetchDocuments();
       toast({
         title: "Document mis à jour",
         description: "Le document a été mis à jour avec succès.",
@@ -200,12 +188,14 @@ export default function HunterDetails({ hunterId, open, onClose }: HunterDetails
     refetchOnWindowFocus: false,
   });
 
-  // Quand la liste des permis change, déterminer s'il existe au moins une taxe par permis
+  // Charger la présence de taxes par permis uniquement à l'ouverture de l'onglet Permis
   useEffect(() => {
+    if (!open || activeTab !== 'permits') return;
+    let cancelled = false;
     const run = async () => {
       try {
         if (!Array.isArray(permits) || permits.length === 0) {
-          setHasTaxesMap(prev => Object.keys(prev).length === 0 ? prev : EMPTY_ARRAY as any);
+          setHasTaxesMap(prev => Object.keys(prev).length === 0 ? prev : {});
           return;
         }
         const entries = await Promise.allSettled(
@@ -219,6 +209,7 @@ export default function HunterDetails({ hunterId, open, onClose }: HunterDetails
              }
           })
         );
+        if (cancelled) return;
         const map: Record<number, boolean> = {};
         for (const e of entries) {
           if (e.status === 'fulfilled') {
@@ -235,13 +226,40 @@ export default function HunterDetails({ hunterId, open, onClose }: HunterDetails
           return hasDifference ? map : prev;
         });
       } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-        setHasTaxesMap(prev => Object.keys(prev).length === 0 ? prev : EMPTY_ARRAY as any);
+        if (!cancelled) {
+          setHasTaxesMap(prev => Object.keys(prev).length === 0 ? prev : {});
+        }
       }
     };
     run();
-  }, [permits]);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeTab, permits]);
 
-  // Récupérer les données du chasseur
+  // Pré-remplissage instantané depuis le cache de la liste des chasseurs (0 ms d'attente visuelle)
+  const cachedHunterFromList = useMemo(() => {
+    if (!hunterId) return undefined;
+    const candidateKeys: any[][] = [
+      ["/api/hunters", hunterId],
+      ["/api/hunters"],
+      ["/api/hunters/all"],
+      ["/api/hunters", { createdByMe: true }],
+    ];
+    for (const key of candidateKeys) {
+      const cached: any = queryClient.getQueryData(key);
+      if (!cached) continue;
+      if (Array.isArray(cached)) {
+        const match = cached.find((item: any) => Number(item?.id) === Number(hunterId));
+        if (match) return match;
+      } else if (typeof cached === 'object' && Number(cached?.id) === Number(hunterId)) {
+        return cached;
+      }
+    }
+    return undefined;
+  }, [hunterId, open, queryClient]);
+
+  // Récupérer les données du chasseur (rafraîchissement silencieux en arrière-plan si déjà en cache)
   const { data: hunter, isLoading, error } = useQuery({
     queryKey: ['hunter', hunterId],
     queryFn: async () => {
@@ -249,6 +267,7 @@ export default function HunterDetails({ hunterId, open, onClose }: HunterDetails
       if (!res.ok) throw new Error(res.error || 'Failed to fetch hunter');
       return res.data;
     },
+    placeholderData: cachedHunterFromList,
     enabled: !!hunterId && open,
     staleTime: 1000 * 60,
     refetchOnWindowFocus: false,
@@ -287,7 +306,7 @@ export default function HunterDetails({ hunterId, open, onClose }: HunterDetails
     }
   };
 
-  // Utiliser le hook personnalisé uniquement pour les mutations
+  // Utiliser le hook personnalisé uniquement pour les mutations (sans double requête GET /hunters/:id)
   const {
     suspendHunter,
     suspendLoading,
@@ -296,7 +315,7 @@ export default function HunterDetails({ hunterId, open, onClose }: HunterDetails
     deleteHunter,
     deleteLoading,
     toggleMinorStatus
-  } = useHunterDetails(hunterId);
+  } = useHunterDetails(hunterId, { fetchHunter: false });
   // Permissions de l'utilisateur courant
   const perms = usePermissions();
   const { user } = useAuth();
@@ -329,10 +348,9 @@ export default function HunterDetails({ hunterId, open, onClose }: HunterDetails
         return local ?? DEFAULT_PERMIT_ACCESS;
       }
     },
-    enabled: !!user,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
-    staleTime: 10_000,
+    enabled: !!user && open,
+    refetchOnWindowFocus: false,
+    staleTime: 1000 * 60 * 5,
     retry: false,
   });
 
@@ -921,7 +939,7 @@ const handleDocumentSubmit = () => {
           ) : error && !hunter ? (
             <div className="text-red-500 text-center py-8">Erreur lors du chargement</div>
           ) : hunter ? (
-            <Tabs defaultValue="details">
+            <Tabs value={activeTab} onValueChange={setActiveTab}>
               <div className="overflow-x-auto">
                 <TabsList className="inline-grid grid-cols-3 min-w-[560px] w-full">
                   <TabsTrigger value="details">Informations</TabsTrigger>

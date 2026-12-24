@@ -1663,38 +1663,59 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
         return { locked: false };
       }
 
-      const hunter = await db.select().from(hunters).where(eq(hunters.id, hunterId)).limit(1).then(res => res[0]);
-      const hunterName = hunter ? `${hunter.firstName} ${hunter.lastName}` : 'ce chasseur';
-
       // 1. Bloquer les pièces obligatoires si une demande de permis est actuellement en attente
-      const pendingRequests = await db.select().from(permitRequests)
-        .where(and(
-          eq(permitRequests.hunterId, hunterId),
-          eq(permitRequests.status, 'pending')
-        )).limit(1);
+      const [pendingRequests, validPermits] = await Promise.all([
+        db.select({ id: permitRequests.id }).from(permitRequests)
+          .where(and(
+            eq(permitRequests.hunterId, hunterId),
+            eq(permitRequests.status, 'pending')
+          )).limit(1),
+        db.select({ id: permits.id }).from(permits)
+          .where(and(
+            eq(permits.hunterId, hunterId),
+            eq(permits.status, 'active')
+          )).limit(1),
+      ]);
 
       if (pendingRequests.length > 0) {
+        const hunter = await db
+          .select({ firstName: hunters.firstName, lastName: hunters.lastName })
+          .from(hunters)
+          .where(eq(hunters.id, hunterId))
+          .limit(1)
+          .then(res => res[0]);
+        const hunterName = hunter ? `${hunter.firstName} ${hunter.lastName}` : 'ce chasseur';
         return { locked: true, reason: `Modification refusée : ${hunterName} possède une demande de permis en attente (N° ${pendingRequests[0].id}).` };
       }
 
-      // 2. Si le chasseur possède un permis actif, verrouiller uniquement les pièces déjà fournies et non expirées
-      const validPermits = await db.select().from(permits)
-        .where(and(
-          eq(permits.hunterId, hunterId),
-          eq(permits.status, 'active')
-        )).limit(1);
-
+      // 2. Si le chasseur possède un permis actif, verrouiller uniquement les pièces déjà fournies et non expirées (projection légère sans BYTEA)
       if (validPermits.length > 0 && base) {
-        const att = await db.select().from(hunterAttachments).where(eq(hunterAttachments.hunterId, hunterId)).limit(1);
-        const existingRow: any = att[0];
-        const hasFile = Boolean(existingRow && existingRow[`${base}_name`]);
+        const hasExpiryCol = ['id_card', 'weapon_permit', 'treasury_stamp', 'weapon_receipt', 'insurance'].includes(base);
+        const attRes: any = hasExpiryCol
+          ? await db.execute(sql`
+              SELECT
+                ${sql.raw('"' + base + '_name"')} AS doc_name,
+                ${sql.raw('"' + base + '_expiry_date"')} AS doc_expiry_date
+              FROM hunter_attachments
+              WHERE hunter_id = ${hunterId}
+              LIMIT 1
+            ` as any)
+          : await db.execute(sql`
+              SELECT
+                ${sql.raw('"' + base + '_name"')} AS doc_name
+              FROM hunter_attachments
+              WHERE hunter_id = ${hunterId}
+              LIMIT 1
+            ` as any);
+        const existingRow: any = Array.isArray(attRes) ? attRes[0] : attRes?.rows?.[0] ?? attRes?.[0];
+        const hasFile = Boolean(existingRow?.doc_name);
         if (!hasFile) {
           return { locked: false };
         }
 
         let isExpired = false;
-        if (existingRow[`${base}_expiry_date`]) {
-          const expDate = new Date(existingRow[`${base}_expiry_date`]);
+        if (existingRow?.doc_expiry_date) {
+          const expDate = new Date(existingRow.doc_expiry_date);
           if (!isNaN(expDate.getTime()) && expDate < new Date()) {
             isExpired = true;
           }

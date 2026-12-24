@@ -17,6 +17,7 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Minus,
   Paintbrush,
   Pencil,
   Plus,
@@ -89,6 +90,8 @@ interface SigWorkbenchBarProps {
   onSigSelectModeChange?: (active: boolean) => void;
   onActiveLayerIdChange?: (layerId: number | null) => void;
   onAvoidRectChange?: (rect: { left: number; top: number; width: number; height: number } | null) => void;
+  leftReservePx?: number;
+  rightReservePx?: number;
   activeMapTargets?: ActiveMapTarget[];
   legendEntries: ComposerLegendEntry[];
   defaultAuthor?: string;
@@ -544,6 +547,8 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
   onSigSelectModeChange,
   onActiveLayerIdChange,
   onAvoidRectChange,
+  leftReservePx = 12,
+  rightReservePx = 76,
   activeMapTargets = [],
   legendEntries,
   defaultAuthor,
@@ -557,7 +562,9 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
   const lastFocusedRef = useRef<string>('');
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerMinimized, setDrawerMinimized] = useState(false);
   const [drawerPos, setDrawerPos] = useState<{ left: number; top: number } | null>(null);
+  const [parentSize, setParentSize] = useState<{ width: number; height: number }>({ width: 1200, height: 720 });
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{ startX: number; startY: number; origLeft: number; origTop: number } | null>(null);
 
@@ -676,7 +683,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
     const onMove = (ev: PointerEvent) => {
       const ds = styleDragStateRef.current;
       if (!ds) return;
-      const maxLeft = Math.max(8, parent.clientWidth - panel.offsetWidth - 8);
+      const maxLeft = Math.max(8, parent.clientWidth - panel.offsetWidth - Math.max(8, rightReservePx));
       const maxTop = Math.max(8, parent.clientHeight - panel.offsetHeight - 8);
       const nextLeft = Math.min(maxLeft, Math.max(8, ds.origLeft + (ev.clientX - ds.startX)));
       const nextTop = Math.min(maxTop, Math.max(8, ds.origTop + (ev.clientY - ds.startY)));
@@ -744,6 +751,35 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Suivre la taille du conteneur carte et éviter toute superposition avec le panneau de contrôle droit
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const syncParentAndClamp = () => {
+      const panel = drawerRef.current;
+      const parent = panel?.offsetParent as HTMLElement | null;
+      const pw = parent?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1200);
+      const ph = parent?.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 720);
+      setParentSize((prev) => (prev.width === pw && prev.height === ph ? prev : { width: pw, height: ph }));
+      const panelW = panel?.offsetWidth || 388;
+      const panelH = panel?.offsetHeight || 520;
+      const maxLeft = Math.max(8, pw - Math.max(8, rightReservePx) - panelW - 8);
+      const maxTop = Math.max(8, ph - panelH - 8);
+      setDrawerPos((prev) => {
+        if (!prev) return prev;
+        const clampedLeft = Math.min(maxLeft, Math.max(8, prev.left));
+        const clampedTop = Math.min(maxTop, Math.max(8, prev.top));
+        if (clampedLeft === prev.left && clampedTop === prev.top) return prev;
+        return { left: clampedLeft, top: clampedTop };
+      });
+    };
+    const raf = window.requestAnimationFrame(syncParentAndClamp);
+    window.addEventListener('resize', syncParentAndClamp);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', syncParentAndClamp);
+    };
+  }, [drawerOpen, drawerMinimized, rightReservePx]);
+
   // Notifier MapComponent de la zone occupée par le panneau Atelier SIG pour écarter la Légende
   useEffect(() => {
     if (!onAvoidRectChange) return;
@@ -767,7 +803,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
       window.cancelAnimationFrame(raf);
       window.removeEventListener('resize', updateRect);
     };
-  }, [drawerOpen, drawerPos, workLayers.length, analysisResult, onAvoidRectChange]);
+  }, [drawerOpen, drawerMinimized, drawerPos, leftReservePx, rightReservePx, workLayers.length, analysisResult, onAvoidRectChange]);
 
   // Ciblage GPS intuitif en temps réel (DMS, DD ou UTM 28N)
   useEffect(() => {
@@ -807,7 +843,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
     const onMove = (ev: PointerEvent) => {
       const ds = dragStateRef.current;
       if (!ds) return;
-      const maxLeft = Math.max(8, parent.clientWidth - panel.offsetWidth - 8);
+      const maxLeft = Math.max(8, parent.clientWidth - panel.offsetWidth - Math.max(8, rightReservePx));
       const maxTop = Math.max(8, parent.clientHeight - panel.offsetHeight - 8);
       const nextLeft = Math.min(maxLeft, Math.max(8, ds.origLeft + (ev.clientX - ds.startX)));
       const nextTop = Math.min(maxTop, Math.max(8, ds.origTop + (ev.clientY - ds.startY)));
@@ -1687,7 +1723,16 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
           type="button"
           variant="ghost"
           size="sm"
-          onClick={() => setDrawerOpen((v) => !v)}
+          onClick={() => {
+            if (!drawerOpen) {
+              setDrawerOpen(true);
+              setDrawerMinimized(false);
+            } else if (drawerMinimized) {
+              setDrawerMinimized(false);
+            } else {
+              setDrawerOpen(false);
+            }
+          }}
           className={`h-7 px-2 text-xs font-medium whitespace-nowrap ${drawerOpen ? 'bg-[#0b5d3f]/10 text-[#0b5d3f]' : 'text-slate-800 hover:bg-slate-100'}`}
           title="Ouvrir l'atelier SIG et vérification spatiale"
         >
@@ -1711,38 +1756,64 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
         </Button>
       </div>
 
-      {/* Panneau latéral Atelier SIG & Vérification spatiale (déplaçable, plein déploiement jusqu'à la limite basse verte) */}
-      {drawerOpen && (
+      {/* Panneau latéral Atelier SIG et Vérification spatiale (déplaçable, réductible, anti-superposition) */}
+      {drawerOpen && (() => {
+        const defaultW = Math.min(388, Math.max(280, parentSize.width - Math.max(16, rightReservePx) - 16));
+        const maxSafeLeft = Math.max(12, parentSize.width - Math.max(12, rightReservePx) - defaultW - 8);
+        const autoLeft = Math.min(maxSafeLeft, Math.max(12, leftReservePx));
+        const resolvedLeft = drawerPos ? Math.min(maxSafeLeft, Math.max(8, drawerPos.left)) : autoLeft;
+        const resolvedTop = drawerPos ? Math.max(8, drawerPos.top) : 12;
+
+        return (
         <div
           ref={drawerRef}
-          className="w-[388px] max-w-[calc(100%-24px)] max-h-[calc(100%-24px)] flex flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+          className="w-[388px] max-w-[calc(100%-24px)] max-h-[calc(100%-24px)] flex flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden transition-[left,top,height] duration-150"
           style={
-            drawerPos
-              ? { position: 'absolute', left: drawerPos.left, top: drawerPos.top, height: 'calc(100% - 24px)', zIndex: 1050 }
-              : { position: 'absolute', top: 12, left: 12, bottom: 12, zIndex: 1050 }
+            drawerMinimized
+              ? { position: 'absolute', left: resolvedLeft, top: resolvedTop, height: 'auto', zIndex: 1050 }
+              : drawerPos
+                ? { position: 'absolute', left: resolvedLeft, top: resolvedTop, height: 'calc(100% - 24px)', zIndex: 1050 }
+                : { position: 'absolute', top: 12, left: resolvedLeft, bottom: 12, zIndex: 1050 }
           }
         >
           {/* En-tête déplaçable bleu nuit / ardoise foncé */}
           <div
             onPointerDown={handleDrawerDragStart}
             title="Glisser pour déplacer le panneau"
-            className="flex items-center justify-between px-3.5 py-2.5 bg-slate-900 text-white cursor-move select-none shrink-0"
+            className="flex items-center justify-between px-3.5 py-2.5 bg-slate-900 text-white cursor-move select-none shrink-0 gap-2"
           >
             <div className="text-xs font-bold flex items-center gap-1.5 min-w-0">
               <GripHorizontal className="w-4 h-4 text-slate-400 shrink-0" />
               <Layers className="w-4 h-4 text-emerald-400 shrink-0" />
               <span className="truncate">Atelier SIG et Vérification spatiale</span>
             </div>
-            <button
-              type="button"
-              onClick={() => setDrawerOpen(false)}
-              className="text-slate-300 hover:text-white shrink-0"
-              aria-label="Fermer l'atelier SIG"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setDrawerMinimized((v) => !v)}
+                className="text-slate-300 hover:text-white p-1 rounded hover:bg-white/10 transition-colors shrink-0"
+                title={drawerMinimized ? "Agrandir l'atelier SIG" : "Réduire l'atelier SIG"}
+                aria-label={drawerMinimized ? "Agrandir l'atelier SIG" : "Réduire l'atelier SIG"}
+              >
+                {drawerMinimized ? <Maximize2 className="w-3.5 h-3.5" /> : <Minus className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  setDrawerMinimized(false);
+                }}
+                className="text-slate-300 hover:text-white p-1 rounded hover:bg-white/10 transition-colors shrink-0"
+                title="Fermer l'atelier SIG"
+                aria-label="Fermer l'atelier SIG"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
+          {!drawerMinimized && (
+          <>
           <div className="flex-1 min-h-0 flex flex-col p-2.5 gap-2 overflow-hidden text-xs bg-slate-50/40">
             {/* 1. BARRE D'OUTILS COMPACTE STYLE QGIS */}
             <div className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 space-y-1.5 shrink-0">
@@ -2235,8 +2306,11 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
               <span>Enregistrer la couche sous...</span>
             </Button>
           </div>
+          </>
+          )}
         </div>
-      )}
+        );
+      })()}
 
       {/* Modale flottante déplaçable : Style adapté au type de géométrie (Point -> Icône & Taille, Polygone -> Motif & Opacité) */}
       {drawerOpen && styleMenuOpen && selectedLayer && (() => {

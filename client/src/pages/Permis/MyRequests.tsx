@@ -1,4 +1,14 @@
 import { resolveApiUrl } from "@/utils/environment";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -201,10 +211,10 @@ export default function MyRequests({ onEditRequest }: { onEditRequest?: (req: Pe
     }
   });
 
+  const [deleteRequestId, setDeleteRequestId] = useState<number | null>(null);
+
   const handleDelete = (id: number) => {
-    if (window.confirm("Êtes-vous sûr de vouloir supprimer cette demande ?")) {
-      deleteMutation.mutate(id);
-    }
+    setDeleteRequestId(id);
   };
 
   return (
@@ -429,6 +439,31 @@ export default function MyRequests({ onEditRequest }: { onEditRequest?: (req: Pe
           )}
         </>
       )}
+
+      <AlertDialog open={deleteRequestId !== null} onOpenChange={(open) => !open && setDeleteRequestId(null)}>
+        <AlertDialogContent className="w-[92vw] max-w-md rounded-xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Supprimer la demande</AlertDialogTitle>
+            <AlertDialogDescription>
+              Êtes-vous sûr de vouloir supprimer cette demande de permis ? Cette action est irréversible.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-red-600 hover:bg-red-700 text-white"
+              onClick={() => {
+                if (deleteRequestId !== null) {
+                  deleteMutation.mutate(deleteRequestId);
+                  setDeleteRequestId(null);
+                }
+              }}
+            >
+              Supprimer
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

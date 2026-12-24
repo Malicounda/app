@@ -478,6 +478,8 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     if (p.startsWith('/api/agents')) return true;
     if (p.startsWith('/api/cites')) return true;
     if (p === '/api/partner/v1' || p.startsWith('/api/partner/v1/')) return true;
+    // Endpoint release builds protégé par X-Deploy-Token ou JWT SuperAdmin dans adminBuildsRouter
+    if (p === '/api/admin/builds' && r.method === 'POST') return true;
 
     return false;
   };

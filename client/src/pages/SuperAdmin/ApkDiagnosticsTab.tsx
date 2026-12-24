@@ -32,9 +32,9 @@ import {
   CheckCircle2,
   Clock,
   Copy,
-  Eye,
   Filter,
   Search,
+  Settings2,
   Smartphone,
   Trash2,
   Users,
@@ -755,12 +755,13 @@ export default function ApkDiagnosticsTab() {
                           <Button
                             type="button"
                             size="sm"
-                            variant="ghost"
-                            className="h-8 w-8 p-0"
+                            variant="outline"
+                            className="h-8 w-8 p-0 rounded-lg border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
                             title="Voir le diagnostic technique complet"
+                            aria-label="Voir le diagnostic technique complet"
                             onClick={() => handleOpenInspect(r)}
                           >
-                            <Eye className="h-4 w-4 text-slate-700" />
+                            <Settings2 className="h-4 w-4" />
                           </Button>
                           <Button
                             type="button"

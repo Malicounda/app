@@ -4,6 +4,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -18,6 +24,7 @@ import {
     Eye,
     Loader2,
     MapPin,
+    MoreHorizontal,
     Phone,
     Plus,
     Search,
@@ -122,38 +129,54 @@ export default function RegionalGuidesPage() {
                     {guide.isActive ? "Actif" : "Inactif"}
                   </Badge>
                 </TableCell>
-                <TableCell>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => viewGuideDetails(guide)}
-                    >
-                      <Eye className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => { setEditGuide(guide); setShowEditDialog(true); }}
-                    >
-                      <Edit className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant={guide.isActive ? "destructive" : "outline"}
-                      size="sm"
-                      title={guide.isActive ? "Désactiver ce guide" : "Activer ce guide"}
-                      onClick={() => toggleGuideStatus(guide.id, guide.isActive)}
-                      disabled={processing[guide.id]}
-                    >
-                      {processing[guide.id] ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : guide.isActive ? (
-                        <UserX className="h-4 w-4" />
-                      ) : (
-                        <CheckCircle className="h-4 w-4" />
-                      )}
-                    </Button>
-                  </div>
+                <TableCell className="text-right">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 w-8 p-0 text-slate-600 hover:text-slate-900"
+                        aria-label="Actions du guide"
+                        title="Actions"
+                      >
+                        {processing[guide.id] ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <MoreHorizontal className="h-4 w-4" />
+                        )}
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-44">
+                      <DropdownMenuItem onClick={() => viewGuideDetails(guide)} className="cursor-pointer">
+                        <Eye className="mr-2 h-4 w-4 text-slate-600" />
+                        Détails
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => { setEditGuide(guide); setShowEditDialog(true); }}
+                        className="cursor-pointer"
+                      >
+                        <Edit className="mr-2 h-4 w-4 text-slate-600" />
+                        Modifier
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => toggleGuideStatus(guide.id, guide.isActive)}
+                        disabled={processing[guide.id]}
+                        className="cursor-pointer"
+                      >
+                        {guide.isActive ? (
+                          <>
+                            <UserX className="mr-2 h-4 w-4 text-amber-600" />
+                            Désactiver
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle className="mr-2 h-4 w-4 text-emerald-600" />
+                            Activer
+                          </>
+                        )}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </TableCell>
               </TableRow>
             ))}
