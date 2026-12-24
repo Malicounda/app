@@ -20,6 +20,7 @@ import { Geolocation } from '@capacitor/geolocation';
 import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
 import { CarnetSyncBanner } from '@/components/carnet/CarnetSyncBanner';
 import { FullscreenCameraOverlay } from '@/components/carnet/FullscreenCameraOverlay';
+import CitesMobileScrollArea from '@/pages/Cites/CitesMobileScrollArea';
 import { HuntersIcon } from '@/components/icons/CustomIcons';
 import { mergeActivitiesWithOutbox, resolveHarvestQuantity, stripTokenQueryParam } from '../../../../shared/carnetOfflineHelpers';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -1541,10 +1542,15 @@ export default function HuntingReports() {
                 {carnetOffline.pendingCount > 0 ? ` (${carnetOffline.pendingCount})` : ''}
               </Button>
             </div>
+            <CitesMobileScrollArea
+              itemCount={availableSpecies.length}
+              endLabel="Fin de la liste des espèces"
+              contentClassName="pr-1 sm:pr-2 pb-8"
+              bottomFadeClassName="from-emerald-50/90 via-emerald-50/65"
+            >
             <form
               onSubmit={(e) => e.preventDefault()}
-              className="space-y-4 sm:space-y-6 md:space-y-8 flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y subtle-scrollbar pr-1 sm:pr-2 pb-8"
-              style={{ WebkitOverflowScrolling: 'touch' }}
+              className="space-y-4 sm:space-y-6 md:space-y-8"
             >
               <Card className="rounded-2xl border border-slate-200/80 shadow-xs bg-white">
                 <CardContent className="p-4 sm:p-5">
@@ -1785,6 +1791,7 @@ export default function HuntingReports() {
                 </CardContent>
               </Card>
             </form>
+            </CitesMobileScrollArea>
           </div>
         )}
         {selectedSpecies && (() => {

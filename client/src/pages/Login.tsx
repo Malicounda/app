@@ -214,133 +214,143 @@ export default function Login() {
     >
       <div className="w-full max-w-md my-auto flex flex-col items-center">
       <div className="w-full bg-white/30 backdrop-blur-lg border-2 border-white/80 rounded-3xl shadow-2xl p-6 sm:p-8 relative">
-        <LoginDomainsBreadcrumb
-          domainLabel="Chasse"
-          linkClassName="text-slate-800 hover:text-green-800 bg-white/65 hover:bg-white/95 border border-white/80 shadow-xs"
-          currentClassName="text-slate-800"
+        {!showForgotPassword && (
+          <>
+            <LoginDomainsBreadcrumb
+              domainLabel="Chasse"
+              linkClassName="text-slate-800 hover:text-green-800 bg-white/65 hover:bg-white/95 border border-white/80 shadow-xs"
+              currentClassName="text-slate-800"
+            />
+            <div className="w-24 h-24 mx-auto mb-4 rounded-full flex items-center justify-center overflow-hidden border-2 border-green-100 shadow-sm bg-white">
+              <img src="/login_icon_chasse.webp" alt="Chasse" decoding="async" className="w-full h-full object-cover" />
+            </div>
+            <h1 className="text-2xl font-bold text-center text-gray-800">Connexion Chasse</h1>
+            <p className="text-center text-sm text-gray-600 mt-1">Permis et activités dédiés à la chasse</p>
+
+            <div className="mt-6">
+              <Form {...form}>
+                <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+                  <FormField
+                    control={form.control}
+                    name="identifier"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormControl>
+                          <div className="relative">
+                            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                              <User className="h-5 w-5 text-green-600" style={loginTheme.primary ? { color: loginTheme.primary } : {}} />
+                            </div>
+                            <Input
+                              placeholder="Nom d'utilisateur"
+                              {...field}
+                              disabled={isLoading}
+                              className="h-12 pl-10 text-base sm:text-[17px] font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 tracking-wide bg-white/95 border-2 border-green-600/30 focus:border-green-600 focus:ring-4 focus:ring-green-600/20 rounded-xl shadow-sm transition-all"
+                            />
+                          </div>
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name="password"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormControl>
+                          <div className="relative">
+                            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                              <Lock className="h-5 w-5 text-green-600" style={loginTheme.primary ? { color: loginTheme.primary } : {}} />
+                            </div>
+                            <Input
+                              type={showPassword ? "text" : "password"}
+                              placeholder="mot de passe"
+                              {...field}
+                              value={field.value ?? ''}
+                              disabled={isLoading}
+                              className="h-12 pl-10 pr-10 text-base sm:text-[17px] font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 tracking-wide bg-white/95 border-2 border-green-600/30 focus:border-green-600 focus:ring-4 focus:ring-green-600/20 rounded-xl shadow-sm transition-all"
+                            />
+                            <button
+                              type="button"
+                              className="absolute inset-y-0 right-0 pr-3 flex items-center"
+                              onClick={() => setShowPassword(!showPassword)}
+                              disabled={isLoading}
+                            >
+                              {showPassword ? (
+                                <EyeOff className="h-5 w-5 text-gray-500" />
+                              ) : (
+                                <Eye className="h-5 w-5 text-gray-500" />
+                              )}
+                            </button>
+                          </div>
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  {allowChassePasswordReset && (
+                    <div className="flex justify-end -mt-2">
+                      <button
+                        type="button"
+                        disabled={isLoading}
+                        onClick={() => setShowForgotPassword(true)}
+                        className="text-xs sm:text-sm font-medium text-green-700 hover:text-green-800 hover:underline transition-colors disabled:opacity-50 whitespace-nowrap"
+                      >
+                        Mot de passe oublié ?
+                      </button>
+                    </div>
+                  )}
+
+                  <Button
+                    type="submit"
+                    className="w-full h-12 bg-green-600 hover:bg-green-700 text-white font-medium rounded-lg"
+                    disabled={isLoading}
+                  >
+                    {isLoading ? (
+                      <Spinner className="mr-2 h-4 w-4" />
+                    ) : (
+                      <User className="mr-2 h-4 w-4" />
+                    )}
+                    Se connecter
+                  </Button>
+
+                  {allowChasseSelfRegistration && (
+                    <div className="text-center text-sm text-gray-600 mt-4">
+                      Vous n'avez pas de compte?{" "}
+                      <button
+                        type="button"
+                        onClick={() => setLocation('/register')}
+                        className={`font-medium hover:underline ${isLoading ? "opacity-50 cursor-not-allowed text-gray-400" : "text-green-700"}`}
+                        style={loginTheme.primary && !isLoading ? { color: loginTheme.primary } : {}}
+                        disabled={isLoading}
+                        aria-disabled={isLoading}
+                      >
+                        Créer un compte
+                      </button>
+                    </div>
+                  )}
+                </form>
+              </Form>
+            </div>
+          </>
+        )}
+
+        <ForgotPasswordDialog
+          inline
+          open={showForgotPassword}
+          onOpenChange={setShowForgotPassword}
+          domain="CHASSE"
+          accentColor={loginTheme.primary}
+          initialIdentifier={form.getValues("identifier")}
+          onResetSuccess={({ identifier: nextId, password: nextPwd }) => {
+            if (nextId) form.setValue("identifier", nextId);
+            if (nextPwd) form.setValue("password", nextPwd);
+          }}
         />
-        <div className="w-24 h-24 mx-auto mb-4 rounded-full flex items-center justify-center overflow-hidden border-2 border-green-100 shadow-sm bg-white">
-          <img src="/login_icon_chasse.webp" alt="Chasse" decoding="async" className="w-full h-full object-cover" />
-        </div>
-        <h1 className="text-2xl font-bold text-center text-gray-800">Connexion Chasse</h1>
-        <p className="text-center text-sm text-gray-600 mt-1">Permis et activités dédiés à la chasse</p>
-
-        <div className="mt-6">
-          <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-              <FormField
-                control={form.control}
-                name="identifier"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormControl>
-                      <div className="relative">
-                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                          <User className="h-5 w-5 text-green-600" style={loginTheme.primary ? { color: loginTheme.primary } : {}} />
-                        </div>
-                        <Input
-                          placeholder="Nom d'utilisateur"
-                          {...field}
-                          disabled={isLoading}
-                          className="h-12 pl-10 text-base sm:text-[17px] font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 tracking-wide bg-white/95 border-2 border-green-600/30 focus:border-green-600 focus:ring-4 focus:ring-green-600/20 rounded-xl shadow-sm transition-all"
-                        />
-                      </div>
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name="password"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormControl>
-                      <div className="relative">
-                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                          <Lock className="h-5 w-5 text-green-600" style={loginTheme.primary ? { color: loginTheme.primary } : {}} />
-                        </div>
-                        <Input
-                          type={showPassword ? "text" : "password"}
-                          placeholder="mot de passe"
-                          {...field}
-                          value={field.value ?? ''}
-                          disabled={isLoading}
-                          className="h-12 pl-10 pr-10 text-base sm:text-[17px] font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 tracking-wide bg-white/95 border-2 border-green-600/30 focus:border-green-600 focus:ring-4 focus:ring-green-600/20 rounded-xl shadow-sm transition-all"
-                        />
-                        <button
-                          type="button"
-                          className="absolute inset-y-0 right-0 pr-3 flex items-center"
-                          onClick={() => setShowPassword(!showPassword)}
-                          disabled={isLoading}
-                        >
-                          {showPassword ? (
-                            <EyeOff className="h-5 w-5 text-gray-500" />
-                          ) : (
-                            <Eye className="h-5 w-5 text-gray-500" />
-                          )}
-                        </button>
-                      </div>
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              {allowChassePasswordReset && (
-                <div className="flex justify-end -mt-2">
-                  <button
-                    type="button"
-                    disabled={isLoading}
-                    onClick={() => setShowForgotPassword(true)}
-                    className="text-xs sm:text-sm font-medium text-green-700 hover:text-green-800 hover:underline transition-colors disabled:opacity-50"
-                  >
-                    Mot de passe oublié ?
-                  </button>
-                </div>
-              )}
-
-              <Button
-                type="submit"
-                className="w-full h-12 bg-green-600 hover:bg-green-700 text-white font-medium rounded-lg"
-                disabled={isLoading}
-              >
-                {isLoading ? (
-                  <Spinner className="mr-2 h-4 w-4" />
-                ) : (
-                  <User className="mr-2 h-4 w-4" />
-                )}
-                Se connecter
-              </Button>
-
-              {allowChasseSelfRegistration && (
-                <div className="text-center text-sm text-gray-600 mt-4">
-                  Vous n'avez pas de compte?{" "}
-                  <button
-                    type="button"
-                    onClick={() => setLocation('/register')}
-                    className={`font-medium hover:underline ${isLoading ? "opacity-50 cursor-not-allowed text-gray-400" : "text-green-700"}`}
-                    style={loginTheme.primary && !isLoading ? { color: loginTheme.primary } : {}}
-                    disabled={isLoading}
-                    aria-disabled={isLoading}
-                  >
-                    Créer un compte
-                  </button>
-                </div>
-              )}
-            </form>
-          </Form>
-        </div>
       </div>
       </div>
-
-      <ForgotPasswordDialog
-        open={showForgotPassword}
-        onOpenChange={setShowForgotPassword}
-        domain="CHASSE"
-        accentColor={loginTheme.primary}
-      />
     </div>
   );
 }

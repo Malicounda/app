@@ -13,6 +13,7 @@ import { AlertCircle, Calendar, Check, Clock, FileText, MapPin, Trash2, User, X 
 import { useState } from "react";
 import { useLocation } from "wouter";
 import AgentTopHeader from "@/components/layout/AgentTopHeader";
+import CitesMobileScrollArea from "@/pages/Cites/CitesMobileScrollArea";
 
 type Hunter = { id: number; lastName: string; firstName: string };
 type Permit = { id: number; permitNumber: string; permitType: string; status: string; expiryDate: string };
@@ -346,12 +347,12 @@ export default function HuntingDeclarationsPage() {
         </div>
       </div>
 
-      {/* ═══ ZONE DÉDIÉE AU SCROLL : UNIQUEMENT LES DÉCLARATIONS DÉFILENT ═══ */}
-      <div
-        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden subtle-scrollbar overscroll-contain touch-pan-y"
-        style={{ WebkitOverflowScrolling: "touch" }}
+      {/* ═══ ZONE DÉDIÉE AU SCROLL : UNIQUEMENT LES DÉCLARATIONS DÉFILENT (EFFET ÉLASTIQUE ET FIN DE LISTE) ═══ */}
+      <CitesMobileScrollArea
+        itemCount={sortedPending.length}
+        endLabel="Fin des déclarations"
+        contentClassName="max-w-6xl mx-auto px-3 sm:px-5 pt-3 pb-24 space-y-3"
       >
-        <div className="max-w-6xl mx-auto px-3 sm:px-5 pt-3 pb-24 space-y-3">
           {/* Liste continue des déclarations */}
           {pendingGuideDeclarations.length === 0 ? (
             <div className="text-center py-8 sm:py-12 px-4 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
@@ -500,8 +501,7 @@ export default function HuntingDeclarationsPage() {
               })}
             </div>
           )}
-        </div>
-      </div>
+      </CitesMobileScrollArea>
 
       {/* Modal d'image agrandie */}
       {expandedImage && (

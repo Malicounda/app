@@ -1339,23 +1339,44 @@ export const bulkDeleteActiveSessions = async (req: Request, res: Response) => {
     }
 };
 
-const forgotPasswordSchema = z.object({
-    email: z.string().trim().email('Veuillez saisir une adresse e-mail valide'),
-    domain: z.string().trim().max(80).optional(),
-});
+const forgotPasswordSchema = z
+    .object({
+        email: z.string().trim().max(180).optional(),
+        identifier: z.string().trim().max(180).optional(),
+        domain: z.string().trim().max(80).optional(),
+    })
+    .refine((d) => Boolean((d.identifier || d.email || '').trim()), {
+        message: 'Veuillez saisir votre identifiant ou votre adresse e-mail',
+    });
 
-const resetPasswordSchema = z.object({
-    email: z.string().trim().email('Veuillez saisir une adresse e-mail valide'),
-    code: z.string().trim().regex(/^\d{6}$/, 'Le code de vérification doit contenir exactement 6 chiffres'),
-    newPassword: z
-        .string()
-        .min(6, 'Le nouveau mot de passe doit contenir au moins 6 caractères')
-        .max(128, 'Le mot de passe ne peut pas dépasser 128 caractères'),
-    domain: z.string().trim().max(80).optional(),
-});
+const verifyResetOtpSchema = z
+    .object({
+        email: z.string().trim().max(180).optional(),
+        identifier: z.string().trim().max(180).optional(),
+        code: z.string().trim().regex(/^\d{6}$/, 'Le code de vérification doit contenir exactement 6 chiffres'),
+        domain: z.string().trim().max(80).optional(),
+    })
+    .refine((d) => Boolean((d.identifier || d.email || '').trim()), {
+        message: 'Identifiant ou adresse e-mail requis',
+    });
+
+const resetPasswordSchema = z
+    .object({
+        resetToken: z.string().trim().min(10).optional(),
+        email: z.string().trim().email('Veuillez saisir une adresse e-mail valide').optional(),
+        code: z.string().trim().regex(/^\d{6}$/, 'Le code de vérification doit contenir exactement 6 chiffres').optional(),
+        newPassword: z
+            .string()
+            .min(6, 'Le nouveau mot de passe doit contenir au moins 6 caractères')
+            .max(128, 'Le mot de passe ne peut pas dépasser 128 caractères'),
+        domain: z.string().trim().max(80).optional(),
+    })
+    .refine((d) => Boolean(d.resetToken || (d.email && d.code)), {
+        message: 'Code de vérification ou jeton de réinitialisation requis',
+    });
 
 const GENERIC_FORGOT_PASSWORD_MESSAGE =
-    "Si un compte est associé à cette adresse e-mail, un code de réinitialisation à 6 chiffres vient d'être envoyé (valable 15 minutes).";
+    "Si un compte correspond à cet identifiant ou cette adresse e-mail, un code de vérification à 6 chiffres vient d'être envoyé (valable 15 minutes).";
 
 function resolveAuthDomain(req: Request, bodyDomain?: string): string {
     const raw =
@@ -1365,16 +1386,52 @@ function resolveAuthDomain(req: Request, bodyDomain?: string): string {
     return raw.toUpperCase();
 }
 
+async function lookupAccountForPasswordReset(rawIdentifierOrEmail: string): Promise<{
+    id: number;
+    email: string | null;
+    username: string;
+    first_name: string | null;
+    last_name: string | null;
+    is_active: boolean | null;
+    is_suspended: boolean | null;
+    password_reset_count: number | null;
+} | undefined> {
+    const norm = normalizeResetEmail(rawIdentifierOrEmail);
+    if (!norm) return undefined;
+    const isEmailLike = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(norm);
+    const res = isEmailLike
+        ? await pg.query(
+              `SELECT id, email, username, first_name, last_name, is_active, is_suspended, COALESCE(password_reset_count, 0) AS password_reset_count
+               FROM users
+               WHERE LOWER(TRIM(email)) = $1
+               ORDER BY id ASC
+               LIMIT 1`,
+              [norm],
+          )
+        : await pg.query(
+              `SELECT id, email, username, first_name, last_name, is_active, is_suspended, COALESCE(password_reset_count, 0) AS password_reset_count
+               FROM users
+               WHERE LOWER(TRIM(username)) = $1
+                  OR LOWER(TRIM(COALESCE(matricule, ''))) = $1
+                  OR LOWER(TRIM(COALESCE(email, ''))) = $1
+               ORDER BY id ASC
+               LIMIT 1`,
+              [norm],
+          );
+    return res?.rows?.[0];
+}
+
 export const forgotPassword = async (req: Request, res: Response) => {
     const startedAt = Date.now();
     try {
         const parsed = forgotPasswordSchema.safeParse(req.body || {});
         if (!parsed.success) {
             return res.status(400).json({
-                message: parsed.error.issues[0]?.message || 'Adresse e-mail invalide',
+                message: parsed.error.issues[0]?.message || 'Identifiant ou adresse e-mail invalide',
             });
         }
 
+        const rawInput = String(parsed.data.identifier || parsed.data.email || '').trim();
         const domain = resolveAuthDomain(req, parsed.data.domain);
         const policy = await isDomainPasswordResetAllowed(domain);
         if (!policy.allowed) {
@@ -1387,14 +1444,14 @@ export const forgotPassword = async (req: Request, res: Response) => {
             });
         }
 
-        const email = normalizeResetEmail(parsed.data.email);
+        const normalizedKey = normalizeResetEmail(rawInput);
         const clientIp = extractClientIp(req);
 
-        const [ipLimit, emailLimit] = await Promise.all([
+        const [ipLimit, idLimit] = await Promise.all([
             checkDistributedRateLimit(`pwd-reset-req:ip:${clientIp}`, 10, 15 * 60),
-            checkDistributedRateLimit(`pwd-reset-req:email:${email}`, 3, 15 * 60),
+            checkDistributedRateLimit(`pwd-reset-req:email:${normalizedKey}`, 3, 15 * 60),
         ]);
-        if (!ipLimit.allowed || !emailLimit.allowed) {
+        if (!ipLimit.allowed || !idLimit.allowed) {
             return res.status(429).json({
                 message: 'Trop de demandes de réinitialisation. Veuillez patienter quelques minutes avant de réessayer.',
             });
@@ -1407,26 +1464,13 @@ export const forgotPassword = async (req: Request, res: Response) => {
             });
         }
 
-        const userRes = await pg.query(
-            `SELECT id, email, first_name, last_name, is_active, is_suspended
-             FROM users
-             WHERE LOWER(TRIM(email)) = $1
-             ORDER BY id ASC
-             LIMIT 1`,
-            [email],
-        );
+        const account = await lookupAccountForPasswordReset(rawInput);
+        let maskedEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedKey)
+            ? maskEmailForAlert(normalizedKey)
+            : 'votre adresse e-mail enregistrée';
 
-        const account = userRes?.rows?.[0] as
-            | {
-                  id: number;
-                  email: string;
-                  first_name: string | null;
-                  last_name: string | null;
-                  is_active: boolean | null;
-                  is_suspended: boolean | null;
-              }
-            | undefined;
-        if (account && account.is_active !== false && account.is_suspended !== true) {
+        if (account && account.email && account.is_active !== false && account.is_suspended !== true) {
+            maskedEmail = maskEmailForAlert(account.email);
             const otp = await issuePasswordResetOtp({
                 userId: account.id,
                 email: account.email,
@@ -1454,12 +1498,122 @@ export const forgotPassword = async (req: Request, res: Response) => {
 
         return res.status(200).json({
             ok: true,
+            maskedEmail,
+            resendCooldownSeconds: 30,
             message: GENERIC_FORGOT_PASSWORD_MESSAGE,
         });
     } catch (error) {
         console.error('[AUTH] Erreur dans forgotPassword:', error);
         return res.status(500).json({
             message: 'Erreur lors de la demande de réinitialisation du mot de passe',
+        });
+    }
+};
+
+/**
+ * Étape 2 du flux OTP fluide (harmonisé avec e-CITES) :
+ * Vérifie et consomme atomiquement le code à 6 chiffres puis délivre un jeton signé
+ * à usage unique (`resetToken`, 10 min) lié à `password_reset_count`.
+ */
+export const verifyResetOtp = async (req: Request, res: Response) => {
+    const startedAt = Date.now();
+    try {
+        const parsed = verifyResetOtpSchema.safeParse(req.body || {});
+        if (!parsed.success) {
+            return res.status(400).json({
+                message: parsed.error.issues[0]?.message || 'Code de vérification invalide',
+            });
+        }
+
+        const rawInput = String(parsed.data.identifier || parsed.data.email || '').trim();
+        const domain = resolveAuthDomain(req, parsed.data.domain);
+        const policy = await isDomainPasswordResetAllowed(domain);
+        if (!policy.allowed) {
+            return res.status(403).json({
+                code: policy.reason || 'PASSWORD_RESET_DISABLED',
+                message:
+                    policy.reason === 'DOMAIN_INACTIVE'
+                        ? 'Ce domaine est actuellement inactif.'
+                        : "La réinitialisation de mot de passe n'est pas activée pour ce domaine.",
+            });
+        }
+
+        const normalizedKey = normalizeResetEmail(rawInput);
+        const clientIp = extractClientIp(req);
+        const [ipLimit, idLimit] = await Promise.all([
+            checkDistributedRateLimit(`pwd-reset-verify:ip:${clientIp}`, 15, 15 * 60),
+            checkDistributedRateLimit(`pwd-reset-verify:email:${normalizedKey}`, 10, 15 * 60),
+        ]);
+        if (!ipLimit.allowed || !idLimit.allowed) {
+            return res.status(429).json({
+                message: 'Trop de tentatives. Veuillez patienter avant de réessayer.',
+            });
+        }
+
+        const account = await lookupAccountForPasswordReset(rawInput);
+        const targetEmail = account?.email ? normalizeResetEmail(account.email) : normalizedKey;
+
+        const otpResult = account?.email
+            ? await verifyAndConsumePasswordResetOtp({
+                  email: targetEmail,
+                  code: parsed.data.code,
+              })
+            : ({ ok: false, reason: 'INVALID_CODE' } as const);
+
+        const elapsedMs = Date.now() - startedAt;
+        if (elapsedMs < 180) {
+            await new Promise((resolve) => setTimeout(resolve, 180 - elapsedMs));
+        }
+
+        if (!otpResult.ok || !account) {
+            const failReason = !otpResult.ok && 'reason' in otpResult ? otpResult.reason : 'INVALID_CODE';
+            if (failReason === 'MAX_ATTEMPTS') {
+                return res.status(400).json({
+                    code: 'OTP_MAX_ATTEMPTS',
+                    message: 'Trop de tentatives incorrectes. Veuillez demander un nouveau code.',
+                });
+            }
+            if (failReason === 'EXPIRED') {
+                return res.status(400).json({
+                    code: 'OTP_EXPIRED',
+                    message: 'Ce code a expiré. Veuillez demander un nouveau code.',
+                });
+            }
+            return res.status(400).json({
+                code: 'OTP_INVALID',
+                message: 'Ce code est incorrect ou expiré.',
+            });
+        }
+
+        await ensureNavMenuAndPasswordAuditSchema();
+        const prcRes = await pg.query(
+            `SELECT COALESCE(password_reset_count, 0) AS prc FROM users WHERE id = $1 LIMIT 1`,
+            [otpResult.userId],
+        );
+        const prc = Number(prcRes?.rows?.[0]?.prc ?? 0);
+
+        const resetToken = jwt.sign(
+            {
+                purpose: 'pwd_reset_verified',
+                userId: otpResult.userId,
+                email: otpResult.email,
+                domain,
+                prc,
+            },
+            getJwtSecret(),
+            { expiresIn: '10m' },
+        );
+
+        return res.status(200).json({
+            ok: true,
+            resetToken,
+            username: account.username,
+            message: 'Code vérifié avec succès.',
+        });
+    } catch (error) {
+        console.error('[AUTH] Erreur dans verifyResetOtp:', error);
+        return res.status(500).json({
+            message: 'Erreur lors de la vérification du code',
         });
     }
 };
@@ -1485,56 +1639,100 @@ export const resetPassword = async (req: Request, res: Response) => {
             });
         }
 
-        const email = normalizeResetEmail(parsed.data.email);
         const clientIp = extractClientIp(req);
+        let resetUserId = 0;
+        let expectedPrc: number | null = null;
 
-        const [ipLimit, emailLimit] = await Promise.all([
-            checkDistributedRateLimit(`pwd-reset-verify:ip:${clientIp}`, 15, 15 * 60),
-            checkDistributedRateLimit(`pwd-reset-verify:email:${email}`, 10, 15 * 60),
-        ]);
-        if (!ipLimit.allowed || !emailLimit.allowed) {
-            return res.status(429).json({
-                message: 'Trop de tentatives. Veuillez patienter avant de réessayer.',
-            });
-        }
-
-        const otpResult = await verifyAndConsumePasswordResetOtp({
-            email,
-            code: parsed.data.code,
-        });
-
-        if (!otpResult.ok) {
-            const failReason = 'reason' in otpResult ? otpResult.reason : 'INVALID_CODE';
-            if (failReason === 'MAX_ATTEMPTS') {
-                return res.status(400).json({
-                    code: 'OTP_MAX_ATTEMPTS',
-                    message: 'Trop de tentatives incorrectes. Veuillez demander un nouveau code.',
+        if (parsed.data.resetToken) {
+            const ipLimit = await checkDistributedRateLimit(`pwd-reset-confirm:ip:${clientIp}`, 15, 15 * 60);
+            if (!ipLimit.allowed) {
+                return res.status(429).json({
+                    message: 'Trop de tentatives. Veuillez patienter avant de réessayer.',
                 });
             }
-            if (failReason === 'EXPIRED') {
+            try {
+                const decoded = jwt.verify(parsed.data.resetToken, getJwtSecret()) as {
+                    purpose?: string;
+                    userId?: number;
+                    prc?: number;
+                };
+                if (decoded?.purpose !== 'pwd_reset_verified' || !Number.isInteger(decoded.userId)) {
+                    return res.status(400).json({
+                        code: 'RESET_TOKEN_INVALID',
+                        message: 'Votre session de vérification a expiré. Veuillez demander un nouveau code.',
+                    });
+                }
+                resetUserId = Number(decoded.userId);
+                expectedPrc = Number.isInteger(decoded.prc) ? Number(decoded.prc) : 0;
+            } catch {
                 return res.status(400).json({
-                    code: 'OTP_EXPIRED',
-                    message: 'Ce code a expiré. Veuillez demander un nouveau code.',
+                    code: 'RESET_TOKEN_EXPIRED',
+                    message: 'Votre session de vérification a expiré. Veuillez demander un nouveau code.',
                 });
             }
-            return res.status(400).json({
-                code: 'OTP_INVALID',
-                message: 'Code invalide ou expiré. Vérifiez le code reçu ou demandez-en un nouveau.',
+        } else {
+            const email = normalizeResetEmail(parsed.data.email || '');
+            const [ipLimit, emailLimit] = await Promise.all([
+                checkDistributedRateLimit(`pwd-reset-verify:ip:${clientIp}`, 15, 15 * 60),
+                checkDistributedRateLimit(`pwd-reset-verify:email:${email}`, 10, 15 * 60),
+            ]);
+            if (!ipLimit.allowed || !emailLimit.allowed) {
+                return res.status(429).json({
+                    message: 'Trop de tentatives. Veuillez patienter avant de réessayer.',
+                });
+            }
+
+            const otpResult = await verifyAndConsumePasswordResetOtp({
+                email,
+                code: parsed.data.code || '',
             });
+
+            if (!otpResult.ok) {
+                const failReason = 'reason' in otpResult ? otpResult.reason : 'INVALID_CODE';
+                if (failReason === 'MAX_ATTEMPTS') {
+                    return res.status(400).json({
+                        code: 'OTP_MAX_ATTEMPTS',
+                        message: 'Trop de tentatives incorrectes. Veuillez demander un nouveau code.',
+                    });
+                }
+                if (failReason === 'EXPIRED') {
+                    return res.status(400).json({
+                        code: 'OTP_EXPIRED',
+                        message: 'Ce code a expiré. Veuillez demander un nouveau code.',
+                    });
+                }
+                return res.status(400).json({
+                    code: 'OTP_INVALID',
+                    message: 'Code invalide ou expiré. Vérifiez le code reçu ou demandez-en un nouveau.',
+                });
+            }
+
+            resetUserId = 'userId' in otpResult ? otpResult.userId : 0;
         }
 
-        const resetUserId = 'userId' in otpResult ? otpResult.userId : 0;
         const hashedPassword = await hashPassword(parsed.data.newPassword);
         await ensureNavMenuAndPasswordAuditSchema();
-        const updatedUserRes = await pg.query(
-            `UPDATE users
-             SET password = $1,
-                 password_reset_count = COALESCE(password_reset_count, 0) + 1,
-                 updated_at = NOW()
-             WHERE id = $2
-             RETURNING username, email, first_name, last_name, matricule`,
-            [hashedPassword, resetUserId],
-        );
+        const updatedUserRes =
+            expectedPrc !== null
+                ? await pg.query(
+                      `UPDATE users
+                       SET password = $1,
+                           password_reset_count = COALESCE(password_reset_count, 0) + 1,
+                           updated_at = NOW()
+                       WHERE id = $2
+                         AND COALESCE(password_reset_count, 0) = $3
+                       RETURNING username, email, first_name, last_name, matricule`,
+                      [hashedPassword, resetUserId, expectedPrc],
+                  )
+                : await pg.query(
+                      `UPDATE users
+                       SET password = $1,
+                           password_reset_count = COALESCE(password_reset_count, 0) + 1,
+                           updated_at = NOW()
+                       WHERE id = $2
+                       RETURNING username, email, first_name, last_name, matricule`,
+                      [hashedPassword, resetUserId],
+                  );
         const updatedAccount = updatedUserRes?.rows?.[0] as
             | {
                   username: string;
@@ -1544,6 +1742,13 @@ export const resetPassword = async (req: Request, res: Response) => {
                   matricule: string | null;
               }
             | undefined;
+
+        if (!updatedAccount) {
+            return res.status(400).json({
+                code: 'RESET_TOKEN_ALREADY_USED',
+                message: 'Ce lien de vérification a déjà été utilisé ou a expiré. Demandez un nouveau code.',
+            });
+        }
 
         // Révoquer toutes les sessions actives de l'utilisateur après changement de mot de passe
         await revokeUserActiveSession(resetUserId).catch((err) => {
@@ -1561,7 +1766,7 @@ export const resetPassword = async (req: Request, res: Response) => {
             },
         );
 
-        // Envoyer une confirmation avec l'identifiant (SANS le mot de passe en clair — OWASP/NIST)
+        // Envoyer une confirmation avec l'identifiant (SANS le mot de passe en clair - OWASP/NIST)
         if (updatedAccount?.email && updatedAccount?.username && isPasswordResetSmtpConfigured()) {
             const recipientName = [updatedAccount.first_name, updatedAccount.last_name].filter(Boolean).join(' ').trim();
             void sendPasswordChangedConfirmEmail({
@@ -1576,6 +1781,7 @@ export const resetPassword = async (req: Request, res: Response) => {
 
         return res.status(200).json({
             ok: true,
+            username: updatedAccount.username,
             message: 'Votre mot de passe a été réinitialisé avec succès. Vous pouvez maintenant vous connecter.',
         });
     } catch (error) {

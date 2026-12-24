@@ -6,6 +6,7 @@ interface CitesMobileScrollAreaProps {
   itemCount?: number;
   className?: string;
   contentClassName?: string;
+  bottomFadeClassName?: string;
 }
 
 /**
@@ -20,6 +21,7 @@ export default function CitesMobileScrollArea({
   itemCount = 0,
   className = '',
   contentClassName = 'space-y-3 pb-7 pt-0.5',
+  bottomFadeClassName = 'from-slate-50 via-slate-50/75',
 }: CitesMobileScrollAreaProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const touchStartYRef = useRef<number | null>(null);
@@ -195,7 +197,7 @@ export default function CitesMobileScrollArea({
       {/* Fondu discret en bas tant qu'il reste du contenu à faire défiler */}
       <div
         aria-hidden="true"
-        className={`pointer-events-none absolute inset-x-0 bottom-0 h-6 z-10 bg-gradient-to-t from-slate-50 via-slate-50/75 to-transparent transition-opacity duration-200 ${
+        className={`pointer-events-none absolute inset-x-0 bottom-0 h-6 z-10 bg-gradient-to-t ${bottomFadeClassName} to-transparent transition-opacity duration-200 ${
           hasOverflow && !isAtBottom ? 'opacity-100' : 'opacity-0'
         }`}
       />

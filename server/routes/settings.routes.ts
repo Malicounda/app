@@ -19,6 +19,10 @@ import {
   type CarnetDesignConfig,
 } from '../../shared/carnetDesign.js';
 import {
+  CITES_OTP_ANIMATION_IDS,
+  type CitesOtpAnimationStyle,
+} from '../../shared/cites.js';
+import {
   DEFAULT_MAP_SYSTEM_MENU_ITEMS,
   DEFAULT_PROTECTED_ZONE_TYPES,
   mergeMapSystemMenuItems,
@@ -1973,6 +1977,82 @@ const DECLARATION_GPS_TOLERANCE_KEY = 'declaration_gps_max_age_minutes';
 const DEFAULT_DECLARATION_GPS_MAX_AGE_MINUTES = 2;
 const DECLARATION_GPS_CACHE_TTL_MS = 60_000;
 let declarationGpsToleranceCache: { maxAgeMinutes: number; expiresAt: number } | null = null;
+
+// ============ MODÈLES D'ANIMATION OTP (VÉRIFICATION PAR E-MAIL CHASSE / SCODI) ============
+
+const CHASSE_OTP_ANIMATION_SETTING_KEY = 'chasse_otp_animation_style';
+const DEFAULT_CHASSE_OTP_ANIMATION_STYLE: CitesOtpAnimationStyle = 'petals';
+const CHASSE_OTP_ANIMATION_CACHE_TTL_MS = 60_000;
+let chasseOtpAnimationCache: { style: CitesOtpAnimationStyle; expiresAt: number } | null = null;
+
+function sanitizeOtpAnimationStyle(raw: unknown): CitesOtpAnimationStyle {
+  const val = String(raw || '').trim();
+  return (CITES_OTP_ANIMATION_IDS as readonly string[]).includes(val)
+    ? (val as CitesOtpAnimationStyle)
+    : DEFAULT_CHASSE_OTP_ANIMATION_STYLE;
+}
+
+// GET /api/settings/public/otp-animation -> { otpAnimationStyle } (public pour écrans de connexion APK et Web)
+router.get('/public/otp-animation', async (_req, res) => {
+  try {
+    const now = Date.now();
+    if (chasseOtpAnimationCache && chasseOtpAnimationCache.expiresAt > now) {
+      return res.json({ otpAnimationStyle: chasseOtpAnimationCache.style });
+    }
+    const rows = extractRows<{ setting_value?: string | null }>(
+      await db.execute(sql`
+        SELECT setting_value FROM system_settings
+        WHERE setting_key = ${CHASSE_OTP_ANIMATION_SETTING_KEY}
+        LIMIT 1
+      `)
+    );
+    const style =
+      rows.length > 0 && rows[0]?.setting_value
+        ? sanitizeOtpAnimationStyle(rows[0].setting_value)
+        : DEFAULT_CHASSE_OTP_ANIMATION_STYLE;
+    chasseOtpAnimationCache = { style, expiresAt: now + CHASSE_OTP_ANIMATION_CACHE_TTL_MS };
+    return res.json({ otpAnimationStyle: style });
+  } catch (error) {
+    console.error('[GET /api/settings/public/otp-animation] error', error);
+    return res.json({ otpAnimationStyle: DEFAULT_CHASSE_OTP_ANIMATION_STYLE });
+  }
+});
+
+// PUT /api/settings/otp-animation -> { ok, otpAnimationStyle } (Admin / SuperAdmin)
+router.put('/otp-animation', isAuthenticated, async (req, res) => {
+  try {
+    const role = (req as any)?.user?.role;
+    const isSuper = await isRequestSuperAdmin(req);
+    if (role !== 'admin' && !isSuper) {
+      return res.status(403).json({ ok: false, message: 'Accès refusé.' });
+    }
+    const rawStyle = String((req.body || {})?.otpAnimationStyle || '').trim();
+    if (!(CITES_OTP_ANIMATION_IDS as readonly string[]).includes(rawStyle)) {
+      return res.status(400).json({ ok: false, message: "Modèle d'animation OTP invalide." });
+    }
+    const nextStyle = rawStyle as CitesOtpAnimationStyle;
+    const descriptionText =
+      "Modèle d'animation affiché lors de la vérification par e-mail (OTP) sur les écrans de connexion Chasse et SCODI";
+
+    await db.execute(sql`
+      INSERT INTO system_settings(setting_key, setting_value, description)
+      VALUES (${CHASSE_OTP_ANIMATION_SETTING_KEY}, ${nextStyle}, ${descriptionText})
+      ON CONFLICT (setting_key) DO UPDATE SET
+        setting_value = EXCLUDED.setting_value,
+        description = EXCLUDED.description,
+        updated_at = CURRENT_TIMESTAMP
+    `);
+
+    chasseOtpAnimationCache = {
+      style: nextStyle,
+      expiresAt: Date.now() + CHASSE_OTP_ANIMATION_CACHE_TTL_MS,
+    };
+    return res.json({ ok: true, otpAnimationStyle: nextStyle });
+  } catch (error) {
+    console.error('[PUT /api/settings/otp-animation] error', error);
+    return res.status(500).json({ ok: false, message: "Impossible d'enregistrer le modèle d'animation." });
+  }
+});
 
 function clampGpsToleranceMinutes(raw: unknown): number {
   const num = Math.round(Number(raw));

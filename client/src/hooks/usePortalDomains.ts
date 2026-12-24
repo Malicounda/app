@@ -1,5 +1,6 @@
 import { resolveDomainConfig } from "@/lib/domainConfig";
 import { apiRequest } from "@/lib/queryClient";
+import { isCapacitorNative } from "@/utils/environment";
 import {
   PORTAL_DOMAINS_QUERY_KEY,
   resolveDomainLoginTarget,
@@ -11,16 +12,58 @@ import { useMemo } from "react";
 
 export { resolveDomainLoginTarget, type DomainLoginTarget, type PortalDomaine };
 
+const PORTAL_DOMAINS_CACHE_KEY = "scodi_portal_domains_cache_v1";
+
+function readCachedPortalDomains(): PortalDomaine[] | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    const raw = localStorage.getItem(PORTAL_DOMAINS_CACHE_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed as PortalDomaine[];
+    }
+  } catch {
+    // ignore
+  }
+  return undefined;
+}
+
+function writeCachedPortalDomains(domains: PortalDomaine[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (Array.isArray(domains) && domains.length > 0) {
+      localStorage.setItem(PORTAL_DOMAINS_CACHE_KEY, JSON.stringify(domains));
+    }
+  } catch {
+    // ignore
+  }
+}
+
 /**
- * Hook partagé pour les pages publiques (Accueil & Connexion) :
+ * Hook partagé pour les pages publiques (Accueil et Connexion) :
  * - Récupère les domaines actifs du système (/api/domaines/public/active)
+ * - Hydrate instantanément depuis localStorage (0 ms au retour sur l'APK) puis revalide en arrière-plan
  * - Filtre ceux marqués visibles dans la colonne "Affichage" (isVisible !== false)
  * - Détermine si le portail est en mode "domaine unique visible" (redirection directe + masquage du bouton Retour)
  */
 export function usePortalDomains() {
+  const cachedInitial = useMemo(() => readCachedPortalDomains(), []);
   const { data, isLoading, isError } = useQuery<PortalDomaine[]>({
     queryKey: PORTAL_DOMAINS_QUERY_KEY,
-    queryFn: () => apiRequest<PortalDomaine[]>({ url: "/api/domaines/public/active", method: "GET" }),
+    queryFn: async () => {
+      const fresh = await apiRequest<PortalDomaine[]>({
+        url: "/api/domaines/public/active",
+        method: "GET",
+        silent: true,
+      });
+      if (Array.isArray(fresh)) {
+        writeCachedPortalDomains(fresh);
+      }
+      return fresh;
+    },
+    initialData: cachedInitial,
+    initialDataUpdatedAt: cachedInitial ? 0 : undefined,
     retry: false,
     refetchOnMount: true,
     refetchOnWindowFocus: true,
@@ -78,7 +121,10 @@ export function usePortalDomains() {
    * Pour le portail SYSTEM (sans ligne dédiée par défaut), reste autorisé sauf si un domaine SYSTEM le désactive.
    */
   const isDomainPasswordResetEnabled = (domainKeyOrName: string): boolean => {
-    if (isLoading) return false;
+    if (isLoading) {
+      // Sur APK natif, afficher immédiatement le lien dès le premier lancement (le serveur valide toujours la politique)
+      return isCapacitorNative();
+    }
     if (isError) return true;
     const matched = findDomaineByKeyOrName(domainKeyOrName);
     if (!matched) {

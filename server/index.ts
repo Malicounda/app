@@ -377,6 +377,7 @@ const apiLimiter = rateLimit({
 app.use(['/api/auth/login', '/api/v1/auth/login'], strictAdminLoginLimiter, authLimiter);
 app.use(['/api/auth/register', '/api/v1/auth/register'], authLimiter);
 app.use(['/api/auth/forgot-password', '/api/v1/auth/forgot-password'], authLimiter);
+app.use(['/api/auth/verify-reset-otp', '/api/v1/auth/verify-reset-otp'], authLimiter);
 app.use(['/api/auth/reset-password', '/api/v1/auth/reset-password'], authLimiter);
 app.use(['/api/auth/check-email', '/api/v1/auth/check-email'], authLimiter);
 app.use(['/api/auth/check-username', '/api/v1/auth/check-username'], authLimiter);
@@ -425,9 +426,12 @@ app.use((req: Request, res: Response, next: NextFunction) => {
       p === '/api/auth/login' ||
       p === '/api/auth/register' ||
       p === '/api/auth/forgot-password' ||
+      p === '/api/auth/verify-reset-otp' ||
       p === '/api/auth/reset-password' ||
       p === '/api/auth/verify-password'
     ) return true;
+    // Paramètre public d'animation OTP pour les pages de connexion (GET seulement)
+    if (p === '/api/settings/public/otp-animation' && r.method === 'GET') return true;
     // Public username/email availability checks
     if (p.startsWith('/api/auth/check-username') || p.startsWith('/api/auth/check-email')) return true;
     // Vérification d'identifiant chasseur (utilisée à l'inscription)

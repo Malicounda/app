@@ -24,6 +24,7 @@ import ShapefileImportPanel from "@/components/settings/ShapefileImportPanel";
 import { compressImageFilesToWebp } from "@/lib/imageCompression";
 import LayerTableManagerPanel from "@/components/settings/LayerTableManagerPanel";
 import CarnetDesignerPanel from "@/components/settings/CarnetDesignerPanel";
+import OtpAnimationSettingsPanel from "@/components/settings/OtpAnimationSettingsPanel";
 import { MapMenuConfigPanel } from "@/components/settings/MapMenuConfigPanel";
 import { MapIconPicker, MapMenuIcon } from "@/components/map/MapMenuIcon";
 import type { MapIconType, ProtectedZonePlacement } from "../../../../shared/mapMenuConfig";
@@ -181,6 +182,8 @@ export default function Settings() {
       if (t === 'season') return 'hunting-season';
       if (t === 'zones') return 'zones-config';
       if (t === 'periods') return 'specific-periods';
+      if (t === 'carnet' || t === 'carnet-design') return 'carnet-design';
+      if (t === 'otp' || t === 'otp-animations') return 'otp-animations';
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
     return 'hunting-season';
   })();
@@ -2909,6 +2912,7 @@ export default function Settings() {
                 { value: "regions-zones", label: "Régions et Shp" },
                 { value: "codes-infractions", label: "Codes Infractions" },
                 { value: "carnet-design", label: "Carnet de Chasse" },
+                { value: "otp-animations", label: "Animations OTP" },
               ].map((tab) => (
                 <TabsTrigger
                   key={tab.value}
@@ -7318,9 +7322,14 @@ export default function Settings() {
           </DialogContent>
         </Dialog>
 
-      {/* Onglet Carnet de Chasse & Carte Permis PDF */}
+      {/* Onglet Carnet de Chasse et Carte Permis PDF */}
       <TabsContent value="carnet-design" className="min-w-0">
         <CarnetDesignerPanel permitCategories={categories} />
+      </TabsContent>
+
+      {/* Onglet Modèles d'animation - Vérification par e-mail (OTP) */}
+      <TabsContent value="otp-animations" className="min-w-0">
+        <OtpAnimationSettingsPanel />
       </TabsContent>
 
       {/* Modal de suppression sécurisée d'un Type de Zone Protégée utilisé */}

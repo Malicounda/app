@@ -12,6 +12,7 @@ import { SLOW_POLLING_FALLBACK_MS, useSocketConnected } from '@/hooks/use-notifi
 import { LocalOutboxImage } from '@/components/carnet/LocalOutboxImage';
 import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
 import { CarnetHarvestStatusBadge, CarnetSyncBanner } from '@/components/carnet/CarnetSyncBanner';
+import CitesMobileScrollArea from '@/pages/Cites/CitesMobileScrollArea';
 import { apiRequest } from '@/lib/api';
 import { mergeActivitiesWithOutbox, mergeDeltaActivityLists } from '../../../../shared/carnetOfflineHelpers';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -594,7 +595,12 @@ export default function HuntingActivities() {
                             </div>
                           )
                         ) : (
-                          <div className="space-y-4 flex-1 min-h-0 overflow-y-auto overflow-x-hidden subtle-scrollbar pt-2 pl-2 pr-1.5 pb-2">
+                          <CitesMobileScrollArea
+                            itemCount={sortedActivities.length}
+                            endLabel={carnetOffline.hasMore ? 'Plus de prélèvements disponibles ci-dessus' : 'Fin des prélèvements'}
+                            contentClassName="space-y-4 pt-2 pl-2 pr-1.5 pb-6"
+                            bottomFadeClassName="from-amber-50 via-amber-50/75"
+                          >
                             {sortedActivities.map((activity, index) => (
                               <div key={activity.id} className="bg-gradient-to-r from-amber-100 to-amber-50 rounded-lg p-3 sm:p-6 shadow-md border-l-4 border-amber-600 relative" style={{
                                 backgroundImage: 'repeating-linear-gradient(0deg, transparent, transparent 24px, rgba(139, 69, 19, 0.05) 24px, rgba(139, 69, 19, 0.05) 25px)'
@@ -778,7 +784,7 @@ export default function HuntingActivities() {
                                 </Button>
                               </div>
                             )}
-                          </div>
+                          </CitesMobileScrollArea>
                         )}
 
                         {/* Message informatif pour chasseurs sans permis - Ne pas afficher si le chasseur a déjà des activités */}
