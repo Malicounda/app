@@ -135,20 +135,25 @@ export default function GuideProfilePage() {
     useEffect(() => {
         if (user) {
             const gd = (guideData || {}) as GuideProfileData;
+            const safeIsoDate = (raw?: string | null) => {
+                if (!raw) return "";
+                const parsed = new Date(raw);
+                return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString().split('T')[0];
+            };
             setFormData({
                 firstName: user.firstName || "",
                 lastName: user.lastName || "",
                 email: user.email || "",
                 phone: (gd.phone || user.phone || "") as string,
                 address: (gd.address || "") as string,
-                dateOfBirth: gd.dateOfBirth ? new Date(gd.dateOfBirth).toISOString().split('T')[0] : "",
+                dateOfBirth: safeIsoDate(gd.dateOfBirth),
                 idNumber: (gd.idNumber || "") as string,
                 nationality: (gd.pays || "Sénégalaise") as string,
                 profession: (gd.profession || "") as string,
                 experience: (gd.experience ?? 0) || 0,
                 // Spécificités des guides
                 certificationNumber: (gd.certificationNumber || "") as string,
-                certificationDate: (gd.certificationDate || "") as string,
+                certificationDate: safeIsoDate(gd.certificationDate) || (gd.certificationDate || ""),
                 areasOfExpertise: (gd.areasOfExpertise || "") as string,
                 languagesSpoken: (gd.languagesSpoken || "") as string,
                 // Informations sur l'équipement
@@ -490,7 +495,7 @@ export default function GuideProfilePage() {
 
                                         <div className="border rounded-md p-3">
                                             <h4 className="font-medium mb-2">Date d'enregistrement</h4>
-                                            <p>{guideData?.createdAt ? new Date(guideData.createdAt).toLocaleDateString() : 'Non spécifié'}</p>
+                                            <p>{guideData?.createdAt && !Number.isNaN(new Date(guideData.createdAt).getTime()) ? new Date(guideData.createdAt).toLocaleDateString('fr-FR') : 'Non spécifié'}</p>
                                         </div>
 
                                     </div>

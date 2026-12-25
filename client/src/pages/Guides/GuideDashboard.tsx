@@ -258,59 +258,41 @@ export default function GuideDashboard() {
     <div data-status-bar-color="#064E3B" className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50">
       <AgentTopHeader />
 
-      <CitesMobileScrollArea
-        itemCount={
-          activeTab === 'hunters'
-            ? filteredHunters.length
-            : activeTab === 'declarations'
-              ? filteredDeclarations.length
-              : 0
-        }
-        endLabel={
-          activeTab === 'hunters'
-            ? 'Fin des chasseurs associés'
-            : activeTab === 'declarations'
-              ? 'Fin des taxes'
-              : 'Fin de la liste'
-        }
-        contentClassName={
-          activeTab === 'home'
-            ? "min-h-full flex flex-col justify-between px-4 pb-20 pt-2"
-            : "space-y-4 px-3 sm:px-4 pb-28 pt-3 sm:pt-4"
-        }
-      >
-        {/* Contenu selon l'onglet actif */}
-        {activeTab === 'home' && (
-          <div className="flex flex-col justify-center gap-3 my-auto">
+      {activeTab === 'home' ? (
+        <div
+          className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden px-4 pt-1.5"
+          style={{ paddingBottom: 'calc(4.5rem + env(safe-area-inset-bottom, 0px))' }}
+        >
+          <div className="flex flex-col justify-center gap-2 sm:gap-3 my-auto">
             {/* Logo and Title */}
-            <div className="flex flex-col items-center gap-1.5 pb-0.5 pt-0.5">
+            <div className="flex flex-col items-center gap-1 pb-0.5 pt-0.5">
               <img
                 src="/assets/logoprojets/Sans fond_Scodi/android-chrome-512x512.png"
                 alt="ScoDi"
-                className="h-12 sm:h-14 object-contain"
+                className="h-11 sm:h-14 object-contain"
               />
               <p className="max-w-xs text-center text-[11px] font-bold leading-tight text-gray-700">
                 Système de Contrôle et de Digitalisation
               </p>
             </div>
 
-            {/* Action Icons Grid - épuré sans cartes blanches, icônes agrandies proportionnellement */}
-            <div className="relative z-10 mx-auto w-full max-w-md pt-1">
-              <div className="grid grid-cols-2 gap-x-4 gap-y-5 sm:gap-x-6 sm:gap-y-6">
+            {/* Action Icons Grid - épuré sans cartes blanches, calé au viewport sans défilement */}
+            <div className="relative z-10 mx-auto w-full max-w-md pt-0.5">
+              <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 sm:gap-x-6 sm:gap-y-5">
                 {/* Associer un chasseur */}
                 <motion.button
                   whileTap={{ scale: 0.95 }}
                   onClick={() => setShowAssociateModal(true)}
-                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
+                  className="group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
                 >
-                  <div className="h-20 w-20 sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
+                  <div className="h-[72px] w-[72px] sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
                     <img
                       src="/assets/icons/guide/associer-chasseur.png?v=2"
                       alt="Associer un chasseur"
                       width={96}
                       height={96}
                       decoding="async"
-                      className="h-20 w-20 sm:h-24 sm:w-24 object-contain select-none pointer-events-none drop-shadow-sm"
+                      className="h-[72px] w-[72px] sm:h-24 sm:w-24 object-contain select-none pointer-events-none drop-shadow-sm"
                     />
                   </div>
                   <div>
@@ -323,16 +305,16 @@ export default function GuideDashboard() {
                 <motion.button
                   whileTap={{ scale: 0.95 }}
                   onClick={() => setLocation('/hunting-reports')}
-                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
+                  className="group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
                 >
-                  <div className="h-20 w-20 sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
+                  <div className="h-[72px] w-[72px] sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
                     <img
                       src="/assets/icons/hunter/prelevement.png"
                       alt="Prélèvement"
                       width={96}
                       height={96}
                       decoding="async"
-                      className="h-20 w-20 sm:h-24 sm:w-24 object-contain select-none pointer-events-none drop-shadow-sm"
+                      className="h-[72px] w-[72px] sm:h-24 sm:w-24 object-contain select-none pointer-events-none drop-shadow-sm"
                     />
                   </div>
                   <div>
@@ -344,16 +326,16 @@ export default function GuideDashboard() {
                 <motion.button
                   whileTap={{ scale: 0.95 }}
                   onClick={() => setLocation('/guides/associate-hunters')}
-                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
+                  className="group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
                 >
-                  <div className="h-20 w-20 sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
+                  <div className="h-[72px] w-[72px] sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
                     <img
                       src="/assets/icons/guide/mes-chasseurs.png"
                       alt="Mes chasseurs"
                       width={96}
                       height={96}
                       decoding="async"
-                      className="h-20 w-20 sm:h-24 sm:w-24 object-contain select-none pointer-events-none drop-shadow-sm"
+                      className="h-[72px] w-[72px] sm:h-24 sm:w-24 object-contain select-none pointer-events-none drop-shadow-sm"
                     />
                   </div>
                   <div>
@@ -362,20 +344,20 @@ export default function GuideDashboard() {
                   </div>
                 </motion.button>
 
-                {/* Déclarations & taxes */}
+                {/* Déclarations taxes */}
                 <motion.button
                   whileTap={{ scale: 0.95 }}
                   onClick={() => { setActiveTab('declarations'); setLocation('/guide/declarations'); }}
-                  className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
+                  className="group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
                 >
-                  <div className="h-20 sm:h-24 flex items-center justify-center shrink-0">
+                  <div className="h-[72px] sm:h-24 flex items-center justify-center shrink-0">
                     <img
                       src="/assets/icons/guide/declarations-taxes.png"
                       alt="Déclarations taxes"
                       width={184}
                       height={84}
                       decoding="async"
-                      className="h-[72px] sm:h-[84px] w-auto max-w-[164px] sm:max-w-[192px] object-contain rounded-xl select-none pointer-events-none drop-shadow-sm"
+                      className="h-[64px] sm:h-[84px] w-auto max-w-[152px] sm:max-w-[192px] object-contain rounded-xl select-none pointer-events-none drop-shadow-sm"
                     />
                   </div>
                   <div>
@@ -386,7 +368,31 @@ export default function GuideDashboard() {
               </div>
             </div>
           </div>
-        )}
+
+          {/* Footer Blasons calé en bas sans déborder */}
+          <div className="mt-1 flex items-center justify-center gap-6 py-1.5 border-t border-slate-200 shrink-0">
+            <img src="/icon-blason.svg" alt="Blason" className="h-10 sm:h-14 object-contain opacity-70" />
+            <img
+              src={getAppLogo()}
+              alt="Eaux et Forets"
+              className="h-10 sm:h-14 object-contain mix-blend-multiply opacity-70"
+            />
+          </div>
+        </div>
+      ) : (
+      <CitesMobileScrollArea
+        itemCount={
+          activeTab === 'hunters'
+            ? filteredHunters.length
+            : filteredDeclarations.length
+        }
+        endLabel={
+          activeTab === 'hunters'
+            ? 'Fin des chasseurs associés'
+            : 'Fin des taxes'
+        }
+        contentClassName="space-y-4 px-3 sm:px-4 pb-28 pt-3 sm:pt-4"
+      >
 
         {activeTab === 'hunters' && (
           <div className="space-y-4">
@@ -596,30 +602,21 @@ export default function GuideDashboard() {
           </div>
         )}
 
-        {/* Footer Blasons only on home */}
-        {activeTab === 'home' && (
-          <div className="mt-2 flex items-center justify-center gap-6 pb-1 pt-2 border-t border-slate-200 shrink-0">
-            <img src="/icon-blason.svg" alt="Blason" className="h-12 sm:h-14 object-contain opacity-70" />
-            <img
-              src={getAppLogo()}
-              alt="Eaux et Forets"
-              className="h-12 sm:h-14 object-contain mix-blend-multiply opacity-70"
-            />
-          </div>
-        )}
-
       </CitesMobileScrollArea>
+      )}
 
       {/* FAB Button itself */}
-      <motion.button 
-        transition={{ type: 'spring', stiffness: 300, damping: 20 }}
-        className="fixed right-4 w-14 h-14 rounded-full shadow-lg flex items-center justify-center text-white active:scale-95 transition-colors z-[80] bg-green-600 shadow-green-600/30"
-        style={{ bottom: 'calc(5rem + var(--app-safe-bottom, 0px))' }}
-        onClick={() => setLocation('/hunting-reports?new=true')}
-        aria-label="Actions rapides"
-      >
-        <Plus className="w-6 h-6" strokeWidth={2.5} />
-      </motion.button>
+      {activeTab === 'home' && (
+        <motion.button 
+          transition={{ type: 'spring', stiffness: 300, damping: 20 }}
+          className="fixed right-4 w-12 h-12 sm:w-14 sm:h-14 rounded-full shadow-lg flex items-center justify-center text-white active:scale-95 transition-colors z-[80] bg-green-600 shadow-green-600/30"
+          style={{ bottom: 'calc(4.75rem + env(safe-area-inset-bottom, 0px))' }}
+          onClick={() => setLocation('/hunting-reports?new=true')}
+          aria-label="Actions rapides"
+        >
+          <Plus className="w-6 h-6" strokeWidth={2.5} />
+        </motion.button>
+      )}
 
       {/* Dialog Quitus harmonisé (identique au compte Chasseur) */}
       <PermitQuitusModal

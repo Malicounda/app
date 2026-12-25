@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
@@ -324,6 +324,40 @@ export default function DbSessionsHealthTab() {
   const health = healthQuery.data?.health;
   const snapshots = healthQuery.data?.snapshots ?? [];
 
+  const readCachedPositiveMs = (key: string): number | null => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = Number(localStorage.getItem(key));
+      return Number.isFinite(raw) && raw > 0 ? raw : null;
+    } catch {
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    if (!health) return;
+    try {
+      const lockMs = health.activeSessions?.inactivityLockMs;
+      if (typeof lockMs === "number" && Number.isFinite(lockMs) && lockMs > 0) {
+        localStorage.setItem("scodi_inactivity_lock_ms", String(lockMs));
+      }
+      const maxAgeMs = health.httpSessions?.maxAgeMs;
+      if (typeof maxAgeMs === "number" && Number.isFinite(maxAgeMs) && maxAgeMs > 0) {
+        localStorage.setItem("scodi_session_max_age_ms", String(maxAgeMs));
+      }
+      const pruneMs = health.httpSessions?.pruneIntervalMs;
+      if (typeof pruneMs === "number" && Number.isFinite(pruneMs) && pruneMs > 0) {
+        localStorage.setItem("scodi_session_prune_ms", String(pruneMs));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [
+    health?.activeSessions?.inactivityLockMs,
+    health?.httpSessions?.maxAgeMs,
+    health?.httpSessions?.pruneIntervalMs,
+  ]);
+
   const resolvedBaseline = useMemo<SnapshotRecord | null>(() => {
     if (snapshots.length === 0) return null;
     if (baselineId !== "auto") {
@@ -496,6 +530,20 @@ export default function DbSessionsHealthTab() {
     },
     onSuccess: (res) => {
       setPolicyDialogOpen(false);
+      try {
+        if (res.policy?.maxAgeMs > 0) {
+          localStorage.setItem("scodi_session_max_age_ms", String(res.policy.maxAgeMs));
+        }
+        if (res.policy?.pruneIntervalMs > 0) {
+          localStorage.setItem("scodi_session_prune_ms", String(res.policy.pruneIntervalMs));
+        }
+      } catch {}
+      if (res.health) {
+        queryClient.setQueryData<HealthResponse | undefined>(
+          ["/api/v1/superadmin/api-center/db-sessions-health"],
+          (prev) => (prev ? { ...prev, health: res.health } : prev)
+        );
+      }
       void queryClient.invalidateQueries({
         queryKey: ["/api/v1/superadmin/api-center/db-sessions-health"],
       });
@@ -516,7 +564,10 @@ export default function DbSessionsHealthTab() {
   });
 
   const openInactivityModal = () => {
-    const currentMs = health?.activeSessions.inactivityLockMs ?? 4 * 60_000;
+    const currentMs =
+      health?.activeSessions.inactivityLockMs ??
+      readCachedPositiveMs("scodi_inactivity_lock_ms") ??
+      4 * 60_000;
     if (currentMs >= 3_600_000 && currentMs % 3_600_000 === 0) {
       setInactivityUnit("hours");
       setInactivityValue(String(currentMs / 3_600_000));
@@ -592,11 +643,29 @@ export default function DbSessionsHealthTab() {
     },
   });
 
-  const maxAgeLabel = health ? formatDurationCompact(health.httpSessions.maxAgeMs) : "30j";
-  const pruneLabel = health ? formatDurationCompact(health.httpSessions.pruneIntervalMs) : "60 min";
-  const inactivityLockLabel = formatDurationCompact(
-    health?.activeSessions.inactivityLockMs ?? 4 * 60_000
-  );
+  const resolvedMaxAgeMs = health?.httpSessions.maxAgeMs ?? readCachedPositiveMs("scodi_session_max_age_ms");
+  const resolvedPruneMs = health?.httpSessions.pruneIntervalMs ?? readCachedPositiveMs("scodi_session_prune_ms");
+  const resolvedInactivityLockMs =
+    health?.activeSessions.inactivityLockMs ?? readCachedPositiveMs("scodi_inactivity_lock_ms");
+
+  const maxAgeLabel =
+    resolvedMaxAgeMs != null
+      ? formatDurationCompact(resolvedMaxAgeMs)
+      : healthQuery.isLoading
+        ? "..."
+        : "30j";
+  const pruneLabel =
+    resolvedPruneMs != null
+      ? formatDurationCompact(resolvedPruneMs)
+      : healthQuery.isLoading
+        ? "..."
+        : "60 min";
+  const inactivityLockLabel =
+    resolvedInactivityLockMs != null
+      ? formatDurationCompact(resolvedInactivityLockMs)
+      : healthQuery.isLoading
+        ? "..."
+        : "4 min";
 
   return (
     <div className="space-y-4">

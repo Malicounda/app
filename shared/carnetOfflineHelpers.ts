@@ -192,6 +192,7 @@ export interface ActivityCursorPage<T> {
   items: T[];
   nextCursor: string | null;
   hasMore: boolean;
+  totalCount: number;
 }
 
 export function encodeActivityCursor(timestampMs: number, id: number): string {
@@ -233,21 +234,28 @@ export function applyCursorPagination<T extends Record<string, any>>(
     return getId(b) - getId(a);
   });
 
+  const totalCount = sorted.length;
+  // Attribuer à chaque prélèvement son numéro chronologique réel et immuable (1 = tout premier abattage)
+  const numbered = sorted.map((row, idx) => ({
+    ...row,
+    sequence_number: totalCount - idx,
+  })) as T[];
+
   const parsedCursor = parseActivityCursor(cursor);
   const afterCursor = parsedCursor
-    ? sorted.filter((row) => {
+    ? numbered.filter((row) => {
         const ts = getTs(row);
         const id = getId(row);
         return ts < parsedCursor.timestampMs || (ts === parsedCursor.timestampMs && id < parsedCursor.id);
       })
-    : sorted;
+    : numbered;
 
   const hasMore = afterCursor.length > safeLimit;
   const items = afterCursor.slice(0, safeLimit);
   const last = items.length > 0 ? items[items.length - 1] : null;
   const nextCursor = hasMore && last ? encodeActivityCursor(getTs(last), getId(last)) : null;
 
-  return { items, nextCursor, hasMore };
+  return { items, nextCursor, hasMore, totalCount };
 }
 
 /**
@@ -267,7 +275,13 @@ export function mergeDeltaActivityLists<T extends Record<string, any>>(
     byKey.set(makeKey(item), item);
   }
   for (const item of incoming || []) {
-    byKey.set(makeKey(item), item);
+    const key = makeKey(item);
+    const prev = byKey.get(key);
+    if (prev && item && prev.sequence_number != null && item.sequence_number == null) {
+      byKey.set(key, { ...item, sequence_number: prev.sequence_number });
+    } else {
+      byKey.set(key, item);
+    }
   }
   return Array.from(byKey.values()).sort((a, b) => {
     const ta = new Date(a?.created_at ?? a?.createdAt ?? a?.hunting_date ?? 0).getTime() || 0;

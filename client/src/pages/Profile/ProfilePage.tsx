@@ -33,9 +33,8 @@ import {
 import React, { Suspense, useEffect, useState } from "react";
 import { lazyWithRetry as lazy } from "@/utils/lazyWithRetry";
 
-// Import dynamique des composants de profil
-const HunterProfilePage = lazy(() => import("./HunterProfilePage"));
-const GuideProfilePage = lazy(() => import("./GuideProfilePage"));
+import HunterProfilePage from "./HunterProfilePage";
+import GuideProfilePage from "./GuideProfilePage";
 const AmodiataireProfilePage = lazy(() => import("./AmodiataireProfilePage"));
 
 const DOMAIN_DISPLAY: Record<string, string> = {
@@ -160,37 +159,21 @@ export default function ProfilePage() {
 
   if (user.role === "hunter") {
     return (
-      <div className="fixed inset-0 flex flex-col bg-slate-50">
+      <div data-status-bar-color="#064E3B" className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50">
         <AgentTopHeader />
-        <div className="flex-1 overflow-y-auto overscroll-contain pb-20">
-          <Suspense
-            fallback={
-              <div className="flex-1 flex items-center justify-center p-8">
-                <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-emerald-600" />
-              </div>
-            }
-          >
-            <HunterProfilePage />
-          </Suspense>
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain pb-24">
+          <HunterProfilePage />
         </div>
       </div>
     );
   }
 
-  if (user.role === "hunting-guide") {
+  if (user.role === "hunting-guide" || (user.role as string) === "guide") {
     return (
-      <div className="fixed inset-0 flex flex-col bg-slate-50">
+      <div data-status-bar-color="#064E3B" className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50">
         <AgentTopHeader />
-        <div className="flex-1 overflow-y-auto overscroll-contain pb-20">
-          <Suspense
-            fallback={
-              <div className="flex-1 flex items-center justify-center p-8">
-                <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-emerald-600" />
-              </div>
-            }
-          >
-            <GuideProfilePage />
-          </Suspense>
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain pb-24">
+          <GuideProfilePage />
         </div>
       </div>
     );

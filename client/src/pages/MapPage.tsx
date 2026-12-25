@@ -2,7 +2,7 @@ import { loadEcoZones } from '@/components/data/data';
 import { AbattageIcon, FeuxBrousseIcon } from '@/components/icons/CustomIcons';
 import AmodiataireMapView from '@/components/map/AmodiataireMapView';
 import { MapMenuIcon } from '@/components/map/MapMenuIcon';
-import { SigWorkbenchBar, type SigWorkLayer } from '@/components/map/SigWorkbenchBar';
+import { SigWorkbenchBar, type SigDrawSession, type SigWorkLayer } from '@/components/map/SigWorkbenchBar';
 import MapComponent from '@/components/MapComponent';
 import { useAuth } from '@/contexts/AuthContext';
 import { useNavMenuPolicy } from '@/hooks/useNavMenuPolicy';
@@ -71,6 +71,7 @@ const FullMapPage: React.FC = () => {
   const [sigWorkLayers, setSigWorkLayers] = useState<SigWorkLayer[]>([]);
   const [sigHighlight, setSigHighlight] = useState<{ layerId: number; featureIndices: number[]; shouldZoom?: boolean } | null>(null);
   const [sigSelectMode, setSigSelectMode] = useState(false);
+  const [sigDrawSession, setSigDrawSession] = useState<SigDrawSession | null>(null);
   const [sigActiveLayerId, setSigActiveLayerId] = useState<number | null>(null);
   const [sigAvoidRect, setSigAvoidRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const { user } = useAuth();
@@ -3088,7 +3089,11 @@ const FullMapPage: React.FC = () => {
           basemap={basemap}
           sigWorkLayers={canUseSigWorkbench ? sigWorkLayers : []}
           sigHighlight={sigHighlight}
-          sigSelectMode={sigSelectMode}
+          sigSelectMode={sigSelectMode && !sigDrawSession}
+          sigDrawSession={sigDrawSession}
+          onSigDrawAddPoint={(lat, lon) => {
+            setSigDrawSession((prev) => (prev ? { ...prev, points: [...prev.points, [lat, lon]] } : prev));
+          }}
           sigActiveLayerId={sigActiveLayerId}
           onSigFeatureClick={(layerId, featureIndex, multiSelect) => {
             setSigHighlight((prev) => {
@@ -3137,6 +3142,8 @@ const FullMapPage: React.FC = () => {
             onHighlightChange={setSigHighlight}
             sigSelectMode={sigSelectMode}
             onSigSelectModeChange={setSigSelectMode}
+            sigDrawSession={sigDrawSession}
+            onSigDrawSessionChange={setSigDrawSession}
             onActiveLayerIdChange={setSigActiveLayerId}
             onAvoidRectChange={setSigAvoidRect}
             leftReservePx={infractionsPanel ? 344 : showAlerts ? 276 : 12}

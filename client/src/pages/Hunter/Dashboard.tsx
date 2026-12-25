@@ -1025,49 +1025,27 @@ export default function HunterDashboard() {
     <div data-status-bar-color="#064E3B" className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50">
       <AgentTopHeader />
       
-      <CitesMobileScrollArea
-        itemCount={
-          activeTab === 'permits'
-            ? permitsSubTab === 'taxes'
-              ? taxesArr.length
-              : permitsArr.length
-            : activeTab === 'documents'
-              ? documentsArr.length
-              : 0
-        }
-        endLabel={
-          activeTab === 'permits'
-            ? permitsSubTab === 'taxes'
-              ? 'Fin des taxes'
-              : 'Fin des permis'
-            : activeTab === 'documents'
-              ? 'Fin des documents'
-              : 'Fin de la liste'
-        }
-        contentClassName={
-          activeTab === 'home'
-            ? "min-h-full flex flex-col justify-between px-4 pb-20 pt-2"
-            : "space-y-4 px-4 pb-28 pt-4"
-        }
-      >
-        
-        {activeTab === 'home' && (
-          <div className="flex flex-col justify-center gap-2.5 my-auto">
+      {activeTab === 'home' ? (
+        <div
+          className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden px-4 pt-1.5"
+          style={{ paddingBottom: 'calc(4.5rem + env(safe-area-inset-bottom, 0px))' }}
+        >
+          <div className="flex flex-col justify-center gap-2 sm:gap-2.5 my-auto">
             {/* Logo and Title */}
             <div className="flex flex-col items-center gap-1 pb-0.5 pt-0.5">
               <img
                 src="/assets/logoprojets/Sans fond_Scodi/android-chrome-512x512.png"
                 alt="ScoDi"
-                className="h-12 sm:h-14 object-contain"
+                className="h-11 sm:h-14 object-contain"
               />
               <p className="max-w-xs text-center text-[11px] font-bold leading-tight text-gray-700">
                 Système de Contrôle et de Digitalisation
               </p>
             </div>
 
-            {/* Action Icons Grid - épuré sans cartes de fond, icônes agrandies proportionnellement */}
-            <div className="relative z-10 mx-auto w-full max-w-md pt-1">
-              <div className="grid grid-cols-2 gap-x-4 gap-y-4 sm:gap-x-6 sm:gap-y-5">
+            {/* Action Icons Grid - épuré sans cartes de fond, calé au viewport sans défilement */}
+            <div className="relative z-10 mx-auto w-full max-w-md pt-0.5">
+              <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 sm:gap-x-6 sm:gap-y-5">
                 {(() => {
                   const isCampaignOpen = dossierStatus?.campaignOpen !== false;
                   const isDossierValidated = dossierStatus?.status === 'validated';
@@ -1285,7 +1263,35 @@ export default function HunterDashboard() {
               </div>
             </div>
           </div>
-        )}
+
+          {/* Footer Blasons calé en bas sans déborder */}
+          <div className="mt-1 flex items-center justify-center gap-6 py-1.5 border-t border-slate-200 shrink-0">
+            <img src="/icon-blason.svg" alt="Blason" className="h-10 sm:h-14 object-contain opacity-70" />
+            <img
+              src={getAppLogo()}
+              alt="Eaux et Forets"
+              className="h-10 sm:h-14 object-contain mix-blend-multiply opacity-70"
+            />
+          </div>
+        </div>
+      ) : (
+      <CitesMobileScrollArea
+        itemCount={
+          activeTab === 'permits'
+            ? permitsSubTab === 'taxes'
+              ? taxesArr.length
+              : permitsArr.length
+            : documentsArr.length
+        }
+        endLabel={
+          activeTab === 'permits'
+            ? permitsSubTab === 'taxes'
+              ? 'Fin des taxes'
+              : 'Fin des permis'
+            : 'Fin des documents'
+        }
+        contentClassName="space-y-4 px-4 pb-28 pt-4"
+      >
 
         {activeTab === 'permits' && (
           <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="space-y-4">
@@ -1978,16 +1984,7 @@ export default function HunterDashboard() {
         </DialogContent>
       </Dialog>
       
-      {/* Footer Blasons only visible on home */}
-      {activeTab === 'home' && (
-        <div className="mt-2 flex items-center justify-center gap-6 pb-1 pt-2 border-t border-slate-200 shrink-0">
-          <img src="/icon-blason.svg" alt="Blason" className="h-12 sm:h-14 object-contain opacity-70" />
-          <img
-            src={getAppLogo()}
-            alt="Eaux et Forets"
-            className="h-12 sm:h-14 object-contain mix-blend-multiply opacity-70"
-          />
-        </div>
+      </CitesMobileScrollArea>
       )}
 
       {/* Blocage: forcer la complétion de l'étape 2 si nécessaire */}
@@ -2052,14 +2049,12 @@ export default function HunterDashboard() {
         </Dialog>
       )}
 
-      </CitesMobileScrollArea>
-
       {/* FAB Button - Affiché uniquement sur l'accueil pour ne jamais masquer les permis, taxes ou documents */}
       {activeTab === 'home' && (
         <motion.button 
           transition={{ type: 'spring', stiffness: 300, damping: 20 }}
-          className="fixed right-4 w-14 h-14 rounded-full shadow-lg flex items-center justify-center text-white active:scale-95 transition-colors z-[80] bg-green-600 shadow-green-600/30"
-          style={{ bottom: 'calc(5rem + var(--app-safe-bottom, 0px))' }}
+          className="fixed right-4 w-12 h-12 sm:w-14 sm:h-14 rounded-full shadow-lg flex items-center justify-center text-white active:scale-95 transition-colors z-[80] bg-green-600 shadow-green-600/30"
+          style={{ bottom: 'calc(4.75rem + env(safe-area-inset-bottom, 0px))' }}
           onClick={() => {
             setLocation('/hunting-reports?new=true');
           }}

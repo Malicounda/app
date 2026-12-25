@@ -509,6 +509,7 @@ router.get('/bootstrap', async (req, res) => {
       speciesVersion: speciesResult.version,
       taxes,
       activities: page.items,
+      totalActivitiesCount: page.totalCount,
       nextCursor: page.nextCursor,
       hasMore: page.hasMore,
     };
@@ -555,6 +556,7 @@ router.get('/sync', async (req, res) => {
           mode: 'history_page',
           serverTime: new Date().toISOString(),
           deltaActivities: page.items,
+          totalActivitiesCount: page.totalCount,
           nextCursor: page.nextCursor,
           hasMore: page.hasMore,
         },

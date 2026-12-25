@@ -178,7 +178,7 @@ function MyRequestsRedirect() {
 
 function Router() {
   const [location, setLocation] = useLocation();
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, authInitialized } = useAuth();
   const portalDomains = usePortalDomains();
   const clientChannel = getClientChannel();
   const isAuthenticated = !!user;
@@ -257,17 +257,25 @@ function Router() {
   // Plus aucune logique de redirection globale ici pour éviter les conflits.
 
   if (isLoading) {
-    const hasNativeSplash =
-      clientChannel === 'desktop' ||
-      (typeof navigator !== 'undefined' &&
-        (navigator.userAgent.includes('ChasseAPK') ||
-          navigator.userAgent.includes('AlerteAPK') ||
-          navigator.userAgent.includes('CitesAPK') ||
-          Boolean((window as any)?.Capacitor?.isNativePlatform?.())));
-    if (hasNativeSplash) {
+    // Sur APK mobile au démarrage à froid uniquement, le splash natif Android couvre déjà l'écran.
+    // Sur Desktop Electron, Web et lors de toute connexion/déconnexion (authInitialized),
+    // afficher systématiquement l'écran de chargement SCODI pour éviter toute page blanche.
+    const isNativeMobileBoot =
+      !authInitialized &&
+      typeof navigator !== 'undefined' &&
+      (navigator.userAgent.includes('ChasseAPK') ||
+        navigator.userAgent.includes('AlerteAPK') ||
+        navigator.userAgent.includes('CitesAPK') ||
+        Boolean((window as any)?.Capacitor?.isNativePlatform?.()));
+    if (isNativeMobileBoot) {
       return <div className="min-h-screen bg-[#f8fafc]" />;
     }
-    return <SplashScreen message={wasAuthenticatedRef.current ? "Déconnexion en cours..." : "Connexion en cours..."} />;
+    const loadingMessage = wasAuthenticatedRef.current
+      ? "Déconnexion en cours..."
+      : authInitialized
+        ? "Connexion en cours..."
+        : "Chargement en cours...";
+    return <SplashScreen message={loadingMessage} />;
   }
 
   // Verrouillage de session (overlay au-dessus de tout)

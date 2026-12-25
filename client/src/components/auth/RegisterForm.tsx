@@ -780,7 +780,7 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
       {!embedded && (
         <div
           className="shrink-0 bg-[#064E3B] text-white shadow-sm md:hidden"
-          style={{ paddingTop: "var(--app-safe-top, env(safe-area-inset-top, 0px))" }}
+          style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
         >
           <SenegalTricolorBar className="h-2" />
           <div

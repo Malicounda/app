@@ -434,7 +434,7 @@ export default function CitesLogin() {
   return (
     <div className="min-h-[100dvh] w-full max-w-full overflow-x-hidden bg-gradient-to-br from-teal-950 via-teal-900 to-emerald-950 flex flex-col">
       {/* Zone sûre supérieure pour ne jamais masquer le bandeau par la barre d'état téléphone */}
-      <div className="shrink-0 bg-teal-950" style={{ paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))' }}>
+      <div className="shrink-0 bg-teal-950" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
         <SenegalTricolorBar className="h-2" />
       </div>
 

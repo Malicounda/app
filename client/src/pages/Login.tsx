@@ -18,6 +18,7 @@ import {
     FormMessage
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { SplashScreen } from "@/components/ui/SplashScreen";
 import { Spinner } from "@/components/ui/spinner";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "@/hooks/use-toast";
@@ -200,7 +201,7 @@ export default function Login() {
   };
 
   if (isAuthenticated && user) {
-    return null;
+    return <SplashScreen message="Connexion en cours..." />;
   }
 
   if (
@@ -211,7 +212,7 @@ export default function Login() {
         (visibleDomaines.length === 0 ||
           !visibleDomaines.some((d) => resolveDomainLoginTarget(d).path === "/login"))))
   ) {
-    return null;
+    return <SplashScreen message="Chargement en cours..." />;
   }
 
   const loginFormNode = (
@@ -341,10 +342,10 @@ export default function Login() {
           backgroundColor: loginTheme.bgColor || '#ffffff',
         }}
       >
-        {/* Bandeau safe-area (APK) + filet tricolore Sénégal avec étoile verte (Login uniquement sur Desktop) */}
+        {/* Bandeau safe-area (env uniquement pour éviter la double bande verte sur Android non edge-to-edge) + filet tricolore Sénégal */}
         <div
           className="relative z-10 shrink-0 bg-[#064E3B]"
-          style={isApkClient ? { paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))' } : undefined}
+          style={isApkClient ? { paddingTop: 'env(safe-area-inset-top, 0px)' } : undefined}
         >
           <SenegalTricolorBar className="h-2.5" />
         </div>
@@ -417,7 +418,7 @@ export default function Login() {
       {/* Filet tricolore Sénégal avec étoile verte */}
       <div
         className="relative z-10 shrink-0 bg-[#064E3B]"
-        style={{ paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))' }}
+        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
         <SenegalTricolorBar className="h-2.5" />
       </div>

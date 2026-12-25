@@ -18,6 +18,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -44,7 +50,7 @@ import { usePagination } from "@/hooks/usePagination";
 import { departmentsByRegion, regionEnum } from "@/lib/constants";
 import { apiRequest } from "@/lib/queryClient";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Eye, EyeOff, Flag, Info, Pencil, Trash2, User, Download, Upload } from "lucide-react";
+import { Eye, EyeOff, Flag, Info, MoreVertical, Pencil, Trash2, User, Download, Upload } from "lucide-react";
 import { useMemo, useState, useRef } from "react";
 import Papa from "papaparse";
 import { useAuth } from "@/contexts/AuthContext";
@@ -1390,15 +1396,15 @@ export default function SuperAdminAgentsPage() {
                 onScroll={agentsWindow.onScroll}
                 className="max-h-[max(260px,calc(100dvh-290px))] overflow-auto w-full min-w-0 bg-card"
               >
-                <table className="w-max min-w-full table-fixed text-sm caption-bottom">
+                <table className="w-max min-w-full table-fixed border-separate border-spacing-0 text-sm caption-bottom">
                   <colgroup>
                     <col className="w-[46px]" />
                     <col className="w-[40px]" />
+                    <col className="w-[110px]" />
+                    <col className="w-[130px]" />
                     <col className="w-[120px]" />
-                    <col className="w-[130px]" />
-                    <col className="w-[130px]" />
                     <col className="w-[115px]" />
-                    <col className="w-[155px]" />
+                    <col className="w-[160px]" />
                     <col className="w-[72px]" />
                     <col className="w-[130px]" />
                     <col className="w-[130px]" />
@@ -1407,11 +1413,11 @@ export default function SuperAdminAgentsPage() {
                     <col className="w-[130px]" />
                     <col className="w-[150px]" />
                     <col className="w-[150px]" />
-                    <col className="w-[130px]" />
+                    <col className="w-[76px]" />
                   </colgroup>
-                  <TableHeader className="sticky top-0 bg-background z-10 shadow-sm">
-                    <TableRow>
-                      <TableHead className="w-[50px]">
+                  <TableHeader className="sticky top-0 bg-background z-20 shadow-sm">
+                    <TableRow className="border-b">
+                      <TableHead className="w-[46px] lg:sticky lg:left-0 lg:z-30 bg-background border-b">
                         <Checkbox
                           checked={filteredRows.length > 0 && selectedRows.size === filteredRows.filter(r => r.idAgent).length}
                           onCheckedChange={(checked) => {
@@ -1424,21 +1430,21 @@ export default function SuperAdminAgentsPage() {
                           }}
                         />
                       </TableHead>
-                      <TableHead></TableHead>
-                      <TableHead>Matricule</TableHead>
-                      <TableHead>Prénom</TableHead>
-                      <TableHead>Nom</TableHead>
-                      <TableHead className="text-center">Grade</TableHead>
-                      <TableHead>Rôle métier</TableHead>
-                      <TableHead className="text-center">Genre</TableHead>
-                      <TableHead>Téléphone</TableHead>
-                      <TableHead>Région</TableHead>
-                      <TableHead>Département</TableHead>
-                      <TableHead>Commune</TableHead>
-                      <TableHead>Arrondissement</TableHead>
-                      <TableHead>Profil / KPI</TableHead>
-                      <TableHead>Affectations</TableHead>
-                      <TableHead className="text-right">Actions</TableHead>
+                      <TableHead className="w-[40px] lg:sticky lg:left-[46px] lg:z-30 bg-background border-b"></TableHead>
+                      <TableHead className="w-[110px] lg:sticky lg:left-[86px] lg:z-30 bg-background border-b">Matricule</TableHead>
+                      <TableHead className="w-[130px] lg:sticky lg:left-[196px] lg:z-30 bg-background border-b">Prénom</TableHead>
+                      <TableHead className="w-[120px] lg:sticky lg:left-[326px] lg:z-30 bg-background border-b">Nom</TableHead>
+                      <TableHead className="w-[115px] text-center lg:sticky lg:left-[446px] lg:z-30 bg-background border-b">Grade</TableHead>
+                      <TableHead className="w-[160px] lg:sticky lg:left-[561px] lg:z-30 bg-background border-b lg:border-r lg:border-border lg:shadow-[4px_0_8px_-4px_rgba(15,23,42,0.14)]">Rôle métier</TableHead>
+                      <TableHead className="text-center border-b">Genre</TableHead>
+                      <TableHead className="border-b">Téléphone</TableHead>
+                      <TableHead className="border-b">Région</TableHead>
+                      <TableHead className="border-b">Département</TableHead>
+                      <TableHead className="border-b">Commune</TableHead>
+                      <TableHead className="border-b">Arrondissement</TableHead>
+                      <TableHead className="border-b">Profil / KPI</TableHead>
+                      <TableHead className="border-b">Affectations</TableHead>
+                      <TableHead className="w-[76px] text-center lg:sticky lg:right-0 lg:z-30 bg-background border-b lg:border-l lg:border-border lg:shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.1)]">Actions</TableHead>
                     </TableRow>
                   </TableHeader>
 
@@ -1449,8 +1455,8 @@ export default function SuperAdminAgentsPage() {
                       </tr>
                     )}
                     {agentsWindow.visibleItems.map((r: any) => (
-                      <TableRow key={r.idAgent ?? `u-${r.userId}`} className="h-[52px]">
-                        <TableCell>
+                      <TableRow key={r.idAgent ?? `u-${r.userId}`} className="group h-[52px] hover:bg-slate-50 dark:hover:bg-slate-800/70">
+                        <TableCell className="lg:sticky lg:left-0 lg:z-10 bg-card group-hover:bg-slate-50 dark:group-hover:bg-slate-800 border-b">
                           {r.idAgent ? (
                             <Checkbox
                               checked={selectedRows.has(r.idAgent)}
@@ -1463,21 +1469,31 @@ export default function SuperAdminAgentsPage() {
                             />
                           ) : null}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="lg:sticky lg:left-[46px] lg:z-10 bg-card group-hover:bg-slate-50 dark:group-hover:bg-slate-800 border-b">
                           <User className={`h-4 w-4 ${r.userRole?.toLowerCase() === 'admin' ? 'text-blue-600' : r.roleMetierIsSupervisor ? 'text-violet-600' : 'text-green-600'}`} />
                         </TableCell>
-                        <TableCell>{r.matriculeSol}</TableCell>
-                        <TableCell>{r.prenom || "-"}</TableCell>
-                        <TableCell>{r.nom || "-"}</TableCell>
-                        <TableCell className="text-center">{getOfficialGradeLabel(r.grade) || "-"}</TableCell>
-                        <TableCell>{r.roleMetierLabel || (r.roleMetierId ? String(r.roleMetierId) : "-")}</TableCell>
-                        <TableCell className="text-center">{r.genre || "-"}</TableCell>
-                        <TableCell>{r.phone || (r.contact && (r.contact.telephone || r.contact.phone)) || "-"}</TableCell>
-                        <TableCell>{getDisplayRegion(r)}</TableCell>
-                        <TableCell>{r.departement || "-"}</TableCell>
-                        <TableCell>{r.commune || "-"}</TableCell>
-                        <TableCell>{r.arrondissement || "-"}</TableCell>
-                        <TableCell>
+                        <TableCell className="lg:sticky lg:left-[86px] lg:z-10 bg-card group-hover:bg-slate-50 dark:group-hover:bg-slate-800 border-b truncate" title={r.matriculeSol || "-"}>
+                          {r.matriculeSol}
+                        </TableCell>
+                        <TableCell className="lg:sticky lg:left-[196px] lg:z-10 bg-card group-hover:bg-slate-50 dark:group-hover:bg-slate-800 border-b truncate" title={r.prenom || "-"}>
+                          {r.prenom || "-"}
+                        </TableCell>
+                        <TableCell className="lg:sticky lg:left-[326px] lg:z-10 bg-card group-hover:bg-slate-50 dark:group-hover:bg-slate-800 border-b truncate" title={r.nom || "-"}>
+                          {r.nom || "-"}
+                        </TableCell>
+                        <TableCell className="text-center lg:sticky lg:left-[446px] lg:z-10 bg-card group-hover:bg-slate-50 dark:group-hover:bg-slate-800 border-b truncate" title={getOfficialGradeLabel(r.grade) || "-"}>
+                          {getOfficialGradeLabel(r.grade) || "-"}
+                        </TableCell>
+                        <TableCell className="lg:sticky lg:left-[561px] lg:z-10 bg-card group-hover:bg-slate-50 dark:group-hover:bg-slate-800 border-b lg:border-r lg:border-border lg:shadow-[4px_0_8px_-4px_rgba(15,23,42,0.14)] truncate" title={r.roleMetierLabel || (r.roleMetierId ? String(r.roleMetierId) : "-")}>
+                          {r.roleMetierLabel || (r.roleMetierId ? String(r.roleMetierId) : "-")}
+                        </TableCell>
+                        <TableCell className="text-center border-b">{r.genre || "-"}</TableCell>
+                        <TableCell className="border-b truncate">{r.phone || (r.contact && (r.contact.telephone || r.contact.phone)) || "-"}</TableCell>
+                        <TableCell className="border-b truncate">{getDisplayRegion(r)}</TableCell>
+                        <TableCell className="border-b truncate">{r.departement || "-"}</TableCell>
+                        <TableCell className="border-b truncate">{r.commune || "-"}</TableCell>
+                        <TableCell className="border-b truncate">{r.arrondissement || "-"}</TableCell>
+                        <TableCell className="border-b">
                           {(() => {
                             const isAdmin = String(r?.userRole || "").toLowerCase() === "admin";
                             const isSup = Boolean(r?.roleMetierIsSupervisor);
@@ -1539,7 +1555,7 @@ export default function SuperAdminAgentsPage() {
                             );
                           })()}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="border-b">
                           {(() => {
                             const agentAffs = r.idAgent ? affectationsByAgentId.get(Number(r.idAgent)) || [] : [];
                             if (agentAffs.length === 0) {
@@ -1571,38 +1587,31 @@ export default function SuperAdminAgentsPage() {
                             );
                           })()}
                         </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex justify-end gap-2">
-                            <Button size="sm" variant="outline" onClick={() => openEdit(r)}>
-                              Modifier
-                            </Button>
-                            {(() => {
-                              const isAdmin = String(r?.userRole || "").toLowerCase() === "admin";
-                              const isSup = Boolean(r?.roleMetierIsSupervisor);
-                              const btnTone = isAdmin
-                                ? "text-sky-600 hover:text-sky-700 hover:bg-sky-50"
-                                : isSup
-                                  ? "text-violet-600 hover:text-violet-700 hover:bg-violet-50 border-violet-200"
-                                  : "text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 border-emerald-200";
-                              const btnTitle = isAdmin
-                                ? "Voir domaine administré et accès"
-                                : isSup
-                                  ? "Superviseur KPI : voir accès KPI et affectations domaine"
-                                  : "Terrain : voir affectations domaine et rôle";
-                              return (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  className={btnTone}
-                                  onClick={() => setInfoRow(r)}
-                                  title={btnTitle}
-                                >
-                                  <Info className="h-4 w-4" />
-                                </Button>
-                              );
-                            })()}
-                          </div>
+                        <TableCell className="text-center lg:sticky lg:right-0 lg:z-10 bg-card group-hover:bg-slate-50 dark:group-hover:bg-slate-800 border-b lg:border-l lg:border-border lg:shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.1)]">
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8 text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700"
+                                title="Actions"
+                                aria-label="Actions"
+                              >
+                                <MoreVertical className="h-4 w-4" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-48">
+                              <DropdownMenuItem onClick={() => setInfoRow(r)} className="gap-2 cursor-pointer">
+                                <Info className="h-4 w-4 text-emerald-600" />
+                                <span>Détails et affectations</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => openEdit(r)} className="gap-2 cursor-pointer">
+                                <Pencil className="h-4 w-4 text-slate-600" />
+                                <span>Modifier</span>
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         </TableCell>
                       </TableRow>
                     ))}

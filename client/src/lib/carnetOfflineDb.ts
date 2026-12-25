@@ -37,6 +37,7 @@ export interface CarnetSnapshot {
   speciesVersion: string | null;
   taxes: any[];
   activities: any[];
+  totalActivitiesCount?: number;
   quotasSummary?: any;
   nextCursor: string | null;
   hasMore: boolean;

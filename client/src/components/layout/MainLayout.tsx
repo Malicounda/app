@@ -1,4 +1,5 @@
 import PageLoader from "@/components/ui/PageLoader";
+import { SplashScreen } from "@/components/ui/SplashScreen";
 import { useAuth } from "@/contexts/AuthContext";
 import { useStats } from "@/lib/hooks/useStats";
 import { useUnreadNotificationsCount } from "@/lib/hooks/useUnreadNotifications";
@@ -93,6 +94,11 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
     Boolean(location) &&
     (location.includes('sms') ||
       location === '/alerts' ||
+      location === '/profile' ||
+      location === '/guide' ||
+      location.startsWith('/guide/') ||
+      location === '/hunter' ||
+      location.startsWith('/hunter/') ||
       location === '/hunting-activities' ||
       location === '/hunting-reports' ||
       location === '/guides/associate-hunters');
@@ -297,7 +303,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
     </div>
   );
 
-  if (!isAuthenticated) return null;
+  if (!isAuthenticated) return <SplashScreen message="Déconnexion en cours..." />;
 
   return (
     <div className="w-full overflow-hidden flex flex-col bg-[#f4f6f9]" style={{ height: '100dvh' }}>
@@ -594,11 +600,11 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
       {chromeless && isHunterOrGuide && !smsChatOpen && (
         <nav
           aria-label="Navigation principale Chasse"
-          className="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200/80 shadow-[0_-4px_20px_rgba(15,23,42,0.07)] flex items-center justify-center px-2 z-[250]"
+          className="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200/80 shadow-[0_-4px_20px_rgba(15,23,42,0.07)] flex items-center justify-center px-2 z-[300] pointer-events-auto touch-manipulation select-none"
           style={{
-            paddingBottom: 'max(0.35rem, var(--app-safe-bottom, env(safe-area-inset-bottom, 0px)))',
-            paddingLeft: 'var(--app-safe-left, env(safe-area-inset-left, 0px))',
-            paddingRight: 'var(--app-safe-right, env(safe-area-inset-right, 0px))',
+            paddingBottom: 'max(0.35rem, env(safe-area-inset-bottom, 0px))',
+            paddingLeft: 'env(safe-area-inset-left, 0px)',
+            paddingRight: 'env(safe-area-inset-right, 0px)',
           }}
         >
           <div className="w-full max-w-xl h-16 flex items-center justify-around">

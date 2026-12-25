@@ -1,4 +1,5 @@
 import { useAuth } from '@/contexts/AuthContext';
+import PageLoader from '@/components/ui/PageLoader';
 import { getHomePage, isUserSuperAdmin } from '@/utils/navigation';
 import { getLoginRoute } from '@/utils/getLoginRoute';
 import { ReactNode, useEffect } from 'react';
@@ -23,10 +24,16 @@ export default function ChasseRoute({ children, allowedRoles }: ChasseRouteProps
   const domain = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase();
   const isAlerteDomainUser = domain === 'ALERTE';
 
+  const isChasseFieldRole = Boolean(
+    user && (user.role === 'hunter' || user.role === 'hunting-guide' || user.role === 'guide')
+  );
+
   const isAllowed =
     isSA ||
     isAlerteDomainUser ||
-    (isAuthenticated && domain === 'CHASSE' && (!allowedRoles || (user && allowedRoles.includes(user.role))));
+    (isAuthenticated &&
+      (domain === 'CHASSE' || isChasseFieldRole) &&
+      (!allowedRoles || (user && allowedRoles.includes(user.role))));
 
   useEffect(() => {
     if (isLoading || !isAuthenticated || !user || isAllowed) return;
@@ -43,13 +50,13 @@ export default function ChasseRoute({ children, allowedRoles }: ChasseRouteProps
     }
   }, [isLoading, isAuthenticated, user, isAllowed, isSA, location, setLocation]);
 
-  if (isLoading) return null;
+  if (isLoading) return <PageLoader />;
 
   if (!isAuthenticated) {
     return <Redirect to={getLoginRoute()} replace />;
   }
 
-  if (!isAllowed) return null;
+  if (!isAllowed) return <PageLoader />;
 
   return <>{children}</>;
 }

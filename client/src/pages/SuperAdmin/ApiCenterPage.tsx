@@ -528,39 +528,39 @@ export default function ApiCenterPage() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
-                  <div className="p-3 rounded-md border">
+                  <div className="p-3 rounded-md border flex flex-col items-center justify-center text-center">
                     <div className="text-muted-foreground text-xs">En attente (buffer)</div>
-                    <div className="text-lg font-semibold">
+                    <div className="text-lg font-semibold mt-0.5">
                       {overview?.health?.telemetryCollector?.buffered ?? 0}
                     </div>
                   </div>
-                  <div className="p-3 rounded-md border">
+                  <div className="p-3 rounded-md border flex flex-col items-center justify-center text-center">
                     <div className="text-muted-foreground text-xs">Capturés</div>
-                    <div className="text-lg font-semibold">
+                    <div className="text-lg font-semibold mt-0.5">
                       {overview?.health?.telemetryCollector?.enqueued ?? 0}
                     </div>
                   </div>
-                  <div className="p-3 rounded-md border">
+                  <div className="p-3 rounded-md border flex flex-col items-center justify-center text-center">
                     <div className="text-muted-foreground text-xs">Persistés (flush)</div>
-                    <div className="text-lg font-semibold">
+                    <div className="text-lg font-semibold mt-0.5">
                       {overview?.health?.telemetryCollector?.flushed ?? 0}
                     </div>
                   </div>
-                  <div className="p-3 rounded-md border">
+                  <div className="p-3 rounded-md border flex flex-col items-center justify-center text-center">
                     <div className="text-muted-foreground text-xs">Évictions (buffer plein)</div>
-                    <div className="text-lg font-semibold">
+                    <div className="text-lg font-semibold mt-0.5">
                       {overview?.health?.telemetryCollector?.dropped ?? 0}
                     </div>
                   </div>
-                  <div className="p-3 rounded-md border">
+                  <div className="p-3 rounded-md border flex flex-col items-center justify-center text-center">
                     <div className="text-muted-foreground text-xs">Échecs flush SQL</div>
-                    <div className="text-lg font-semibold">
+                    <div className="text-lg font-semibold mt-0.5">
                       {overview?.health?.telemetryCollector?.failedFlushes ?? 0}
                     </div>
                   </div>
-                  <div className="p-3 rounded-md border">
+                  <div className="p-3 rounded-md border flex flex-col items-center justify-center text-center">
                     <div className="text-muted-foreground text-xs">Purgés</div>
-                    <div className="text-lg font-semibold">
+                    <div className="text-lg font-semibold mt-0.5">
                       {overview?.health?.telemetryCollector?.purged ?? 0}
                     </div>
                   </div>

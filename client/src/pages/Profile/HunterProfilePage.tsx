@@ -275,13 +275,18 @@ export default function HunterProfilePage() {
   useEffect(() => {
     if (user) {
       const hd = (hunterData || {}) as HunterProfileData;
+      const safeIsoDate = (raw?: string | null) => {
+        if (!raw) return "";
+        const parsed = new Date(raw);
+        return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString().split('T')[0];
+      };
       setFormData({
         firstName: user.firstName || "",
         lastName: user.lastName || "",
         email: user.email || "",
         phone: (hd.phone || user.phone || "") as string,
         address: (hd.address || "") as string,
-        dateOfBirth: hd.dateOfBirth ? new Date(hd.dateOfBirth).toISOString().split('T')[0] : "",
+        dateOfBirth: safeIsoDate(hd.dateOfBirth),
         idNumber: (hd.idNumber || "") as string,
         nationality: (hd.nationality || hd.pays || "") as string,
         profession: (hd.profession || "") as string,

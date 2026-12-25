@@ -179,6 +179,12 @@ export function useCarnetOffline() {
             speciesVersion: bootRes.data.speciesVersion ?? null,
             taxes: Array.isArray(bootRes.data.taxes) ? bootRes.data.taxes : [],
             activities: Array.isArray(bootRes.data.activities) ? bootRes.data.activities : [],
+            totalActivitiesCount:
+              typeof bootRes.data.totalActivitiesCount === 'number'
+                ? bootRes.data.totalActivitiesCount
+                : Array.isArray(bootRes.data.activities)
+                  ? bootRes.data.activities.length
+                  : 0,
             nextCursor: bootRes.data.nextCursor ?? null,
             hasMore: Boolean(bootRes.data.hasMore),
             lastSyncAt: bootRes.data.serverTime || new Date().toISOString(),
@@ -215,6 +221,10 @@ export function useCarnetOffline() {
         const updated = await saveCarnetSnapshot({
           ...snapshot,
           activities: merged,
+          totalActivitiesCount:
+            typeof res.data.totalActivitiesCount === 'number'
+              ? res.data.totalActivitiesCount
+              : Math.max(snapshot.totalActivitiesCount || 0, merged.length),
           nextCursor: res.data.nextCursor ?? null,
           hasMore: Boolean(res.data.hasMore),
         });
@@ -286,6 +296,7 @@ export function useCarnetOffline() {
     pendingCount: pendingItems.length,
     conflictCount: conflictItems.length,
     mergedActivities,
+    totalActivitiesCount: Math.max(snapshot?.totalActivitiesCount || 0, (snapshot?.activities || []).length),
     quotaReport,
     isHydrated,
     isBackgroundSyncing,

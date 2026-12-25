@@ -212,6 +212,8 @@ export interface MapComponentProps {
   sigSelectMode?: boolean;
   sigActiveLayerId?: number | null;
   onSigFeatureClick?: (layerId: number, featureIndex: number, multiSelect: boolean) => void;
+  sigDrawSession?: { mode: 'point' | 'line' | 'polygon'; points: Array<[number, number]>; color: string } | null;
+  onSigDrawAddPoint?: (lat: number, lon: number) => void;
   sigAvoidRect?: { left: number; top: number; width: number; height: number } | null;
   rightControlsReservePx?: number;
   infractionsOpen?: boolean;
@@ -793,15 +795,17 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         if (!map || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
         try {
           map.setView([lat, lon], Math.min(zoom, map.getMaxZoom() || 18), { animate: true });
-          const prevPin = (map as any).__sigSearchPin as L.CircleMarker | undefined;
+          const prevPin = (map as any).__sigSearchPin as L.Layer | undefined;
           if (prevPin && map.hasLayer(prevPin)) map.removeLayer(prevPin);
-          const pin = L.circleMarker([lat, lon], {
-            radius: 8,
-            color: '#0b3d2e',
-            weight: 3,
-            fillColor: '#10b981',
-            fillOpacity: 0.9,
-          }).addTo(map);
+          const sz = 26;
+          const bluePinIcon = L.divIcon({
+            className: '',
+            html: `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" style="display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,0.45));"><path d="M12 2C7.86 2 4.5 5.36 4.5 9.5C4.5 14.9 12 22.5 12 22.5C12 22.5 19.5 14.9 19.5 9.5C19.5 5.36 16.14 2 12 2Z" fill="#2563eb" stroke="#ffffff" stroke-width="1.8"/><circle cx="12" cy="9.5" r="3" fill="#ffffff"/></svg>`,
+            iconSize: [sz, sz],
+            iconAnchor: [sz / 2, sz],
+            popupAnchor: [0, -sz + 2],
+          });
+          const pin = L.marker([lat, lon], { icon: bluePinIcon }).addTo(map);
           pin.bindPopup(`<strong>Point GPS</strong><br/>${lat.toFixed(5)}, ${lon.toFixed(5)}`).openPopup();
           (map as any).__sigSearchPin = pin;
         } catch (e) {
@@ -1180,6 +1184,168 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         }
       };
     }, [(props as any).sigWorkLayers, (props as any).sigHighlight, (props as any).sigSelectMode, (props as any).sigActiveLayerId, mapReady]);
+
+    // Mode dessin / numérisation SIG interactif (Point, Ligne, Polygone avec aperçu temps réel façon QGIS)
+    const sigDrawGroupRef = useRef<L.LayerGroup | null>(null);
+    const sigDrawRubberRef = useRef<L.Polyline | null>(null);
+    const onSigDrawAddPointRef = useRef<MapComponentProps['onSigDrawAddPoint']>(undefined);
+    onSigDrawAddPointRef.current = (props as any).onSigDrawAddPoint;
+
+    useEffect(() => {
+      const map = mapRef.current;
+      const drawSession = (props as any).sigDrawSession as MapComponentProps['sigDrawSession'];
+      if (!map) return;
+
+      if (sigDrawGroupRef.current && map.hasLayer(sigDrawGroupRef.current)) {
+        map.removeLayer(sigDrawGroupRef.current);
+        sigDrawGroupRef.current = null;
+      }
+      if (sigDrawRubberRef.current && map.hasLayer(sigDrawRubberRef.current)) {
+        map.removeLayer(sigDrawRubberRef.current);
+        sigDrawRubberRef.current = null;
+      }
+
+      if (!drawSession) return;
+
+      if (!map.getPane('sigDrawPane')) {
+        map.createPane('sigDrawPane');
+      }
+      const drawPaneEl = map.getPane('sigDrawPane');
+      if (drawPaneEl) {
+        drawPaneEl.style.zIndex = '710';
+        drawPaneEl.style.pointerEvents = 'none';
+      }
+
+      const mapEl = map.getContainer();
+      const prevCursor = mapEl.style.cursor;
+      mapEl.style.cursor = 'crosshair';
+
+      const panesToMute: Array<{ el: HTMLElement; prev: string }> = [];
+      const allPanes = map.getPanes() as Record<string, HTMLElement | undefined>;
+      for (const [paneName, paneEl] of Object.entries(allPanes)) {
+        if (
+          paneEl &&
+          (paneName === 'overlayPane' ||
+            paneName === 'markerPane' ||
+            paneName === 'sigWorkPane' ||
+            paneName.startsWith('sigWorkSlot_'))
+        ) {
+          panesToMute.push({ el: paneEl, prev: paneEl.style.pointerEvents });
+          paneEl.style.pointerEvents = 'none';
+        }
+      }
+
+      const wasDblClickEnabled = map.doubleClickZoom.enabled();
+      if (wasDblClickEnabled) map.doubleClickZoom.disable();
+
+      const group = L.layerGroup();
+      const { mode, points, color } = drawSession;
+      const strokeColor = color || '#0b5d3f';
+
+      if (mode === 'polygon' && points.length >= 3) {
+        L.polygon(points, {
+          pane: 'sigDrawPane',
+          color: strokeColor,
+          weight: 2.5,
+          fillColor: strokeColor,
+          fillOpacity: 0.25,
+          interactive: false,
+        }).addTo(group);
+      } else if ((mode === 'line' || mode === 'polygon') && points.length >= 2) {
+        L.polyline(points, {
+          pane: 'sigDrawPane',
+          color: strokeColor,
+          weight: 3,
+          dashArray: mode === 'polygon' ? '6 4' : undefined,
+          interactive: false,
+        }).addTo(group);
+      } else if (mode === 'point' && points.length >= 3) {
+        // Aperçu discret de l'enveloppe si l'utilisateur choisit "Fermer en polygone"
+        L.polygon(points, {
+          pane: 'sigDrawPane',
+          color: strokeColor,
+          weight: 1.5,
+          dashArray: '5 5',
+          fillColor: strokeColor,
+          fillOpacity: 0.08,
+          interactive: false,
+        }).addTo(group);
+      }
+
+      points.forEach(([lat, lon], idx) => {
+        const marker = L.circleMarker([lat, lon], {
+          pane: 'sigDrawPane',
+          radius: mode === 'point' ? 6.5 : 5,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: strokeColor,
+          fillOpacity: 1,
+          interactive: false,
+        });
+        marker.bindTooltip(mode === 'point' ? `P${idx + 1}` : `${idx + 1}`, {
+          permanent: true,
+          direction: 'top',
+          offset: [0, -6],
+          className: 'scodi-sig-label-tooltip',
+        });
+        marker.addTo(group);
+      });
+
+      group.addTo(map);
+      sigDrawGroupRef.current = group;
+
+      const onMapClick = (e: L.LeafletMouseEvent) => {
+        const lat = Number(e.latlng.lat.toFixed(6));
+        const lon = Number(e.latlng.lng.toFixed(6));
+        const last = points[points.length - 1];
+        if (last && Math.abs(last[0] - lat) < 1e-6 && Math.abs(last[1] - lon) < 1e-6) {
+          return;
+        }
+        onSigDrawAddPointRef.current?.(lat, lon);
+      };
+
+      const onMouseMove = (e: L.LeafletMouseEvent) => {
+        if (mode === 'point' || points.length === 0) return;
+        const last = points[points.length - 1];
+        const previewCoords: Array<[number, number]> =
+          mode === 'polygon' && points.length >= 2
+            ? [last, [e.latlng.lat, e.latlng.lng], points[0]]
+            : [last, [e.latlng.lat, e.latlng.lng]];
+        if (!sigDrawRubberRef.current) {
+          sigDrawRubberRef.current = L.polyline(previewCoords, {
+            pane: 'sigDrawPane',
+            color: strokeColor,
+            weight: 2,
+            dashArray: '5 5',
+            opacity: 0.8,
+            interactive: false,
+          }).addTo(map);
+        } else {
+          sigDrawRubberRef.current.setLatLngs(previewCoords);
+        }
+      };
+
+      map.on('click', onMapClick);
+      map.on('mousemove', onMouseMove);
+
+      return () => {
+        map.off('click', onMapClick);
+        map.off('mousemove', onMouseMove);
+        mapEl.style.cursor = prevCursor;
+        for (const item of panesToMute) {
+          item.el.style.pointerEvents = item.prev;
+        }
+        if (wasDblClickEnabled) map.doubleClickZoom.enable();
+        if (sigDrawGroupRef.current && map.hasLayer(sigDrawGroupRef.current)) {
+          map.removeLayer(sigDrawGroupRef.current);
+          sigDrawGroupRef.current = null;
+        }
+        if (sigDrawRubberRef.current && map.hasLayer(sigDrawRubberRef.current)) {
+          map.removeLayer(sigDrawRubberRef.current);
+          sigDrawRubberRef.current = null;
+        }
+      };
+    }, [(props as any).sigDrawSession, mapReady]);
 
     useEffect(() => {
       const existingMap = mapRef.current;
@@ -4410,6 +4576,60 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
 
       const group = L.layerGroup([], { pane: 'zoneCentroidsPane' as any });
 
+      // Calcul de superficie géodésique (en hectares) si non fournie dans les propriétés de la zone
+      const computeRingAreaSqMeters = (ring: number[][]): number => {
+        if (!Array.isArray(ring) || ring.length < 3) return 0;
+        const R = 6378137;
+        const rad = Math.PI / 180;
+        let area = 0;
+        for (let i = 0, len = ring.length; i < len; i++) {
+          const p1 = ring[i];
+          const p2 = ring[(i + 1) % len];
+          if (!Array.isArray(p1) || !Array.isArray(p2)) continue;
+          const lon1 = Number(p1[0]);
+          const lat1 = Number(p1[1]);
+          const lon2 = Number(p2[0]);
+          const lat2 = Number(p2[1]);
+          if (!Number.isFinite(lon1) || !Number.isFinite(lat1) || !Number.isFinite(lon2) || !Number.isFinite(lat2)) continue;
+          area += (lon2 - lon1) * rad * (2 + Math.sin(lat1 * rad) + Math.sin(lat2 * rad));
+        }
+        return Math.abs((area * R * R) / 2);
+      };
+
+      const computeGeometryAreaHa = (geometry: any): number | null => {
+        if (!geometry || !geometry.type || !geometry.coordinates) return null;
+        let totalSqM = 0;
+        if (geometry.type === 'Polygon') {
+          const rings = geometry.coordinates as number[][][];
+          if (Array.isArray(rings) && rings.length > 0) {
+            totalSqM += computeRingAreaSqMeters(rings[0]);
+            for (let i = 1; i < rings.length; i++) {
+              totalSqM -= computeRingAreaSqMeters(rings[i]);
+            }
+          }
+        } else if (geometry.type === 'MultiPolygon') {
+          for (const poly of geometry.coordinates as number[][][][]) {
+            if (!Array.isArray(poly) || poly.length === 0) continue;
+            totalSqM += computeRingAreaSqMeters(poly[0]);
+            for (let i = 1; i < poly.length; i++) {
+              totalSqM -= computeRingAreaSqMeters(poly[i]);
+            }
+          }
+        }
+        return totalSqM > 0 ? totalSqM / 10_000 : null;
+      };
+
+      const resolveZoneAreaHa = (feature: any): number | null => {
+        const p = feature?.properties || {};
+        const directHa = Number(p.surface_ha ?? p.area_ha ?? p.superficie_ha);
+        if (Number.isFinite(directHa) && directHa > 0) return directHa;
+        const sqKm = Number(p.area_sq_km ?? p.superficie_km2);
+        if (Number.isFinite(sqKm) && sqKm > 0) return sqKm * 100;
+        const sqM = Number(p.area_m2 ?? p.surface_m2);
+        if (Number.isFinite(sqM) && sqM > 0) return sqM / 10_000;
+        return computeGeometryAreaHa(feature?.geometry);
+      };
+
       // Fonction helper pour ajouter les centroïdes d'un GeoJSON
       const addCentroidsFromGeoJSON = (geoJson: GeoJSON.FeatureCollection | null, show: boolean) => {
         if (!geoJson || !show || !Array.isArray(geoJson.features)) return;
@@ -4423,6 +4643,11 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           const color = props.color || '#0ea5e9';
           const name = props.name || 'Zone';
           const type = props.type || 'zone';
+          const areaHa = resolveZoneAreaHa(feature);
+          const areaHaTxt =
+            areaHa != null && Number.isFinite(areaHa) && areaHa > 0
+              ? `${areaHa.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ha`
+              : null;
 
           if (typeof lat === 'number' && typeof lon === 'number' && isFinite(lat) && isFinite(lon)) {
             const marker = L.marker([lat, lon], {
@@ -4437,7 +4662,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
                   <h3>${name}</h3>
                 </div>
                 <div class="zone-popup-body">
-                  <div class="zone-info-row"><span class="label">Type:</span> <strong>${type}</strong></div>
+                  <div class="zone-info-row"><span class="label">Type:</span> <strong>${type}${areaHaTxt ? ` ; ${areaHaTxt}` : ''}</strong></div>
                   <div class="zone-info-row"><span class="label">Centre:</span> <strong>${lat.toFixed(5)}, ${lon.toFixed(5)}</strong></div>
                 </div>
               </div>

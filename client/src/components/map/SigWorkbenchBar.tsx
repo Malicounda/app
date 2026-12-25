@@ -1,10 +1,11 @@
 import proj4 from 'proj4';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   Calculator,
   Check,
+  CheckSquare,
   ChevronDown,
   Clock,
   Compass,
@@ -24,10 +25,11 @@ import {
   PlusCircle,
   Save,
   ScanSearch,
+  Search,
   Table2,
   Tag,
   Trash2,
-  Wrench,
+  Undo2,
   X,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -77,7 +79,15 @@ export interface SigHighlightState {
   shouldZoom?: boolean;
 }
 
-type SpatialOp = 'intersection' | 'clip' | 'merge';
+export type SigDrawMode = 'point' | 'line' | 'polygon';
+
+export interface SigDrawSession {
+  mode: SigDrawMode;
+  points: Array<[number, number]>;
+  color: string;
+}
+
+type SpatialOp = 'intersection' | 'clip' | 'difference' | 'merge';
 
 interface SigWorkbenchBarProps {
   workLayers: SigWorkLayer[];
@@ -88,6 +98,8 @@ interface SigWorkbenchBarProps {
   onHighlightChange?: (hl: SigHighlightState | null) => void;
   sigSelectMode?: boolean;
   onSigSelectModeChange?: (active: boolean) => void;
+  sigDrawSession?: SigDrawSession | null;
+  onSigDrawSessionChange?: (session: SigDrawSession | null) => void;
   onActiveLayerIdChange?: (layerId: number | null) => void;
   onAvoidRectChange?: (rect: { left: number; top: number; width: number; height: number } | null) => void;
   leftReservePx?: number;
@@ -101,8 +113,16 @@ interface SigWorkbenchBarProps {
 
 const OP_LABELS: Record<SpatialOp, string> = {
   intersection: 'Intersection',
-  clip: 'Découpe',
+  clip: 'Couper',
+  difference: 'Différence',
   merge: 'Fusion',
+};
+
+const OP_DESCRIPTIONS: Record<SpatialOp, string> = {
+  intersection: 'Zone commune où les 2 couches se touchent',
+  clip: 'Découpe la source selon le contour de la cible',
+  difference: 'Zones où les couches ne se touchent pas',
+  merge: 'Réunit 2 couches ou plus en une seule',
 };
 
 const FILL_PATTERNS: Array<{ id: SigFillPattern; label: string }> = [
@@ -505,6 +525,60 @@ function getLayerGeometryKind(layer: SigWorkLayer): 'point' | 'line' | 'polygon'
   return 'polygon';
 }
 
+/** Icône Outils spatiaux (Compas géométrique bleu/acier et équerre jaune graduée) */
+const QgisSpatialToolsIcon: React.FC<{ className?: string }> = ({ className = 'w-[18px] h-[18px]' }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    {/* Équerre jaune graduée à l'arrière-plan */}
+    <path
+      d="M7.5 19.5L19.5 7.5V19.5H7.5Z"
+      fill="#facc15"
+      stroke="#334155"
+      strokeWidth="1.45"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M12.6 17.2L17.2 12.6V17.2H12.6Z"
+      fill="#ffffff"
+      stroke="#334155"
+      strokeWidth="1.15"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M17.8 11.2H19.4M17.8 13.6H19.4M17.8 16H19.4M17.8 18H19.4"
+      stroke="#334155"
+      strokeWidth="1.1"
+      strokeLinecap="round"
+    />
+    {/* Compas de géométrie (tête bleue, branches acier, barre transversale) */}
+    <path
+      d="M7.6 3.5H10.4V6.2H7.6V3.5Z"
+      fill="#3b82f6"
+      stroke="#334155"
+      strokeWidth="1.35"
+      strokeLinejoin="round"
+    />
+    <path d="M4.2 13.4H13.8" stroke="#334155" strokeWidth="1.35" strokeLinecap="round" />
+    <path d="M9 12V14.8" stroke="#334155" strokeWidth="1.35" strokeLinecap="round" />
+    <path
+      d="M7.4 9.2L4.4 17.6L5.9 18.2L9.2 10.1"
+      fill="#cbd5e1"
+      stroke="#334155"
+      strokeWidth="1.35"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M10.6 9.2L13.6 17.6L12.1 18.2L8.8 10.1"
+      fill="#94a3b8"
+      stroke="#334155"
+      strokeWidth="1.35"
+      strokeLinejoin="round"
+    />
+    <path d="M4.9 18L4.2 19.9M13.1 18L13.8 19.9" stroke="#334155" strokeWidth="1.35" strokeLinecap="round" />
+    <circle cx="9" cy="7.9" r="2.7" fill="#3b82f6" stroke="#334155" strokeWidth="1.4" />
+    <circle cx="9" cy="7.9" r="1.05" fill="#ffffff" />
+  </svg>
+);
+
 /** Icône QGIS "Sélectionner des entités" (capture 1 vert) : carré jaune dans cadre pointillé + flèche blanche */
 const QgisSelectIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
   <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
@@ -545,6 +619,8 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
   onHighlightChange,
   sigSelectMode = false,
   onSigSelectModeChange,
+  sigDrawSession = null,
+  onSigDrawSessionChange,
   onActiveLayerIdChange,
   onAvoidRectChange,
   leftReservePx = 12,
@@ -583,9 +659,12 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
   // Couche active dans l'arbre QGIS
   const [selectedLayerId, setSelectedLayerId] = useState<number | null>(null);
 
-  // Menu déroulant Outils spatiaux + modale flottante déplaçable Style & Remplissage + modale dédiée
+  // Menu déroulant Outils spatiaux + menu Dessin / Création de couche + modale flottante Style
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const [drawMenuOpen, setDrawMenuOpen] = useState(false);
+  const drawMenuRef = useRef<HTMLDivElement | null>(null);
+  const [drawLayerName, setDrawLayerName] = useState('');
   const [styleMenuOpen, setStyleMenuOpen] = useState(false);
   const [styleModalPos, setStyleModalPos] = useState<{ left: number; top: number } | null>(null);
   const styleModalRef = useRef<HTMLDivElement | null>(null);
@@ -595,6 +674,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
   const [modalTargetKey, setModalTargetKey] = useState<string>('');
   const [mergeSelectedKeys, setMergeSelectedKeys] = useState<string[]>([]);
   const [mergeDissolve, setMergeDissolve] = useState<boolean>(false);
+  const [diffSymmetric, setDiffSymmetric] = useState<boolean>(true);
   const [draggedLayerId, setDraggedLayerId] = useState<number | null>(null);
   const [dragOverLayerId, setDragOverLayerId] = useState<number | null>(null);
   const [modalResultName, setModalResultName] = useState('');
@@ -631,6 +711,9 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
   const [attrAddingCol, setAttrAddingCol] = useState<string | null>(null);
   const [attrSyncing, setAttrSyncing] = useState(false);
   const [attrRecalcBusy, setAttrRecalcBusy] = useState(false);
+  const [attrSearch, setAttrSearch] = useState('');
+  const deferredAttrSearch = useDeferredValue(attrSearch);
+  const [attrActiveCell, setAttrActiveCell] = useState<{ rowIdx: number; col: string } | null>(null);
 
   const pendingPatchTimerRef = useRef<number | null>(null);
   const pendingPatchPayloadRef = useRef<{ layerId: number; geojson: GeoJSON.FeatureCollection; seq: number } | null>(null);
@@ -653,11 +736,40 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
 
   const attrFeatures = useMemo(() => attrLayer?.geojson?.features || [], [attrLayer]);
 
+  const attrFilteredRows = useMemo(() => {
+    const q = deferredAttrSearch.trim().toLowerCase();
+    const mapped = attrFeatures.map((feature, idx) => ({ feature, idx }));
+    if (!q) return mapped;
+    return mapped.filter(({ feature, idx }) => {
+      if (String(idx + 1).includes(q)) return true;
+      const props = (feature?.properties || {}) as Record<string, unknown>;
+      return Object.values(props).some((v) => String(v ?? '').toLowerCase().includes(q));
+    });
+  }, [attrFeatures, deferredAttrSearch]);
+
   // Synchronisation bidirectionnelle : la sélection de la table lit directement sigHighlight
   const attrSelectedRows = useMemo(
     () => (attrLayerId != null && sigHighlight && sigHighlight.layerId === attrLayerId ? sigHighlight.featureIndices : []),
     [attrLayerId, sigHighlight]
   );
+
+  // Sur Desktop Electron, masquer les boutons Windows (-, [], X) quand la table attributaire est en plein écran
+  // pour éviter toute confusion ou fermeture accidentelle de l'application.
+  useEffect(() => {
+    const shouldHideWinControls = Boolean(attrLayer) && attrFullscreen;
+    const bridge =
+      typeof window !== 'undefined'
+        ? ((window as any)?.chasseDesktop || (window as any)?.electronAPI)
+        : null;
+    if (typeof bridge?.setWindowControlsHidden === 'function') {
+      void bridge.setWindowControlsHidden(shouldHideWinControls);
+    }
+    return () => {
+      if (shouldHideWinControls && typeof bridge?.setWindowControlsHidden === 'function') {
+        void bridge.setWindowControlsHidden(false);
+      }
+    };
+  }, [attrLayer, attrFullscreen]);
 
   // Synchroniser la couche active avec MapComponent (prioritaire pour la sélection directe sur carte)
   useEffect(() => {
@@ -671,17 +783,296 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
     }
   }, [sigHighlight]);
 
-  // Fermer le menu déroulant Outils spatiaux au clic extérieur
+  // Fermer le menu déroulant Outils spatiaux ou Dessin au clic extérieur
   useEffect(() => {
-    if (!toolsMenuOpen) return;
+    if (!toolsMenuOpen && !drawMenuOpen) return;
     const onDocClick = (e: MouseEvent) => {
-      if (toolsMenuRef.current && !toolsMenuRef.current.contains(e.target as Node)) {
+      if (toolsMenuOpen && toolsMenuRef.current && !toolsMenuRef.current.contains(e.target as Node)) {
         setToolsMenuOpen(false);
+      }
+      if (drawMenuOpen && drawMenuRef.current && !drawMenuRef.current.contains(e.target as Node)) {
+        setDrawMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
-  }, [toolsMenuOpen]);
+  }, [toolsMenuOpen, drawMenuOpen]);
+
+  // Raccourcis clavier pendant le dessin (Échap annule, Ctrl+Z annule le dernier point)
+  useEffect(() => {
+    if (!sigDrawSession) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onSigDrawSessionChange?.(null);
+        return;
+      }
+      if (!isTyping && ((e.ctrlKey && e.key.toLowerCase() === 'z') || e.key === 'Backspace')) {
+        if (sigDrawSession.points.length > 0) {
+          e.preventDefault();
+          onSigDrawSessionChange?.({
+            ...sigDrawSession,
+            points: sigDrawSession.points.slice(0, -1),
+          });
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sigDrawSession, onSigDrawSessionChange]);
+
+  const startDrawMode = (mode: SigDrawMode) => {
+    setDrawMenuOpen(false);
+    setToolsMenuOpen(false);
+    setStyleMenuOpen(false);
+    if (sigSelectMode) onSigSelectModeChange?.(false);
+    const defaultColors: Record<SigDrawMode, string> = {
+      point: '#dc2626',
+      line: '#2563eb',
+      polygon: '#0b5d3f',
+    };
+    const defaultNames: Record<SigDrawMode, string> = {
+      point: 'Points dessinés',
+      line: 'Ligne dessinée',
+      polygon: 'Polygone dessiné',
+    };
+    setDrawLayerName(defaultNames[mode]);
+    onSigDrawSessionChange?.({
+      mode,
+      points: [],
+      color: defaultColors[mode],
+    });
+  };
+
+  // Métriques temps réel du dessin en cours
+  const drawLiveMetrics = useMemo(() => {
+    if (!sigDrawSession) return null;
+    const pts = sigDrawSession.points;
+    const lonLat = pts.map(([lat, lon]) => [lon, lat]);
+    const lengthKm = lonLat.length >= 2 ? computeRingLengthKm(lonLat) : 0;
+    const closedRing = lonLat.length >= 3 ? [...lonLat, lonLat[0]] : [];
+    const areaHa = closedRing.length >= 4 ? computeRingAreaHa(closedRing) : 0;
+    const perimKm = closedRing.length >= 4 ? computeRingLengthKm(closedRing) : 0;
+    return {
+      count: pts.length,
+      lengthKm: Number(lengthKm.toFixed(3)),
+      lengthM: Math.round(lengthKm * 1000),
+      areaHa: Number(areaHa.toFixed(3)),
+      perimKm: Number(perimKm.toFixed(3)),
+    };
+  }, [sigDrawSession]);
+
+  const finishDrawSession = (closePointsAsPolygon = false) => {
+    if (!sigDrawSession) return;
+    const { mode, points, color } = sigDrawSession;
+    const lonLat = points.map(([lat, lon]) => [lon, lat]);
+    const effectiveKind: SigDrawMode = mode === 'point' && closePointsAsPolygon ? 'polygon' : mode;
+
+    if (effectiveKind === 'point' && lonLat.length < 1) {
+      toast({ title: 'Aucun point', description: 'Cliquez sur la carte pour placer au moins un point.', variant: 'destructive' });
+      return;
+    }
+    if (effectiveKind === 'line' && lonLat.length < 2) {
+      toast({ title: 'Ligne incomplète', description: 'Placez au moins 2 sommets pour créer une ligne.', variant: 'destructive' });
+      return;
+    }
+    if (effectiveKind === 'polygon' && lonLat.length < 3) {
+      toast({ title: 'Polygone incomplet', description: 'Placez au moins 3 points pour fermer un polygone.', variant: 'destructive' });
+      return;
+    }
+
+    const fallbackName =
+      effectiveKind === 'point'
+        ? `Points (${lonLat.length})`
+        : effectiveKind === 'line'
+          ? 'Ligne tracée'
+          : mode === 'point'
+            ? 'Polygone (bornes)'
+            : 'Polygone dessiné';
+    const chosenName = drawLayerName.trim() || fallbackName;
+
+    let geojson: GeoJSON.FeatureCollection;
+    let surfaceHa = 0;
+    let perimeterKm = 0;
+
+    if (effectiveKind === 'point') {
+      const features: GeoJSON.Feature[] = points.map(([lat, lon], idx) => {
+        let utmX = 0;
+        let utmY = 0;
+        try {
+          const [x, y] = proj4(PROJ_WGS84, PROJ_UTM28N, [lon, lat]);
+          utmX = Number(x.toFixed(2));
+          utmY = Number(y.toFixed(2));
+        } catch {
+          // ignore
+        }
+        return {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [lon, lat] },
+          properties: {
+            nom: `P${idx + 1}`,
+            latitude: Number(lat.toFixed(6)),
+            longitude: Number(lon.toFixed(6)),
+            utm_x: utmX,
+            utm_y: utmY,
+          },
+        };
+      });
+      geojson = { type: 'FeatureCollection', features };
+    } else if (effectiveKind === 'line') {
+      const lenKm = Number(computeRingLengthKm(lonLat).toFixed(3));
+      const lenM = Math.round(lenKm * 1000);
+      perimeterKm = lenKm;
+      geojson = {
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            geometry: { type: 'LineString', coordinates: lonLat },
+            properties: {
+              nom: chosenName,
+              sommets: lonLat.length,
+              longueur_km: lenKm,
+              longueur_m: lenM,
+            },
+          },
+        ],
+      };
+    } else {
+      const closedRing = [...lonLat, lonLat[0]];
+      surfaceHa = Number(computeRingAreaHa(closedRing).toFixed(3));
+      perimeterKm = Number(computeRingLengthKm(closedRing).toFixed(3));
+      geojson = {
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            geometry: { type: 'Polygon', coordinates: [closedRing] },
+            properties: {
+              nom: chosenName,
+              sommets: lonLat.length,
+              surface_ha: surfaceHa,
+              perimetre_km: perimeterKm,
+            },
+          },
+        ],
+      };
+    }
+
+    const newLayer: SigWorkLayer = {
+      id: -Date.now(),
+      name: chosenName,
+      sourceFormat: 'DESSIN',
+      operationType: `DRAW_${effectiveKind.toUpperCase()}`,
+      referenceLayerKey: null,
+      color,
+      fillOpacity: effectiveKind === 'polygon' ? 0.35 : 0.9,
+      fillPattern: 'solid',
+      pointSymbol: effectiveKind === 'point' ? 'dot' : undefined,
+      labelField: 'nom',
+      showLabels: effectiveKind === 'point',
+      isVisible: true,
+      surfaceHa,
+      perimeterKm,
+      featureCount: geojson.features.length,
+      geojson,
+      isTemporary: true,
+    };
+
+    const nextList = [newLayer, ...workLayersRef.current];
+    workLayersRef.current = nextList;
+    saveLayerOrderLocal(nextList);
+    onWorkLayersChange(nextList);
+    setSelectedLayerId(newLayer.id);
+    onSigDrawSessionChange?.(null);
+
+    if (effectiveKind === 'line') {
+      toast({
+        title: `Couche ligne créée : ${chosenName}`,
+        description: `Longueur : ${perimeterKm.toLocaleString('fr-FR')} km (${Math.round(perimeterKm * 1000).toLocaleString('fr-FR')} m)`,
+      });
+    } else if (effectiveKind === 'polygon') {
+      toast({
+        title: `Couche polygone créée : ${chosenName}`,
+        description: `Surface : ${surfaceHa.toLocaleString('fr-FR')} ha - Périmètre : ${perimeterKm.toLocaleString('fr-FR')} km`,
+      });
+    } else {
+      toast({
+        title: `Couche points créée : ${chosenName}`,
+        description: `${geojson.features.length} point(s) ajouté(s) en couche temporaire`,
+      });
+    }
+  };
+
+  // Convertir une couche de points (>= 3 points) en couche polygone fermée pour obtenir surface et périmètre
+  const closePointLayerAsPolygon = (layer: SigWorkLayer) => {
+    const coords: number[][] = [];
+    for (const f of layer.geojson?.features || []) {
+      const g = f?.geometry;
+      if (g?.type === 'Point' && Array.isArray(g.coordinates) && g.coordinates.length >= 2) {
+        coords.push([Number(g.coordinates[0]), Number(g.coordinates[1])]);
+      } else if (g?.type === 'MultiPoint' && Array.isArray(g.coordinates)) {
+        for (const c of g.coordinates) {
+          if (Array.isArray(c) && c.length >= 2) coords.push([Number(c[0]), Number(c[1])]);
+        }
+      }
+    }
+    if (coords.length < 3) {
+      toast({
+        title: 'Minimum 3 points requis',
+        description: 'Il faut au moins 3 points pour fermer une forme en polygone.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    const closedRing = [...coords, coords[0]];
+    const surfaceHa = Number(computeRingAreaHa(closedRing).toFixed(3));
+    const perimeterKm = Number(computeRingLengthKm(closedRing).toFixed(3));
+    const polyName = `${layer.name} (Polygone)`;
+    const polyLayer: SigWorkLayer = {
+      id: -Date.now(),
+      name: polyName,
+      sourceFormat: 'GEOJSON',
+      operationType: 'POINTS_TO_POLYGON',
+      referenceLayerKey: null,
+      color: '#0b5d3f',
+      fillOpacity: 0.35,
+      fillPattern: 'solid',
+      labelField: 'nom',
+      showLabels: false,
+      isVisible: true,
+      surfaceHa,
+      perimeterKm,
+      featureCount: 1,
+      geojson: {
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            geometry: { type: 'Polygon', coordinates: [closedRing] },
+            properties: {
+              nom: polyName,
+              sommets: coords.length,
+              surface_ha: surfaceHa,
+              perimetre_km: perimeterKm,
+            },
+          },
+        ],
+      },
+      isTemporary: true,
+    };
+    const nextList = [polyLayer, ...workLayersRef.current];
+    workLayersRef.current = nextList;
+    saveLayerOrderLocal(nextList);
+    onWorkLayersChange(nextList);
+    setSelectedLayerId(polyLayer.id);
+    toast({
+      title: `Polygone créé : ${polyName}`,
+      description: `Surface : ${surfaceHa.toLocaleString('fr-FR')} ha - Périmètre : ${perimeterKm.toLocaleString('fr-FR')} km`,
+    });
+  };
 
   const handleStyleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button')) return;
@@ -1292,7 +1683,10 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
       return;
     }
 
-    const prefix = op === 'clip' ? 'decoupe' : 'intersection';
+    const prefix = op === 'clip' ? 'couper' : op === 'difference' ? 'difference' : 'intersection';
+    if (op === 'difference') {
+      setDiffSymmetric(true);
+    }
     setModalResultName(`${prefix}_${cleanSlug(defaultSrc.name)}_${cleanSlug(targetLabel)}`);
     setSpatialModalOp(op);
   };
@@ -1470,6 +1864,8 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
       }
 
       const chosenName = modalResultName.trim() || `${OP_LABELS[spatialModalOp]} - ${srcLayer.name}`;
+      const apiOperation =
+        spatialModalOp === 'difference' ? (diffSymmetric ? 'sym_difference' : 'difference') : spatialModalOp;
 
       const res = await fetch(resolveApiUrl('/api/sig-workbench/analyze'), {
         method: 'POST',
@@ -1482,7 +1878,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
           targetLayers: [modalTargetKey],
           targetLabels,
           inlineTargets,
-          operation: spatialModalOp,
+          operation: apiOperation,
           outputColor: modalOutputColor,
           saveResult: false,
           resultName: chosenName,
@@ -1675,17 +2071,18 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
         }}
       >
         {searchOpen ? (
-          <form onSubmit={handleSmartSearchSubmit} className="flex items-center gap-1.5">
+          <form onSubmit={handleSmartSearchSubmit} className="flex items-center gap-1">
             <Crosshair className="w-3.5 h-3.5 text-[#0b5d3f] ml-1 shrink-0" />
             <Input
               autoFocus
-              placeholder={`DD, DMS (14°44'17.6"N 16°59'48.2"W) ou UTM 28N`}
+              placeholder="DD / DMS / UTM"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-7 w-[255px] md:w-[320px] border-0 bg-slate-100/90 text-xs font-mono focus-visible:ring-1"
+              className="h-7 w-[132px] border-0 bg-slate-100/90 px-2 text-xs font-mono focus-visible:ring-1"
+              title={`Exemples : 14.738, -16.996 | 14°44'17.6"N 16°59'48.2"W | 284850 1630100`}
             />
             {detectedCoordMode && (
-              <Badge variant="outline" className="h-5 px-1.5 text-[10px] bg-emerald-50 text-[#0b5d3f] border-emerald-300 whitespace-nowrap shrink-0">
+              <Badge variant="outline" className="h-5 px-1 text-[9.5px] bg-emerald-50 text-[#0b5d3f] border-emerald-300 whitespace-nowrap shrink-0">
                 {detectedCoordMode}
               </Badge>
             )}
@@ -1696,7 +2093,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                 setSearchQuery('');
                 setDetectedCoordMode(null);
               }}
-              className="p-1 text-slate-400 hover:text-slate-700 shrink-0"
+              className="p-0.5 text-slate-400 hover:text-slate-700 shrink-0"
               aria-label="Fermer les coordonnées"
             >
               <X className="w-3.5 h-3.5" />
@@ -1768,6 +2165,152 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
         </Button>
       </div>
 
+      {/* Barre flottante compacte de numérisation SIG en direct (Point / Ligne / Polygone) */}
+      {sigDrawSession && drawLiveMetrics && (
+        <div
+          className="rounded-xl border border-[#0b5d3f]/40 bg-white/95 backdrop-blur shadow-xl px-2.5 py-1.5 flex flex-wrap items-center gap-2 text-xs"
+          style={{
+            position: 'absolute',
+            top: 12,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 1060,
+            maxWidth: 'calc(100% - 24px)',
+          }}
+        >
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span
+              className="w-2.5 h-2.5 rounded-full shrink-0 border border-white shadow-2xs"
+              style={{ backgroundColor: sigDrawSession.color }}
+            />
+            <span className="font-bold text-slate-900 whitespace-nowrap">
+              {sigDrawSession.mode === 'point'
+                ? 'Dessin : Points'
+                : sigDrawSession.mode === 'line'
+                  ? 'Dessin : Ligne'
+                  : 'Dessin : Polygone'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#0b5d3f] tabular-nums whitespace-nowrap">
+            {sigDrawSession.mode === 'point' && (
+              <>
+                <span>{drawLiveMetrics.count} point(s)</span>
+                {drawLiveMetrics.count >= 3 && (
+                  <span className="text-slate-600 font-medium">
+                    (Fermé : {drawLiveMetrics.areaHa.toLocaleString('fr-FR')} ha - {drawLiveMetrics.perimKm.toLocaleString('fr-FR')} km)
+                  </span>
+                )}
+              </>
+            )}
+            {sigDrawSession.mode === 'line' && (
+              <span>
+                {drawLiveMetrics.count} sommet(s) - Longueur :{' '}
+                {drawLiveMetrics.lengthKm >= 1
+                  ? `${drawLiveMetrics.lengthKm.toLocaleString('fr-FR')} km`
+                  : `${drawLiveMetrics.lengthM.toLocaleString('fr-FR')} m (${drawLiveMetrics.lengthKm.toLocaleString('fr-FR')} km)`}
+              </span>
+            )}
+            {sigDrawSession.mode === 'polygon' && (
+              <span>
+                {drawLiveMetrics.count} sommet(s) - Surface : {drawLiveMetrics.areaHa.toLocaleString('fr-FR')} ha - Périmètre :{' '}
+                {drawLiveMetrics.perimKm.toLocaleString('fr-FR')} km
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <input
+              type="text"
+              value={drawLayerName}
+              onChange={(e) => setDrawLayerName(e.target.value)}
+              placeholder="Nom de la couche..."
+              className="h-7 w-[135px] rounded-md border border-slate-300 bg-white px-2 text-[11px] text-slate-800 focus:outline-none focus:border-[#0b5d3f]"
+            />
+            <input
+              type="color"
+              value={sigDrawSession.color}
+              onChange={(e) =>
+                onSigDrawSessionChange?.({
+                  ...sigDrawSession,
+                  color: e.target.value,
+                })
+              }
+              className="w-7 h-7 rounded-md border border-slate-300 cursor-pointer p-0.5 bg-white shrink-0"
+              title="Couleur de la couche"
+            />
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              disabled={sigDrawSession.points.length === 0}
+              onClick={() =>
+                onSigDrawSessionChange?.({
+                  ...sigDrawSession,
+                  points: sigDrawSession.points.slice(0, -1),
+                })
+              }
+              className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-medium text-slate-700 disabled:opacity-40 whitespace-nowrap"
+              title="Annuler le dernier point (Ctrl+Z)"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              <span>Annuler pt</span>
+            </button>
+
+            {sigDrawSession.mode === 'point' ? (
+              <>
+                <button
+                  type="button"
+                  disabled={sigDrawSession.points.length < 1}
+                  onClick={() => finishDrawSession(false)}
+                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-[#0b5d3f] hover:bg-[#094c33] text-white text-[11px] font-semibold disabled:opacity-40 whitespace-nowrap"
+                  title="Créer la couche de points"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Terminer</span>
+                </button>
+                {sigDrawSession.points.length >= 3 && (
+                  <button
+                    type="button"
+                    onClick={() => finishDrawSession(true)}
+                    className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-[#0b5d3f] bg-emerald-50 hover:bg-emerald-100 text-[#0b5d3f] text-[11px] font-semibold whitespace-nowrap"
+                    title="Fermer les points en une couche polygone pour calculer la surface et le périmètre"
+                  >
+                    <span>Fermer en polygone</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={
+                  sigDrawSession.mode === 'line'
+                    ? sigDrawSession.points.length < 2
+                    : sigDrawSession.points.length < 3
+                }
+                onClick={() => finishDrawSession(false)}
+                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-[#0b5d3f] hover:bg-[#094c33] text-white text-[11px] font-semibold disabled:opacity-40 whitespace-nowrap"
+                title="Valider et créer la couche temporaire"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>Terminer</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onSigDrawSessionChange?.(null)}
+              className="inline-flex items-center justify-center h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-red-50 hover:text-red-600 text-slate-500 shrink-0"
+              title="Annuler le dessin (Échap)"
+              aria-label="Annuler le dessin"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Panneau latéral Atelier SIG et Vérification spatiale (déplaçable, réductible, anti-superposition) */}
       {drawerOpen && (() => {
         const defaultW = Math.min(388, Math.max(280, parentSize.width - Math.max(16, rightReservePx) - 16));
@@ -1834,38 +2377,45 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                 <span className="text-slate-400 font-medium">Outils et couches</span>
               </div>
 
-              <div className="flex items-center justify-between gap-1">
-                <div className="flex items-center gap-1">
+              <div className="flex items-center justify-between gap-1 min-w-0">
+                <div className="flex items-center gap-[3px] min-w-0">
                   {/* Icône 1 - Outils spatiaux (Clé à molette + flèche déroulante) */}
                   <div className="relative" ref={toolsMenuRef}>
                     <button
                       type="button"
                       onClick={() => {
                         setStyleMenuOpen(false);
+                        setDrawMenuOpen(false);
                         setToolsMenuOpen((v) => !v);
                       }}
-                      title="Outils spatiaux (Intersection, Découpe, Fusion)"
-                      className={`h-8 px-1.5 rounded-lg border flex items-center gap-0.5 transition-colors shrink-0 ${
+                      title="Outils spatiaux (Intersection, Couper, Différence, Fusion)"
+                      className={`h-8 px-1 rounded-lg border flex items-center gap-0.5 transition-colors shrink-0 ${
                         toolsMenuOpen || spatialModalOp
-                          ? 'bg-[#0b5d3f] border-[#0b5d3f] text-white shadow-sm'
+                          ? 'bg-emerald-50 border-[#0b5d3f] text-[#0b5d3f] ring-2 ring-[#0b5d3f]/30 shadow-sm'
                           : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'
                       }`}
                     >
-                      <Wrench className="w-3.5 h-3.5" />
-                      <ChevronDown className="w-3 h-3 opacity-80" />
+                      <QgisSpatialToolsIcon className="w-[18px] h-[18px]" />
+                      <ChevronDown className="w-2.5 h-2.5 opacity-80" />
                     </button>
 
                     {toolsMenuOpen && (
-                      <div className="absolute left-0 top-9 z-40 w-44 rounded-xl border border-slate-200 bg-white shadow-xl py-1 overflow-hidden">
-                        {(['intersection', 'clip', 'merge'] as SpatialOp[]).map((op) => (
+                      <div className="absolute left-0 top-9 z-40 w-60 rounded-xl border border-slate-200 bg-white shadow-xl py-1 overflow-hidden">
+                        {(['intersection', 'clip', 'difference', 'merge'] as SpatialOp[]).map((op) => (
                           <button
                             key={op}
                             type="button"
                             onClick={() => openSpatialToolModal(op)}
-                            className="w-full px-3 py-1.5 text-left text-xs font-medium text-slate-800 hover:bg-[#0b5d3f]/10 hover:text-[#0b5d3f] flex items-center justify-between transition-colors"
+                            className="w-full px-3 py-1.5 text-left text-xs hover:bg-[#0b5d3f]/10 hover:text-[#0b5d3f] flex items-center justify-between gap-2 transition-colors"
                           >
-                            <span>{OP_LABELS[op]}</span>
-                            {analysisResult?.operation === op && <Check className="w-3.5 h-3.5 text-[#0b5d3f]" />}
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-800 leading-tight">{OP_LABELS[op]}</div>
+                              <div className="text-[10px] text-slate-500 leading-tight truncate">{OP_DESCRIPTIONS[op]}</div>
+                            </div>
+                            {(analysisResult?.operation === op ||
+                              (op === 'difference' && analysisResult?.operation === 'sym_difference')) && (
+                              <Check className="w-3.5 h-3.5 text-[#0b5d3f] shrink-0" />
+                            )}
                           </button>
                         ))}
                       </div>
@@ -1878,9 +2428,9 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                     disabled={!selectedLayer}
                     onClick={() => selectedLayer && openAttributeTable(selectedLayer)}
                     title={selectedLayer ? `Table attributaire : ${selectedLayer.name}` : 'Sélectionnez une couche'}
-                    className="h-8 w-[30px] rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors shrink-0"
+                    className="h-8 w-[28px] rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors shrink-0"
                   >
-                    <Table2 className="w-4 h-4" />
+                    <Table2 className="w-3.5 h-3.5" />
                   </button>
 
                   {/* Icône 3 - Sélectionner des entités de la couche active */}
@@ -1898,13 +2448,13 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                         ? `Sélection active sur "${selectedLayer?.name || 'couche active'}" (cliquez une entité, Maj+clic pour multiple)`
                         : `Sélectionner sur la carte (${selectedLayer?.name || 'couche active'})`
                     }
-                    className={`h-8 w-[30px] rounded-lg border flex items-center justify-center transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
+                    className={`h-8 w-[28px] rounded-lg border flex items-center justify-center transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
                       sigSelectMode
                         ? 'bg-emerald-50 border-[#0b5d3f] ring-2 ring-[#0b5d3f]/30 shadow-sm'
                         : 'bg-white border-slate-200 hover:bg-slate-50 hover:border-slate-300'
                     }`}
                   >
-                    <QgisSelectIcon className="w-4 h-4" />
+                    <QgisSelectIcon className="w-3.5 h-3.5" />
                   </button>
 
                   {/* Icône 4 - Désélectionner toutes les entités */}
@@ -1916,13 +2466,13 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                         ? `Désélectionner tout (${sigHighlight?.featureIndices.length} entité(s) sélectionnée(s))`
                         : 'Désélectionner toutes les entités'
                     }
-                    className={`relative h-8 w-[30px] rounded-lg border flex items-center justify-center transition-colors shrink-0 ${
+                    className={`relative h-8 w-[28px] rounded-lg border flex items-center justify-center transition-colors shrink-0 ${
                       hasActiveSelection
                         ? 'bg-amber-50 border-amber-400 hover:bg-amber-100'
                         : 'bg-white border-slate-200 hover:bg-slate-50 hover:border-slate-300'
                     }`}
                   >
-                    <QgisDeselectIcon className="w-4 h-4" />
+                    <QgisDeselectIcon className="w-3.5 h-3.5" />
                     {hasActiveSelection && (
                       <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center leading-none">
                         {sigHighlight?.featureIndices.length}
@@ -1942,21 +2492,22 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                       onZoomToLayer?.(selectedLayer);
                     }}
                     title={selectedLayer ? `Zoomer sur la couche "${selectedLayer.name}"` : 'Sélectionnez une couche à centrer'}
-                    className="h-8 w-[30px] rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-emerald-50 hover:text-[#0b5d3f] hover:border-emerald-300 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors shrink-0"
+                    className="h-8 w-[28px] rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-emerald-50 hover:text-[#0b5d3f] hover:border-emerald-300 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors shrink-0"
                   >
-                    <ScanSearch className="w-4 h-4" />
+                    <ScanSearch className="w-3.5 h-3.5" />
                   </button>
 
-                  {/* Icône 6 - Modale déplaçable Style & Remplissage */}
+                  {/* Icône 6 - Modale déplaçable Style et Remplissage */}
                   <button
                     type="button"
                     disabled={!selectedLayer}
                     onClick={() => {
                       setToolsMenuOpen(false);
+                      setDrawMenuOpen(false);
                       setStyleMenuOpen((v) => !v);
                     }}
                     title={selectedLayer ? `Style et remplissage : ${selectedLayer.name}` : 'Sélectionnez une couche'}
-                    className={`h-8 w-[30px] rounded-lg border flex items-center justify-center transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
+                    className={`h-8 w-[28px] rounded-lg border flex items-center justify-center transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
                       styleMenuOpen
                         ? 'bg-[#0b5d3f] border-[#0b5d3f] text-white shadow-sm'
                         : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'
@@ -1971,10 +2522,80 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                     disabled={!selectedLayer}
                     onClick={() => selectedLayer && void deleteLayer(selectedLayer)}
                     title={selectedLayer ? `Retirer la couche "${selectedLayer.name}"` : 'Sélectionnez une couche à retirer'}
-                    className="h-8 w-[30px] rounded-lg border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors shrink-0"
+                    className="h-8 w-[28px] rounded-lg border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors shrink-0"
                   >
-                    <QgisRemoveLayerIcon className="w-4 h-4" />
+                    <QgisRemoveLayerIcon className="w-3.5 h-3.5" />
                   </button>
+
+                  {/* Icône 8 - Dessiner / Créer une couche (Point, Ligne, Polygone) */}
+                  <div className="relative" ref={drawMenuRef}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        setStyleMenuOpen(false);
+                        setDrawMenuOpen((v) => !v);
+                      }}
+                      title="Créer une couche sur la carte (Point, Ligne, Polygone)"
+                      className={`h-8 px-1 rounded-lg border flex items-center gap-0.5 transition-colors shrink-0 ${
+                        drawMenuOpen || sigDrawSession
+                          ? 'bg-[#0b5d3f] border-[#0b5d3f] text-white shadow-sm'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'
+                      }`}
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <ChevronDown className="w-2.5 h-2.5 opacity-80" />
+                    </button>
+
+                    {drawMenuOpen && (
+                      <div className="absolute right-0 top-9 z-40 w-56 rounded-xl border border-slate-200 bg-white shadow-xl py-1 overflow-hidden">
+                        <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-400 border-b border-slate-100">
+                          Créer une couche
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => startDrawMode('point')}
+                          className="w-full px-3 py-1.5 text-left text-xs hover:bg-[#0b5d3f]/10 hover:text-[#0b5d3f] flex items-center gap-2 transition-colors"
+                        >
+                          <svg width="14" height="14" viewBox="0 0 16 16" className="shrink-0" aria-hidden="true">
+                            <circle cx="8" cy="8" r="4.5" fill="#dc2626" stroke="#ffffff" strokeWidth="1.5" />
+                          </svg>
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-800 leading-tight">Couche de points</div>
+                            <div className="text-[10px] text-slate-500 leading-tight">Points et option fermer en polygone</div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startDrawMode('line')}
+                          className="w-full px-3 py-1.5 text-left text-xs hover:bg-[#0b5d3f]/10 hover:text-[#0b5d3f] flex items-center gap-2 transition-colors"
+                        >
+                          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" className="shrink-0" aria-hidden="true">
+                            <polyline points="2,12 6.5,5 10.5,9.5 14,3.5" stroke="#2563eb" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                            <circle cx="2" cy="12" r="1.6" fill="#2563eb" />
+                            <circle cx="14" cy="3.5" r="1.6" fill="#2563eb" />
+                          </svg>
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-800 leading-tight">Couche de ligne</div>
+                            <div className="text-[10px] text-slate-500 leading-tight">Tracé et calcul de longueur</div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startDrawMode('polygon')}
+                          className="w-full px-3 py-1.5 text-left text-xs hover:bg-[#0b5d3f]/10 hover:text-[#0b5d3f] flex items-center gap-2 transition-colors"
+                        >
+                          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" className="shrink-0" aria-hidden="true">
+                            <polygon points="3,12 2.5,5 9,2.5 14,7.5 11.5,13.5" fill="#0b5d3f" fillOpacity="0.25" stroke="#0b5d3f" strokeWidth="1.7" strokeLinejoin="round" />
+                          </svg>
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-800 leading-tight">Couche de polygone</div>
+                            <div className="text-[10px] text-slate-500 leading-tight">Zone, surface (ha) et périmètre (km)</div>
+                          </div>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Utilitaires discrets à droite (Étiquettes / Importer couche) */}
@@ -2242,8 +2863,11 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
               )}
             </div>
 
-            {/* 3. FICHE DYNAMIQUE DE LA COUCHE SÉLECTIONNÉE (Surface + Périmètre en temps réel) */}
-            {dynamicLayerSummary && (
+            {/* 3. FICHE DYNAMIQUE DE LA COUCHE SÉLECTIONNÉE (Surface, Périmètre ou Longueur en temps réel) */}
+            {dynamicLayerSummary && (() => {
+              const summaryKind = getLayerGeometryKind(dynamicLayerSummary.layer);
+              const totalMeters = Math.round(dynamicLayerSummary.totalKm * 1000);
+              return (
               <div className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 space-y-1.5 shrink-0">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -2256,13 +2880,36 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                       )}
                     </div>
                     <div className="text-[10.5px] font-semibold text-[#0b5d3f] tabular-nums">
-                      Surface : {dynamicLayerSummary.totalHa.toLocaleString('fr-FR')} ha - Périmètre :{' '}
-                      {dynamicLayerSummary.totalKm.toLocaleString('fr-FR')} km
+                      {summaryKind === 'line' ? (
+                        <>
+                          Longueur : {dynamicLayerSummary.totalKm.toLocaleString('fr-FR')} km
+                          {dynamicLayerSummary.totalKm < 1 && ` (${totalMeters.toLocaleString('fr-FR')} m)`}
+                        </>
+                      ) : summaryKind === 'point' ? (
+                        <>{dynamicLayerSummary.totalCount} point(s) géolocalisé(s)</>
+                      ) : (
+                        <>
+                          Surface : {dynamicLayerSummary.totalHa.toLocaleString('fr-FR')} ha - Périmètre :{' '}
+                          {dynamicLayerSummary.totalKm.toLocaleString('fr-FR')} km
+                        </>
+                      )}
                     </div>
                   </div>
-                  <span className="text-[10px] text-slate-400 tabular-nums whitespace-nowrap shrink-0">
-                    {dynamicLayerSummary.selectedCount} ent.
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {summaryKind === 'point' && dynamicLayerSummary.totalCount >= 3 && (
+                      <button
+                        type="button"
+                        onClick={() => closePointLayerAsPolygon(dynamicLayerSummary.layer)}
+                        className="h-6 px-2 rounded-md border border-[#0b5d3f]/40 bg-emerald-50 hover:bg-emerald-100 text-[10px] font-semibold text-[#0b5d3f] whitespace-nowrap transition-colors"
+                        title="Relier les points en un polygone fermé pour calculer sa surface et son périmètre"
+                      >
+                        Fermer en polygone
+                      </button>
+                    )}
+                    <span className="text-[10px] text-slate-400 tabular-nums whitespace-nowrap">
+                      {dynamicLayerSummary.selectedCount} ent.
+                    </span>
+                  </div>
                 </div>
 
                 {dynamicLayerSummary.items.length > 0 && (
@@ -2290,12 +2937,24 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                             <div className="text-slate-500 truncate">{item.subtitle}</div>
                           </div>
                           <div className="text-right font-semibold tabular-nums shrink-0 leading-tight">
-                            <div className="text-[#0b5d3f]">
-                              {item.areaHa.toLocaleString('fr-FR')} ha{pct !== null ? ` (${pct}%)` : ''}
-                            </div>
-                            <div className="text-[9.5px] text-slate-500 font-medium">
-                              {item.perimKm.toLocaleString('fr-FR')} km
-                            </div>
+                            {summaryKind === 'line' ? (
+                              <div className="text-[#0b5d3f]">
+                                {item.perimKm >= 1
+                                  ? `${item.perimKm.toLocaleString('fr-FR')} km`
+                                  : `${Math.round(item.perimKm * 1000).toLocaleString('fr-FR')} m`}
+                              </div>
+                            ) : summaryKind === 'point' ? (
+                              <div className="text-slate-500 font-medium">Point</div>
+                            ) : (
+                              <>
+                                <div className="text-[#0b5d3f]">
+                                  {item.areaHa.toLocaleString('fr-FR')} ha{pct !== null ? ` (${pct}%)` : ''}
+                                </div>
+                                <div className="text-[9.5px] text-slate-500 font-medium">
+                                  {item.perimKm.toLocaleString('fr-FR')} km
+                                </div>
+                              </>
+                            )}
                           </div>
                         </div>
                       );
@@ -2303,7 +2962,8 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                   </div>
                 )}
               </div>
-            )}
+              );
+            })()}
           </div>
 
           {/* 4. BOUTON ENREGISTRER EN BAS DU PANNEAU (icône disquette, actif dès qu'il y a au moins une couche) */}
@@ -2499,11 +3159,11 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
         );
       })()}
 
-      {/* Modale dédiée Outil d'analyse (Empiètement / Intersection / Découpe) */}
+      {/* Modale dédiée Outil d'analyse (Intersection / Découpe / Fusion) */}
       <Dialog open={Boolean(spatialModalOp)} onOpenChange={(o) => !o && !analyzing && setSpatialModalOp(null)}>
-        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md rounded-2xl border border-slate-200 bg-white p-5">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold text-slate-900">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-lg max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-5">
+          <DialogHeader className="shrink-0 pr-6 min-w-0">
+            <DialogTitle className="text-base font-bold text-slate-900 truncate">
               Outil d&apos;analyse : {spatialModalOp ? OP_LABELS[spatialModalOp] : ''}
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
@@ -2511,19 +3171,19 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3 text-xs">
+          <div className="space-y-3 text-xs min-w-0 flex-1 overflow-y-auto overflow-x-hidden pr-0.5">
             {spatialModalOp === 'merge' ? (
               <>
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label className="text-xs font-medium text-slate-700">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <Label className="text-xs font-medium text-slate-700 truncate">
                       Couches à fusionner (2 ou plus)
                     </Label>
-                    <span className="text-[10.5px] font-semibold text-[#0b5d3f]">
+                    <span className="text-[10.5px] font-semibold text-[#0b5d3f] whitespace-nowrap shrink-0">
                       {mergeSelectedKeys.length} sélectionnée(s)
                     </span>
                   </div>
-                  <div className="max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/50 divide-y divide-slate-100">
+                  <div className="max-h-48 overflow-y-auto overflow-x-hidden rounded-lg border border-slate-200 bg-slate-50/50 divide-y divide-slate-100">
                     {workLayers.map((l) => {
                       const key = l.isTemporary ? `temp_layer:${l.id}` : `work_layer:${l.id}`;
                       const checked = mergeSelectedKeys.includes(key);
@@ -2531,7 +3191,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                       return (
                         <label
                           key={key}
-                          className={`flex items-center gap-2 px-2.5 py-1.5 cursor-pointer transition-colors ${
+                          className={`flex items-center gap-2 px-2.5 py-1.5 cursor-pointer transition-colors min-w-0 w-full overflow-hidden ${
                             checked ? 'bg-[#0b5d3f]/10' : 'hover:bg-white'
                           }`}
                         >
@@ -2545,7 +3205,9 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                             className={`w-2.5 h-2.5 shrink-0 border ${kind === 'point' ? 'rounded-full' : 'rounded-[2px]'}`}
                             style={{ backgroundColor: l.color, borderColor: l.color }}
                           />
-                          <span className="truncate font-medium text-slate-800 flex-1">{l.name}</span>
+                          <span className="truncate font-medium text-slate-800 flex-1 min-w-0" title={l.name}>
+                            {l.name}
+                          </span>
                           <span className="text-[9.5px] text-slate-500 whitespace-nowrap shrink-0">
                             {l.featureCount} ent. - {l.isTemporary ? 'Temp' : l.sourceFormat}
                           </span>
@@ -2558,7 +3220,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                       return (
                         <label
                           key={key}
-                          className={`flex items-center gap-2 px-2.5 py-1.5 cursor-pointer transition-colors ${
+                          className={`flex items-center gap-2 px-2.5 py-1.5 cursor-pointer transition-colors min-w-0 w-full overflow-hidden ${
                             checked ? 'bg-[#0b5d3f]/10' : 'hover:bg-white'
                           }`}
                         >
@@ -2569,7 +3231,9 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                             className="h-3.5 w-3.5 rounded accent-[#0b5d3f] shrink-0"
                           />
                           <span className="w-2.5 h-2.5 rounded-[2px] bg-slate-500 shrink-0" />
-                          <span className="truncate font-medium text-slate-700 flex-1">{t.label}</span>
+                          <span className="truncate font-medium text-slate-700 flex-1 min-w-0" title={t.label}>
+                            {t.label}
+                          </span>
                           <span className="text-[9.5px] text-slate-400 whitespace-nowrap shrink-0">{t.group}</span>
                         </label>
                       );
@@ -2577,39 +3241,39 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 min-w-0">
                   <Label className="text-xs font-medium text-slate-700">Mode de fusion</Label>
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
                     <button
                       type="button"
                       onClick={() => setMergeDissolve(false)}
-                      className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                      className={`min-w-0 rounded-lg border px-2.5 py-2 text-left transition-colors ${
                         !mergeDissolve
                           ? 'border-[#0b5d3f] bg-[#0b5d3f]/10 text-[#0b5d3f]'
                           : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      <div className="font-semibold text-[11px]">Regrouper les entités</div>
-                      <div className="text-[10px] opacity-80">Conserve chaque entité et ses attributs</div>
+                      <div className="font-semibold text-[11px] leading-snug">Regrouper les entités</div>
+                      <div className="text-[10px] opacity-80 leading-snug">Conserve chaque entité et ses attributs</div>
                     </button>
                     <button
                       type="button"
                       onClick={() => setMergeDissolve(true)}
-                      className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                      className={`min-w-0 rounded-lg border px-2.5 py-2 text-left transition-colors ${
                         mergeDissolve
                           ? 'border-[#0b5d3f] bg-[#0b5d3f]/10 text-[#0b5d3f]'
                           : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      <div className="font-semibold text-[11px]">Dissoudre les limites</div>
-                      <div className="text-[10px] opacity-80">Unit les polygones en une enveloppe</div>
+                      <div className="font-semibold text-[11px] leading-snug">Dissoudre les limites</div>
+                      <div className="text-[10px] opacity-80 leading-snug">Unit les polygones en une enveloppe</div>
                     </button>
                   </div>
                 </div>
               </>
             ) : (
               <>
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0">
                   <Label className="text-xs font-medium text-slate-700">Couche source / entité 1</Label>
                   <select
                     value={modalSourceId}
@@ -2620,7 +3284,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                         setModalTargetKey('');
                       }
                     }}
-                    className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0b5d3f]/30 focus:border-[#0b5d3f]"
+                    className="w-full min-w-0 max-w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 truncate focus:outline-none focus:ring-2 focus:ring-[#0b5d3f]/30 focus:border-[#0b5d3f]"
                   >
                     {workLayers.map((l) => (
                       <option key={l.id} value={String(l.id)}>
@@ -2630,12 +3294,12 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                   </select>
                 </div>
 
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0">
                   <Label className="text-xs font-medium text-slate-700">Couche cible / entité 2</Label>
                   <select
                     value={modalTargetKey}
                     onChange={(e) => setModalTargetKey(e.target.value)}
-                    className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0b5d3f]/30 focus:border-[#0b5d3f]"
+                    className="w-full min-w-0 max-w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 truncate focus:outline-none focus:ring-2 focus:ring-[#0b5d3f]/30 focus:border-[#0b5d3f]"
                   >
                     <option value="">Sélectionner une couche cible...</option>
                     {modalTargetOptions.otherWork.length > 0 && (
@@ -2663,17 +3327,49 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                     </p>
                   )}
                 </div>
+
+                {spatialModalOp === 'difference' && (
+                  <div className="space-y-1.5 min-w-0">
+                    <Label className="text-xs font-medium text-slate-700">Mode de différence</Label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setDiffSymmetric(true)}
+                        className={`min-w-0 rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                          diffSymmetric
+                            ? 'border-[#0b5d3f] bg-[#0b5d3f]/10 text-[#0b5d3f]'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="font-semibold text-[11px] leading-snug">Zones non superposées</div>
+                        <div className="text-[10px] opacity-80 leading-snug">Là où les 2 couches ne se touchent pas</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDiffSymmetric(false)}
+                        className={`min-w-0 rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                          !diffSymmetric
+                            ? 'border-[#0b5d3f] bg-[#0b5d3f]/10 text-[#0b5d3f]'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="font-semibold text-[11px] leading-snug">Retirer la cible de la source</div>
+                        <div className="text-[10px] opacity-80 leading-snug">Garde uniquement la source hors cible</div>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </>
             )}
 
-            <div className="space-y-1">
+            <div className="space-y-1 min-w-0">
               <Label className="text-xs font-medium text-slate-700">Nom de la couche résultat...</Label>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <Input
                   value={modalResultName}
                   onChange={(e) => setModalResultName(e.target.value)}
                   placeholder="Nom de la couche résultat..."
-                  className="h-9 text-xs flex-1 rounded-lg border-slate-300"
+                  className="h-9 text-xs flex-1 min-w-0 rounded-lg border-slate-300"
                 />
                 <input
                   type="color"
@@ -2686,7 +3382,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
             </div>
           </div>
 
-          <DialogFooter className="gap-2 pt-2">
+          <DialogFooter className="shrink-0 gap-2 pt-3 border-t border-slate-100">
             <Button
               type="button"
               variant="outline"
@@ -2714,7 +3410,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
 
       {/* Modale "Enregistrer la couche sous..." (choix nom + format + emplacement sur l'ordinateur) */}
       <Dialog open={saveAsOpen} onOpenChange={(o) => !savingDisk && setSaveAsOpen(o)}>
-        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md rounded-2xl border border-slate-200 bg-white p-5">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-5">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Download className="w-4 h-4 text-[#0b5d3f]" />
@@ -2788,7 +3484,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
         </DialogContent>
       </Dialog>
 
-      {/* Modale Table attributaire façon QGIS (modifications persistantes + sélection synchronisée avec la carte) */}
+      {/* Modale Table attributaire façon logiciel QGIS (modifications persistantes + sélection synchronisée avec la carte) */}
       <Dialog
         open={Boolean(attrLayer)}
         onOpenChange={(o) => {
@@ -2797,120 +3493,216 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
             setAttrLayerId(null);
             setAttrRenamingCol(null);
             setAttrAddingCol(null);
+            setAttrSearch('');
+            setAttrActiveCell(null);
             // NE PAS effacer sigHighlight à la fermeture : la sélection reste synchronisée sur la carte et à la réouverture
           }
         }}
       >
         <DialogContent
+          hideClose
+          overlayClassName={attrFullscreen ? 'bg-slate-900/45' : 'bg-slate-900/25'}
           className={
             attrFullscreen
-              ? 'w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] h-[calc(100dvh-1rem)] max-h-[calc(100dvh-1rem)] flex flex-col rounded-xl p-4'
-              : 'w-[calc(100vw-1.5rem)] max-w-5xl max-h-[88dvh] flex flex-col rounded-2xl p-4 sm:p-5'
+              ? 'left-0 top-0 translate-x-0 translate-y-0 data-[state=open]:slide-in-from-left-0 data-[state=open]:slide-in-from-top-0 data-[state=closed]:slide-out-to-left-0 data-[state=closed]:slide-out-to-top-0 w-screen max-w-none h-[100dvh] max-h-[100dvh] flex flex-col gap-0 rounded-none sm:rounded-none border-0 p-0 bg-[#f3f4f6] overflow-hidden'
+              : 'w-[calc(100vw-2rem)] max-w-5xl h-[82dvh] max-h-[82dvh] flex flex-col gap-0 rounded-lg sm:rounded-lg border border-slate-300 shadow-2xl p-0 bg-[#f3f4f6] overflow-hidden'
           }
         >
-          <DialogHeader className="shrink-0">
-            <div className="flex flex-wrap items-start justify-between gap-2 pr-6">
-              <div>
-                <DialogTitle className="text-base flex items-center gap-2">
-                  <Table2 className="w-4 h-4 text-[#0b5d3f]" />
-                  <span>Table attributaire - {attrLayer?.name}</span>
-                  {attrLayer?.isTemporary && (
-                    <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
-                      <Clock className="w-3 h-3" />
-                      Temp
-                    </span>
-                  )}
+          {/* Barre de titre logiciel dédiée (séparée des contrôles Windows) */}
+          <DialogHeader className="shrink-0 space-y-0 text-left bg-[#e9edf2] border-b border-slate-300 px-3 py-1.5">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Table2 className="w-4 h-4 text-[#0b5d3f] shrink-0" />
+                <DialogTitle className="text-[13px] font-semibold text-slate-900 truncate leading-tight">
+                  {attrLayer?.name} - Table attributaire
                 </DialogTitle>
-                <DialogDescription className="text-xs">
-                  {attrFeatures.length} entité(s) - {attrLayer?.surfaceHa.toLocaleString('fr-FR')} ha - {attrLayer?.perimeterKm.toLocaleString('fr-FR')} km
-                  {attrSelectedRows.length > 0 && ` - ${attrSelectedRows.length} sélectionnée(s) en jaune sur la carte`}
-                  {attrSyncing && ' - Sauvegarde...'}
+                <DialogDescription className="sr-only">
+                  Table attributaire interactive de la couche {attrLayer?.name}
                 </DialogDescription>
+                {attrLayer?.isTemporary && (
+                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 shrink-0 whitespace-nowrap">
+                    <Clock className="w-2.5 h-2.5" />
+                    Temp
+                  </span>
+                )}
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
                   type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={attrRecalcBusy}
-                  onClick={() => void handleAttrRecalculate()}
-                  className="h-8 px-2.5 text-xs whitespace-nowrap"
-                  title="Calculatrice PostGIS : recalculer surface (ha) et périmètre (km) par entité"
-                >
-                  <Calculator className="w-3.5 h-3.5 mr-1 text-[#0b5d3f]" />
-                  {attrRecalcBusy ? 'Calcul...' : 'Calculatrice ha/km'}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={attrEditMode ? 'default' : 'outline'}
-                  onClick={() => setAttrEditMode((v) => !v)}
-                  className={`h-8 px-2.5 text-xs whitespace-nowrap ${attrEditMode ? 'bg-[#0b5d3f] hover:bg-[#094c33] text-white' : ''}`}
-                >
-                  <Pencil className="w-3.5 h-3.5 mr-1" />
-                  {attrEditMode ? 'Édition active' : 'Modifier'}
-                </Button>
-                {attrEditMode && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setAttrAddingCol('')}
-                    className="h-8 px-2.5 text-xs whitespace-nowrap"
-                  >
-                    <Plus className="w-3.5 h-3.5 mr-1 text-[#0b5d3f]" />
-                    Colonne
-                  </Button>
-                )}
-                {attrSelectedRows.length > 0 && (
-                  <>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => onHighlightChange?.(null)}
-                      className="h-8 px-2.5 text-xs whitespace-nowrap"
-                      title="Désélectionner tout"
-                    >
-                      <QgisDeselectIcon className="w-3.5 h-3.5 mr-1" />
-                      Désélectionner
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        if (!attrLayer) return;
-                        const sel = new Set(attrSelectedRows);
-                        const remaining = attrFeatures.filter((_, i) => !sel.has(i));
-                        commitLayerFeatures(attrLayer, remaining, { immediateSync: true });
-                        onHighlightChange?.(null);
-                        toast({ title: `${sel.size} entité(s) supprimée(s)` });
-                      }}
-                      className="h-8 px-2.5 text-xs text-red-700 border-red-200 hover:bg-red-50 whitespace-nowrap"
-                    >
-                      <Trash2 className="w-3.5 h-3.5 mr-1" />
-                      Suppr. ({attrSelectedRows.length})
-                    </Button>
-                  </>
-                )}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
                   onClick={() => setAttrFullscreen((v) => !v)}
-                  className="h-8 w-8 p-0 shrink-0"
-                  title={attrFullscreen ? 'Réduire' : 'Plein écran'}
+                  className="inline-flex items-center gap-1 h-7 px-2 rounded border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-medium text-slate-700 whitespace-nowrap shrink-0 transition-colors"
+                  title={attrFullscreen ? 'Revenir en mode fenêtré' : 'Passer en plein écran'}
                 >
-                  {attrFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-                </Button>
+                  {attrFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                  <span className="hidden sm:inline">{attrFullscreen ? 'Fenêtré' : 'Plein écran'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void flushPendingGeoJsonPatch();
+                    setAttrLayerId(null);
+                    setAttrRenamingCol(null);
+                    setAttrAddingCol(null);
+                    setAttrSearch('');
+                    setAttrActiveCell(null);
+                  }}
+                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded border border-slate-300 bg-white hover:bg-red-600 hover:text-white hover:border-red-600 text-[11px] font-medium text-slate-800 whitespace-nowrap shrink-0 transition-colors"
+                  title="Fermer la table attributaire (Échap)"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Fermer</span>
+                </button>
               </div>
             </div>
           </DialogHeader>
 
+          {/* Barre d'outils compacte style logiciel QGIS */}
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 bg-[#f8fafc] border-b border-slate-300 px-2 py-1">
+            <div className="flex flex-wrap items-center gap-0.5">
+              {/* Groupe 1 : Édition & Sauvegarde */}
+              <button
+                type="button"
+                onClick={() => setAttrEditMode((v) => !v)}
+                className={`inline-flex items-center justify-center h-7 w-7 rounded border transition-colors ${
+                  attrEditMode
+                    ? 'border-[#0b5d3f] bg-[#0b5d3f] text-white shadow-2xs'
+                    : 'border-transparent hover:border-slate-300 hover:bg-slate-200/70 text-slate-700'
+                }`}
+                title={attrEditMode ? 'Désactiver le mode édition' : 'Basculer en mode édition'}
+              >
+                <Pencil className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={attrSyncing}
+                onClick={() => {
+                  void flushPendingGeoJsonPatch();
+                  toast({ title: 'Modifications enregistrées sur la couche' });
+                }}
+                className="inline-flex items-center justify-center h-7 w-7 rounded border border-transparent hover:border-slate-300 hover:bg-slate-200/70 text-slate-700 disabled:opacity-40 transition-colors"
+                title="Enregistrer les modifications"
+              >
+                {attrSyncing ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0b5d3f]" /> : <Save className="w-3.5 h-3.5" />}
+              </button>
+
+              <span className="w-px h-5 bg-slate-300 mx-1" aria-hidden="true" />
+
+              {/* Groupe 2 : Sélection, Zoom & Suppression */}
+              <button
+                type="button"
+                disabled={attrFeatures.length === 0}
+                onClick={() => {
+                  if (attrLayerId == null) return;
+                  const allIndices = attrFilteredRows.map((r) => r.idx);
+                  onHighlightChange?.(
+                    allIndices.length > 0 ? { layerId: attrLayerId, featureIndices: allIndices, shouldZoom: true } : null
+                  );
+                }}
+                className="inline-flex items-center justify-center h-7 w-7 rounded border border-transparent hover:border-slate-300 hover:bg-slate-200/70 text-slate-700 disabled:opacity-40 transition-colors"
+                title="Tout sélectionner"
+              >
+                <CheckSquare className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={attrSelectedRows.length === 0}
+                onClick={() => onHighlightChange?.(null)}
+                className="inline-flex items-center justify-center h-7 w-7 rounded border border-transparent hover:border-slate-300 hover:bg-slate-200/70 text-slate-700 disabled:opacity-35 transition-colors"
+                title="Désélectionner tout"
+              >
+                <QgisDeselectIcon className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={attrSelectedRows.length === 0}
+                onClick={() => {
+                  if (attrLayerId == null || attrSelectedRows.length === 0) return;
+                  onHighlightChange?.({ layerId: attrLayerId, featureIndices: [...attrSelectedRows], shouldZoom: true });
+                  setAttrFullscreen(false);
+                }}
+                className="inline-flex items-center justify-center h-7 w-7 rounded border border-transparent hover:border-slate-300 hover:bg-slate-200/70 text-slate-700 disabled:opacity-35 transition-colors"
+                title="Zoomer sur les entités sélectionnées"
+              >
+                <ScanSearch className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={attrSelectedRows.length === 0}
+                onClick={() => {
+                  if (!attrLayer || attrSelectedRows.length === 0) return;
+                  const sel = new Set(attrSelectedRows);
+                  const remaining = attrFeatures.filter((_, i) => !sel.has(i));
+                  commitLayerFeatures(attrLayer, remaining, { immediateSync: true });
+                  onHighlightChange?.(null);
+                  setAttrActiveCell(null);
+                  toast({ title: `${sel.size} entité(s) supprimée(s)` });
+                }}
+                className="inline-flex items-center justify-center h-7 w-7 rounded border border-transparent hover:border-red-300 hover:bg-red-50 text-red-600 disabled:opacity-35 transition-colors"
+                title={
+                  attrSelectedRows.length > 0
+                    ? `Supprimer les entités sélectionnées (${attrSelectedRows.length})`
+                    : 'Supprimer les entités sélectionnées'
+                }
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+
+              <span className="w-px h-5 bg-slate-300 mx-1" aria-hidden="true" />
+
+              {/* Groupe 3 : Colonnes & Calculatrice */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (!attrEditMode) setAttrEditMode(true);
+                  setAttrAddingCol('');
+                }}
+                className="inline-flex items-center justify-center h-7 w-7 rounded border border-transparent hover:border-slate-300 hover:bg-slate-200/70 text-[#0b5d3f] transition-colors"
+                title="Nouveau champ (ajouter une colonne)"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                disabled={attrRecalcBusy}
+                onClick={() => void handleAttrRecalculate()}
+                className="inline-flex items-center gap-1 h-7 px-2 rounded border border-transparent hover:border-slate-300 hover:bg-slate-200/70 text-[11px] font-medium text-slate-700 whitespace-nowrap disabled:opacity-45 transition-colors"
+                title="Calculatrice PostGIS : recalculer surface (ha) et périmètre (km) par entité"
+              >
+                {attrRecalcBusy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0b5d3f]" />
+                ) : (
+                  <Calculator className="w-3.5 h-3.5 text-[#0b5d3f]" />
+                )}
+                <span className="hidden md:inline">Calculatrice ha/km</span>
+              </button>
+            </div>
+
+            {/* Recherche rapide dans les attributs */}
+            <div className="relative flex items-center min-w-[160px] max-w-[240px] flex-1 sm:flex-initial">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 pointer-events-none" />
+              <input
+                type="text"
+                value={attrSearch}
+                onChange={(e) => setAttrSearch(e.target.value)}
+                placeholder="Filtrer la table..."
+                className="w-full h-7 pl-7 pr-6 rounded border border-slate-300 bg-white text-[11.5px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#0b5d3f] focus:ring-1 focus:ring-[#0b5d3f]/30"
+              />
+              {attrSearch && (
+                <button
+                  type="button"
+                  onClick={() => setAttrSearch('')}
+                  className="absolute right-1.5 text-slate-400 hover:text-slate-700"
+                  title="Effacer le filtre"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+
           {attrAddingCol !== null && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-2 text-xs shrink-0">
-              <span>Nouvelle colonne :</span>
+            <div className="flex flex-wrap items-center gap-2 border-b border-emerald-200 bg-emerald-50/90 px-3 py-1.5 text-xs shrink-0">
+              <span className="font-medium text-emerald-950">Nouvelle colonne :</span>
               <Input
                 autoFocus
                 value={attrAddingCol}
@@ -2943,11 +3735,12 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
           )}
 
           {attrRenamingCol && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-2 text-xs shrink-0">
-              <span>
+            <div className="flex flex-wrap items-center gap-2 border-b border-emerald-200 bg-emerald-50/90 px-3 py-1.5 text-xs shrink-0">
+              <span className="text-emerald-950">
                 Renommer colonne <strong>{attrRenamingCol.oldName}</strong> en :
               </span>
               <Input
+                autoFocus
                 value={attrRenamingCol.newName}
                 onChange={(e) => setAttrRenamingCol((p) => (p ? { ...p, newName: e.target.value } : null))}
                 className="h-7 w-44 bg-white text-xs"
@@ -2981,26 +3774,36 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
             </div>
           )}
 
-          <div className="flex-1 min-h-0 overflow-auto border rounded-lg">
-            <table className="w-full text-xs">
-              <thead className="bg-slate-100 sticky top-0 z-10">
+          {/* Grille tableur style QGIS (fond blanc propre, colonnes compactes, bordures fines) */}
+          <div className="flex-1 min-h-0 overflow-auto bg-white">
+            <table className="w-max min-w-0 border-collapse text-[12px] select-none">
+              <thead className="sticky top-0 z-10">
                 <tr>
-                  <th className="px-2 py-2 w-10 text-center">
+                  <th className="w-9 min-w-[36px] bg-[#eceef1] border-r border-b border-slate-300 px-1 py-1 text-center font-medium text-slate-600">
                     <input
                       type="checkbox"
-                      checked={attrFeatures.length > 0 && attrSelectedRows.length === attrFeatures.length}
+                      checked={attrFilteredRows.length > 0 && attrSelectedRows.length === attrFilteredRows.length}
                       onChange={(e) => {
                         if (attrLayerId == null) return;
-                        const next = e.target.checked ? attrFeatures.map((_, i) => i) : [];
-                        onHighlightChange?.(next.length > 0 ? { layerId: attrLayerId, featureIndices: next, shouldZoom: true } : null);
+                        const next = e.target.checked ? attrFilteredRows.map((r) => r.idx) : [];
+                        onHighlightChange?.(
+                          next.length > 0 ? { layerId: attrLayerId, featureIndices: next, shouldZoom: true } : null
+                        );
                       }}
+                      title="Tout sélectionner / désélectionner"
+                      className="accent-[#0b5d3f] align-middle"
                     />
                   </th>
-                  <th className="px-2 py-2 text-left font-bold w-10">#</th>
+                  <th className="w-10 min-w-[40px] bg-[#eceef1] border-r border-b border-slate-300 px-1.5 py-1 text-center font-semibold text-slate-600">
+                    #
+                  </th>
                   {attrCols.map((c) => (
-                    <th key={c} className="px-2.5 py-2 text-left font-bold whitespace-nowrap">
-                      <div className="flex items-center gap-1">
-                        <span>{c}</span>
+                    <th
+                      key={c}
+                      className="min-w-[115px] max-w-[260px] bg-[#eceef1] border-r border-b border-slate-300 px-2.5 py-1 text-center font-semibold text-slate-800 whitespace-nowrap"
+                    >
+                      <div className="flex items-center justify-center gap-1">
+                        <span className="truncate" title={c}>{c}</span>
                         {attrEditMode && (
                           <>
                             <button
@@ -3035,51 +3838,91 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y bg-white">
-                {attrFeatures.length === 0 ? (
+              <tbody>
+                {attrFilteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={attrCols.length + 2} className="px-4 py-8 text-center text-slate-400">
-                      Aucune entité restante dans cette couche.
+                    <td colSpan={attrCols.length + 2} className="px-6 py-8 text-center text-slate-400 border-b border-slate-200">
+                      {attrFeatures.length === 0
+                        ? 'Aucune entité restante dans cette couche.'
+                        : 'Aucune entité ne correspond au filtre.'}
                     </td>
                   </tr>
                 ) : (
-                  attrFeatures.slice(0, 300).map((f, idx) => {
+                  attrFilteredRows.slice(0, 500).map(({ feature: f, idx }, displayIdx) => {
                     const isSel = attrSelectedRows.includes(idx);
+                    const zebraBg = displayIdx % 2 === 1 ? 'bg-[#f0f0ee]' : 'bg-white';
                     return (
                       <tr
                         key={idx}
-                        onClick={() => !attrEditMode && toggleAttrRowSelect(idx)}
                         className={
                           isSel
-                            ? 'bg-yellow-200/80 hover:bg-yellow-200 cursor-pointer'
-                            : 'hover:bg-slate-50 cursor-pointer'
+                            ? 'bg-yellow-200/85 hover:bg-yellow-200'
+                            : `${zebraBg} hover:bg-emerald-50/40`
                         }
                       >
-                        <td className="px-2 py-1.5 text-center" onClick={(e) => e.stopPropagation()}>
-                          <input type="checkbox" checked={isSel} onChange={() => toggleAttrRowSelect(idx)} />
+                        <td
+                          className="w-9 bg-[#f3f4f6] border-r border-b border-slate-300 px-1 py-1 text-center"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isSel}
+                            onChange={() => toggleAttrRowSelect(idx)}
+                            className="accent-[#0b5d3f] align-middle cursor-pointer"
+                          />
                         </td>
-                        <td className="px-2 py-1.5 text-slate-500 tabular-nums">{idx + 1}</td>
-                        {attrCols.map((c) => (
-                          <td key={c} className="px-2.5 py-1.5 max-w-[220px]">
-                            {attrEditMode ? (
-                              <Input
-                                value={String((f?.properties as any)?.[c] ?? '')}
-                                onChange={(e) => {
-                                  if (!attrLayer) return;
-                                  const val = e.target.value;
-                                  const next = attrFeatures.map((row, rIdx) =>
-                                    rIdx === idx ? { ...row, properties: { ...(row.properties || {}), [c]: val } } : row
-                                  );
-                                  commitLayerFeatures(attrLayer, next);
-                                }}
-                                onBlur={() => void flushPendingGeoJsonPatch()}
-                                className="h-7 text-xs bg-white min-w-[100px]"
-                              />
-                            ) : (
-                              <span className="block truncate">{String((f?.properties as any)?.[c] ?? '-')}</span>
-                            )}
-                          </td>
-                        ))}
+                        <td
+                          onClick={() => toggleAttrRowSelect(idx)}
+                          className={`w-10 border-r border-b border-slate-300 px-1.5 py-1 text-right tabular-nums text-[11px] cursor-pointer ${
+                            isSel ? 'bg-[#0b5d3f] text-white font-semibold' : 'bg-[#f3f4f6] text-slate-600'
+                          }`}
+                          title="Cliquer pour sélectionner la ligne sur la carte"
+                        >
+                          {idx + 1}
+                        </td>
+                        {attrCols.map((c) => {
+                          const isCellFocused =
+                            attrActiveCell?.rowIdx === idx && attrActiveCell?.col === c;
+                          const cellVal = String((f?.properties as any)?.[c] ?? '');
+                          return (
+                            <td
+                              key={c}
+                              onClick={() => {
+                                setAttrActiveCell({ rowIdx: idx, col: c });
+                                if (!attrEditMode) toggleAttrRowSelect(idx);
+                              }}
+                              onDoubleClick={() => {
+                                setAttrEditMode(true);
+                                setAttrActiveCell({ rowIdx: idx, col: c });
+                              }}
+                              className={`min-w-[115px] max-w-[260px] border-r border-b border-slate-300/90 px-2 py-1 text-slate-900 cursor-cell ${
+                                isCellFocused ? 'ring-2 ring-inset ring-emerald-500 bg-emerald-50/40' : ''
+                              }`}
+                            >
+                              {attrEditMode ? (
+                                <input
+                                  type="text"
+                                  value={cellVal}
+                                  onFocus={() => setAttrActiveCell({ rowIdx: idx, col: c })}
+                                  onChange={(e) => {
+                                    if (!attrLayer) return;
+                                    const val = e.target.value;
+                                    const next = attrFeatures.map((row, rIdx) =>
+                                      rIdx === idx ? { ...row, properties: { ...(row.properties || {}), [c]: val } } : row
+                                    );
+                                    commitLayerFeatures(attrLayer, next);
+                                  }}
+                                  onBlur={() => void flushPendingGeoJsonPatch()}
+                                  className="w-full min-w-[95px] h-5 bg-transparent text-[12px] text-slate-900 focus:outline-none select-text"
+                                />
+                              ) : (
+                                <span className="block truncate leading-snug" title={cellVal || '-'}>
+                                  {cellVal || '-'}
+                                </span>
+                              )}
+                            </td>
+                          );
+                        })}
                       </tr>
                     );
                   })
@@ -3088,21 +3931,31 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
             </table>
           </div>
 
-          <DialogFooter className="shrink-0 gap-2 pt-2 items-center sm:justify-between">
-            <span className="text-[11px] text-slate-500">
-              Les modifications et sélections restent conservées sur la couche après fermeture.
-            </span>
-            <Button
-              type="button"
-              onClick={() => {
-                void flushPendingGeoJsonPatch();
-                setAttrLayerId(null);
-              }}
-              className="bg-[#0b5d3f] hover:bg-[#094c33] text-white whitespace-nowrap"
-            >
-              Fermer
-            </Button>
-          </DialogFooter>
+          {/* Barre d'état fine façon logiciel SIG */}
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 bg-[#e9edf2] border-t border-slate-300 px-3 py-1 text-[11px] text-slate-700">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums">
+              <span>
+                Total : <strong>{attrFeatures.length}</strong>
+              </span>
+              {attrSearch.trim() !== '' && (
+                <span>
+                  Filtrées : <strong>{attrFilteredRows.length}</strong>
+                </span>
+              )}
+              <span>
+                Sélectionnées : <strong className={attrSelectedRows.length > 0 ? 'text-[#0b5d3f]' : ''}>{attrSelectedRows.length}</strong>
+              </span>
+              <span className="hidden sm:inline text-slate-500">
+                {attrLayer?.surfaceHa.toLocaleString('fr-FR')} ha - {attrLayer?.perimeterKm.toLocaleString('fr-FR')} km
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-[10.5px] text-slate-600">
+              <span className={attrEditMode ? 'font-semibold text-[#0b5d3f]' : ''}>
+                {attrEditMode ? 'Mode édition actif (double-clic pour éditer)' : 'Lecture seule (double-clic ou crayon pour modifier)'}
+              </span>
+              {attrSyncing && <span className="text-[#0b5d3f] font-medium">- Sauvegarde...</span>}
+            </div>
+          </div>
         </DialogContent>
       </Dialog>
 

@@ -206,10 +206,14 @@ export default function Header({ hideMenuToggle = false, isPilotage = false, sho
   return (
     <header
       id="app-header"
-      className={`fixed top-0 left-0 right-0 z-[210] ${isDesktopApp ? "h-10" : "h-12"} w-full max-w-full bg-white text-slate-900 border-b border-slate-200/90 px-3 sm:px-4 flex items-center justify-between gap-2 select-none`}
+      className={`fixed top-0 left-0 right-0 z-[210] ${isDesktopApp ? "h-10" : "h-12"} w-full max-w-full bg-white text-slate-900 border-b border-slate-200/90 px-3 sm:px-4 ${
+        showShortcuts
+          ? "flex items-center justify-between gap-2 xl:grid xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]"
+          : "flex items-center justify-between gap-2"
+      } select-none`}
     >
       {/* Gauche : Menu + Drapeau + Marque + Version + Titre de page actif */}
-      <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0">
+      <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 max-w-full shrink-0 xl:shrink xl:justify-self-start">
         {!hideMenuToggle && (
           <button
             type="button"
@@ -246,21 +250,22 @@ export default function Header({ hideMenuToggle = false, isPilotage = false, sho
         />
 
         <div
-          className={`${showShortcuts ? "hidden 2xl:flex max-w-[150px]" : "hidden sm:flex"} items-center gap-1 text-xs sm:text-[13px] font-medium text-slate-600 min-w-0`}
+          className={`${showShortcuts ? "hidden 2xl:flex max-w-[210px]" : "hidden sm:flex"} items-center gap-1 text-xs sm:text-[13px] font-medium text-slate-600 min-w-0`}
+          title={pageTitle}
         >
           <span className="truncate">{pageTitle}</span>
         </div>
       </div>
 
-      {/* Centre : Raccourcis rapides intégrés dans l'en-tête sans changer son épaisseur */}
+      {/* Centre : Raccourcis rapides strictement figés au centre (ne bougent pas selon la longueur du titre) */}
       {showShortcuts && (
-        <div className="hidden md:flex flex-1 min-w-0 items-center justify-center overflow-hidden px-1">
+        <div className="hidden md:flex flex-1 xl:flex-none min-w-0 items-center justify-center overflow-hidden px-1 xl:justify-self-center">
           <Navbar compact={isDesktopApp} />
         </div>
       )}
 
       {/* Droite : Actualiser global unique + Statut réseau Web discret + Menu Compte épuré */}
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-2 shrink-0 xl:justify-self-end">
         {showRefresh && (
           <button
             type="button"

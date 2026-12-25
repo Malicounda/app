@@ -49,6 +49,7 @@ interface HuntingActivity {
   type?: string; // Pour différencier les déclarations d'abattage
   photoAvailable?: boolean;
   activityNumber?: string; // Numéro d'activité pour les déclarations validées
+  sequenceNumber?: number | null; // Numéro chronologique réel (1 = premier abattage)
   reportId?: number; // Ajouté pour correspondre à l'usage
 }
 
@@ -357,6 +358,10 @@ export default function HuntingActivities() {
         ? ((activity as any).id ?? activity.source_id)
         : (activity.source_id ?? (activity as any).id),
       activityNumber: activity.activity_number,
+      sequenceNumber:
+        typeof activity.sequence_number === 'number' && activity.sequence_number > 0
+          ? activity.sequence_number
+          : null,
       source_type: activity.source_type,
       review_notes: (activity as any).review_notes,
       isOptimistic: Boolean(activity.isOptimistic),
@@ -423,6 +428,23 @@ export default function HuntingActivities() {
         return tb - ta;
       });
   }, [filteredActivities]);
+
+  // Nombre total chronologique réel (serveur + prélèvements locaux en attente) pour conserver l'ordre d'abattage même avec la pagination curseur
+  const totalChronoHarvestCount = useMemo(() => {
+    const optimisticCount = sortedActivities.filter((a: any) => a?.isOptimistic).length;
+    const serverTotal = Math.max(
+      carnetOffline.totalActivitiesCount || 0,
+      activities.filter((a: any) => !a?.isOptimistic).length
+    );
+    return Math.max(sortedActivities.length, serverTotal + optimisticCount);
+  }, [sortedActivities, activities, carnetOffline.totalActivitiesCount]);
+
+  const getActivityChronoNumber = (activity: any, index: number): number => {
+    if (typeof activity?.sequenceNumber === 'number' && activity.sequenceNumber > 0) {
+      return activity.sequenceNumber;
+    }
+    return Math.max(1, totalChronoHarvestCount - index);
+  };
 
   // Fonction pour réinitialiser les filtres
   const resetFilters = () => {
@@ -605,9 +627,9 @@ export default function HuntingActivities() {
                               <div key={activity.id} className="bg-gradient-to-r from-amber-100 to-amber-50 rounded-lg p-3 sm:p-6 shadow-md border-l-4 border-amber-600 relative" style={{
                                 backgroundImage: 'repeating-linear-gradient(0deg, transparent, transparent 24px, rgba(139, 69, 19, 0.05) 24px, rgba(139, 69, 19, 0.05) 25px)'
                               }}>
-                                {/* Numéro d'entrée */}
+                                {/* Numéro chronologique réel d'abattage (1 = tout premier prélèvement) */}
                                 <div className="absolute -left-2 -top-2 w-8 h-8 bg-amber-600 text-white rounded-full flex items-center justify-center font-bold text-sm">
-                                  {sortedActivities.length - index}
+                                  {getActivityChronoNumber(activity, index)}
                                 </div>
 
                                 {/* Badge pour indiquer le statut sync / validation */}
@@ -983,9 +1005,9 @@ export default function HuntingActivities() {
                             {primarySpecies.sex}
                           </span>
                         )}
-                        {sortedActivities.length > 1 && (
+                        {totalChronoHarvestCount > 1 && (
                           <span className="inline-flex items-center rounded-full bg-amber-200/80 px-2 py-0.5 text-[11px] font-semibold text-amber-950">
-                            {selectedActivityIndex + 1} / {sortedActivities.length}
+                            N° {getActivityChronoNumber(activity, selectedActivityIndex)} / {totalChronoHarvestCount}
                           </span>
                         )}
                         {activity.isOptimistic && (

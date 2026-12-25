@@ -1,7 +1,6 @@
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import SenegalTricolorBar from '@/components/ui/SenegalTricolorBar';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -116,11 +115,8 @@ export default function CitesLayout({
     <div className="h-[100dvh] overflow-hidden w-full max-w-full flex flex-col bg-slate-50">
       <div
         className="shrink-0 z-30 bg-teal-900 text-white shadow-sm border-b border-teal-800"
-        style={{ paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))' }}
+        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
-        {/* Bandeau tricolore Sénégal avec étoile verte */}
-        <SenegalTricolorBar className="h-1.5" />
-
         <header
           style={{
             paddingLeft: 'var(--app-safe-left)',

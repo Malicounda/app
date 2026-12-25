@@ -801,7 +801,7 @@ const analyzeSchema = z.object({
   targetLayers: z.array(z.string()).min(1, 'Sélectionnez au moins une couche cible active ou téléversée.'),
   targetLabels: z.record(z.string()).optional(),
   inlineTargets: z.record(geoJsonFcSchema).optional(),
-  operation: z.enum(['encroachment', 'intersection', 'clip']).default('encroachment'),
+  operation: z.enum(['encroachment', 'intersection', 'clip', 'difference', 'sym_difference']).default('encroachment'),
   outputColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   saveResult: z.boolean().optional(),
   resultName: z.string().trim().max(120).optional(),
@@ -871,41 +871,78 @@ router.post('/analyze', async (req: Request, res: Response) => {
       if (inlineTargetFc && Array.isArray(inlineTargetFc.features) && inlineTargetFc.features.length > 0) {
         const displayLabel = targetLabels[rawKey] || rawKey;
         const targetGeoStr = JSON.stringify(inlineTargetFc);
-        if (operation === 'clip') {
-          const clipRes = extractRows(
-            await db.execute(sql`
-              WITH work AS (
-                SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))) AS g
-                FROM jsonb_array_elements((${sourceGeoStr}::jsonb)->'features') AS f
-                WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
-              ),
-              refs AS (
-                SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))) AS g
-                FROM jsonb_array_elements((${targetGeoStr}::jsonb)->'features') AS f
-                WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
-              ),
-              diff AS (
-                SELECT ST_MakeValid(CASE WHEN r.g IS NULL THEN w.g ELSE ST_Difference(w.g, r.g) END) AS g
-                FROM work w LEFT JOIN refs r ON true
-                WHERE w.g IS NOT NULL
-              )
-              SELECT
-                ST_AsGeoJSON(g) AS geojson,
-                ${sql.raw(buildAreaHaExpr('g'))} AS area_ha,
-                ${sql.raw(buildPerimKmExpr('g'))} AS perim_km
-              FROM diff
-              WHERE g IS NOT NULL AND NOT ST_IsEmpty(g)
-            `)
+        if (operation === 'difference' || operation === 'sym_difference') {
+          const diffRes = extractRows(
+            await db.execute(
+              operation === 'sym_difference'
+                ? sql`
+                    WITH work AS (
+                      SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))) AS g
+                      FROM jsonb_array_elements((${sourceGeoStr}::jsonb)->'features') AS f
+                      WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+                    ),
+                    refs AS (
+                      SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))) AS g
+                      FROM jsonb_array_elements((${targetGeoStr}::jsonb)->'features') AS f
+                      WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+                    ),
+                    parts AS (
+                      SELECT 'source_only' AS part_kind, ST_MakeValid(CASE WHEN r.g IS NULL THEN w.g ELSE ST_Difference(w.g, r.g) END) AS g
+                      FROM work w LEFT JOIN refs r ON true
+                      WHERE w.g IS NOT NULL
+                      UNION ALL
+                      SELECT 'target_only' AS part_kind, ST_MakeValid(CASE WHEN w.g IS NULL THEN r.g ELSE ST_Difference(r.g, w.g) END) AS g
+                      FROM refs r LEFT JOIN work w ON true
+                      WHERE r.g IS NOT NULL
+                    )
+                    SELECT
+                      part_kind,
+                      ST_AsGeoJSON(g) AS geojson,
+                      ${sql.raw(buildAreaHaExpr('g'))} AS area_ha,
+                      ${sql.raw(buildPerimKmExpr('g'))} AS perim_km
+                    FROM parts
+                    WHERE g IS NOT NULL AND NOT ST_IsEmpty(g)
+                  `
+                : sql`
+                    WITH work AS (
+                      SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))) AS g
+                      FROM jsonb_array_elements((${sourceGeoStr}::jsonb)->'features') AS f
+                      WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+                    ),
+                    refs AS (
+                      SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))) AS g
+                      FROM jsonb_array_elements((${targetGeoStr}::jsonb)->'features') AS f
+                      WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+                    ),
+                    diff AS (
+                      SELECT 'source_only' AS part_kind, ST_MakeValid(CASE WHEN r.g IS NULL THEN w.g ELSE ST_Difference(w.g, r.g) END) AS g
+                      FROM work w LEFT JOIN refs r ON true
+                      WHERE w.g IS NOT NULL
+                    )
+                    SELECT
+                      part_kind,
+                      ST_AsGeoJSON(g) AS geojson,
+                      ${sql.raw(buildAreaHaExpr('g'))} AS area_ha,
+                      ${sql.raw(buildPerimKmExpr('g'))} AS perim_km
+                    FROM diff
+                    WHERE g IS NOT NULL AND NOT ST_IsEmpty(g)
+                  `
+            )
           );
-          for (const r of clipRes) {
+          for (const r of diffRes) {
             if (!r.geojson) continue;
             const areaHa = Number(Number(r.area_ha || 0).toFixed(4));
             const perimKm = Number(Number(r.perim_km || 0).toFixed(4));
+            const isTargetOnly = String(r.part_kind) === 'target_only';
+            const partLabel = isTargetOnly
+              ? `${displayLabel} hors ${baseLayerName}`
+              : `${baseLayerName} hors ${displayLabel}`;
             resultFeatures.push({
               type: 'Feature',
               geometry: JSON.parse(String(r.geojson)),
               properties: {
-                nom: `Découpe - ${displayLabel}`,
+                nom: partLabel,
+                origine: isTargetOnly ? displayLabel : baseLayerName,
                 couche_cible: displayLabel,
                 surface_ha: areaHa,
                 perimetre_km: perimKm,
@@ -914,7 +951,70 @@ router.post('/analyze', async (req: Request, res: Response) => {
             overlaps.push({
               layerKey: rawKey,
               layerLabel: displayLabel,
-              featureName: `Reliquat hors ${displayLabel}`,
+              featureName: partLabel,
+              overlapHa: areaHa,
+              overlapPercent: baseAreaHa > 0 && !isTargetOnly ? Number(((areaHa / baseAreaHa) * 100).toFixed(2)) : 0,
+              perimeterKm: perimKm,
+            });
+          }
+        } else if (operation === 'clip') {
+          // Couper (Clip QGIS) : découpe chaque entité de la couche source selon le masque (contour) de la couche cible
+          const clipRes = extractRows(
+            await db.execute(sql`
+              WITH sfeats AS (
+                SELECT
+                  COALESCE(f->'properties'->>'nom', f->'properties'->>'name', f->'properties'->>'NOM', f->'properties'->>'NAME', ${baseLayerName}) AS feat_name,
+                  COALESCE(f->'properties', '{}'::jsonb) AS feat_props,
+                  ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326))) AS g
+                FROM jsonb_array_elements((${sourceGeoStr}::jsonb)->'features') AS f
+                WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+              ),
+              mask AS (
+                SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))) AS g
+                FROM jsonb_array_elements((${targetGeoStr}::jsonb)->'features') AS f
+                WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+              ),
+              clipped AS (
+                SELECT
+                  s.feat_name,
+                  s.feat_props,
+                  ST_MakeValid(ST_Intersection(s.g, m.g)) AS cg
+                FROM sfeats s, mask m
+                WHERE s.g IS NOT NULL AND m.g IS NOT NULL AND ST_Intersects(s.g, m.g)
+              )
+              SELECT
+                feat_name,
+                feat_props,
+                ST_AsGeoJSON(cg) AS geojson,
+                ${sql.raw(buildAreaHaExpr('cg'))} AS area_ha,
+                ${sql.raw(buildPerimKmExpr('cg'))} AS perim_km
+              FROM clipped
+              WHERE cg IS NOT NULL AND NOT ST_IsEmpty(cg)
+              ORDER BY area_ha DESC
+              LIMIT 200
+            `)
+          );
+          for (const r of clipRes) {
+            if (!r.geojson) continue;
+            const areaHa = Number(Number(r.area_ha || 0).toFixed(4));
+            const perimKm = Number(Number(r.perim_km || 0).toFixed(4));
+            const srcProps = r.feat_props && typeof r.feat_props === 'object' ? (r.feat_props as Record<string, any>) : {};
+            const featLabel = String(r.feat_name || baseLayerName);
+            resultFeatures.push({
+              type: 'Feature',
+              geometry: JSON.parse(String(r.geojson)),
+              properties: {
+                ...srcProps,
+                nom: featLabel,
+                masque_coupe: displayLabel,
+                surface_ha: areaHa,
+                perimetre_km: perimKm,
+              },
+            });
+            overlaps.push({
+              layerKey: rawKey,
+              layerLabel: displayLabel,
+              featureName: featLabel,
               overlapHa: areaHa,
               overlapPercent: baseAreaHa > 0 ? Number(((areaHa / baseAreaHa) * 100).toFixed(2)) : 0,
               perimeterKm: perimKm,
@@ -1047,41 +1147,78 @@ router.post('/analyze', async (req: Request, res: Response) => {
 
       const normGeom = buildNormalizedGeomExpr(geomExpr);
 
-      if (operation === 'clip') {
-        const clipRes = extractRows(
-          await db.execute(sql`
-            WITH work AS (
-              SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))) AS g
-              FROM jsonb_array_elements((${sourceGeoStr}::jsonb)->'features') AS f
-              WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
-            ),
-            refs AS (
-              SELECT ST_UnaryUnion(ST_Collect(${sql.raw(normGeom)})) AS g
-              FROM ${sql.raw(tableName)} t, work w
-              WHERE ${sql.raw(notNullExpr)} AND (${sql.raw(extraWhere)}) AND w.g IS NOT NULL AND ST_Intersects(${sql.raw(normGeom)}, w.g)
-            ),
-            diff AS (
-              SELECT ST_MakeValid(CASE WHEN r.g IS NULL THEN w.g ELSE ST_Difference(w.g, r.g) END) AS g
-              FROM work w LEFT JOIN refs r ON true
-              WHERE w.g IS NOT NULL
-            )
-            SELECT
-              ST_AsGeoJSON(g) AS geojson,
-              ${sql.raw(buildAreaHaExpr('g'))} AS area_ha,
-              ${sql.raw(buildPerimKmExpr('g'))} AS perim_km
-            FROM diff
-            WHERE g IS NOT NULL AND NOT ST_IsEmpty(g)
-          `)
+      if (operation === 'difference' || operation === 'sym_difference') {
+        const diffRes = extractRows(
+          await db.execute(
+            operation === 'sym_difference'
+              ? sql`
+                  WITH work AS (
+                    SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))) AS g
+                    FROM jsonb_array_elements((${sourceGeoStr}::jsonb)->'features') AS f
+                    WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+                  ),
+                  refs AS (
+                    SELECT ST_UnaryUnion(ST_Collect(${sql.raw(normGeom)})) AS g
+                    FROM ${sql.raw(tableName)} t, work w
+                    WHERE ${sql.raw(notNullExpr)} AND (${sql.raw(extraWhere)}) AND w.g IS NOT NULL AND ST_Intersects(${sql.raw(normGeom)}, w.g)
+                  ),
+                  parts AS (
+                    SELECT 'source_only' AS part_kind, ST_MakeValid(CASE WHEN r.g IS NULL THEN w.g ELSE ST_Difference(w.g, r.g) END) AS g
+                    FROM work w LEFT JOIN refs r ON true
+                    WHERE w.g IS NOT NULL
+                    UNION ALL
+                    SELECT 'target_only' AS part_kind, ST_MakeValid(CASE WHEN w.g IS NULL THEN r.g ELSE ST_Difference(r.g, w.g) END) AS g
+                    FROM refs r LEFT JOIN work w ON true
+                    WHERE r.g IS NOT NULL
+                  )
+                  SELECT
+                    part_kind,
+                    ST_AsGeoJSON(g) AS geojson,
+                    ${sql.raw(buildAreaHaExpr('g'))} AS area_ha,
+                    ${sql.raw(buildPerimKmExpr('g'))} AS perim_km
+                  FROM parts
+                  WHERE g IS NOT NULL AND NOT ST_IsEmpty(g)
+                `
+              : sql`
+                  WITH work AS (
+                    SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))) AS g
+                    FROM jsonb_array_elements((${sourceGeoStr}::jsonb)->'features') AS f
+                    WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+                  ),
+                  refs AS (
+                    SELECT ST_UnaryUnion(ST_Collect(${sql.raw(normGeom)})) AS g
+                    FROM ${sql.raw(tableName)} t, work w
+                    WHERE ${sql.raw(notNullExpr)} AND (${sql.raw(extraWhere)}) AND w.g IS NOT NULL AND ST_Intersects(${sql.raw(normGeom)}, w.g)
+                  ),
+                  diff AS (
+                    SELECT 'source_only' AS part_kind, ST_MakeValid(CASE WHEN r.g IS NULL THEN w.g ELSE ST_Difference(w.g, r.g) END) AS g
+                    FROM work w LEFT JOIN refs r ON true
+                    WHERE w.g IS NOT NULL
+                  )
+                  SELECT
+                    part_kind,
+                    ST_AsGeoJSON(g) AS geojson,
+                    ${sql.raw(buildAreaHaExpr('g'))} AS area_ha,
+                    ${sql.raw(buildPerimKmExpr('g'))} AS perim_km
+                  FROM diff
+                  WHERE g IS NOT NULL AND NOT ST_IsEmpty(g)
+                `
+          )
         );
-        for (const r of clipRes) {
+        for (const r of diffRes) {
           if (!r.geojson) continue;
           const areaHa = Number(Number(r.area_ha || 0).toFixed(4));
           const perimKm = Number(Number(r.perim_km || 0).toFixed(4));
+          const isTargetOnly = String(r.part_kind) === 'target_only';
+          const partLabel = isTargetOnly
+            ? `${displayLabel} hors ${baseLayerName}`
+            : `${baseLayerName} hors ${displayLabel}`;
           resultFeatures.push({
             type: 'Feature',
             geometry: JSON.parse(String(r.geojson)),
             properties: {
-              nom: `Découpe - ${displayLabel}`,
+              nom: partLabel,
+              origine: isTargetOnly ? displayLabel : baseLayerName,
               couche_cible: displayLabel,
               surface_ha: areaHa,
               perimetre_km: perimKm,
@@ -1090,7 +1227,73 @@ router.post('/analyze', async (req: Request, res: Response) => {
           overlaps.push({
             layerKey: rawKey,
             layerLabel: displayLabel,
-            featureName: `Reliquat hors ${displayLabel}`,
+            featureName: partLabel,
+            overlapHa: areaHa,
+            overlapPercent: baseAreaHa > 0 && !isTargetOnly ? Number(((areaHa / baseAreaHa) * 100).toFixed(2)) : 0,
+            perimeterKm: perimKm,
+          });
+        }
+      } else if (operation === 'clip') {
+        // Couper (Clip QGIS) : garde la portion de chaque entité source située à l'intérieur du contour de la cible
+        const clipRes = extractRows(
+          await db.execute(sql`
+            WITH sfeats AS (
+              SELECT
+                COALESCE(f->'properties'->>'nom', f->'properties'->>'name', f->'properties'->>'NOM', f->'properties'->>'NAME', ${baseLayerName}) AS feat_name,
+                COALESCE(f->'properties', '{}'::jsonb) AS feat_props,
+                ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326))) AS g
+              FROM jsonb_array_elements((${sourceGeoStr}::jsonb)->'features') AS f
+              WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+            ),
+            work AS (
+              SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(g))) AS g FROM sfeats
+            ),
+            mask AS (
+              SELECT ST_UnaryUnion(ST_Collect(${sql.raw(normGeom)})) AS g
+              FROM ${sql.raw(tableName)} t, work w
+              WHERE ${sql.raw(notNullExpr)} AND (${sql.raw(extraWhere)}) AND w.g IS NOT NULL AND ST_Intersects(${sql.raw(normGeom)}, w.g)
+            ),
+            clipped AS (
+              SELECT
+                s.feat_name,
+                s.feat_props,
+                ST_MakeValid(ST_Intersection(s.g, m.g)) AS cg
+              FROM sfeats s, mask m
+              WHERE s.g IS NOT NULL AND m.g IS NOT NULL AND ST_Intersects(s.g, m.g)
+            )
+            SELECT
+              feat_name,
+              feat_props,
+              ST_AsGeoJSON(cg) AS geojson,
+              ${sql.raw(buildAreaHaExpr('cg'))} AS area_ha,
+              ${sql.raw(buildPerimKmExpr('cg'))} AS perim_km
+            FROM clipped
+            WHERE cg IS NOT NULL AND NOT ST_IsEmpty(cg)
+            ORDER BY area_ha DESC
+            LIMIT 200
+          `)
+        );
+        for (const r of clipRes) {
+          if (!r.geojson) continue;
+          const areaHa = Number(Number(r.area_ha || 0).toFixed(4));
+          const perimKm = Number(Number(r.perim_km || 0).toFixed(4));
+          const srcProps = r.feat_props && typeof r.feat_props === 'object' ? (r.feat_props as Record<string, any>) : {};
+          const featLabel = String(r.feat_name || baseLayerName);
+          resultFeatures.push({
+            type: 'Feature',
+            geometry: JSON.parse(String(r.geojson)),
+            properties: {
+              ...srcProps,
+              nom: featLabel,
+              masque_coupe: displayLabel,
+              surface_ha: areaHa,
+              perimetre_km: perimKm,
+            },
+          });
+          overlaps.push({
+            layerKey: rawKey,
+            layerLabel: displayLabel,
+            featureName: featLabel,
             overlapHa: areaHa,
             overlapPercent: baseAreaHa > 0 ? Number(((areaHa / baseAreaHa) * 100).toFixed(2)) : 0,
             perimeterKm: perimKm,
@@ -1160,7 +1363,14 @@ router.post('/analyze', async (req: Request, res: Response) => {
       const resultCollection = { type: 'FeatureCollection', features: resultFeatures };
       const geojsonStr = JSON.stringify(resultCollection);
       const metrics = await computeMetricsFromGeoJson(geojsonStr);
-      const opLabel = operation === 'clip' ? 'Découpe' : operation === 'intersection' ? 'Intersection' : 'Empiètement';
+      const opLabel =
+        operation === 'clip'
+          ? 'Couper'
+          : operation === 'difference' || operation === 'sym_difference'
+            ? 'Différence'
+            : operation === 'intersection'
+              ? 'Intersection'
+              : 'Empiètement';
       const finalName = (resultName?.trim() || `${opLabel} - ${baseLayerName}`).slice(0, 120);
 
       const ins = await db.execute(sql`

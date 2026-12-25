@@ -18,6 +18,7 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { SplashScreen } from "@/components/ui/SplashScreen";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "@/hooks/use-toast";
 import { getHomePage } from "@/utils/navigation";
@@ -159,7 +160,7 @@ export default function AlerteLogin() {
     }
   };
 
-  if (isAuthenticated) return null;
+  if (isAuthenticated) return <SplashScreen message="Connexion en cours..." />;
   if (
     !isApk &&
     !isDomainsLoading &&

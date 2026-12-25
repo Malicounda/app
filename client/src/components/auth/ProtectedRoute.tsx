@@ -1,4 +1,5 @@
 import { useAuth } from "@/contexts/AuthContext";
+import PageLoader from "@/components/ui/PageLoader";
 import { useNavMenuPolicy } from "@/hooks/useNavMenuPolicy";
 import { getHomePage, getUserSubType, isSectorSubRole, isUserSuperAdmin } from "@/utils/navigation";
 import { ReactNode, useEffect } from "react";
@@ -210,7 +211,7 @@ export function ProtectedRoute({
         </div>
       );
     }
-    return null;
+    return <PageLoader />;
   }
 
   return <>{children}</>;

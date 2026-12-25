@@ -168,6 +168,10 @@ export default function RolesMetierPage() {
   const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
   const [switchingRoleId, setSwitchingRoleId] = useState<number | null>(null);
 
+  const [createRoleDialogOpen, setCreateRoleDialogOpen] = useState(false);
+  const [newRoleScope, setNewRoleScope] = useState<TerritorialScope>(null);
+  const [newRoleDomains, setNewRoleDomains] = useState<string[]>(["ALL"]);
+  const [newRoleProfile, setNewRoleProfile] = useState<RoleProfileType>("standard");
   const [editingRole, setEditingRole] = useState<RoleMetier | null>(null);
   const [editRoleLabel, setEditRoleLabel] = useState("");
   const [editRoleCode, setEditRoleCode] = useState("");
@@ -175,6 +179,7 @@ export default function RolesMetierPage() {
   const [roleToDelete, setRoleToDelete] = useState<RoleMetier | null>(null);
 
   // ── Grade states ─────────────────────────────────────────────────────────────
+  const [createGradeDialogOpen, setCreateGradeDialogOpen] = useState(false);
   const [newGradeLabel, setNewGradeLabel] = useState("");
   const [gradeSearch, setGradeSearch] = useState("");
   const [editingGrade, setEditingGrade] = useState<AgentGrade | null>(null);
@@ -189,15 +194,42 @@ export default function RolesMetierPage() {
       const labelFr = newRoleLabel.trim().replace(/\s+/g, " ");
       const code = labelToCode(labelFr);
       if (!labelFr || !code) throw new Error("Veuillez saisir un nom de rôle valide.");
-      return apiRequest<RoleMetier>({
+      const created = await apiRequest<RoleMetier>({
         url: "/api/roles-metier",
         method: "POST",
         data: { code, labelFr, isActive: true },
       });
+      if (created?.id) {
+        if (newRoleScope) {
+          await apiRequest({
+            url: `/api/roles-metier/${created.id}/pilotage`,
+            method: "PATCH",
+            data: {
+              territorialScope: newRoleScope,
+              pilotageDomains: newRoleDomains.length > 0 ? newRoleDomains : ["ALL"],
+            },
+          });
+        }
+        if (newRoleProfile === "supervisor") {
+          await apiRequest({
+            url: `/api/roles-metier/${created.id}/supervisor`,
+            method: "PATCH",
+            data: { isSupervisor: true },
+          });
+        }
+      }
+      return created;
     },
     onSuccess: async () => {
       setNewRoleLabel("");
-      await qc.invalidateQueries({ queryKey: ["/api/roles-metier"] });
+      setNewRoleScope(null);
+      setNewRoleDomains(["ALL"]);
+      setNewRoleProfile("standard");
+      setCreateRoleDialogOpen(false);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["/api/roles-metier"] }),
+        qc.invalidateQueries({ queryKey: ["/api/agents"] }),
+      ]);
       toast({ title: "Rôle métier ajouté", description: "Il est immédiatement disponible dans la liste." });
     },
     onError: (e: any) => {
@@ -365,6 +397,7 @@ export default function RolesMetierPage() {
     },
     onSuccess: async () => {
       setNewGradeLabel("");
+      setCreateGradeDialogOpen(false);
       await qc.invalidateQueries({ queryKey: ["/api/agent-grades"] });
       toast({ title: "Grade ajouté" });
     },
@@ -505,57 +538,10 @@ export default function RolesMetierPage() {
       {/* ══════════════════ ONGLET 1 : RÔLES MÉTIER ══════════════════ */}
       {activeTab === "roles" && (
         <div className="space-y-4">
-          {/* Barre de création rapide en 1 champ naturel */}
-          <Card>
-            <CardContent className="p-4">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (newRoleLabel.trim() && previewRoleCode && !createRoleMutation.isPending) {
-                    createRoleMutation.mutate();
-                  }
-                }}
-                className="flex flex-col sm:flex-row sm:items-end gap-3"
-              >
-                <div className="flex-1 space-y-1.5 min-w-0">
-                  <Label htmlFor="new-role-label" className="text-sm font-medium">
-                    Ajouter un nouveau rôle métier
-                  </Label>
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                    <Input
-                      id="new-role-label"
-                      value={newRoleLabel}
-                      onChange={(e) => setNewRoleLabel(e.target.value)}
-                      placeholder="Ex. : Chef de division, Garde forestier, Adjoint secteur..."
-                      className="flex-1"
-                    />
-                    {previewRoleCode && (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2.5 py-1.5 text-xs font-mono text-muted-foreground shrink-0 max-w-full truncate">
-                        Code : {previewRoleCode}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <Button
-                  type="submit"
-                  disabled={createRoleMutation.isPending || !newRoleLabel.trim() || !previewRoleCode}
-                  className="gap-1.5 shrink-0 bg-emerald-700 hover:bg-emerald-800 text-white"
-                >
-                  {createRoleMutation.isPending ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Plus className="h-4 w-4" />
-                  )}
-                  Ajouter le rôle
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-
           {/* Tableau unifié des Rôles métier */}
           <Card className="min-w-0 overflow-hidden">
             <CardContent className="p-4 space-y-4">
-              {/* Barre outils : filtres + recherche + actions groupées */}
+              {/* Barre outils : filtres + bouton Ajouter un rôle + recherche */}
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(
@@ -580,6 +566,21 @@ export default function RolesMetierPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      setNewRoleLabel("");
+                      setNewRoleScope(null);
+                      setNewRoleDomains(["ALL"]);
+                      setNewRoleProfile("standard");
+                      setCreateRoleDialogOpen(true);
+                    }}
+                    className="h-8 px-3 gap-1.5 text-xs font-medium bg-[#0b5d3f] hover:bg-[#094a32] text-white whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Ajouter un rôle
+                  </Button>
                   <div className="relative flex-1 sm:flex-none sm:w-64">
                     <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                     <Input
@@ -800,61 +801,27 @@ export default function RolesMetierPage() {
       {/* ══════════════════ ONGLET 2 : GRADES ══════════════════ */}
       {activeTab === "grades" && (
         <div className="space-y-4">
-          {/* Barre d'ajout rapide d'un grade */}
-          <Card>
-            <CardContent className="p-4">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (newGradeLabel.trim() && previewGradeCode && !createGradeMutation.isPending) {
-                    createGradeMutation.mutate();
-                  }
-                }}
-                className="flex flex-col sm:flex-row sm:items-end gap-3"
-              >
-                <div className="flex-1 space-y-1.5 min-w-0">
-                  <Label htmlFor="new-grade-label" className="text-sm font-medium">
-                    Ajouter un grade (affiché dans les fiches agents)
-                  </Label>
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                    <Input
-                      id="new-grade-label"
-                      value={newGradeLabel}
-                      onChange={(e) => setNewGradeLabel(e.target.value)}
-                      placeholder="Ex. : Sous-lieutenant, Capitaine, FRG..."
-                      className="flex-1"
-                    />
-                    {previewGradeCode && (
-                      <span className="inline-flex items-center rounded-md bg-muted px-2.5 py-1.5 text-xs font-mono text-muted-foreground shrink-0">
-                        Code : {previewGradeCode}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <Button
-                  type="submit"
-                  disabled={createGradeMutation.isPending || !newGradeLabel.trim() || !previewGradeCode}
-                  className="gap-1.5 shrink-0 bg-emerald-700 hover:bg-emerald-800 text-white"
-                >
-                  {createGradeMutation.isPending ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Plus className="h-4 w-4" />
-                  )}
-                  Ajouter le grade
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-
-          {/* Liste des grades avec recherche, modification et suppression confirmée */}
+          {/* Liste des grades avec recherche, ajout modal, modification et suppression confirmée */}
           <Card className="min-w-0 overflow-hidden">
             <CardContent className="p-4 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="text-sm font-medium text-muted-foreground">
                   {grades.length} grade{grades.length > 1 ? "s" : ""} disponible{grades.length > 1 ? "s" : ""} dans les listes déroulantes agents
                 </div>
-                <div className="relative w-full sm:w-64">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      setNewGradeLabel("");
+                      setCreateGradeDialogOpen(true);
+                    }}
+                    className="h-8 px-3 gap-1.5 text-xs font-medium bg-[#0b5d3f] hover:bg-[#094a32] text-white whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Ajouter un grade
+                  </Button>
+                  <div className="relative w-full sm:w-64">
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   <Input
                     value={gradeSearch}
@@ -862,16 +829,17 @@ export default function RolesMetierPage() {
                     placeholder="Rechercher un grade..."
                     className="h-8 pl-8 pr-7 text-sm"
                   />
-                  {gradeSearch && (
-                    <button
-                      type="button"
-                      onClick={() => setGradeSearch("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                      aria-label="Effacer"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+                    {gradeSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setGradeSearch("")}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                        aria-label="Effacer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -1179,6 +1147,251 @@ export default function RolesMetierPage() {
               Fermer
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal de création d'un nouveau rôle métier */}
+      <Dialog open={createRoleDialogOpen} onOpenChange={setCreateRoleDialogOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-lg p-0 overflow-hidden">
+          <div className="bg-slate-50 border-b px-6 py-4">
+            <DialogHeader className="text-left space-y-1">
+              <DialogTitle className="flex items-center gap-2 text-base font-bold text-slate-900">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#0b5d3f]/10 text-[#0b5d3f] shrink-0">
+                  <Briefcase className="h-4 w-4" />
+                </span>
+                Ajouter un nouveau rôle métier
+              </DialogTitle>
+              <DialogDescription className="text-xs text-slate-500">
+                Définissez l&apos;intitulé de la fonction, sa portée KPI éventuelle et son mode d&apos;affichage Alerte.
+              </DialogDescription>
+            </DialogHeader>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (newRoleLabel.trim() && previewRoleCode && !createRoleMutation.isPending) {
+                createRoleMutation.mutate();
+              }
+            }}
+            className="px-6 py-5 space-y-4"
+          >
+            <div className="space-y-1.5">
+              <Label htmlFor="modal-new-role-label" className="text-xs font-semibold text-slate-700">
+                Intitulé du rôle métier <span className="text-red-500">*</span>
+              </Label>
+              <Input
+                id="modal-new-role-label"
+                value={newRoleLabel}
+                onChange={(e) => setNewRoleLabel(e.target.value)}
+                placeholder="Ex. : Chef de division, Garde forestier, Adjoint secteur..."
+                autoFocus
+              />
+              {previewRoleCode && (
+                <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground pt-0.5">
+                  <span>Code généré automatiquement :</span>
+                  <span className="inline-flex items-center rounded bg-slate-100 border border-slate-200 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                    {previewRoleCode}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-slate-700">
+                  Portée KPI (Pilotage Web)
+                </Label>
+                <Select
+                  value={newRoleScope ?? "none"}
+                  onValueChange={(v) => {
+                    const nextScope = v === "none" ? null : (v as TerritorialScope);
+                    setNewRoleScope(nextScope);
+                    if (nextScope && newRoleDomains.length === 0) {
+                      setNewRoleDomains(["ALL"]);
+                    }
+                  }}
+                >
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue placeholder="Aucun pilotage KPI" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Aucun pilotage KPI</SelectItem>
+                    <SelectItem value="national">National (Tout le pays)</SelectItem>
+                    <SelectItem value="regional">Régional (Sa Région)</SelectItem>
+                    <SelectItem value="departemental">Départemental (Son Secteur)</SelectItem>
+                    <SelectItem value="arrondissement">Arrondissement (Sous-Secteur)</SelectItem>
+                    <SelectItem value="communal">Communal (Sa Commune)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-slate-700">Mode Alerte</Label>
+                <div className="inline-flex w-full items-center rounded-lg border bg-slate-50 p-0.5 h-9">
+                  <button
+                    type="button"
+                    onClick={() => setNewRoleProfile("standard")}
+                    className={`flex-1 h-full rounded-md text-xs font-medium transition-all ${
+                      newRoleProfile === "standard"
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-500 hover:text-slate-800"
+                    }`}
+                  >
+                    Standard
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewRoleProfile("supervisor")}
+                    className={`flex-1 h-full rounded-md text-xs font-medium transition-all ${
+                      newRoleProfile === "supervisor"
+                        ? "bg-blue-600 text-white shadow-xs"
+                        : "text-slate-500 hover:text-slate-800"
+                    }`}
+                  >
+                    Superviseur
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {newRoleScope && (
+              <div className="space-y-1.5 rounded-xl border border-teal-100 bg-teal-50/40 p-3">
+                <Label className="text-xs font-semibold text-teal-900">
+                  Domaines consultables en Pilotage KPI
+                </Label>
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {domainChoices.map((d) => {
+                    const isAll = newRoleDomains.includes("ALL");
+                    const selected = d.key === "ALL" ? isAll : isAll || newRoleDomains.includes(d.key);
+                    return (
+                      <button
+                        key={d.key}
+                        type="button"
+                        onClick={() => {
+                          const specificKeys = domainChoices.filter((x) => x.key !== "ALL").map((x) => x.key);
+                          if (d.key === "ALL") {
+                            setNewRoleDomains(["ALL"]);
+                            return;
+                          }
+                          const base = isAll ? specificKeys : newRoleDomains.filter((k) => k !== "ALL");
+                          const toggled = base.includes(d.key) ? base.filter((k) => k !== d.key) : [...base, d.key];
+                          if (toggled.length === 0 || toggled.length >= specificKeys.length) {
+                            setNewRoleDomains(["ALL"]);
+                          } else {
+                            setNewRoleDomains(toggled);
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors border ${
+                          selected
+                            ? "bg-teal-700 text-white border-teal-700"
+                            : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <DialogFooter className="pt-2 border-t gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setCreateRoleDialogOpen(false)}
+                disabled={createRoleMutation.isPending}
+              >
+                Annuler
+              </Button>
+              <Button
+                type="submit"
+                disabled={createRoleMutation.isPending || !newRoleLabel.trim() || !previewRoleCode}
+                className="gap-1.5 bg-[#0b5d3f] hover:bg-[#094a32] text-white"
+              >
+                {createRoleMutation.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Plus className="h-4 w-4" />
+                )}
+                Ajouter le rôle
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal de création d'un nouveau grade */}
+      <Dialog open={createGradeDialogOpen} onOpenChange={setCreateGradeDialogOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-md p-0 overflow-hidden">
+          <div className="bg-slate-50 border-b px-6 py-4">
+            <DialogHeader className="text-left space-y-1">
+              <DialogTitle className="flex items-center gap-2 text-base font-bold text-slate-900">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#0b5d3f]/10 text-[#0b5d3f] shrink-0">
+                  <Award className="h-4 w-4" />
+                </span>
+                Ajouter un grade
+              </DialogTitle>
+              <DialogDescription className="text-xs text-slate-500">
+                Ce grade sera immédiatement disponible dans les fiches et formulaires agents.
+              </DialogDescription>
+            </DialogHeader>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (newGradeLabel.trim() && previewGradeCode && !createGradeMutation.isPending) {
+                createGradeMutation.mutate();
+              }
+            }}
+            className="px-6 py-5 space-y-4"
+          >
+            <div className="space-y-1.5">
+              <Label htmlFor="modal-new-grade-label" className="text-xs font-semibold text-slate-700">
+                Intitulé du grade <span className="text-red-500">*</span>
+              </Label>
+              <Input
+                id="modal-new-grade-label"
+                value={newGradeLabel}
+                onChange={(e) => setNewGradeLabel(e.target.value)}
+                placeholder="Ex. : Sous-lieutenant, Capitaine, FRG..."
+                autoFocus
+              />
+              {previewGradeCode && (
+                <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground pt-0.5">
+                  <span>Code généré :</span>
+                  <span className="inline-flex items-center rounded bg-slate-100 border border-slate-200 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                    {previewGradeCode}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <DialogFooter className="pt-2 border-t gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setCreateGradeDialogOpen(false)}
+                disabled={createGradeMutation.isPending}
+              >
+                Annuler
+              </Button>
+              <Button
+                type="submit"
+                disabled={createGradeMutation.isPending || !newGradeLabel.trim() || !previewGradeCode}
+                className="gap-1.5 bg-[#0b5d3f] hover:bg-[#094a32] text-white"
+              >
+                {createGradeMutation.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Plus className="h-4 w-4" />
+                )}
+                Ajouter le grade
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>
