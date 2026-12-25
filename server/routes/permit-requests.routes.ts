@@ -34,16 +34,33 @@ type RequestParams = {
   status?: string;
 };
 
-import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { isAdminAgentOrSubAgent, isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
 
 const router = Router();
 router.use(isAuthenticated, checkDomain('CHASSE'));
 
-// Récupérer toutes les demandes de permis (avec infos chasseur et utilisateur)
+// Récupérer les demandes de permis (toutes pour staff, uniquement les siennes pour un chasseur)
 router.get('/', isAuthenticated, async (req, res) => {
   try {
-    const requests = await db
+    const reqUser: any = req.user || {};
+    const roleLower = String(reqUser.role || '').toLowerCase();
+    const isStaff =
+      Boolean(reqUser.isSuperAdmin) ||
+      ['admin', 'superadmin', 'super_admin', 'agent', 'sub-agent'].includes(roleLower);
+    let hunterScopeId: number | null = null;
+    if (!isStaff) {
+      hunterScopeId = Number(reqUser.hunterId || reqUser.hunter_id || 0) || null;
+      if (!hunterScopeId && reqUser.id) {
+        const uRows = await db.select({ hunterId: users.hunterId }).from(users).where(eq(users.id, Number(reqUser.id))).limit(1);
+        hunterScopeId = Number(uRows[0]?.hunterId || 0) || null;
+      }
+      if (!hunterScopeId) {
+        return res.json([]);
+      }
+    }
+
+    const baseQuery = db
       .select({
         id: permitRequests.id,
         userId: permitRequests.userId,
@@ -67,8 +84,11 @@ router.get('/', isAuthenticated, async (req, res) => {
       })
       .from(permitRequests)
       .leftJoin(hunters, eq(permitRequests.hunterId, hunters.id))
-      .leftJoin(users, eq(permitRequests.userId, users.id))
-      .orderBy(desc(permitRequests.createdAt));
+      .leftJoin(users, eq(permitRequests.userId, users.id));
+
+    const requests = hunterScopeId
+      ? await baseQuery.where(eq(permitRequests.hunterId, hunterScopeId)).orderBy(desc(permitRequests.createdAt))
+      : await baseQuery.orderBy(desc(permitRequests.createdAt));
 
     res.json(requests);
   } catch (error) {
@@ -77,8 +97,8 @@ router.get('/', isAuthenticated, async (req, res) => {
   }
 });
 
-// Route pour traiter une demande de permis (approuver/rejeter)
-router.post('/:requestId/process', isAuthenticated, async (req, res) => {
+// Route pour traiter une demande de permis (approuver/rejeter - staff uniquement)
+router.post('/:requestId/process', isAuthenticated, isAdminAgentOrSubAgent, async (req, res) => {
   try {
     const { requestId } = req.params;
     const { action } = req.body;
@@ -266,8 +286,8 @@ router.post<RequestParams, any, any, any>(
     }
   });
 
-// Approuver une demande
-router.post('/:requestId/approve', isAuthenticated, async (req, res) => {
+// Approuver une demande (staff uniquement)
+router.post('/:requestId/approve', isAuthenticated, isAdminAgentOrSubAgent, async (req, res) => {
   try {
     const { requestId } = req.params;
     await db.update(permitRequests).set({ status: 'approved', updatedAt: new Date() } as any).where(eq(permitRequests.id, parseInt(requestId)));
@@ -278,8 +298,8 @@ router.post('/:requestId/approve', isAuthenticated, async (req, res) => {
   }
 });
 
-// Rejeter une demande
-router.post('/:requestId/reject', isAuthenticated, async (req, res) => {
+// Rejeter une demande (staff uniquement)
+router.post('/:requestId/reject', isAuthenticated, isAdminAgentOrSubAgent, async (req, res) => {
   try {
     const { requestId } = req.params;
     await db.update(permitRequests).set({ status: 'rejected', updatedAt: new Date() } as any).where(eq(permitRequests.id, parseInt(requestId)));
@@ -290,8 +310,8 @@ router.post('/:requestId/reject', isAuthenticated, async (req, res) => {
   }
 });
 
-// Réexaminer une demande
-router.post('/:requestId/reexamine', isAuthenticated, async (req, res) => {
+// Réexaminer une demande (staff uniquement)
+router.post('/:requestId/reexamine', isAuthenticated, isAdminAgentOrSubAgent, async (req, res) => {
   try {
     const { requestId } = req.params;
     await db.update(permitRequests).set({ status: 'pending', updatedAt: new Date() } as any).where(eq(permitRequests.id, parseInt(requestId)));
@@ -302,8 +322,8 @@ router.post('/:requestId/reexamine', isAuthenticated, async (req, res) => {
   }
 });
 
-// Délivrer le permis
-router.post('/:requestId/deliver', isAuthenticated, async (req, res) => {
+// Délivrer le permis (staff uniquement)
+router.post('/:requestId/deliver', isAuthenticated, isAdminAgentOrSubAgent, async (req, res) => {
   try {
     const { requestId } = req.params;
     await db.update(permitRequests).set({ status: 'delivered', updatedAt: new Date() } as any).where(eq(permitRequests.id, parseInt(requestId)));
@@ -314,11 +334,31 @@ router.post('/:requestId/deliver', isAuthenticated, async (req, res) => {
   }
 });
 
-// Supprimer une demande
+// Supprimer une demande (staff ou chasseur propriétaire uniquement si brouillon/en attente)
 router.delete('/:requestId', isAuthenticated, async (req, res) => {
   try {
-    const { requestId } = req.params;
-    await db.delete(permitRequests).where(eq(permitRequests.id, parseInt(requestId)));
+    const requestIdNum = parseInt(req.params.requestId, 10);
+    if (!Number.isInteger(requestIdNum) || requestIdNum <= 0) {
+      return res.status(400).json({ message: 'ID demande invalide' });
+    }
+    const reqUser: any = req.user || {};
+    const roleLower = String(reqUser.role || '').toLowerCase();
+    const isStaff =
+      Boolean(reqUser.isSuperAdmin) ||
+      ['admin', 'superadmin', 'super_admin', 'agent', 'sub-agent'].includes(roleLower);
+    if (!isStaff) {
+      const existing = await db.select().from(permitRequests).where(eq(permitRequests.id, requestIdNum)).limit(1);
+      if (existing.length === 0) {
+        return res.status(404).json({ message: 'Demande introuvable' });
+      }
+      const reqRow: any = existing[0];
+      const isOwner = Number(reqRow.userId) === Number(reqUser.id) || (reqUser.hunterId && Number(reqRow.hunterId) === Number(reqUser.hunterId));
+      const statusLower = String(reqRow.status || '').toLowerCase();
+      if (!isOwner || !['draft', 'pending'].includes(statusLower)) {
+        return res.status(403).json({ message: 'Accès refusé pour la suppression de cette demande' });
+      }
+    }
+    await db.delete(permitRequests).where(eq(permitRequests.id, requestIdNum));
     res.json({ success: true, message: 'Demande supprimée' });
   } catch (error) {
     console.error(error);
@@ -326,8 +366,8 @@ router.delete('/:requestId', isAuthenticated, async (req, res) => {
   }
 });
 
-// Approbation en masse
-router.post('/bulk-approve', isAuthenticated, async (req, res) => {
+// Approbation en masse (staff uniquement)
+router.post('/bulk-approve', isAuthenticated, isAdminAgentOrSubAgent, async (req, res) => {
   try {
     const { ids } = req.body;
     if (Array.isArray(ids) && ids.length > 0) {
@@ -340,8 +380,8 @@ router.post('/bulk-approve', isAuthenticated, async (req, res) => {
   }
 });
 
-// Rejet en masse
-router.post('/bulk-reject', isAuthenticated, async (req, res) => {
+// Rejet en masse (staff uniquement)
+router.post('/bulk-reject', isAuthenticated, isAdminAgentOrSubAgent, async (req, res) => {
   try {
     const { ids } = req.body;
     if (Array.isArray(ids) && ids.length > 0) {

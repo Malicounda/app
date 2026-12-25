@@ -14,7 +14,7 @@ import {
 import { db } from '../db.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { listChasseArchives } from './archives.routes.js';
-import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { isAdmin, isAuthenticated } from './middlewares/auth.middleware.js';
 
 const router = Router();
 
@@ -2704,8 +2704,8 @@ router.get('/national/by-region', isAuthenticated, async (req, res) => {
   }
 });
 
-// GET /api/stats/debug/regions - Diagnostic des données par région (normalisées)
-router.get('/debug/regions', isAuthenticated, async (req, res) => {
+// GET /api/stats/debug/regions - Diagnostic des données par région (Admin / SuperAdmin)
+router.get('/debug/regions', isAuthenticated, isAdmin, async (req, res) => {
   try {
     const huntersByRegion = await db
       .select({

@@ -279,7 +279,8 @@ export default function PartnerApiBillingSection(props: {
     error?: string;
   } | null>(null);
 
-  // Modale rejet paiement
+  // Modales validation et rejet paiement
+  const [approveTarget, setApproveTarget] = useState<PartnerPaymentItem | null>(null);
   const [rejectTarget, setRejectTarget] = useState<PartnerPaymentItem | null>(null);
   const [rejectReason, setRejectReason] = useState("");
 
@@ -869,7 +870,7 @@ export default function PartnerApiBillingSection(props: {
                           size="sm"
                           className="bg-emerald-600 hover:bg-emerald-700 text-white h-8"
                           disabled={approvePaymentMutation.isPending}
-                          onClick={() => approvePaymentMutation.mutate(p.id)}
+                          onClick={() => setApproveTarget(p)}
                         >
                           <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
                           Valider et prolonger
@@ -1613,6 +1614,33 @@ export default function PartnerApiBillingSection(props: {
               }
             >
               Confirmer le rejet
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog : Confirmer validation et prolongation clé API */}
+      <Dialog open={!!approveTarget} onOpenChange={(o) => !o && setApproveTarget(null)}>
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-emerald-700">Valider le paiement et prolonger la clé</DialogTitle>
+            <DialogDescription>
+              Confirmez-vous la validation de la demande #{approveTarget?.id} pour <strong>{approveTarget?.appName}</strong> ({approveTarget?.planName} - {approveTarget ? formatXof(approveTarget.expectedAmountXof) : ""}) ? La clé API associée sera immédiatement prolongée.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+            <Button type="button" variant="outline" onClick={() => setApproveTarget(null)}>Annuler</Button>
+            <Button
+              type="button"
+              className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              disabled={approvePaymentMutation.isPending}
+              onClick={() => {
+                if (!approveTarget) return;
+                approvePaymentMutation.mutate(approveTarget.id);
+                setApproveTarget(null);
+              }}
+            >
+              Confirmer la validation
             </Button>
           </DialogFooter>
         </DialogContent>

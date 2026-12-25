@@ -66,8 +66,8 @@ server {
     access_log /var/log/nginx/scodi_access.log;
     error_log  /var/log/nginx/scodi_error.log warn;
 
-    # 1. Distribution OTA (/ota/) — manifestes sans cache, archives immuables en cache long
-    location ~ ^/ota/(alerte|chasse)/manifest\.json$ {
+    # 1. Distribution OTA (/ota/) - manifestes sans cache, archives immuables en cache long
+    location ~ ^/ota/(alerte|chasse|cites)/manifest\.json$ {
         alias /opt/scodi/current/client/dist/ota/$1/manifest.json;
         add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
         expires -1;

@@ -52,6 +52,8 @@ import {
   savePartnerTelegramConfig,
   sendPartnerTelegramTestMessage,
 } from '../lib/partnerTelegram.js';
+import { enqueueSecurityEvent } from '../lib/securityMonitor.js';
+import { extractClientIp } from '../lib/clientIp.js';
 
 const router = Router();
 
@@ -894,6 +896,25 @@ router.get('/keys/:id/secret', async (req: Request, res: Response) => {
       }
     }
 
+    // Journaliser tout accès au coffre-fort des clés partenaires dans le journal SOC
+    const actor = (req as any).user || (req as any).session?.user;
+    enqueueSecurityEvent({
+      category: 'access_control',
+      eventType: 'PARTNER_KEY_VAULT_SECRET_REVEALED',
+      severity: 'info',
+      riskScore: 25,
+      sourceIp: extractClientIp(req),
+      method: req.method,
+      path: req.originalUrl || req.path,
+      statusCode: 200,
+      userId: actor?.id ? Number(actor.id) : null,
+      actorUsername: actor?.username ? String(actor.username) : null,
+      actorRole: 'superadmin',
+      ruleId: 'VAULT-PARTNER-01',
+      summary: `Révélation coffre clé API partenaire "${String(r.label || id)}" (${String(r.key_prefix || '')}) par @${actor?.username || 'superadmin'}`,
+      evidence: { keyId: id, appName: String(r.app_name || ''), keyPrefix: String(r.key_prefix || '') },
+    });
+
     res.json({
       available: true,
       appName: String(r.app_name || ''),
@@ -981,6 +1002,8 @@ router.post('/keys/:id/revoke', async (req: Request, res: Response) => {
     if (updated.length === 0) {
       return res.status(404).json({ message: 'Clé API introuvable' });
     }
+    // Fermer immédiatement toutes les sessions actives rattachées à la clé révoquée
+    await db.execute(sql`DELETE FROM api_partner_sessions WHERE key_id = ${id}`).catch(() => {});
     res.json({ ok: true, key: updated[0] });
   } catch (error) {
     console.error('[Partner API Center] revoke key error:', error);

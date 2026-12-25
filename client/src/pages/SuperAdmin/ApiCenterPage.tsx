@@ -290,7 +290,7 @@ export default function ApiCenterPage() {
         url: `/api/v1/superadmin/api-center/overview?hours=${windowHours}`,
         method: "GET",
       }),
-    refetchInterval: 30_000,
+    refetchInterval: activeTab === "overview" ? 30_000 : false,
   });
 
   const endpointsQuery = useQuery({
@@ -300,6 +300,7 @@ export default function ApiCenterPage() {
         url: `/api/v1/superadmin/api-center/endpoints?hours=${windowHours}`,
         method: "GET",
       }),
+    enabled: activeTab === "endpoints" || activeTab === "overview",
   });
 
   const authDomainsQuery = useQuery({
@@ -309,6 +310,7 @@ export default function ApiCenterPage() {
         url: `/api/v1/superadmin/api-center/auth-domains?hours=${windowHours}`,
         method: "GET",
       }),
+    enabled: activeTab === "auth" || activeTab === "versions",
   });
 
   const idempotencyQuery = useQuery({
@@ -318,6 +320,7 @@ export default function ApiCenterPage() {
         url: `/api/v1/superadmin/api-center/idempotency?hours=${windowHours}&limit=25`,
         method: "GET",
       }),
+    enabled: activeTab === "idempotency",
   });
 
   const conflictsQuery = useQuery({
@@ -327,6 +330,7 @@ export default function ApiCenterPage() {
         url: `/api/v1/superadmin/api-center/conflicts?hours=${windowHours}&limit=50`,
         method: "GET",
       }),
+    enabled: activeTab === "conflicts",
   });
 
   const syncQuery = useQuery({
@@ -336,6 +340,7 @@ export default function ApiCenterPage() {
         url: "/api/v1/superadmin/api-center/sync?limit=30",
         method: "GET",
       }),
+    enabled: activeTab === "sync",
   });
 
   const eventsUrl = useMemo(() => {
@@ -349,6 +354,7 @@ export default function ApiCenterPage() {
   const eventsQuery = useQuery({
     queryKey: [eventsUrl],
     queryFn: () => apiRequest<EventsResponse>({ url: eventsUrl, method: "GET" }),
+    enabled: activeTab === "events",
   });
 
   const openApiQuery = useQuery({
@@ -358,6 +364,7 @@ export default function ApiCenterPage() {
         url: "/api/v1/superadmin/api-center/openapi",
         method: "GET",
       }),
+    enabled: activeTab === "events" || activeTab === "endpoints",
   });
 
   const performanceQuery = useQuery({
@@ -367,6 +374,7 @@ export default function ApiCenterPage() {
         url: `/api/v1/superadmin/api-center/performance?hours=${windowHours}`,
         method: "GET",
       }),
+    enabled: activeTab === "versions" || activeTab === "overview",
   });
 
   const deferredEndpointSearch = useDeferredValue(endpointSearch);

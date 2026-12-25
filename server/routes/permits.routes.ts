@@ -8,7 +8,7 @@ import { storage } from '../storage.js';
 import { emitCarnetUpdated } from '../lib/socketEvents.js';
 import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 import { parsePaginationParams, setPaginationHeaders } from '../lib/pagination.js';
-import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { isAdmin, isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
 
 const router = Router();
@@ -1125,8 +1125,8 @@ router.get('/', isAuthenticated, async (req, res) => {
   }
 });
 
-// Route de debug pour compter les permis (sans authentification)
-router.get('/debug/count', async (req, res) => {
+// Route de debug pour compter les permis (réservée Admin / SuperAdmin)
+router.get('/debug/count', isAuthenticated, isAdmin, async (req, res) => {
   try {
     const permits = await storage.getAllPermits();
     res.json({

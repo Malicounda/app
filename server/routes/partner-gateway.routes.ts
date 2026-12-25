@@ -4,6 +4,8 @@ import { sql } from 'drizzle-orm';
 import { db } from '../db.js';
 import { storage } from '../storage.js';
 import { getJwtSecret } from '../lib/securitySecrets.js';
+import { verifyActiveSessionForUser } from '../lib/singleSession.js';
+import { getUserTokenVersion } from '../lib/deviceSecurity.js';
 import { readMessageAttachment } from '../lib/messageAttachmentStorage.js';
 import { checkDistributedRateLimit } from '../lib/redisClient.js';
 import { resolveStoredBinary } from '../lib/objectStorage.js';
@@ -116,8 +118,42 @@ async function resolveOptionalUserContext(req: Request): Promise<{ user: any | n
   try {
     const decoded: any = jwt.verify(bearer, getJwtSecret());
     if (decoded?.id) {
-      const dbUser: any = await storage.getUser(Number(decoded.id));
-      const isSuper = await storage.isSuperAdmin(Number(decoded.id));
+      const uid = Number(decoded.id);
+      const jwtSid =
+        typeof decoded.sid === 'string' && decoded.sid.trim().length > 0
+          ? decoded.sid.trim()
+          : null;
+      const sessionCheck = await verifyActiveSessionForUser(uid, jwtSid);
+      if (!sessionCheck.valid) {
+        return { user: null, tokenInvalid: true };
+      }
+
+      if (process.env.NODE_ENV !== 'test') {
+        const claimedVersion = decoded.token_version;
+        const hasVersion =
+          typeof claimedVersion === 'number' &&
+          Number.isInteger(claimedVersion) &&
+          claimedVersion > 0;
+        if (!hasVersion) {
+          return { user: null, tokenInvalid: true };
+        }
+        try {
+          const currentVersion = await getUserTokenVersion(uid);
+          if (claimedVersion !== currentVersion) {
+            return { user: null, tokenInvalid: true };
+          }
+        } catch {
+          // Ne pas bloquer en cas d'erreur transitoire de cache/DB
+        }
+      }
+
+      const [dbUser, isSuper]: [any, boolean] = await Promise.all([
+        storage.getUser(uid),
+        storage.isSuperAdmin(uid),
+      ]);
+      if (!dbUser || dbUser.isActive === false || dbUser.isSuspended === true) {
+        return { user: null, tokenInvalid: true };
+      }
       return {
         user: {
           ...decoded,
@@ -177,6 +213,7 @@ async function logPartnerAccess(entry: {
   durationMs: number;
 }) {
   try {
+    const safePath = String(entry.path || '').replace(/([?&]token=)[^&]+/gi, '$1[REDACTED]');
     await db.execute(sql`
       INSERT INTO api_partner_access_logs (
         app_id, app_name, key_id, key_prefix, partner_phone, user_id, user_role,
@@ -194,7 +231,7 @@ async function logPartnerAccess(entry: {
         ${entry.moduleKey ?? null},
         ${entry.operation ?? 'read'},
         ${entry.method},
-        ${entry.path},
+        ${safePath},
         ${entry.statusCode},
         ${entry.allowed},
         ${entry.denialReason ?? null},
@@ -274,6 +311,16 @@ async function authenticatePartnerKey(
   `));
 
   if (rows.length === 0) {
+    const invalidKeyLimit = await checkDistributedRateLimit(
+      `partner:invalid-key:${ip}`,
+      30,
+      60,
+      keyRateBuckets
+    );
+    if (!invalidKeyLimit.allowed) {
+      res.status(429).json({ code: 'RATE_LIMIT_EXCEEDED', message: 'Trop de tentatives avec une clé API invalide. Réessayez dans une minute.' });
+      return null;
+    }
     await logPartnerAccess({
       keyPrefix: rawKey.slice(0, 12),
       method: req.method,
@@ -596,6 +643,11 @@ async function authenticatePartnerKey(
 // Ouverture de session partenaire sécurisée (liste blanche de téléphones + 1 session unique par numéro + approbation d'appareil)
 router.post('/session/connect', async (req: Request, res: Response) => {
   try {
+    const ip = getClientIp(req);
+    const connectLimit = await checkDistributedRateLimit(`partner:connect:${ip}`, 30, 60, keyRateBuckets);
+    if (!connectLimit.allowed) {
+      return res.status(429).json({ code: 'RATE_LIMIT_EXCEEDED', message: 'Trop de tentatives de connexion partenaire.' });
+    }
     const ctx = await authenticatePartnerKey(req, res, {
       allowExpiredForBilling: true,
       skipSessionCheck: true,
@@ -786,7 +838,7 @@ router.post('/session/connect', async (req: Request, res: Response) => {
   }
 });
 
-// Déconnexion explicite du portail : supprime la session active pour passer immédiatement Hors ligne
+// Déconnexion explicite du portail : supprime la session active uniquement si le jeton de session correspond
 router.post('/session/disconnect', async (req: Request, res: Response) => {
   try {
     const ctx = await authenticatePartnerKey(req, res, {
@@ -796,11 +848,15 @@ router.post('/session/disconnect', async (req: Request, res: Response) => {
     if (!ctx) return;
     const rawPhone = req.body?.identifier || req.body?.phone || ctx.partnerPhone || '';
     const phoneNormalized = normalizePartnerPhone(rawPhone);
+    const sessionToken = String(req.body?.sessionToken || ctx.partnerSessionToken || '').trim();
+    if (!sessionToken) {
+      return res.status(401).json({ ok: false, code: 'SESSION_REQUIRED', message: 'Jeton de session requis pour fermer la session.' });
+    }
     if (phoneNormalized) {
       await deletePartnerSessionByToken({
         keyId: ctx.keyId,
         phoneNormalized,
-        sessionToken: req.body?.sessionToken || ctx.partnerSessionToken,
+        sessionToken,
       });
     }
     res.json({ ok: true });
@@ -810,7 +866,7 @@ router.post('/session/disconnect', async (req: Request, res: Response) => {
   }
 });
 
-// Fermeture de fenêtre du portail : passe immédiatement Hors ligne sans révoquer le jeton de reprise automatique
+// Fermeture de fenêtre du portail : passe immédiatement Hors ligne uniquement si le jeton de session correspond
 router.post('/session/offline', async (req: Request, res: Response) => {
   try {
     const ctx = await authenticatePartnerKey(req, res, {
@@ -820,11 +876,15 @@ router.post('/session/offline', async (req: Request, res: Response) => {
     if (!ctx) return;
     const rawPhone = req.body?.identifier || req.body?.phone || ctx.partnerPhone || '';
     const phoneNormalized = normalizePartnerPhone(rawPhone);
+    const sessionToken = String(req.body?.sessionToken || ctx.partnerSessionToken || '').trim();
+    if (!sessionToken) {
+      return res.status(401).json({ ok: false, code: 'SESSION_REQUIRED', message: 'Jeton de session requis.' });
+    }
     if (phoneNormalized) {
       await markPartnerSessionOffline({
         keyId: ctx.keyId,
         phoneNormalized,
-        sessionToken: req.body?.sessionToken || ctx.partnerSessionToken,
+        sessionToken,
       });
     }
     res.json({ ok: true });

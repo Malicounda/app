@@ -3,6 +3,7 @@ import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
 import multer from 'multer';
 import { normalizeOriginalFilename } from '../lib/filenameEncoding.js';
+import { isValidAttachmentKey } from '../lib/uploadsPath.js';
 import { readMessageAttachment, guessMimeFromFilename } from '../lib/messageAttachmentStorage.js';
 
 // Importer les fonctions du contrôleur
@@ -73,14 +74,23 @@ router.delete('/:alertId', isAuthenticated, deleteAlert);
 // Route pour télécharger/consommer les pièces jointes (avec support Range pour lecture audio/vidéo)
 router.get('/attachment/:key', isAuthenticated, async (req: Request, res: Response) => {
   try {
-    const key = req.params.key;
+    const key = String(req.params.key || '').trim();
+    if (!isValidAttachmentKey(key)) {
+      return res.status(400).json({ message: 'Identifiant de pièce jointe invalide' });
+    }
     const fileData = await readMessageAttachment(key);
     if (!fileData) {
       return res.status(404).json({ message: 'Pièce jointe introuvable' });
     }
-    const mime = guessMimeFromFilename(key);
+    const rawMime = guessMimeFromFilename(key);
+    const isSafeInlineMime = /^(image\/(jpeg|png|webp|gif)|audio\/|video\/(mp4|webm|ogg)|application\/pdf)/i.test(rawMime);
+    const mime = isSafeInlineMime ? rawMime : 'application/octet-stream';
     const totalLength = fileData.buffer.length;
     res.setHeader('Content-Type', mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (!isSafeInlineMime) {
+      res.setHeader('Content-Disposition', `attachment; filename="${key.replace(/[^a-zA-Z0-9._-]/g, '_')}"`);
+    }
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Cache-Control', 'private, max-age=3600');
 

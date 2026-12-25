@@ -47,9 +47,12 @@ export default defineConfig({
             return 'vendor-runtime';
           }
           if (!normalized.includes('/node_modules/')) return;
+          if (/\/node_modules\/(?:react|react-dom|scheduler)\//.test(normalized)) return 'vendor-react';
+          if (/\/node_modules\/@tanstack\/react-query/.test(normalized)) return 'vendor-query';
+          if (/\/node_modules\/framer-motion\//.test(normalized)) return 'vendor-motion';
           if (/\/node_modules\/(?:jspdf|html2canvas)\//.test(normalized)) return 'vendor-pdf';
           if (/\/node_modules\/(?:recharts|d3-[^/]+|victory-vendor)\//.test(normalized)) return 'vendor-charts';
-          if (/\/node_modules\/leaflet\//.test(normalized)) return 'vendor-leaflet';
+          if (/\/node_modules\/(?:leaflet|maplibre-gl)\//.test(normalized)) return 'vendor-leaflet';
           if (/\/node_modules\/@radix-ui\//.test(normalized)) return 'vendor-radix';
           if (/\/node_modules\/lucide-react\//.test(normalized)) return 'vendor-icons';
         }

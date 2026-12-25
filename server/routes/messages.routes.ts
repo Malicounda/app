@@ -7,6 +7,7 @@ import { db } from '../db.js';
 import { normalizeOriginalFilename } from '../lib/filenameEncoding.js';
 import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 import { parsePaginationParams, setPaginationHeaders } from '../lib/pagination.js';
+import { isValidAttachmentKey } from '../lib/uploadsPath.js';
 import {
   guessMimeFromFilename,
   persistMessageAttachment,
@@ -810,10 +811,13 @@ router.post('/', isAuthenticated, handleAttachmentUpload, async (req: Request, r
     let savedAttachment = await resolveUploadedAttachment(req);
     if (!savedAttachment && req.body?.offlineAttachment) {
       const { attachId, fileName, fileSize, fileMime } = req.body.offlineAttachment;
-      const fileData = await readMessageAttachment(attachId);
+      if (!isValidAttachmentKey(attachId)) {
+        return res.status(400).json({ message: 'Identifiant de pièce jointe hors-ligne invalide.' });
+      }
+      const fileData = await readMessageAttachment(String(attachId).trim());
       if (fileData) {
         savedAttachment = {
-          key: attachId,
+          key: String(attachId).trim(),
           name: fileName,
           mime: fileMime,
           size: Number(fileSize) || fileData.size,
@@ -899,10 +903,13 @@ router.post('/group', isAuthenticated, handleAttachmentUpload, async (req, res) 
     let savedAttachment = await resolveUploadedAttachment(req);
     if (!savedAttachment && req.body?.offlineAttachment) {
       const { attachId, fileName, fileSize, fileMime } = req.body.offlineAttachment;
-      const fileData = await readMessageAttachment(attachId);
+      if (!isValidAttachmentKey(attachId)) {
+        return res.status(400).json({ message: 'Identifiant de pièce jointe hors-ligne invalide.' });
+      }
+      const fileData = await readMessageAttachment(String(attachId).trim());
       if (fileData) {
         savedAttachment = {
-          key: attachId,
+          key: String(attachId).trim(),
           name: fileName,
           mime: fileMime,
           size: Number(fileSize) || fileData.size,
@@ -1290,6 +1297,26 @@ router.get('/group/:id/attachment', isAuthenticated, async (req: Request, res: R
       return res.status(404).json({ message: 'Message non trouvé' });
     }
 
+    // Vérifier que l'utilisateur est l'expéditeur, un admin/superadmin, ou membre du groupe cible
+    const currentUser = (req as any).user || {};
+    const callerRole = String(currentUser.role || '').toLowerCase();
+    const isPrivileged =
+      Boolean(currentUser.isSuperAdmin) ||
+      callerRole === 'admin' ||
+      callerRole === 'superadmin' ||
+      callerRole === 'super_admin' ||
+      Number(groupMessage.senderId) === Number(userId);
+    if (!isPrivileged) {
+      const targetRole = String(groupMessage.targetRole || '').trim().toLowerCase();
+      const targetRegion = String(groupMessage.targetRegion || '').trim().toLowerCase();
+      const userRegion = String(currentUser.region || '').trim().toLowerCase();
+      const roleMatches = !targetRole || targetRole === 'all' || targetRole === callerRole;
+      const regionMatches = !targetRegion || targetRegion === userRegion;
+      if (!roleMatches || !regionMatches) {
+        return res.status(403).json({ message: "Accès refusé à cette pièce jointe de groupe" });
+      }
+    }
+
     if (!groupMessage.attachmentPath) {
       return res.status(404).json({ message: 'Aucune pièce jointe' });
     }
@@ -1306,14 +1333,17 @@ router.get('/group/:id/attachment', isAuthenticated, async (req: Request, res: R
       });
     }
 
-    const mime = guessMimeFromFilename(
+    const rawMime = guessMimeFromFilename(
       groupMessage.attachmentName || groupMessage.attachmentPath,
       groupMessage.attachmentMime || undefined
     );
+    const isSafeInlineMime = /^(image\/(jpeg|png|webp|gif)|application\/pdf|audio\/|video\/(mp4|webm|ogg))/i.test(rawMime);
+    const mime = isSafeInlineMime ? rawMime : 'application/octet-stream';
     const fileName = normalizeOriginalFilename(groupMessage.attachmentName || 'fichier');
-    const forceDownload = String(req.query.download || '').trim() === '1';
+    const forceDownload = String(req.query.download || '').trim() === '1' || !isSafeInlineMime;
 
     res.setHeader('Content-Type', mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, max-age=3600');
     if (forceDownload) {
       res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`);

@@ -63,7 +63,7 @@ export default function WebStealthGate({ cleanUrlToRoot = true }: WebStealthGate
     <main className="min-h-[100svh] w-full bg-[#f5f5f5] flex items-center justify-center p-4 select-none">
       <img
         src="/maintenance-lion.webp"
-        alt="Page en maintenance — Nous serons de retour très bientôt."
+        alt="Page en maintenance - Nous serons de retour très bientôt."
         width={1024}
         height={576}
         decoding="async"

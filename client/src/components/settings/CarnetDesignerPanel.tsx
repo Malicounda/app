@@ -829,7 +829,7 @@ export default function CarnetDesignerPanel({ permitCategories: propCategories }
                 {/* Palettes prêtes à l'emploi */}
                 <div className="space-y-2">
                   <Label className="text-xs font-semibold text-slate-700">
-                    Palettes rapides (1 clic — Carnet + Carte PDF)
+                    Palettes rapides (1 clic - Carnet + Carte PDF)
                   </Label>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {CARNET_PALETTE_PRESETS.map((preset) => (

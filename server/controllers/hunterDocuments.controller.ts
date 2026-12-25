@@ -4,6 +4,45 @@ import { sql } from 'drizzle-orm';
 import { hunterDocuments } from '../../shared/schema.js';
 import { decodeStoredBinary } from '../lib/binaryData.js';
 
+const STAFF_ROLES = new Set([
+  'admin', 'super_admin', 'superadmin', 'agent', 'sub_agent', 'sector_agent',
+  'agent_secteur', 'regional_agent', 'departmental_agent', 'agent_regional',
+  'agent_departemental', 'brigade', 'triage', 'poste_control', 'sous_secteur',
+]);
+const SAFE_INLINE_DOC_MIME = /^(image\/(jpeg|png|webp|gif)|application\/pdf)$/i;
+
+async function canAccessHunterDocuments(req: Request, targetHunterId: number, readOnly = false): Promise<boolean> {
+  const requester: any = (req as any).user || (req as any).session?.user;
+  if (!requester?.id) return false;
+  if (requester.isSuperAdmin === true) return true;
+  const roleNorm = String(requester.role || '').trim().toLowerCase().replace(/[-\s]+/g, '_');
+  if (STAFF_ROLES.has(roleNorm)) return true;
+
+  const reqUserId = Number(requester.id);
+  let reqHunterId = Number(requester.hunterId || requester.hunter_id || 0);
+  if (!reqHunterId && Number.isInteger(reqUserId) && reqUserId > 0) {
+    try {
+      const uRows: any = await db.execute(sql`SELECT hunter_id FROM users WHERE id = ${reqUserId} LIMIT 1` as any);
+      reqHunterId = Number((Array.isArray(uRows) ? uRows[0] : uRows?.rows?.[0])?.hunter_id || 0);
+    } catch {}
+  }
+  if (reqHunterId > 0 && reqHunterId === targetHunterId) return true;
+
+  if (readOnly && roleNorm === 'hunting_guide') {
+    try {
+      const assocRows: any = await db.execute(sql`
+        SELECT 1 FROM guide_hunter_associations gha
+        INNER JOIN hunting_guides hg ON hg.id = gha.guide_id
+        WHERE hg.user_id = ${reqUserId} AND gha.hunter_id = ${targetHunterId}
+        LIMIT 1
+      ` as any);
+      const list = Array.isArray(assocRows) ? assocRows : (assocRows?.rows ?? []);
+      if (list.length > 0) return true;
+    } catch {}
+  }
+  return false;
+}
+
 export const uploadHunterDocument = async (req: Request, res: Response) => {
   try {
     const { hunterId } = req.params;
@@ -20,6 +59,9 @@ export const uploadHunterDocument = async (req: Request, res: Response) => {
     const hunterIdNum = Number(hunterId);
     if (!Number.isInteger(hunterIdNum) || hunterIdNum <= 0) {
       return res.status(400).json({ message: 'ID du chasseur invalide' });
+    }
+    if (!(await canAccessHunterDocuments(req, hunterIdNum))) {
+      return res.status(403).json({ message: 'Accès refusé aux documents de ce chasseur' });
     }
 
     // VÉRIFICATION DU GARDE-FOU
@@ -87,6 +129,9 @@ export const downloadHunterDocument = async (req: Request, res: Response) => {
     if (!Number.isInteger(hunterIdNum) || hunterIdNum <= 0) {
       return res.status(400).json({ message: 'ID du chasseur invalide' });
     }
+    if (!(await canAccessHunterDocuments(req, hunterIdNum, true))) {
+      return res.status(403).json({ message: 'Accès refusé à ce document chasseur' });
+    }
 
     const query = sql`
       SELECT file_data, file_mime, file_name 
@@ -107,12 +152,14 @@ export const downloadHunterDocument = async (req: Request, res: Response) => {
     }
 
     const inline = String(req.query.inline ?? '').toLowerCase();
-    if (record.file_mime) {
-      res.setHeader('Content-Type', String(record.file_mime));
-    }
+    const rawMime = record.file_mime ? String(record.file_mime).trim() : 'application/octet-stream';
+    const isSafeInline = SAFE_INLINE_DOC_MIME.test(rawMime);
+    res.setHeader('Content-Type', isSafeInline ? rawMime : 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.setHeader('Content-Length', String(binary.length));
-    const safeName = String(record.file_name ?? 'document');
-    const disposition = (inline === '1' || inline === 'true') ? 'inline' : 'attachment';
+    const safeName = String(record.file_name ?? 'document').replace(/["\r\n\\]/g, '_');
+    const disposition = (inline === '1' || inline === 'true') && isSafeInline ? 'inline' : 'attachment';
     res.setHeader('Content-Disposition', `${disposition}; filename="${safeName}"`);
     return res.end(binary);
   } catch (error) {
@@ -131,6 +178,9 @@ export const deleteHunterDocument = async (req: Request, res: Response) => {
     const hunterIdNum = Number(hunterId);
     if (!Number.isInteger(hunterIdNum) || hunterIdNum <= 0) {
       return res.status(400).json({ message: 'ID du chasseur invalide' });
+    }
+    if (!(await canAccessHunterDocuments(req, hunterIdNum))) {
+      return res.status(403).json({ message: 'Accès refusé aux documents de ce chasseur' });
     }
 
     // VÉRIFICATION DU GARDE-FOU
@@ -160,6 +210,9 @@ export const getHunterDocumentsStatus = async (req: Request, res: Response) => {
     const hunterIdNum = Number(hunterId);
     if (!Number.isInteger(hunterIdNum) || hunterIdNum <= 0) {
       return res.status(400).json({ message: 'ID du chasseur invalide' });
+    }
+    if (!(await canAccessHunterDocuments(req, hunterIdNum, true))) {
+      return res.status(403).json({ message: 'Accès refusé au statut des documents de ce chasseur' });
     }
 
     const query = sql`

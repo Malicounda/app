@@ -48,6 +48,49 @@ function canEditHunterProfilePhoto(req: Request): boolean {
   return HUNTER_PHOTO_STAFF_ROLES.has(roleNorm);
 }
 
+const SAFE_INLINE_DOC_MIME = /^(image\/(jpeg|png|webp|gif)|application\/pdf)$/i;
+
+async function canAccessHunterRecord(
+  req: Request,
+  targetHunterId: number,
+  options?: { readOnly?: boolean; allowSelfUserIdFallback?: boolean }
+): Promise<boolean> {
+  const requester: any = (req as any).user || (req as any).session?.user;
+  if (!requester?.id) return false;
+  if (canEditHunterProfilePhoto(req)) return true;
+
+  const reqUserId = Number(requester.id);
+  let reqHunterId = Number(requester.hunterId || requester.hunter_id || 0);
+  if (!reqHunterId && Number.isInteger(reqUserId) && reqUserId > 0) {
+    try {
+      const uRows: any = await db.execute(
+        sql`SELECT hunter_id FROM users WHERE id = ${reqUserId} LIMIT 1` as any
+      );
+      reqHunterId = Number((Array.isArray(uRows) ? uRows[0] : uRows?.rows?.[0])?.hunter_id || 0);
+    } catch {}
+  }
+
+  if (reqHunterId > 0 && reqHunterId === targetHunterId) return true;
+  if (options?.allowSelfUserIdFallback && reqUserId === targetHunterId) return true;
+
+  if (options?.readOnly && String(requester.role || '').toLowerCase() === 'hunting-guide') {
+    try {
+      const assocRows: any = await db.execute(sql`
+        SELECT 1
+        FROM guide_hunter_associations gha
+        INNER JOIN hunting_guides hg ON hg.id = gha.guide_id
+        WHERE hg.user_id = ${reqUserId}
+          AND gha.hunter_id = ${targetHunterId}
+        LIMIT 1
+      ` as any);
+      const list = Array.isArray(assocRows) ? assocRows : (assocRows?.rows ?? []);
+      if (list.length > 0) return true;
+    } catch {}
+  }
+
+  return false;
+}
+
 function toBaseName(documentType: string): DocBaseName | null {
   const t = String(documentType);
   const mapping: Record<string, DocBaseName> = {
@@ -86,6 +129,9 @@ export const uploadAttachment = async (req: Request, res: Response) => {
     const hunterIdNum = Number(hunterId);
     if (!Number.isInteger(hunterIdNum) || hunterIdNum <= 0) {
       return res.status(400).json({ message: 'ID du chasseur invalide' });
+    }
+    if (!(await canAccessHunterRecord(req, hunterIdNum))) {
+      return res.status(403).json({ message: 'Accès refusé aux pièces justificatives de ce chasseur' });
     }
 
     // Check if row exists and has file
@@ -225,6 +271,14 @@ export const downloadAttachment = async (req: Request, res: Response) => {
     if (!Number.isInteger(hunterIdNum) || hunterIdNum <= 0) {
       return res.status(400).json({ message: 'ID du chasseur invalide' });
     }
+    if (
+      !(await canAccessHunterRecord(req, hunterIdNum, {
+        readOnly: true,
+        allowSelfUserIdFallback: base === 'hunter_photo',
+      }))
+    ) {
+      return res.status(403).json({ message: 'Accès refusé à cette pièce justificative' });
+    }
     let resolvedHunterId = hunterIdNum;
     const recordQuery = sql`SELECT ${sql.raw('"' + base + '_data"')}, ${sql.raw('"' + base + '_mime"')}, ${sql.raw('"' + base + '_name"')} FROM hunter_attachments WHERE hunter_id = ${resolvedHunterId} LIMIT 1`;
     const list = await db.execute(recordQuery as any);
@@ -266,9 +320,11 @@ export const downloadAttachment = async (req: Request, res: Response) => {
     }
 
     const inline = String(req.query.inline ?? '').toLowerCase();
-    const safeName = String(record[`${base}_name`] ?? 'document');
-    const disposition = (inline === '1' || inline === 'true') ? 'inline' : 'attachment';
-    const mime = record[`${base}_mime`] ? String(record[`${base}_mime`]) : 'application/octet-stream';
+    const safeName = String(record[`${base}_name`] ?? 'document').replace(/["\r\n\\]/g, '_');
+    const rawMime = record[`${base}_mime`] ? String(record[`${base}_mime`]).trim() : 'application/octet-stream';
+    const isSafeInline = SAFE_INLINE_DOC_MIME.test(rawMime);
+    const mime = isSafeInline ? rawMime : 'application/octet-stream';
+    const disposition = (inline === '1' || inline === 'true') && isSafeInline ? 'inline' : 'attachment';
 
     // Sécurité : seuls les portraits UI (hunter_photo) bénéficient du cache privé revalidé (ETag/304).
     // Tous les documents sensibles (CNI, permis d'arme, quittance, assurance, bonne vie & mœurs, timbre)
@@ -311,6 +367,9 @@ export const deleteAttachment = async (req: Request, res: Response) => {
     const hunterIdNum = Number(hunterId);
     if (!Number.isInteger(hunterIdNum) || hunterIdNum <= 0) {
       return res.status(400).json({ message: 'ID du chasseur invalide' });
+    }
+    if (!(await canAccessHunterRecord(req, hunterIdNum))) {
+      return res.status(403).json({ message: 'Accès refusé à la suppression de cette pièce justificative' });
     }
 
     // VÉRIFICATION DU GARDE-FOU
@@ -371,6 +430,9 @@ export const getAttachmentsStatus = async (req: Request, res: Response) => {
     const hunterIdNum = Number(hunterId);
     if (!Number.isInteger(hunterIdNum) || hunterIdNum <= 0) {
       return res.status(400).json({ message: 'ID du chasseur invalide' });
+    }
+    if (!(await canAccessHunterRecord(req, hunterIdNum, { readOnly: true }))) {
+      return res.status(403).json({ message: 'Accès refusé au statut des pièces justificatives de ce chasseur' });
     }
 
     // Projection stricte sans aucune colonne binaire (*_data) + détection verrouillage en 1 passe parallèle

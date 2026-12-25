@@ -158,6 +158,7 @@ export default function PartnerApiAccountsTab({
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "online" | "active" | "alert">("all");
   const [detailItem, setDetailItem] = useState<PartnerDirectoryItem | null>(null);
+  const [sessionToDisconnect, setSessionToDisconnect] = useState<PartnerDirectoryItem | null>(null);
 
   const revokeSessionMutation = useMutation({
     mutationFn: (vars: { keyId: number; phone: string }) =>
@@ -532,12 +533,7 @@ export default function PartnerApiAccountsTab({
                               size="sm"
                               variant="outline"
                               disabled={revokeSessionMutation.isPending}
-                              onClick={() =>
-                                revokeSessionMutation.mutate({
-                                  keyId: item.keyId,
-                                  phone: item.activeSessionIdentifier!,
-                                })
-                              }
+                              onClick={() => setSessionToDisconnect(item)}
                               className="h-7 px-2 text-xs gap-1 text-red-600 border-red-200 hover:bg-red-50 whitespace-nowrap shrink-0"
                               title="Déconnecter immédiatement la session active"
                             >
@@ -724,6 +720,37 @@ export default function PartnerApiAccountsTab({
               </DialogFooter>
             </>
           )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!sessionToDisconnect} onOpenChange={(o) => !o && setSessionToDisconnect(null)}>
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-red-600">Déconnecter cette session partenaire</DialogTitle>
+            <DialogDescription>
+              Confirmez-vous la déconnexion immédiate de <strong>{sessionToDisconnect?.primaryIdentifier}</strong> ({sessionToDisconnect?.appName}) ?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+            <Button type="button" variant="outline" onClick={() => setSessionToDisconnect(null)}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={revokeSessionMutation.isPending}
+              onClick={() => {
+                if (!sessionToDisconnect?.activeSessionIdentifier) return;
+                revokeSessionMutation.mutate({
+                  keyId: sessionToDisconnect.keyId,
+                  phone: sessionToDisconnect.activeSessionIdentifier,
+                });
+                setSessionToDisconnect(null);
+              }}
+            >
+              Déconnecter
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

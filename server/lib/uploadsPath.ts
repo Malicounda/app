@@ -16,25 +16,62 @@ export function getUploadsDir(): string {
   return dir;
 }
 
-/** Normalise attachment_path DB → chemin absolu sur disque. */
+/** Vérifie qu'une clé de pièce jointe simple est sûre (sans traversée ni séparateur). */
+export function isValidAttachmentKey(raw: unknown): boolean {
+  const key = String(raw ?? '').trim();
+  if (!key || key.length > 180) return false;
+  if (key.includes('\0') || key.includes('..') || key.includes('/') || key.includes('\\')) return false;
+  return /^[a-zA-Z0-9._-]+$/.test(key);
+}
+
+function isPathInsideDir(baseDir: string, candidatePath: string): boolean {
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedCandidate = path.resolve(candidatePath);
+  const baseWithSep = resolvedBase.endsWith(path.sep) ? resolvedBase : `${resolvedBase}${path.sep}`;
+  return resolvedCandidate.startsWith(baseWithSep);
+}
+
+/** Normalise attachment_path DB -> chemin absolu strictement confiné dans les dossiers uploads autorisés. */
 export function resolveAttachmentFilePath(attachmentPath: string): string {
-  if (!attachmentPath) return attachmentPath;
-  if (path.isAbsolute(attachmentPath)) return attachmentPath;
+  if (!attachmentPath || typeof attachmentPath !== 'string') return '';
+  const raw = attachmentPath.trim();
+  if (!raw || raw.includes('\0')) return '';
 
-  const clean = String(attachmentPath)
-    .trim()
+  const uploadsDir = getUploadsDir();
+  const legacyDistDir = path.resolve(process.cwd(), 'dist', 'uploads');
+  const legacyCwdDir = path.resolve(process.cwd(), 'uploads');
+
+  if (path.isAbsolute(raw)) {
+    const normalizedAbs = path.resolve(raw);
+    if (
+      isPathInsideDir(uploadsDir, normalizedAbs) ||
+      isPathInsideDir(legacyDistDir, normalizedAbs) ||
+      isPathInsideDir(legacyCwdDir, normalizedAbs)
+    ) {
+      return normalizedAbs;
+    }
+    return '';
+  }
+
+  const clean = raw
+    .replace(/\\/g, '/')
     .replace(/^\/+/, '')
-    .replace(/^uploads[/\\]/, '');
+    .replace(/^uploads\//, '');
 
-  const primary = path.join(getUploadsDir(), clean);
+  if (!clean || clean.includes('..') || clean.startsWith('.')) return '';
+
+  const primary = path.resolve(uploadsDir, clean);
+  if (!isPathInsideDir(uploadsDir, primary)) return '';
   if (fs.existsSync(primary)) return primary;
 
   // Ancien build : fichiers dans dist/uploads
-  const legacyDist = path.resolve(process.cwd(), 'dist', 'uploads', clean);
-  if (fs.existsSync(legacyDist)) return legacyDist;
+  const legacyDist = path.resolve(legacyDistDir, clean);
+  if (isPathInsideDir(legacyDistDir, legacyDist) && fs.existsSync(legacyDist)) return legacyDist;
 
-  const legacyCwd = path.resolve(process.cwd(), 'uploads', clean);
-  return legacyCwd;
+  const legacyCwd = path.resolve(legacyCwdDir, clean);
+  if (isPathInsideDir(legacyCwdDir, legacyCwd)) return legacyCwd;
+
+  return '';
 }
 
 /** Copie dist/uploads → dossier canonique au démarrage (récupère anciennes PJ). */

@@ -336,7 +336,7 @@ export function MonthlyEvolutionCard({
                 <Legend wrapperStyle={{ fontSize: 12, color: "#0f172a", fontWeight: 600 }} />
                 <Area type="monotone" dataKey="permitAmount" name="Permis" stroke="#15803d" fill="#15803d" fillOpacity={0.08} strokeWidth={2} />
                 <Area type="monotone" dataKey="taxAmount" name="Taxes d'abattage" stroke="#0284c7" fill="#0284c7" fillOpacity={0.08} strokeWidth={2} />
-                <Area type="monotone" dataKey="amodiationAmount" name="Licences & Amodiation" stroke="#7c3aed" fill="#7c3aed" fillOpacity={0.06} strokeWidth={2} />
+                <Area type="monotone" dataKey="amodiationAmount" name="Licences et Amodiation" stroke="#7c3aed" fill="#7c3aed" fillOpacity={0.06} strokeWidth={2} />
                 <Area type="monotone" dataKey="infractionAmount" name="Infractions" stroke="#dc2626" fill="#dc2626" fillOpacity={0.06} strokeWidth={2} />
               </AreaChart>
             ) : trendMetric === "permits" ? (

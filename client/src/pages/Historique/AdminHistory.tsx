@@ -26,6 +26,7 @@ import { fr } from "date-fns/locale";
 import { AlertCircle, AlertTriangle, Banknote, Clock, Download, Edit, Eye, Filter, PenTool, Scale, Search, Send, ShieldAlert, ShieldCheck, Trash, Upload, UserIcon } from "lucide-react";
 import { useDeferredValue, useMemo, useState } from "react";
 import SecurityEventsJournal from "./SecurityEventsJournal";
+import { toast } from "sonner";
 
 interface HistoryEvent {
   id: number;
@@ -451,7 +452,7 @@ export default function AdminHistory() {
       clearSelection();
     } catch (err) {
       console.error('Delete failed', err);
-      alert('Suppression impossible. Voir console pour détails.');
+      toast.error("Suppression impossible. Veuillez réessayer.");
     } finally {
       setIsDeleting(false);
       setIsConfirmOpen(false);

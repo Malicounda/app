@@ -497,6 +497,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
       try {
         const decoded: any = jwt.verify(token, JWT_SECRET);
         (req as any).user = decoded;
+        (req as any).__jwtAuth = true;
       } catch (e: any) {
         // Token invalide: ignorer, on laissera la règle suivante gérer le 401
         recordInvalidJwt(req, e?.message || 'JWT verify failed');
@@ -531,7 +532,8 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 
   res.on('finish', () => {
     const duration = Date.now() - start;
-    log(`[${requestId}] ${req.method} ${req.originalUrl} - ${res.statusCode} (${duration}ms)`, 'request');
+    const safeUrl = req.originalUrl.replace(/([?&]token=)[^&]+/gi, '$1[REDACTED]');
+    log(`[${requestId}] ${req.method} ${safeUrl} - ${res.statusCode} (${duration}ms)`, 'request');
   });
 
   next();
@@ -548,30 +550,8 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Les routeurs API (/api et /api/v1) sont désormais tous montés de façon unifiée dans registerRoutes(app)
-interface ErrorWithStatus extends Error {
-  status?: number;
-  statusCode?: number;
-  [key: string]: any;
-}
-
-app.use((err: ErrorWithStatus, req: Request, res: Response, next: NextFunction) => {
-  const statusCode = err.status || err.statusCode || 500;
-
-  // Journalisation de l'erreur
-  log(`[${req.method} ${req.originalUrl}] Erreur ${statusCode}: ${err.message}`, 'error');
-
-  if (process.env.NODE_ENV === 'development') {
-    console.error(err.stack);
-  }
-
-  // Réponse d'erreur
-  res.status(statusCode).json({
-    status: 'error',
-    message: err.message,
-    ...(process.env.NODE_ENV === 'development' && { stack: err.stack })
-  });
-});
+// Les routeurs API (/api et /api/v1) sont montés de façon unifiée dans registerRoutes(app)
+// Le gestionnaire d'erreurs global est monté après toutes les routes dans startServer().
 
 // Fonction pour démarrer le serveur
 const startServer = async (): Promise<HttpServer> => {
@@ -732,21 +712,34 @@ const startServer = async (): Promise<HttpServer> => {
     const uploadsDir = getUploadsDir();
     log(`Dossier uploads (pièces jointes): ${uploadsDir}`, 'static');
 
-    // Exposer /uploads/* (secours ; la messagerie utilise surtout /api/messages/:id/attachment)
+    // Exposer /uploads/* de façon strictement confinée (sans paramètre ?mime= contrôlé par le client)
+    const resolvedUploadsDir = path.resolve(uploadsDir);
+    const uploadsPrefix = resolvedUploadsDir.endsWith(path.sep) ? resolvedUploadsDir : `${resolvedUploadsDir}${path.sep}`;
+    const DANGEROUS_INLINE_EXTS = new Set(['.html', '.htm', '.svg', '.js', '.mjs', '.xml', '.xhtml']);
     app.get('/uploads/*', (req: Request, res: Response) => {
-      const rel = req.path.replace(/^\/uploads\//, '').replace(/^\/+/, '');
-      const filePath = path.join(uploadsDir, rel);
-      if (fs.existsSync(filePath)) {
-        // Si le client fournit un type MIME, l'appliquer pour forcer un rendu inline (utile si le fichier n'a pas d'extension)
-        const qMime = typeof req.query.mime === 'string' ? req.query.mime : undefined;
-        if (qMime) {
-          try { res.type(qMime); } catch {}
-          res.setHeader('Content-Disposition', 'inline');
-        }
-        res.sendFile(filePath);
-      } else {
-        res.status(404).json({ error: 'Fichier non trouvé', path: req.path });
+      let decodedRel = '';
+      try {
+        decodedRel = decodeURIComponent(req.path.replace(/^\/uploads\//, ''));
+      } catch {
+        return res.status(400).json({ error: 'Chemin de fichier invalide' });
       }
+      const rel = decodedRel.replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!rel || rel.includes('\0') || rel.includes('..') || rel.split('/').some((seg) => seg.startsWith('.'))) {
+        return res.status(400).json({ error: 'Chemin de fichier invalide' });
+      }
+      const filePath = path.resolve(resolvedUploadsDir, rel);
+      if (!filePath.startsWith(uploadsPrefix)) {
+        return res.status(403).json({ error: 'Accès fichier interdit' });
+      }
+      if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        const ext = path.extname(filePath).toLowerCase();
+        if (DANGEROUS_INLINE_EXTS.has(ext)) {
+          res.setHeader('Content-Disposition', `attachment; filename="${path.basename(filePath).replace(/[^a-zA-Z0-9._-]/g, '_')}"`);
+        }
+        return res.sendFile(filePath);
+      }
+      return res.status(404).json({ error: 'Fichier non trouvé' });
     });
 
     // Enregistrer les routes API
@@ -845,24 +838,37 @@ const startServer = async (): Promise<HttpServer> => {
           }
           log('⏰ Exécution de l\'auto-validation des déclarations...', 'cron');
           try {
-            // Import dynamique via chemin absolu pour éviter la résolution TypeScript hors rootDir
+            // Exécuter le script optionnel d'auto-validation uniquement s'il est présent sur disque
             const absPath = path.resolve(process.cwd(), 'scripts/auto-approve-declarations.ts');
-            if (!fs.existsSync(absPath)) {
-              log(`⚠️ Script cron introuvable: ${absPath} (auto-validation désactivée)`, 'cron');
-            } else {
+            if (fs.existsSync(absPath)) {
               const fileUrl = new URL('file://' + absPath.replace(/\\/g, '/'));
-              // @ts-ignore - import dynamique hors périmètre TS (évite l'analyse rootDir/include)
+              // @ts-ignore - import dynamique hors périmètre TS
               const mod = await (Function('u', 'return import(u)') as any)(fileUrl.href);
               const fn = (mod as any).autoApproveDeclarations as (() => Promise<void>) | undefined;
               if (typeof fn === 'function') {
                 await fn();
-              } else {
-                log('⚠️ autoApproveDeclarations introuvable dans le module', 'cron');
               }
             }
           } catch (error) {
             log('❌ Erreur lors de l\'auto-validation:', 'cron');
             console.error(error);
+          }
+          try {
+            // Purge des journaux d'accès API partenaires selon auditRetentionDays + jetons OTP expirés (>7j)
+            const { getPartnerSecurityPolicy } = await import('./lib/partnerApiControl.js');
+            const partnerPolicy = await getPartnerSecurityPolicy();
+            const retentionDays = Math.max(7, Math.min(730, Number(partnerPolicy.auditRetentionDays || 90)));
+            await db.execute(
+              sql`DELETE FROM api_partner_access_logs WHERE created_at < NOW() - (${retentionDays} * INTERVAL '1 day')`
+            ).catch(() => {});
+            await db.execute(
+              sql`DELETE FROM password_reset_tokens WHERE expires_at < NOW() - INTERVAL '7 days'`
+            ).catch(() => {});
+            await db.execute(
+              sql`DELETE FROM email_change_tokens WHERE expires_at < NOW() - INTERVAL '7 days'`
+            ).catch(() => {});
+          } catch {
+            // best-effort retention maintenance
           }
           try {
             const { PgIdempotencyStore } = await import('./routes/middlewares/idempotency.middleware.js');

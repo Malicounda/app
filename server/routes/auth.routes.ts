@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { bulkDeleteActiveSessions, checkEmail, checkUsername, confirmEmailChange, deleteActiveSession, forgotPassword, getActiveSessions, getMe, getSessionClientConfig, heartbeat, login, logout, register, requestEmailChange, resetPassword, verifyPassword, verifyResetOtp } from '../controllers/auth.controller.js';
-import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { isAdmin, isAuthenticated } from './middlewares/auth.middleware.js';
 
 const router = Router();
 
@@ -23,9 +23,9 @@ router.post('/verify-password', isAuthenticated, verifyPassword);
 router.post('/request-email-change', isAuthenticated, requestEmailChange);
 router.post('/confirm-email-change', isAuthenticated, confirmEmailChange);
 
-// Historique des sessions (Audit APK)
-router.get('/active-sessions', isAuthenticated, getActiveSessions);
-router.post('/active-sessions/bulk-delete', isAuthenticated, bulkDeleteActiveSessions);
-router.delete('/active-sessions/:id', isAuthenticated, deleteActiveSession);
+// Historique des sessions (Audit APK - réservé Admin / SuperAdmin)
+router.get('/active-sessions', isAuthenticated, isAdmin, getActiveSessions);
+router.post('/active-sessions/bulk-delete', isAuthenticated, isAdmin, bulkDeleteActiveSessions);
+router.delete('/active-sessions/:id', isAuthenticated, isAdmin, deleteActiveSession);
 
 export default router;

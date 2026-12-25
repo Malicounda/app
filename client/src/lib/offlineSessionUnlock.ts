@@ -271,7 +271,7 @@ export async function verifyOfflineUnlockSecret(
     }
     return {
       ok: false,
-      error: `Mot de passe incorrect (mode hors-ligne — ${remaining} tentative(s) restante(s)).`,
+      error: `Mot de passe incorrect (mode hors-ligne - ${remaining} tentative(s) restante(s)).`,
     };
   } catch {
     return {

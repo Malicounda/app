@@ -1057,7 +1057,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
                         <Line
                           type="monotone"
                           dataKey="amodiationRevenue"
-                          name="Amodiation & Redevances"
+                          name="Amodiation et Redevances"
                           stroke="#7c3aed"
                           strokeWidth={2.5}
                           dot={{ r: 4, fill: "#ffffff", stroke: "#7c3aed", strokeWidth: 2 }}
@@ -1192,7 +1192,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
                     <Line
                       type="monotone"
                       dataKey="huntersResidentsCoutumiers"
-                      name="Résidents & Coutumiers"
+                      name="Résidents et Coutumiers"
                       stroke="#d97706"
                       strokeWidth={2.25}
                       dot={{ r: 3.5, fill: "#ffffff", stroke: "#d97706", strokeWidth: 2 }}

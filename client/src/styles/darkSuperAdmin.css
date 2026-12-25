@@ -308,11 +308,16 @@ html.dark-superadmin .sidebar::-webkit-scrollbar-track {
 }
 
 /* ==========================================================
-   12. BADGES & PILLS
+   12. BADGES ET PILLS
    ========================================================== */
-html.dark-superadmin .bg-red-600.text-white,
 html.dark-superadmin .bg-green-600.text-white {
   background-color: var(--sa-primary-container, #29a195) !important;
+  color: #ffffff !important;
+  border-radius: 9999px;
+}
+
+html.dark-superadmin .bg-red-600.text-white {
+  background-color: #b91c1c !important;
   color: #ffffff !important;
   border-radius: 9999px;
 }

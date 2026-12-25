@@ -2284,6 +2284,7 @@ router.get('/tile-proxy', async (req: Request, res: Response) => {
         'User-Agent': 'SYSCoDi-MapComposer/1.0 (+https://syscodi.org)',
         Accept: 'image/png,image/jpeg,image/webp,*/*',
       },
+      signal: AbortSignal.timeout(10_000),
     });
     if (!upstream.ok) {
       return res.status(502).end();

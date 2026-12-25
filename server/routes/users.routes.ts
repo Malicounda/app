@@ -1345,7 +1345,28 @@ router.get('/resolve-identifier', isAuthenticated, async (req, res) => {
   }
 });
 
-// Récupérer un utilisateur par ID (admin ou l'utilisateur lui-même)
+// Route pour obtenir les régions et les zones distinctes des agents (avant /:id pour éviter le masquage Express)
+router.get('/regions-zones', isAuthenticated, async (req, res) => {
+  try {
+    const result = await db
+      // Ne plus exposer la clé legacy "zone"; renvoyer "departement"
+      .selectDistinct({ region: usersTableSchema.region, departement: usersTableSchema.departement })
+      .from(usersTableSchema)
+      .where(and(
+        isNotNull(usersTableSchema.region)
+      ))
+      .orderBy(dslAsc(usersTableSchema.region), dslAsc(usersTableSchema.departement));
+
+    const filteredResults = result.filter((item: {region: string | null, departement: string | null}) => item.region && item.region.trim() !== '');
+
+    res.json(filteredResults);
+  } catch (error) {
+    console.error("Erreur lors de la récupération des régions/zones:", error);
+    res.status(500).json({ message: "Échec de la récupération des régions/zones" });
+  }
+});
+
+// Récupérer un utilisateur par ID (admin, superadmin ou l'utilisateur lui-même)
 router.get('/:id', isAuthenticated, async (req, res) => {
   try {
     const userId = parseInt(req.params.id, 10);
@@ -1354,7 +1375,7 @@ router.get('/:id', isAuthenticated, async (req, res) => {
     }
 
     const currentUser = req.user as any;
-    if (currentUser?.id !== userId && currentUser?.role !== 'admin') {
+    if (currentUser?.id !== userId && currentUser?.role !== 'admin' && !currentUser?.isSuperAdmin) {
       return res.status(403).json({ message: "Accès non autorisé." });
     }
 
@@ -1429,95 +1450,9 @@ router.delete('/:id', isAuthenticated, isAdmin, async (req, res) => {
   }
 });
 
-const loginSchema = z.object({
-  email: z.string().email("L'email n'est pas valide."),
-  password: z.string().min(1, "Le mot de passe est requis."),
-});
+// Route legacy POST /api/users/login supprimée (authentification unifiée sur POST /api/auth/login avec rate-limiting et session unique)
 
-router.post('/login', async (req, res) => {
-  try {
-    const { email, password } = loginSchema.parse(req.body);
-
-    const user = await db.query.users.findFirst({
-      where: eq(usersTableSchema.email, email),
-    });
-
-    if (!user) {
-      return res.status(400).json({ message: 'Email ou mot de passe incorrect.' });
-    }
-
-    if (!user.isActive) {
-      return res.status(403).json({ message: 'Votre compte est inactif. Veuillez contacter un administrateur.' });
-    }
-    if (user.isSuspended) {
-      return res.status(403).json({ message: 'Votre compte est suspendu. Veuillez contacter un administrateur.' });
-    }
-
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) {
-      return res.status(400).json({ message: 'Email ou mot de passe incorrect.' });
-    }
-
-    const isSuper = await storage.isSuperAdmin(user.id).catch(() => false);
-    const deviceEval = await evaluateLoginDeviceSecurity({
-      userId: user.id,
-      username: user.username,
-      role: String(user.role || 'hunter'),
-      isSuperAdmin: isSuper,
-      req,
-    });
-    if (!deviceEval.allowed) {
-      return res.status(deviceEval.httpStatus || 403).json({
-        code: deviceEval.errorCode || 'DEVICE_POLICY_DENIED',
-        message: deviceEval.errorMessage || "Connexion refusée par la politique de sécurité des terminaux.",
-      });
-    }
-
-    const updatedUserArray = await db.update(usersTableSchema)
-      .set({})
-      .where(eq(usersTableSchema.id, user.id))
-      .returning({
-        id: usersTableSchema.id,
-        username: usersTableSchema.username,
-        email: usersTableSchema.email,
-        firstName: usersTableSchema.firstName,
-        lastName: usersTableSchema.lastName,
-        role: usersTableSchema.role,
-        region: usersTableSchema.region,
-        departement: usersTableSchema.departement,
-      });
-
-    if (!updatedUserArray || updatedUserArray.length === 0) {
-      return res.status(500).json({ message: "Erreur lors de la mise à jour de la date de connexion." });
-    }
-
-    const updatedUser = updatedUserArray[0];
-
-    await storage.createHistory({
-      userId: user.id,
-      operation: 'login',
-      entityType: 'user',
-      entityId: user.id,
-      details: `Utilisateur ${user.username} connecté.`
-    });
-
-    const token = storage.generateAuthToken({
-      id: updatedUser.id,
-      role: updatedUser.role as string,
-      region: updatedUser.region || undefined
-    });
-    res.json({ token, user: updatedUser });
-
-  } catch (error: any) {
-    if (error instanceof z.ZodError) {
-      return res.status(400).json({ message: "Données de connexion invalides", errors: error.errors });
-    }
-    console.error("Erreur de connexion:", error);
-    res.status(500).json({ message: error.message || 'Erreur interne du serveur' });
-  }
-});
-
-// Schéma pour la mise à jour d'un utilisateur (plus flexible)
+// Schéma pour la mise à jour d'un utilisateur (champs sensibles strictement exclus)
 const updateUserSchema = baseInsertUserSchema.partial().extend({
   password: z.string().min(4, "Le mot de passe doit contenir au moins 4 caractères.").optional(),
 });
@@ -1616,10 +1551,41 @@ router.put('/:id', isAuthenticated, async (req, res) => {
       }
     }
 
-    if (currentUser.role !== 'admin') {
+    if (currentUser.role !== 'admin' && !callerIsSuperAdmin) {
       const raw = req.body as any;
-      if (validatedData.role !== undefined || raw.isActive !== undefined || raw.isSuspended !== undefined) {
-        return res.status(403).json({ message: "Vous n'êtes pas autorisé à modifier le rôle ou le statut d'activité/suspension." });
+      if (
+        validatedData.role !== undefined ||
+        raw.isActive !== undefined ||
+        raw.isSuspended !== undefined ||
+        raw.active !== undefined ||
+        raw.isSuperAdmin !== undefined ||
+        raw.is_super_admin !== undefined ||
+        raw.hunterId !== undefined ||
+        raw.hunter_id !== undefined ||
+        raw.activeSessionId !== undefined ||
+        raw.active_session_id !== undefined ||
+        raw.createdByUserId !== undefined ||
+        raw.created_by_user_id !== undefined
+      ) {
+        return res.status(403).json({ message: "Vous n'êtes pas autorisé à modifier les privilèges, le rôle ou le statut du compte." });
+      }
+    }
+
+    // Ne jamais autoriser la modification de isSuperAdmin / activeSessionId via PUT /api/users/:id
+    const FORBIDDEN_UPDATE_KEYS = new Set([
+      'isSuperAdmin',
+      'is_super_admin',
+      'activeSessionId',
+      'active_session_id',
+      'active',
+      'hunterId',
+      'hunter_id',
+      'createdByUserId',
+      'created_by_user_id',
+    ]);
+    for (const forbiddenKey of FORBIDDEN_UPDATE_KEYS) {
+      if (forbiddenKey in validatedData) {
+        delete (validatedData as any)[forbiddenKey];
       }
     }
 
@@ -1834,27 +1800,6 @@ router.put('/:id', isAuthenticated, async (req, res) => {
     }
     console.error("Erreur lors de la mise à jour de l'utilisateur:", error);
     res.status(500).json({ message: error.message || "Erreur interne du serveur lors de la mise à jour" });
-  }
-});
-
-// Route pour obtenir les régions et les zones distinctes des agents
-router.get('/regions-zones', isAuthenticated, async (req, res) => {
-  try {
-    const result = await db
-      // Ne plus exposer la clé legacy "zone"; renvoyer "departement"
-      .selectDistinct({ region: usersTableSchema.region, departement: usersTableSchema.departement })
-      .from(usersTableSchema)
-      .where(and(
-        isNotNull(usersTableSchema.region)
-      ))
-      .orderBy(dslAsc(usersTableSchema.region), dslAsc(usersTableSchema.departement));
-
-    const filteredResults = result.filter((item: {region: string | null, departement: string | null}) => item.region && item.region.trim() !== '');
-
-    res.json(filteredResults);
-  } catch (error) {
-    console.error("Erreur lors de la récupération des régions/zones:", error);
-    res.status(500).json({ message: "Échec de la récupération des régions/zones" });
   }
 });
 

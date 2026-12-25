@@ -1236,11 +1236,15 @@ export const verifyPassword = async (req: Request, res: Response) => {
 
 export const getActiveSessions = async (req: Request, res: Response) => {
     try {
+        const currentUser: any = req.user;
+        const role = String(currentUser?.role || '').toLowerCase();
+        if (!['admin', 'superadmin', 'super_admin'].includes(role) && !currentUser?.isSuperAdmin) {
+            return res.status(403).json({ message: 'Accès refusé' });
+        }
         const query = sql.raw(`
             SELECT
                 s.id,
                 s.user_id as "userId",
-                s.session_token as "sessionToken",
                 s.ip_address as "ipAddress",
                 s.user_agent as "userAgent",
                 s.device_info as "deviceId",

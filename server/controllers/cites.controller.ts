@@ -4971,6 +4971,7 @@ export async function syncCitesSpeciesFromSpeciesPlus(req: Request, res: Respons
 
     const apiResp = await fetch(url.toString(), {
       headers: { 'X-Authentication-Token': token, Accept: 'application/json' },
+      signal: AbortSignal.timeout(15_000),
     });
     if (!apiResp.ok) {
       return res.status(502).json({

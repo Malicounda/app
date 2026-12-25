@@ -246,6 +246,127 @@ router.get('/permit/:permitId', isAuthenticated, async (req, res) => {
   }
 });
 
+// GET /api/taxes/usage?permitNumber=...&speciesId=... (déclaré avant /:id pour ne pas être masqué)
+router.get('/usage', isAuthenticated, async (req, res) => {
+  try {
+    const currentUser = req.user as any;
+    const userId = Number(currentUser?.id || 0);
+    const roleLc = String(currentUser?.role || '').toLowerCase();
+
+    const permitNumber = String(req.query.permitNumber || '').trim();
+    const speciesId = String(req.query.speciesId || '').trim();
+    const speciesName = String(req.query.speciesName || '').trim();
+
+    if (!permitNumber) {
+      return res.status(400).json({ message: 'Paramètre permitNumber requis' });
+    }
+    if (!speciesId && !speciesName) {
+      return res.status(400).json({ message: 'Paramètre speciesId ou speciesName requis' });
+    }
+
+    const prow: any[] = await db.execute(sql`
+      SELECT id, hunter_id FROM permits WHERE permit_number = ${permitNumber} LIMIT 1
+    ` as any);
+    if (!Array.isArray(prow) || prow.length === 0) {
+      return res.status(404).json({ message: 'Permis introuvable' });
+    }
+    const permitId = Number(prow[0].id);
+    const permitHunterId = Number(prow[0].hunter_id);
+
+    const isGuide = roleLc.includes('guide');
+    if (isGuide) {
+      let guideId: number | null = null;
+      try {
+        const gRows: any[] = await db.execute(sql`
+          SELECT hg.id AS guide_id
+          FROM hunting_guides hg
+          WHERE hg.user_id = ${userId}
+          LIMIT 1
+        ` as any);
+        guideId = (Array.isArray(gRows) && gRows[0] && gRows[0].guide_id) ? Number(gRows[0].guide_id) : null;
+      } catch {}
+      if (!guideId) {
+        return res.status(403).json({ message: "Accès refusé: profil guide introuvable" });
+      }
+      const assocRows: any[] = await db.execute(sql`
+        SELECT 1
+        FROM guide_hunter_associations
+        WHERE hunter_id = ${permitHunterId} AND guide_id = ${guideId} AND is_active = TRUE
+        LIMIT 1
+      ` as any);
+      if (!Array.isArray(assocRows) || assocRows.length === 0) {
+        return res.status(403).json({ message: "Accès refusé: vous n'êtes pas associé à ce chasseur" });
+      }
+    }
+
+    const taxesRows: any[] = await db.execute(sql`
+      SELECT animal_type, SUM(quantity) AS qty
+      FROM taxes
+      WHERE permit_id = ${permitId}
+      GROUP BY animal_type
+    ` as any);
+
+    const normalize = (s: string) => s
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/\p{Diacritic}/gu, '')
+      .trim();
+    const targetName = speciesName ? normalize(speciesName) : '';
+
+    let totalBought = 0;
+    for (const t of taxesRows) {
+      const at = String(t.animal_type || '');
+      if (targetName) {
+        const match = normalize(at).includes(targetName) || targetName.includes(normalize(at));
+        if (match) totalBought += Number(t.qty || 0);
+      }
+    }
+
+    let totalUsed = 0;
+    if (speciesId) {
+      const usedRows: any[] = await db.execute(sql`
+        SELECT COALESCE(quantity, 1) AS qty
+        FROM declaration_especes
+        WHERE permit_id = ${permitId}
+          AND espece_id = ${speciesId}
+          AND (status IS NULL OR status = 'pending')
+        UNION ALL
+        SELECT COALESCE(quantity, 1) AS qty
+        FROM hunting_activities
+        WHERE permit_id = ${permitId}
+          AND species_id = ${speciesId}
+      ` as any);
+      for (const u of usedRows) totalUsed += Number(u.qty || 0);
+    } else if (targetName) {
+      const usedByName: any[] = await db.execute(sql`
+        SELECT COALESCE(quantity, 1) AS qty
+        FROM declaration_especes
+        WHERE permit_id = ${permitId}
+          AND (status IS NULL OR status = 'pending')
+          AND LOWER(translate(nom_espece,
+            'àáâãäåèéêëìíîïòóôõöùúûüçÀÁÂÃÄÅÈÉÊËÌÍÎÏÒÓÔÕÖÙÚÛÜÇÿŸ',
+            'aaaaaaeeeeiiiiooooouuuucAAAAAAEEEEIIIIOOOOOUUUUCyY'
+          )) LIKE '%' || ${targetName} || '%'
+        UNION ALL
+        SELECT COALESCE(quantity, 1) AS qty
+        FROM hunting_activities
+        WHERE permit_id = ${permitId}
+          AND LOWER(translate(species_name,
+            'àáâãäåèéêëìíîïòóôõöùúûüçÀÁÂÃÄÅÈÉÊËÌÍÎÏÒÓÔÕÖÙÚÛÜÇÿŸ',
+            'aaaaaaeeeeiiiiooooouuuucAAAAAAEEEEIIIIOOOOOUUUUCyY'
+          )) LIKE '%' || ${targetName} || '%'
+      ` as any);
+      for (const u of usedByName) totalUsed += Number(u.qty || 0);
+    }
+
+    const available = Math.max(0, totalBought - totalUsed);
+    return res.json({ permitId, hunterId: permitHunterId, speciesId: speciesId || null, totalBought, totalUsed, available });
+  } catch (err) {
+    console.error('Erreur GET /api/taxes/usage:', err);
+    return res.status(500).json({ message: "Impossible de calculer l'usage des taxes pour ce permis" });
+  }
+});
+
 // GET /api/taxes/:id -> détail d'une taxe
 router.get('/:id', isAuthenticated, async (req, res) => {
   try {
@@ -820,142 +941,6 @@ router.delete('/:id', isAuthenticated, async (req, res) => {
   } catch (err) {
     console.error('Erreur DELETE /api/taxes/:id:', err);
     return res.status(500).json({ message: "Impossible de supprimer la taxe" });
-  }
-});
-
-// GET /api/taxes/usage?permitNumber=...&speciesId=...
-// Retourne { permitId, hunterId, speciesId, totalBought, totalUsed, available }
-// Autorisation:
-// - admin/agent/sub-agent: autorisés
-// - guide: uniquement s'il est associé au chasseur propriétaire du permis (guide_hunter_associations.is_active=true)
-router.get('/usage', isAuthenticated, async (req, res) => {
-  try {
-    const currentUser = req.user as any;
-    const userId = Number(currentUser?.id || 0);
-    const roleLc = String(currentUser?.role || '').toLowerCase();
-
-    const permitNumber = String(req.query.permitNumber || '').trim();
-    const speciesId = String(req.query.speciesId || '').trim();
-    const speciesName = String(req.query.speciesName || '').trim();
-
-    if (!permitNumber) {
-      return res.status(400).json({ message: 'Paramètre permitNumber requis' });
-    }
-    if (!speciesId && !speciesName) {
-      return res.status(400).json({ message: 'Paramètre speciesId ou speciesName requis' });
-    }
-
-    // Charger le permis (id + hunter)
-    const prow: any[] = await db.execute(sql`
-      SELECT id, hunter_id FROM permits WHERE permit_number = ${permitNumber} LIMIT 1
-    ` as any);
-    if (!Array.isArray(prow) || prow.length === 0) {
-      return res.status(404).json({ message: 'Permis introuvable' });
-    }
-    const permitId = Number(prow[0].id);
-    const permitHunterId = Number(prow[0].hunter_id);
-
-    // Si guide: vérifier association active guide↔chasseur
-    const isGuide = roleLc.includes('guide');
-    if (isGuide) {
-      // Récupérer hunting_guides.id depuis users.id
-      let guideId: number | null = null;
-      try {
-        const gRows: any[] = await db.execute(sql`
-          SELECT hg.id AS guide_id
-          FROM hunting_guides hg
-          WHERE hg.user_id = ${userId}
-          LIMIT 1
-        ` as any);
-        guideId = (Array.isArray(gRows) && gRows[0] && gRows[0].guide_id) ? Number(gRows[0].guide_id) : null;
-      } catch {}
-      if (!guideId) {
-        return res.status(403).json({ message: "Accès refusé: profil guide introuvable" });
-      }
-      const assocRows: any[] = await db.execute(sql`
-        SELECT 1
-        FROM guide_hunter_associations
-        WHERE hunter_id = ${permitHunterId} AND guide_id = ${guideId} AND is_active = TRUE
-        LIMIT 1
-      ` as any);
-      if (!Array.isArray(assocRows) || assocRows.length === 0) {
-        return res.status(403).json({ message: "Accès refusé: vous n'êtes pas associé à ce chasseur" });
-      }
-    }
-
-    // Taxes achetées pour ce permis
-    const taxesRows: any[] = await db.execute(sql`
-      SELECT animal_type, SUM(quantity) AS qty
-      FROM taxes
-      WHERE permit_id = ${permitId}
-      GROUP BY animal_type
-    ` as any);
-
-    // Normalisation des noms pour faire correspondre animal_type et nom d'espèce
-    const normalize = (s: string) => s
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/\p{Diacritic}/gu, '')
-      .trim();
-    const targetName = speciesName ? normalize(speciesName) : '';
-
-    let totalBought = 0;
-    for (const t of taxesRows) {
-      const at = String(t.animal_type || '');
-      if (targetName) {
-        const match = normalize(at).includes(targetName) || targetName.includes(normalize(at));
-        if (match) totalBought += Number(t.qty || 0);
-      } else {
-        // Si pas de speciesName, on ne peut pas matcher par nom; garder 0 et compter via speciesId uniquement côté used
-      }
-    }
-
-    // Quantité déjà utilisée (déclarations en attente + activités validées) pour cette espèce
-    // Les déclarations rejetées sont exclues tant qu'un agent ne les a pas validées,
-    // et les déclarations approuvées sont déjà comptées dans hunting_activities (évite tout double comptage).
-    let totalUsed = 0;
-    if (speciesId) {
-      const usedRows: any[] = await db.execute(sql`
-        SELECT COALESCE(quantity, 1) AS qty
-        FROM declaration_especes
-        WHERE permit_id = ${permitId}
-          AND espece_id = ${speciesId}
-          AND (status IS NULL OR status = 'pending')
-        UNION ALL
-        SELECT COALESCE(quantity, 1) AS qty
-        FROM hunting_activities
-        WHERE permit_id = ${permitId}
-          AND species_id = ${speciesId}
-      ` as any);
-      for (const u of usedRows) totalUsed += Number(u.qty || 0);
-    } else if (targetName) {
-      // Fallback par nom sur déclarations en attente + activités validées si espece_id non fourni
-      const usedByName: any[] = await db.execute(sql`
-        SELECT COALESCE(quantity, 1) AS qty
-        FROM declaration_especes
-        WHERE permit_id = ${permitId}
-          AND (status IS NULL OR status = 'pending')
-          AND LOWER(translate(nom_espece,
-            'àáâãäåèéêëìíîïòóôõöùúûüçÀÁÂÃÄÅÈÉÊËÌÍÎÏÒÓÔÕÖÙÚÛÜÇÿŸ',
-            'aaaaaaeeeeiiiiooooouuuucAAAAAAEEEEIIIIOOOOOUUUUCyY'
-          )) LIKE '%' || ${targetName} || '%'
-        UNION ALL
-        SELECT COALESCE(quantity, 1) AS qty
-        FROM hunting_activities
-        WHERE permit_id = ${permitId}
-          AND LOWER(translate(species_name,
-            'àáâãäåèéêëìíîïòóôõöùúûüçÀÁÂÃÄÅÈÉÊËÌÍÎÏÒÓÔÕÖÙÚÛÜÇÿŸ',
-            'aaaaaaeeeeiiiiooooouuuucAAAAAAEEEEIIIIOOOOOUUUUCyY'
-          )) LIKE '%' || ${targetName} || '%'
-      ` as any);
-      for (const u of usedByName) totalUsed += Number(u.qty || 0);
-    }
-
-    const available = Math.max(0, totalBought - totalUsed);
-    return res.json({ permitId, hunterId: permitHunterId, speciesId: speciesId || null, totalBought, totalUsed, available });
-  } catch (err) {
-    console.error('Erreur GET /api/taxes/usage:', err);
-    return res.status(500).json({ message: "Impossible de calculer l'usage des taxes pour ce permis" });
   }
 });
 

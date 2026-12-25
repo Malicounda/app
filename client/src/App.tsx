@@ -394,9 +394,11 @@ function Router() {
         <Route
           path="/permit-simple"
           component={() => (
-            <div className="min-h-screen bg-white">
-              <DemandePermisChasse />
-            </div>
+            <ProtectedRoute>
+              <div className="min-h-screen bg-white">
+                <DemandePermisChasse />
+              </div>
+            </ProtectedRoute>
           )}
         />
         <Route path="/chasse" component={ChassePublicPage} />
@@ -1771,7 +1773,10 @@ function MobileBackButtonHandler() {
 
       // 3. Revenir à la page précédente si l'utilisateur n'est pas sur l'écran d'accueil principal
       const currentPath = (locationRef.current || "/").split("?")[0];
-      const homePath = userRef.current ? getHomePage(userRef.current as any).split("?")[0] : "/";
+      const u = userRef.current as any;
+      const homePath = u
+        ? getHomePage(u.role, u.type, u.isSuperAdmin, u.isDefaultRole, u.isSupervisorRole, u).split("?")[0]
+        : "/";
       const isOnHomeScreen =
         currentPath === homePath || MOBILE_ROOT_ENTRY_PATHS.has(currentPath);
 

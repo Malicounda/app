@@ -119,30 +119,6 @@ export function resolveMatchedAllowedIdentifier(
     const exact = allowedPhones.find((p) => normalizePartnerPhone(p) === norm);
     if (exact) return normalizePartnerPhone(exact);
   }
-
-  const rawStr = String(rawInput ?? '').trim();
-  if (!rawStr || rawStr.includes('@')) return norm;
-
-  const rawDigits = rawStr.replace(/\D+/g, '');
-  const localDigits = rawDigits.replace(/^0+/, '');
-  if (localDigits.length < 7) return norm;
-
-  const candidates = new Set<string>();
-  for (const allowed of allowedPhones) {
-    const aNorm = normalizePartnerPhone(allowed);
-    if (!aNorm || aNorm.includes('@')) continue;
-    const aDigits = aNorm.replace(/\D+/g, '');
-    if (
-      aDigits === rawDigits ||
-      (aDigits.endsWith(localDigits) && aDigits.length - localDigits.length <= 4)
-    ) {
-      candidates.add(aNorm);
-    }
-  }
-
-  if (candidates.size === 1) {
-    return Array.from(candidates)[0];
-  }
   return norm;
 }
 
@@ -566,24 +542,16 @@ export async function markPartnerSessionOffline(params: {
 }): Promise<boolean> {
   await ensurePartnerAccessControlTables();
   const norm = normalizePartnerPhone(params.phoneNormalized);
-  if (!norm) return false;
   const tok = String(params.sessionToken || '').trim();
-  const res = tok
-    ? await db.execute(sql`
-        UPDATE api_partner_sessions
-        SET last_seen_at = NOW() - INTERVAL '15 minutes'
-        WHERE key_id = ${params.keyId}
-          AND phone_normalized = ${norm}
-          AND session_token = ${tok}
-        RETURNING key_id
-      `)
-    : await db.execute(sql`
-        UPDATE api_partner_sessions
-        SET last_seen_at = NOW() - INTERVAL '15 minutes'
-        WHERE key_id = ${params.keyId}
-          AND phone_normalized = ${norm}
-        RETURNING key_id
-      `);
+  if (!norm || !tok) return false;
+  const res = await db.execute(sql`
+    UPDATE api_partner_sessions
+    SET last_seen_at = NOW() - INTERVAL '15 minutes'
+    WHERE key_id = ${params.keyId}
+      AND phone_normalized = ${norm}
+      AND session_token = ${tok}
+    RETURNING key_id
+  `);
   return extractRows(res).length > 0;
 }
 
@@ -594,21 +562,14 @@ export async function deletePartnerSessionByToken(params: {
 }): Promise<boolean> {
   await ensurePartnerAccessControlTables();
   const norm = normalizePartnerPhone(params.phoneNormalized);
-  if (!norm) return false;
   const tok = String(params.sessionToken || '').trim();
-  const res = tok
-    ? await db.execute(sql`
-        DELETE FROM api_partner_sessions
-        WHERE key_id = ${params.keyId}
-          AND phone_normalized = ${norm}
-          AND session_token = ${tok}
-        RETURNING key_id
-      `)
-    : await db.execute(sql`
-        DELETE FROM api_partner_sessions
-        WHERE key_id = ${params.keyId}
-          AND phone_normalized = ${norm}
-        RETURNING key_id
-      `);
+  if (!norm || !tok) return false;
+  const res = await db.execute(sql`
+    DELETE FROM api_partner_sessions
+    WHERE key_id = ${params.keyId}
+      AND phone_normalized = ${norm}
+      AND session_token = ${tok}
+    RETURNING key_id
+  `);
   return extractRows(res).length > 0;
 }

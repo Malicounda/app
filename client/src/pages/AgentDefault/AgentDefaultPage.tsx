@@ -11,6 +11,7 @@ import { apiRequest } from "@/lib/api";
 import { getMessagingDomaineQueryParam } from "@/utils/messagingDomain";
 import { useUnreadNotificationsCount } from "@/lib/hooks/useUnreadNotifications";
 import { buildSupervisorTickerParts } from "@/utils/alertZoneScope";
+import { toast } from "sonner";
 
 function renderTickerItem(n: any) {
   const { grade, fullName, zoneSummary, title, gpsLocation } = buildSupervisorTickerParts(n);
@@ -148,7 +149,7 @@ export default function AgentDefaultPage() {
               size="compact"
               onClick={() => {
                 if (outOfZone) {
-                  alert("Action bloquée : Vous êtes hors zone.");
+                  toast.error("Action bloquée : vous êtes hors zone.");
                   return;
                 }
                 try { localStorage.setItem("domain", "ALERTE"); } catch {}

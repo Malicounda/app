@@ -8,7 +8,7 @@ set -euo pipefail
 WINDOW_SECONDS="${WINDOW_SECONDS:-60}"
 MIN_REQUESTS="${MIN_REQUESTS:-20}"
 MAX_5XX_PERCENT="${MAX_5XX_PERCENT:-2.0}"
-NGINX_ACCESS_LOG="${NGINX_ACCESS_LOG:-/var/log/nginx/access.log}"
+NGINX_ACCESS_LOG="${NGINX_ACCESS_LOG:-/var/log/nginx/scodi_access.log}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3000/api/v1/health}"
 START_EPOCH="${START_EPOCH:-$(date -u +%s)}"
 

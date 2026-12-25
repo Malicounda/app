@@ -83,6 +83,7 @@ client/src-tauri/node-minimal/node.exe
 *.p12
 *.key
 *.crt
+*.bak
 
 # Build files
 *.tsbuildinfo

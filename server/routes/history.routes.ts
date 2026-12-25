@@ -742,33 +742,7 @@ router.get('/hunting-declarations', isAuthenticated, isAdminAgentOrSubAgent, asy
   }
 });
 
-// Récupérer l'historique d'une entité spécifique
-router.get('/:entityType/:entityId', isAuthenticated, async (req, res) => {
-  try {
-    const { entityType, entityId } = req.params;
-    const { operation, limit = 20 } = req.query;
-
-    const clauses = [ 'h.entity_type = $1', 'h.entity_id = $2' ];
-    const params: any[] = [ entityType, Number(entityId) ];
-    let p = await buildScopedHistoryClauses(req, clauses, params, 3);
-    if (operation) { clauses.push(`h.operation = $${p++}`); params.push(String(operation)); }
-
-    const { rows } = await pg.query(
-      `${ENRICHED_HISTORY_SELECT}
-       WHERE ${clauses.join(' AND ')}
-       ORDER BY h.created_at DESC
-       LIMIT $${p++}`,
-      [...params, Number(limit)]
-    );
-
-    res.json(rows);
-  } catch (error) {
-    console.error(`Erreur lors de la récupération de l'historique pour ${req.params.entityType}/${req.params.entityId}:`, error);
-    res.status(500).json({ message: "Échec de la récupération de l'historique" });
-  }
-});
-
-// Récupérer l'historique d'un utilisateur spécifique (admin uniquement)
+// Récupérer l'historique d'un utilisateur spécifique (admin uniquement - déclaré avant /:entityType/:entityId)
 router.get('/user/:userId', isAuthenticated, isAdmin, async (req, res) => {
   try {
     const { userId } = req.params;
@@ -806,6 +780,32 @@ router.get('/user/:userId', isAuthenticated, isAdmin, async (req, res) => {
   } catch (error) {
     console.error(`Erreur lors de la récupération de l'historique de l'utilisateur ${req.params.userId}:`, error);
     res.status(500).json({ message: "Échec de la récupération de l'historique utilisateur" });
+  }
+});
+
+// Récupérer l'historique d'une entité spécifique
+router.get('/:entityType/:entityId', isAuthenticated, async (req, res) => {
+  try {
+    const { entityType, entityId } = req.params;
+    const { operation, limit = 20 } = req.query;
+
+    const clauses = [ 'h.entity_type = $1', 'h.entity_id = $2' ];
+    const params: any[] = [ entityType, Number(entityId) ];
+    let p = await buildScopedHistoryClauses(req, clauses, params, 3);
+    if (operation) { clauses.push(`h.operation = $${p++}`); params.push(String(operation)); }
+
+    const { rows } = await pg.query(
+      `${ENRICHED_HISTORY_SELECT}
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY h.created_at DESC
+       LIMIT $${p++}`,
+      [...params, Number(limit)]
+    );
+
+    res.json(rows);
+  } catch (error) {
+    console.error(`Erreur lors de la récupération de l'historique pour ${req.params.entityType}/${req.params.entityId}:`, error);
+    res.status(500).json({ message: "Échec de la récupération de l'historique" });
   }
 });
 

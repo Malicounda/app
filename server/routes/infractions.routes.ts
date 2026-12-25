@@ -16,9 +16,6 @@ router.use(
 
 // Résolution des zones administratives et service des documents du code
 router.get('/resolve-areas', infractionsController.resolveAreas);
-router.get('/test-resolve', (req, res) => {
-  res.json({ message: 'Endpoint resolve-areas accessible', timestamp: new Date().toISOString() });
-});
 router.get('/codes/documents/:docId/file', infractionsController.serveCodeDocument);
 
 // =====================================================

@@ -1,0 +1,102 @@
+# DOCUMENT 7 - SECURITY AUDIT (AUDIT APPROFONDI DE SÉCURITÉ) - SYSCoDi
+
+**Périmètre** : Architecture API multi-partenaires (`/api/partner/v1/*`, `/api/superadmin/api-center/partners/*`), authentification multi-domaines, sessions, contrôle d'accès RBAC/IDOR, uploads, injections, XSS/CSP, WebSockets, secrets et hygiène Git.  
+**Respect de la production et confidentialité** : Audit réalisé exclusivement par analyse statique intégrale du code source, des schémas, des migrations SQL et de l'index Git (`git ls-files`) en lecture seule. **Aucun test offensif n'a été lancé contre la production (`https://syscodi.org`) et aucun secret, mot de passe, jeton ou clé réelle n'est divulgué dans ce rapport.**
+
+---
+
+## 1. Grille d'audit des 15 axes de sécurité (Focus API Multi-Partenaires et Coeur Applicatif)
+
+| # | Axe audité | État réel vérifié dans le code | Niveau de risque | Fichiers de référence |
+|---|---|---|---|---|
+| **1** | **Protection des clés API** | Clés `scodi_live_<24_bytes_base64url>` (192 bits d'entropie CSPRNG `crypto.randomBytes(24)`), transmises par `X-API-Key` ou `Authorization: ApiKey`, comparées par empreinte `SHA-256` (`idx_api_partner_keys_hash`), jamais renvoyées dans `GET /keys`. | **Faible** (solide) | `server/lib/partnerApiControl.ts:550-560`, `partner-gateway.routes.ts:85-93, 245-274` |
+| **2** | **Stockage sécurisé des secrets** | `key_hash` (`SHA-256`) + coffre réversible `key_encrypted` et `pin_encrypted` en **AES-256-GCM** (IV aléatoire 12 octets + tag 16 octets). **Faiblesses** : (a) si `PARTNER_KEY_VAULT_SECRET` est absent, la clé AES dérive de `SESSION_SECRET` (point unique de compromission avec cookies et coffre VPS) ; (b) le fichier `.json` exporté (`scodi-partner-key-encrypted-v1`, PBKDF2-SHA256 150k + AES-256-GCM) autorise un PIN numérique dès **4 chiffres** (10 000 combinaisons, cassable hors-ligne sur GPU) ; (c) `GET /keys/:id/secret` révèle la clé en clair sans écriture dans le journal SOC. | **Élevé** | `partnerApiControl.ts:522-548`, `superadmin-partner-api.routes.ts:858-959`, `PartnerApiControlTab.tsx:252-348` |
+| **3** | **Code d'installation** | **`[FAIT VÉRIFIÉ]` Aucun mécanisme de code d'installation à usage unique n'existe.** L'enrôlement d'un poste partenaire repose sur l'import du fichier `.json` chiffré par PIN + l'approbation manuelle ou Telegram de l'empreinte `device_id` (`api_partner_devices`). | **Moyen** (écart fonctionnel si enrôlement sans fichier `.json` attendu) | `partnerAccessControl.ts:417-512`, `partner-gateway.routes.ts:680-725` |
+| **4** | **Association entre clés et utilisateurs** | Deux mécanismes distincts : (a) liste de contacts autorisés `allowed_contacts` / `allowed_phones` rattachés à une clé (`api_partner_keys`) avec session unique par personne (`api_partner_sessions`) ; (b) intersection optionnelle avec un utilisateur SYSCoDi connecté via `Bearer <JWT>` ou `X-User-Token` (`require_user_context`). | **Élevé** (faiblesses sur les deux modes - voir #5 et #10) | `partnerAccessControl.ts:247-415`, `partner-gateway.routes.ts:95-138, 332-468` |
+| **5** | **Vérification par e-mail ou téléphone** | Normalisation propre (`normalizePartnerPhone` : e-mail minuscule ou format international `+221...`). **Failles** : (a) **zéro vérification OTP e-mail/SMS ni secret par contact** lors de `/session/connect` -> sur une clé multi-contacts, tout détenteur de la clé peut ouvrir une session sous l'e-mail/téléphone d'un autre contact de la clé ; (b) matching flou par suffixe 7 chiffres (`resolveMatchedAllowedIdentifier`) ; (c) `/session/disconnect` et `/session/offline` peuvent fermer la session d'un autre contact sans fournir le `sessionToken`. | **Élevé** | `partnerAccessControl.ts:60-154, 562-614`, `partner-gateway.routes.ts:597-835` |
+| **6** | **Contrôle des permissions** | **Très bien structuré sur la passerelle partenaire** : filtrage strict à 3 niveaux (Domaine -> Module/Table -> Champs) selon `App ∩ User ∩ SuperAdminRestrictions` + masquage PII par défaut. **Critique sur le coeur applicatif** : Mass Assignment `isSuperAdmin` sur `PUT /api/users/:id` et absence de garde de rôle sur `GET /api/auth/active-sessions`, `permit-requests`, `zones`, `statuses`, `species`, `themes`. | **Critique** (coeur app) / **Faible** (passerelle partenaire) | `partnerApiControl.ts:1150-1254`, `users.routes.ts:1521-1705`, `auth.routes.ts:27`, `permit-requests.routes.ts` |
+| **7** | **Isolation des données** | Isolation SQL stricte entre partenaires (`WHERE key_id = ctx.keyId`) sur les paiements, sessions, appareils et messages. Sur `/data/:moduleKey`, les partenaires autorisés lisent en lecture seule les tables institutionnelles filtrées par champs. Sur le coeur applicatif : **IDOR critique** sur `/api/attachments/:hunterId*` et `/api/hunter-documents/:hunterId*`. | **Critique** (pièces chasseurs) / **Moyen** (entre contacts d'une même clé) | `partner-gateway.routes.ts:1820-2195`, `hunterAttachments.controller.ts`, `hunterDocuments.controller.ts` |
+| **8** | **Protection contre les accès hors périmètre** | Tables système exclues par `FORBIDDEN_CATALOG_TABLES` et colonnes secrètes par `FORBIDDEN_CATALOG_COLUMNS` + validation `information_schema`. **À compléter** : ajouter 11 tables internes récentes (`super_admins`, `vps_infra_config`, `hunter_attachments`, `messages`, etc.) dans `FORBIDDEN_CATALOG_TABLES` et ajouter un périmètre régional optionnel (`allowedRegions`) par partenaire / agent connecté. | **Moyen** | `partnerApiControl.ts:117-164`, `partner-gateway.routes.ts:1103-1412` |
+| **9** | **Révocation effective** | Révocation de clé API (`POST /keys/:id/revoke`) **immédiate** en base (0 cache mémoire sur les clés). Suppression physique bloquée tant que la clé n'est pas révoquée, tout en préservant `api_partner_access_logs`. *Oubli mineur* : `api_partner_sessions` n'est pas nettoyée à la révocation. | **Faible** | `superadmin-partner-api.routes.ts:967-989, 1061-1087`, `partner-gateway.routes.ts:296-312` |
+| **10** | **Invalidation des sessions et caches** | **Défaut majeur vérifié** : (a) `server/index.ts:492-506` pré-remplit `req.user` sur tout `Authorization: Bearer`, ce qui fait sauter la vérification `token_version` dans `auth.middleware.ts:22-74` ; (b) `resolveOptionalUserContext` (`partner-gateway.routes.ts:116-138`) ne vérifie ni `verifyActiveSessionForUser`, ni `token_version`, ni `isActive`/`isSuspended` ; (c) `socketAuth.ts:154` ne vérifie pas `token_version` ; (d) 7 `TtlCache` mémoire ne sont pas invalidés entre instances Node multiples. | **Critique** | `server/index.ts:492-506`, `auth.middleware.ts:18-142`, `partner-gateway.routes.ts:116-138`, `socketAuth.ts:154` |
+| **11** | **Protection contre les rejeux** | Idempotence 72h (`idempotencyMiddleware`) active sur l'API principale, mais `/api/partner/v1` est monté **avant** `idempotencyMiddleware` (`routes/index.ts:98`). Pas de signature HMAC/timestamp sur la passerelle ; anti-doublon `transaction_ref` présent sur les paiements, mais race condition possible sans `transaction_ref` sur `POST /billing/proofs`. | **Moyen** | `server/routes/index.ts:98-115`, `partner-gateway.routes.ts:2150-2223` |
+| **12** | **Rate limiting** | Redis-backed `strictAdminLoginLimiter` (5/15m), `authLimiter` (25/15m), `apiLimiter` (1000/1m) et quota par clé `partner:key:<id>`. **Trois brèches** : (a) `POST /api/users/login` échappe à `authLimiter` ; (b) les clés partenaires invalides ne sont limitées que par `apiLimiter` (1000/min/IP, flood de `api_partner_access_logs`) ; (c) `extractClientIp` / `getClientIp` font confiance à `CF-Connecting-IP` / `X-Forwarded-For[0]` si Nginx ne les écrase pas. | **Élevé** | `server/index.ts:323-404`, `users.routes.ts:1437`, `partner-gateway.routes.ts:79-83, 276-289`, `clientIp.ts:32-63` |
+| **13** | **Protection contre les injections** | Requêtes SQL majoritairement paramétrées via Drizzle `sql\`...\`` et `sql.identifier` validé sur `information_schema` ; pont GDAL sécurisé via `execFile` sans shell ; en-têtes SMTP nettoyés de `CRLF`. **Critique** : **Path Traversal** (lecture arbitraire de fichiers serveur) dans `uploadsPath.ts` + `/api/alerts/attachment/:key` + `offlineAttachment.attachId`. **Élevé** : **XSS stocké** dans `MapComponent.tsx` et fichiers servis en `inline` sans CSP. | **Critique** | `server/lib/uploadsPath.ts:20-38`, `alerts.routes.ts:74-80`, `messages.routes.ts:811`, `MapComponent.tsx:2745` |
+| **14** | **Sécurité des endpoints** | Webhook Telegram robuste (`timingSafeEqual` + `chatId === adminChatId`) ; routes SuperAdmin strictement vérifiées en DB (`requireSuperAdmin`). **Défauts** : `/uploads/*` public avec `?mime=` arbitraire ; `GET /api/permits/debug/count`, `GET /api/stats/debug/regions`, `GET /api/infractions/test-resolve` exposés en prod ; `GET /api/history/user/:userId` contourné par `GET /:entityType/:entityId` ; PIN `'0000'` sur première connexion ALERTE. | **Élevé** | `server/index.ts:736-750`, `history.routes.ts:746-772`, `auth.controller.ts:215-230` |
+| **15** | **Absence de fuite de secrets dans les logs** | Bonne rédaction des secrets dans `securityMonitor.ts:196` et `apk-diagnostics.routes.ts:79`, et clés API jamais journalisées en entier (`keyPrefix` uniquement). **Fuite vérifiée** : `auth.middleware.ts:29` et `socketAuth.ts:73` acceptent `?token=<JWT>` tandis que `server/index.ts:534` journalise `req.originalUrl` complet en clair. | **Moyen** | `server/index.ts:534`, `auth.middleware.ts:29-31`, `partner-gateway.routes.ts:278` |
+
+---
+
+## 2. Catalogue détaillé des vulnérabilités vérifiées (par ordre de criticité)
+
+### 2.1 Niveau CRITIQUE (5 vulnérabilités)
+
+1. **SEC-C01 - Escalade de privilèges directe vers SuperAdmin par Mass Assignment (`PUT /api/users/:id`)**
+   - **Localisation** : `shared/schema.ts:51-70`, `server/routes/users.routes.ts:1521-1702`, `migrations/0079_fix_prevent_update_protected_users_activation.sql`.
+   - **Mécanisme vérifié** : `insertUserSchema` omet `isActive` et `isSuspended`, mais **conserve `isSuperAdmin`, `hunterId`, `active` et `activeSessionId`**. Lorsqu'un utilisateur authentifié (ex. chasseur auto-inscrit) appelle `PUT /api/users/<son_propre_id>`, la garde ligne 1621 ne bloque que `role`, `isActive` et `isSuspended`. Le payload `{"isSuperAdmin": true}` est accepté par Zod, écrit dans `users.is_super_admin`, et le trigger SQL `prevent_update_protected_users()` (qui ne vérifie que `OLD.is_super_admin`) n'empêche pas la transition `FALSE -> TRUE`.
+   - **Impact** : Prise de contrôle totale de l'application, de l'explorateur PostgreSQL et des coffres de secrets.
+   - **Correctif** : Liste blanche stricte `.pick({ firstName, lastName, phone, password })` pour l'auto-édition, omission des colonnes de privilèges dans `insertUserSchema`, et blocage SQL dans `prevent_update_protected_users()` sur `NEW.is_super_admin IS DISTINCT FROM OLD.is_super_admin`.
+
+2. **SEC-C02 - Path Traversal permettant la lecture arbitraire de fichiers sur le serveur**
+   - **Localisation** : `server/lib/uploadsPath.ts:20-38`, `server/routes/alerts.routes.ts:74-80`, `server/routes/messages.routes.ts:811-822, 900-911`, `server/index.ts:736-750`.
+   - **Mécanisme vérifié** : `resolveAttachmentFilePath` retourne directement tout chemin absolu (`if (path.isAbsolute(attachmentPath)) return attachmentPath;`) et concatène `path.join(getUploadsDir(), clean)` sans vérifier que le chemin résolu reste confiné sous `getUploadsDir()`. Or `GET /api/alerts/attachment/:key` transmet `req.params.key` (URL-décodé par Express, ex. `%2e%2e%2f...` ou chemin absolu encodé) directement à `readMessageAttachment(key)` qui lit et renvoie le fichier. De même, `POST /api/messages` accepte `offlineAttachment.attachId` sans validation.
+   - **Impact** : Exfiltration potentielle de `server/.env`, `serviceAccountKey.json` ou tout fichier lisible par l'utilisateur Linux du service Node.
+   - **Correctif** : Interdire tout chemin absolu et tout séparateur de dossier (`path.basename` + regex `^[a-zA-Z0-9._-]{1,160}$`) + assertion stricte `resolvedPath.startsWith(uploadsRoot + path.sep)`.
+
+3. **SEC-C03 - IDOR / BOLA massif sur les pièces d'identité et justificatifs chasseurs**
+   - **Localisation** : `server/routes/hunterAttachments.routes.ts:160-169`, `server/controllers/hunterAttachments.controller.ts:71-375`, `server/routes/hunterDocuments.routes.ts:17-26`, `server/controllers/hunterDocuments.controller.ts:7-192`.
+   - **Mécanisme vérifié** : Les endpoints `GET/POST/DELETE /api/attachments/:hunterId/:documentType` et `/api/hunter-documents/:hunterId/:documentType` exigent uniquement `isAuthenticated`, sans vérifier que `req.user.hunterId === Number(hunterId)` ou que l'appelant est un agent/administrateur habilité.
+   - **Impact** : Tout compte authentifié peut énumérer `hunterId = 1..N` pour télécharger les scans CNI, passeports, permis de port d'arme et quittances de tous les chasseurs, ou altérer des pièces non verrouillées.
+   - **Correctif** : Imposer un garde d'autorisation systématique par propriétaire ou rôle staff territorialement compétent.
+
+4. **SEC-C04 - Divulgation globale des sessions actives, jetons `session_token` et positions GPS (`GET /api/auth/active-sessions`)**
+   - **Localisation** : `server/routes/auth.routes.ts:27`, `server/controllers/auth.controller.ts:1237-1273`.
+   - **Mécanisme vérifié** : Contrairement aux routes `DELETE` voisines qui vérifient le rôle admin, `GET /api/auth/active-sessions` n'a aucun contrôle de rôle et renvoie les 500 sessions actives (`session_token`, `ip_address`, `lat`, `lon`, `username`, `email`, `matricule`, `role`).
+   - **Impact** : Fuite d'informations opérationnelles sensibles (localisation temps réel des agents des Eaux et Forêts) et exposition des identifiants de session internes.
+   - **Correctif** : Restreindre la route à `isAdmin` / `isSuperAdmin` et supprimer `session_token` de la projection JSON.
+
+5. **SEC-C05 - Contournement global de la révocation `token_version` sur `Authorization: Bearer` et sur la Passerelle Partenaire**
+   - **Localisation** : `server/index.ts:492-506`, `server/routes/middlewares/auth.middleware.ts:18-142`, `server/routes/partner-gateway.routes.ts:116-138`, `server/lib/socketAuth.ts:154-173`.
+   - **Mécanisme vérifié** : Le middleware global de `server/index.ts:492` décode le Bearer JWT dans `req.user` sans vérifier `token_version`. Lorsque `isAuthenticated` s'exécute ensuite, `currentUser` est déjà défini (`ligne 20`), ce qui saute le bloc `if (!currentUser)` (`lignes 22-102`), seul endroit où `token_version` est contrôlé ! Sur `/api/partner/v1/*`, `resolveOptionalUserContext` omet à la fois `verifyActiveSessionForUser`, `token_version` et la vérification `isActive && !isSuspended`.
+   - **Impact** : Les JWT à longue durée de vie (30j Web, 365j APK/Desktop) restent utilisables après une révocation `bumpUserTokenVersion`, et restent utilisables sur la passerelle partenaire même après suspension du compte ou déconnexion.
+   - **Correctif** : Exécuter systématiquement la vérification `verifyActiveSessionForUser` + `token_version` + compte actif/non suspendu pour tout JWT sur REST, Partenaires et Socket.IO.
+
+---
+
+### 2.2 Niveau ÉLEVÉ (6 vulnérabilités)
+
+6. **SEC-H01 - Défauts RBAC sur les mutations métier (`permit-requests`, `zones`, `statuses`, `species`, `themes`) et incohérence `src/middleware/roles.ts`**
+   - **Preuves** : `permit-requests.routes.ts:81, 270-355` (approbation/délivrance/suppression de demandes de permis sans garde staff) ; `zones.routes.ts:439` / `zones.controller.ts:826` (`DELETE /api/zones/:id` et écritures sans `isAdmin`) ; `routes/index.ts:195-199` (`PUT /api/statuses/*` permettant à tout utilisateur d'ouvrir/fermer la chasse dans une région) ; `species.routes.ts` (`POST/PUT/DELETE` sans `isAdmin`) ; `themes.routes.ts` (`POST/DELETE` sans `isSuperAdmin`) ; `history.routes.ts:746-772` (`GET /:entityType/:entityId` placé avant `GET /user/:userId`, contournant `isAdmin`).
+7. **SEC-H02 - XSS stocké sur les popups cartographiques SIG et le service `inline` de pièces jointes, aggravé par l'absence de CSP**
+   - **Preuves** : `MapComponent.tsx:2745-2788` (et autres `bindPopup`) injecte sans échappement HTML des champs utilisateurs dans du HTML et un attribut `onclick="..."` ; `hunterAttachments`, `hunterDocuments`, `amodiataires` (`.svg`) et `/uploads/*?mime=text/html` servent des contenus potentiellement actifs sur l'origine principale avec `helmet({ contentSecurityPolicy: false })`.
+8. **SEC-H03 - Route legacy `POST /api/users/login` contournant `authLimiter`, le mode stealth, la politique canal et la session unique**
+   - **Preuves** : `server/routes/users.routes.ts:1437-1518` (jusqu'à 1 000 essais/min/IP, aucun appel à `activateSingleUserSession` ni `recordAuthFailure`, JWT émis sans `sid` ni `token_version`).
+9. **SEC-H04 - Usurpation d'identité inter-contacts et déconnexion forcée sur une clé API Partenaire partagée**
+   - **Preuves** : `partner-gateway.routes.ts:597-835` et `partnerAccessControl.ts:109-147, 562-614` (absence d'OTP/secret par contact, booléen client `reusingStoredKey` contournable, `/session/disconnect` et `/session/offline` exécutables sans `sessionToken`, matching par suffixe 7 chiffres).
+10. **SEC-H05 - Faiblesse d'entropie du PIN 4 chiffres des exports clés `.json`, partage de `SESSION_SECRET` par les coffres AES et absence d'audit SOC sur `/keys/:id/secret`**
+    - **Preuves** : `superadmin-partner-api.routes.ts:858-959`, `partnerApiControl.ts:522-525`.
+11. **SEC-H06 - Contournement potentiel des rate-limits par falsification d'en-têtes IP (`CF-Connecting-IP` / `X-Forwarded-For`) et flood de `api_partner_access_logs`**
+    - **Preuves** : `server/lib/clientIp.ts:32-63`, `partner-gateway.routes.ts:79-83, 276-289` (`CF-Connecting-IP` lu en priorité avant même de savoir si Cloudflare est en frontal ; 1 `INSERT` SQL par tentative de clé invalide jusqu'à 1 000/min).
+
+---
+
+### 2.3 Niveau MOYEN et FAIBLE (7 vulnérabilités)
+
+12. **SEC-M01 (Moyen)** : Absence de transaction/`UNIQUE INDEX` sur les demandes de paiement `pending_review` (`POST /api/partner/v1/billing/proofs`) et montage de `/partner/v1` avant `idempotencyMiddleware`.
+13. **SEC-M02 (Moyen)** : Fuite potentielle de JWT dans les logs HTTP (`req.originalUrl` journalisé en clair à `server/index.ts:534` alors que `?token=` est accepté par `auth.middleware.ts:29` et `socketAuth.ts:73`).
+14. **SEC-M03 (Moyen)** : IDOR sur `GET /api/messages/group/:id/attachment` (absence de vérification d'appartenance au rôle/région/domaine cible du message de groupe).
+15. **SEC-M04 (Moyen)** : Initialisation de première connexion ALERTE par PIN fixe `'0000'` (`auth.controller.ts:215-230`) et mot de passe de seed codé en dur pour `reforest_admin` hors production (`server/index.ts:659`).
+16. **SEC-M05 (Moyen)** : Absence de vérification `Origin` / jeton CSRF explicite en défense en profondeur sur les mutations authentifiées par cookie (devient critique si `SESSION_COOKIE_SAMESITE=none` est activé).
+17. **SEC-L01 (Faible)** : Routes de diagnostic laissées actives en production (`GET /api/permits/debug/count`, `GET /api/stats/debug/regions`, `GET /api/infractions/test-resolve`) et premier error-handler `server/index.ts:558` retournant `err.message` brut sur les erreurs de parsing pré-routes.
+18. **SEC-L02 (Faible)** : Interpolations numériques `sql.raw(...)` dans `permits.routes.ts` et `regions.routes.ts:150` à convertir en paramètres SQL typés, liste `FORBIDDEN_CATALOG_TABLES` à compléter, purge cron `auditRetentionDays` à activer et motif `*.bak` à ajouter dans `.gitignore`.
+
+---
+
+## 3. Audit d'hygiène Git et protection des fichiers sensibles
+
+Vérification en lecture seule exécutée sur `.gitignore`, `.gitleaks.toml` et l'index Git (`git ls-files`) :
+
+- **Résultat Git positif (`[FAIT VÉRIFIÉ]`)** : Aucun fichier `.env`, `server/.env`, `server/.env.production`, `serviceAccountKey.json`, `db-config.json`, `*.keystore`, `*.jks`, `*.pem`, `*.key` ni `*.p12` n'est suivi dans Git. Le scanner **Gitleaks v8.30.1** est actif dans `.github/workflows/ci.yml` avec une configuration `.gitleaks.toml` propre.
+- **Points d'attention sur l'espace de travail local** :
+  1. Le fichier `SN Chasse.apk.bak` présent à la racine **n'est pas couvert par `.gitignore`** (`*.apk` ignore les `.apk`, pas les `.bak`) -> ajouter `*.bak` dans `.gitignore`.
+  2. Deux copies locales non suivies de `serviceAccountKey.json` existent (racine et `server/`) ainsi que `db-config.json` -> centraliser hors de l'arborescence du dépôt sur les postes de développement.

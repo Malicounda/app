@@ -539,6 +539,10 @@ router.get('/files/:filename', (req: Request, res: Response) => {
     res.setHeader('Content-Type', mimeByExt[ext] || 'application/octet-stream');
     res.setHeader('Cache-Control', 'private, max-age=3600');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (ext === '.svg') {
+      res.setHeader('Content-Security-Policy', 'sandbox');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+    }
     return res.sendFile(fullPath);
   } catch (err) {
     console.error('[GET /api/amodiataires/files/:filename]', err);

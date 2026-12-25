@@ -34,7 +34,7 @@ import carnetRoutes from './carnet.routes.js';
 import infractionsRoutes from './infractions.routes.js';
 import localitesRoutes from './localites.routes.js';
 import messageRoutes from './messages.routes.js';
-import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { isAdmin, isAdminAgentOrSubAgent, isAuthenticated } from './middlewares/auth.middleware.js';
 import { idempotencyMiddleware } from './middlewares/idempotency.middleware.js';
 import { apiTelemetryMiddleware } from './middlewares/apiTelemetry.middleware.js';
 import permitRequestsRoutes from './permit-requests.routes.js';
@@ -192,11 +192,11 @@ export function createApiRouter(): Router {
   statusRouter.get('/statuses/departements', isAuthenticated, getDepartementStatuses);
   statusRouter.get('/statuses/communes', isAuthenticated, getCommuneStatuses);
   statusRouter.get('/statuses/arrondissements', isAuthenticated, getArrondissementStatuses);
-  statusRouter.put('/regions/statuses', isAuthenticated, putRegionStatus);
-  statusRouter.put('/statuses/regions/:idOrName', isAuthenticated, putRegionStatusByParam);
-  statusRouter.put('/statuses/departements/:id', isAuthenticated, putDepartementStatus);
-  statusRouter.put('/statuses/communes/:id', isAuthenticated, putCommuneStatus);
-  statusRouter.put('/statuses/arrondissements/:id', isAuthenticated, putArrondissementStatus);
+  statusRouter.put('/regions/statuses', isAuthenticated, isAdmin, putRegionStatus);
+  statusRouter.put('/statuses/regions/:idOrName', isAuthenticated, isAdmin, putRegionStatusByParam);
+  statusRouter.put('/statuses/departements/:id', isAuthenticated, isAdminAgentOrSubAgent, putDepartementStatus);
+  statusRouter.put('/statuses/communes/:id', isAuthenticated, isAdminAgentOrSubAgent, putCommuneStatus);
+  statusRouter.put('/statuses/arrondissements/:id', isAuthenticated, isAdminAgentOrSubAgent, putArrondissementStatus);
   api.use('/', statusRouter);
 
   // Routes cartographiques / SIG et shapefile

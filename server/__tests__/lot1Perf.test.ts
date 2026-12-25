@@ -450,7 +450,18 @@ describe('Lot 1 - Endpoints Carnet (includePhotos=false, sécurité attachments,
     app.use('/api/guides', guidesRoutes);
     app.use('/api/declaration-especes', declarationEspecesRoutes);
     app.use('/api/hunting-activities', huntingActivitiesRoutes);
-    app.get('/api/attachments/:hunterId/:documentType', downloadAttachment);
+    app.get(
+      '/api/attachments/:hunterId/:documentType',
+      (req: any, _res, next) => {
+        if (req.headers['x-test-role'] === 'other-hunter') {
+          req.user = { id: 99, role: 'hunter', hunterId: 99, isSuperAdmin: false };
+        } else {
+          req.user = { id: 7, role: 'hunter', hunterId: 7, isSuperAdmin: false };
+        }
+        next();
+      },
+      downloadAttachment
+    );
   });
 
   beforeEach(() => {
@@ -632,6 +643,12 @@ describe('Lot 1 - Endpoints Carnet (includePhotos=false, sécurité attachments,
       'If-None-Match': etag,
     });
     expect(photo304.status).toBe(304);
+
+    // Protection IDOR : un autre chasseur ne peut pas télécharger la CNI du chasseur 7
+    const forbiddenRes = await invokeApp(app, '/api/attachments/7/id_card_document', {
+      'x-test-role': 'other-hunter',
+    });
+    expect(forbiddenRes.status).toBe(403);
   });
 
   test('Régression 5xx GET /api/hunting-activities/guide/:id : reproduit le 42703 (e.nom_commun) et confirme sa disparition + robustesse null/PostGIS', async () => {

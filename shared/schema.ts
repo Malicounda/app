@@ -62,6 +62,11 @@ export const users = pgTable("users", {
 
 export const insertUserSchema = createInsertSchema(users).omit({
   id: true,
+  isSuperAdmin: true,
+  active: true,
+  activeSessionId: true,
+  hunterId: true,
+  createdByUserId: true,
   isActive: true,
   isSuspended: true,
   createdAt: true,

@@ -466,8 +466,10 @@ export default function PartnerApiControlTab() {
   const [downloadPinError, setDownloadPinError] = useState("");
   const [isDownloadingEncryptedJson, setIsDownloadingEncryptedJson] = useState(false);
 
-  // Gestion expiration, copie/re-téléchargement & suppression clés
+  // Gestion expiration, copie/re-téléchargement et suppression/révocation clés et applications
   const [keyToEditExpiry, setKeyToEditExpiry] = useState<PartnerKeyItem | null>(null);
+  const [appToDelete, setAppToDelete] = useState<PartnerApp | null>(null);
+  const [keyToRevoke, setKeyToRevoke] = useState<PartnerKeyItem | null>(null);
   const [expiryMode, setExpiryMode] = useState<"30" | "90" | "180" | "365" | "custom" | "never">("90");
   const [customExpiryDateTime, setCustomExpiryDateTime] = useState("");
   const [manageSecretState, setManageSecretState] = useState<{
@@ -1790,7 +1792,8 @@ export default function PartnerApiControlTab() {
                           size="sm"
                           variant="ghost"
                           className="text-red-600 hover:text-red-700 hover:bg-red-50"
-                          onClick={() => deleteAppMutation.mutate(app.id)}
+                          onClick={() => setAppToDelete(app)}
+                          aria-label={`Supprimer ${app.name}`}
                         >
                           <Trash2 className="h-4 w-4" />
                         </Button>
@@ -2243,7 +2246,7 @@ export default function PartnerApiControlTab() {
                               size="sm"
                               variant="outline"
                               className="text-red-600 border-red-200 hover:bg-red-50"
-                              onClick={() => revokeKeyMutation.mutate(k.id)}
+                              onClick={() => setKeyToRevoke(k)}
                             >
                               Révoquer
                             </Button>
@@ -3459,6 +3462,64 @@ curl -s -X POST -H "X-API-Key: scodi_live_VOTRE_CLE" \\
                 {saveDomainCatalogMutation.isPending ? "Enregistrement..." : "Enregistrer le catalogue"}
               </Button>
             </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale confirmation : suppression application partenaire */}
+      <Dialog open={!!appToDelete} onOpenChange={(o) => !o && setAppToDelete(null)}>
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-red-600">Supprimer l'application partenaire</DialogTitle>
+            <DialogDescription>
+              Confirmez-vous la suppression définitive de <strong>{appToDelete?.name}</strong> ainsi que de toutes ses clés API associées ? Cette action est irréversible.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+            <Button type="button" variant="outline" onClick={() => setAppToDelete(null)}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deleteAppMutation.isPending}
+              onClick={() => {
+                if (!appToDelete) return;
+                deleteAppMutation.mutate(appToDelete.id);
+                setAppToDelete(null);
+              }}
+            >
+              Supprimer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale confirmation : révocation immédiate clé API active */}
+      <Dialog open={!!keyToRevoke} onOpenChange={(o) => !o && setKeyToRevoke(null)}>
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-red-600">Révoquer cette clé API</DialogTitle>
+            <DialogDescription>
+              La clé <strong>{keyToRevoke?.label}</strong> ({keyToRevoke?.keyPrefix}...) sera immédiatement bloquée et toutes ses sessions actives seront fermées.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2">
+            <Button type="button" variant="outline" onClick={() => setKeyToRevoke(null)}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={revokeKeyMutation.isPending}
+              onClick={() => {
+                if (!keyToRevoke) return;
+                revokeKeyMutation.mutate(keyToRevoke.id);
+                setKeyToRevoke(null);
+              }}
+            >
+              Révoquer
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

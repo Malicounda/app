@@ -29,11 +29,11 @@ if [ "${ACTION}" = "deploy-artifact-target" ]; then
     BASE_DIR="/opt/scodi"
     UPLOADS_DIR="/var/lib/scodi/uploads"
     SERVICE_NAME="scodi-api"
-    HEALTH_URL="http://127.0.0.1:3000/api/v1/health"
-    FALLBACK_HEALTH_URL=""
+    HEALTH_URL="http://127.0.0.1:3000/api/v1/health/ready"
+    FALLBACK_HEALTH_URL="http://127.0.0.1:3000/api/v1/health"
     PRE_DEPLOY_BACKUP="true"
     WINDOW_SECONDS="${WINDOW_SECONDS:-60}"
-    NGINX_ACCESS_LOG="/var/log/nginx/access.log"
+    NGINX_ACCESS_LOG="/var/log/nginx/scodi_access.log"
   else
     echo "❌ Cible invalide : ${TARGET_OR_PATH} (attendu: staging | production)" >&2
     exit 2
@@ -57,7 +57,7 @@ WATCH_5XX="${WATCH_5XX:-true}"
 WINDOW_SECONDS="${WINDOW_SECONDS:-60}"
 MIN_REQUESTS="${MIN_REQUESTS:-20}"
 MAX_5XX_PERCENT="${MAX_5XX_PERCENT:-2.0}"
-NGINX_ACCESS_LOG="${NGINX_ACCESS_LOG:-/var/log/nginx/access.log}"
+NGINX_ACCESS_LOG="${NGINX_ACCESS_LOG:-/var/log/nginx/scodi_access.log}"
 LOCK_FILE="/tmp/scodi-deploy-${SERVICE_NAME}.lock"
 
 exec 9>"${LOCK_FILE}"
@@ -76,6 +76,9 @@ run_sudo() {
 
 restart_service() {
   run_sudo systemctl restart "${SERVICE_NAME}"
+  if [ "${SERVICE_NAME}" = "scodi-api" ] && systemctl list-unit-files scodi-worker.service >/dev/null 2>&1; then
+    run_sudo systemctl try-restart scodi-worker.service || true
+  fi
 }
 
 verify_health() {

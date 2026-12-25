@@ -23,6 +23,37 @@ export const authenticatedFetch = async (url: string, init?: RequestInit): Promi
 
   inspectResponseUpdateHeader(response);
 
+  const urlStr = String(url || '');
+  const isNonSessionAuthEndpoint =
+    urlStr.includes('/auth/login') ||
+    urlStr.includes('/auth/verify-password') ||
+    urlStr.includes('/auth/forgot-password') ||
+    urlStr.includes('/auth/reset-password') ||
+    urlStr.includes('/auth/verify-reset-otp');
+
+  if (response.status === 401 && !isNonSessionAuthEndpoint) {
+    try {
+      const cloned = response.clone();
+      const body: any = await cloned.json().catch(() => ({}));
+      const code = body?.code || '';
+      if (
+        code === 'SESSION_REPLACED' ||
+        code === 'SESSION_REVOKED' ||
+        code === 'TOKEN_OUTDATED' ||
+        localStorage.getItem('token')
+      ) {
+        window.dispatchEvent(
+          new CustomEvent('sessionExpired', {
+            detail: {
+              code: code || 'SESSION_EXPIRED',
+              message: body?.message || 'Votre session a expiré. Veuillez vous reconnecter.',
+            },
+          })
+        );
+      }
+    } catch {}
+  }
+
   if (response.status >= 500) {
     reportApiFailure(url || fullUrl, response.status, `Erreur HTTP ${response.status} sur ${init?.method || 'GET'} ${url}`);
   }

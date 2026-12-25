@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { isAdmin, isAuthenticated } from './middlewares/auth.middleware.js';
 import {
   getActiveTheme,
   listThemes,
@@ -13,12 +13,12 @@ const router = Router();
 router.get('/active', getActiveTheme);
 
 // GET /api/themes - Lister tous les thèmes (admin/superadmin)
-router.get('/', isAuthenticated, listThemes);
+router.get('/', isAuthenticated, isAdmin, listThemes);
 
 // POST /api/themes - Créer ou mettre à jour un thème (admin/superadmin)
-router.post('/', isAuthenticated, saveTheme);
+router.post('/', isAuthenticated, isAdmin, saveTheme);
 
 // DELETE /api/themes/:id - Supprimer un thème (admin/superadmin)
-router.delete('/:id', isAuthenticated, deleteTheme);
+router.delete('/:id', isAuthenticated, isAdmin, deleteTheme);
 
 export default router;

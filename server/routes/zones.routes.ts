@@ -13,7 +13,7 @@ import {
   getDbLocationsCatalog,
   syncZoneMetricsAndAdmin,
 } from '../lib/zoneGeometryIntegrity.js';
-// import { isAuthenticated } from '../middleware/auth.middleware';
+import { isAdmin, isAuthenticated } from './middlewares/auth.middleware.js';
 
 const router = express.Router();
 
@@ -118,19 +118,17 @@ router.get('/locations', async (_req, res) => {
   }
 });
 
-// Création d'une zone (V1: GeoJSON obligatoire)
-// Le frontend envoie un FormData (multipart/form-data) sans fichiers.
-// On utilise upload.none() pour que Multer parse correctement les champs textuels.
-router.post('/', upload.none(), createZone);
+// Création d'une zone (V1: GeoJSON obligatoire - réservé Admin / SuperAdmin)
+router.post('/', isAuthenticated, isAdmin, upload.none(), createZone);
 
-// Mise à jour d'une zone (avec upload de photo/attachments)
-router.put('/:id', uploadDocs.any(), updateZone);
+// Mise à jour d'une zone (avec upload de photo/attachments - réservé Admin / SuperAdmin)
+router.put('/:id', isAuthenticated, isAdmin, uploadDocs.any(), updateZone);
 
-// Import CSV pour créer une zone polygonale
-router.post('/import', upload.single('file'), importZones);
+// Import CSV pour créer une zone polygonale (réservé Admin / SuperAdmin)
+router.post('/import', isAuthenticated, isAdmin, upload.single('file'), importZones);
 
-// Import Shapefile pour créer une zone polygonale
-router.post('/import-shapefile', uploadDocs.fields([
+// Import Shapefile pour créer une zone polygonale (réservé Admin / SuperAdmin)
+router.post('/import-shapefile', isAuthenticated, isAdmin, uploadDocs.fields([
   { name: 'shp', maxCount: 1 },
   { name: 'shx', maxCount: 1 },
   { name: 'dbf', maxCount: 1 },
@@ -435,7 +433,7 @@ router.post('/import-shapefile', uploadDocs.fields([
   }
 });
 
-// Suppression d'une zone
-router.delete('/:id', deleteZone);
+// Suppression d'une zone (réservé Admin / SuperAdmin)
+router.delete('/:id', isAuthenticated, isAdmin, deleteZone);
 
 export default router;

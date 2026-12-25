@@ -9,6 +9,7 @@ import {
   verifyActiveSessionForUser,
   verifyActiveSessionSyncFromCache,
 } from './singleSession.js';
+import { getUserTokenVersion } from './deviceSecurity.js';
 import {
   createRedisConnection,
   getRedisClient,
@@ -164,7 +165,30 @@ export function createSocketAuthMiddleware(options: SocketAuthMiddlewareOptions 
           socket.data.authSource = 'jwt';
           socket.data.sessionId = jwtSid;
           (socket as any).userId = jwtUserId;
-          return finalizeWithSessionCheck(socket, jwtUserId, jwtSid, next);
+
+          const runSessionAndVersionCheck = async () => {
+            if (process.env.NODE_ENV !== 'test') {
+              const claimedVersion = (decoded as any)?.token_version;
+              const hasVersion =
+                typeof claimedVersion === 'number' &&
+                Number.isInteger(claimedVersion) &&
+                claimedVersion > 0;
+              if (!hasVersion) {
+                return next(new Error('TOKEN_OUTDATED'));
+              }
+              try {
+                const currentVersion = await getUserTokenVersion(jwtUserId);
+                if (claimedVersion !== currentVersion) {
+                  return next(new Error('TOKEN_OUTDATED'));
+                }
+              } catch {
+                // Erreur transitoire DB/Redis
+              }
+            }
+            return finalizeWithSessionCheck(socket, jwtUserId, jwtSid, next);
+          };
+          void runSessionAndVersionCheck();
+          return;
         }
         jwtError = 'Token Socket.IO sans identifiant utilisateur valide';
       } catch (err) {

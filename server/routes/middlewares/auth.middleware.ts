@@ -120,6 +120,32 @@ export const isAuthenticated = async (req: Request, res: Response, next: NextFun
       });
     }
 
+    // Vérification stricte de token_version lorsque le JWT a été pré-décodé par le middleware global
+    if (!sessionUser && process.env.NODE_ENV !== 'test') {
+      try {
+        const claimedVersion = (currentUser as any)?.token_version;
+        const hasVersionClaim =
+          typeof claimedVersion === 'number' &&
+          Number.isInteger(claimedVersion) &&
+          claimedVersion > 0;
+        if (!hasVersionClaim) {
+          return res.status(401).json({
+            code: 'TOKEN_OUTDATED',
+            message: 'Session expirée suite à une mise à jour de sécurité, veuillez vous reconnecter.',
+          });
+        }
+        const currentVersion = await getUserTokenVersion(uid);
+        if (claimedVersion !== currentVersion) {
+          return res.status(401).json({
+            code: 'TOKEN_OUTDATED',
+            message: 'Session expirée suite à une mise à jour de sécurité, veuillez vous reconnecter.',
+          });
+        }
+      } catch {
+        // Ne pas bloquer en cas d'erreur transitoire de cache/DB
+      }
+    }
+
     if ((currentUser as any).update_recommended === true) {
       res.setHeader('X-Update-Recommended', 'true');
     }

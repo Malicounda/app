@@ -192,6 +192,14 @@ function precompressDist(dir) {
           fs.writeFileSync(`${full}.gz`, gz);
           count++;
         }
+        if (typeof zlib.brotliCompressSync === 'function') {
+          const br = zlib.brotliCompressSync(data, {
+            params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 },
+          });
+          if (br.length < data.length) {
+            fs.writeFileSync(`${full}.br`, br);
+          }
+        }
       }
     }
   }

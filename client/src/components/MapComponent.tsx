@@ -2734,7 +2734,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
                   <span class="popup-label">Coords :</span>
                   <span class="popup-value" style="font-family:monospace; font-size:10px;">${latStr}, ${lonStr}</span>
                 </div>
-                <button id="copy-btn-${a.id}" class="popup-copy-btn" onclick="window.copyToClipboard('${latStr}, ${lonStr}', 'copy-btn-${a.id}')" title="Copier les coordonnées">
+                <button id="copy-btn-${Number(a.id) || 0}" class="popup-copy-btn" data-copy-coords="${latStr}, ${lonStr}" title="Copier les coordonnées">
                   📋
                 </button>
               </div>
@@ -2742,7 +2742,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
               <div class="popup-row sender-info">
                 <span class="popup-icon">👤</span>
                 <span class="popup-label">Auteur :</span>
-                <span class="popup-value">${senderLine}</span>
+                <span class="popup-value">${String(senderLine).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')}</span>
               </div>
               ` : ''}
               ${senderPhone ? `
@@ -2750,27 +2750,27 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
                 <span class="popup-icon">📱</span>
                 <span class="popup-label">Tél :</span>
                 <span class="popup-value" style="display: flex; gap: 8px; align-items: center;">
-                  <span style="font-weight: 600; color: #0284c7;">${senderPhone}</span>
-                  <a href="tel:${String(senderPhone).replace(/\s/g, '')}" title="Appeler" style="background: #dcfce7; color: #166534; padding: 3px 6px; border-radius: 4px; text-decoration: none; font-size: 12px; display: inline-flex; align-items: center;">📞</a>
-                  <button onclick="window.dispatchEvent(new CustomEvent('open-quick-sms', { detail: { id: '${(s as any)?.id || (a as any).sender_id || senderPhone || ''}', name: '${senderName.replace(/'/g, "\\'")}', phone: '${senderPhone}' } }))" title="Message interne" style="background: #e0f2fe; color: #075985; padding: 3px 6px; border-radius: 4px; text-decoration: none; font-size: 12px; display: inline-flex; align-items: center; border: none; cursor: pointer;">💬</button>
+                  <span style="font-weight: 600; color: #0284c7;">${String(senderPhone).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')}</span>
+                  <a href="tel:${String(senderPhone).replace(/[^\d+]/g, '')}" title="Appeler" style="background: #dcfce7; color: #166534; padding: 3px 6px; border-radius: 4px; text-decoration: none; font-size: 12px; display: inline-flex; align-items: center;">📞</a>
+                  <button type="button" class="popup-quick-sms-btn" data-sms-id="${String((s as any)?.id || (a as any).sender_id || senderPhone || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}" data-sms-name="${String(senderName || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}" data-sms-phone="${String(senderPhone || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}" title="Message interne" style="background: #e0f2fe; color: #075985; padding: 3px 6px; border-radius: 4px; text-decoration: none; font-size: 12px; display: inline-flex; align-items: center; border: none; cursor: pointer;">💬</button>
                 </span>
               </div>
               ` : ''}
               ${lastLineContent ? `
               <div class="popup-message">
-                ${isAgent && roleMetierLabel ? `<strong style="color:#3b82f6;">🏷️ ${lastLineContent}</strong>` : lastLineContent}
+                ${isAgent && roleMetierLabel ? `<strong style="color:#3b82f6;">🏷️ ${String(lastLineContent).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</strong>` : String(lastLineContent).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}
               </div>
               ` : ''}
               ${(a as any).imagePath ? `
               <div class="popup-image" style="margin-top: 8px; width: 100%; border-radius: 8px; overflow: hidden; border: 1px solid #e2e8f0; background: #f8fafc;">
-                <a href="/api/alerts/attachment/${(a as any).imagePath}" target="_blank" rel="noopener noreferrer" style="display: block; width: 100%;">
-                  <img src="/api/alerts/attachment/${(a as any).imagePath}" style="width: 100%; height: auto; max-height: 200px; object-fit: cover; display: block;" />
+                <a href="/api/alerts/attachment/${encodeURIComponent(String((a as any).imagePath))}" target="_blank" rel="noopener noreferrer" style="display: block; width: 100%;">
+                  <img src="/api/alerts/attachment/${encodeURIComponent(String((a as any).imagePath))}" alt="Photo alerte" loading="lazy" style="width: 100%; height: auto; max-height: 200px; object-fit: cover; display: block;" />
                 </a>
               </div>
               ` : ''}
               ${(a as any).audioPath ? `
               <div class="popup-audio" style="margin-top: 8px; background: #f8fafc; border-radius: 6px; padding: 4px; border: 1px solid #e2e8f0;">
-                <audio src="/api/alerts/attachment/${(a as any).audioPath}" controls style="width: 100%; height: 26px;" />
+                <audio src="/api/alerts/attachment/${encodeURIComponent(String((a as any).audioPath))}" controls style="width: 100%; height: 26px;" />
               </div>
               ` : ''}
             </div>
@@ -2785,6 +2785,31 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           maxWidth: 250,
           minWidth: 200,
           className: 'custom-alert-popup'
+        });
+        m.on('popupopen', (ev: any) => {
+          const popupEl: HTMLElement | null = ev?.popup?.getElement?.() ?? null;
+          if (!popupEl) return;
+          const copyBtn = popupEl.querySelector('.popup-copy-btn') as HTMLButtonElement | null;
+          if (copyBtn) {
+            copyBtn.onclick = () => {
+              const coords = copyBtn.getAttribute('data-copy-coords') || '';
+              (window as any).copyToClipboard?.(coords, copyBtn.id);
+            };
+          }
+          const smsBtn = popupEl.querySelector('.popup-quick-sms-btn') as HTMLButtonElement | null;
+          if (smsBtn) {
+            smsBtn.onclick = () => {
+              window.dispatchEvent(
+                new CustomEvent('open-quick-sms', {
+                  detail: {
+                    id: smsBtn.getAttribute('data-sms-id') || '',
+                    name: smsBtn.getAttribute('data-sms-name') || '',
+                    phone: smsBtn.getAttribute('data-sms-phone') || '',
+                  },
+                })
+              );
+            };
+          }
         });
 
         if (!markersByKind.has(kind)) markersByKind.set(kind, []);

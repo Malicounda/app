@@ -178,7 +178,8 @@ export class NotificationService {
                     auth: sub.auth,
                   },
                 },
-                JSON.stringify(payload)
+                JSON.stringify(payload),
+                { timeout: 10_000 }
               );
               log(`[Web Push] Notification envoyée à l'utilisateur ${userId}`, 'notification');
             }

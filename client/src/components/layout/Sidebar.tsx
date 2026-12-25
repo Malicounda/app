@@ -956,8 +956,8 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
           </>
         )}
 
-        {/* ═══ Sections spécifiques aux agents secteur (sub-agent + agent secteur) ═══ */}
-        {((user?.role === 'sub-agent') || (user?.role === 'agent' && user?.type === 'secteur')) && (
+        {/* ═══ Sections spécifiques aux agents secteur (Agent Secteur uniquement, hors sous-secteur/brigade/triage/poste) ═══ */}
+        {((user?.role === 'sub-agent' && subType === 'sub-agent') || (user?.role === 'agent' && user?.type === 'secteur')) && (
           <>
             <Link
               href="/sector"

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { sql } from 'drizzle-orm';
-import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { isAdmin, isAuthenticated } from './middlewares/auth.middleware.js';
 import { db, pg } from '../db.js';
 
 const router = Router();
@@ -83,8 +83,8 @@ router.get('/:id', isAuthenticated, async (req, res) => {
   }
 });
 
-// POST /api/species -> créer une nouvelle espèce
-router.post('/', isAuthenticated, async (req, res) => {
+// POST /api/species -> créer une nouvelle espèce (Admin / SuperAdmin)
+router.post('/', isAuthenticated, isAdmin, async (req, res) => {
   try {
     const { name, price, code } = req.body;
     
@@ -126,8 +126,8 @@ router.post('/', isAuthenticated, async (req, res) => {
   }
 });
 
-// PUT /api/species/:id -> mettre à jour une espèce
-router.put('/:id', isAuthenticated, async (req, res) => {
+// PUT /api/species/:id -> mettre à jour une espèce (Admin / SuperAdmin)
+router.put('/:id', isAuthenticated, isAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const idNum = Number(id);
@@ -205,8 +205,8 @@ router.put('/:id', isAuthenticated, async (req, res) => {
   }
 });
 
-// DELETE /api/species/:id -> supprimer une espèce (soft delete)
-router.delete('/:id', isAuthenticated, async (req, res) => {
+// DELETE /api/species/:id -> supprimer une espèce (soft delete - Admin / SuperAdmin)
+router.delete('/:id', isAuthenticated, isAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const idNum = Number(id);

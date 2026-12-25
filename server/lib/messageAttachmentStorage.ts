@@ -170,36 +170,43 @@ export async function persistMessageAttachment(opts: {
 
 export type AttachmentReadResult = { buffer: Buffer; size: number };
 
-/** Lit une PJ (double lecture sans coupure) : S3 (si actif) → disque → PostgreSQL BYTEA. */
+/** Lit une PJ (double lecture sans coupure) : S3 (si actif) -> disque confiné -> PostgreSQL BYTEA. */
 export async function readMessageAttachment(storageKey: string): Promise<AttachmentReadResult | null> {
+  if (!storageKey || typeof storageKey !== 'string') return null;
+  const trimmedKey = storageKey.trim();
+  if (!trimmedKey || trimmedKey.includes('\0') || trimmedKey.includes('..')) return null;
+
   if (isObjectStorageConfigured()) {
-    const fromS3 = await getObjectBuffer(toAttachmentS3Key(storageKey));
+    const fromS3 = await getObjectBuffer(toAttachmentS3Key(trimmedKey));
     if (fromS3 && fromS3.length > 0) {
       return { buffer: fromS3, size: fromS3.length };
     }
   }
 
-  const localPath = resolveAttachmentFilePath(storageKey);
-  if (await fileExistsAsync(localPath)) {
+  const localPath = resolveAttachmentFilePath(trimmedKey);
+  if (localPath && (await fileExistsAsync(localPath))) {
     const buffer = await fsp.readFile(localPath);
-    if (!isObjectStorageConfigured() && !syncedBlobKeys.has(storageKey)) {
-      markBlobSynced(storageKey);
-      void saveAttachmentBlob(storageKey, buffer, guessMimeFromFilename(storageKey)).catch(() => {
-        syncedBlobKeys.delete(storageKey);
+    if (!isObjectStorageConfigured() && !syncedBlobKeys.has(trimmedKey)) {
+      markBlobSynced(trimmedKey);
+      void saveAttachmentBlob(trimmedKey, buffer, guessMimeFromFilename(trimmedKey)).catch(() => {
+        syncedBlobKeys.delete(trimmedKey);
       });
     }
     return { buffer, size: buffer.length };
   }
 
   try {
-    const fromDb = await readAttachmentBlob(storageKey);
+    const fromDb = await readAttachmentBlob(trimmedKey);
     if (fromDb) {
-      markBlobSynced(storageKey);
+      markBlobSynced(trimmedKey);
       if (!isObjectStorageConfigured()) {
         try {
-          const cachePath = path.join(getUploadsDir(), path.basename(storageKey));
-          if (!(await fileExistsAsync(cachePath))) {
-            await fsp.writeFile(cachePath, fromDb.buffer);
+          const safeBase = path.basename(trimmedKey);
+          if (safeBase && !safeBase.includes('..')) {
+            const cachePath = path.join(getUploadsDir(), safeBase);
+            if (!(await fileExistsAsync(cachePath))) {
+              await fsp.writeFile(cachePath, fromDb.buffer);
+            }
           }
         } catch {
           /* ignore */
